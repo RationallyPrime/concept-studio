@@ -1,10 +1,9 @@
 import ConceptCore
-import PhotosUI
 import SwiftUI
 
 struct ImagesView: View {
     @Bindable var session: StudioSession
-    @State private var photos: [PhotosPickerItem] = []
+    @State private var showApplePhotos = false
     @State private var showHub = false
     @State private var showDuplicateExclusions = false
     @State private var showOutliers = false
@@ -99,7 +98,9 @@ struct ImagesView: View {
         } isTargeted: { targeted in
             isDropTargeted = canDropMedia && targeted
         }
-        .onChange(of: photos) { _, items in session.importPhotos(items); photos = [] }
+        .sheet(isPresented: $showApplePhotos) {
+            ApplePhotosBrowserSheet(session: session)
+        }
         .sheet(
             item: $editingMedia,
             onDismiss: {
@@ -137,14 +138,11 @@ struct ImagesView: View {
         .keyboardShortcut(.return, modifiers: .command)
         .help("Import a folder of images or clips (⌘↩)")
         Button("Choose images or clips…") { session.importImages(ProjectAccess.chooseMedia()) }
-        PhotosPicker(selection: $photos, matching: .any(of: [.images, .videos])) { Label(
-            "Apple Photos",
-            systemImage: "photo"
-        ) }
-        .disabled(session.demoMode)
-        .help(session.demoMode
-            ? "Close the demo to import from Apple Photos."
-            : "Import images or clips from your Apple Photos library.")
+        Button("Apple Photos…", systemImage: "photo") { showApplePhotos = true }
+            .disabled(session.demoMode)
+            .help(session.demoMode
+                ? "Close the demo to import from Apple Photos."
+                : "Browse Apple Photos albums and import images or clips.")
         Button("Hugging Face dataset…") { showHub = true }
     }
 

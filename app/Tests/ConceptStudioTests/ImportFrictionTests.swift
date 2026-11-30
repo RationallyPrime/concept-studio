@@ -294,6 +294,29 @@ struct ImportFrictionTests {
         #expect(ConceptsView.firstDroppedImageURL(in: [webURL, folder, textFile, videoFile]) == nil)
     }
 
+    @Test func photosImportBatchRecordsCustomAlbumOriginProvenance() async throws {
+        let directory = temporaryTestDirectory("photos-album-origin")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bytes = try MediaEditor.png(MediaFixtures.image(width: 80, height: 60))
+        let session = makeTestSession(preferences: isolatedDefaults())
+        session.project = try StudioProject.create(at: directory.appendingPathComponent("project"))
+
+        session.importPhotoLoaders(
+            [{ PickedPhoto(content: .image(bytes), suggestedName: "studio-shot.png") }],
+            origin: PhotoImportOrigin.label(albumTitle: "Portraits")
+        )
+        await session.task?.value
+        session.stopImageAnalysis()
+
+        let project = try #require(session.project)
+        let imported = try #require(project.images.first)
+        #expect(project.mediaState.origins[imported.id] == "Apple Photos · Portraits")
+        let reopened = try await StudioProject.open(at: project.directory)
+        #expect(reopened.mediaState.origins[imported.id] == "Apple Photos · Portraits")
+        #expect(PhotoImportOrigin.label(albumTitle: "   ") == "Apple Photos")
+        #expect(PhotoImportOrigin.label(albumTitle: nil) == "Apple Photos")
+    }
+
     private func isolatedDefaults() -> UserDefaults {
         UserDefaults(suiteName: "ImportFrictionTests.\(UUID())")!
     }
