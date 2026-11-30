@@ -120,6 +120,8 @@ extension GPUWorkspace {
             }
             saved.started = Date()
             saved.budget = self.budget
+            saved.podWatchdogSelfStopArmed = false
+            saved.lastWatchdogTrigger = nil
             self.saved = saved
             self.pod = RentedPod(
                 id: pod.id,
@@ -127,7 +129,8 @@ extension GPUWorkspace {
                 cost: saved.hourlyRate,
                 gpu: pod.gpu,
                 name: pod.name,
-                mounts: pod.mounts
+                mounts: pod.mounts,
+                cloud: pod.cloud
             )
             self.persist()
             self.watch()

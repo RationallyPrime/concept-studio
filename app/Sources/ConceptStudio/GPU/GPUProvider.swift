@@ -2,14 +2,15 @@ import ConceptCore
 import Foundation
 import Security
 
-/// RunPod's two pod clouds. Network volumes (saved storage) exist only in Secure Cloud data centres.
-enum GPUCloud: String, Sendable {
+enum GPUCloud: String, Codable, Sendable {
     case secure = "SECURE"
     case community = "COMMUNITY"
 
-    /// Whether a pod in this cloud may hold the person's Hugging Face token. Community Cloud pods run on
-    /// independent hosts' machines, so the token stays off them.
     var receivesHubToken: Bool {
+        self == .secure
+    }
+
+    var trustsAccountCredentials: Bool {
         self == .secure
     }
 }
@@ -115,8 +116,6 @@ struct GPUVolume: Identifiable, Codable {
     var type: String?
 }
 
-/// A pod as the provider reports it. Every field added after the first release is optional so a
-/// record saved by an older build still decodes (startup recovery depends on it).
 struct RentedPod: Identifiable, Codable {
     struct GPUs: Codable { let count: Int }
     struct Mounts: Codable { let network: [PodNetworkMount]? }
@@ -127,17 +126,25 @@ struct RentedPod: Identifiable, Codable {
     let gpu: GPUs
     var name: String?
     var mounts: Mounts?
+    var cloud: String?
 
-    init(id: String, status: String, cost: Double, gpu: GPUs, name: String? = nil, mounts: Mounts? = nil) {
+    init(
+        id: String, status: String, cost: Double, gpu: GPUs,
+        name: String? = nil, mounts: Mounts? = nil, cloud: String? = nil
+    ) {
         self.id = id
         self.status = status
         self.cost = cost
         self.gpu = gpu
         self.name = name
         self.mounts = mounts
+        self.cloud = cloud
     }
 
-    /// The network volume mounted at /workspace, when the provider reports it.
+    var resolvedCloud: GPUCloud? {
+        cloud.flatMap { GPUCloud(rawValue: $0.uppercased()) }
+    }
+
     var volumeID: String? {
         mounts?.network?.first?.volumeId
     }
@@ -146,7 +153,6 @@ struct RentedPod: Identifiable, Codable {
         !["EXITED", "ERROR", "TERMINATED"].contains(status)
     }
 
-    /// Pods this app creates are named `ConceptStudio-<project>`; earlier builds used the bare prefix.
     var isFromThisApp: Bool {
         name.map(PodNaming.isFromThisApp) ?? false
     }
@@ -514,7 +520,7 @@ actor DemoGPUProvider: GPUProvider {
         let pod = RentedPod(
             id: "demo-\(nextID)", status: "RUNNING",
             cost: request.offer.price * Double(request.count), gpu: .init(count: request.count),
-            name: request.name
+            name: request.name, cloud: request.offer.cloud.rawValue
         )
         pods[pod.id] = pod
         return pod

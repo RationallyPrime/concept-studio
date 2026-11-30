@@ -46,6 +46,9 @@ struct GPUJourneyView: View {
                     symbol: "leaf"
                 )
             }
+            if let trigger = workspace.lastWatchdogTrigger {
+                StudioNotice(trigger.summary, symbol: "exclamationmark.triangle")
+            }
             switch step {
             case .pods:
                 ScrollView { pods.padding(.bottom, 12) }
