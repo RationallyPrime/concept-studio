@@ -25,22 +25,6 @@ enum PhotoLibraryAuthorization: String, Equatable, Sendable {
     }
 }
 
-enum PhotoLibraryMediaFilter: String, CaseIterable, Identifiable, Sendable {
-    case all, photos, videos
-
-    var id: Self {
-        self
-    }
-
-    var title: String {
-        switch self {
-        case .all: "All"
-        case .photos: "Photos"
-        case .videos: "Videos"
-        }
-    }
-}
-
 enum PhotoLibraryMediaType: String, Equatable, Sendable {
     case image, video
 }
@@ -181,8 +165,7 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
     }
 
     func fetchCatalog() async throws -> PhotoLibraryCatalog {
-        try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
+        try await Self.runOffMain {
             let countOptions = Self.mediaFetchOptions(sorted: false)
             var smartEntries: [PhotoLibrarySmartAlbumEntry] = []
             for spec in Self.smartAlbumSpecs {
@@ -190,7 +173,8 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
                 let result = PHAssetCollection.fetchAssetCollections(
                     with: .smartAlbum, subtype: spec.subtype, options: nil
                 )
-                result.enumerateObjects { collection, _, _ in
+                result.enumerateObjects { collection, _, stop in
+                    if Task.isCancelled { stop.pointee = true; return }
                     smartEntries.append(PhotoLibrarySmartAlbumEntry(
                         id: collection.localIdentifier,
                         title: collection.localizedTitle,
@@ -200,14 +184,17 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
                     ))
                 }
             }
+            try Task.checkCancellation()
             var userNodes = Self.collectNodes(
                 from: PHCollection.fetchTopLevelUserCollections(with: nil),
                 countOptions: countOptions
             )
+            try Task.checkCancellation()
             let shared = PHAssetCollection.fetchAssetCollections(
                 with: .album, subtype: .albumCloudShared, options: nil
             )
-            shared.enumerateObjects { collection, _, _ in
+            shared.enumerateObjects { collection, _, stop in
+                if Task.isCancelled { stop.pointee = true; return }
                 let count = PHAsset.fetchAssets(in: collection, options: countOptions).count
                 guard count > 0 else { return }
                 userNodes.append(.album(
@@ -217,20 +204,21 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
                     systemImage: "icloud"
                 ))
             }
+            try Task.checkCancellation()
             return PhotoLibraryCatalogBuilder.build(smartAlbums: smartEntries, userNodes: userNodes)
-        }.value
+        }
     }
 
     func fetchAssets(in albumID: String) async throws -> [PhotoLibraryAsset] {
-        try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
+        try await Self.runOffMain {
             guard let collection = PHAssetCollection.fetchAssetCollections(
                 withLocalIdentifiers: [albumID], options: nil
             ).firstObject else { return [] }
             let result = PHAsset.fetchAssets(in: collection, options: Self.mediaFetchOptions(sorted: true))
             var assets: [PhotoLibraryAsset] = []
             assets.reserveCapacity(result.count)
-            result.enumerateObjects { asset, _, _ in
+            result.enumerateObjects { asset, _, stop in
+                if Task.isCancelled { stop.pointee = true; return }
                 let mediaType: PhotoLibraryMediaType
                 switch asset.mediaType {
                 case .image: mediaType = .image
@@ -247,8 +235,9 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
                     isFavorite: asset.isFavorite
                 ))
             }
+            try Task.checkCancellation()
             return assets
-        }.value
+        }
     }
 
     func thumbnail(for assetID: String, maxPixels: Int) async -> CGImage? {
@@ -285,29 +274,27 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
     }
 
     func startCachingThumbnails(for assetIDs: [String], maxPixels: Int) {
-        let assets = Self.fetchPHAssets(ids: assetIDs)
-        guard !assets.isEmpty else { return }
-        imageManager.startCachingImages(
-            for: assets,
-            targetSize: CGSize(width: maxPixels, height: maxPixels),
-            contentMode: .aspectFit,
-            options: Self.thumbnailRequestOptions()
-        )
+        updateThumbnailCache(for: assetIDs, maxPixels: maxPixels, start: true)
     }
 
     func stopCachingThumbnails(for assetIDs: [String], maxPixels: Int) {
-        let assets = Self.fetchPHAssets(ids: assetIDs)
-        guard !assets.isEmpty else { return }
-        imageManager.stopCachingImages(
-            for: assets,
-            targetSize: CGSize(width: maxPixels, height: maxPixels),
-            contentMode: .aspectFit,
-            options: Self.thumbnailRequestOptions()
-        )
+        updateThumbnailCache(for: assetIDs, maxPixels: maxPixels, start: false)
     }
 
     func stopCachingAllThumbnails() {
         imageManager.stopCachingImagesForAllAssets()
+    }
+
+    private func updateThumbnailCache(for assetIDs: [String], maxPixels: Int, start: Bool) {
+        let assets = Self.fetchPHAssets(ids: assetIDs)
+        guard !assets.isEmpty else { return }
+        let size = CGSize(width: maxPixels, height: maxPixels)
+        let options = Self.thumbnailRequestOptions()
+        if start {
+            imageManager.startCachingImages(for: assets, targetSize: size, contentMode: .aspectFit, options: options)
+        } else {
+            imageManager.stopCachingImages(for: assets, targetSize: size, contentMode: .aspectFit, options: options)
+        }
     }
 
     private func exportImage(_ asset: PHAsset) async throws -> PickedPhoto? {
@@ -402,6 +389,21 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
         }
     }
 
+    private static func runOffMain<T: Sendable>(
+        _ work: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let task = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try work()
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     private static func mediaFetchOptions(sorted: Bool) -> PHFetchOptions {
         let options = PHFetchOptions()
         options.predicate = NSPredicate(
@@ -427,7 +429,8 @@ final class LivePhotoLibraryClient: PhotoLibraryClient, Sendable {
         countOptions: PHFetchOptions
     ) -> [PhotoLibraryCollectionNode] {
         var nodes: [PhotoLibraryCollectionNode] = []
-        result.enumerateObjects { collection, _, _ in
+        result.enumerateObjects { collection, _, stop in
+            if Task.isCancelled { stop.pointee = true; return }
             if let album = collection as? PHAssetCollection {
                 let count = PHAsset.fetchAssets(in: album, options: countOptions).count
                 nodes.append(.album(
