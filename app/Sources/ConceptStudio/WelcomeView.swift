@@ -239,7 +239,7 @@ struct WelcomeView: View {
     }
 
     private var retainedCost: String {
-        let spent = "\(StudioMoney.format(session.gpu.elapsedCost)) estimated since creation"
+        let spent = "\(session.gpu.estimatedSpendText) estimated since creation"
         guard let rate = session.gpu.pod?.cost, rate > 0 else { return spent }
         return "\(StudioMoney.perHour(rate)) · \(spent)"
     }

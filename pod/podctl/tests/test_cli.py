@@ -151,6 +151,9 @@ def test_parser_covers_every_spec_command() -> None:
         ["pull", "nora7-h3-001", "--to", "out", "--include", "*.safetensors"],
         ["pull", "nora7-h3-001", "--latest"],
         ["tensorboard", "data/runs", "--session"],
+        ["watchdog", "status"],
+        ["watchdog", "arm", "--budget", "10", "--rate", "1.89"],
+        ["watchdog", "disarm"],
     ):
         args = parser.parse_args(["--url", URL, "--token", TOKEN, *argv])
         assert args.command == argv[0]
@@ -169,6 +172,7 @@ def test_parser_covers_every_spec_command() -> None:
         "tensorboard",
         "train",
         "caption-up",
+        "watchdog",
     }
 
 
@@ -1113,15 +1117,13 @@ def test_pull_downloads_and_verifies_everything(
         assert (tmp_path / "lora" / path).read_bytes() == data
         assert str(tmp_path / "lora" / path) in out
     assert not list((tmp_path / "lora").rglob("*.partial"))
-    # Segments are escaped one by one; the bearer goes with every request.
     raw = {seen.raw_path for seen in agent.requests}
     assert f"/runs/{RUN_ID}/files/checkpoints/step%202.safetensors" in raw
     assert all(header == f"Bearer {TOKEN}" for header in agent.auth)
-    # A second pull verifies what is there and downloads nothing.
     before = len(agent.requests)
     code, _, err = run("pull", RUN_ID, "--to", str(tmp_path / "lora"))
     assert code == 0 and err.count("already here, verified") == 3
-    assert len(agent.requests) == before + 1  # the listing only
+    assert len(agent.requests) == before + 1
 
 
 def test_pull_latest_takes_the_newest_safetensors(
@@ -1216,7 +1218,7 @@ def test_tensorboard_session_fetches_with_the_cookie_only(
     agent.on("GET", "/tensorboard/", page)
     code, out, err = run("tensorboard", "", "--session")
     assert code == 0 and out == "<html>tb</html>\n" and "2026-10-11T12:00:00Z" in err
-    assert agent.auth == [f"Bearer {TOKEN}", ""]  # the handshake has the bearer, the page not
+    assert agent.auth == [f"Bearer {TOKEN}", ""]
     assert cookies == [f"podagent_tensorboard={session['value']}"]
 
 
@@ -1230,3 +1232,327 @@ def test_tensorboard_not_running_is_exit_1(
     )
     code, _, err = run("tensorboard")
     assert code == 1 and "not_running" in err
+
+
+def watchdog_payload(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "armed": True,
+        "state": "armed",
+        "budget_usd": 10.0,
+        "spent_before_arm_usd": 0.5,
+        "hourly_rate_usd": 1.89,
+        "estimated_spent_usd": 0.75,
+        "remaining_usd": 9.25,
+        "idle_seconds": 30.0,
+        "idle_minutes": 15,
+        "keep_running_when_idle": False,
+        "outputs_unsettled": False,
+        "pod_id": "pod-123",
+        "can_self_stop_pod": True,
+        "stop_confirmed": False,
+        "stop_credential_source": "client",
+        "triggered_reason": None,
+        "triggered_at": None,
+        "stop_attempt_error": None,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_watchdog_status_and_disarm(
+    agent: FakeAgent, run: Callable[..., tuple[int, str, str]]
+) -> None:
+    agent.on("GET", "/watchdog", (200, watchdog_payload()))
+    agent.on(
+        "DELETE",
+        "/watchdog",
+        (
+            200,
+            watchdog_payload(
+                armed=False,
+                state="disarmed",
+                can_self_stop_pod=False,
+                stop_credential_source="none",
+            ),
+        ),
+    )
+
+    code, out, _ = run("watchdog", "status")
+    assert code == 0
+    kv = pairs(out)
+    assert kv["state"] == "armed"
+    assert kv["can_self_stop_pod"] == "true"
+    assert kv["stop_confirmed"] == "false"
+    assert kv["stop_credential_source"] == "client"
+    assert kv["budget_usd"] == "10"
+
+    code, out, _ = run("--json", "watchdog", "disarm")
+    assert code == 0
+    assert json.loads(out)["state"] == "disarmed"
+    assert len(agent.calls("GET", "/watchdog")) == 1
+    assert len(agent.calls("DELETE", "/watchdog")) == 1
+
+
+def test_watchdog_arm_verifies_secure_cloud_and_sends_key(
+    agent: FakeAgent,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TEST_RP_KEY", "rpa_from_env")
+    runpod_seen: list[httpx.Request] = []
+
+    def runpod_handler(request: httpx.Request) -> httpx.Response:
+        runpod_seen.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "pod-123",
+                "cloud": "SECURE",
+                "status": "RUNNING",
+                "image": "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0",
+            },
+        )
+
+    monkeypatch.setattr(
+        cli,
+        "make_runpod_client",
+        lambda api_key: httpx.Client(
+            base_url=cli.RUNPOD_API_BASE_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            transport=httpx.MockTransport(runpod_handler),
+        ),
+    )
+    agent.on("PUT", "/watchdog", (200, watchdog_payload()))
+
+    code = cli.main(
+        [
+            "--url",
+            "https://pod-123-8800.proxy.runpod.net",
+            "--token",
+            TOKEN,
+            "--json",
+            "watchdog",
+            "arm",
+            "--budget",
+            "12.5",
+            "--rate",
+            "2.1",
+            "--spent",
+            "1.25",
+            "--idle-minutes",
+            "20",
+            "--keep-running-when-idle",
+            "--outputs-unsettled",
+            "--pod-id",
+            "pod-123",
+            "--runpod-api-key-env",
+            "TEST_RP_KEY",
+            "--reset-idle",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert json.loads(captured.out)["armed"] is True
+    assert len(runpod_seen) == 1
+    assert str(runpod_seen[0].url) == "https://api.runpod.io/v2/pods/pod-123"
+    assert runpod_seen[0].headers["authorization"] == "Bearer rpa_from_env"
+    calls = agent.calls("PUT", "/watchdog")
+    assert len(calls) == 1
+    assert calls[0].body == {
+        "enabled": True,
+        "budget_usd": 12.5,
+        "spent_before_arm_usd": 1.25,
+        "hourly_rate_usd": 2.1,
+        "idle_minutes": 20,
+        "keep_running_when_idle": True,
+        "outputs_unsettled": True,
+        "pod_id": "pod-123",
+        "runpod_api_key": "rpa_from_env",
+        "reset_idle": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("url", "extra_args", "runpod_response", "expected_err"),
+    [
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "COMMUNITY"}),
+            "Community Cloud",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(200, json={"id": "pod-123"}),
+            "Secure Cloud",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "vetted ConceptStudio image",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(
+                200, json={"id": "pod-123", "cloud": "SECURE", "image": "example/worker:1"}
+            ),
+            "vetted ConceptStudio image",
+        ),
+        (
+            "https://pod-123-8000.proxy.runpod.net",
+            [],
+            httpx.Response(
+                200,
+                json={
+                    "id": "pod-123",
+                    "cloud": "SECURE",
+                    "image": "ghcr.io/rationallyprime/concept-captioner-pod-ltx:v0.6.0",
+                },
+            ),
+            "port other than podagent",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(200, json={"id": "other-pod", "cloud": "SECURE"}),
+            "does not match destination pod",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(404, json={"detail": "not found"}),
+            "HTTP 404",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            ["--pod-id", "other-pod"],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "does not match destination pod URL",
+        ),
+        (
+            "http://127.0.0.1:8800",
+            ["--pod-id", "pod-123"],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "non-RunPod proxy URL",
+        ),
+        (
+            "https://evil.example",
+            ["--pod-id", "pod-123"],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "non-RunPod proxy URL",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            ["--runpod-stop-url", "https://evil.example/stop"],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "mismatched --runpod-stop-url",
+        ),
+    ],
+)
+def test_watchdog_arm_refuses_key_on_community_unknown_or_mismatched_destinations(
+    agent: FakeAgent,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    extra_args: list[str],
+    runpod_response: httpx.Response,
+    expected_err: str,
+) -> None:
+    monkeypatch.setenv("TEST_RP_KEY", "rpa_never_sent_to_untrusted")
+    monkeypatch.setattr(
+        cli,
+        "make_runpod_client",
+        lambda api_key: httpx.Client(
+            base_url=cli.RUNPOD_API_BASE_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            transport=httpx.MockTransport(lambda _request: runpod_response),
+        ),
+    )
+    agent.on("PUT", "/watchdog", (200, watchdog_payload()))
+
+    code = cli.main(
+        [
+            "--url",
+            url,
+            "--token",
+            TOKEN,
+            "watchdog",
+            "arm",
+            "--budget",
+            "10",
+            "--rate",
+            "1.5",
+            "--runpod-api-key-env",
+            "TEST_RP_KEY",
+            *extra_args,
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert expected_err in captured.err
+    assert "rpa_never_sent_to_untrusted" not in captured.err
+    assert agent.calls("PUT", "/watchdog") == []
+
+
+def test_watchdog_arm_keyless_still_works_on_non_proxy_and_community_pods(
+    agent: FakeAgent,
+    run: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_runpod(_api_key: str) -> httpx.Client:
+        raise AssertionError("keyless arming must not call RunPod API")
+
+    monkeypatch.setattr(cli, "make_runpod_client", fail_runpod)
+    agent.on(
+        "PUT",
+        "/watchdog",
+        (200, watchdog_payload(can_self_stop_pod=False, stop_credential_source="none")),
+    )
+
+    code, _, _ = run("watchdog", "arm", "--budget", "10", "--rate", "1.5", "--pod-id", "comm-1")
+    assert code == 0
+    calls = agent.calls("PUT", "/watchdog")
+    assert len(calls) == 1
+    assert "runpod_api_key" not in calls[0].body
+
+
+def test_watchdog_arm_clear_key_and_usage_errors(
+    agent: FakeAgent,
+    run: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent.on("PUT", "/watchdog", (200, watchdog_payload(can_self_stop_pod=False)))
+    code, _, _ = run(
+        "watchdog",
+        "arm",
+        "--budget",
+        "10",
+        "--rate",
+        "1.5",
+        "--clear-runpod-api-key",
+    )
+    assert code == 0
+    assert agent.calls("PUT", "/watchdog")[0].body["runpod_api_key"] is None
+
+    monkeypatch.delenv("MISSING_RP_KEY", raising=False)
+    for bad_argv in (
+        ("watchdog", "arm", "--budget", "0", "--rate", "1"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "-1"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "1", "--spent", "-0.5"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "1", "--idle-minutes", "0"),
+        (
+            "watchdog",
+            "arm",
+            "--budget",
+            "10",
+            "--rate",
+            "1",
+            "--runpod-api-key-env",
+            "MISSING_RP_KEY",
+        ),
+    ):
+        code, _, _ = run(*bad_argv)
+        assert code == 2

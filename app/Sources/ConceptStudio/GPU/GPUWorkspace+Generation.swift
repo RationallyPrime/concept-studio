@@ -82,6 +82,7 @@ extension GPUWorkspace {
         lastActivity = Date()
         saveProjectRecord()
         persist()
+        scheduleWatchdogSync()
         try await agent.start(
             "generate-\(run.trainer)", gpus: [plan.train?.gpus.first ?? 0], params: startParams
         )
@@ -101,6 +102,7 @@ extension GPUWorkspace {
                 self.generation = generation
                 saveProjectRecord()
                 persist()
+                scheduleWatchdogSync()
                 return
             }
             generation.state = .pending
@@ -108,6 +110,7 @@ extension GPUWorkspace {
             self.generation = generation
             saveProjectRecord()
             persist()
+            scheduleWatchdogSync()
         }
         if generation.state == .pending { startAutomaticRetrieval() }
     }
@@ -143,6 +146,7 @@ extension GPUWorkspace {
         self.generation = generation
         saveProjectRecord()
         persist()
+        scheduleWatchdogSync()
         message = complete ? "Generated outputs saved into this project. The cloud GPU can now be stopped."
             : generation.failure ?? "Generation did not finish."
     }

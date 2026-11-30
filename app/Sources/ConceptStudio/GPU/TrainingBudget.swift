@@ -2,8 +2,6 @@ import Foundation
 
 @MainActor
 extension GPUWorkspace {
-    /// A report can continue on a new pod whose spend counter starts at zero. Each segment adds
-    /// to the run's recorded training/report cost and starts from this pod's current counter.
     func beginReportBudget(_ runID: String) {
         guard let index = runHistory.firstIndex(where: { $0.runID == runID }) else { return }
         runHistory[index].previousGPUCostUSD = runHistory[index].estimatedGPUCostUSD
@@ -12,6 +10,7 @@ extension GPUWorkspace {
         runHistory[index].hourlyRateUSD = saved?.hourlyRate
         activeReportRunID = runID
         saveProjectRecord()
+        scheduleWatchdogSync(.runAdmitted(.init(runID: runID, previousRunID: watchdogStatus?.runBudgetID)))
     }
 
     func captureReportCost() {
@@ -24,6 +23,7 @@ extension GPUWorkspace {
         captureReportCost()
         activeReportRunID = nil
         saveProjectRecord()
+        scheduleWatchdogSync()
     }
 
     /// Welcome can retain the active global rental while another project is open. The pod's
@@ -85,6 +85,7 @@ extension GPUWorkspace {
         }
         if saved?.run?.runID == run.runID { saved?.run = run }
         persist()
+        scheduleWatchdogSync(.runRaised)
         message = "Training run budget raised to \(StudioMoney.format(cap))."
         return true
     }

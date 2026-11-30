@@ -22,15 +22,26 @@ struct PhotoImportSummary: Equatable, Sendable {
     }
 }
 
+enum PhotoImportOrigin {
+    static func label(albumTitle: String?) -> String {
+        guard let trimmed = albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return "Apple Photos"
+        }
+        return "Apple Photos · \(trimmed)"
+    }
+}
+
 /// PhotosPicker deletes its received video URL once the FileRepresentation closure returns,
 /// so the video is copied into a temporary directory owned by this instance until deinit.
 final class PickedPhoto: Transferable, Sendable {
     let content: ImportContent
     let suggestedName: String?
+    let fallbackCaptureDate: Date?
 
-    init(content: ImportContent, suggestedName: String?) {
+    init(content: ImportContent, suggestedName: String?, fallbackCaptureDate: Date? = nil) {
         self.content = content
         self.suggestedName = suggestedName
+        self.fallbackCaptureDate = fallbackCaptureDate
     }
 
     deinit {
@@ -42,16 +53,22 @@ final class PickedPhoto: Transferable, Sendable {
     func prepareForImport() async throws -> (name: String, content: ImportContent) {
         switch content {
         case let .image(bytes):
+            let captured = PhotoImportName.captureDate(bytes)
             let (data, suffix) = try PhotoImportName.readable(bytes)
             let name = PhotoImportName.make(
-                suggested: suggestedName, captured: PhotoImportName.captureDate(data),
-                hash: VisionInspector.contentHash(data), suffix: suffix
+                suggested: suggestedName,
+                captured: captured ?? PhotoImportName.captureDate(data) ?? fallbackCaptureDate,
+                hash: VisionInspector.contentHash(data),
+                suffix: suffix
             )
             return (name, .image(data))
         case let .video(file):
             let hash = try await VisionInspector.contentHash(fileURL: file)
             let name = PhotoImportName.make(
-                suggested: suggestedName, captured: nil, hash: hash, suffix: file.pathExtension.lowercased()
+                suggested: suggestedName,
+                captured: fallbackCaptureDate,
+                hash: hash,
+                suffix: file.pathExtension.lowercased()
             )
             return (name, .video(file))
         }
@@ -94,7 +111,7 @@ enum PhotoImportName {
         let stem: String = if let readable = suggested.flatMap(readableStem) {
             readable
         } else if let captured {
-            "photo-" + dateStem(captured)
+            (Sources.isVideo("." + suffix) ? "clip-" : "photo-") + dateStem(captured)
         } else {
             Sources.isVideo("." + suffix) ? "clip" : "photo"
         }

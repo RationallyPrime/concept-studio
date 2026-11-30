@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .telemetry import Telemetry, load_telemetry
@@ -69,18 +69,23 @@ class Paths:
 class Settings:
     token: str
     paths: Paths
-    # None: the nvidia-smi backend; N: the fake backend with N GPUs, and fake services
     fake_gpus: int | None
-    # None unless the pod was given LOGFIRE_TOKEN (telemetry.py)
     telemetry: Telemetry | None = None
+    runpod_api_key: str | None = field(default=None, repr=False)
 
     @property
     def fake(self) -> bool:
         return self.fake_gpus is not None
 
 
+def _load_runpod_api_key(value: str) -> str | None:
+    raw = value.strip()
+    if not raw or any(ord(ch) < 33 or ord(ch) == 127 for ch in raw):
+        return None
+    return raw
+
+
 def load_settings(env: dict[str, str] | None = None) -> Settings:
-    """Build settings from ``env`` (default ``os.environ``); raise ``SettingsError`` if unusable."""
     source = os.environ if env is None else env
     token = source.get("PODAGENT_TOKEN", "").strip()
     if len(token) < MIN_TOKEN_LENGTH:
@@ -100,4 +105,11 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         workspace=Path(source.get("PODAGENT_WORKSPACE", "/workspace")).expanduser(),
         prefix=Path(source.get("PODAGENT_PREFIX", "/opt")),
     )
-    return Settings(token=token, paths=paths, fake_gpus=fake_gpus, telemetry=load_telemetry(source))
+    key = os.environ.pop("RUNPOD_API_KEY", "") if env is None else env.get("RUNPOD_API_KEY", "")
+    return Settings(
+        token=token,
+        paths=paths,
+        fake_gpus=fake_gpus,
+        telemetry=load_telemetry(source),
+        runpod_api_key=_load_runpod_api_key(key),
+    )

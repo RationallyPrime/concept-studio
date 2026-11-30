@@ -26,17 +26,21 @@ extension GPUWorkspace {
         if !demoMode { preferences.removeObject(forKey: Self.activePodKey) }
     }
 
-    /// Drops kept computers RunPod no longer has under the current key, for example ones deleted on RunPod's own
-    /// site, and returns their ids. Their agent tokens stay, as their secrets do, in case another account holds them.
     func forgetMissingKeptPods(_ provider: any GPUProvider) async throws -> [String] {
         var missing: [String] = []
-        for kept in keptPods where try await !provider.exists(id: kept.pod.id) {
-            missing.append(kept.pod.id)
+        for kept in keptPods where canForgetMissingKeptPod(kept, provider: provider) {
+            if try await !provider.exists(id: kept.pod.id) { missing.append(kept.pod.id) }
         }
         guard !missing.isEmpty else { return [] }
         keptPods.removeAll { missing.contains($0.pod.id) }
         persistKeptPods()
         return missing
+    }
+
+    private func canForgetMissingKeptPod(_ kept: SavedPod, provider: any GPUProvider) -> Bool {
+        guard !demoMode, !undeliveredKeptPodOutputs(id: kept.pod.id).isEmpty else { return true }
+        guard let provider = provider as? RunPodProvider else { return false }
+        return !kept.runpodKey.isEmpty && kept.runpodKey == SavedPod.fingerprint(provider.key)
     }
 
     func persistKeptPods() {
@@ -63,7 +67,7 @@ extension GPUWorkspace {
         rentsCaptionServer = kept.rentsCaptionServer
         idleMinutes = kept.idleMinutes
         keepsRunningWhenIdle = kept.keepsRunningWhenIdle
-        budget = max(budget, kept.budget)
+        budget = kept.budget
         restoreAgentToken(podID: id)
         connectAgent(kept.pod)
         persist()
@@ -71,17 +75,31 @@ extension GPUWorkspace {
         await startStoppedComputer()
     }
 
-    /// Called only after the view confirms deletion of this exact computer and its disk.
-    func removeKeptPod(id: String) async {
+    func removeKeptPod(id: String, discardingUndeliveredOutputs: Bool = false) async {
+        let confirmed = discardingUndeliveredOutputs ? Set(undeliveredKeptPodOutputs(id: id)) : []
         await perform {
             guard let kept = self.keptPods.first(where: { $0.pod.id == id }),
                   let provider = self.provider else { return }
+            let fingerprint = self.runpodKeyFingerprint
             let exists = try await provider.exists(id: id)
             if exists {
-                guard try await !(provider.status(id: id)).isRunning else {
+                let status = try await provider.status(id: id)
+                guard status.id == id, self.runpodKeyFingerprint == fingerprint, self.pod?.id != id,
+                      self.keptPods.contains(where: { $0.pod.id == id }) else { throw CancellationError() }
+                guard !status.isRunning else {
                     throw StudioError.message("This cloud GPU is running. Start managing it before removing it.")
                 }
+                guard Set(self.undeliveredKeptPodOutputs(id: id)).isSubset(of: confirmed) else {
+                    throw StudioError.message("This kept cloud GPU has unsaved outputs. Retrieve them first, "
+                        + "or confirm that its disk and unsaved outputs can be deleted.")
+                }
                 try await provider.terminate(id: id)
+            } else if self.runpodKeyFingerprint != fingerprint || !self.canForgetMissingKeptPod(
+                kept,
+                provider: provider
+            ) {
+                throw StudioError.message("This RunPod account cannot confirm the recovered cloud GPU is gone. "
+                    + "Switch to the account that rented it to manage its unsaved outputs.")
             }
             self.keptPods.removeAll { $0.pod.id == id }
             self.persistKeptPods()
@@ -101,6 +119,7 @@ extension GPUWorkspace {
         }
         if let result = record.result { parts.append("training run \(result.runID)") }
         if let generation = record.generation { parts.append("comparison \(generation.runID)") }
+        if record.adoptedOutputsUnsettled { parts.append("recovered outputs awaiting collection") }
         return parts.joined(separator: " · ")
     }
 

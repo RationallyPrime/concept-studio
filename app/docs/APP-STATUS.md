@@ -6,12 +6,89 @@ The [Qwen-Image-2.1 run](#end-to-end-run-through-the-app-2026-10-14) trained for
 in 1 h 19 min at US$3.99 of GPU cost**. The signed, notarised app handled the full workflow,
 including regularisation, REPA, private publication and automatic idle stop.
 
-Updated 2026-10-25. The shared model table lists **25 models and 26 model/trainer pairings**,
-including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI Toolkit
-pairing; the other unverified models remain under Advanced user. The default GPU images
+Updated 2026-11-30 (`v0.6.0`). The shared model table lists **25 models and 26 model/trainer
+pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
+Toolkit pairing; the other unverified models remain under Advanced user. The default GPU images
 include SeedVR2 restoration and report the services each image can run.
 [Get started](RUNNING.md), explore [captioning](CORE-STATUS.md) and
 [GPU services](../../pod/docs/POD-STATUS.md), or see [published images](../../pod/images/README.md).
+
+## Pod-side spending watchdog and native Apple Photos browser (v0.6.0), 2026-11-30
+
+**Spending caps and idle stops now run directly on watchdog-capable cloud GPUs, custom training
+container images are removed in favour of vetted GHCR images, and Apple Photos opens inside a
+native album browser with optional on-device face matching.**
+
+- **Pod-side spending-cap and idle watchdog (owner decisions T1, T2, T3):**
+  - ConceptStudio detects `GET /health` `"watchdog": true` and `"watchdog_pod_key": bool`,
+    decouples `/health` + watchdog arming/sync from `/services`/logs, reconciles `GET /watchdog`
+    first (adopting tighter `min(local, remote)` caps/idle and remote `outputs_unsettled` holds),
+    saves a tighter operator rental cap on tracked pods, and checks the pod ID, hourly rate, both caps, idle
+    settings, custody hold and current stop authority before reporting offline protection.
+  - **T1 (Pod-scoped key preference & Secure Cloud / vetted-image gating):** Prefers pod-scoped
+    `RUNPOD_API_KEY` captured in agent memory at startup (`stop_credential_source = "pod_env"`,
+    stripped from all child envs). Otherwise transmits the client RunPod key via `PUT /watchdog`
+    **only** after live provider verification confirms ownership under the active key, **Secure
+    Cloud**, and a vetted `ghcr.io/rationallyprime/concept-captioner-pod-*` image, over a
+    no-redirect HTTP transport (`NoRedirectHTTPTransport` refusing 307/308 redirects). Community
+    Cloud, unknown-cloud and non-vetted-image pods never receive a client key and arm for local
+    service stop only while the Mac owns pod-level stop; Mac-side guards stay active as a fallback
+    in all modes.
+  - **T2 (Offline completion & disk custody):** When training finishes while ConceptStudio is
+    closed or the Mac sleeps, the pod stops after its idle limit and preserves the trained model on
+    the pod's disk/volume until reconnection; `AppLifetime` Close/Quit copy discloses this behavior
+    with Stop remaining default. When the Mac is connected, it renews the idle hold for unsaved
+    outputs. RunPod's terminal receipt is the matching pod in state `EXITED`. If the Mac missed
+    the stop, the app reserves the possible additional GPU cost against the rental's cap. Reported
+    GPU billing buckets narrow the estimate. A new allowance requires confirmation.
+  - **T3 (Vetted GHCR images only):** Removed custom training container image UI and overrides
+    (`podImage` default cleared); ConceptStudio exclusively uses its pre-built vetted GHCR images.
+- **Native Apple Photos browser (`PHPhotoLibrary`, `c2` audit hardening):**
+  - **Apple Photos…** on Images opens a native album browser covering Smart Albums (Recents,
+    Favorites, Selfies, Videos, Screenshots), User Albums, nested folders and shared albums, with
+    `All`/`Photos`/`Videos` filtering, batch selection, album provenance bound strictly to the
+    loaded album snapshot (`Apple Photos · <Album>`), cached per-scan SFace reference embeddings
+    with explicit scored vs. unavailable thumbnail accounting (**Match `<trigger>` faces**),
+    cancellation-propagating off-main PhotoKit fetches, and generation-guarded state cleanup on
+    album switch or sheet dismissal.
+  - `app/ConceptStudio.entitlements` adds `com.apple.security.personal-information.photos-library`.
+    The `.notDetermined` prompt discloses macOS `.readWrite` full library access explicitly (while
+    describing thumbnail reads for browsing and face matching and full-size reads for selected imports).
+    Verified macOS 15 public PhotoKit SDK boundary: `Photos.framework` exposes no `PHPerson`,
+    `PHFace`, or People & Pets smart album, so Apple's out-of-process `PhotosPicker` (**Use system
+    Photos picker (includes People search)**) stays one click away in the sheet header and
+    permission states.
+
+**Automated verification (`c0` full baseline + `c2` Wave 2 branch checks; full `c2` CI gate runs
+against `candidate-v0.6.0-c2`):**
+
+- **`candidate-v0.6.0-c0` full gate (`af6b70e`, base `95868a3` — 2,809 passing tests):**
+  - Swift (`app` + `PrevisCore`, unfiltered): **1,272 passed** (0 failures) — `ConceptCoreTests`
+    276, `ConceptStudioTests` 697, `ShotsMediaTests` 110, `PrevisCore` 189 (5 env-gated
+    Blockout/timing tests skipped).
+  - Python: `pod/agent` **883**, `pod/podctl` **129**, `pod/scripts` **412**, root Python **113**
+    (3 skipped for optional `datasets`).
+  - Pinned static checks (`mise exec`): SwiftLint 0.65.1 strict (`0 violations`), SwiftFormat
+    0.64.1 lint (`0` issues), Ruff 0.17.2 check/format and ty 0.0.91 clean; live Swift ↔ Python
+    `/watchdog` wire-contract round-trip passed with 0 mismatches.
+- **`candidate-v0.6.0-c2` Wave 2 branch receipts prior to full `c2` CI gate:**
+  - `swarm/pod-watchdog` (`441d4f3`): `pod/agent` **892 passed**, `pod/podctl` **138 passed**,
+    Ruff 0.17.2 + ty 0.0.91 clean.
+  - `swarm/apple-photos` (`fd0f51f`): **55 targeted Swift tests** passed across 7 suites,
+    SwiftLint 0.65.1 strict + SwiftFormat 0.64.1 clean.
+  - `swarm/mac-watchdog` (`cf5e783`): **203 targeted Swift tests** passed across 29 suites
+    (including 3/3 clean runs of `PodWatchdogTests|PodWatchdogAuditTests`), SwiftLint 0.65.1 strict
+    + SwiftFormat 0.64.1 clean.
+  - Signed/sandboxed debug bundle (`scripts/build-app.sh debug`): signed with Apple Development,
+    verified with `codesign --verify --strict --verbose=2`, with both
+    `com.apple.security.app-sandbox` and `com.apple.security.personal-information.photos-library`
+    confirmed embedded.
+
+**Live evidence boundary:** These are automated source, wire-contract and signed-bundle checks, not
+live GPU or desktop walkthrough proof. Live Secure Cloud pod self-stop awaits rebuilding/publishing
+pod images with the updated `podagent` and running a bounded GPU check; live `PHPhotoLibrary`
+permission prompts, iCloud asset downloads and desktop interaction await a desktop walkthrough on
+the signed build.
 
 ## Trainer choice, portable comparisons and full-size media, 2026-10-25
 
@@ -237,10 +314,10 @@ about twice the strength. Qwen-Image-2.1 requires a GPU with at least 80 GB.
 
 ## Advanced user switch
 
-**Settings → Advanced user** opens custom servers and images, model and batch controls,
-multiple concepts, caption overrides, starting-model selection and detailed training settings.
-The switch starts off and is remembered per install. Hiding advanced controls preserves their
-values; each screen identifies active non-default settings and where to edit them.
+**Settings → Advanced user** opens custom captioning servers and key-only SSH, model and batch
+controls, multiple concepts, caption overrides, starting-model selection and detailed training
+settings. The switch starts off and is remembered per install. Hiding advanced controls preserves
+their values; each screen identifies active non-default settings and where to edit them.
 
 ## Regularisation images and REPA
 
@@ -327,10 +404,13 @@ name collisions and the app's GPU flow; light/dark renders cover selection and r
 - **Manage projects and storage.** Recent projects retain recoverable entries after access failures.
   Storage controls report usage and clean completed datasets while retaining active inputs and the
   last three resumable datasets. A pruned Hub dataset is restored from its saved exact revision.
-- **Control GPU cost and output custody.** Budget and idle stops, startup reconciliation and
-  pending-output guards run in the Mac app. RunPod secrets deliver Hub and agent credentials to
-  the pod through secret references. Project-contained skills and CLI-compatible job/sidecar
-  formats keep work portable.
+- **Control GPU cost and output custody.** Watchdog-capable Secure Cloud pods enforce spending
+  caps and idle stops directly on the pod (using an in-memory RunPod key, never in pod env or
+  disk); Community Cloud pods arm local service shutdown only while the Mac enforces pod-level
+  stops, and Mac-side guards, startup reconciliation and pending-output checks stay active as a
+  fallback across all modes. RunPod secrets deliver Hub and agent credentials to the pod through
+  secret references. Project-contained skills and CLI-compatible job/sidecar formats keep work
+  portable.
 
 ## Exercised in the native window
 
@@ -356,6 +436,7 @@ Keyboard controls and downloaded media passed the
 
 | Gate | Passing checks |
 | --- | --- |
+| v0.6.0 watchdog & Apple Photos (`af6b70e`), 2026-11-30 | 1,272 Swift (276 Core, 697 Studio, 110 ShotsMedia, 189 PrevisCore); 883 agent, 129 podctl, 412 pod scripts, 113 root Python (2,809 total); SwiftLint 0.65.1 strict, SwiftFormat 0.64.1, Ruff 0.17.2, ty 0.0.91 clean; live Swift↔Python `/watchdog` round-trip; signed/sandboxed debug bundle verified |
 | Local Mapping, photo controls and reports, 2026-10-22 | 399 app + 267 core Swift tests; 753 agent + 375 pod-script tests; strict lint, format and type checks; native signed packaging and four-size/appearance UI renders |
 | Walkthrough/glossary integration, 2026-10-12 | 550 Swift: 289 app + 261 Core; 118 Python reference; 315 pod scripts |
 | Walkthrough/H3/help, 2026-10-11 | 498 Swift: 238 app in 39 suites + 260 Core in 38 suites; 117 Python reference |
@@ -436,9 +517,11 @@ status, and a labelled run budget (PR #17).
 - Record human VoiceOver navigation and signed-build Photos/bookmark behavior across rebuilds.
 - Publish a public download. Developer ID signing, notarisation and stapling are complete.
 
-**Operating requirements:** keep ConceptStudio running and the Mac awake for budget and idle
-stops. Startup reconciliation resumes these guards. Stopped GPU storage continues to accrue
-storage charges. [RUNNING.md](RUNNING.md) covers account, cost and storage operation.
+**Operating requirements:** Secure Cloud GPUs running a watchdog-capable pod image enforce
+spending caps and idle stops on the pod even if the Mac sleeps; keep ConceptStudio running and the
+Mac awake for Community Cloud GPUs and older pod images (and as a fallback). Startup reconciliation
+resumes these guards. Stopped GPU storage continues to accrue storage charges.
+[RUNNING.md](RUNNING.md) covers account, cost and storage operation.
 
 ## Unlocked-Mac follow-up, 2026-10-11
 

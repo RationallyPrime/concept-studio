@@ -59,6 +59,8 @@ actor UnreachableAgentTransport: HTTPTransport {
     private(set) var secretRequests: [String] = []
     private(set) var deletedSecrets: [String] = []
     private(set) var createBodies: [JSONObject] = []
+    private var createdCloud: String?
+    private var createdImage: String?
 
     init(failFirstStop: Bool = false, agentAvailable: Bool = false, inferenceReady: Bool = false, gpuCount: Int = 1) {
         failedFirstStop = !failFirstStop
@@ -166,7 +168,10 @@ actor UnreachableAgentTransport: HTTPTransport {
         }
         if url.path().hasSuffix("/v2/pods"), request.httpMethod == "POST" {
             let created = try JSONValue(parsing: #require(request.httpBody)).objectValue
-            try createBodies.append(#require(created))
+            let unwrapped = try #require(created)
+            createBodies.append(unwrapped)
+            createdCloud = unwrapped["cloud"]?.stringValue
+            createdImage = unwrapped["image"]?.stringValue
             if createFails { return HTTPResponse(status: 500) }
         }
         if url.path().hasSuffix("action") {
@@ -303,9 +308,12 @@ actor UnreachableAgentTransport: HTTPTransport {
             return #"{"pods":["# + listedPods.joined(separator: ",")
                 + #"],"pagination":{"nextCursor":null,"hasNextPage":false}}"#
         }
+        let cloudField = createdCloud.map { ",\"cloud\":\"\($0)\"" } ?? ""
+        let imageField = createdImage.map { ",\"image\":\"\($0)\"" } ?? ""
         return "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
-            + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\","
-            + "\"mounts\":{\"network\":[{\"volumeId\":\"test\",\"path\":\"/workspace\"}]}}"
+            + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\""
+            + cloudField + imageField
+            + ",\"mounts\":{\"network\":[{\"volumeId\":\"test\",\"path\":\"/workspace\"}]}}"
     }
 }
 

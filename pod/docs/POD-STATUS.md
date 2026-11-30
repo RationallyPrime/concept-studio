@@ -6,6 +6,53 @@ the current tags, exact registry digests, compressed sizes and build source. The
 contract is [POD-SPEC.md](POD-SPEC.md); [APP-STATUS](../../app/docs/APP-STATUS.md) records the
 native app's completed workflows.
 
+## Pod-side spending-cap and idle watchdog (v0.6.0), 2026-11-30
+
+**`podagent` and `podctl` now implement hardened pod-side spending-cap and idle-stop enforcement**
+([POD-SPEC.md](POD-SPEC.md) §2.3, §2.15, §8, aligned with owner decisions T1/T2/T3):
+
+- `GET /health` advertises watchdog support, a provider-injected stop credential, and support
+  for renewable output holds.
+- Bearer-authenticated `GET /watchdog`, `PUT /watchdog` (`extra="forbid"`) and `DELETE /watchdog`
+  (rejecting TensorBoard cookies) arm, update and disarm the guard at runtime, returning
+  `stop_confirmed: bool` and `stop_credential_source: "pod_env" | "client" | "none"`.
+  `podctl watchdog {status, arm, disarm}` provides matching CLI controls (reading the RunPod key
+  from an env var, never argv) and verifies the HTTPS pod-agent proxy on port 8800, the pod ID,
+  the vetted image and Secure Cloud ownership through RunPod before sending any account key.
+- **Security, reliability and custody invariants (`c2` audit hardening):**
+  - **T1 (`RUNPOD_API_KEY` startup capture):** `podagent` captures any pod-scoped `RUNPOD_API_KEY`
+    into process memory at startup (stripping it from all child envs), prefers `pod_env`, and falls
+    back to a held `client` key only on 401/403. `DELETE /watchdog` cancels any in-flight stop task
+    immediately, wipes only the client key, and never leaks `pod_env`. Keys are never copied across
+    awaits and are scrubbed from repr, logs, HTTP responses, telemetry, validation/stop errors,
+    disk and child env.
+  - **Production `pod_id` binding & URL pinning:** Outside `PODAGENT_FAKE_GPUS`, key-bearing ops
+    bind strictly to `os.environ["RUNPOD_POD_ID"]` (`400 pod_id_mismatch` before mutating state),
+    and production stop calls pin to RunPod REST v2
+    `POST https://api.runpod.io/v2/pods/{pod_id}/action` (`{"action":"stop"}`, preserving disk,
+    `follow_redirects=False`, `trust_env=False`).
+  - **Hard cap & retry resilience:** Evaluates `estimated_spent_usd >= budget_usd` before acquiring
+    any supervisor lock, bounds graceful shutdown with `asyncio.wait_for`, rejects new starts with
+    `409 watchdog_triggered` until explicit disarm or valid re-arm
+    (`budget_usd > estimated_spent_usd`), keeps spend advancing monotonically while `!stop_confirmed`,
+    and retries RunPod stop on bounded slow backoff (`2s → 5s → 15s → 30s → 60s` cap indefinitely)
+    until the response identifies this pod in state `EXITED`. A conflict triggers a status readback.
+  - **Idle & passive work:** Idle timeouts stop only when keep-running is off, the output hold has
+    cleared or expired, no upload is active, and `supervisor.has_active_non_background_work()` is false
+    (`tensorboard` and `vllm` are passive; activity checks are skipped completely while disarmed).
+    Without any stop credential (`can_self_stop_pod=false`), local GPU services still stop cleanly.
+- **Automated verification:**
+  - `swarm/pod-watchdog` (`441d4f3`, `c2` Wave 2): `pod/agent` **892 passed**
+    (`uv run --extra pod pytest`), `pod/podctl` **138 passed** (`uv run pytest`), Ruff 0.17.2
+    check/format (48 + 5 files) and ty 0.0.91 clean.
+  - Preceding `candidate-v0.6.0-c0` full gate (`af6b70e`, base `95868a3`): 2,809 passing automated
+    tests (`pod/agent` 883, `pod/podctl` 129, `pod/scripts` 412, Swift 1,272, root Python 113) plus
+    live FastAPI `TestClient` ↔ Swift `JSONDecoder` wire-contract round-trip (0 mismatches). Full
+    unfiltered `c2` cross-tree + wire-contract gate runs against immutable `candidate-v0.6.0-c2`.
+- **Live evidence boundary:** Source- and offline-verified only. Published GHCR pod images do not
+  yet include `/watchdog`; live Secure Cloud self-stop awaits rebuilding and publishing updated
+  pod images followed by a bounded GPU check.
+
 ## Current services and follow-up verification
 
 - **Control agent:** authenticated GPU inventory, topology, service supervision, logs and

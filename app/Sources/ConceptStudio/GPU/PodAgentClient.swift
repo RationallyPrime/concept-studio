@@ -109,31 +109,28 @@ struct AgentGPU: Decodable {
 }
 
 protocol PodAgent: Sendable {
+    func health() async throws -> AgentHealth
+    func watchdogStatus() async throws -> PodWatchdogStatus
+    func configureWatchdog(_ request: PodWatchdogRequest) async throws -> PodWatchdogStatus
+    func disarmWatchdog() async throws -> PodWatchdogStatus
     func gpus() async throws -> [AgentGPU]
     func upload(name: String, fileName: String, from file: URL, size: Int64) async throws
     func plan() async throws -> TrainingPlan
     func services() async throws -> [AgentService]
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws
     func stop(_ service: String) async throws
-    /// The trainer log of a run, read from the volume (POD-SPEC 2.8), so it survives an agent restart.
     func runLog(runID: String) async throws -> String
     func latest(runID: String) async throws -> TrainingPoint?
-    /// Every loss point TensorBoard holds for the run (through the agent's authenticated proxy).
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
-    /// Streams one run file to `destination` without holding it in memory.
     func download(runID: String, path: String, to destination: URL) async throws
-    /// The run's training logs (POD-SPEC 2.10a): `trainer.log` and its TensorBoard event files, relative to the run.
     func runLogFiles(runID: String) async throws -> [RunFile]
-    /// Streams one of the run's log files to `destination`.
     func downloadLogFile(runID: String, path: String, to destination: URL) async throws
     func runConfiguration(runID: String) async throws -> AgentRunConfiguration
     func storageUsage() async throws -> AgentStorageUsage
     func serviceLog(_ name: String) async throws -> String
 }
 
-/// Thrown by an agent that cannot report GPU memory, such as one running an older training image.
-/// `GPUWorkspace.verifyGPUMemory` words it for the model being checked.
 struct AgentCannotReportGPUMemory: Error, LocalizedError {
     var errorDescription: String? {
         "This agent cannot report GPU memory. Update its training image."
@@ -141,6 +138,22 @@ struct AgentCannotReportGPUMemory: Error, LocalizedError {
 }
 
 extension PodAgent {
+    func health() async throws -> AgentHealth {
+        AgentHealth(watchdog: false)
+    }
+
+    func watchdogStatus() async throws -> PodWatchdogStatus {
+        throw StudioError.message("This cloud GPU image does not support the cloud-side watchdog.")
+    }
+
+    func configureWatchdog(_: PodWatchdogRequest) async throws -> PodWatchdogStatus {
+        throw StudioError.message("This cloud GPU image does not support the cloud-side watchdog.")
+    }
+
+    func disarmWatchdog() async throws -> PodWatchdogStatus {
+        throw StudioError.message("This cloud GPU image does not support the cloud-side watchdog.")
+    }
+
     func serviceLog(_: String) async throws -> String {
         ""
     }
@@ -199,14 +212,77 @@ struct URLSessionDownloader: FileDownloading {
     }
 }
 
+struct NoRedirectHTTPTransport: HTTPTransport {
+    let session: URLSession
+    let timeout: TimeInterval
+
+    init(session: URLSession = .shared, timeout: TimeInterval = 45) {
+        self.session = session
+        self.timeout = timeout
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        var request = request
+        request.timeoutInterval = timeout
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        var headers: [String: String] = [:]
+        for (name, value) in http.allHeaderFields {
+            guard let name = name as? String, let value = value as? String else { continue }
+            headers[name.lowercased()] = value
+        }
+        return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _: URLSession, task _: URLSessionTask,
+            willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
+}
+
 struct PodAgentClient: PodAgent {
     let baseURL: URL
     let token: String
     let transport: any HTTPTransport
     var downloader: any FileDownloading = URLSessionDownloader()
     var uploader: any FileUploading = URLSessionUploader()
-    /// Direct actions can reach the agent before its first background refresh.
     var onResponse: @Sendable () async throws -> Void = {}
+
+    private var agentTransport: any HTTPTransport {
+        if let urlTransport = transport as? URLSessionTransport {
+            return NoRedirectHTTPTransport(session: urlTransport.session, timeout: urlTransport.timeout)
+        }
+        return transport
+    }
+
+    func health() async throws -> AgentHealth {
+        try await JSONDecoder().decode(AgentHealth.self, from: call("health"))
+    }
+
+    func watchdogStatus() async throws -> PodWatchdogStatus {
+        try await JSONDecoder().decode(PodWatchdogStatus.self, from: call("watchdog"))
+    }
+
+    func configureWatchdog(_ request: PodWatchdogRequest) async throws -> PodWatchdogStatus {
+        let reply = try await response("watchdog", method: "PUT", body: request.jsonObject(), accepting: [400, 409])
+        let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
+        if reply.status == 409, code == "watchdog_stopping" { throw PodWatchdogStoppingError() }
+        if reply.status == 400, code == "pod_id_mismatch" { throw PodWatchdogPodIDMismatchError() }
+        guard (200 ..< 300).contains(reply.status) else {
+            throw Self.failure(reply.status, body: reply.body)
+        }
+        return try JSONDecoder().decode(PodWatchdogStatus.self, from: reply.body)
+    }
+
+    func disarmWatchdog() async throws -> PodWatchdogStatus {
+        try await JSONDecoder().decode(PodWatchdogStatus.self, from: call("watchdog", method: "DELETE"))
+    }
 
     func gpus() async throws -> [AgentGPU] {
         struct Result: Decodable { let gpus: [AgentGPU] }
@@ -229,11 +305,22 @@ struct PodAgentClient: PodAgent {
     }
 
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws {
-        _ = try await call(
+        let reply = try await response(
             "services/\(service)/start",
             method: "POST",
-            body: ["gpus": .array(gpus.map(JSONValue.int)), "params": .object(params)]
+            body: ["gpus": .array(gpus.map(JSONValue.int)), "params": .object(params)],
+            accepting: [409]
         )
+        if reply.status == 409 {
+            let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
+            if code == "watchdog_triggered" {
+                throw StudioError.message(
+                    "The cloud GPU watchdog triggered at your spending limit and blocked starting \(service). "
+                        + "Raise the spending limit or stop the cloud GPU."
+                )
+            }
+            throw Self.failure(reply.status, body: reply.body)
+        }
     }
 
     func stop(_ service: String) async throws {
@@ -346,7 +433,7 @@ struct PodAgentClient: PodAgent {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
-        let response = try await transport.send(request)
+        let response = try await agentTransport.send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             throw Self.failure(response.status, body: response.body)
         }
@@ -380,9 +467,64 @@ actor DemoPodAgent: PodAgent {
     private var runIDs: [String: String] = [:]
     private var ticks = 0
     private let lora = Data("demo LoRA weights".utf8)
+    private var watchdog = PodWatchdogStatus.disarmed
 
     init(count: Int) {
         self.count = count
+    }
+
+    func health() -> AgentHealth {
+        AgentHealth(watchdog: true, renewableOutputHold: true, scopedBudgets: true)
+    }
+
+    func watchdogStatus() -> PodWatchdogStatus {
+        watchdog
+    }
+
+    func configureWatchdog(_ request: PodWatchdogRequest) -> PodWatchdogStatus {
+        guard request.enabled else {
+            watchdog = .disarmed
+            return watchdog
+        }
+        if !request.preservesRunCeiling, request.runStopAtUSD == nil, let id = request.runBudgetID,
+           id != watchdog.runBudgetID { return watchdog }
+        if let claim = request.runClaim, claim.previousRunID != watchdog.runBudgetID { return watchdog }
+        if !request.preservesRunCeiling, request.runClaim == nil, request.runStopAtUSD != nil,
+           watchdog.runStopAtUSD != nil, request.runBudgetID != watchdog.runBudgetID { return watchdog }
+        let spent = max(watchdog.estimatedSpentUSD, request.spentBeforeArmUSD ?? 0)
+        let requested = request.budgetUSD ?? watchdog.rentalBudgetUSD ?? 0
+        let rental = request.allowRentalBudgetIncrease ? requested : min(
+            watchdog.rentalBudgetUSD ?? requested,
+            requested
+        )
+        let runCeiling = request.preservesRunCeiling ? watchdog.runStopAtUSD : request.runStopAtUSD
+        let budget = min(rental, runCeiling ?? rental)
+        watchdog = PodWatchdogStatus(
+            armed: true,
+            state: "armed",
+            budgetUSD: budget,
+            rentalBudgetUSD: rental,
+            runStopAtUSD: runCeiling,
+            runBudgetID: request.preservesRunCeiling ? watchdog
+                .runBudgetID : (runCeiling == nil ? nil : request.runBudgetID),
+            spentBeforeArmUSD: request.spentBeforeArmUSD ?? watchdog.spentBeforeArmUSD,
+            hourlyRateUSD: request.hourlyRateUSD ?? watchdog.hourlyRateUSD,
+            estimatedSpentUSD: spent,
+            remainingUSD: max(0, budget - spent),
+            idleSeconds: request.resetIdle == true ? 0 : watchdog.idleSeconds,
+            idleMinutes: request.idleMinutes ?? watchdog.idleMinutes ?? 15,
+            keepRunningWhenIdle: request.keepRunningWhenIdle ?? watchdog.keepRunningWhenIdle,
+            outputsUnsettled: request.outputsUnsettled ?? watchdog.outputsUnsettled,
+            renewOutputHold: request.renewOutputHold == true,
+            podID: request.podID ?? watchdog.podID,
+            canSelfStopPod: false
+        )
+        return watchdog
+    }
+
+    func disarmWatchdog() -> PodWatchdogStatus {
+        watchdog = .disarmed
+        return watchdog
     }
 
     func storageUsage() -> AgentStorageUsage {

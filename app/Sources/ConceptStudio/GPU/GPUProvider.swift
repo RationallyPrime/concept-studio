@@ -2,19 +2,19 @@ import ConceptCore
 import Foundation
 import Security
 
-/// RunPod's two pod clouds. Network volumes (saved storage) exist only in Secure Cloud data centres.
-enum GPUCloud: String, Sendable {
+enum GPUCloud: String, Codable, Sendable {
     case secure = "SECURE"
     case community = "COMMUNITY"
 
-    /// Whether a pod in this cloud may hold the person's Hugging Face token. Community Cloud pods run on
-    /// independent hosts' machines, so the token stays off them.
     var receivesHubToken: Bool {
+        self == .secure
+    }
+
+    var trustsAccountCredentials: Bool {
         self == .secure
     }
 }
 
-/// How much stock RunPod reports for a GPU, best first.
 enum GPUStock: Int, Comparable, Sendable {
     case high, medium, low, none
 
@@ -32,23 +32,17 @@ enum GPUStock: Int, Comparable, Sendable {
     }
 }
 
-/// One GPU type in one cloud, with that cloud's price and stock. A type RunPod offers in both clouds
-/// is two offers, told apart by `id`.
 struct GPUOffer: Identifiable {
     struct Location: Decodable {
         let id: String
         let availability: String
     }
 
-    /// RunPod's GPU type id, sent when renting.
     let gpuID: String
     let cloud: GPUCloud
     let name: String
-    /// Graphics memory per GPU, in decimal GB.
     let memory: Int
-    /// US dollars per GPU per hour.
     let price: Double
-    /// The most GPUs of this type one pod can have.
     let maxCount: Int
     var dataCenters: [Location]?
 
@@ -69,14 +63,12 @@ struct GPUOffer: Identifiable {
         "\(cloud.rawValue)/\(gpuID)"
     }
 
-    /// Stock in one data centre, or the best stock in any when `dataCenter` is nil.
     func stock(in dataCenter: String? = nil) -> GPUStock {
         (dataCenters ?? []).filter { dataCenter == nil || $0.id == dataCenter }
             .map { GPUStock($0.availability) }.min() ?? .none
     }
 }
 
-/// One element of `GET /v2/catalog/gpus`. Price and count are per cloud; stock is for the cloud queried.
 private struct CatalogGPU: Decodable {
     struct PerCloud<Value: Decodable>: Decodable {
         let secure: Value?
@@ -96,7 +88,6 @@ private struct CatalogGPU: Decodable {
     let maxCount: PerCloud<Int>?
     let dataCenters: [GPUOffer.Location]?
 
-    /// The offer in `cloud`; nil when RunPod does not rent this GPU there.
     func offer(in cloud: GPUCloud) -> GPUOffer? {
         guard (cloud == .secure ? secure : community) == true, let price = price?[cloud], price > 0,
               let maxCount = maxCount?[cloud], maxCount > 0 else { return nil }
@@ -115,8 +106,6 @@ struct GPUVolume: Identifiable, Codable {
     var type: String?
 }
 
-/// A pod as the provider reports it. Every field added after the first release is optional so a
-/// record saved by an older build still decodes (startup recovery depends on it).
 struct RentedPod: Identifiable, Codable {
     struct GPUs: Codable { let count: Int }
     struct Mounts: Codable { let network: [PodNetworkMount]? }
@@ -127,17 +116,28 @@ struct RentedPod: Identifiable, Codable {
     let gpu: GPUs
     var name: String?
     var mounts: Mounts?
+    var cloud: String?
+    var image: String?
 
-    init(id: String, status: String, cost: Double, gpu: GPUs, name: String? = nil, mounts: Mounts? = nil) {
+    init(
+        id: String, status: String, cost: Double, gpu: GPUs,
+        name: String? = nil, mounts: Mounts? = nil, cloud: String? = nil,
+        image: String? = nil
+    ) {
         self.id = id
         self.status = status
         self.cost = cost
         self.gpu = gpu
         self.name = name
         self.mounts = mounts
+        self.cloud = cloud
+        self.image = image
     }
 
-    /// The network volume mounted at /workspace, when the provider reports it.
+    var resolvedCloud: GPUCloud? {
+        cloud.flatMap { GPUCloud(rawValue: $0.uppercased()) }
+    }
+
     var volumeID: String? {
         mounts?.network?.first?.volumeId
     }
@@ -146,7 +146,6 @@ struct RentedPod: Identifiable, Codable {
         !["EXITED", "ERROR", "TERMINATED"].contains(status)
     }
 
-    /// Pods this app creates are named `ConceptStudio-<project>`; earlier builds used the bare prefix.
     var isFromThisApp: Bool {
         name.map(PodNaming.isFromThisApp) ?? false
     }
@@ -170,8 +169,6 @@ struct PodNetworkMount: Codable {
     let volumeId: String
 }
 
-/// The ports the app publishes on every pod (POD-SPEC §1). Which URL reaches a port is the
-/// provider's business, not the workspace's.
 enum PodPort {
     static let agent = 8800
     static let inference = 8000
@@ -197,24 +194,14 @@ struct PodCreation {
     let offer: GPUOffer
     let count: Int
     let image: String
-    /// Lowest host CUDA version the image's wheels run on, as `major.minor`.
     let minCudaVersion: String
     let volume: GPUVolume?
-    /// The environment the container boots with. Credentials are never literal here: the
-    /// workspace stores them as account secrets first and passes `PodSecrets.reference` values.
     let env: [String: String]
 }
 
-/// RunPod account secrets stand in for credentials in a pod's environment. A pod listing returns
-/// `env` verbatim, so a literal token there is readable by anyone who can read the account; a
-/// `{{ RUNPOD_SECRET_<name> }}` placeholder is substituted only inside the container when it
-/// boots, and a secret's value can never be read back (`account/secrets` in the v2 schema).
 enum PodSecrets {
-    /// The user's Hub token, rewritten before every rental so a rotated token takes effect.
     static let hubTokenName = "conceptstudio_hf_token"
-    /// The optional Logfire write token, rewritten before every rental like the Hub token.
     static let diagnosticsTokenName = "conceptstudio_logfire_token"
-    /// One agent bearer per pod, deleted when the pod is removed.
     static let agentPrefix = "conceptstudio_agent_"
     private static let marker = "RUNPOD_SECRET_"
 
@@ -222,7 +209,6 @@ enum PodSecrets {
         "{{ \(marker)\(name) }}"
     }
 
-    /// The secret a placeholder names; nil for a literal value.
     static func referencedName(in value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespaces)
         guard trimmed.hasPrefix("{{"), trimmed.hasSuffix("}}") else { return nil }
@@ -231,7 +217,6 @@ enum PodSecrets {
         return String(inner.dropFirst(marker.count))
     }
 
-    /// `conceptstudio_agent_` plus 96 random bits, hex encoded.
     static func newAgentSecretName() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 12)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
@@ -246,25 +231,17 @@ protocol GPUProvider: Sendable {
     func volumes() async throws -> [GPUVolume]
     func create(_ request: PodCreation) async throws -> RentedPod
     func status(id: String) async throws -> RentedPod
-    /// Whether the account behind the current key has this pod, in any state. False only on "not found".
     func exists(id: String) async throws -> Bool
-    /// Every pod on the account this app created (named `ConceptStudio…`), any status. Throws when
-    /// the account cannot be listed or one of this app's pods cannot be read.
     func list() async throws -> [RentedPod]
-    func start(id: String) async throws
+    func start(id: String) async throws -> RentedPod?
     func stop(id: String) async throws
     func terminate(id: String) async throws
-    /// The HTTPS URL that reaches `port` on the pod.
     func url(for pod: RentedPod, port: Int) -> URL
-    /// Writes `value` under `name` in the account's secret store, replacing an existing value.
     func storeSecret(name: String, value: String) async throws
-    /// Removes the named secret. A secret that does not exist is not an error.
     func deleteSecret(name: String) async throws
-    /// Secrets whose name starts with `prefix` that no pod on the account, in any state, references.
     func orphanedSecrets(prefix: String) async throws -> [String]
 }
 
-/// One page of `GET /v2/pods`, decoded as whatever the caller needs from each pod.
 private struct PodPage<Entry: Decodable>: Decodable {
     struct Pagination: Decodable {
         let nextCursor: String?
@@ -275,18 +252,13 @@ private struct PodPage<Entry: Decodable>: Decodable {
     let pagination: Pagination?
 }
 
-/// Uses RunPod's REST v2 schema, fetched from api.runpod.io/v2/openapi.json on 2026-10-10 and
-/// re-read 2026-10-11 for `GET /v2/pods` (cursor-paginated, newest first, with `name` and `mounts`).
 struct RunPodProvider: GPUProvider {
-    /// The persistent pod disk a computer gets when it is rented without saved storage.
     static let podDiskGB = 300
 
     let key: String
     let transport: any HTTPTransport
     private let origin = URL(string: "https://api.runpod.io/v2")!
 
-    /// Both clouds' offers, cheapest first. Stock differs per cloud, so each cloud is asked separately.
-    /// Community Cloud is opt-in, so its catalog failing leaves the Secure Cloud offers standing.
     func offers(count: Int, minCudaVersion: String) async throws -> [GPUOffer] {
         async let secure = catalog(.secure, count: count, minCudaVersion: minCudaVersion)
         async let community = catalog(.community, count: count, minCudaVersion: minCudaVersion)
@@ -352,6 +324,47 @@ struct RunPodProvider: GPUProvider {
         try await JSONDecoder().decode(RentedPod.self, from: call("pods/\(id)"))
     }
 
+    func reportedOfflineGPUCharges(
+        podID: String, interval: SavedPod.OfflineGPUCharges
+    ) async throws -> (total: Double, highestHourlyCharge: Double) {
+        struct Record: Decodable {
+            let podId: String
+            let startTime: Date
+            let endTime: Date
+            let gpuAmount: Double
+        }
+        struct Response: Decodable { let records: [Record] }
+        let first = Date(timeIntervalSince1970: ceil(interval.lastRunningAt.timeIntervalSince1970 / 3600) * 3600)
+        let last = Date(timeIntervalSince1970: floor(interval.firstStoppedAt.timeIntervalSince1970 / 3600) * 3600)
+        guard first < last else { return (0, 0) }
+        let data = try await call("billing/pods", query: [
+            URLQueryItem(name: "podId", value: podID),
+            URLQueryItem(name: "bucketSize", value: "hour"),
+            URLQueryItem(name: "startTime", value: first.formatted(.iso8601)),
+            URLQueryItem(name: "endTime", value: last.formatted(.iso8601)),
+        ])
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            if let date = try? Date(text, strategy: .iso8601) { return date }
+            return try Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        let records = try decoder.decode(Response.self, from: data).records
+        var seen = Set<Date>()
+        var charged = 0.0
+        var highestHourlyCharge = 0.0
+        for record in records {
+            guard record.podId == podID, record.startTime >= first, record.endTime <= last,
+                  record.startTime.timeIntervalSince(first).truncatingRemainder(dividingBy: 3600) == 0,
+                  record.endTime.timeIntervalSince(record.startTime) == 3600,
+                  record.gpuAmount.isFinite, record.gpuAmount >= 0, seen.insert(record.startTime).inserted
+            else { throw StudioError.message("RunPod returned inconsistent hourly GPU billing records.") }
+            charged += record.gpuAmount
+            highestHourlyCharge = max(highestHourlyCharge, record.gpuAmount)
+        }
+        return (charged, highestHourlyCharge)
+    }
+
     func exists(id: String) async throws -> Bool {
         try await response("pods/\(id)", accepting: [404]).status != 404
     }
@@ -379,8 +392,10 @@ struct RunPodProvider: GPUProvider {
         return entries
     }
 
-    func start(id: String) async throws {
-        _ = try await call("pods/\(id)/action", method: "POST", body: ["action": .string("start")])
+    func start(id: String) async throws -> RentedPod? {
+        let data = try await call("pods/\(id)/action", method: "POST", body: ["action": .string("start")])
+        guard let updated = try? JSONDecoder().decode(RentedPod.self, from: data), updated.id == id else { return nil }
+        return updated
     }
 
     func stop(id: String) async throws {
@@ -514,7 +529,7 @@ actor DemoGPUProvider: GPUProvider {
         let pod = RentedPod(
             id: "demo-\(nextID)", status: "RUNNING",
             cost: request.offer.price * Double(request.count), gpu: .init(count: request.count),
-            name: request.name
+            name: request.name, cloud: request.offer.cloud.rawValue, image: request.image
         )
         pods[pod.id] = pod
         return pod
@@ -533,9 +548,11 @@ actor DemoGPUProvider: GPUProvider {
         Array(pods.values)
     }
 
-    func start(id: String) throws {
+    func start(id: String) throws -> RentedPod? {
         let pod = try status(id: id)
-        pods[id] = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        let updated = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        pods[id] = updated
+        return updated
     }
 
     func stop(id: String) throws {

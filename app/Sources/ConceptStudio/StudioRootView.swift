@@ -265,7 +265,7 @@ struct StudioRootView: View {
             }
             Spacer(minLength: 16)
             if session.gpu.hasRunningPod || session.gpu.isStopping {
-                Text("GPU spend · \(StudioMoney.format(session.gpu.elapsedCost))")
+                Text("GPU spend · \(session.gpu.estimatedSpendText)")
                     .font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(InstantPrint.frameItem)
                     .padding(.trailing, 14)
                 Button(session.gpu.isStopping ? "Stopping…" : "Stop everything") { session.requestStopEverything() }

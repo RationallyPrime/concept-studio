@@ -84,7 +84,22 @@ extension StudioSession {
         })
     }
 
-    func importPhotoLoaders(_ loaders: [@MainActor () async throws -> PickedPhoto?]) {
+    func importPhotoLibraryAssets(
+        _ assets: [PhotoLibraryAsset],
+        albumTitle: String?,
+        using client: any PhotoLibraryClient
+    ) {
+        guard !assets.isEmpty, !demoMode else { return }
+        importPhotoLoaders(
+            assets.map { asset in { try await client.exportAsset(asset) } },
+            origin: PhotoImportOrigin.label(albumTitle: albumTitle)
+        )
+    }
+
+    func importPhotoLoaders(
+        _ loaders: [@MainActor () async throws -> PickedPhoto?],
+        origin: String = "Apple Photos"
+    ) {
         guard !loaders.isEmpty, let project else { return }
         let directory = project.directory
         let initialCount = project.images.count
@@ -95,12 +110,13 @@ extension StudioSession {
                     self.startImageAnalysis()
                 }
             }
-            self.message = try await self.runPhotoImportBatch(loaders).message
+            self.message = try await self.runPhotoImportBatch(loaders, origin: origin).message
         }
     }
 
     func runPhotoImportBatch(
-        _ loaders: [@MainActor () async throws -> PickedPhoto?]
+        _ loaders: [@MainActor () async throws -> PickedPhoto?],
+        origin: String = "Apple Photos"
     ) async throws -> PhotoImportSummary {
         var summary = PhotoImportSummary()
         guard let directory = project?.directory else { return summary }
@@ -134,7 +150,7 @@ extension StudioSession {
                 do {
                     // The transfer owns its temporary video until the project has copied it.
                     _ = try withExtendedLifetime(picked) {
-                        try project?.importMedia(media.content, name: media.name, origin: "Apple Photos")
+                        try project?.importMedia(media.content, name: media.name, origin: origin)
                     }
                 } catch is CancellationError {
                     throw CancellationError()

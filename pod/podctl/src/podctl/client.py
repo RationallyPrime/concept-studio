@@ -110,6 +110,7 @@ class AgentClient:
             headers={"Authorization": f"Bearer {token}"},
             timeout=httpx.Timeout(timeout, connect=10.0),
             transport=transport,
+            follow_redirects=False,
         )
 
     def close(self) -> None:
@@ -155,6 +156,15 @@ class AgentClient:
 
     def health(self) -> dict[str, Any]:
         return self._call("GET", "/health")
+
+    def watchdog(self) -> dict[str, Any]:
+        return self._call("GET", "/watchdog")
+
+    def arm_watchdog(self, config: dict[str, Any]) -> dict[str, Any]:
+        return self._call("PUT", "/watchdog", json=config)
+
+    def disarm_watchdog(self) -> dict[str, Any]:
+        return self._call("DELETE", "/watchdog")
 
     def gpus(self) -> dict[str, Any]:
         return self._call("GET", "/gpus")

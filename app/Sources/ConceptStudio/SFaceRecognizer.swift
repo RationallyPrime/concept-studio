@@ -6,6 +6,11 @@ import ImageIO
 import OnnxRuntimeBindings
 import Vision
 
+struct PreparedFaceReferences: Sendable {
+    let embeddings: [String: [Float]]
+    let warnings: [String: [String]]
+}
+
 /// Native, on-device identity inference. Only the public model file is downloaded;
 /// photos and embeddings stay on this Mac.
 actor SFaceRecognizer {
@@ -27,7 +32,7 @@ actor SFaceRecognizer {
         self.policy = policy
     }
 
-    func recognize(images: [URL], references: [String: URL]) async throws -> FaceRecognitionBatch {
+    func prepareReferences(_ references: [String: URL]) async throws -> PreparedFaceReferences {
         guard !references.isEmpty else {
             throw StudioError.message("Choose a reference photo for each person in Concepts first.")
         }
@@ -51,16 +56,29 @@ actor SFaceRecognizer {
         guard !embeddings.isEmpty else {
             throw StudioError.message("The reference faces need review. Choose clear, upright photos with one face.")
         }
+        return PreparedFaceReferences(embeddings: embeddings, warnings: referenceWarnings)
+    }
+
+    func recognize(images: [URL], prepared: PreparedFaceReferences) async throws -> FaceRecognitionBatch {
+        guard !prepared.embeddings.isEmpty else {
+            throw StudioError.message("The reference faces need review. Choose clear, upright photos with one face.")
+        }
+        try await prepareModel()
         var samples: [String: FaceRecognitionResult] = [:]
         for url in images {
             try Task.checkCancellation()
             if Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
-                samples[url.lastPathComponent] = try await recognizeClip(url, embeddings: embeddings)
+                samples[url.lastPathComponent] = try await recognizeClip(url, embeddings: prepared.embeddings)
             } else {
-                samples[url.lastPathComponent] = try recognize(Self.image(url), embeddings: embeddings)
+                samples[url.lastPathComponent] = try recognize(Self.image(url), embeddings: prepared.embeddings)
             }
         }
-        return FaceRecognitionBatch(samples: samples, referenceWarnings: referenceWarnings)
+        return FaceRecognitionBatch(samples: samples, referenceWarnings: prepared.warnings)
+    }
+
+    func recognize(images: [URL], references: [String: URL]) async throws -> FaceRecognitionBatch {
+        let prepared = try await prepareReferences(references)
+        return try await recognize(images: images, prepared: prepared)
     }
 
     private func recognizeClip(_ url: URL, embeddings: [String: [Float]]) async throws -> FaceRecognitionResult {
