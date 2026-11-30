@@ -269,23 +269,40 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
     }
 
     public var visualTokensRefPack: Int {
-        receipt.visualTokensRefPack
+        artifactURL(for: .refpackVisual) != nil ? receipt.visualTokensRefPack : 0
     }
 
     public var visualTokensRefMod: Int {
-        receipt.visualTokensRefMod
+        artifactURL(for: .refmod) != nil ? receipt.visualTokensRefMod : 0
     }
 
     public var audioTokens: Int {
-        receipt.audioTokens
+        hasRefPackAudio || refModIncludesAudio ? receipt.audioTokens : 0
+    }
+
+    public var hasRefPackAudio: Bool {
+        artifactURL(for: .refpackAudio) != nil
+    }
+
+    public var hasRefMod: Bool {
+        artifactURL(for: .refmod) != nil
+    }
+
+    public var refModIncludesAudio: Bool {
+        guard let refmod = artifact(for: .refmod), artifactURL(for: .refmod) != nil else { return false }
+        return refmod.entryKinds.contains(.audio) || (receipt.role == .audio && receipt.audioTokens > 0)
     }
 
     public var totalTokensRefPack: Int {
-        receipt.visualTokensRefPack + receipt.audioTokens
+        let refpackAudio = hasRefPackAudio ? (artifact(for: .refpackAudio)?.tokens ?? 0) : 0
+        let effectiveAudio = hasRefPackAudio ? (refpackAudio > 0 ? refpackAudio : receipt.audioTokens) : 0
+        return visualTokensRefPack + effectiveAudio
     }
 
     public var totalTokensRefMod: Int {
-        receipt.visualTokensRefMod + receipt.audioTokens
+        guard let refmod = artifact(for: .refmod), artifactURL(for: .refmod) != nil else { return 0 }
+        let computed = receipt.visualTokensRefMod + (refModIncludesAudio ? receipt.audioTokens : 0)
+        return computed > 0 ? computed : refmod.tokens
     }
 
     public init(receipt: ReferenceAssetReceipt, buildDirectory: URL) {
@@ -300,7 +317,7 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
     public func artifactURL(for kind: ReferenceAssetArtifact.Kind) -> URL? {
         guard let artifact = artifact(for: kind),
               let url = ReferenceAssetCatalog.safeRelativeURL(artifact.path, base: buildDirectory),
-              FileManager.default.fileExists(atPath: url.path)
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         else { return nil }
         return url
     }
@@ -346,18 +363,19 @@ public enum ReferenceAssetCatalog {
 
     /// Scans `folder` for the latest valid `receipt.json` per `<slug>`, sorted by display name then slug.
     public static func scan(in folder: URL) -> [ReferenceAssetRecord] {
+        let canonicalRoot = folder.resolvingSymlinksInPath().standardizedFileURL
         guard let topEntries = try? FileManager.default.contentsOfDirectory(
-            at: folder,
+            at: canonicalRoot,
             includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles]
         ) else { return [] }
 
         var candidates: [String: [(record: ReferenceAssetRecord, sortKey: String, modified: Date)]] = [:]
-        for entry in topEntries where isDirectory(entry) {
+        for entry in topEntries where isConfinedDirectory(entry, within: canonicalRoot) {
             let folderName = entry.lastPathComponent
             if folderName == "audio" || folderName == "bundles" { continue }
-            for buildDir in receiptDirectories(under: entry) {
-                if let loaded = loadReceiptRecord(in: buildDir) {
+            for buildDir in receiptDirectories(under: entry, within: canonicalRoot) {
+                if let loaded = loadReceiptRecord(in: buildDir, within: canonicalRoot) {
                     candidates[loaded.record.slug, default: []].append(loaded)
                 }
             }
@@ -374,7 +392,12 @@ public enum ReferenceAssetCatalog {
 
     /// Scans `folder` (and `folder/bundles/`) for `.references.safetensors` bundles with valid metadata.
     public static func scanBundles(in folder: URL) -> [ReferenceBundleRecord] {
-        let directories = [folder, folder.appendingPathComponent("bundles", isDirectory: true)]
+        let canonicalRoot = folder.resolvingSymlinksInPath().standardizedFileURL
+        var directories = [canonicalRoot]
+        let bundlesDir = canonicalRoot.appendingPathComponent("bundles", isDirectory: true)
+        if isConfinedDirectory(bundlesDir, within: canonicalRoot) {
+            directories.append(bundlesDir)
+        }
         var records: [ReferenceBundleRecord] = []
         var seen: Set<String> = []
         for directory in directories {
@@ -382,6 +405,7 @@ public enum ReferenceAssetCatalog {
                 at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) else { continue }
             for file in files where file.lastPathComponent.hasSuffix(".references.safetensors") {
+                guard isConfinedFile(file, within: canonicalRoot) else { continue }
                 if let bundle = parseBundle(at: file), seen.insert(bundle.slug).inserted {
                     records.append(bundle)
                 }
@@ -401,13 +425,25 @@ public enum ReferenceAssetCatalog {
         return cleaned
     }
 
+    /// Resolves `relativePath` inside `base`, rejecting traversal segments and symlinks escaping `base`.
     static func safeRelativeURL(_ relativePath: String, base: URL) -> URL? {
         guard !relativePath.isEmpty, !relativePath.hasPrefix("/"),
               !relativePath.contains("\\"), !relativePath.contains("\0")
         else { return nil }
         let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.contains(".."), !parts.contains(""), !parts.contains(".") else { return nil }
-        return parts.reduce(base) { $0.appendingPathComponent(String($1)) }
+        let manager = FileManager.default
+        let canonicalRoot = base.resolvingSymlinksInPath().standardizedFileURL
+        var current = canonicalRoot
+        for part in parts {
+            current.appendPathComponent(String(part))
+            if (try? manager.destinationOfSymbolicLink(atPath: current.path)) != nil {
+                return nil
+            }
+        }
+        let resolved = current.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return nil }
+        return resolved
     }
 
     static func normalizedSlug(_ raw: String?) -> String? {
@@ -415,20 +451,30 @@ public enum ReferenceAssetCatalog {
         return trimmed
     }
 
-    private static func isDirectory(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+    private static func isConfinedDirectory(_ url: URL, within canonicalRoot: URL) -> Bool {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return false }
+        return (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
-    private static func receiptDirectories(under slugFolder: URL) -> [URL] {
+    private static func isConfinedFile(_ url: URL, within canonicalRoot: URL) -> Bool {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil else { return false }
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(canonicalRoot.path + "/") else { return false }
+        return (try? resolved.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+    }
+
+    private static func receiptDirectories(under slugFolder: URL, within canonicalRoot: URL) -> [URL] {
         var dirs: [URL] = []
-        if FileManager.default.fileExists(atPath: slugFolder.appendingPathComponent("receipt.json").path) {
+        if isConfinedFile(slugFolder.appendingPathComponent("receipt.json"), within: canonicalRoot) {
             dirs.append(slugFolder)
         }
         if let children = try? FileManager.default.contentsOfDirectory(
             at: slugFolder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
         ) {
-            for child in children where isDirectory(child) {
-                if FileManager.default.fileExists(atPath: child.appendingPathComponent("receipt.json").path) {
+            for child in children where isConfinedDirectory(child, within: canonicalRoot) {
+                if isConfinedFile(child.appendingPathComponent("receipt.json"), within: canonicalRoot) {
                     dirs.append(child)
                 }
             }
@@ -437,23 +483,26 @@ public enum ReferenceAssetCatalog {
     }
 
     private static func loadReceiptRecord(
-        in buildDir: URL
+        in buildDir: URL,
+        within canonicalRoot: URL
     ) -> (record: ReferenceAssetRecord, sortKey: String, modified: Date)? {
         let receiptURL = buildDir.appendingPathComponent("receipt.json")
-        guard let data = try? Data(contentsOf: receiptURL),
+        guard isConfinedFile(receiptURL, within: canonicalRoot),
+              let data = try? Data(contentsOf: receiptURL),
               let receipt = try? JSONDecoder().decode(ReferenceAssetReceipt.self, from: data),
               receipt.schemaVersion == ReferenceAssetReceipt.supportedSchemaVersion,
               !receipt.slug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
-        let record = ReferenceAssetRecord(receipt: receipt, buildDirectory: buildDir)
+        let canonicalBuild = buildDir.resolvingSymlinksInPath().standardizedFileURL
+        let record = ReferenceAssetRecord(receipt: receipt, buildDirectory: canonicalBuild)
         let hasValidArtifact = receipt.artifacts.contains { artifact in
-            guard let url = safeRelativeURL(artifact.path, base: buildDir) else { return false }
-            return FileManager.default.fileExists(atPath: url.path)
+            guard let url = safeRelativeURL(artifact.path, base: canonicalBuild) else { return false }
+            return isConfinedFile(url, within: canonicalRoot)
         }
         guard hasValidArtifact else { return nil }
         let modified = (try? receiptURL.resourceValues(forKeys: [.contentModificationDateKey])
             .contentModificationDate) ?? .distantPast
-        return (record, "\(receipt.createdAt ?? "")|\(buildDir.lastPathComponent)", modified)
+        return (record, "\(receipt.createdAt ?? "")|\(canonicalBuild.lastPathComponent)", modified)
     }
 
     private static func parseBundle(at url: URL) -> ReferenceBundleRecord? {
@@ -480,59 +529,5 @@ public enum ReferenceAssetCatalog {
             )
         }
         return ReferenceBundleRecord(slug: slug, url: url, target: refs["target"] as? String, groups: groups)
-    }
-}
-
-/// Validates and reads the JSON header of a `.safetensors` container without loading tensor payloads into RAM.
-public enum SafetensorsHeader {
-    private static let maxHeaderBytes: UInt64 = 64 * 1024 * 1024
-
-    public struct Parsed: Sendable {
-        public var headerByteCount: UInt64
-        public var tensorNames: [String]
-        public var metadata: [String: String]
-    }
-
-    public enum ReadError: Error, LocalizedError, Sendable {
-        case unreadable, emptyOrTruncated, invalidHeaderLength, invalidJSONObject, emptyHeader
-
-        public var errorDescription: String? {
-            switch self {
-            case .unreadable: "couldn't be opened."
-            case .emptyOrTruncated: "is empty or truncated."
-            case .invalidHeaderLength: "has an invalid safetensors header length."
-            case .invalidJSONObject: "has a safetensors header that isn't a JSON object."
-            case .emptyHeader: "has an empty safetensors header."
-            }
-        }
-    }
-
-    public static func read(at url: URL) throws -> Parsed {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
-        guard let fileSizeNumber = attributes?[.size] as? NSNumber else { throw ReadError.unreadable }
-        let fileSize = fileSizeNumber.uint64Value
-        guard fileSize >= 8 else { throw ReadError.emptyOrTruncated }
-        guard let handle = try? FileHandle(forReadingFrom: url) else { throw ReadError.unreadable }
-        defer { try? handle.close() }
-        guard let prefix = try? handle.read(upToCount: 8), prefix.count == 8 else {
-            throw ReadError.emptyOrTruncated
-        }
-        var headerLength: UInt64 = 0
-        for (shift, byte) in prefix.enumerated() {
-            headerLength |= UInt64(byte) << UInt64(shift * 8)
-        }
-        guard headerLength > 0, headerLength <= maxHeaderBytes, headerLength <= fileSize - 8 else {
-            throw ReadError.invalidHeaderLength
-        }
-        guard let headerData = try? handle.read(upToCount: Int(headerLength)),
-              UInt64(headerData.count) == headerLength
-        else { throw ReadError.emptyOrTruncated }
-        guard let object = try? JSONSerialization.jsonObject(with: headerData) as? [String: Any] else {
-            throw ReadError.invalidJSONObject
-        }
-        guard !object.isEmpty else { throw ReadError.emptyHeader }
-        let metadata = object["__metadata__"] as? [String: String] ?? [:]
-        let tensorNames = object.keys.filter { $0 != "__metadata__" }.sorted()
-        return Parsed(headerByteCount: headerLength, tensorNames: tensorNames, metadata: metadata)
     }
 }

@@ -111,11 +111,7 @@ struct ShotsShotInspector: View {
     private func brokenTagWarnings(for prompt: ShotPrompt) -> [String] {
         guard let scene = store.currentScene else { return [] }
         let map = currentReferenceMap(for: scene, shot: shot)
-        let validTags = map?.allValidNativeTags ?? []
-        return ShotPromptCompiler.nativeTags(in: prompt.text).compactMap { tag in
-            validTags.contains(tag)
-                ? nil : "The prompt refers to \(tag), which is not in this shot's reference map."
-        }
+        return ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: map)
     }
 
     private func writePrompt() {

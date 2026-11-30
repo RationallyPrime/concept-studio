@@ -21,8 +21,10 @@ struct ShotsInspectorBoundaryTests {
         let commands: [ShotsCommand] = [
             .setNotes(shot.id, ShotNotes(description: "At a station", sound: "Footsteps", music: "None")),
             .setGuideFrames(shot.id, [1, 61]),
+            .setShotReferenceAssets(shot.id, ["parapet-location", "violet-voice"]),
             .renameEntity(entity.id, name: "First actor"),
             .setLabel(entity.id, EntityLabel(text: "Lead", color: RGB(hex: "e5484d"))),
+            .setEntityReferenceAsset(entity.id, "violet-sorrengail"),
             .setPlacement(entity.id, Placement(position: Vec3(1, 0, 2), heading: 0.4, scale: 1.2)),
             .attach(child: entity.id, parent: scene.entities.last?.id, shot: shot.id, atFrame: 0),
             .applyActionPath(shot.id, entity.id, pathID: "walk-forward", atFrame: 0, duration: 2, speed: nil),
@@ -129,6 +131,28 @@ struct ShotsInspectorBoundaryTests {
             try await ShotsPromptAction.write(store: store, writer: { _ in throw CancellationError() })
         }
         #expect(store.document == before)
+    }
+
+    @Test func referenceInspectorUsesTotalRefModBudgetAndNativeRawTags() {
+        let audioOnlyRefMod = ShotReferenceMap(
+            visualTokensRefPack: 0, visualTokensRefMod: 0, audioTokens: 400,
+            totalTokensRefPack: 0, totalTokensRefMod: 400
+        )
+        #expect(ShotsShotReferenceSection.tokenSummary(audioOnlyRefMod).contains("RefMod: 400 tokens"))
+        #expect(!ShotsShotReferenceSection.exceedsRefModCeiling(audioOnlyRefMod))
+
+        let combinedOverBudget = ShotReferenceMap(
+            visualTokensRefPack: 578, visualTokensRefMod: 4900, audioTokens: 320,
+            totalTokensRefPack: 898, totalTokensRefMod: 5220
+        )
+        #expect(ShotsShotReferenceSection.exceedsRefModCeiling(combinedOverBudget))
+
+        let locationGroup = ShotReferenceMap.Group(
+            slug: "parapet", name: "Parapet", role: .location, roleID: 1,
+            roleAlias: "<Location 1>", tags: ["<Picture 3>"], mediaKinds: [.image]
+        )
+        let preview = ShotsShotReferenceSection.tagPreviewLine(locationGroup)
+        #expect(preview.contains("<Picture 3>") && !preview.contains("<Location 1>"))
     }
 
     private func makeStore() throws -> ShotsStore {

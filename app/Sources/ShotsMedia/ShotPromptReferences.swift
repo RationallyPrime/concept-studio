@@ -130,6 +130,9 @@ struct WrittenReferenceSections: Decodable, Sendable {
         for tag in ShotPromptCompiler.nativeTags(in: combined) where !validTags.contains(tag) {
             issues.append("Do not use \(tag); it is not in this shot's reference map.")
         }
+        for alias in ShotPromptCompiler.aliasTags(in: combined) {
+            issues.append("Replace \(alias) with its native <Subject n>, <Picture n>, <Video n>, or <Audio n> tag.")
+        }
         return issues
     }
 }

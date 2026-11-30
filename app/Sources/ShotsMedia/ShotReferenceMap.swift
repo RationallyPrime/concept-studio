@@ -155,6 +155,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         visualTokensRefPack: Int = 0,
         visualTokensRefMod: Int = 0,
         audioTokens: Int = 0,
+        totalTokensRefPack: Int? = nil,
+        totalTokensRefMod: Int? = nil,
         pictureCount: Int = 0,
         videoCount: Int = 0,
         audioCount: Int = 0,
@@ -167,8 +169,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         self.visualTokensRefPack = visualTokensRefPack
         self.visualTokensRefMod = visualTokensRefMod
         self.audioTokens = audioTokens
-        totalTokensRefPack = visualTokensRefPack + audioTokens
-        totalTokensRefMod = visualTokensRefMod + audioTokens
+        self.totalTokensRefPack = totalTokensRefPack ?? (visualTokensRefPack + audioTokens)
+        self.totalTokensRefMod = totalTokensRefMod ?? (visualTokensRefMod + audioTokens)
         self.pictureCount = pictureCount
         self.videoCount = videoCount
         self.audioCount = audioCount
@@ -196,8 +198,8 @@ public extension ReferenceAssetCatalog {
         return buildMap(bindings: bindings, catalog: catalog)
     }
 
-    /// Deduplicates slugs preserving first-seen order, assigns RefPacks `role_id` + shared `subject_id`,
-    /// and numbers native tags strictly in `image → video → audio` presentation order.
+    /// Deduplicates slugs preserving first-seen order, gates artifacts on confined on-disk presence,
+    /// assigns RefPacks `role_id` + shared `subject_id`, and numbers native tags in `image → video → audio` order.
     static func buildMap(
         bindings: [(slug: String, entityID: EntityID?)],
         catalog: [ReferenceAssetRecord]
@@ -219,23 +221,36 @@ public extension ReferenceAssetCatalog {
         var missingSlugs: [String] = []
         var rawGroups: [RawReferenceGroup] = []
         var summaries: [ShotReferenceMap.AssetSummary] = []
+        var usedPaths: Set<String> = []
         var visualRefPack = 0
         var visualRefMod = 0
         var audioTokens = 0
+        var totalRefPack = 0
+        var totalRefMod = 0
 
         for slug in orderedSlugs {
             guard let record = bySlug[slug] else {
                 missingSlugs.append(slug)
                 continue
             }
+            let visualArtifact = record.artifactURL(for: .refpackVisual) != nil ? record
+                .artifact(for: .refpackVisual) : nil
+            let audioArtifact = record.artifactURL(for: .refpackAudio) != nil ? record
+                .artifact(for: .refpackAudio) : nil
+            let refmodArtifact = record.artifactURL(for: .refmod) != nil ? record.artifact(for: .refmod) : nil
+            guard visualArtifact != nil || audioArtifact != nil || refmodArtifact != nil else {
+                missingSlugs.append(slug)
+                continue
+            }
+
             let entityIDs = entitiesBySlug[slug] ?? []
             let safeSlug = safeFileSlug(record.slug)
-            let visualArtifact = record.artifact(for: .refpackVisual)
-            let audioArtifact = record.artifact(for: .refpackAudio)
-            let refmodArtifact = record.artifact(for: .refmod)
-            let visualPath = visualArtifact != nil ? "references/refpack/\(safeSlug).safetensors" : nil
-            let audioPath = audioArtifact != nil ? "references/refpack/\(safeSlug)-audio.safetensors" : nil
-            let refmodPath = refmodArtifact != nil ? "references/refmod/\(safeSlug).safetensors" : nil
+            let visualPath = visualArtifact != nil
+                ? claimPackagePath(directory: "references/refpack", stem: safeSlug, used: &usedPaths) : nil
+            let audioPath = audioArtifact != nil
+                ? claimPackagePath(directory: "references/refpack", stem: "\(safeSlug).audio", used: &usedPaths) : nil
+            let refmodPath = refmodArtifact != nil
+                ? claimPackagePath(directory: "references/refmod", stem: safeSlug, used: &usedPaths) : nil
 
             if let visualArtifact {
                 rawGroups.append(RawReferenceGroup(
@@ -260,16 +275,29 @@ public extension ReferenceAssetCatalog {
             visualRefPack += record.visualTokensRefPack
             visualRefMod += record.visualTokensRefMod
             audioTokens += record.audioTokens
+            totalRefPack += record.totalTokensRefPack
+            totalRefMod += record.totalTokensRefMod
         }
 
         let numbered = assignIDsAndPresentationTags(rawGroups)
         return ShotReferenceMap(
             groups: numbered.groups, assets: summaries, missingSlugs: missingSlugs,
             visualTokensRefPack: visualRefPack, visualTokensRefMod: visualRefMod, audioTokens: audioTokens,
+            totalTokensRefPack: totalRefPack, totalTokensRefMod: totalRefMod,
             pictureCount: numbered.pictureCount, videoCount: numbered.videoCount, audioCount: numbered.audioCount,
             allowRawPromptRequired: !numbered.groups.isEmpty
         )
     }
+}
+
+private func claimPackagePath(directory: String, stem: String, used: inout Set<String>) -> String {
+    var candidate = "\(directory)/\(stem).safetensors"
+    var suffix = 2
+    while !used.insert(candidate).inserted {
+        candidate = "\(directory)/\(stem)-\(suffix).safetensors"
+        suffix += 1
+    }
+    return candidate
 }
 
 private struct RawReferenceGroup {
@@ -375,7 +403,9 @@ enum ReferencePackageWriter {
         let manager = FileManager.default
 
         func copyArtifact(_ source: URL, to relativePath: String, role: PackageFile.Role) throws {
-            let destination = folder.appendingPathComponent(relativePath)
+            guard let destination = ReferenceAssetCatalog.safeRelativeURL(relativePath, base: folder) else {
+                throw ShotsMediaError("Refusing to write reference file outside package: \(relativePath).")
+            }
             try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
             try manager.copyItem(at: source, to: destination)
@@ -383,20 +413,31 @@ enum ReferencePackageWriter {
         }
 
         for summary in map.assets {
-            guard let record = records[summary.slug] else { continue }
+            guard let record = records[summary.slug] else {
+                throw ShotsMediaError("Reference asset \"\(summary.slug)\" is no longer available on disk.")
+            }
             var copiedVisual: String?
             var copiedAudio: String?
             var copiedRefMod: String?
 
-            if let path = summary.refpackVisualPath, let source = record.artifactURL(for: .refpackVisual) {
+            if let path = summary.refpackVisualPath {
+                guard let source = record.artifactURL(for: .refpackVisual) else {
+                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its RefPack file.")
+                }
                 try copyArtifact(source, to: path, role: .refpack)
                 copiedVisual = path
             }
-            if let path = summary.refpackAudioPath, let source = record.artifactURL(for: .refpackAudio) {
+            if let path = summary.refpackAudioPath {
+                guard let source = record.artifactURL(for: .refpackAudio) else {
+                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its audio RefPack file.")
+                }
                 try copyArtifact(source, to: path, role: .refpack)
                 copiedAudio = path
             }
-            if let path = summary.refmodPath, let source = record.artifactURL(for: .refmod) {
+            if let path = summary.refmodPath {
+                guard let source = record.artifactURL(for: .refmod) else {
+                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its RefMod file.")
+                }
                 try copyArtifact(source, to: path, role: .refmod)
                 copiedRefMod = path
             }
