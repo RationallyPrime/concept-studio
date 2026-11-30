@@ -23,17 +23,20 @@ final class GPUWorkspace {
     var selectedVolume = ""
     @ObservationIgnored var hasLoadedVolumes = false
     var gpuCount = 1
-    /// The limit for the next rental. While a pod runs, `activeBudget` is the one enforced.
     var budget = 10.0
-    /// The cap selected for the next training run; separate from the whole-computer rental cap.
     var runBudget = 10.0
     var idleMinutes = 15 {
-        didSet { persist() }
+        didSet {
+            persist()
+            if oldValue != idleMinutes { scheduleWatchdogSync() }
+        }
     }
 
-    /// The person's choice to keep the cloud GPU running however long it sits idle; the spending limit still applies.
     var keepsRunningWhenIdle = false {
-        didSet { persist() }
+        didSet {
+            persist()
+            if oldValue != keepsRunningWhenIdle { scheduleWatchdogSync() }
+        }
     }
 
     var pod: RentedPod? {
@@ -43,6 +46,17 @@ final class GPUWorkspace {
                 agentReadyAt = nil
                 serviceInventory = nil
                 plan = nil
+                agentSupportsWatchdog = false
+                agentHealthCheckedRevision = -1
+                lastSyncedWatchdogPolicy = nil
+                watchdogSyncError = nil
+                watchdogNeedsIdleReset = false
+                watchdogSyncTask?.cancel()
+                watchdogSyncTask = nil
+                if oldValue?.id != pod?.id || pod?.isRunning == true || pod == nil {
+                    watchdogStatus = nil
+                    lastWatchdogTrigger = nil
+                }
             }
             sleepGuard.hold(!demoMode && pod?.isRunning == true)
             if oldValue?.id != pod?.id { (captionServerActive, captionServerInstalled) = (nil, true) }
@@ -51,11 +65,17 @@ final class GPUWorkspace {
     }
 
     var plan: TrainingPlan?
-    /// nil until the current start reports its installed tools.
     var serviceInventory: [AgentService]?
-    /// The first authenticated agent response for this start. Image pulling and boot time are never idle time.
     var agentReadyAt: Date?
     @ObservationIgnored var agentStartRevision = 0
+    var agentSupportsWatchdog = false
+    @ObservationIgnored var agentHealthCheckedRevision = -1
+    var watchdogStatus: PodWatchdogStatus?
+    var lastWatchdogTrigger: PodWatchdogTrigger?
+    var watchdogSyncError: String?
+    @ObservationIgnored var lastSyncedWatchdogPolicy: PodWatchdogPolicy?
+    @ObservationIgnored var watchdogNeedsIdleReset = false
+    @ObservationIgnored var watchdogSyncTask: Task<Void, Never>?
     /// nil until this computer's service list has been read; never inferred from the GPU count.
     var captionServerActive: Bool?
     var captionServerInstalled = true // false once the agent reports no caption server in this image
@@ -311,6 +331,7 @@ final class GPUWorkspace {
             generation = previous.generation
             idleMinutes = previous.idleMinutes
             keepsRunningWhenIdle = previous.keepsRunningWhenIdle
+            lastWatchdogTrigger = previous.lastWatchdogTrigger
             watch()
         }
         if provider != nil, !reconciled {
@@ -370,7 +391,8 @@ final class GPUWorkspace {
                 runID: "", runpodKey: self.runpodKeyFingerprint,
                 idleMinutes: self.idleMinutes, keepsRunningWhenIdle: self.keepsRunningWhenIdle,
                 volumeID: volume?.id ?? "pod:" + created.id,
-                agentSecret: credentials.agentSecret, hubTokenOnPod: credentials.holdsHubToken
+                agentSecret: credentials.agentSecret, hubTokenOnPod: credentials.holdsHubToken,
+                cloud: offer.cloud
             )
             self.saved?.networkVolume = volume
             self.connectAgent(created)
@@ -406,6 +428,8 @@ final class GPUWorkspace {
             } else if saved.run?.runID != runID { saved.run = nil }
             saved.generation = generation
             saved.storage = storage ?? saved.storage
+            if pod.isRunning { saved.podWatchdogSelfStopArmed = podWatchdogArmed && podCanSelfStop }
+            saved.lastWatchdogTrigger = lastWatchdogTrigger
             self.saved = saved
             if !demoMode, let data = try? JSONEncoder().encode(saved) {
                 preferences.set(data, forKey: Self.activePodKey)
@@ -486,6 +510,7 @@ extension GPUWorkspace {
 
     func noteActivity() {
         lastActivity = Date()
+        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
     }
 
     var prefersNoSavedStorage: Bool {

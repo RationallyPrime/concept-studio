@@ -24,15 +24,20 @@ extension GPUWorkspace {
         var agentAnswered = false
         do {
             try await enforceLimits()
-            // A pod found stopped ends the polling, so a resolved error must clear here too.
             guard hasRunningPod else { clearRefreshFailure(); return }
+            let wasSelfStopArmed = wasPodWatchdogSelfStopArmed
             let currentStatus = try await provider.status(id: current.id)
             try requireCurrentAgentStart(startRevision)
             if !currentStatus.isRunning { freezePodCost() }
+            backfillPodCloud(from: currentStatus)
             updateHourlyRate(currentStatus)
             pod = currentStatus
             persist()
-            guard hasRunningPod else { clearRefreshFailure(); return }
+            guard hasRunningPod else {
+                notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed)
+                clearRefreshFailure()
+                return
+            }
             guard let agent else {
                 throw StudioError.message("Open Settings to restore this cloud GPU’s saved connection.")
             }
@@ -56,13 +61,13 @@ extension GPUWorkspace {
             if active { lastActivity = Date() }
             updateTrainingService(services)
             if !runID.isEmpty { try await updateProgress(agent, services: services) }
-            // A result created while this refresh was in flight is judged on the next one.
             if settlementRevision == operationRevision, !isBusy, result == resultBefore { try await settleResult(
                 agent,
                 services: services
             ) }
             if settlementRevision == operationRevision,
                !isBusy { try await settleGeneration(agent, services: services) }
+            await probeAndSyncWatchdog(for: startRevision)
             startAutomaticReport()
             clearRefreshFailure()
         } catch is CancellationError {
@@ -70,16 +75,16 @@ extension GPUWorkspace {
         } catch {
             showRefreshFailure(error, for: startRevision)
         }
-        // A failed agent/proxy request must not suppress the provider-level idle stop, but a
-        // finished LoRA that is neither pushed nor downloaded keeps the computer up, and so does a
-        // run the agent still answers for whose result has not been settled yet.
-        if startRevision == agentStartRevision, hasRunningPod, agentReadyAt != nil,
-           !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !resultNeedsSaving,
-           !(agentAnswered && resultUnsettled),
-           Date().timeIntervalSince(lastActivity) >= Double(idleMinutes * 60) {
-            await stopEverything()
-            if !hasRunningPod { message = "Stopped the idle cloud GPU to avoid further GPU charges." }
-        }
+        await stopIfIdle(startRevision: startRevision, agentAnswered: agentAnswered)
+    }
+
+    private func stopIfIdle(startRevision: Int, agentAnswered: Bool) async {
+        guard startRevision == agentStartRevision, hasRunningPod, agentReadyAt != nil,
+              !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !resultNeedsSaving,
+              !(agentAnswered && resultUnsettled),
+              Date().timeIntervalSince(lastActivity) >= Double(idleMinutes * 60) else { return }
+        await stopEverything()
+        if !hasRunningPod { message = "Stopped the idle cloud GPU to avoid further GPU charges." }
     }
 
     /// A reply from a previous pod or start cannot make its replacement ready.
@@ -120,8 +125,6 @@ extension GPUWorkspace {
         hasRunningPod ? saved?.budget : nil
     }
 
-    /// Raises the running pod's limit. The caller confirms with the user first; lowering is refused
-    /// because it could stop the pod the moment it is applied.
     @discardableResult
     func raiseBudget(to newBudget: Double) -> Bool {
         guard var saved, hasRunningPod, newBudget.isFinite, newBudget > saved.budget else {
@@ -132,6 +135,7 @@ extension GPUWorkspace {
         self.saved = saved
         budget = newBudget
         persist()
+        scheduleWatchdogSync(forceRearm: true)
         message = "Spending limit raised to \(StudioMoney.format(newBudget))."
         return true
     }

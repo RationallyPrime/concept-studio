@@ -5,15 +5,12 @@ import SwiftUI
 /// `StudioSession.ask(_:)` suspends until it is answered. Nothing here blocks the app modally.
 struct StudioPrompt: Identifiable {
     struct RunningWork {
-        /// A rented computer is billing.
         let hasRunningPod: Bool
-        /// The provider's hourly price for the running computer, when known.
         let hourlyRate: Double?
-        /// Estimated GPU spend since the computer was created.
         let spent: Double
-        /// Offer to leave the computer running (quitting or closing the window, never on Close project).
         let offerKeepRunning: Bool
         let purpose: StudioClosePurpose
+        var podWatchdogProtects = false
     }
 
     enum Kind {
@@ -106,8 +103,14 @@ struct StudioPrompt: Identifiable {
             + "Stop ends GPU billing; saved storage and the cloud GPU's disk remain. "
             + "If the stop cannot be confirmed, ConceptStudio stays open so you can retry."
         if work.offerKeepRunning {
-            text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, and your budget "
-                + "and idle limits are not enforced. Reopen ConceptStudio to stop it."
+            if work.podWatchdogProtects {
+                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, but its cloud-GPU "
+                    + "watchdog keeps your spending limit and idle stop armed while ConceptStudio is closed. "
+                    + "Reopen ConceptStudio anytime to stop it early or collect outputs."
+            } else {
+                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, and your budget "
+                    + "and idle limits are not enforced. Reopen ConceptStudio to stop it."
+            }
         }
         return text
     }
@@ -185,15 +188,14 @@ extension StudioSession {
         prompt.reply.resolve(choice)
     }
 
-    /// What is running now, for a stop prompt. Keep-running is offered only when quitting or closing the
-    /// window with a billing computer that is not in the middle of an action.
     func runningWork(for purpose: StudioClosePurpose) -> StudioPrompt.RunningWork {
         StudioPrompt.RunningWork(
             hasRunningPod: gpu.hasRunningPod,
             hourlyRate: gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
             spent: gpu.elapsedCost,
             offerKeepRunning: purpose != .closeProject && gpu.hasRunningPod && !gpu.isBusy && !gpu.isStopping,
-            purpose: purpose
+            purpose: purpose,
+            podWatchdogProtects: gpu.podWatchdogArmed && gpu.podCanSelfStop
         )
     }
 

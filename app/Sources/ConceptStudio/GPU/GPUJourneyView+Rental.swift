@@ -197,6 +197,12 @@ extension GPUJourneyView {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if workspace.hasRunningPod, !workspace.demoMode {
+                StudioNotice(
+                    workspace.watchdogProtection.summary,
+                    symbol: workspace.watchdogProtection.symbol
+                )
+            }
             if workspace.hasRunningPod {
                 Button("Raise spending limit…") { raiseBudget() }
                     .disabled((newBudget ?? 0) <= (workspace.activeBudget ?? workspace.budget))
