@@ -20,6 +20,7 @@ struct ReviewView: View {
     @Bindable var session: StudioSession
     @Environment(\.openMediaViewer) private var openMediaViewer
     @State private var filter = ReviewFilter.all
+    @State private var selectionAnchor: String?
     @State private var comparingImage: ProjectImage?
     @State private var sideA = ComparisonChoice(kind: "", model: "")
     @State private var sideB = ComparisonChoice(kind: "", model: "")
@@ -32,25 +33,10 @@ struct ReviewView: View {
         var model: String
     }
 
-    enum ReviewFilter: CaseIterable {
-        case all, attention, edited, final, excluded
-
-        var title: String {
-            switch self {
-            case .all: "All"
-            case .attention: "Needs attention"
-            case .edited: "Edited"
-            case .final: "Final"
-            case .excluded: "Excluded"
-            }
-        }
-    }
-
     private var images: [ProjectImage] {
         session.project?.images ?? []
     }
 
-    /// Included samples first, then excluded ones, so the contact sheet keeps the whole set in view.
     private var media: [ProjectImage] {
         images + (session.project?.excludedImages ?? [])
     }
@@ -59,10 +45,8 @@ struct ReviewView: View {
         session.project?.job.concepts.map(\.trigger) ?? []
     }
 
-    /// Native list selection: one print opens in place; ⌘-click selects several to re-caption.
-    /// Ids from another project (the selection outlives a project switch) are ignored.
     private var selection: Set<String> {
-        session.reviewSelection.intersection(media.map(\.id))
+        session.reviewSelection.intersection(shown.map(\.id))
     }
 
     private var selectedImages: [ProjectImage] {
@@ -84,21 +68,13 @@ struct ReviewView: View {
     }
 
     private func matches(_ image: ProjectImage, _ filter: ReviewFilter) -> Bool {
-        let state = state(of: image)
-        switch filter {
-        case .all: return true
-        case .attention: return state.needsAttention
-        case .edited: return state == .edited
-        case .final: return state == .final
-        case .excluded: return state == .excluded
-        }
+        filter.matches(state(of: image))
     }
 
     private var shown: [ProjectImage] {
         media.filter { matches($0, filter) }
     }
 
-    /// The open print: the selected sample when it is shown, otherwise the first one the filter shows.
     private var lead: ProjectImage? {
         if selection.count <= 1, let id = selection.first, let image = shown.first(where: { $0.id == id }) {
             return image
@@ -117,8 +93,14 @@ struct ReviewView: View {
                             systemImage: "photo.on.rectangle",
                             description: Text("Add photos or clips on Images, then write captions on Captioning.")
                         )
+                    } else if shown.isEmpty {
+                        ContentUnavailableView(
+                            filter == .notFinal ? "Every sample is final" : "No \(filter.title.lowercased()) samples",
+                            systemImage: filter == .notFinal ? "checkmark.circle" : "photo.on.rectangle",
+                            description: Text("Switch to All to review or edit any caption.")
+                        )
                     } else {
-                        contactSheet(width: geometry.size.width).padding(.bottom, 12)
+                        contactSheet(size: geometry.size).padding(.bottom, 12)
                     }
                 }
                 .scrollIndicators(.automatic)
@@ -138,6 +120,9 @@ struct ReviewView: View {
             if selection.isEmpty, let id = session.selectedImageID ?? images.first?.id {
                 session.reviewSelection = [id]
             }
+            if selectionAnchor == nil {
+                selectionAnchor = lead?.id
+            }
             if sideA.kind.isEmpty { sideA = ComparisonChoice(kind: session.endpointKind, model: session.modelName) }
             if sideB.kind.isEmpty { sideB = ComparisonChoice(kind: session.endpointKind, model: "") }
         }
@@ -151,47 +136,51 @@ struct ReviewView: View {
     // MARK: Filters
 
     private var filterBar: some View {
-        HStack(spacing: 0) {
-            ForEach(ReviewFilter.allCases, id: \.self) { item in
-                let count = media.filter { matches($0, item) }.count
-                Button { filter = item } label: {
-                    HStack(spacing: 8) {
-                        Text(item.title).font(.system(size: 14.5))
-                        Text("\(count)").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                            .padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(
-                                filter == item ? Color.white.opacity(0.16) : InstantPrint.chip,
-                                in: RoundedRectangle(cornerRadius: 4)
-                            )
-                    }
-                    .foregroundStyle(filter == item ? InstantPrint.frameText : InstantPrint.ink)
-                    .padding(.horizontal, filter == item ? 34 : 20).frame(height: 32)
-                    .background {
-                        if filter == item {
-                            RoundedRectangle(cornerRadius: 9).fill(InstantPrint.filterSelected)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                ForEach(ReviewFilter.allCases, id: \.self) { item in
+                    let count = media.filter { matches($0, item) }.count
+                    Button { filter = item } label: {
+                        HStack(spacing: 8) {
+                            Text(item.title).font(.system(size: 14.5))
+                            Text("\(count)").font(.system(size: 12, weight: .medium)).monospacedDigit()
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .background(
+                                    filter == item ? Color.white.opacity(0.16) : InstantPrint.chip,
+                                    in: RoundedRectangle(cornerRadius: 4)
+                                )
                         }
+                        .foregroundStyle(filter == item ? InstantPrint.frameText : InstantPrint.ink)
+                        .padding(.horizontal, filter == item ? 18 : 12).frame(height: 32)
+                        .background {
+                            if filter == item {
+                                RoundedRectangle(cornerRadius: 9).fill(InstantPrint.filterSelected)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(filter == item ? .isSelected : [])
-                .accessibilityLabel("\(item.title), \(count) samples")
-                if item != ReviewFilter.allCases.last {
-                    Rectangle().fill(InstantPrint.rule.opacity(filter == item ? 0 : 0.7)).frame(width: 1, height: 20)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(filter == item ? .isSelected : [])
+                    .accessibilityLabel("\(item.title), \(count) samples")
+                    if item != ReviewFilter.allCases.last {
+                        Rectangle()
+                            .fill(InstantPrint.rule.opacity(filter == item ? 0 : 0.7))
+                            .frame(width: 1, height: 20)
+                    }
                 }
             }
+            .padding(2)
+            .background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 10))
         }
-        .padding(2)
-        .background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: Contact sheet
 
-    /// The open print takes the top-left corner at twice a print's size; two rows of prints fill the
-    /// space beside it, and the rest of the set continues below in a wider grid.
-    private func contactSheet(width: CGFloat) -> some View {
+    private func contactSheet(size: CGSize) -> some View {
+        let width = size.width
         let gap: CGFloat = 12
         let leadWidth = min(425, max(300, width * 0.33))
+        let editorHeight = min(210, max(128, size.height * 0.28))
         let besideWidth = width - leadWidth - gap
         let besideColumns = max(1, Int((besideWidth + gap) / (150 + gap)))
         let besideCard = (besideWidth - CGFloat(besideColumns - 1) * gap) / CGFloat(besideColumns)
@@ -207,7 +196,7 @@ struct ReviewView: View {
                     if selection.count > 1 {
                         batch
                     } else if let lead {
-                        openPrint(lead, width: leadWidth)
+                        openPrint(lead, width: leadWidth, editorHeight: editorHeight)
                     }
                 }
                 .frame(width: leadWidth)
@@ -232,12 +221,8 @@ struct ReviewView: View {
             image: image, state: state(of: image), triggers: triggers, photoHeight: photoHeight,
             selected: selection.count > 1 && selection.contains(image.id)
         )
-        .onTapGesture {
-            choose(image)
-            if !NSEvent.modifierFlags.contains(.command), !NSEvent.modifierFlags.contains(.shift) {
-                openViewer(image)
-            }
-        }
+        .onTapGesture(count: 2) { openViewer(image) }
+        .onTapGesture { choose(image) }
         .focusable()
         .onKeyPress(.space) { openViewer(image); return .handled }
         .contextMenu {
@@ -257,21 +242,23 @@ struct ReviewView: View {
         openMediaViewer(.project(image.id), among: MediaViewerItem.projects(shown))
     }
 
-    /// Click opens a print; ⌘-click adds it to (or removes it from) a set to re-caption together.
-    private func choose(_ image: ProjectImage) {
-        if NSEvent.modifierFlags.contains(.command) {
-            var ids = selection
-            if ids.contains(image.id) { ids.remove(image.id) } else { ids.insert(image.id) }
-            session.reviewSelection = ids
-        } else {
-            session.reviewSelection = [image.id]
-        }
+    private func choose(_ image: ProjectImage, modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
+        let updated = ReviewSelection.apply(
+            click: image.id,
+            modifier: ReviewSelection.modifier(from: modifiers),
+            order: shown.map(\.id),
+            current: selection,
+            anchor: selectionAnchor,
+            leadID: lead?.id
+        )
+        session.reviewSelection = updated.selectedIDs
+        selectionAnchor = updated.anchorID
         resultA = ""; resultB = ""
     }
 
     // MARK: The open print
 
-    private func openPrint(_ image: ProjectImage, width: CGFloat) -> some View {
+    private func openPrint(_ image: ProjectImage, width: CGFloat, editorHeight: CGFloat) -> some View {
         let state = state(of: image)
         let excluded = state == .excluded
         return VStack(alignment: .leading, spacing: 0) {
@@ -297,7 +284,7 @@ struct ReviewView: View {
                 .font(.system(size: 14)).foregroundStyle(InstantPrint.ink)
                 .scrollContentBackground(.hidden)
                 .padding(.horizontal, 3).padding(.vertical, 2)
-                .frame(height: 77)
+                .frame(height: editorHeight)
                 .background(Color.white, in: RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(InstantPrint.rule, lineWidth: 1))
                 .accessibilityLabel("Caption for \(image.id)")
@@ -315,23 +302,33 @@ struct ReviewView: View {
                         .buttonStyle(PrintButtonStyle(kind: .secondary))
                         .disabled(session.editing)
                 } else {
-                    Button("Mark final") { save(image, final: true) }
+                    Button("Mark final") { markFinal(image) }
                         .buttonStyle(PrintButtonStyle(kind: .primary))
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(session.editing || session.captionDraft(for: image).text.isBlank)
-                        .help("Save this caption and protect it from model runs (⌘↩)")
+                        .help("Save this caption as final and move to the next non-final sample (⌘↩)")
                 }
-                Button("Re-caption") { session.caption(only: [image.id], overwrite: true) }
+                Button("Re-caption") { session.recaptionSample(image.id) }
                     .buttonStyle(PrintButtonStyle(kind: .plain))
                     .disabled(session.busy || excluded || image.isFinal || session.hasUnsavedCaption(for: image))
                     .help("Ask the captioning model for a new caption. Final captions are protected.")
             }
             .padding(.top, 9)
+            if session.canUndoRecaption(for: image.id) {
+                Button("Undo re-caption", systemImage: "arrow.uturn.backward") {
+                    session.undoRecaption(for: image.id)
+                }
+                .buttonStyle(PrintButtonStyle(kind: .plain))
+                .disabled(session.busy || session.editing)
+                .help("Restore the previous saved caption for this sample")
+                .padding(.top, 6)
+            }
         }
         .padding(8)
         .background(InstantPrint.paper, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(InstantPrint.developer, lineWidth: 2))
         .shadow(color: .black.opacity(0.10), radius: 4, x: 0, y: 2)
+        .environment(\.colorScheme, .light)
         .contextMenu {
             Button("Compare captioning models…") { comparingImage = image }.disabled(excluded)
             Button("Discard edits") { session.discardCaptionDraft(for: image) }
@@ -356,11 +353,14 @@ struct ReviewView: View {
                     .font(.system(size: 13.5)).foregroundStyle(InstantPrint.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button("Re-caption \(eligible.count) prints") { session.caption(only: eligible, overwrite: true) }
-                .buttonStyle(PrintButtonStyle(kind: .primary))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(session.busy || eligible.isEmpty)
-                .help("Re-caption the selected prints (⌘↩)")
+            Button("Re-caption \(eligible.count) prints") {
+                session.clearRecaptionBackups(for: eligible)
+                session.caption(only: eligible, overwrite: true)
+            }
+            .buttonStyle(PrintButtonStyle(kind: .primary))
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(session.busy || eligible.isEmpty)
+            .help("Re-caption the selected prints (⌘↩)")
             Text(session
                 .demoMode ? "Prepared offline captions; no provider request." : "Uses your provider account credits.")
                 .font(.system(size: 12.5)).foregroundStyle(InstantPrint.inkSecondary)
@@ -369,9 +369,9 @@ struct ReviewView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(InstantPrint.paper, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(InstantPrint.developer, lineWidth: 2))
+        .environment(\.colorScheme, .light)
     }
 
-    /// Only while the single-photo editor is on screen; the batch panel has nothing for ⌘S to save.
     private var saveAction: CaptionSaveAction? {
         guard selection.count <= 1, let image = lead, state(of: image) != .excluded else { return nil }
         return CaptionSaveAction(
@@ -379,10 +379,42 @@ struct ReviewView: View {
             disabled: session.editing || !session.hasUnsavedCaption(for: image)
         )
     }
+}
 
+extension ReviewView {
     private func save(_ image: ProjectImage, final: Bool? = nil) {
         let draft = session.captionDraft(for: image)
         session.saveCaption(id: image.id, text: draft.text, final: final ?? draft.isFinal)
+    }
+
+    private func markFinal(_ image: ProjectImage) {
+        // Snapshot before saving removes this sample from a filtered list.
+        let order = shown.map(\.id)
+        let previousSelection = session.reviewSelection
+        let draft = session.captionDraft(for: image)
+        let previousTask = session.editTask
+        session.saveCaption(id: image.id, text: draft.text, final: true)
+        guard let saveTask = session.editTask, saveTask != previousTask else { return }
+        Task {
+            await saveTask.value
+            guard session.errorMessage == nil,
+                  session.project?.images.first(where: { $0.id == image.id })?.isFinal == true,
+                  session.reviewSelection == previousSelection else { return }
+            let finalIDs = Set((session.project?.images ?? []).filter {
+                $0.isFinal && !session.hasUnsavedCaption(for: $0)
+            }.map(\.id))
+            let excludedIDs = Set((session.project?.excludedImages ?? []).map(\.id))
+            if let next = ReviewSelection.nextNonFinal(
+                after: image.id,
+                order: order,
+                finalIDs: finalIDs,
+                excludedIDs: excludedIDs
+            ) {
+                session.reviewSelection = [next]
+                selectionAnchor = next
+                resultA = ""; resultB = ""
+            }
+        }
     }
 
     private func textBinding(for image: ProjectImage) -> Binding<String> {
@@ -392,9 +424,7 @@ struct ReviewView: View {
             session.setCaptionDraft(draft, for: image.id)
         })
     }
-}
 
-extension ReviewView {
     // MARK: Comparison
 
     private func comparisonSheet(for image: ProjectImage) -> some View {
@@ -475,9 +505,6 @@ extension ReviewView {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Runs model A, then model B, through the session's compare action; neither touches the saved caption.
-    /// Results are written only while the same single photo is still shown; picking another photo mid-run
-    /// abandons the comparison instead of labelling the old photo's captions with the new one.
     private func runComparison(id: String) {
         resultA = ""; resultB = ""
         comparing = true

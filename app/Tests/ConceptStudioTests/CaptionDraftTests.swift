@@ -171,4 +171,87 @@ struct CaptionDraftTests {
         #expect(session.captionDiscardWarning == nil)
         #expect(!session.needsCloseConfirmation)
     }
+
+    @Test func recaptionSampleStashesPreviousCaptionAndUndoRestoresIt() async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let image = try #require(project.images.first)
+        let originalCaption = "NORA7 seated by the wooden desk."
+        session.saveCaption(id: image.id, text: originalCaption, final: false)
+        await session.editTask?.value
+        #expect(session.errorMessage == nil)
+
+        session.recaptionSample(image.id)
+        await session.task?.value
+        let recaptioned = try #require(session.project?.images.first)
+        #expect(session.errorMessage == nil)
+        #expect(recaptioned.caption != originalCaption)
+        #expect(session.recaptionBackups[image.id] == CaptionDraft(text: originalCaption, isFinal: false))
+        #expect(session.canUndoRecaption(for: image.id))
+
+        session.undoRecaption(for: image.id)
+        await session.editTask?.value
+        let restored = try #require(session.project?.images.first)
+        let sink = try SidecarSink(directory: project.imagesDirectory)
+        #expect(session.errorMessage == nil)
+        #expect(restored.caption == originalCaption)
+        #expect(!restored.isFinal)
+        #expect(try String(contentsOf: sink.captionURL(for: image.id), encoding: .utf8) == originalCaption)
+        #expect(session.recaptionBackups[image.id] == nil)
+        #expect(!session.canUndoRecaption(for: image.id))
+    }
+
+    @Test func undoRecaptionRestoresFinalFlagWhenStashed() async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let image = try #require(project.images.first)
+        let previous = CaptionDraft(text: "NORA7 standing near the doorway.", isFinal: true)
+        session.recaptionBackups[image.id] = previous
+        #expect(session.canUndoRecaption(for: image.id))
+
+        session.undoRecaption(for: image.id)
+        await session.editTask?.value
+        let sink = try SidecarSink(directory: project.imagesDirectory)
+        #expect(session.errorMessage == nil)
+        #expect(session.project?.images.first?.caption == previous.text)
+        #expect(session.project?.images.first?.isFinal == true)
+        #expect(try await sink.record(image.id)?.isHumanFinal == true)
+        #expect(session.recaptionBackups[image.id] == nil)
+    }
+
+    @Test func manualEditAndProjectChangeClearRecaptionBackup() async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let first = try #require(project.images.first)
+        let second = project.images[1]
+        session.saveCaption(id: first.id, text: "NORA7 before recaption.", final: false)
+        await session.editTask?.value
+        session.recaptionSample(first.id)
+        await session.task?.value
+        #expect(session.canUndoRecaption(for: first.id))
+
+        session.setCaptionDraft(CaptionDraft(text: "NORA7 manual edit.", isFinal: false), for: first.id)
+        #expect(session.recaptionBackups[first.id] == nil)
+        #expect(!session.canUndoRecaption(for: first.id))
+
+        session.recaptionBackups[second.id] = CaptionDraft(text: "NORA7 older caption.", isFinal: false)
+        await session.releaseProject()
+        #expect(session.recaptionBackups.isEmpty)
+    }
+
+    @Test func recaptionWithBlankCaptionDoesNotStashBackup() async throws {
+        let session = try await makeSession()
+        let project = try #require(session.project)
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let image = try #require(project.images.first)
+        session.project?.images[0].caption = "   "
+        session.recaptionSample(image.id)
+        await session.task?.value
+        #expect(session.errorMessage == nil)
+        #expect(session.recaptionBackups[image.id] == nil)
+        #expect(!session.canUndoRecaption(for: image.id))
+    }
 }
