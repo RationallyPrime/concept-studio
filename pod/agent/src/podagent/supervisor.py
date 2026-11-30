@@ -32,6 +32,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -78,14 +79,9 @@ TAIL_CHUNK_BYTES = 64 * 1024
 # ``run_log`` for runs that finished before this agent started.
 TRAINER_LOG_NAME = "trainer.log"
 
-# Never inherited by a child. The control-plane bearer is only the agent's business; vLLM's key
-# is set explicitly by the ``vllm`` spec's ``env()`` and must not reach the other services, and
-# the Logfire write token reaches vLLM only as its OTLP header, through the same ``env()``.
 CHILD_ENV_DROP: frozenset[str] = frozenset(
     {"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN", "RUNPOD_API_KEY"}
 )
-# Per-service drops on top of that. TensorBoard is an unauthenticated public listener that never
-# talks to the Hub, so it has no use for a Hub token.
 CHILD_ENV_DROP_FOR: dict[str, frozenset[str]] = {
     "tensorboard": frozenset({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}),
 }
@@ -215,16 +211,33 @@ def child_env(
 
 
 class Supervisor:
-    def __init__(self, settings: Settings, backend: GpuBackend) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        backend: GpuBackend,
+        *,
+        before_spawn: Callable[[], None] | None = None,
+    ) -> None:
         self.settings = settings
         self.backend = backend
+        self._before_spawn = before_spawn
         self._lock = threading.Lock()
         self._runs: dict[str, _Run] = {
             name: _Run(state=ServiceState(name=name)) for name in CATALOG
         }
-        # The last inventory the backend answered with, and when: reported alongside a
-        # ``gpu_inventory_unavailable`` error so the app can tell a hiccup from an empty pod.
         self._last_inventory: tuple[list[GpuInfo], datetime] | None = None
+
+    def set_before_spawn(self, hook: Callable[[], None] | None) -> None:
+        self._before_spawn = hook
+
+    def has_active_non_background_work(self, passive: frozenset[str]) -> bool:
+        with self._lock:
+            for name in CATALOG:
+                if name in passive:
+                    continue
+                if self._poll(name).holds_gpus():
+                    return True
+            return False
 
     def names(self) -> list[str]:
         return list(CATALOG)
@@ -396,6 +409,8 @@ class Supervisor:
                     f"{name}: the process group of the previous incarnation is still alive",
                     detail={"pid": current.pid, "state": current.state, "group_alive": True},
                 )
+            if self._before_spawn is not None:
+                self._before_spawn()
             return self._with_capabilities(self._spawn(spec, gpus, parsed))
 
     def _check_gpu_count(self, spec: ServiceSpec, gpus: list[int]) -> None:

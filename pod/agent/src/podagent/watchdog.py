@@ -18,7 +18,7 @@ import httpx
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .errors import Validation, WatchdogStopping
+from .errors import PodIdMismatch, Validation, WatchdogStopping, WatchdogTriggered
 from .settings import Settings
 from .supervisor import Supervisor
 
@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 
 WatchdogState = Literal["disarmed", "armed", "stopping", "triggered"]
 TriggerReason = Literal["budget_cap_reached", "idle_timeout_reached"]
+CredentialSource = Literal["pod_env", "client", "none"]
 
 PASSIVE_SERVICES: frozenset[str] = frozenset({"tensorboard", "vllm"})
 POD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
@@ -34,10 +35,10 @@ RUNPOD_API_ORIGIN = f"https://{RUNPOD_API_HOST}"
 
 DEFAULT_CHECK_INTERVAL_S = 1.0
 DEFAULT_SHUTDOWN_GRACE_S = 8.0
-DEFAULT_RETRY_DELAYS_S: tuple[float, ...] = (1.0, 2.0, 4.0)
+DEFAULT_ACTIVITY_PROBE_TIMEOUT_S = 1.0
+DEFAULT_RETRY_DELAYS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0)
 STOP_HTTP_TIMEOUT_S = 15.0
 MAX_IDLE_MINUTES = 10080
-RETRYABLE_STOP_STATUSES: frozenset[int] = frozenset({408, 409, 429, *range(500, 600)})
 _ERROR_TEXT_LIMIT = 200
 
 
@@ -45,10 +46,11 @@ def default_runpod_stop_url(pod_id: str) -> str:
     return f"{RUNPOD_API_ORIGIN}/v2/pods/{pod_id}/action"
 
 
-def _scrub(text: str, secret: str | None) -> str:
+def _scrub(text: str, *secrets: str | None) -> str:
     cleaned = " ".join(text.split())
-    if secret:
-        cleaned = cleaned.replace(secret, "***")
+    for secret in secrets:
+        if secret:
+            cleaned = cleaned.replace(secret, "***")
     return cleaned[:_ERROR_TEXT_LIMIT]
 
 
@@ -222,6 +224,8 @@ class WatchdogStatus(BaseModel):
     outputs_unsettled: bool
     pod_id: str | None
     can_self_stop_pod: bool
+    stop_confirmed: bool
+    stop_credential_source: CredentialSource
     triggered_reason: TriggerReason | None
     triggered_at: str | None
     stop_attempt_error: str | None
@@ -233,6 +237,7 @@ class WatchdogOptions:
     now_utc: Callable[[], datetime] = lambda: datetime.now(UTC)
     check_interval_s: float = DEFAULT_CHECK_INTERVAL_S
     shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S
+    activity_probe_timeout_s: float = DEFAULT_ACTIVITY_PROBE_TIMEOUT_S
     retry_delays_s: Sequence[float] = DEFAULT_RETRY_DELAYS_S
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     http_transport: httpx.AsyncBaseTransport | None = None
@@ -252,13 +257,16 @@ class Watchdog:
         self._now_utc = opts.now_utc
         self._check_interval_s = opts.check_interval_s
         self._shutdown_grace_s = opts.shutdown_grace_s
-        self._retry_delays_s = tuple(opts.retry_delays_s)
+        self._activity_probe_timeout_s = opts.activity_probe_timeout_s
+        self._retry_delays_s = tuple(opts.retry_delays_s) or (60.0,)
         self._sleep = opts.sleep
         self._http_transport = opts.http_transport
 
         self._lock = threading.Lock()
         self._wake: asyncio.Event | None = None
+        self._retry_wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop_task: asyncio.Task[None] | None = None
         self._generation = 0
         self._active_uploads = 0
 
@@ -274,25 +282,67 @@ class Watchdog:
         self._last_activity_monotonic: float | None = None
         self._frozen_idle_seconds: float | None = None
         self._pod_id: str | None = None
-        self._runpod_api_key: str | None = None
+        self._pod_env_key: str | None = settings.runpod_api_key
+        self._pod_env_auth_rejected: bool = False
+        self._client_api_key: str | None = None
         self._runpod_stop_url: str | None = None
+        self._stop_confirmed: bool = False
         self._triggered_reason: TriggerReason | None = None
         self._triggered_at: datetime | None = None
         self._stop_attempt_error: str | None = None
 
+    @property
+    def has_pod_env_key(self) -> bool:
+        with self._lock:
+            return self._pod_env_key is not None
+
     def __repr__(self) -> str:
         with self._lock:
+            _, source = self._active_credential_locked()
             return (
                 f"Watchdog(state={self._state!r}, armed={self._state in ('armed', 'stopping')}, "
-                f"can_self_stop_pod={bool(self._runpod_api_key and self._pod_id)})"
+                f"can_self_stop_pod={self._can_self_stop_locked()}, "
+                f"stop_credential_source={source!r}, stop_confirmed={self._stop_confirmed})"
             )
 
+    def _active_credential_locked(self) -> tuple[str | None, CredentialSource]:
+        if self._pod_env_key is not None and not (
+            self._pod_env_auth_rejected and self._client_api_key is not None
+        ):
+            return self._pod_env_key, "pod_env"
+        if self._client_api_key is not None:
+            return self._client_api_key, "client"
+        if self._pod_env_key is not None:
+            return self._pod_env_key, "pod_env"
+        return None, "none"
+
+    def _can_self_stop_locked(self) -> bool:
+        if self._state == "disarmed":
+            return False
+        key, _ = self._active_credential_locked()
+        return bool(key and self._pod_id)
+
     def has_active_service(self) -> bool:
-        return any(
-            service.name not in PASSIVE_SERVICES
-            and (service.state in ("running", "stuck") or service.group_alive)
-            for service in self._supervisor.states()
-        )
+        return self._supervisor.has_active_non_background_work(PASSIVE_SERVICES)
+
+    async def probe_active_work_if_armed(self) -> bool:
+        with self._lock:
+            if self._state != "armed":
+                return False
+        return await self._probe_active_work_bounded()
+
+    async def _probe_active_work_bounded(self) -> bool:
+        try:
+            return await asyncio.wait_for(
+                run_in_threadpool(self.has_active_service),
+                timeout=self._activity_probe_timeout_s,
+            )
+        except TimeoutError:
+            log.warning(
+                "watchdog activity probe timed out after %.1fs",
+                self._activity_probe_timeout_s,
+            )
+            return True
 
     def note_activity(self) -> None:
         with self._lock:
@@ -313,24 +363,78 @@ class Watchdog:
                 if self._state == "armed":
                     self._last_activity_monotonic = self._monotonic()
 
+    def require_service_start_allowed(self) -> None:
+        wake = False
+        with self._lock:
+            if self._state == "stopping":
+                raise WatchdogTriggered("watchdog is stopping the pod; service starts are blocked")
+            if self._state == "triggered" and self._triggered_reason == "budget_cap_reached":
+                raise WatchdogTriggered(
+                    "spending cap reached; disarm or raise budget above current spend before starting services"
+                )
+            if (
+                self._state == "armed"
+                and self._budget_usd is not None
+                and self._estimated_spent_locked(self._monotonic()) >= self._budget_usd
+            ):
+                wake = True
+        if wake:
+            self._wake_loop()
+            raise WatchdogTriggered(
+                "spending cap reached; disarm or raise budget above current spend before starting services"
+            )
+
     def clear_secrets(self) -> None:
         with self._lock:
-            self._runpod_api_key = None
+            self._client_api_key = None
+            self._pod_env_key = None
 
-    def _wake_loop(self) -> None:
-        wake = self._wake
+    async def shutdown(self) -> None:
+        with self._lock:
+            self._generation += 1
+            task = self._stop_task
+            self._stop_task = None
+            self._client_api_key = None
+            self._pod_env_key = None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    def _signal_event(self, event: asyncio.Event | None) -> None:
+        if event is None:
+            return
         loop = self._loop
-        if wake is None or loop is None or loop.is_closed():
+        if loop is None or loop.is_closed():
             return
         try:
             running = asyncio.get_running_loop()
         except RuntimeError:
             running = None
         if running is loop:
-            wake.set()
+            event.set()
         else:
             with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(wake.set)
+                loop.call_soon_threadsafe(event.set)
+
+    def _wake_loop(self) -> None:
+        self._signal_event(self._wake)
+
+    def _cancel_task(self, task: asyncio.Task[None] | None) -> None:
+        if task is None or task.done():
+            return
+        task_loop = task.get_loop()
+        if task_loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is task_loop:
+            task.cancel()
+        else:
+            with contextlib.suppress(RuntimeError):
+                task_loop.call_soon_threadsafe(task.cancel)
 
     def _estimated_spent_locked(self, now_mono: float) -> float:
         if self._state == "disarmed":
@@ -363,6 +467,7 @@ class Watchdog:
             if self._budget_usd is not None and self._state != "disarmed"
             else None
         )
+        _, source = self._active_credential_locked()
         return WatchdogStatus(
             armed=self._state in ("armed", "stopping"),
             state=self._state,
@@ -376,20 +481,29 @@ class Watchdog:
             keep_running_when_idle=self._keep_running_when_idle,
             outputs_unsettled=self._outputs_unsettled,
             pod_id=self._pod_id,
-            can_self_stop_pod=bool(self._runpod_api_key and self._pod_id),
+            can_self_stop_pod=self._can_self_stop_locked(),
+            stop_confirmed=self._stop_confirmed,
+            stop_credential_source=source,
             triggered_reason=self._triggered_reason,
             triggered_at=_format_utc(self._triggered_at),
             stop_attempt_error=self._stop_attempt_error,
         )
 
     def status(self, *, active: bool | None = None) -> WatchdogStatus:
-        is_active = self.has_active_service() if active is None else active
+        if active is None:
+            with self._lock:
+                should_probe = self._state == "armed"
+            is_active = self.has_active_service() if should_probe else False
+        else:
+            is_active = active
         with self._lock:
             return self._status_locked(active=is_active)
 
     def disarm(self) -> WatchdogStatus:
         with self._lock:
             self._generation += 1
+            task_to_cancel = self._stop_task
+            self._stop_task = None
             self._state = "disarmed"
             self._budget_usd = None
             self._hourly_rate_usd = None
@@ -402,12 +516,15 @@ class Watchdog:
             self._last_activity_monotonic = None
             self._frozen_idle_seconds = None
             self._pod_id = None
-            self._runpod_api_key = None
+            self._client_api_key = None
+            self._pod_env_auth_rejected = False
             self._runpod_stop_url = None
+            self._stop_confirmed = False
             self._triggered_reason = None
             self._triggered_at = None
             self._stop_attempt_error = None
             status = self._status_locked(active=False)
+        self._cancel_task(task_to_cancel)
         self._wake_loop()
         return status
 
@@ -419,35 +536,63 @@ class Watchdog:
 
         assert req.budget_usd is not None
         assert req.hourly_rate_usd is not None
-        is_active = self.has_active_service() if active is None else active
+        if active is None:
+            with self._lock:
+                should_probe = self._state == "armed"
+            is_active = self.has_active_service() if should_probe else False
+        else:
+            is_active = active
         env_pod_id = _valid_pod_id(os.environ.get("RUNPOD_POD_ID"))
+        task_to_cancel: asyncio.Task[None] | None = None
+        retry_generation: int | None = None
+        wake_retry = False
 
         with self._lock:
             if self._state == "stopping":
                 raise WatchdogStopping("watchdog is currently stopping the pod")
 
-            if "pod_id" in req.model_fields_set:
-                resolved_pod_id = req.pod_id if req.pod_id is not None else env_pod_id
-            elif self._state != "disarmed":
-                resolved_pod_id = self._pod_id or env_pod_id
-            else:
-                resolved_pod_id = env_pod_id
-
             if "runpod_api_key" in req.model_fields_set:
                 if req.runpod_api_key is None or req.runpod_api_key == "":
-                    resolved_key: str | None = None
+                    resolved_client_key: str | None = None
                 else:
-                    resolved_key = req.runpod_api_key
+                    resolved_client_key = req.runpod_api_key
             elif self._state != "disarmed":
-                resolved_key = self._runpod_api_key
+                resolved_client_key = self._client_api_key
             else:
-                resolved_key = None
+                resolved_client_key = None
 
-            if resolved_key is not None and resolved_pod_id is None:
-                raise Validation(
-                    "pod_id is required when runpod_api_key is provided",
-                    detail={"field": "pod_id"},
-                )
+            is_key_bearing = (resolved_client_key is not None) or (self._pod_env_key is not None)
+
+            if not self._settings.fake:
+                if "pod_id" in req.model_fields_set and req.pod_id is not None:
+                    if env_pod_id is None:
+                        if is_key_bearing:
+                            raise PodIdMismatch(
+                                "RUNPOD_POD_ID is not set; cannot bind key-bearing watchdog to an external pod_id"
+                            )
+                        resolved_pod_id: str | None = req.pod_id
+                    elif req.pod_id != env_pod_id:
+                        raise PodIdMismatch("pod_id does not match this pod's RUNPOD_POD_ID")
+                    else:
+                        resolved_pod_id = env_pod_id
+                else:
+                    if env_pod_id is None and is_key_bearing:
+                        raise PodIdMismatch(
+                            "RUNPOD_POD_ID is required for key-bearing watchdog operations"
+                        )
+                    resolved_pod_id = env_pod_id
+            else:
+                if "pod_id" in req.model_fields_set:
+                    resolved_pod_id = req.pod_id if req.pod_id is not None else env_pod_id
+                elif self._state != "disarmed":
+                    resolved_pod_id = self._pod_id or env_pod_id
+                else:
+                    resolved_pod_id = env_pod_id
+                if resolved_client_key is not None and resolved_pod_id is None:
+                    raise Validation(
+                        "pod_id is required when runpod_api_key is provided",
+                        detail={"field": "pod_id"},
+                    )
 
             if "runpod_stop_url" in req.model_fields_set:
                 resolved_stop_url = (
@@ -474,25 +619,42 @@ class Watchdog:
                 if req.reset_idle or self._last_activity_monotonic is None:
                     self._last_activity_monotonic = now_mono
             elif self._state == "triggered":
-                prior_spent = (
-                    self._frozen_spent_usd
-                    if self._frozen_spent_usd is not None
-                    else self._accrued_spent_usd
-                )
-                self._accrued_spent_usd = (
-                    max(prior_spent, req.spent_before_arm_usd)
+                current_spent = self._estimated_spent_locked(now_mono)
+                new_spent = (
+                    max(current_spent, req.spent_before_arm_usd)
                     if req.spent_before_arm_usd is not None
-                    else prior_spent
+                    else current_spent
                 )
-                self._frozen_spent_usd = None
-                self._frozen_idle_seconds = None
-                self._spend_epoch = now_mono
-                self._last_activity_monotonic = now_mono
-                self._state = "armed"
-                self._triggered_reason = None
-                self._triggered_at = None
-                self._stop_attempt_error = None
-                self._generation += 1
+                if not self._stop_confirmed and req.budget_usd > new_spent:
+                    task_to_cancel = self._stop_task
+                    self._stop_task = None
+                    self._generation += 1
+                    self._state = "armed"
+                    self._accrued_spent_usd = new_spent
+                    self._spend_epoch = now_mono
+                    self._frozen_spent_usd = None
+                    self._frozen_idle_seconds = None
+                    self._last_activity_monotonic = now_mono
+                    self._triggered_reason = None
+                    self._triggered_at = None
+                    self._stop_attempt_error = None
+                    self._stop_confirmed = False
+                    self._pod_env_auth_rejected = False
+                else:
+                    if not self._stop_confirmed:
+                        self._accrued_spent_usd = new_spent
+                        self._spend_epoch = now_mono
+                        if resolved_client_key != self._client_api_key and resolved_client_key:
+                            wake_retry = True
+                        if (
+                            self._stop_task is None
+                            and resolved_pod_id
+                            and (resolved_client_key or self._pod_env_key)
+                        ):
+                            retry_generation = self._generation
+                    else:
+                        status = self._status_locked(active=False)
+                        return status
             else:
                 self._accrued_spent_usd = req.spent_before_arm_usd or 0.0
                 self._frozen_spent_usd = None
@@ -500,6 +662,8 @@ class Watchdog:
                 self._spend_epoch = now_mono
                 self._last_activity_monotonic = now_mono
                 self._state = "armed"
+                self._stop_confirmed = False
+                self._pod_env_auth_rejected = False
                 self._triggered_reason = None
                 self._triggered_at = None
                 self._stop_attempt_error = None
@@ -511,15 +675,69 @@ class Watchdog:
             self._keep_running_when_idle = req.keep_running_when_idle
             self._outputs_unsettled = req.outputs_unsettled
             self._pod_id = resolved_pod_id
-            self._runpod_api_key = resolved_key
+            self._client_api_key = resolved_client_key
             self._runpod_stop_url = resolved_stop_url
             status = self._status_locked(active=is_active)
 
+        self._cancel_task(task_to_cancel)
+        if retry_generation is not None:
+            self._spawn_retry_only_task(retry_generation)
+        elif wake_retry:
+            self._signal_event(self._retry_wake)
         self._wake_loop()
         return status
 
+    def _begin_stop_locked(
+        self, *, reason: TriggerReason, spent: float, idle_s: float
+    ) -> tuple[int, asyncio.Event]:
+        self._state = "stopping"
+        self._triggered_reason = reason
+        self._triggered_at = self._now_utc()
+        self._frozen_idle_seconds = idle_s
+        self._stop_confirmed = False
+        self._stop_attempt_error = None
+        first_done = asyncio.Event()
+        log.warning(
+            "watchdog triggered: reason=%s estimated_spent_usd=%.4f budget_usd=%.4f can_self_stop=%s",
+            reason,
+            spent,
+            self._budget_usd or 0.0,
+            self._can_self_stop_locked(),
+        )
+        return self._generation, first_done
+
     async def tick(self) -> TriggerReason | None:
-        active = await run_in_threadpool(self.has_active_service)
+        with self._lock:
+            if self._state != "armed":
+                return None
+            now_mono = self._monotonic()
+            spent = self._estimated_spent_locked(now_mono)
+            if self._budget_usd is not None and spent >= self._budget_usd:
+                generation, first_done = self._begin_stop_locked(
+                    reason="budget_cap_reached",
+                    spent=spent,
+                    idle_s=self._idle_seconds_locked(now_mono, active=False),
+                )
+                immediate_reason: TriggerReason | None = "budget_cap_reached"
+            else:
+                needs_idle_check = (
+                    not self._keep_running_when_idle
+                    and not self._outputs_unsettled
+                    and self._active_uploads == 0
+                    and self._idle_minutes is not None
+                )
+                if not needs_idle_check:
+                    return None
+                generation = -1
+                first_done = None
+                immediate_reason = None
+
+        if immediate_reason is not None:
+            assert first_done is not None
+            await self._launch_and_await_first_stop(generation, first_done)
+            return immediate_reason
+
+        active = await self._probe_active_work_bounded()
         with self._lock:
             if self._state != "armed":
                 return None
@@ -540,119 +758,223 @@ class Watchdog:
                 reason = "idle_timeout_reached"
             if reason is None:
                 return None
+            generation, first_done = self._begin_stop_locked(
+                reason=reason,
+                spent=spent,
+                idle_s=idle_s,
+            )
 
-            self._state = "stopping"
-            self._triggered_reason = reason
-            self._triggered_at = self._now_utc()
-            self._frozen_spent_usd = spent
-            self._frozen_idle_seconds = idle_s
-            self._stop_attempt_error = None
-            generation = self._generation
-            pod_id = self._pod_id
-            api_key = self._runpod_api_key
-            stop_url = self._runpod_stop_url
-            budget = self._budget_usd or 0.0
-
-        log.warning(
-            "watchdog triggered: reason=%s estimated_spent_usd=%.4f budget_usd=%.4f can_self_stop=%s",
-            reason,
-            spent,
-            budget,
-            bool(api_key and pod_id),
-        )
-        await self._execute_stop(
-            generation=generation,
-            pod_id=pod_id,
-            api_key=api_key,
-            stop_url=stop_url,
-        )
+        await self._launch_and_await_first_stop(generation, first_done)
         return reason
 
-    async def _execute_stop(
+    async def _launch_and_await_first_stop(
+        self, generation: int, first_done: asyncio.Event
+    ) -> None:
+        retry_wake = asyncio.Event()
+        task = asyncio.create_task(self._stop_and_retry_loop(generation, first_done, retry_wake))
+        with self._lock:
+            if self._generation != generation:
+                task.cancel()
+                return
+            self._stop_task = task
+            self._retry_wake = retry_wake
+        await first_done.wait()
+
+    def _spawn_retry_only_task(self, generation: int) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        retry_wake = asyncio.Event()
+        first_done = asyncio.Event()
+        first_done.set()
+        task = asyncio.create_task(
+            self._stop_and_retry_loop(generation, first_done, retry_wake, skip_local_shutdown=True)
+        )
+        with self._lock:
+            if self._generation != generation or self._stop_task is not None:
+                task.cancel()
+                return
+            self._stop_task = task
+            self._retry_wake = retry_wake
+
+    def _retry_delay(self, attempt_index: int) -> float:
+        idx = min(attempt_index, len(self._retry_delays_s) - 1)
+        return self._retry_delays_s[idx]
+
+    async def _wait_retry_delay(self, delay: float, retry_wake: asyncio.Event) -> None:
+        if self._sleep is asyncio.sleep:
+            retry_wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(retry_wake.wait(), timeout=delay)
+        else:
+            await self._sleep(delay)
+            await asyncio.sleep(0)
+
+    async def _stop_and_retry_loop(
         self,
-        *,
         generation: int,
-        pod_id: str | None,
-        api_key: str | None,
-        stop_url: str | None,
+        first_done: asyncio.Event,
+        retry_wake: asyncio.Event,
+        *,
+        skip_local_shutdown: bool = False,
     ) -> None:
         try:
-            await run_in_threadpool(self._supervisor.shutdown, self._shutdown_grace_s)
-        except Exception:
-            log.exception("watchdog failed while stopping local services")
+            if not skip_local_shutdown:
+                try:
+                    await asyncio.wait_for(
+                        run_in_threadpool(self._supervisor.shutdown, self._shutdown_grace_s),
+                        timeout=self._shutdown_grace_s,
+                    )
+                except TimeoutError:
+                    log.warning(
+                        "watchdog local service shutdown timed out after %.1fs; proceeding to pod stop",
+                        self._shutdown_grace_s,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("watchdog failed while stopping local services")
 
-        stop_error: str | None = None
-        if api_key and pod_id:
-            target = stop_url or default_runpod_stop_url(pod_id)
-            stop_error = await self._request_pod_stop(
-                generation=generation,
-                url=target,
-                api_key=api_key,
+            confirmed, has_cred = await self._attempt_stop_once(generation)
+            first_done.set()
+            if confirmed or not has_cred:
+                return
+
+            attempt = 0
+            while True:
+                with self._lock:
+                    if (
+                        self._generation != generation
+                        or self._state != "triggered"
+                        or self._stop_confirmed
+                        or not self._can_self_stop_locked()
+                    ):
+                        return
+                delay = self._retry_delay(attempt)
+                attempt += 1
+                await self._wait_retry_delay(delay, retry_wake)
+                with self._lock:
+                    if (
+                        self._generation != generation
+                        or self._state != "triggered"
+                        or self._stop_confirmed
+                    ):
+                        return
+                confirmed, has_cred = await self._attempt_stop_once(generation)
+                if confirmed or not has_cred:
+                    return
+        except asyncio.CancelledError:
+            first_done.set()
+            raise
+        except Exception as error:
+            with self._lock:
+                if self._generation == generation:
+                    scrubbed = _scrub(
+                        f"RunPod stop executor failed ({type(error).__name__}: {error})",
+                        self._pod_env_key,
+                        self._client_api_key,
+                    )
+                    self._state = "triggered"
+                    self._stop_confirmed = False
+                    self._stop_attempt_error = scrubbed
+            log.error("watchdog stop executor failed")
+        finally:
+            first_done.set()
+            with self._lock:
+                if self._stop_task is asyncio.current_task():
+                    self._stop_task = None
+                if self._retry_wake is retry_wake:
+                    self._retry_wake = None
+
+    def _resolve_stop_target_locked(
+        self, generation: int
+    ) -> tuple[str | None, str | None, CredentialSource]:
+        if self._generation != generation:
+            return None, None, "none"
+        key, source = self._active_credential_locked()
+        if not key or not self._pod_id:
+            return None, None, "none"
+        url = self._runpod_stop_url or default_runpod_stop_url(self._pod_id)
+        return url, key, source
+
+    async def _post_stop_http(self, url: str, api_key: str) -> tuple[int | None, str | None]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(STOP_HTTP_TIMEOUT_S, connect=10.0),
+                follow_redirects=False,
+                trust_env=False,
+                transport=self._http_transport,
+            ) as client:
+                response = await client.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"action": "stop"},
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            return None, _scrub(
+                f"RunPod stop request failed ({type(error).__name__}: {error})",
+                api_key,
             )
+
+        if 200 <= response.status_code < 300:
+            return response.status_code, None
+        detail = _extract_error_detail(response)
+        return response.status_code, _scrub(
+            f"RunPod stop returned {response.status_code}: {detail}",
+            api_key,
+        )
+
+    async def _attempt_stop_once(self, generation: int) -> tuple[bool, bool]:
+        with self._lock:
+            url, key, source = self._resolve_stop_target_locked(generation)
+            if self._generation != generation:
+                return False, False
+            if url is None or key is None:
+                self._state = "triggered"
+                self._stop_confirmed = False
+                self._stop_attempt_error = None
+                log.info("watchdog stopped local services without RunPod credential")
+                return False, False
+
+        status_code, raw_error = await self._post_stop_http(url, key)
+        key = None
+
+        if raw_error is not None and source == "pod_env" and status_code in (401, 403):
+            with self._lock:
+                if self._generation == generation and self._client_api_key and self._pod_id:
+                    self._pod_env_auth_rejected = True
+                    fallback_url = self._runpod_stop_url or default_runpod_stop_url(self._pod_id)
+                    fallback_key: str | None = self._client_api_key
+                else:
+                    fallback_url = None
+                    fallback_key = None
+            if fallback_url is not None and fallback_key is not None:
+                _, raw_error = await self._post_stop_http(fallback_url, fallback_key)
+                fallback_key = None
 
         with self._lock:
             if self._generation != generation:
-                return
+                return False, False
+            if raw_error is None:
+                self._state = "triggered"
+                self._stop_confirmed = True
+                self._stop_attempt_error = None
+                self._frozen_spent_usd = self._estimated_spent_locked(self._monotonic())
+                log.info("watchdog pod stop confirmed by RunPod")
+                return True, True
+            scrubbed = _scrub(raw_error, self._pod_env_key, self._client_api_key)
             self._state = "triggered"
-            self._stop_attempt_error = stop_error
-
-        if stop_error is not None:
-            log.error("watchdog pod stop failed: %s", stop_error)
-        elif api_key and pod_id:
-            log.info("watchdog pod stop accepted by RunPod")
-        else:
-            log.info("watchdog stopped local services without RunPod credential")
-
-    async def _request_pod_stop(
-        self,
-        *,
-        generation: int,
-        url: str,
-        api_key: str,
-    ) -> str | None:
-        delays: tuple[float | None, ...] = (*self._retry_delays_s, None)
-        last_error = "RunPod stop failed"
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(STOP_HTTP_TIMEOUT_S, connect=10.0),
-            follow_redirects=False,
-            trust_env=False,
-            transport=self._http_transport,
-        ) as client:
-            for delay in delays:
-                with self._lock:
-                    if self._generation != generation:
-                        return None
-                try:
-                    response = await client.post(
-                        url,
-                        headers={
-                            "Authorization": f"Bearer {api_key}",
-                            "Content-Type": "application/json",
-                        },
-                        json={"action": "stop"},
-                    )
-                except httpx.HTTPError as error:
-                    last_error = _scrub(
-                        f"RunPod stop request failed ({type(error).__name__}: {error})",
-                        api_key,
-                    )
-                    if delay is not None:
-                        await self._sleep(delay)
-                        continue
-                    return last_error
-
-                if 200 <= response.status_code < 300:
-                    return None
-
-                detail = _extract_error_detail(response)
-                last_error = _scrub(
-                    f"RunPod stop returned {response.status_code}: {detail}", api_key
-                )
-                if response.status_code in RETRYABLE_STOP_STATUSES and delay is not None:
-                    await self._sleep(delay)
-                    continue
-                return last_error
-        return last_error
+            self._stop_confirmed = False
+            self._stop_attempt_error = scrubbed
+            still_has_cred = self._can_self_stop_locked()
+        log.error("watchdog pod stop failed: %s", scrubbed)
+        return False, still_has_cred
 
     async def run_loop(self) -> None:
         self._loop = asyncio.get_running_loop()
