@@ -35,6 +35,7 @@ struct UpscaleSheet: View {
             sampleList
             Divider()
             costAndLicence
+            StudioTermsHelp(terms: [.seedVR2, .upscaling, .resolution, .cloudGPU])
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()

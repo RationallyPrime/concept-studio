@@ -380,7 +380,9 @@ struct StudioSettingsView: View {
 extension StudioSettingsView {
     private var advancedPreferences: some View {
         VStack(alignment: .leading, spacing: 12) {
-            StudioTermsHelp(terms: [.containerImage, .networkStorage, .provider])
+            StudioTermsHelp(terms: [
+                .vllm, .containerImage, .networkStorage, .podDisk, .sshPublicKey, .logfireDiagnostics, .provider,
+            ])
             Form {
                 TextField("vLLM server URL", text: $session.customBaseURL)
                     .help("An OpenAI-compatible server you control; the vLLM key goes only to this configured host.")

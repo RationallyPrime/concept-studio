@@ -40,12 +40,12 @@ def find_checkout(url: str) -> Path:
 
 
 def rewrite_remote_packages(manifest: str) -> tuple[str, list[str]]:
-    pattern = re.compile(r'\.package\(\s*url:\s*"([^"]+)"')
+    pattern = re.compile(r'(?m)^([ \t]*)\.package\(\s*url:\s*"([^"]+)"')
     rewritten_parts: list[str] = []
     local_deps: list[str] = []
     cursor = 0
     for match in pattern.finditer(manifest):
-        start = match.start()
+        start = match.start() + len(match.group(1))
         if start < cursor:
             continue
         depth = 0
@@ -62,7 +62,7 @@ def rewrite_remote_packages(manifest: str) -> tuple[str, list[str]]:
             end += 1
         else:
             raise SystemExit("Unterminated .package(url:) declaration in app/Package.swift.")
-        checkout = find_checkout(match.group(1))
+        checkout = find_checkout(match.group(2))
         local_deps.append(checkout.name)
         rewritten_parts.append(manifest[cursor:start])
         rewritten_parts.append(f".package(path: {json.dumps(str(checkout))})")
@@ -71,7 +71,7 @@ def rewrite_remote_packages(manifest: str) -> tuple[str, list[str]]:
         raise SystemExit("No remote .package(url:) dependencies found in app/Package.swift.")
     rewritten_parts.append(manifest[cursor:])
     rewritten = "".join(rewritten_parts)
-    if re.search(r'\.package\(\s*url:', rewritten):
+    if re.search(r'(?m)^[ \t]*\.package\(\s*url:', rewritten):
         raise SystemExit("Unrewritten remote package declaration remained in snapshot Package.swift.")
     return rewritten, local_deps
 

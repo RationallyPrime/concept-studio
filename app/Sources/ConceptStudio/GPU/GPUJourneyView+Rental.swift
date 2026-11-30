@@ -44,6 +44,9 @@ extension GPUJourneyView {
                 CloudGPUList(workspace: workspace)
                 Button("Refresh prices and availability") { Task { await workspace.refreshOffers() } }
                     .disabled(workspace.isBusy)
+                StudioTermsHelp(terms: [
+                    .cloudGPU, .secureVsCommunityCloud, .trainer, .vram, .gatedModel, .capQwen, .vllm,
+                ])
             }
             Divider()
             StudioSection(
@@ -53,6 +56,7 @@ extension GPUJourneyView {
                     + "reuse with any cloud GPU in the same data centre. RunPod bills storage directly to your "
                     + "RunPod account, including while the cloud GPU is stopped."
             ) {
+                StudioTermsHelp(terms: [.podDisk, .networkStorage, .secureVsCommunityCloud])
                 Form {
                     Picker("Storage", selection: Binding(
                         get: { workspace.selectedVolume },

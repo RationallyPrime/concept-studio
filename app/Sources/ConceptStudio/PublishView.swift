@@ -41,6 +41,7 @@ struct PublishView: View {
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
+                StudioTermsHelp(terms: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel])
                 Text(
                     "Continue to Cloud GPU to choose one for training and review its price. "
                         + "Training uses your saved captions and included media."

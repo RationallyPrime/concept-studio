@@ -52,6 +52,7 @@ private struct RGBAColor {
 }
 
 @Suite("WCAG contrast and GPU run-cost estimates")
+@MainActor
 struct ContrastTests {
     @Test func primaryButtonDeveloperOrangePassesWCAGAAWithWhiteText() throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
@@ -121,7 +122,7 @@ struct ContrastTests {
         #expect(renderedBorder.contrastRatio(against: darkButton) >= 3.0)
     }
 
-    @MainActor @Test func measuredRunCostEstimateShowsOnlyForMeasuredVerifiedRecipes() throws {
+    @Test func measuredRunCostEstimateShowsOnlyForMeasuredVerifiedRecipes() throws {
         let workspace = GPUWorkspace(demoMode: true)
         let measured = [
             "Qwen/Qwen-Image-2.1",

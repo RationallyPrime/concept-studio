@@ -160,6 +160,7 @@ struct GPUJourneyView: View {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 HuggingFaceAccountView(session: session)
+                StudioTermsHelp(terms: [.baseModel, .trainer, .gatedModel, .secureVsCommunityCloud, .safetensors])
             }
             .task(id: session.project?.directory) { await session.fillDefaultTrainingOutput() }
             Divider()
@@ -199,6 +200,11 @@ struct GPUJourneyView: View {
                 if workspace.hasRunningPod, let reason = workspace.trainingUnavailableReason {
                     StudioNotice(reason)
                 }
+                StudioTermsHelp(
+                    terms: workspace.isH3Training && workspace.trainingDatasetContainsVideo
+                        ? [.trainAudio, .trainingSteps, .budget]
+                        : [.trainingSteps, .budget]
+                )
             }
             if !workspace.repeatSourceRunID.isEmpty {
                 StudioNotice(repeatNotice)
@@ -444,12 +450,12 @@ struct TrainingResultSection: View {
                     systemImage: "exclamationmark.triangle"
                 )
             }
+            StudioTermsHelp(terms: [.loss, .tensorBoard, .checkpoint, .safetensors])
         }
     }
 }
 
 extension StudioSession {
-    /// Stop everything, warning first when a trained model has been neither pushed nor saved.
     func requestStopEverything() {
         Task {
             var discardingPendingResult = false
@@ -469,7 +475,6 @@ extension StudioSession {
 }
 
 extension GPUJourneyView {
-    /// Inline status: progress and recoverable states. Blocking failures go to the window alert.
     private var status: some View {
         HStack(alignment: .center, spacing: 16) {
             statusChip("Cloud GPU", workspace.computerStatus)

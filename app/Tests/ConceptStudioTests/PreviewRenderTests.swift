@@ -420,9 +420,10 @@ struct PreviewRenderTests {
                     if let bitmap { host.cacheDisplay(in: host.bounds, to: bitmap) }
                 }
                 let image = try #require(bitmap)
+                let scale = max(1, Int(window.backingScaleFactor.rounded()))
                 #expect(!window.isVisible)
-                #expect(image.pixelsWide == Int(size.width))
-                #expect(image.pixelsHigh == Int(size.height))
+                #expect(image.pixelsWide == Int(size.width) * scale)
+                #expect(image.pixelsHigh == Int(size.height) * scale)
                 let png = try #require(image.representation(using: .png, properties: [:]))
                 let filename = "\(name)-\(theme)-\(sizeName).png"
                 try png.write(to: output.appendingPathComponent(filename))
