@@ -59,7 +59,16 @@ STATE_KEYS = {
     "supports_hf_token",
 }
 GPU_KEYS = {"index", "name", "memory_total_mib", "memory_used_mib", "uuid", "in_use_by"}
-HEALTH_KEYS = {"status", "version", "workspace", "gpu_backend", "gpu_count", "runpod", "time"}
+HEALTH_KEYS = {
+    "status",
+    "version",
+    "workspace",
+    "gpu_backend",
+    "gpu_count",
+    "runpod",
+    "time",
+    "watchdog",
+}
 ERROR_KEYS = {"code", "message", "detail"}
 ISO_SECONDS_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 ISO_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
@@ -468,6 +477,7 @@ def test_health_shape(
     assert body["gpu_count"] == 2
     assert body["runpod"] == {"pod_id": None, "public_ip": None}
     assert ISO_SECONDS_UTC.match(body["time"]), body["time"]
+    assert body["watchdog"] is True
 
     monkeypatch.setenv("RUNPOD_POD_ID", "abc123xyz")
     monkeypatch.setenv("RUNPOD_PUBLIC_IP", "203.0.113.7")

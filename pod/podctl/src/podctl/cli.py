@@ -17,6 +17,7 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -36,6 +37,7 @@ POLL_INTERVAL_S = 2.0
 TRAINERS: tuple[str, ...] = ("aitoolkit", "ltx", "musubi")
 TAIL_RANGE = (1, 5000)
 STOP_TIMEOUT_RANGE = (1.0, 90.0)
+IDLE_MINUTES_RANGE = (1, 10080)
 
 # Test seams: tests swap in a MockTransport-backed client and a recording no-op sleep.
 make_client: Callable[[str, str], AgentClient] = AgentClient
@@ -200,6 +202,51 @@ def build_parser() -> argparse.ArgumentParser:
         "--gpus", type=parse_gpus, default=[0], help="GPU index for vLLM (default 0)"
     )
     _add_params_args(caption_up, what="extra vLLM params (merged under 'model')")
+
+    watchdog = sub.add_parser("watchdog", help="GET/PUT/DELETE /watchdog: budget and idle guard")
+    watchdog_sub = watchdog.add_subparsers(dest="watchdog_command", required=True, metavar="ACTION")
+    watchdog_sub.add_parser("status", help="GET /watchdog")
+    watchdog_arm = watchdog_sub.add_parser("arm", help="PUT /watchdog")
+    watchdog_arm.add_argument("--budget", type=float, required=True, help="spending cap in USD")
+    watchdog_arm.add_argument(
+        "--rate", type=float, required=True, help="hourly GPU rate in USD/hour"
+    )
+    watchdog_arm.add_argument(
+        "--spent", type=float, default=None, help="accrued USD already spent before arming"
+    )
+    watchdog_arm.add_argument(
+        "--idle-minutes", type=int, default=15, help="idle timeout in minutes (1-10080, default 15)"
+    )
+    watchdog_arm.add_argument(
+        "--keep-running-when-idle",
+        action="store_true",
+        help="disable idle stop while keeping the spending cap armed",
+    )
+    watchdog_arm.add_argument(
+        "--outputs-unsettled",
+        action="store_true",
+        help="hold off idle stop until outputs are collected",
+    )
+    watchdog_arm.add_argument("--pod-id", default=None, help="RunPod pod ID")
+    key_group = watchdog_arm.add_mutually_exclusive_group()
+    key_group.add_argument(
+        "--runpod-api-key-env",
+        metavar="ENV_VAR",
+        default=None,
+        help="read RunPod API key from ENV_VAR for pod self-stop",
+    )
+    key_group.add_argument(
+        "--clear-runpod-api-key",
+        action="store_true",
+        help="clear any in-memory RunPod API key on the agent",
+    )
+    watchdog_arm.add_argument(
+        "--runpod-stop-url", default=None, help="override RunPod stop URL (fake mode or pinned URL)"
+    )
+    watchdog_arm.add_argument(
+        "--reset-idle", action="store_true", help="reset accrued idle time on live update"
+    )
+    watchdog_sub.add_parser("disarm", help="DELETE /watchdog")
     return parser
 
 
@@ -645,6 +692,46 @@ def cmd_caption_up(client: AgentClient, args: argparse.Namespace) -> int:
     return _start(client, "vllm", args.gpus, params, wait=False, raw=args.json)
 
 
+def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
+    if args.watchdog_command == "status":
+        emit(client.watchdog(), raw=args.json)
+        return EXIT_OK
+    if args.watchdog_command == "disarm":
+        emit(client.disarm_watchdog(), raw=args.json)
+        return EXIT_OK
+    if not math.isfinite(args.budget) or args.budget <= 0:
+        raise UsageError("--budget must be a finite number greater than 0")
+    if not math.isfinite(args.rate) or args.rate < 0:
+        raise UsageError("--rate must be a finite number >= 0")
+    if args.spent is not None and (not math.isfinite(args.spent) or args.spent < 0):
+        raise UsageError("--spent must be a finite number >= 0")
+    _check_range("--idle-minutes", args.idle_minutes, *IDLE_MINUTES_RANGE)
+    payload: dict[str, Any] = {
+        "enabled": True,
+        "budget_usd": args.budget,
+        "hourly_rate_usd": args.rate,
+        "idle_minutes": args.idle_minutes,
+        "keep_running_when_idle": args.keep_running_when_idle,
+        "outputs_unsettled": args.outputs_unsettled,
+        "reset_idle": args.reset_idle,
+    }
+    if args.spent is not None:
+        payload["spent_before_arm_usd"] = args.spent
+    if args.pod_id is not None:
+        payload["pod_id"] = args.pod_id
+    if args.runpod_api_key_env is not None:
+        key = os.environ.get(args.runpod_api_key_env, "").strip()
+        if not key:
+            raise UsageError(f"environment variable {args.runpod_api_key_env!r} is unset or blank")
+        payload["runpod_api_key"] = key
+    elif args.clear_runpod_api_key:
+        payload["runpod_api_key"] = None
+    if args.runpod_stop_url is not None:
+        payload["runpod_stop_url"] = args.runpod_stop_url
+    emit(client.arm_watchdog(payload), raw=args.json)
+    return EXIT_OK
+
+
 COMMANDS: dict[str, Callable[[AgentClient, argparse.Namespace], int]] = {
     "health": cmd_health,
     "gpus": cmd_gpus,
@@ -660,6 +747,7 @@ COMMANDS: dict[str, Callable[[AgentClient, argparse.Namespace], int]] = {
     "tensorboard": cmd_tensorboard,
     "train": cmd_train,
     "caption-up": cmd_caption_up,
+    "watchdog": cmd_watchdog,
 }
 
 

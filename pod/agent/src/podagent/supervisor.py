@@ -39,7 +39,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from .catalog import CATALOG, SECRET_FIELDS, ServiceSpec, fake_argv, parse_params
+from .catalog import CATALOG, ServiceSpec, fake_argv, parse_params
 from .errors import (
     AgentError,
     AlreadyRunning,
@@ -51,6 +51,7 @@ from .errors import (
     NotRunning,
     Unavailable,
     UnknownGpu,
+    redact_validation_errors,
 )
 from .gpus import GpuBackend, GpuInfo, InventoryUnavailable
 from .settings import Settings
@@ -80,7 +81,9 @@ TRAINER_LOG_NAME = "trainer.log"
 # Never inherited by a child. The control-plane bearer is only the agent's business; vLLM's key
 # is set explicitly by the ``vllm`` spec's ``env()`` and must not reach the other services, and
 # the Logfire write token reaches vLLM only as its OTLP header, through the same ``env()``.
-CHILD_ENV_DROP: frozenset[str] = frozenset({"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN"})
+CHILD_ENV_DROP: frozenset[str] = frozenset(
+    {"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN", "RUNPOD_API_KEY"}
+)
 # Per-service drops on top of that. TensorBoard is an unauthenticated public listener that never
 # talks to the Hub, so it has no use for a Hub token.
 CHILD_ENV_DROP_FOR: dict[str, frozenset[str]] = {
@@ -150,29 +153,6 @@ class _Run:
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _redact_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Pydantic's error list with secret inputs replaced by ``"***"``.
-
-    A field error carries only that field's input, but a model-level error (an after-validator,
-    for instance) carries the whole params dict, secrets included. Nothing a client sent as a
-    secret may come back in a response.
-    """
-    redacted: list[dict[str, Any]] = []
-    for error in errors:
-        error = dict(error)
-        loc = tuple(error.get("loc") or ())
-        if loc and loc[-1] in SECRET_FIELDS:
-            error["input"] = "***"
-        elif isinstance(error.get("input"), dict):
-            data = dict(error["input"])
-            for key in SECRET_FIELDS:
-                if key in data and data[key] is not None:
-                    data[key] = "***"
-            error["input"] = data
-        redacted.append(error)
-    return redacted
 
 
 def tail_file(
@@ -382,7 +362,7 @@ class Supervisor:
         except ValidationError as error:
             raise InvalidParams(
                 f"invalid params for {name}",
-                detail=_redact_errors(json.loads(error.json(include_url=False))),
+                detail=redact_validation_errors(json.loads(error.json(include_url=False))),
             ) from None
         gpus = list(gpus)
         self._check_gpu_count(spec, gpus)

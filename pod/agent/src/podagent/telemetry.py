@@ -91,9 +91,12 @@ class RequestTelemetry:
         import logfire
 
         method = scope.get("method", "")
-        # Configuration is polled frequently. Decide after the response so failures still
-        # appear; do not export the concrete path, query, body, or exception.
-        config_poll = method == "GET" and re.fullmatch(r"/runs/[^/]+/config", scope.get("path", ""))
+        path = scope.get("path", "")
+        poll_route: str | None = None
+        if method == "GET" and re.fullmatch(r"/runs/[^/]+/config", path):
+            poll_route = "/runs/{run_id}/config"
+        elif method == "GET" and path == "/watchdog":
+            poll_route = "/watchdog"
         if method not in {
             "GET",
             "POST",
@@ -116,7 +119,7 @@ class RequestTelemetry:
                     status = value
             await send(message)
 
-        if config_poll:
+        if poll_route is not None:
             started = time.monotonic()
             try:
                 await self.app(scope, receive, record_status)
@@ -126,7 +129,7 @@ class RequestTelemetry:
                         "Agent request failed",
                         **{
                             "http.method": method,
-                            "http.route": "/runs/{run_id}/config",
+                            "http.route": poll_route,
                             "http.status_code": status,
                             "duration_s": time.monotonic() - started,
                         },
