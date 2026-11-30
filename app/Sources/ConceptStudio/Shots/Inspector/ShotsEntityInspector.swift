@@ -1,3 +1,4 @@
+import Foundation
 import PrevisCore
 import SwiftUI
 
@@ -6,6 +7,7 @@ struct ShotsEntityInspector: View {
     let store: ShotsStore
     let entity: PrevisEntity
     let shot: Shot
+    var projectDirectory: URL?
     @State private var pathID = "walk-forward"
     @State private var duration = 2.0
     @State private var usesSpeed = false
@@ -41,6 +43,7 @@ struct ShotsEntityInspector: View {
                 }
                 .help("The colour of this entity's path in the scene view and its box in the layout pictures.")
             }
+            ShotsEntityReferencePicker(store: store, entity: entity, projectDirectory: projectDirectory)
             if let mark = store.firstMark(of: entity.id) {
                 // With marks, the entity stands where its first mark is; the fields move the marks with it.
                 ShotsPositionFields(position: Binding(

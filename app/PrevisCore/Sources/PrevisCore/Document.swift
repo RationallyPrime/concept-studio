@@ -81,6 +81,7 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
     public var placement: Placement // pose before the first mark, and always if there are none
     public var attachment: EntityAttachment? // rides the parent until its own first mark
     public var setPiece: SetPiece? // a sized piece of the set; its asset is `set.<kind>`
+    public var referenceAssetSlug: String? // built reference asset bound to this entity
 
     public init(
         id: EntityID,
@@ -89,7 +90,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         label: EntityLabel? = nil,
         placement: Placement,
         attachment: EntityAttachment? = nil,
-        setPiece: SetPiece? = nil
+        setPiece: SetPiece? = nil,
+        referenceAssetSlug: String? = nil
     ) {
         self.id = id
         self.assetID = assetID
@@ -98,6 +100,7 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         self.placement = placement
         self.attachment = attachment
         self.setPiece = setPiece
+        self.referenceAssetSlug = referenceAssetSlug
     }
 }
 
@@ -220,6 +223,8 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var plateID: PlateID? // the plate this shot is blocked over; nil = the grey stage
     public var keyCanvas: ShotCanvas? // the size of the key the image model makes; nil = the plate's, or the canvas
     public var asks: [FramingAsk] // how much of each character the shot is meant to show
+    public var referenceAssetSlugs: [String] // shot-level reference assets (location, outfit, item, style, motion,
+    /// audio)
     public var duration: Double {
         Double(frameCount - 1) / Double(FrameGrid.fps)
     }
@@ -237,11 +242,13 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         results: [ShotResult] = [],
         plateID: PlateID? = nil,
         keyCanvas: ShotCanvas? = nil,
-        asks: [FramingAsk] = []
+        asks: [FramingAsk] = [],
+        referenceAssetSlugs: [String] = []
     ) {
         self.plateID = plateID
         self.keyCanvas = keyCanvas
         self.asks = asks
+        self.referenceAssetSlugs = referenceAssetSlugs
         self.id = id
         self.name = name
         self.frameCount = frameCount

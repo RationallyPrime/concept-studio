@@ -14,12 +14,14 @@ enum ShotsCommand: Codable, Sendable, Equatable {
     case setGuideFrames(ShotID, [Int])
     case setNotes(ShotID, ShotNotes)
     case setPrompt(ShotID, ShotPrompt?)
+    case setShotReferenceAssets(ShotID, [String])
     case importScenes([PrevisScene])
 
     case addEntity(SceneID, PrevisEntity)
     case setPlacement(EntityID, Placement)
     case renameEntity(EntityID, name: String)
     case setLabel(EntityID, EntityLabel?)
+    case setEntityReferenceAsset(EntityID, String?)
     case deleteEntities([EntityID])
     case attach(child: EntityID, parent: EntityID?, shot: ShotID, atFrame: Int)
 

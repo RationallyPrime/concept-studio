@@ -30,7 +30,7 @@ public enum PackageValidator {
                 problems.append("\(file.path) is listed but missing.")
                 continue
             }
-            switch url.pathExtension {
+            switch url.pathExtension.lowercased() {
             case "png":
                 let keySized = file.variant?.isKeySized ?? false
                 // A package of the first plate build states each still's own size.
@@ -44,13 +44,53 @@ public enum PackageValidator {
                     problems.append("\(file.path) is listed without the package's frame count \(manifest.frameCount).")
                 }
                 problems += await videoProblems(url, path: file.path, frameCount: manifest.frameCount, size: size)
-            default: break
+            case "safetensors":
+                problems += safetensorsProblems(url, path: file.path)
+            default:
+                if file.role == .refpack || file.role == .refmod {
+                    problems += safetensorsProblems(url, path: file.path)
+                } else if file.role == .refmap {
+                    problems += refmapProblems(url, path: file.path)
+                }
             }
         }
         problems += guideProblems(manifest)
         problems += plateProblems(manifest)
+        problems += referenceAssetProblems(manifest)
         if manifest.passes.contains(.matte) {
             problems += matteProblems(manifest, packageURL: packageURL)
+        }
+        return problems
+    }
+
+    private static func safetensorsProblems(_ url: URL, path: String) -> [String] {
+        do {
+            _ = try SafetensorsHeader.read(at: url)
+            return []
+        } catch {
+            return ["\(path) \(error.localizedDescription)"]
+        }
+    }
+
+    private static func refmapProblems(_ url: URL, path: String) -> [String] {
+        guard let data = try? Data(contentsOf: url),
+              (try? JSONDecoder().decode(ShotReferenceMap.self, from: data)) != nil
+        else { return ["\(path) isn't a readable reference map."] }
+        return []
+    }
+
+    private static func referenceAssetProblems(_ manifest: PackageManifest) -> [String] {
+        guard !manifest.referenceAssets.isEmpty else { return [] }
+        let filePaths = Set(manifest.files.map(\.path))
+        var problems: [String] = []
+        if !manifest.files.contains(where: { $0.role == .refmap }) {
+            problems.append("The package carries reference assets but has no reference map file.")
+        }
+        for asset in manifest.referenceAssets {
+            for path in [asset.refpackFile, asset.refpackAudioFile, asset.refmodFile].compactMap(\.self)
+                where !filePaths.contains(path) {
+                problems.append("Reference asset \"\(asset.slug)\" names \(path), which isn't listed in files.")
+            }
         }
         return problems
     }
