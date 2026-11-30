@@ -206,10 +206,8 @@ struct PreviewRenderTests {
     private func captureAuxiliaryScreens(
         session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
     ) async throws {
-        try await capture(
-            "glossary-definition", view: StudioDefinitionView(term: .conceptBoundary),
-            output: output, filter: filter, captures: &captures,
-            renderSizes: [("popover-content", CGSize(width: 430, height: 440))]
+        try await captureGlossaryPopovers(
+            preferences: session.preferences, output: output, filter: filter, captures: &captures
         )
         try await capture(
             "concept-editor", view: ConceptEditor(session: session, existing: session.project?.job.concepts.first),
@@ -422,9 +420,10 @@ struct PreviewRenderTests {
                     if let bitmap { host.cacheDisplay(in: host.bounds, to: bitmap) }
                 }
                 let image = try #require(bitmap)
+                let scale = max(1, Int(window.backingScaleFactor.rounded()))
                 #expect(!window.isVisible)
-                #expect(image.pixelsWide == Int(size.width))
-                #expect(image.pixelsHigh == Int(size.height))
+                #expect(image.pixelsWide == Int(size.width) * scale)
+                #expect(image.pixelsHigh == Int(size.height) * scale)
                 let png = try #require(image.representation(using: .png, properties: [:]))
                 let filename = "\(name)-\(theme)-\(sizeName).png"
                 try png.write(to: output.appendingPathComponent(filename))
@@ -438,6 +437,38 @@ struct PreviewRenderTests {
 }
 
 extension PreviewRenderTests {
+    private func captureGlossaryPopovers(
+        preferences: UserDefaults, output: URL, filter: Set<String>, captures: inout [[String: String]]
+    ) async throws {
+        preferences.set(GlossaryReadingLevel.plain.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "glossary-definition",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover-content", CGSize(width: 430, height: 440))]
+        )
+        try await capture(
+            "glossary-popover-plain",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 430, height: 440))]
+        )
+        preferences.set(GlossaryReadingLevel.technical.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "glossary-popover-technical",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 430, height: 440))]
+        )
+        preferences.set(GlossaryReadingLevel.plain.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "definitions-popover",
+            view: StudioDefinitionsList(terms: StudioStep.training.definitionTerms),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 420, height: 480))]
+        )
+    }
+
     private func captureWelcome(
         session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
     ) async throws {

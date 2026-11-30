@@ -94,7 +94,7 @@ struct StudioSettingsView: View {
             }
         }
         .tint(StudioStyle.accent)
-        .frame(width: 700, height: 680)
+        .frame(minWidth: 640, idealWidth: 720, minHeight: 560, idealHeight: 660)
         .background(StudioStyle.canvas)
         .onAppear { reloadKeyStatuses() }
         .task(id: session.demoMode) {
@@ -377,11 +377,12 @@ struct StudioSettingsView: View {
     }
 }
 
-/// Advanced preferences live in an extension so the view type stays within SwiftLint's body length.
 extension StudioSettingsView {
     private var advancedPreferences: some View {
         VStack(alignment: .leading, spacing: 12) {
-            StudioTermsHelp(terms: [.containerImage, .networkStorage, .provider])
+            StudioTermsHelp(terms: [
+                .vllm, .containerImage, .networkStorage, .podDisk, .sshPublicKey, .logfireDiagnostics, .provider,
+            ])
             Form {
                 TextField("vLLM server URL", text: $session.customBaseURL)
                     .help("An OpenAI-compatible server you control; the vLLM key goes only to this configured host.")

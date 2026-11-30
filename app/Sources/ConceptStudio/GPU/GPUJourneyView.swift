@@ -47,10 +47,16 @@ struct GPUJourneyView: View {
                 )
             }
             switch step {
-            case .pods: ScrollView { pods.padding(.bottom, 12) }
-            case .training: ScrollView { training.padding(.bottom, 12) }
-            case .monitor: monitor
-            default: EmptyView()
+            case .pods:
+                ScrollView { pods.padding(.bottom, 12) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { podsActionBar }
+            case .training:
+                ScrollView { training.padding(.bottom, 12) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { trainingActionBar }
+            case .monitor:
+                monitor
+            default:
+                EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -154,6 +160,7 @@ struct GPUJourneyView: View {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 HuggingFaceAccountView(session: session)
+                StudioTermsHelp(terms: [.baseModel, .trainer, .gatedModel, .secureVsCommunityCloud, .safetensors])
             }
             .task(id: session.project?.directory) { await session.fillDefaultTrainingOutput() }
             Divider()
@@ -193,6 +200,27 @@ struct GPUJourneyView: View {
                 if workspace.hasRunningPod, let reason = workspace.trainingUnavailableReason {
                     StudioNotice(reason)
                 }
+                StudioTermsHelp(
+                    terms: workspace.isH3Training && workspace.trainingDatasetContainsVideo
+                        ? [.trainAudio, .trainingSteps, .budget]
+                        : [.trainingSteps, .budget]
+                )
+            }
+            if !workspace.repeatSourceRunID.isEmpty {
+                StudioNotice(repeatNotice)
+                Button("Use this project's current dataset instead") {
+                    session.useCurrentTrainingDataset()
+                }
+            }
+            Divider()
+            RunHistoryView(session: session, workspace: workspace)
+        }
+    }
+
+    private var trainingActionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 12) {
                 Button("Start training", systemImage: "play.fill") {
                     Task {
                         await session.fillDefaultTrainingOutput()
@@ -213,21 +241,23 @@ struct GPUJourneyView: View {
                     .hasRunningPod || session.busy || session
                     .editing || workspace.trainingUnavailableReason != nil
                     || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
-            }
-            if !workspace.repeatSourceRunID.isEmpty {
-                StudioNotice(repeatNotice)
-                Button("Use this project's current dataset instead") {
-                    session.useCurrentTrainingDataset()
+                if !workspace.hasRunningPod {
+                    Text("Rent a cloud GPU first.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if let reason = workspace.trainingUnavailableReason {
+                    Text(reason)
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .lineLimit(2)
                 }
             }
-            Divider()
-            RunHistoryView(session: session, workspace: workspace)
         }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(InstantPrint.ground)
     }
 
     // MARK: Monitor
 
-    /// Each tab gets the full height below the picker; nothing scrolls inside another scroll view.
     private var monitor: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -249,6 +279,33 @@ struct GPUJourneyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if workspace.monitoredResultState == .pending {
+                monitorPendingActionBar
+            }
+        }
+    }
+
+    private var monitorPendingActionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 12) {
+                Button("Retrieve now", systemImage: "arrow.down.circle") {
+                    Task { await workspace.retrieveResult() }
+                }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Retrieve the trained model (⌘↩)")
+                .disabled(workspace.isBusy)
+                if workspace.isBusy { ProgressView().controlSize(.small) }
+                Text("The trained model is still on the cloud GPU's storage.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(InstantPrint.ground)
     }
 
     private var monitorPicker: some View {
@@ -330,7 +387,9 @@ extension GPUJourneyView {
                 }
             }
             Divider()
-            TrainingResultSection(state: workspace.monitoredResultState, busy: workspace.isBusy) {
+            TrainingResultSection(
+                state: workspace.monitoredResultState, busy: workspace.isBusy, showsRetrieveButton: false
+            ) {
                 Task { await workspace.retrieveResult() }
             }
         }
@@ -340,6 +399,7 @@ extension GPUJourneyView {
 struct TrainingResultSection: View {
     let state: TrainingResult.State?
     let busy: Bool
+    var showsRetrieveButton = true
     let retrieve: () -> Void
 
     var body: some View {
@@ -355,13 +415,15 @@ struct TrainingResultSection: View {
                         + "stop the cloud GPU.",
                     symbol: "exclamationmark.triangle"
                 )
-                HStack(spacing: 12) {
-                    Button("Retrieve now", systemImage: "arrow.down.circle", action: retrieve)
-                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help("Retrieve the trained model (⌘↩)")
-                        .disabled(busy)
-                    if busy { ProgressView().controlSize(.small) }
+                if showsRetrieveButton {
+                    HStack(spacing: 12) {
+                        Button("Retrieve now", systemImage: "arrow.down.circle", action: retrieve)
+                            .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .help("Retrieve the trained model (⌘↩)")
+                            .disabled(busy)
+                        if busy { ProgressView().controlSize(.small) }
+                    }
                 }
             case let .pushed(repo)?:
                 Label("Published to \(repo)", systemImage: "checkmark.circle").font(.headline)
@@ -370,10 +432,15 @@ struct TrainingResultSection: View {
                 }
             case let .saved(folder)?:
                 let url = URL(fileURLWithPath: folder, isDirectory: true)
-                Label("Saved to \(url.lastPathComponent)", systemImage: "checkmark.circle").font(.headline)
+                let folderName = FileManager.default.displayName(atPath: folder)
+                let displayName = folderName.isEmpty ? url.lastPathComponent : folderName
+                let parentName = url.deletingLastPathComponent().lastPathComponent
+                Label("Saved to \(displayName)", systemImage: "checkmark.circle").font(.headline)
                     .help(folder)
-                Text(folder).font(.callout).foregroundStyle(StudioStyle.supportingText).textSelection(.enabled)
-                    .lineLimit(2).truncationMode(.middle)
+                Text(parentName.isEmpty
+                    ? "Saved on this Mac."
+                    : "Saved in \(parentName) on this Mac.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 Button("Reveal in Finder", systemImage: "folder") {
                     NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
@@ -383,12 +450,12 @@ struct TrainingResultSection: View {
                     systemImage: "exclamationmark.triangle"
                 )
             }
+            StudioTermsHelp(terms: [.loss, .tensorBoard, .checkpoint, .safetensors])
         }
     }
 }
 
 extension StudioSession {
-    /// Stop everything, warning first when a trained model has been neither pushed nor saved.
     func requestStopEverything() {
         Task {
             var discardingPendingResult = false
@@ -408,7 +475,6 @@ extension StudioSession {
 }
 
 extension GPUJourneyView {
-    /// Inline status: progress and recoverable states. Blocking failures go to the window alert.
     private var status: some View {
         HStack(alignment: .center, spacing: 16) {
             statusChip("Cloud GPU", workspace.computerStatus)

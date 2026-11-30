@@ -41,41 +41,59 @@ struct PublishView: View {
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
+                StudioTermsHelp(terms: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel])
+                Text(
+                    "Continue to Cloud GPU to choose one for training and review its price. "
+                        + "Training uses your saved captions and included media."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, 12)
+            .frame(maxWidth: 900, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
                 Divider()
-                StudioSection(
-                    title: session.gpu.usesLocalDataset ? "Check training data" : "Publish",
-                    subtitle: session.demoMode
-                        ? "Offline simulation: no files leave your Mac and no money is spent."
-                        : session.gpu.usesLocalDataset ? "Checks the included targets and saved captions on your Mac."
-                        : "Uploads to your own account. This action does not rent a cloud GPU."
-                ) {
+                HStack(spacing: 12) {
                     Button(
                         session.demoMode ? "Simulate dataset upload"
                             : session.gpu.usesLocalDataset ? "Check training data" : "Publish dataset",
                         systemImage: "arrow.up.doc"
                     ) {
                         session.publish()
-                    }.buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help(session.gpu.usesLocalDataset
-                            ? "Check saved training data (⌘↩)" : "Publish the dataset (⌘↩)")
-                        .disabled(session
-                            .busy || (!session.demoMode && !session.gpu.usesLocalDataset && session.repoID.isEmpty))
-                    if session.busy { ProgressView(session.message) }
-                    Text(
-                        "Continue to Cloud GPU to choose one for training and review its price. "
-                            + "Training uses your saved captions and included media."
-                    )
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    }
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .help(session.gpu.usesLocalDataset
+                        ? "Check saved training data (⌘↩)" : "Publish the dataset (⌘↩)")
+                    .disabled(session.busy
+                        || (!session.demoMode && !session.gpu.usesLocalDataset && session.repoID.isEmpty))
+                    if session.busy { ProgressView(session.message).controlSize(.small) }
                 }
-            }.frame(maxWidth: 900, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(publishActionNote)
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(InstantPrint.ground)
         }
         .onAppear { session.preparePublishing() }
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }
     }
 
-    /// The included prints squared up like a stack for the box, beside the three counts that matter.
+    private var publishActionNote: String {
+        if session.demoMode {
+            return "Offline simulation: no files leave your Mac and no money is spent."
+        }
+        if session.gpu.usesLocalDataset {
+            return "Checks the included targets and saved captions on your Mac. Does not rent a cloud GPU."
+        }
+        return "Uploads to your own account. This action does not rent a cloud GPU."
+    }
+
     private func datasetSummary(_ project: StudioProject) -> some View {
         let captioned = session.publishingImages.count(where: { !$0.caption.isEmpty })
         return VStack(alignment: .leading, spacing: 18) {
@@ -121,7 +139,6 @@ struct PublishView: View {
         }
     }
 
-    /// Up to eight prints, each a little further along, so the stack reads as the whole set.
     private func printStack(_ images: [ProjectImage]) -> some View {
         let shown = Array(images.prefix(8))
         return ZStack(alignment: .topLeading) {

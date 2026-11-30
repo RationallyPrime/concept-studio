@@ -2,7 +2,6 @@ import ConceptCore
 import ImageIO
 import SwiftUI
 
-/// Choose included images and clips and upscale them with SeedVR2 on the cloud GPU.
 struct UpscaleSheet: View {
     @Bindable var session: StudioSession
     @State var selection: Set<String>
@@ -36,6 +35,7 @@ struct UpscaleSheet: View {
             sampleList
             Divider()
             costAndLicence
+            StudioTermsHelp(terms: [.seedVR2, .upscaling, .resolution, .cloudGPU])
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -132,7 +132,6 @@ struct UpscaleSheet: View {
     }
 }
 
-/// Upscaled results waiting for a decision, each beside its original.
 struct UpscaleReviewSection: View {
     @Bindable var session: StudioSession
     @State private var comparing: PendingUpscale?
@@ -178,42 +177,51 @@ struct UpscaleReviewSection: View {
     }
 }
 
-/// The original and its upscaled result side by side at the size of the window.
 struct UpscaleCompareSheet: View {
     @Bindable var session: StudioSession
     let pending: PendingUpscale
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Compare \(pending.sourceID)").font(.title2.bold())
-            Text(UpscaleModel.caution).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(alignment: .top, spacing: 12) {
-                if let original = session.project?.allMedia.first(where: { $0.id == pending.sourceID }) {
-                    UpscaleSide(label: "Original", url: original.url, height: 520)
-                }
-                if let project = session.project {
-                    UpscaleSide(label: "Upscaled with \(pending.model.title)", url: pending.resultURL(
-                        in: project.directory
-                    ), height: 520)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Compare \(pending.sourceID)").font(.title2.bold())
+                Text(UpscaleModel.caution).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 12) {
+                    if let original = session.project?.allMedia.first(where: { $0.id == pending.sourceID }) {
+                        UpscaleSide(label: "Original", url: original.url, height: 420)
+                    }
+                    if let project = session.project {
+                        UpscaleSide(label: "Upscaled with \(pending.model.title)", url: pending.resultURL(
+                            in: project.directory
+                        ), height: 420)
+                    }
                 }
             }
-            HStack {
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Discard") { session.discardUpscale(pending.sourceID); dismiss() }
-                Button("Keep upscaled") { session.keepUpscale(pending.sourceID); dismiss() }
-                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .disabled(session.busy || session.editing)
+            .padding(24)
         }
-        .padding(24).frame(minWidth: 900, minHeight: 680)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Discard") { session.discardUpscale(pending.sourceID); dismiss() }
+                        .disabled(session.busy || session.editing)
+                    Button("Keep upscaled") { session.keepUpscale(pending.sourceID); dismiss() }
+                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(session.busy || session.editing)
+                }
+                .padding(.horizontal, 24).padding(.vertical, 14)
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .frame(minWidth: 720, idealWidth: 860, minHeight: 540, idealHeight: 620)
     }
 }
 
-/// One side of a comparison: the media, what it is and its pixel size.
 struct UpscaleSide: View {
     let label: String
     let url: URL
@@ -229,7 +237,6 @@ struct UpscaleSide: View {
         .accessibilityLabel(label)
     }
 
-    /// "1365 × 1024" for an image, from its header; nil for a clip or an unreadable file.
     static func pixelSize(_ url: URL) -> String? {
         guard !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil),

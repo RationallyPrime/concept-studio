@@ -5,8 +5,7 @@ struct StudioRootView: View {
     @Bindable var session: StudioSession
     @State private var showingDefinitions = false
     @State private var mediaViewer: MediaViewerSelection?
-    @State private var lastMediaViewer: MediaViewerSelection?
-    @FocusState private var viewerKeyboardFocus: Bool
+
     var body: some View {
         Group {
             if session.project == nil {
@@ -14,12 +13,6 @@ struct StudioRootView: View {
             } else {
                 journey
             }
-        }
-        .focusable().focused($viewerKeyboardFocus)
-        .onKeyPress(.space) {
-            guard session.workspace == .training, let lastMediaViewer else { return .ignored }
-            mediaViewer = lastMediaViewer
-            return .handled
         }
         .environment(\.openMediaViewer, OpenMediaViewer { item, items in
             mediaViewer = MediaViewerSelection(item: item, items: items)
@@ -29,15 +22,12 @@ struct StudioRootView: View {
                 MediaViewer(session: session, selection: Binding(
                     get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
                 )) {
-                    lastMediaViewer = mediaViewer
                     mediaViewer = nil
-                    viewerKeyboardFocus = true
                 }
             }
         }
         .onChange(of: session.project?.directory) { _, _ in
             mediaViewer = nil
-            lastMediaViewer = nil
         }
         .tint(StudioStyle.accent)
         .frame(minWidth: 980, minHeight: 680)
@@ -47,8 +37,6 @@ struct StudioRootView: View {
         .modifier(StudioPromptPresenter(session: session))
     }
 
-    /// The Instant Print frame: a charcoal sidebar of the nine steps, a title strip, and a footer that
-    /// carries the project, its progress and the one obvious next action across the whole window.
     private var journey: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -102,7 +90,6 @@ struct StudioRootView: View {
                 .buttonStyle(.plain).disabled(session.shots == nil)
                 .accessibilityAddTraits(session.workspace == .shots ? .isSelected : [])
                 .help("Open the Shots workspace (⌘0)")
-                stepRow(.pods, height: 44)
                 SettingsLink { sidebarAction("Settings", symbol: "gearshape") }
                     .buttonStyle(.plain)
                     .help("Accounts and settings (⌘,)")
@@ -134,37 +121,38 @@ struct StudioRootView: View {
     }
 
     private func stepList(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let hasConcepts = session.project?.job.concepts.isEmpty != true
+        return VStack(alignment: .leading, spacing: 0) {
             stepGroup(
                 "Prepare training data",
                 session.journeySteps.filter { $0.rawValue < 3 },
-                top: compact ? 14 : 22,
+                top: compact ? 10 : 22,
                 compact: compact
             )
-            if session.project?.job.concepts.isEmpty != true {
+            if hasConcepts {
                 stepGroup(
                     "Write captions",
                     Array(StudioStep.allCases.dropFirst(3).prefix(3)),
-                    top: compact ? 18 : 36,
-                    compact: compact
-                )
-                stepGroup(
-                    "Train your model",
-                    [.training, .monitor],
-                    top: compact ? 18 : 36,
+                    top: compact ? 12 : 36,
                     compact: compact
                 )
             }
+            stepGroup(
+                "Train your model",
+                hasConcepts ? [.pods, .training, .monitor] : [.pods],
+                top: compact ? 12 : 36,
+                compact: compact
+            )
         }
-        .padding(.bottom, compact ? 8 : 16)
+        .padding(.bottom, compact ? 4 : 16)
     }
 
     private func stepGroup(_ title: String, _ steps: [StudioStep], top: CGFloat, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: compact ? 1 : 2) {
             Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(InstantPrint.frameMuted)
-                .padding(.leading, 23).padding(.bottom, compact ? 6 : 10)
+                .padding(.leading, 23).padding(.bottom, compact ? 3 : 10)
                 .accessibilityAddTraits(.isHeader)
-            ForEach(steps) { step in stepRow(step, height: compact ? 36 : 44) }
+            ForEach(steps) { step in stepRow(step, height: compact ? 33 : 44) }
         }
         .padding(.top, top)
     }
@@ -194,9 +182,9 @@ struct StudioRootView: View {
         .help("\(step.title) (⌘\(step.rawValue + 1))")
     }
 
-    /// Every screen explains itself here, in one sentence, with its definitions a click away.
     private var titleStrip: some View {
         let step = session.step ?? .images
+        let definitionTerms = session.workspace == .shots ? StudioContextHelp.shotsTerms : step.definitionTerms
         return HStack(spacing: 10) {
             Text(session.workspace == .shots ? "Shots" : step.title).font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(InstantPrint.frameText)
@@ -205,12 +193,12 @@ struct StudioRootView: View {
                 .font(.system(size: 13.5)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
-            if session.workspace == .training, !step.definitionTerms.isEmpty {
+            if !definitionTerms.isEmpty {
                 Button("Definitions", systemImage: "questionmark.circle") { showingDefinitions = true }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(InstantPrint.frameItem)
                     .help("Definitions of the terms on this screen")
                     .popover(isPresented: $showingDefinitions, arrowEdge: .bottom) {
-                        StudioDefinitionsList(terms: step.definitionTerms)
+                        StudioDefinitionsList(terms: definitionTerms)
                     }
                     .padding(.trailing, 6)
             }
@@ -222,7 +210,6 @@ struct StudioRootView: View {
         .contentShape(Rectangle()).gesture(WindowDragGesture())
     }
 
-    /// What the footer reports for the open step, beside the project name.
     private var progress: String? {
         guard let project = session.project else { return nil }
         if session.workspace == .shots {
@@ -294,7 +281,7 @@ struct StudioRootView: View {
                         Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold))
                     }
                 }
-                .buttonStyle(PrintButtonStyle(kind: .primary)).frame(width: 156, height: 42)
+                .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 156, height: 42)
                 .help("⌘]")
             }
         }
@@ -349,7 +336,6 @@ extension StudioSession {
     }
 }
 
-/// The open project folder paired with the GPU workspace it belongs to (the workspace is replaced per project).
 private struct TrainingDestination: Equatable {
     let workspace: ObjectIdentifier
     let folder: URL?
@@ -360,8 +346,6 @@ private struct TrainingDestination: Equatable {
     }
 }
 
-/// The one presentation path for blocking failures: a window-attached alert. Progress and recoverable
-/// states stay inline beside the work they describe.
 struct StudioFailureAlert: ViewModifier {
     @Bindable var session: StudioSession
     @Environment(\.openURL) private var openURL
@@ -385,15 +369,12 @@ struct StudioFailureAlert: ViewModifier {
     }
 }
 
-/// Keeps window-lifetime session state in step with what is open: where training results are saved, GPU
-/// failures routed to the one failure alert, and photo thumbnails dropped when the project changes.
 struct StudioSessionHooks: ViewModifier {
     @Bindable var session: StudioSession
 
     func body(content: Content) -> some View {
         content
             .onChange(of: TrainingDestination(session), initial: true) { old, destination in
-                // Results without a Hub token are saved inside the open project.
                 session.gpu.projectFolder = destination.folder
                 // A reopened project may hold photos edited outside the app under the same names.
                 if old.folder != destination.folder { PhotoThumbnails.removeAll() }
