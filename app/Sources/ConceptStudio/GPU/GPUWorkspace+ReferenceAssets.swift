@@ -1,6 +1,53 @@
 import ConceptCore
 import Foundation
 
+extension ReferenceAssetPaths {
+    static func confinedURL(
+        relativePath: String,
+        in rootDirectory: URL,
+        requireExisting: Bool = true
+    ) -> URL? {
+        guard !relativePath.isEmpty,
+              !relativePath.contains("\0"),
+              !relativePath.hasPrefix("/"),
+              !relativePath.hasPrefix("~"),
+              !relativePath.contains("\\") else { return nil }
+        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty,
+              !parts.contains(where: { ["", ".", ".."].contains(String($0)) }) else { return nil }
+        let manager = FileManager.default
+        let resolvedRoot = rootDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
+        var cursor = resolvedRoot
+        for part in parts {
+            cursor.appendPathComponent(String(part))
+            if (try? manager.destinationOfSymbolicLink(atPath: cursor.path)) != nil { return nil }
+        }
+        let resolved = cursor.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix(rootPrefix) else { return nil }
+        if requireExisting, !manager.fileExists(atPath: resolved.path) { return nil }
+        return resolved
+    }
+
+    static func isConfined(_ url: URL, in rootDirectory: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        let standardized = url.standardizedFileURL.path
+        let resolvedRoot = rootDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedPrefix = resolvedRoot.hasSuffix("/") ? resolvedRoot : resolvedRoot + "/"
+        let rawRoot = rootDirectory.standardizedFileURL.path
+        let rawPrefix = rawRoot.hasSuffix("/") ? rawRoot : rawRoot + "/"
+        let relative: String
+        if standardized.hasPrefix(resolvedPrefix) {
+            relative = String(standardized.dropFirst(resolvedPrefix.count))
+        } else if standardized.hasPrefix(rawPrefix) {
+            relative = String(standardized.dropFirst(rawPrefix.count))
+        } else {
+            return false
+        }
+        return confinedURL(relativePath: relative, in: rootDirectory, requireExisting: true) != nil
+    }
+}
+
 struct ReferenceAssetBuildProgress: Equatable, Sendable {
     let text: String
 
@@ -44,14 +91,7 @@ struct ReferenceAssetBuildInput: Equatable, Sendable {
     let sampleID: String
     let fileURL: URL
     let kind: RefPackMediaKind
-    let maskURL: URL?
-
-    init(sampleID: String, fileURL: URL, kind: RefPackMediaKind, maskURL: URL? = nil) {
-        self.sampleID = sampleID
-        self.fileURL = fileURL
-        self.kind = kind
-        self.maskURL = maskURL
-    }
+    var maskURL: URL?
 }
 
 struct ReferenceAssetBuildRequest: Equatable, Sendable {
@@ -83,9 +123,7 @@ extension GPUWorkspace {
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one on the Cloud GPU screen, then come back here."
         }
-        if isTraining {
-            return "The cloud GPU is training. Build reference assets after the run finishes."
-        }
+        if isTraining { return "The cloud GPU is training. Build reference assets after the run finishes." }
         if isBusy || isStopping {
             return "The cloud GPU is busy with another action. Try again when it finishes."
         }
@@ -97,7 +135,10 @@ extension GPUWorkspace {
         return rate > 0 ? rate : nil
     }
 
-    static func validateReferenceAssetRequest(_ request: ReferenceAssetBuildRequest) throws {
+    nonisolated static func validateReferenceAssetRequest(
+        _ request: ReferenceAssetBuildRequest,
+        in projectDirectory: URL? = nil
+    ) throws {
         guard ReferenceAssetSlug.isValid(request.slug) else {
             throw StudioError.message("Reference asset slug ‘\(request.slug)’ is invalid.")
         }
@@ -108,33 +149,52 @@ extension GPUWorkspace {
             throw StudioError.message("Enable at least one output format (RefPack or v5 RefMod).")
         }
         let totalSources = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
-        guard totalSources >= 1, totalSources <= 256 else {
+        guard (1 ... 256).contains(totalSources) else {
             throw StudioError.message("Select between 1 and 256 reference sources before building.")
         }
+        try validateRoleInputs(request)
+        if let audio = request.audioInput {
+            let ext = audio.fileURL.pathExtension.lowercased()
+            guard ReferenceAssetPaths.supportedAudioExtensions.contains(ext) else {
+                throw StudioError.message("Unsupported audio format ‘.\(ext)’. Choose WAV, FLAC, MP3, M4A or OGG.")
+            }
+        }
+        if let projectDirectory { try validateInputConfinement(request, in: projectDirectory) }
+    }
+
+    private nonisolated static func validateRoleInputs(_ request: ReferenceAssetBuildRequest) throws {
         let role = request.config.role
         if role == .audio {
             guard request.visualInputs.isEmpty, request.audioInput != nil else {
                 throw StudioError.message("The Audio role requires an audio clip and cannot include visual files.")
             }
-        } else if let required = role.requiredMediaKind {
-            guard !request.visualInputs.isEmpty else {
-                throw StudioError.message(
-                    "Select at least one \(required.rawValue) sample for the \(role.shortLabel) role."
-                )
+            return
+        }
+        guard let required = role.requiredMediaKind else { return }
+        guard !request.visualInputs.isEmpty else {
+            throw StudioError.message(
+                "Select at least one \(required.rawValue) sample for the \(role.shortLabel) role."
+            )
+        }
+        guard request.visualInputs.allSatisfy({ $0.kind == required }) else {
+            throw StudioError.message("The \(role.shortLabel) role accepts \(required.rawValue) references only.")
+        }
+    }
+
+    private nonisolated static func validateInputConfinement(
+        _ request: ReferenceAssetBuildRequest,
+        in projectDirectory: URL
+    ) throws {
+        for input in request.visualInputs {
+            guard ReferenceAssetPaths.isConfined(input.fileURL, in: projectDirectory) else {
+                throw StudioError.message("Reference source ‘\(input.sampleID)’ is missing or outside this project.")
             }
-            guard request.visualInputs.allSatisfy({ $0.kind == required }) else {
-                throw StudioError.message(
-                    "The \(role.shortLabel) role accepts \(required.rawValue) references only."
-                )
+            if let mask = input.maskURL, !ReferenceAssetPaths.isConfined(mask, in: projectDirectory) {
+                throw StudioError.message("Training mask for ‘\(input.sampleID)’ is outside this project.")
             }
         }
-        if let audio = request.audioInput {
-            let ext = audio.fileURL.pathExtension.lowercased()
-            guard ReferenceAssetPaths.supportedAudioExtensions.contains(ext) else {
-                throw StudioError.message(
-                    "Unsupported audio format ‘.\(ext)’. Choose WAV, FLAC, MP3, M4A or OGG."
-                )
-            }
+        if let audio = request.audioInput, !ReferenceAssetPaths.isConfined(audio.fileURL, in: projectDirectory) {
+            throw StudioError.message("Audio reference ‘\(audio.sampleID)’ is missing or outside this project.")
         }
     }
 
@@ -143,7 +203,7 @@ extension GPUWorkspace {
         in projectDirectory: URL,
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
-        try Self.validateReferenceAssetRequest(request)
+        try Self.validateReferenceAssetRequest(request, in: projectDirectory)
         guard let agent, hasRunningPod else {
             throw StudioError.message(referenceAssetUnavailableReason ?? "Rent a cloud GPU before building.")
         }
@@ -157,23 +217,13 @@ extension GPUWorkspace {
         }
         let runID = "refasset-" + UUID().uuidString.prefix(12).lowercased()
         let manifest = try await stageReferenceAssetUploads(
-            request: request,
-            runID: runID,
-            agent: agent,
-            progress: progress
+            request: request, runID: runID, agent: agent, progress: progress
         )
         try await startAndWaitReferenceAssetService(
-            runID: runID,
-            manifest: manifest,
-            agent: agent,
-            progress: progress
+            runID: runID, manifest: manifest, agent: agent, progress: progress
         )
         return try await downloadReferenceAssetOutputs(
-            runID: runID,
-            slug: request.slug,
-            projectDirectory: projectDirectory,
-            agent: agent,
-            progress: progress
+            runID: runID, slug: request.slug, projectDirectory: projectDirectory, agent: agent, progress: progress
         )
     }
 
@@ -186,7 +236,6 @@ extension GPUWorkspace {
         var manifestSources: [ReferenceAssetManifestSource] = []
         let totalItems = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
         var uploadedIndex = 0
-
         for (index, input) in request.visualInputs.enumerated() {
             try Task.checkCancellation()
             uploadedIndex += 1
@@ -195,7 +244,6 @@ extension GPUWorkspace {
             let size = try Int64(input.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             progress("Uploading \(input.sampleID) (\(uploadedIndex) of \(totalItems))…")
             try await agent.upload(name: runID, fileName: stagedName, from: input.fileURL, size: size)
-
             var stagedMask: String?
             if request.config.includeRefMod, request.config.useMasksForRefMod, let maskURL = input.maskURL {
                 let maskName = String(format: "m%04d.png", index + 1)
@@ -204,35 +252,23 @@ extension GPUWorkspace {
                 stagedMask = maskName
             }
             manifestSources.append(ReferenceAssetManifestSource(
-                filename: stagedName,
-                kind: input.kind,
-                maskFilename: stagedMask,
-                originalName: input.sampleID
+                filename: stagedName, kind: input.kind, maskFilename: stagedMask, originalName: input.sampleID
             ))
         }
-
         if let audio = request.audioInput {
             try Task.checkCancellation()
             uploadedIndex += 1
-            let ext = audio.fileURL.pathExtension.lowercased()
-            let stagedName = "a0001.\(ext)"
+            let stagedName = "a0001.\(audio.fileURL.pathExtension.lowercased())"
             let size = try Int64(audio.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             progress("Uploading voice reference \(audio.sampleID) (\(uploadedIndex) of \(totalItems))…")
             try await agent.upload(name: runID, fileName: stagedName, from: audio.fileURL, size: size)
             manifestSources.append(ReferenceAssetManifestSource(
-                filename: stagedName,
-                kind: .audio,
-                maskFilename: nil,
-                originalName: audio.sampleID
+                filename: stagedName, kind: .audio, maskFilename: nil, originalName: audio.sampleID
             ))
         }
-
         let manifest = ReferenceAssetManifest(
-            slug: request.slug,
-            name: request.name,
-            trigger: request.trigger,
-            role: request.config.role,
-            conceptType: request.config.role.refModConceptType,
+            slug: request.slug, name: request.name, trigger: request.trigger,
+            role: request.config.role, conceptType: request.config.role.refModConceptType,
             description: String(request.config.referenceDescription.prefix(4000)),
             formats: request.config.requestedFormats,
             referenceMegapixels: request.config.referenceMegapixels,
@@ -247,11 +283,7 @@ extension GPUWorkspace {
         return manifest
     }
 
-    private func uploadManifest(
-        _ manifest: ReferenceAssetManifest,
-        runID: String,
-        agent: any PodAgent
-    ) async throws {
+    private func uploadManifest(_ manifest: ReferenceAssetManifest, runID: String, agent: any PodAgent) async throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(manifest)
@@ -275,11 +307,7 @@ extension GPUWorkspace {
             service: Self.referenceAssetServiceName,
             agent: agent
         )
-        try await agent.start(
-            Self.referenceAssetServiceName,
-            gpus: [plan.train?.gpus.first ?? 0],
-            params: params
-        )
+        try await agent.start(Self.referenceAssetServiceName, gpus: [plan.train?.gpus.first ?? 0], params: params)
         progress(
             "Encoding \(manifest.name) on the cloud GPU. "
                 + "First run downloads the ~5.2 GB MiniMax H3 Video VAE to pod storage."
@@ -290,10 +318,13 @@ extension GPUWorkspace {
                       let state = ReferenceAssetBuildProgress.parse(log: log) else { return }
                 progress(state.text)
             }
-        } catch is CancellationError {
-            try? await agent.stop(Self.referenceAssetServiceName)
-            throw CancellationError()
         } catch {
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
+            if cancelled {
+                // Run stop in an uncancelled task so URLSession sends POST /stop instead of aborting immediately.
+                await Task { try? await agent.stop(Self.referenceAssetServiceName) }.value
+                throw CancellationError()
+            }
             if let log = try? await agent.runLog(runID: runID),
                let detail = ReferenceAssetBuildProgress.errorMessage(log: log) {
                 throw StudioError.message("Reference asset build failed: \(detail)")
@@ -326,15 +357,11 @@ extension GPUWorkspace {
         guard FileManager.default.fileExists(atPath: receiptURL.path) else {
             throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
         }
-        let receiptData = try Data(contentsOf: receiptURL)
-        let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: receiptData)
+        let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: Data(contentsOf: receiptURL))
         return ReferenceAssetBuildOutcome(
-            buildID: runID,
-            slug: slug,
+            buildID: runID, slug: slug,
             relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: slug, buildID: runID),
-            outputDirectory: destination,
-            receipt: receipt,
-            downloadedPaths: downloaded
+            outputDirectory: destination, receipt: receipt, downloadedPaths: downloaded
         )
     }
 }
@@ -365,92 +392,131 @@ extension StudioSession {
             + "\(ReferenceAssetPaths.audioFolderName)/\(fileName)"
     }
 
+    nonisolated static func makeReferenceAssetBuildRequest(
+        for concept: Concept,
+        config: ConceptReferenceConfig,
+        in project: StudioProject
+    ) throws -> ReferenceAssetBuildRequest {
+        let slug = ReferenceAssetSlug.sanitize(concept.trigger)
+        let visualInputs: [ReferenceAssetBuildInput]
+        if config.role == .audio {
+            visualInputs = []
+        } else {
+            let masks = ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
+            let compatible = ConceptReferenceConfig.compatibleMediaNames(config.selectedMediaNames, for: config.role)
+            visualInputs = compatible.compactMap { name in
+                guard let image = project.images.first(where: { $0.id == name }) else { return nil }
+                let kind: RefPackMediaKind = Sources.isVideo(Sources.suffix(of: image.id)) ? .video : .image
+                return ReferenceAssetBuildInput(
+                    sampleID: image.id, fileURL: image.url, kind: kind, maskURL: masks[image.id]
+                )
+            }
+        }
+        let audioInput: ReferenceAssetBuildInput?
+        if let relative = config.voiceClipRelativePath, !relative.isEmpty {
+            guard let confinedURL = config.voiceClipURL(in: project.directory) else {
+                throw StudioError.message(
+                    "The configured audio reference clip is missing or outside this project. Choose it again."
+                )
+            }
+            audioInput = ReferenceAssetBuildInput(
+                sampleID: confinedURL.lastPathComponent, fileURL: confinedURL, kind: .audio
+            )
+        } else {
+            audioInput = nil
+        }
+        return ReferenceAssetBuildRequest(
+            slug: slug, name: concept.trigger, trigger: concept.trigger,
+            config: config, visualInputs: visualInputs, audioInput: audioInput
+        )
+    }
+
+    @discardableResult
     func draftReferenceDescription(
         concept: Concept,
         role: RefPackRole,
         sampleURLs: [URL],
         apply: @escaping @MainActor (String) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void
-    ) {
-        perform("Drafting reference description…") {
+        onFailure: @escaping @MainActor (String) -> Void,
+        onCancelled: @escaping @MainActor () -> Void = {}
+    ) -> Task<Void, Never>? {
+        let started = perform("Drafting reference description…") {
+            var settled = false
+            defer { if !settled { onCancelled() } }
             do {
                 let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
                 let drafted = try await assistant.draftReferenceDescription(
-                    concept: concept,
-                    role: role,
-                    sampleURLs: sampleURLs
+                    concept: concept, role: role, sampleURLs: sampleURLs
                 )
+                settled = true
                 apply(drafted)
                 self.message = "Reference description drafted. Review and edit before building."
-            } catch is CancellationError {
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                 throw CancellationError()
             } catch {
+                settled = true
                 onFailure(Self.describe(error))
                 self.message = ""
             }
         }
+        guard started else {
+            onFailure(errorMessage ?? "Another action is already in progress.")
+            return nil
+        }
+        return task
     }
 
+    @discardableResult
     func buildReferenceAsset(
         for concept: Concept,
         config: ConceptReferenceConfig,
         onProgress: @escaping @MainActor (String) -> Void,
         onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void
-    ) {
+        onFailure: @escaping @MainActor (String) -> Void,
+        onCancelled: @escaping @MainActor () -> Void = {}
+    ) -> Task<Void, Never>? {
         guard let project else {
             onFailure("Open a project before building a reference asset.")
-            return
+            return nil
         }
-        let slug = ReferenceAssetSlug.sanitize(concept.trigger)
-        let masks = ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
-        let visualInputs: [ReferenceAssetBuildInput] = config.selectedMediaNames.compactMap { name in
-            guard let image = project.images.first(where: { $0.id == name }) else { return nil }
-            let kind: RefPackMediaKind = Sources.isVideo(Sources.suffix(of: image.id)) ? .video : .image
-            return ReferenceAssetBuildInput(
-                sampleID: image.id,
-                fileURL: image.url,
-                kind: kind,
-                maskURL: masks[image.id]
-            )
+        let request: ReferenceAssetBuildRequest
+        do {
+            request = try Self.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
+        } catch {
+            onFailure(Self.describe(error))
+            return nil
         }
-        let audioInput = config.voiceClipURL(in: project.directory).map { url in
-            ReferenceAssetBuildInput(sampleID: url.lastPathComponent, fileURL: url, kind: .audio)
-        }
-        let request = ReferenceAssetBuildRequest(
-            slug: slug,
-            name: concept.trigger,
-            trigger: concept.trigger,
-            config: config,
-            visualInputs: visualInputs,
-            audioInput: audioInput
-        )
-        perform("Building reference asset for \(concept.trigger)…") {
+        let started = perform("Building reference asset for \(concept.trigger)…") {
+            var settled = false
+            defer { if !settled { onCancelled() } }
             do {
                 let outcome = try await self.gpu.buildReferenceAsset(request, in: project.directory) { line in
                     self.message = line
                     onProgress(line)
                 }
                 let built = BuiltReferenceAsset(
-                    buildID: outcome.buildID,
-                    slug: outcome.slug,
-                    trigger: concept.trigger,
-                    relativeDirectory: outcome.relativeDirectory,
-                    receipt: outcome.receipt,
-                    createdAt: Date()
+                    buildID: outcome.buildID, slug: outcome.slug, trigger: concept.trigger,
+                    relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
                 )
                 self.updateProjectState { state in
                     state.referenceConfigs[concept.trigger] = config
                     state.builtReferenceAssets.append(built)
                 }
+                settled = true
                 self.message = "Built reference asset \(built.slug)."
                 onSuccess(built)
-            } catch is CancellationError {
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                 throw CancellationError()
             } catch {
+                settled = true
                 onFailure(Self.describe(error))
                 self.message = ""
             }
         }
+        guard started else {
+            onFailure(errorMessage ?? "Another action is already in progress.")
+            return nil
+        }
+        return task
     }
 }
