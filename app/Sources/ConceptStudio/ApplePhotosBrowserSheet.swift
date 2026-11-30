@@ -4,7 +4,7 @@ import SwiftUI
 
 struct ApplePhotosBrowserSheet: View {
     @Bindable var session: StudioSession
-    private let recognizeFaces: PhotoLibraryFaceRecognizer?
+    private let faceScanClient: PhotoLibraryFaceScanClient?
     @State private var model: ApplePhotosBrowserModel
     @State private var fallbackPickerItems: [PhotosPickerItem] = []
     @Environment(\.dismiss) private var dismiss
@@ -12,10 +12,10 @@ struct ApplePhotosBrowserSheet: View {
     init(
         session: StudioSession,
         client: any PhotoLibraryClient = LivePhotoLibraryClient(),
-        recognizeFaces: PhotoLibraryFaceRecognizer? = nil
+        faceScanClient: PhotoLibraryFaceScanClient? = nil
     ) {
         self.session = session
-        self.recognizeFaces = recognizeFaces
+        self.faceScanClient = faceScanClient
         _model = State(initialValue: ApplePhotosBrowserModel(client: client))
     }
 
@@ -96,7 +96,7 @@ struct ApplePhotosBrowserSheet: View {
             get: { model.selectedAlbumID },
             set: { newID in
                 guard let newID, newID != model.selectedAlbumID, model.catalog.album(id: newID) != nil else { return }
-                Task { await model.selectAlbum(newID) }
+                model.startSelectingAlbum(newID)
             }
         )
         return List(selection: selection) {
@@ -191,7 +191,7 @@ struct ApplePhotosBrowserSheet: View {
         Button(model.faceMatchOnly ? "Select all matched" : "Select all in album") {
             model.selectAllVisible()
         }
-        .disabled(model.filteredAssets.isEmpty || model.allVisibleSelected)
+        .disabled(!model.hasCurrentLoadedAlbum || model.filteredAssets.isEmpty || model.allVisibleSelected)
         Button("Clear selection") {
             model.clearSelection()
         }
@@ -204,7 +204,7 @@ struct ApplePhotosBrowserSheet: View {
             Button("Match \(person.trigger) faces", systemImage: "person.crop.rectangle") {
                 startFaceMatch(trigger: person.trigger, referenceURL: person.url)
             }
-            .disabled(model.assets.isEmpty || model.matchingFaces || model.loadingAssets)
+            .disabled(!model.hasCurrentLoadedAlbum || model.assets.isEmpty || model.matchingFaces)
             .help(
                 "Score thumbnails in this album on this Mac using SFace against \(person.trigger)'s reference photo."
             )
@@ -218,7 +218,7 @@ struct ApplePhotosBrowserSheet: View {
             } label: {
                 Label("Match faces", systemImage: "person.crop.rectangle")
             }
-            .disabled(model.assets.isEmpty || model.matchingFaces || model.loadingAssets)
+            .disabled(!model.hasCurrentLoadedAlbum || model.assets.isEmpty || model.matchingFaces)
             .help("Score thumbnails in this album on this Mac using SFace against a saved person reference.")
         }
     }
@@ -233,7 +233,7 @@ struct ApplePhotosBrowserSheet: View {
                 )
                 .font(.callout).monospacedDigit()
                 Spacer()
-                Button("Cancel") { model.cancelFaceMatch() }
+                Button("Cancel") { model.cancelFaceMatch(showCancelledMessage: true) }
             } else if let message = model.faceMatchMessage {
                 Image(systemName: "person.crop.rectangle").foregroundStyle(InstantPrint.inkSecondary)
                 Text(message).font(.callout).foregroundStyle(InstantPrint.ink)
@@ -295,7 +295,8 @@ struct ApplePhotosBrowserSheet: View {
     }
 
     private var footerBar: some View {
-        let count = model.selectedAssetsInOrder.count
+        let payload = model.importPayload()
+        let count = payload?.assets.count ?? 0
         return HStack(spacing: 12) {
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)
@@ -304,22 +305,23 @@ struct ApplePhotosBrowserSheet: View {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(count == 0 ? "Select photos or clips to import" : "\(count) selected")
                         .font(.callout.weight(.semibold)).monospacedDigit()
-                    if count > 0, let title = model.selectedAlbum?.title {
-                        Text(PhotoImportOrigin.label(albumTitle: title))
+                    if let payload {
+                        Text(PhotoImportOrigin.label(albumTitle: payload.albumTitle))
                             .font(.caption).foregroundStyle(StudioStyle.supportingText)
                     }
                 }
                 Button(count == 0 ? "Import selected" : "Import \(count) selected") {
+                    guard let payload = model.importPayload() else { return }
                     session.importPhotoLibraryAssets(
-                        model.selectedAssetsInOrder,
-                        albumTitle: model.selectedAlbum?.title,
+                        payload.assets,
+                        albumTitle: payload.albumTitle,
                         using: model.client
                     )
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!model.canImport || session.busy || session.demoMode)
+                .disabled(payload == nil || session.busy || session.demoMode)
                 .help(session.demoMode
                     ? "Close the demo to import from Apple Photos."
                     : "Import selected photos and clips (⌘↩)")
@@ -339,11 +341,8 @@ struct ApplePhotosBrowserSheet: View {
     }
 
     private func startFaceMatch(trigger: String, referenceURL: URL) {
-        let recognizer: PhotoLibraryFaceRecognizer = recognizeFaces
-            ?? { [faceRecognizer = session.faceRecognizer] urls, refs in
-                try await faceRecognizer.recognize(images: urls, references: refs)
-            }
-        model.startFaceMatch(trigger: trigger, referenceURL: referenceURL, recognize: recognizer)
+        let scanClient = faceScanClient ?? .live(session.faceRecognizer)
+        model.startFaceMatch(trigger: trigger, referenceURL: referenceURL, scanClient: scanClient)
     }
 }
 
@@ -397,8 +396,8 @@ private struct PhotoLibraryPermissionPanel<Fallback: View>: View {
 
     private func message(isNotDetermined: Bool, isRestricted: Bool) -> String {
         if isNotDetermined {
-            return "Allow read-only access to browse Smart Albums, user albums, and folders here, "
-                + "and import full-resolution photos and clips directly. Photos stay on this Mac."
+            return "macOS requires full Photos library access to list your albums and fetch the items you choose. "
+                + "ConceptStudio only reads the photos and clips you import and never modifies or deletes your library."
         }
         if isRestricted {
             return "This Mac restricts direct Apple Photos library access. "
