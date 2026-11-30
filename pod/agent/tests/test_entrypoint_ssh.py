@@ -16,7 +16,14 @@ def test_optional_key_only_ssh_preserves_tini_agent_start(tmp_path, with_key):
     calls = tmp_path / "calls"
     for name in ("tini", "ssh-keygen", "sshd"):
         executable = commands / name
-        executable.write_text('#!/bin/sh\nprintf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n')
+        executable.write_text(
+            "#!/bin/sh\n"
+            'case "${0##*/}" in\n'
+            'tini) test "${RUNPOD_API_KEY+x}" = x || exit 1;;\n'
+            '*) test -z "${RUNPOD_API_KEY+x}" || exit 1;;\n'
+            "esac\n"
+            'printf "%s %s\\n" "${0##*/}" "$*" >> "$CALLS"\n'
+        )
         executable.chmod(0o755)
     ssh = tmp_path / "ssh"
     script = (
@@ -34,6 +41,7 @@ def test_optional_key_only_ssh_preserves_tini_agent_start(tmp_path, with_key):
         "CALLS": str(calls),
         "PODAGENT_WORKSPACE": str(tmp_path / "workspace"),
         "PUBLIC_KEY": key if with_key else "",
+        "RUNPOD_API_KEY": "fixture-only",
     }
     subprocess.run(["bash", str(startup)], env=env, check=True, capture_output=True)
     logged = calls.read_text().splitlines()

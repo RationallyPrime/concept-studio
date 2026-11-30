@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from podagent import __version__
@@ -59,3 +61,10 @@ def test_settings_captures_runpod_api_key_without_repr_leak() -> None:
         load_settings({"PODAGENT_TOKEN": "x" * 16, "RUNPOD_API_KEY": "bad\nkey"}).runpod_api_key
         is None
     )
+
+
+def test_startup_consumes_runpod_key_before_spawning_inventory(monkeypatch) -> None:
+    monkeypatch.setenv("PODAGENT_TOKEN", "x" * 16)
+    monkeypatch.setenv("RUNPOD_API_KEY", "fixture-only")
+    assert load_settings().runpod_api_key == "fixture-only"
+    assert "RUNPOD_API_KEY" not in os.environ

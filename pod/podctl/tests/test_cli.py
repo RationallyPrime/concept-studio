@@ -1303,7 +1303,15 @@ def test_watchdog_arm_verifies_secure_cloud_and_sends_key(
 
     def runpod_handler(request: httpx.Request) -> httpx.Response:
         runpod_seen.append(request)
-        return httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE", "status": "RUNNING"})
+        return httpx.Response(
+            200,
+            json={
+                "id": "pod-123",
+                "cloud": "SECURE",
+                "status": "RUNNING",
+                "image": "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0",
+            },
+        )
 
     monkeypatch.setattr(
         cli,
@@ -1378,6 +1386,33 @@ def test_watchdog_arm_verifies_secure_cloud_and_sends_key(
             [],
             httpx.Response(200, json={"id": "pod-123"}),
             "Secure Cloud",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
+            "vetted ConceptStudio image",
+        ),
+        (
+            "https://pod-123-8800.proxy.runpod.net",
+            [],
+            httpx.Response(
+                200, json={"id": "pod-123", "cloud": "SECURE", "image": "example/worker:1"}
+            ),
+            "vetted ConceptStudio image",
+        ),
+        (
+            "https://pod-123-8000.proxy.runpod.net",
+            [],
+            httpx.Response(
+                200,
+                json={
+                    "id": "pod-123",
+                    "cloud": "SECURE",
+                    "image": "ghcr.io/rationallyprime/concept-captioner-pod-ltx:v0.6.0",
+                },
+            ),
+            "port other than podagent",
         ),
         (
             "https://pod-123-8800.proxy.runpod.net",

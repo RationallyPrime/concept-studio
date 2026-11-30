@@ -28,19 +28,35 @@ extension GPUWorkspace {
 }
 
 extension GPUWorkspace {
-    /// A stopped pod disk still holds its outputs, but deletion would destroy them.
     var hasUndeliveredPodOutputs: Bool {
         !undeliveredPodOutputs.isEmpty
     }
 
-    /// The training runs and comparisons on this computer's pod disk that are neither pushed nor saved.
     var undeliveredPodOutputs: [String] {
-        guard currentVolumeID.hasPrefix("pod:") else { return [] }
+        undeliveredOutputs(
+            on: currentVolumeID, result: result, generation: generation,
+            recoveredCustody: saved?.adoptedOutputsUnsettled == true
+        )
+    }
+
+    func undeliveredKeptPodOutputs(id: String) -> [String] {
+        guard let kept = keptPods.first(where: { $0.pod.id == id }) else { return [] }
+        let volume = kept.volumeID.isEmpty ? (kept.pod.volumeID ?? "pod:" + id) : kept.volumeID
+        return undeliveredOutputs(
+            on: volume, result: kept.result ?? kept.run?.result, generation: kept.generation,
+            recoveredCustody: kept.adoptedOutputsUnsettled
+        )
+    }
+
+    private func undeliveredOutputs(
+        on volume: String, result: TrainingResult?, generation: GeneratedComparison?, recoveredCustody: Bool
+    ) -> [String] {
+        guard volume.hasPrefix("pod:") else { return [] }
         let pending: (TrainingResult) -> Bool = {
-            $0.volumeID == self.currentVolumeID && [.training, .pending].contains($0.state)
+            $0.volumeID == volume && [.training, .pending].contains($0.state)
         }
         let pendingComparison: (GeneratedComparison) -> Bool = {
-            $0.volumeID == self.currentVolumeID && [.generating, .pending].contains($0.state)
+            $0.volumeID == volume && [.generating, .pending].contains($0.state)
         }
         let runs = ([result].compactMap(\.self).filter(pending).map(\.runID)
             + runHistory.filter { $0.localSavedFolder == nil && $0.result.map(pending) == true }.map(\.runID))
@@ -48,7 +64,8 @@ extension GPUWorkspace {
         let comparisons = ([generation].compactMap(\.self) + generations).filter(pendingComparison)
             .map { "comparison \($0.runID)" }
         var seen: Set<String> = []
-        return (runs + comparisons).filter { seen.insert($0).inserted }
+        let recovered = recoveredCustody ? ["unsaved outputs reported by the recovered cloud GPU"] : []
+        return (runs + comparisons + recovered).filter { seen.insert($0).inserted }
     }
 
     /// RunPod keeps billing a stopped pod's disk. Its API reports no storage price, so this is an
@@ -86,39 +103,66 @@ extension GPUWorkspace {
             : "Your files stay on saved storage. Rent a cloud GPU on the same storage to retrieve them."
     }
 
+    var unconfirmedSpendReserve: Double {
+        saved?.unconfirmedSpendReserve ?? 0
+    }
+
+    var offlineSpendExplanation: String? {
+        guard let saved, saved.unconfirmedSpendReserve > 0 else { return nil }
+        let lower = max(0, saved.accruedGPUCostUSD - saved.unconfirmedSpendReserve)
+        return "The final GPU charge while this Mac was offline is uncertain. Before this start, "
+            + "estimated GPU spend was between \(StudioMoney.format(lower)) and "
+            + "\(StudioMoney.format(saved.accruedGPUCostUSD)). The spending limit uses the upper estimate."
+    }
+
     @discardableResult
-    func freezePodCost(stoppedStatus: RentedPod? = nil, now: Date = Date()) -> Bool {
+    func freezePodCost(stoppedRate: Double? = nil, now: Date = Date()) -> Bool {
         guard hasRunningPod, var saved else { return false }
-        let observedCost = saved.lastObservedGPUCostUSD ?? saved.accruedGPUCostUSD
-        var costUncertain = false
-        let reconciled: Double
-        if let stoppedAt = stoppedStatus?.stoppedAt, stoppedAt >= saved.started {
-            let billed = max(0, min(now, stoppedAt).timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
-            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
-        } else if let uptime = stoppedStatus?.uptimeSeconds, uptime.isFinite, uptime >= 0 {
-            let billed = uptime / 3600 * saved.hourlyRate
-            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
-        } else if let triggeredAt = lastWatchdogTrigger?.triggeredAt, triggeredAt >= saved.started {
-            let billed = max(0, min(now, triggeredAt).timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
-            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
-        } else if let stoppedStatus, !stoppedStatus.isRunning {
-            let lastObserved = saved.lastObservedRunningAt ?? saved.started
-            if now.timeIntervalSince(lastObserved) > 60 {
-                let elapsed = max(0, lastObserved.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
-                reconciled = max(observedCost, saved.accruedGPUCostUSD + elapsed)
-                costUncertain = true
-            } else {
-                reconciled = max(observedCost, estimatedPodCost(at: now))
-            }
-        } else {
-            reconciled = max(observedCost, estimatedPodCost(at: now))
+        let lastRunning = min(now, max(saved.started, saved.lastObservedRunningAt ?? saved.started))
+        let observed = max(saved.lastObservedGPUCostUSD ?? 0, estimatedPodCost(at: lastRunning))
+        let gap = max(0, now.timeIntervalSince(lastRunning))
+        let rate = max(saved.hourlyRate, stoppedRate ?? 0)
+        let potential = gap / 3600 * rate
+        if !demoMode, gap > 60, potential > 0 {
+            saved.offlineGPUCharges = SavedPod.OfflineGPUCharges(
+                lastRunningAt: lastRunning, firstStoppedAt: now, costAtLastObservation: observed,
+                previousReserve: saved.unconfirmedSpendReserve, hourlyRate: rate
+            )
+            saved.unconfirmedSpendReserve += potential
         }
-        saved.accruedGPUCostUSD = reconciled
-        saved.lastObservedGPUCostUSD = reconciled
+        saved.accruedGPUCostUSD = observed + potential
+        saved.lastObservedGPUCostUSD = saved.accruedGPUCostUSD
+        if let stoppedRate, stoppedRate > 0 { saved.hourlyRate = stoppedRate }
         saved.started = now
         self.saved = saved
         elapsedCost = saved.accruedGPUCostUSD
-        return costUncertain
+        return saved.unconfirmedSpendReserve > 0
+    }
+
+    func refreshStoppedGPUCharges() async {
+        guard !hasRunningPod, let id = pod?.id, let charges = saved?.offlineGPUCharges,
+              let provider = provider as? RunPodProvider else { return }
+        let fingerprint = runpodKeyFingerprint
+        guard let posted = try? await provider.reportedOfflineGPUCharges(podID: id, interval: charges),
+              posted.total.isFinite, !hasRunningPod, pod?.id == id, runpodKeyFingerprint == fingerprint,
+              var saved, saved.offlineGPUCharges == charges else { return }
+        let hours = charges.firstStoppedAt.timeIntervalSince(charges.lastRunningAt) / 3600
+        let upper = max(
+            saved.accruedGPUCostUSD, charges.costAtLastObservation + hours * max(
+                charges.hourlyRate,
+                posted.highestHourlyCharge
+            )
+        )
+        let floor = max(
+            saved.accruedGPUCostUSD - saved.unconfirmedSpendReserve,
+            charges.costAtLastObservation - charges.previousReserve + posted.total
+        )
+        saved.accruedGPUCostUSD = max(upper, floor)
+        saved.unconfirmedSpendReserve = saved.accruedGPUCostUSD - floor
+        saved.lastObservedGPUCostUSD = saved.accruedGPUCostUSD
+        self.saved = saved
+        elapsedCost = saved.accruedGPUCostUSD
+        persist()
     }
 
     func updateHourlyRate(_ pod: RentedPod) {
@@ -126,35 +170,80 @@ extension GPUWorkspace {
         saved?.hourlyRate = pod.cost
     }
 
-    func startStoppedComputer() async {
+    private func restartLimit(
+        for saved: SavedPod, additionalAllowance: Double?, confirmedPodID: String?
+    ) throws -> Double {
+        let cap: Double
+        if let additionalAllowance {
+            guard confirmedPodID == saved.pod.id, saved.unconfirmedSpendReserve > 0,
+                  additionalAllowance.isFinite, additionalAllowance > 0 else {
+                throw StudioError.message("Confirm a positive additional GPU allowance for this cloud GPU.")
+            }
+            cap = saved.accruedGPUCostUSD + additionalAllowance
+        } else {
+            cap = budget
+        }
+        guard cap.isFinite, cap > saved.accruedGPUCostUSD else {
+            if let explanation = offlineSpendExplanation {
+                throw StudioError.message(explanation + " To restart, choose a limit above the upper estimate "
+                    + "or explicitly authorize an additional GPU allowance.")
+            }
+            throw StudioError.message("Set the cloud GPU's budget above its GPU cost so far before starting it.")
+        }
+        return cap
+    }
+
+    func startStoppedComputer(additionalAllowance: Double? = nil, forPodID id: String? = nil) async {
         await perform {
             guard let provider = self.provider, let pod = self.pod, !pod.isRunning,
-                  var saved = self.saved else {
+                  id == nil || id == pod.id else {
                 throw StudioError.message("Choose the stopped cloud GPU before starting it.")
             }
-            guard self.budget.isFinite, self.budget > saved.accruedGPUCostUSD else {
-                throw StudioError.message("Set the cloud GPU's budget above its GPU cost so far before starting it.")
-            }
+            let fingerprint = self.runpodKeyFingerprint
+            await self.refreshStoppedGPUCharges()
+            guard var saved = self.saved, self.pod?.id == pod.id, !self.hasRunningPod,
+                  self.runpodKeyFingerprint == fingerprint else { throw CancellationError() }
+            let cap = try self.restartLimit(for: saved, additionalAllowance: additionalAllowance, confirmedPodID: id)
             self.restartBlockedByHost = false
-            do {
-                try await provider.start(id: pod.id)
-            } catch {
-                guard Self.hostHasNoFreeGPU(error) else { throw error }
-                self.restartBlockedByHost = true
-                throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
-                    + "Try again later, or rent another GPU and keep this one’s files.")
-            }
             let started = Date()
+            var receipt: RentedPod?
+            do {
+                receipt = try await provider.start(id: pod.id)
+            } catch {
+                if Self.hostHasNoFreeGPU(error) {
+                    self.restartBlockedByHost = true
+                    throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
+                        + "Try again later, or rent another GPU and keep this one’s files.")
+                }
+                guard error is URLError || error is CancellationError else { throw error }
+            }
+            if receipt == nil {
+                let readback = try? await provider.status(id: pod.id)
+                receipt = readback?.id == pod.id ? readback : nil
+            }
+            guard self.pod?.id == pod.id, let latest = self.saved, latest.pod.id == pod.id else {
+                throw StudioError.message("Check the start request for \(pod.id) in RunPod.")
+            }
+            saved = latest
+            if let receipt, !receipt.isRunning {
+                self.pod = receipt
+                self.persist()
+                throw StudioError.message("RunPod still reports this cloud GPU as \(receipt.status).")
+            }
+            if !fingerprint.isEmpty { saved.runpodKey = fingerprint }
             saved.started = started
             saved.lastObservedRunningAt = started
             saved.lastObservedGPUCostUSD = saved.accruedGPUCostUSD
-            saved.budget = self.budget
+            saved.budget = cap
+            self.budget = cap
             saved.podWatchdogSelfStopArmed = false
             saved.adoptedPendingWatchdogReconcile = false
-            saved.adoptedOutputsUnsettled = false
+            saved.adoptedRunStopAtUSD = nil
+            saved.managedWatchdogRunID = nil
+            saved.offlineGPUCharges = nil
             saved.lastWatchdogTrigger = nil
             self.saved = saved
-            self.pod = RentedPod(
+            let current = receipt ?? RentedPod(
                 id: pod.id,
                 status: "STARTING",
                 cost: saved.hourlyRate,
@@ -164,17 +253,24 @@ extension GPUWorkspace {
                 cloud: pod.cloud,
                 image: pod.image
             )
-            self.persist()
-            self.watch()
-            let current = try await provider.status(id: pod.id)
-            self.recordVerifiedProviderPod(current, keyFingerprint: self.runpodKeyFingerprint)
-            self.updateHourlyRate(current)
             self.pod = current
+            if let receipt {
+                self.recordVerifiedProviderPod(receipt, keyFingerprint: fingerprint)
+                self.updateHourlyRate(receipt)
+            }
             self.connectAgent(current)
             self.lastActivity = Date()
             self.persist()
             self.watch()
-            self.message = "Cloud GPU start requested. GPU billing resumes; its original workspace files are kept."
+            self.failure = nil
+            if self.runpodKeyFingerprint != fingerprint {
+                self.message = "Start was requested under the previously selected account. "
+                    + "Switch back to that account to manage this cloud GPU."
+            } else if receipt == nil {
+                self.message = "RunPod has not confirmed Start. ConceptStudio is checking whether this GPU is billing."
+            } else {
+                self.message = "Cloud GPU start requested. GPU billing resumes; its original workspace files are kept."
+            }
         }
     }
 }

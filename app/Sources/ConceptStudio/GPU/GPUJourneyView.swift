@@ -20,11 +20,12 @@ struct GPUJourneyView: View {
     let step: StudioStep
     /// The journey footer already shows spend and Stop everything; the Welcome sheet does not.
     var showsSpendControls = true
-    @State var confirmTermination = false
-    @State var confirmDiscardingTermination = false
     @State var newBudget: Double?
     @State var keptToStart: String?
-    @State var keptToRemove: String?
+    @State var diskToRemove: DiskRemoval?
+    @State var additionalAllowance: Double?
+    @State var restartToConfirm: (id: String, amount: Double)?
+    @State var recoveredPodToAcknowledge: String?
 
     init(session: StudioSession, step: StudioStep, showsSpendControls: Bool = true) {
         self.session = session
@@ -71,37 +72,15 @@ struct GPUJourneyView: View {
                 if let id = keptToStart { Task { await workspace.startKeptPod(id: id) } }
             }
         } message: { Text("The running GPU will stop first. Its files and storage are kept.") }
-        .confirmationDialog("Remove this kept GPU and delete its disk?", isPresented: Binding(
-            get: { keptToRemove != nil }, set: { if !$0 { keptToRemove = nil } }
-        )) {
-            Button("Remove and delete disk", role: .destructive) {
-                if let id = keptToRemove { Task { await workspace.removeKeptPod(id: id) } }
-            }
-        } message: {
-            Text(
-                "All model caches, datasets and unsaved outputs on this disk will be deleted. "
-                    + "Separate saved storage remains."
-            )
-        }
-        .confirmationDialog("Permanently remove this cloud GPU?", isPresented: $confirmTermination) {
-            Button("Remove cloud GPU", role: .destructive) { Task { await workspace.terminate() } }
-        } message: {
-            Text(
-                "Removing deletes this cloud GPU and its disk. Separate saved storage remains. "
-                    + workspace.outputCustodyExplanation
-            )
-        }
         .confirmationDialog(
-            "Remove this cloud GPU and delete its unsaved outputs?",
-            isPresented: $confirmDiscardingTermination
-        ) {
-            Button("Remove and delete outputs", role: .destructive) {
-                Task { await workspace.terminate(discardingUndeliveredOutputs: true) }
+            diskToRemove?.title ?? "Remove cloud GPU?", isPresented: Binding(
+                get: { diskToRemove != nil }, set: { if !$0 { diskToRemove = nil } }
+            ), presenting: diskToRemove
+        ) { disk in
+            Button(disk.outputs.isEmpty ? "Remove and delete disk" : "Remove and delete outputs", role: .destructive) {
+                Task { await removeConfirmedDisk(disk) }
             }
-        } message: {
-            Text("These are only on this cloud GPU's disk and cannot be recovered after removal: "
-                + workspace.undeliveredPodOutputs.joined(separator: ", ") + ".")
-        }
+        } message: { disk in Text(disk.message) }
     }
 
     // MARK: Training
@@ -490,7 +469,7 @@ extension GPUJourneyView {
             Spacer(minLength: 0)
             if workspace.isBusy || workspace.isStopping { ProgressView().controlSize(.small) }
             if showsSpendControls, workspace.hasRunningPod {
-                Text("GPU spend · \(StudioMoney.format(workspace.elapsedCost))")
+                Text("GPU spend · \(workspace.estimatedSpendText)")
                     .font(.headline).monospacedDigit()
                 Button(workspace.isStopping ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
                     session.requestStopEverything()

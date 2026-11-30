@@ -474,7 +474,7 @@ actor DemoPodAgent: PodAgent {
     }
 
     func health() -> AgentHealth {
-        AgentHealth(watchdog: true)
+        AgentHealth(watchdog: true, renewableOutputHold: true, scopedBudgets: true)
     }
 
     func watchdogStatus() -> PodWatchdogStatus {
@@ -486,12 +486,27 @@ actor DemoPodAgent: PodAgent {
             watchdog = .disarmed
             return watchdog
         }
+        if !request.preservesRunCeiling, request.runStopAtUSD == nil, let id = request.runBudgetID,
+           id != watchdog.runBudgetID { return watchdog }
+        if let claim = request.runClaim, claim.previousRunID != watchdog.runBudgetID { return watchdog }
+        if !request.preservesRunCeiling, request.runClaim == nil, request.runStopAtUSD != nil,
+           watchdog.runStopAtUSD != nil, request.runBudgetID != watchdog.runBudgetID { return watchdog }
         let spent = max(watchdog.estimatedSpentUSD, request.spentBeforeArmUSD ?? 0)
-        let budget = request.budgetUSD ?? watchdog.budgetUSD ?? 0
+        let requested = request.budgetUSD ?? watchdog.rentalBudgetUSD ?? 0
+        let rental = request.allowRentalBudgetIncrease ? requested : min(
+            watchdog.rentalBudgetUSD ?? requested,
+            requested
+        )
+        let runCeiling = request.preservesRunCeiling ? watchdog.runStopAtUSD : request.runStopAtUSD
+        let budget = min(rental, runCeiling ?? rental)
         watchdog = PodWatchdogStatus(
             armed: true,
             state: "armed",
             budgetUSD: budget,
+            rentalBudgetUSD: rental,
+            runStopAtUSD: runCeiling,
+            runBudgetID: request.preservesRunCeiling ? watchdog
+                .runBudgetID : (runCeiling == nil ? nil : request.runBudgetID),
             spentBeforeArmUSD: request.spentBeforeArmUSD ?? watchdog.spentBeforeArmUSD,
             hourlyRateUSD: request.hourlyRateUSD ?? watchdog.hourlyRateUSD,
             estimatedSpentUSD: spent,
@@ -500,6 +515,7 @@ actor DemoPodAgent: PodAgent {
             idleMinutes: request.idleMinutes ?? watchdog.idleMinutes ?? 15,
             keepRunningWhenIdle: request.keepRunningWhenIdle ?? watchdog.keepRunningWhenIdle,
             outputsUnsettled: request.outputsUnsettled ?? watchdog.outputsUnsettled,
+            renewOutputHold: request.renewOutputHold == true,
             podID: request.podID ?? watchdog.podID,
             canSelfStopPod: false
         )

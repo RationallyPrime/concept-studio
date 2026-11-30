@@ -258,7 +258,7 @@ extension GPUWorkspace {
         }
         selectedHistoryRunID = runID
         saveProjectRecord()
-        scheduleWatchdogSync()
+        scheduleWatchdogSync(.runAdmitted(.init(runID: runID, previousRunID: watchdogStatus?.runBudgetID)))
     }
 
     func captureRunProgress() {

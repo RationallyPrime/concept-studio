@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import threading
@@ -40,7 +41,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from .catalog import CATALOG, ServiceSpec, fake_argv, parse_params
+from .catalog import (
+    CATALOG,
+    RUN_JSON,
+    DrawRegularizationParams,
+    GenerationParams,
+    RunConfig,
+    ServiceSpec,
+    UpscaleMediaParams,
+    fake_argv,
+    parse_params,
+)
 from .errors import (
     AgentError,
     AlreadyRunning,
@@ -52,12 +63,13 @@ from .errors import (
     NotRunning,
     Unavailable,
     UnknownGpu,
+    WatchdogTriggered,
     redact_validation_errors,
 )
 from .gpus import GpuBackend, GpuInfo, InventoryUnavailable
 from .settings import Settings
-from .storage import write_run_state
-from .uploads import release_stage
+from .storage import RUN_STATE_FILE, write_run_state
+from .uploads import STAGING_LOCK, release_stage, upload_folder
 
 log = logging.getLogger(__name__)
 
@@ -230,14 +242,18 @@ class Supervisor:
     def set_before_spawn(self, hook: Callable[[], None] | None) -> None:
         self._before_spawn = hook
 
-    def has_active_non_background_work(self, passive: frozenset[str]) -> bool:
-        with self._lock:
+    def has_active_non_background_work(self, passive: frozenset[str], *, timeout_s: float) -> bool:
+        if not self._lock.acquire(timeout=timeout_s):
+            return True
+        try:
             for name in CATALOG:
                 if name in passive:
                     continue
                 if self._poll(name).holds_gpus():
                     return True
             return False
+        finally:
+            self._lock.release()
 
     def names(self) -> list[str]:
         return list(CATALOG)
@@ -434,6 +450,18 @@ class Supervisor:
 
     def _spawn(self, spec: ServiceSpec, gpus: list[int], parsed: Any) -> ServiceState:
         paths = self.settings.paths
+        new_run_dir = None
+        previous_run_files: dict[Path, bytes | None] = {}
+        if isinstance(
+            parsed, RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams
+        ):
+            run_dir = paths.run_dir(parsed.run_id)
+            if not run_dir.exists():
+                new_run_dir = run_dir
+            elif isinstance(parsed, RunConfig):
+                for name in (RUN_JSON, RUN_STATE_FILE, "dataset-manifest.json"):
+                    path = run_dir / name
+                    previous_run_files[path] = path.read_bytes() if path.is_file() else None
         spec.prepare(parsed, paths)
         cwd = spec.cwd(parsed, paths)
         log_path = spec.log_path(parsed, paths)
@@ -459,16 +487,17 @@ class Supervisor:
         if spec.name.startswith("trainer-") and state.run_id:
             marker = ".export-outcome-" + secrets.token_hex(16)
             env["PODAGENT_EXPORT_MARKER"] = marker
-        # Truncate at every start so a tail always shows the current run. The parent closes its
-        # handle right after the spawn; the child keeps its own file descriptor.
         try:
-            opened_log = log_path.open("wb")
+            opened_log = log_path.open("ab")
         except OSError:
             if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                 release_stage(paths, parsed.local_name)
             raise
         with opened_log as log_file:
             try:
+                if self._before_spawn is not None:
+                    self._before_spawn()
+                log_file.truncate(0)
                 proc = subprocess.Popen(
                     argv,
                     cwd=str(cwd),
@@ -478,6 +507,27 @@ class Supervisor:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
+            except WatchdogTriggered:
+                for path, old in previous_run_files.items():
+                    if old is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_bytes(old)
+                if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
+                    release_stage(paths, parsed.local_name)
+                if new_run_dir is not None:
+                    if isinstance(parsed, UpscaleMediaParams):
+                        with STAGING_LOCK:
+                            stage = upload_folder(paths, parsed.upload)
+                            if stage.exists():
+                                raise WatchdogTriggered(
+                                    "Watchdog blocked the start. Original media remain in this run's "
+                                    "inputs. The newer upload stage is retained.",
+                                    detail={"run_id": parsed.run_id},
+                                ) from None
+                            (new_run_dir / "inputs").rename(stage)
+                    shutil.rmtree(new_run_dir)
+                raise
             except OSError as error:
                 message = f"could not spawn {spec.name}: {error}"
                 log_file.write((message + "\n").encode())
@@ -558,7 +608,9 @@ class Supervisor:
         while self._group_alive(pgid) and time.monotonic() < deadline:
             time.sleep(GROUP_POLL_S)
 
-    def shutdown(self, grace_s: float | None = None) -> None:
+    def shutdown(
+        self, grace_s: float | None = None, *, still_required: Callable[[], bool] | None = None
+    ) -> None:
         """Stop everything at once (agent shutdown hook), within ``grace_s`` (``SHUTDOWN_GRACE_S``).
 
         Every running group gets SIGTERM first, trainers before the rest (they have the only
@@ -573,6 +625,8 @@ class Supervisor:
         with self._lock:
             for name in CATALOG:
                 self._poll(name)
+            if still_required is not None and not still_required():
+                return
             ordered = sorted(
                 self._runs.values(),
                 key=lambda run: 0 if run.state.name.startswith("trainer-") else 1,

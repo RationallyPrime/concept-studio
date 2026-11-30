@@ -69,13 +69,20 @@ extension StudioSession {
     static let defaultPodImageName =
         "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.3.16-20261025"
 
-    nonisolated static let vettedPodImagePrefix = "ghcr.io/rationallyprime/concept-captioner-pod-"
+    private nonisolated static let vettedPodImagePattern: String? = {
+        guard let url = Bundle.module.url(
+                  forResource: "vetted-pod-image",
+                  withExtension: "pattern",
+                  subdirectory: "Training"
+              ),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let pattern = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pattern.isEmpty ? nil : "\\A(?:\(pattern))\\z"
+    }()
 
     nonisolated static func isVettedPodImage(_ image: String?) -> Bool {
-        guard let image else { return false }
+        guard let image, let pattern = vettedPodImagePattern else { return false }
         let trimmed = image.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"\Aghcr\.io/rationallyprime/concept-captioner-pod-[a-z0-9-]+:"#
-            + #"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[0-9a-f]{64})?\z"#
         return trimmed.range(of: pattern, options: .regularExpression) != nil
     }
 

@@ -127,7 +127,7 @@ struct PodWatchdogAuditTests {
 
         #expect(!workspace.podWatchdogPolicyMatches)
         #expect(!workspace.podWatchdogProtectsOffline)
-        let session = StudioSession(preferences: preferences)
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
         session.gpu = workspace
         let quitWork = session.runningWork(for: .quit)
         #expect(!quitWork.podWatchdogProtects)
@@ -198,25 +198,20 @@ struct PodWatchdogAuditTests {
         #expect(await inner.stopCalls == 1)
     }
 
-    @Test(arguments: [true, false])
-    func reopenEightHoursAfterSelfStopDoesNotOvercountOrBlockTwoDollarRestart(
-        withProviderTimestamp: Bool
-    ) async throws {
+    @Test func reopeningAfterEightUnobservedHoursReservesSpendBeforeTwoDollarRestart() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
 
         let eightHoursAgo = Date().addingTimeInterval(-8 * 3600)
-        let oneHourAfterStart = eightHoursAgo.addingTimeInterval(3600)
         workspace.saved?.started = eightHoursAgo
-        workspace.saved?.lastObservedRunningAt = eightHoursAgo.addingTimeInterval(900)
-        workspace.saved?.lastObservedGPUCostUSD = 0.25
+        workspace.saved?.lastObservedRunningAt = eightHoursAgo
+        workspace.saved?.lastObservedGPUCostUSD = 0
         workspace.saved?.hourlyRate = 1.0
         workspace.saved?.budget = 10.0
         workspace.persist()
 
-        let stamp = withProviderTimestamp ? oneHourAfterStart.formatted(.iso8601) : nil
-        await transport.markPodStoppedExternally(stoppedAt: stamp)
+        await transport.markPodStoppedExternally()
 
         let reopened = makeWorkspace(transport, preferences, readAgentToken: { _ in workspace.agentToken })
         try reopened.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "")
@@ -224,13 +219,20 @@ struct PodWatchdogAuditTests {
         await reopened.monitorTask?.value
         await reopened.refresh()
         #expect(!reopened.hasRunningPod)
-        #expect((reopened.saved?.accruedGPUCostUSD ?? 99) <= 1.05)
+        let total = try #require(reopened.saved?.accruedGPUCostUSD)
+        #expect(abs(total - 8) < 0.02)
+        #expect(abs(reopened.unconfirmedSpendReserve - 8) < 0.02)
 
         reopened.budget = 2.0
         await reopened.startStoppedComputer()
+        #expect(!reopened.hasRunningPod)
+        #expect(await transport.providerStarts == 0)
+        await reopened.startStoppedComputer(additionalAllowance: 2, forPodID: "test")
         reopened.monitorTask?.cancel()
         await reopened.monitorTask?.value
         #expect(reopened.hasRunningPod)
+        #expect(await transport.providerStarts == 1)
+        #expect(abs(reopened.budget - total - 2) < 0.02)
         #expect(reopened.failure == nil)
         await reopened.stopEverything(discardingPendingResult: true)
     }

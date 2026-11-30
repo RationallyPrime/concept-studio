@@ -6,19 +6,19 @@ the current tags, exact registry digests, compressed sizes and build source. The
 contract is [POD-SPEC.md](POD-SPEC.md); [APP-STATUS](../../app/docs/APP-STATUS.md) records the
 native app's completed workflows.
 
-## Pod-side spending-cap and idle watchdog (v0.6.0 `c2`), 2026-11-30
+## Pod-side spending-cap and idle watchdog (v0.6.0), 2026-11-30
 
 **`podagent` and `podctl` now implement hardened pod-side spending-cap and idle-stop enforcement**
 ([POD-SPEC.md](POD-SPEC.md) §2.3, §2.15, §8, aligned with owner decisions T1/T2/T3):
 
-- `GET /health` advertises `"watchdog": true` and `"watchdog_pod_key": bool` for backward-compatible
-  client detection.
+- `GET /health` advertises watchdog support, a provider-injected stop credential, and support
+  for renewable output holds.
 - Bearer-authenticated `GET /watchdog`, `PUT /watchdog` (`extra="forbid"`) and `DELETE /watchdog`
   (rejecting TensorBoard cookies) arm, update and disarm the guard at runtime, returning
   `stop_confirmed: bool` and `stop_credential_source: "pod_env" | "client" | "none"`.
   `podctl watchdog {status, arm, disarm}` provides matching CLI controls (reading the RunPod key
-  from an env var, never argv) and verifies HTTPS RunPod proxy destination + live RunPod Secure
-  Cloud ownership (`GET https://api.runpod.io/v2/pods/{pod_id}`) before sending any account key.
+  from an env var, never argv) and verifies the HTTPS pod-agent proxy on port 8800, the pod ID,
+  the vetted image and Secure Cloud ownership through RunPod before sending any account key.
 - **Security, reliability and custody invariants (`c2` audit hardening):**
   - **T1 (`RUNPOD_API_KEY` startup capture):** `podagent` captures any pod-scoped `RUNPOD_API_KEY`
     into process memory at startup (stripping it from all child envs), prefers `pod_env`, and falls
@@ -36,9 +36,9 @@ native app's completed workflows.
     `409 watchdog_triggered` until explicit disarm or valid re-arm
     (`budget_usd > estimated_spent_usd`), keeps spend advancing monotonically while `!stop_confirmed`,
     and retries RunPod stop on bounded slow backoff (`2s → 5s → 15s → 30s → 60s` cap indefinitely)
-    with catch-all non-cancellation exception handling until confirmed (`2xx`).
-  - **Idle & passive work:** Idle timeouts stop only when not kept running, outputs are settled, no
-    upload is active, and pure in-memory `supervisor.has_active_non_background_work()` is false
+    until the response identifies this pod in state `EXITED`. A conflict triggers a status readback.
+  - **Idle & passive work:** Idle timeouts stop only when keep-running is off, the output hold has
+    cleared or expired, no upload is active, and `supervisor.has_active_non_background_work()` is false
     (`tensorboard` and `vllm` are passive; activity checks are skipped completely while disarmed).
     Without any stop credential (`can_self_stop_pod=false`), local GPU services still stop cleanly.
 - **Automated verification:**

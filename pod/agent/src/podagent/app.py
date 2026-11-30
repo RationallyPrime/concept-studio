@@ -434,6 +434,8 @@ def create_app(
             "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "watchdog": True,
             "watchdog_pod_key": watchdog().has_pod_env_key,
+            "watchdog_renewable_output_hold": True,
+            "watchdog_scoped_budgets": True,
         }
 
     @app.get("/watchdog", response_model=WatchdogStatus)

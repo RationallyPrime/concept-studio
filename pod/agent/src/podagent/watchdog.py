@@ -16,8 +16,9 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from .catalog import RUN_ID_PATTERN
 from .errors import PodIdMismatch, Validation, WatchdogStopping, WatchdogTriggered
 from .settings import Settings
 from .supervisor import Supervisor
@@ -44,6 +45,16 @@ _ERROR_TEXT_LIMIT = 200
 
 def default_runpod_stop_url(pod_id: str) -> str:
     return f"{RUNPOD_API_ORIGIN}/v2/pods/{pod_id}/action"
+
+
+def _confirms_stopped_pod(response: httpx.Response, pod_id: str) -> bool:
+    if response.status_code != 200:
+        return False
+    try:
+        pod = response.json()
+    except ValueError:
+        return False
+    return isinstance(pod, dict) and pod.get("id") == pod_id and pod.get("status") == "EXITED"
 
 
 def _scrub(text: str, *secrets: str | None) -> str:
@@ -134,28 +145,33 @@ class WatchdogConfigRequest(BaseModel):
 
     enabled: bool = True
     budget_usd: float | None = None
+    run_stop_at_usd: float | None = None
+    run_budget_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+    expected_run_budget_id: str | None = Field(default=None, pattern=RUN_ID_PATTERN)
+    allow_rental_budget_increase: bool = False
     spent_before_arm_usd: float | None = None
     hourly_rate_usd: float | None = None
     idle_minutes: int = Field(default=15, ge=1, le=MAX_IDLE_MINUTES)
     keep_running_when_idle: bool = False
     outputs_unsettled: bool = False
+    renew_output_hold: bool = False
     pod_id: str | None = None
     runpod_api_key: str | None = Field(default=None, repr=False)
     runpod_stop_url: str | None = None
     reset_idle: bool = False
 
-    @field_validator("budget_usd", mode="before")
+    @field_validator("budget_usd", "run_stop_at_usd", mode="before")
     @classmethod
-    def _reject_bool_budget(cls, value: Any) -> Any:
+    def _reject_bool_budget(cls, value: Any, info: ValidationInfo) -> Any:
         if isinstance(value, bool):
-            raise ValueError("budget_usd must be a number")
+            raise ValueError(f"{info.field_name} must be a number")
         return value
 
-    @field_validator("budget_usd")
+    @field_validator("budget_usd", "run_stop_at_usd")
     @classmethod
-    def _check_budget(cls, value: float | None) -> float | None:
+    def _check_budget(cls, value: float | None, info: ValidationInfo) -> float | None:
         if value is not None and (not math.isfinite(value) or value <= 0.0):
-            raise ValueError("budget_usd must be a finite number greater than 0")
+            raise ValueError(f"{info.field_name} must be a finite number greater than 0")
         return value
 
     @field_validator("spent_before_arm_usd", "hourly_rate_usd", mode="before")
@@ -214,6 +230,9 @@ class WatchdogStatus(BaseModel):
     armed: bool
     state: WatchdogState
     budget_usd: float | None
+    rental_budget_usd: float | None = None
+    run_stop_at_usd: float | None = None
+    run_budget_id: str | None = None
     spent_before_arm_usd: float
     hourly_rate_usd: float | None
     estimated_spent_usd: float
@@ -222,6 +241,7 @@ class WatchdogStatus(BaseModel):
     idle_minutes: int | None
     keep_running_when_idle: bool
     outputs_unsettled: bool
+    renew_output_hold: bool = False
     pod_id: str | None
     can_self_stop_pod: bool
     stop_confirmed: bool
@@ -229,6 +249,55 @@ class WatchdogStatus(BaseModel):
     triggered_reason: TriggerReason | None
     triggered_at: str | None
     stop_attempt_error: str | None
+
+
+@dataclass(frozen=True)
+class WatchdogBudget:
+    rental_usd: float
+    run_stop_at_usd: float | None
+    run_budget_id: str | None
+
+    @property
+    def effective_usd(self) -> float:
+        return (
+            self.rental_usd
+            if self.run_stop_at_usd is None
+            else min(self.rental_usd, self.run_stop_at_usd)
+        )
+
+    @classmethod
+    def updated(
+        cls, request: WatchdogConfigRequest, previous: WatchdogBudget | None
+    ) -> WatchdogBudget | None:
+        assert request.budget_usd is not None
+        rental = request.budget_usd
+        updates_run = "run_stop_at_usd" in request.model_fields_set
+        conditional = "expected_run_budget_id" in request.model_fields_set
+        run_stop = request.run_stop_at_usd
+        run_id = request.run_budget_id
+        if updates_run:
+            owner = previous.run_budget_id if previous else None
+            if conditional and request.expected_run_budget_id != owner:
+                return None
+            if run_stop is None and run_id is not None and owner != run_id:
+                return None
+            different_active_run = (
+                previous is not None and previous.run_stop_at_usd is not None and owner != run_id
+            )
+            if run_stop is not None and different_active_run and not conditional:
+                return None
+        if previous is not None:
+            scoped = (
+                updates_run
+                or conditional
+                or run_id is not None
+                or "allow_rental_budget_increase" in request.model_fields_set
+            )
+            if scoped and not request.allow_rental_budget_increase:
+                rental = min(previous.rental_usd, rental)
+            if not updates_run:
+                run_stop, run_id = previous.run_stop_at_usd, previous.run_budget_id
+        return cls(rental, run_stop, run_id if run_stop is not None else None)
 
 
 @dataclass(frozen=True)
@@ -267,11 +336,12 @@ class Watchdog:
         self._retry_wake: asyncio.Event | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._stop_task: asyncio.Task[None] | None = None
+        self._activity_task: asyncio.Task[bool] | None = None
         self._generation = 0
         self._active_uploads = 0
 
         self._state: WatchdogState = "disarmed"
-        self._budget_usd: float | None = None
+        self._budget: WatchdogBudget | None = None
         self._hourly_rate_usd: float | None = None
         self._accrued_spent_usd: float = 0.0
         self._spend_epoch: float | None = None
@@ -279,6 +349,7 @@ class Watchdog:
         self._idle_minutes: int | None = None
         self._keep_running_when_idle: bool = False
         self._outputs_unsettled: bool = False
+        self._output_hold_until: float | None = None
         self._last_activity_monotonic: float | None = None
         self._frozen_idle_seconds: float | None = None
         self._pod_id: str | None = None
@@ -323,7 +394,9 @@ class Watchdog:
         return bool(key and self._pod_id)
 
     def has_active_service(self) -> bool:
-        return self._supervisor.has_active_non_background_work(PASSIVE_SERVICES)
+        return self._supervisor.has_active_non_background_work(
+            PASSIVE_SERVICES, timeout_s=self._activity_probe_timeout_s
+        )
 
     async def probe_active_work_if_armed(self) -> bool:
         with self._lock:
@@ -332,17 +405,20 @@ class Watchdog:
         return await self._probe_active_work_bounded()
 
     async def _probe_active_work_bounded(self) -> bool:
+        task = self._activity_task
+        if task is None:
+            task = self._activity_task = asyncio.create_task(
+                run_in_threadpool(self.has_active_service)
+            )
         try:
             return await asyncio.wait_for(
-                run_in_threadpool(self.has_active_service),
-                timeout=self._activity_probe_timeout_s,
+                asyncio.shield(task), timeout=self._activity_probe_timeout_s
             )
         except TimeoutError:
-            log.warning(
-                "watchdog activity probe timed out after %.1fs",
-                self._activity_probe_timeout_s,
-            )
             return True
+        finally:
+            if self._activity_task is task and task.done():
+                self._activity_task = None
 
     def note_activity(self) -> None:
         with self._lock:
@@ -372,12 +448,8 @@ class Watchdog:
                 raise WatchdogTriggered(
                     "spending cap reached; disarm or raise budget above current spend before starting services"
                 )
-            if (
-                self._state == "armed"
-                and self._budget_usd is not None
-                and self._estimated_spent_locked(self._monotonic()) >= self._budget_usd
-            ):
-                wake = True
+            if self._state != "disarmed" and not self._stop_confirmed:
+                wake = self._budget_reached_locked(self._estimated_spent_locked(self._monotonic()))
         if wake:
             self._wake_loop()
             raise WatchdogTriggered(
@@ -400,6 +472,10 @@ class Watchdog:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+        if self._activity_task is not None:
+            self._activity_task.cancel()
+            await asyncio.gather(self._activity_task, return_exceptions=True)
+            self._activity_task = None
 
     def _signal_event(self, event: asyncio.Event | None) -> None:
         if event is None:
@@ -445,6 +521,9 @@ class Watchdog:
         elapsed_s = max(0.0, now_mono - epoch)
         return self._accrued_spent_usd + (elapsed_s / 3600.0) * (self._hourly_rate_usd or 0.0)
 
+    def _budget_reached_locked(self, spent: float) -> bool:
+        return self._budget is not None and spent >= self._budget.effective_usd
+
     def _idle_seconds_locked(self, now_mono: float, *, active: bool) -> float:
         if self._state == "disarmed":
             return 0.0
@@ -462,16 +541,16 @@ class Watchdog:
         now_mono = self._monotonic()
         spent = self._estimated_spent_locked(now_mono)
         idle_s = self._idle_seconds_locked(now_mono, active=active)
-        remaining = (
-            max(0.0, self._budget_usd - spent)
-            if self._budget_usd is not None and self._state != "disarmed"
-            else None
-        )
+        budget = self._budget
+        remaining = max(0.0, budget.effective_usd - spent) if budget else None
         _, source = self._active_credential_locked()
         return WatchdogStatus(
             armed=self._state in ("armed", "stopping"),
             state=self._state,
-            budget_usd=self._budget_usd,
+            budget_usd=budget.effective_usd if budget else None,
+            rental_budget_usd=budget.rental_usd if budget else None,
+            run_stop_at_usd=budget.run_stop_at_usd if budget else None,
+            run_budget_id=budget.run_budget_id if budget else None,
             spent_before_arm_usd=self._accrued_spent_usd,
             hourly_rate_usd=self._hourly_rate_usd,
             estimated_spent_usd=spent,
@@ -480,6 +559,7 @@ class Watchdog:
             idle_minutes=self._idle_minutes,
             keep_running_when_idle=self._keep_running_when_idle,
             outputs_unsettled=self._outputs_unsettled,
+            renew_output_hold=self._output_hold_until is not None,
             pod_id=self._pod_id,
             can_self_stop_pod=self._can_self_stop_locked(),
             stop_confirmed=self._stop_confirmed,
@@ -505,7 +585,7 @@ class Watchdog:
             task_to_cancel = self._stop_task
             self._stop_task = None
             self._state = "disarmed"
-            self._budget_usd = None
+            self._budget = None
             self._hourly_rate_usd = None
             self._accrued_spent_usd = 0.0
             self._spend_epoch = None
@@ -513,6 +593,7 @@ class Watchdog:
             self._idle_minutes = None
             self._keep_running_when_idle = False
             self._outputs_unsettled = False
+            self._output_hold_until = None
             self._last_activity_monotonic = None
             self._frozen_idle_seconds = None
             self._pod_id = None
@@ -607,6 +688,9 @@ class Watchdog:
             else:
                 resolved_stop_url = None
 
+            budget = WatchdogBudget.updated(req, self._budget)
+            if budget is None:
+                return self._status_locked(active=is_active)
             now_mono = self._monotonic()
             if self._state == "armed":
                 current_spent = self._estimated_spent_locked(now_mono)
@@ -625,7 +709,7 @@ class Watchdog:
                     if req.spent_before_arm_usd is not None
                     else current_spent
                 )
-                if not self._stop_confirmed and req.budget_usd > new_spent:
+                if not self._stop_confirmed and budget.effective_usd > new_spent:
                     task_to_cancel = self._stop_task
                     self._stop_task = None
                     self._generation += 1
@@ -669,11 +753,16 @@ class Watchdog:
                 self._stop_attempt_error = None
                 self._generation += 1
 
-            self._budget_usd = req.budget_usd
+            self._budget = budget
             self._hourly_rate_usd = req.hourly_rate_usd
             self._idle_minutes = req.idle_minutes
             self._keep_running_when_idle = req.keep_running_when_idle
             self._outputs_unsettled = req.outputs_unsettled
+            self._output_hold_until = (
+                now_mono + req.idle_minutes * 60
+                if req.outputs_unsettled and req.renew_output_hold
+                else None
+            )
             self._pod_id = resolved_pod_id
             self._client_api_key = resolved_client_key
             self._runpod_stop_url = resolved_stop_url
@@ -701,41 +790,39 @@ class Watchdog:
             "watchdog triggered: reason=%s estimated_spent_usd=%.4f budget_usd=%.4f can_self_stop=%s",
             reason,
             spent,
-            self._budget_usd or 0.0,
+            self._budget.effective_usd if self._budget else 0.0,
             self._can_self_stop_locked(),
         )
         return self._generation, first_done
 
     async def tick(self) -> TriggerReason | None:
+        previous_stop = None
         with self._lock:
-            if self._state != "armed":
-                return None
             now_mono = self._monotonic()
             spent = self._estimated_spent_locked(now_mono)
-            if self._budget_usd is not None and spent >= self._budget_usd:
+            cap_reached = self._budget_reached_locked(spent)
+            if self._state == "triggered" and self._triggered_reason == "idle_timeout_reached":
+                if self._stop_confirmed or not cap_reached:
+                    return None
+                previous_stop = self._stop_task
+                self._stop_task = None
+                self._generation += 1
+            elif self._state != "armed":
+                return None
+            if cap_reached:
                 generation, first_done = self._begin_stop_locked(
                     reason="budget_cap_reached",
                     spent=spent,
                     idle_s=self._idle_seconds_locked(now_mono, active=False),
                 )
-                immediate_reason: TriggerReason | None = "budget_cap_reached"
             else:
-                needs_idle_check = (
-                    not self._keep_running_when_idle
-                    and not self._outputs_unsettled
-                    and self._active_uploads == 0
-                    and self._idle_minutes is not None
-                )
-                if not needs_idle_check:
-                    return None
                 generation = -1
                 first_done = None
-                immediate_reason = None
 
-        if immediate_reason is not None:
-            assert first_done is not None
+        if first_done is not None:
+            self._cancel_task(previous_stop)
             await self._launch_and_await_first_stop(generation, first_done)
-            return immediate_reason
+            return "budget_cap_reached"
 
         active = await self._probe_active_work_bounded()
         with self._lock:
@@ -744,12 +831,15 @@ class Watchdog:
             now_mono = self._monotonic()
             spent = self._estimated_spent_locked(now_mono)
             idle_s = self._idle_seconds_locked(now_mono, active=active)
+            output_hold = self._outputs_unsettled and (
+                self._output_hold_until is None or now_mono < self._output_hold_until
+            )
             reason: TriggerReason | None = None
-            if self._budget_usd is not None and spent >= self._budget_usd:
+            if self._budget_reached_locked(spent):
                 reason = "budget_cap_reached"
             elif (
                 not self._keep_running_when_idle
-                and not self._outputs_unsettled
+                and not output_hold
                 and not active
                 and self._active_uploads == 0
                 and self._idle_minutes is not None
@@ -819,11 +909,19 @@ class Watchdog:
         *,
         skip_local_shutdown: bool = False,
     ) -> None:
+        def still_required() -> bool:
+            with self._lock:
+                return generation == self._generation
+
         try:
             if not skip_local_shutdown:
                 try:
                     await asyncio.wait_for(
-                        run_in_threadpool(self._supervisor.shutdown, self._shutdown_grace_s),
+                        run_in_threadpool(
+                            self._supervisor.shutdown,
+                            self._shutdown_grace_s,
+                            still_required=still_required,
+                        ),
                         timeout=self._shutdown_grace_s,
                     )
                 except TimeoutError:
@@ -887,33 +985,24 @@ class Watchdog:
                 if self._retry_wake is retry_wake:
                     self._retry_wake = None
 
-    def _resolve_stop_target_locked(
-        self, generation: int
-    ) -> tuple[str | None, str | None, CredentialSource]:
-        if self._generation != generation:
-            return None, None, "none"
-        key, source = self._active_credential_locked()
-        if not key or not self._pod_id:
-            return None, None, "none"
-        url = self._runpod_stop_url or default_runpod_stop_url(self._pod_id)
-        return url, key, source
-
-    async def _post_stop_http(self, url: str, api_key: str) -> tuple[int | None, str | None]:
+    async def _post_stop_http(
+        self, url: str, pod_id: str, api_key: str
+    ) -> tuple[int | None, str | None]:
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(STOP_HTTP_TIMEOUT_S, connect=10.0),
                 follow_redirects=False,
                 trust_env=False,
                 transport=self._http_transport,
+                headers={"Authorization": f"Bearer {api_key}"},
             ) as client:
-                response = await client.post(
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={"action": "stop"},
-                )
+                response = await client.post(url, json={"action": "stop"})
+                if _confirms_stopped_pod(response, pod_id):
+                    return response.status_code, None
+                if response.status_code == 409 and url == default_runpod_stop_url(pod_id):
+                    readback = await client.get(url.removesuffix("/action"))
+                    if _confirms_stopped_pod(readback, pod_id):
+                        return readback.status_code, None
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -923,7 +1012,7 @@ class Watchdog:
             )
 
         if 200 <= response.status_code < 300:
-            return response.status_code, None
+            return response.status_code, "RunPod has not confirmed this pod is stopped"
         detail = _extract_error_detail(response)
         return response.status_code, _scrub(
             f"RunPod stop returned {response.status_code}: {detail}",
@@ -932,30 +1021,33 @@ class Watchdog:
 
     async def _attempt_stop_once(self, generation: int) -> tuple[bool, bool]:
         with self._lock:
-            url, key, source = self._resolve_stop_target_locked(generation)
             if self._generation != generation:
                 return False, False
-            if url is None or key is None:
+            key, source = self._active_credential_locked()
+            pod_id = self._pod_id
+            if not pod_id or not key:
                 self._state = "triggered"
                 self._stop_confirmed = False
                 self._stop_attempt_error = None
                 log.info("watchdog stopped local services without RunPod credential")
                 return False, False
+            url = self._runpod_stop_url or default_runpod_stop_url(pod_id)
 
-        status_code, raw_error = await self._post_stop_http(url, key)
+        status_code, raw_error = await self._post_stop_http(url, pod_id, key)
         key = None
 
         if raw_error is not None and source == "pod_env" and status_code in (401, 403):
             with self._lock:
                 if self._generation == generation and self._client_api_key and self._pod_id:
                     self._pod_env_auth_rejected = True
-                    fallback_url = self._runpod_stop_url or default_runpod_stop_url(self._pod_id)
+                    pod_id = self._pod_id
+                    fallback_url = self._runpod_stop_url or default_runpod_stop_url(pod_id)
                     fallback_key: str | None = self._client_api_key
                 else:
                     fallback_url = None
                     fallback_key = None
             if fallback_url is not None and fallback_key is not None:
-                _, raw_error = await self._post_stop_http(fallback_url, fallback_key)
+                _, raw_error = await self._post_stop_http(fallback_url, pod_id, fallback_key)
                 fallback_key = None
 
         with self._lock:

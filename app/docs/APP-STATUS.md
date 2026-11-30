@@ -19,12 +19,12 @@ include SeedVR2 restoration and report the services each image can run.
 container images are removed in favour of vetted GHCR images, and Apple Photos opens inside a
 native album browser with optional on-device face matching.**
 
-- **Pod-side spending-cap and idle watchdog (`c2` audit hardening + owner decisions T1, T2, T3):**
+- **Pod-side spending-cap and idle watchdog (owner decisions T1, T2, T3):**
   - ConceptStudio detects `GET /health` `"watchdog": true` and `"watchdog_pod_key": bool`,
     decouples `/health` + watchdog arming/sync from `/services`/logs, reconciles `GET /watchdog`
     first (adopting tighter `min(local, remote)` caps/idle and remote `outputs_unsettled` holds),
-    corrects policy drift on polls, and requires `podWatchdogPolicyMatches` before reporting
-    offline protection.
+    saves a tighter operator rental cap on tracked pods, and checks the pod ID, hourly rate, both caps, idle
+    settings, custody hold and current stop authority before reporting offline protection.
   - **T1 (Pod-scoped key preference & Secure Cloud / vetted-image gating):** Prefers pod-scoped
     `RUNPOD_API_KEY` captured in agent memory at startup (`stop_credential_source = "pod_env"`,
     stripped from all child envs). Otherwise transmits the client RunPod key via `PUT /watchdog`
@@ -37,9 +37,10 @@ native album browser with optional on-device face matching.**
   - **T2 (Offline completion & disk custody):** When training finishes while ConceptStudio is
     closed or the Mac sleeps, the pod stops after its idle limit and preserves the trained model on
     the pod's disk/volume until reconnection; `AppLifetime` Close/Quit copy discloses this behavior
-    with Stop remaining default, and `PodWatchdogTrigger.Stage` only announces a pod stopped after
-    provider confirmation (`STOPPED`). Reconciling already-stopped pods anchors spend to recorded
-    stop/uptime rather than offline Mac sleep time.
+    with Stop remaining default. When the Mac is connected, it renews the idle hold for unsaved
+    outputs. RunPod's terminal receipt is the matching pod in state `EXITED`. If the Mac missed
+    the stop, the app reserves the possible additional GPU cost against the rental's cap. Reported
+    GPU billing buckets narrow the estimate. A new allowance requires confirmation.
   - **T3 (Vetted GHCR images only):** Removed custom training container image UI and overrides
     (`podImage` default cleared); ConceptStudio exclusively uses its pre-built vetted GHCR images.
 - **Native Apple Photos browser (`PHPhotoLibrary`, `c2` audit hardening):**
@@ -52,7 +53,7 @@ native album browser with optional on-device face matching.**
     album switch or sheet dismissal.
   - `app/ConceptStudio.entitlements` adds `com.apple.security.personal-information.photos-library`.
     The `.notDetermined` prompt discloses macOS `.readWrite` full library access explicitly (while
-    stating ConceptStudio only reads imported items and never modifies or deletes the library).
+    describing thumbnail reads for browsing and face matching and full-size reads for selected imports).
     Verified macOS 15 public PhotoKit SDK boundary: `Photos.framework` exposes no `PHPerson`,
     `PHFace`, or People & Pets smart album, so Apple's out-of-process `PhotosPicker` (**Use system
     Photos picker (includes People search)**) stays one click away in the sheet header and

@@ -43,7 +43,7 @@ IDLE_MINUTES_RANGE = (1, 10080)
 RUNPOD_API_BASE_URL = "https://api.runpod.io/v2"
 _POD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 _RUNPOD_PROXY_HOST_RE = re.compile(
-    r"^(?P<pod_id>[A-Za-z0-9][A-Za-z0-9-]{0,63})-(?P<port>\d+)\.proxy\.runpod\.net$"
+    r"^(?P<pod_id>[A-Za-z0-9][A-Za-z0-9-]{0,63})-8800\.proxy\.runpod\.net$"
 )
 
 
@@ -736,7 +736,7 @@ def _verify_secure_runpod_destination(
     )
     if match is None:
         raise UsageError(
-            "refusing to send RunPod API key to a non-RunPod proxy URL; "
+            "refusing to send RunPod API key to a non-RunPod proxy URL or a port other than podagent (8800); "
             "omit --runpod-api-key-env to arm without a key"
         )
     url_pod_id = match.group("pod_id")
@@ -774,6 +774,14 @@ def _verify_secure_runpod_destination(
             )
         raise UsageError(
             "RunPod did not confirm this pod is on Secure Cloud; refusing to send RunPod API key"
+        )
+    image = record.get("image")
+    vetted = (
+        Path(__file__).with_name("vetted-pod-image.pattern").read_text(encoding="utf-8").strip()
+    )
+    if not vetted or not isinstance(image, str) or re.fullmatch(vetted, image.strip()) is None:
+        raise UsageError(
+            "RunPod did not report a vetted ConceptStudio image; refusing to send the key"
         )
     return url_pod_id
 

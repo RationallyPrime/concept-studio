@@ -396,8 +396,9 @@ private struct PhotoLibraryPermissionPanel<Fallback: View>: View {
 
     private func message(isNotDetermined: Bool, isRestricted: Bool) -> String {
         if isNotDetermined {
-            return "macOS requires full Photos library access to list your albums and fetch the items you choose. "
-                + "ConceptStudio only reads the photos and clips you import and never modifies or deletes your library."
+            return "Allow full Photos library access to browse albums and preview thumbnails. "
+                + "Face matching compares thumbnails on this Mac. Import copies the photos and clips you select "
+                + "into your project."
         }
         if isRestricted {
             return "This Mac restricts direct Apple Photos library access. "

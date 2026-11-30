@@ -49,9 +49,19 @@ extension GPUWorkspace {
     }
 
     var podWatchdogProtectsOffline: Bool {
-        guard !demoMode, podWatchdogArmed, podCanSelfStop, podWatchdogPolicyMatches else { return false }
-        if podUsesPodEnvKey { return true }
-        return podTrustsRunPodKey && acknowledgedWatchdogKeyFingerprint == runpodKeyFingerprint
+        guard !demoMode, agentSupportsScopedBudgets, podCanSelfStop, podWatchdogPolicyMatches,
+              let status = watchdogStatus,
+              let rate = status.hourlyRateUSD, rate > 0,
+              !status.outputsUnsettled || status.keepRunningWhenIdle || status.renewOutputHold else { return false }
+        switch status.stopCredentialSource {
+        case "pod_env":
+            return verifiedPodKeyFingerprint == runpodKeyFingerprint && !runpodKeyFingerprint.isEmpty
+                && StudioSession.isVettedPodImage(verifiedPodImage)
+        case "client":
+            return podTrustsRunPodKey && acknowledgedWatchdogKeyFingerprint == runpodKeyFingerprint
+        default:
+            return false
+        }
     }
 
     var watchdogProtection: PodWatchdogProtection {
@@ -59,7 +69,7 @@ extension GPUWorkspace {
         guard hasRunningPod else { return .connecting }
         if podWatchdogProtectsOffline { return .cloudProtected }
         guard agentReadyAt != nil, agentHealthCheckedRevision == agentStartRevision else { return .connecting }
-        guard agentSupportsWatchdog else { return .olderImageMacEnforced }
+        guard agentSupportsWatchdog, agentSupportsScopedBudgets else { return .olderImageMacEnforced }
         if !podUsesPodEnvKey, !podTrustsRunPodKey {
             if podCloud == .community || verifiedPodCloud == .community { return .communityCloudMacEnforced }
             if verifiedPodCloud == .secure, !StudioSession.isVettedPodImage(verifiedPodImage) {
@@ -67,7 +77,7 @@ extension GPUWorkspace {
             }
             return .unknownCloudMacEnforced
         }
-        if podWatchdogArmed, podCanSelfStop, !podWatchdogPolicyMatches { return .policySyncPending }
+        if podWatchdogArmed, podCanSelfStop, !podWatchdogProtectsOffline { return .policySyncPending }
         if watchdogSyncError != nil { return .armingFailed }
         return .connecting
     }
@@ -81,28 +91,31 @@ extension GPUWorkspace {
         return watchdogProtection.summary
     }
 
-    var effectiveWatchdogBudgetUSD: Double? {
-        guard let saved, hasRunningPod, saved.budget.isFinite, saved.budget > 0 else { return nil }
-        var cap = saved.budget
-        if let run = activeBudgetedRun, let runCap = run.gpuBudgetUSD, runCap.isFinite, runCap > 0 {
-            let runStopPodCost = run.podSpendAtStart + max(0, runCap - run.previousGPUCostUSD)
-            cap = min(cap, max(0.0001, runStopPodCost))
-        }
-        return cap
+    private var runStopAtPodSpend: Double? {
+        guard let run = activeBudgetedRun, let cap = run.gpuBudgetUSD, cap.isFinite, cap > 0 else { return nil }
+        return max(0.0001, run.podSpendAtStart + max(0, cap - run.previousGPUCostUSD))
     }
 
     var desiredWatchdogPolicy: PodWatchdogPolicy? {
-        guard let pod, hasRunningPod, let saved, let budgetUSD = effectiveWatchdogBudgetUSD else { return nil }
+        guard let pod, hasRunningPod, let saved, saved.budget.isFinite, saved.budget > 0 else { return nil }
         let hourlyRate = saved.hourlyRate.isFinite && saved.hourlyRate >= 0 ? saved.hourlyRate : 0
         let normalizedIdle = Self.normalizedIdleMinutes(idleMinutes)
+        let previousObservation = (saved.lastObservedGPUCostUSD ?? 0)
+            - hourlyRate * Double(Self.monitorIntervalSeconds) / 3600
+        let runCeiling = runStopAtPodSpend
+        let managedRunID = runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID
         return PodWatchdogPolicy(
-            budgetUSD: budgetUSD,
+            rentalBudgetUSD: saved.budget,
+            runStopAtUSD: runCeiling ?? (managedRunID == nil ? saved.adoptedRunStopAtUSD : nil),
+            runBudgetID: managedRunID,
+            preservesRunCeiling: managedRunID == nil,
+            minimumSpentUSD: max(saved.accruedGPUCostUSD, previousObservation),
             hourlyRateUSD: hourlyRate,
             idleMinutes: normalizedIdle,
             keepRunningWhenIdle: keepsRunningWhenIdle,
             outputsUnsettled: hasPendingOutputsCustody,
-            podID: pod.id,
-            expectsSelfStop: podUsesPodEnvKey || runpodAPIKeyForWatchdog != nil
+            renewOutputHold: hasPendingOutputsCustody && agentSupportsRenewableOutputHold,
+            podID: pod.id
         )
     }
 
@@ -117,7 +130,7 @@ extension GPUWorkspace {
     }
 
     func recordVerifiedProviderPod(_ status: RentedPod, keyFingerprint: String) {
-        guard !keyFingerprint.isEmpty else { return }
+        guard status.id == pod?.id, !keyFingerprint.isEmpty, keyFingerprint == runpodKeyFingerprint else { return }
         verifiedPodKeyFingerprint = keyFingerprint
         verifiedPodCloud = status.resolvedCloud
         verifiedPodImage = status.image
@@ -141,106 +154,123 @@ extension GPUWorkspace {
         confirmWatchdogStoppedIfTriggered()
         if let trigger = lastWatchdogTrigger {
             message = trigger.summary
-            trainingState = "stopped"
         } else if wasSelfStopArmed {
-            let billingNote = costUncertain
-                ? " Final GPU spend could not be verified exactly while this Mac was offline; "
-                + "check RunPod billing for exact charges."
-                : ""
-            message = "This cloud GPU stopped while ConceptStudio was away (likely stopped by its "
-                + "cloud-GPU watchdog at the spending or idle limit). "
-                + "Workspace files remain; storage charges continue." + billingNote
-            trainingState = "stopped"
+            message = "This cloud GPU stopped while ConceptStudio was away. Its watchdog was armed at the last "
+                + "check. Workspace files remain and storage charges continue."
+        } else {
+            message = "RunPod reports that this cloud GPU stopped. Workspace files remain and storage charges continue."
         }
+        if costUncertain, let explanation = offlineSpendExplanation { message += " " + explanation }
+        trainingState = "stopped"
     }
 
     nonisolated static func watchdogStatusMatchesAuthorizedPolicy(
         _ status: PodWatchdogStatus, policy: PodWatchdogPolicy
     ) -> Bool {
-        guard status.armed, status.state == "armed",
-              let remoteBudget = status.budgetUSD, remoteBudget.isFinite, remoteBudget > 0,
-              let remoteIdle = status.idleMinutes else { return false }
-        let budgetOK = remoteBudget <= policy.budgetUSD + 0.0001
-        let idleOK = policy.keepRunningWhenIdle || (!status.keepRunningWhenIdle && remoteIdle <= policy.idleMinutes)
-        let custodyOK = !policy.outputsUnsettled || status.outputsUnsettled
-        return budgetOK && idleOK && custodyOK
+        status.armed && status.state == "armed" && status.podID == policy.podID
+            && status.budgetUSD == policy.budgetUSD && status.hourlyRateUSD == policy.hourlyRateUSD
+            && status.rentalBudgetUSD == policy.rentalBudgetUSD && policy.matchesRunReceipt(status)
+            && status.estimatedSpentUSD.isFinite && status.estimatedSpentUSD >= policy.minimumSpentUSD
+            && status.idleMinutes == policy.idleMinutes && status.keepRunningWhenIdle == policy.keepRunningWhenIdle
+            && status.outputsUnsettled == policy.outputsUnsettled && status.renewOutputHold == policy.renewOutputHold
     }
 
-    nonisolated static func watchdogStatusNeedsCorrection(
-        _ status: PodWatchdogStatus, policy: PodWatchdogPolicy
-    ) -> Bool {
-        guard status.armed, status.state == "armed",
-              let remoteBudget = status.budgetUSD,
-              let remoteIdle = status.idleMinutes else { return true }
-        if abs(remoteBudget - policy.budgetUSD) > 0.0001 { return true }
-        if let remoteRate = status.hourlyRateUSD, abs(remoteRate - policy.hourlyRateUSD) > 0.0001 { return true }
-        if remoteIdle != policy.idleMinutes { return true }
-        if status.keepRunningWhenIdle != policy.keepRunningWhenIdle { return true }
-        if status.outputsUnsettled != policy.outputsUnsettled { return true }
-        return false
+    private func isCurrentWatchdogReply(for startRevision: Int, keyFingerprint: String) -> Bool {
+        !Task.isCancelled && hasRunningPod && startRevision == agentStartRevision
+            && keyFingerprint == runpodKeyFingerprint
     }
 
-    func probeAndSyncWatchdog(for startRevision: Int, forceRearm: Bool = false) async {
-        guard hasRunningPod, startRevision == agentStartRevision, let agent else { return }
-        if agentHealthCheckedRevision != startRevision {
-            do {
-                let health = try await agent.health()
-                guard startRevision == agentStartRevision, hasRunningPod else { return }
-                agentSupportsWatchdog = health.watchdog
-                agentHasPodEnvKey = health.watchdogPodKey
-                agentHealthCheckedRevision = startRevision
-                if !agentSupportsWatchdog {
-                    watchdogStatus = nil
-                    watchdogSyncError = nil
-                    watchdogStateSettledRevision = startRevision
-                    saved?.podWatchdogSelfStopArmed = false
-                    return
-                }
-            } catch {
-                return
-            }
+    private func readWatchdogCapabilities(_ agent: any PodAgent, for revision: Int, keyFingerprint: String) async {
+        guard agentHealthCheckedRevision != revision, let health = try? await agent.health(),
+              isCurrentWatchdogReply(for: revision, keyFingerprint: keyFingerprint) else { return }
+        agentSupportsWatchdog = health.watchdog
+        agentHasPodEnvKey = health.watchdogPodKey
+        agentSupportsRenewableOutputHold = health.renewableOutputHold
+        agentSupportsScopedBudgets = health.scopedBudgets
+        agentHealthCheckedRevision = revision
+        if !health.watchdog {
+            watchdogStatus = nil
+            watchdogSyncError = nil
+            watchdogStateSettledRevision = revision
+            saved?.podWatchdogSelfStopArmed = false
         }
-        guard agentReadyAt != nil, agentSupportsWatchdog else { return }
-        if !forceRearm {
+    }
+
+    private func probeAndSyncWatchdog(for startRevision: Int, change: WatchdogBudgetChange) async {
+        guard hasRunningPod, startRevision == agentStartRevision, let agent else { return }
+        let requestingKey = runpodKeyFingerprint
+        await readWatchdogCapabilities(agent, for: startRevision, keyFingerprint: requestingKey)
+        guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey),
+              agentReadyAt != nil, agentSupportsWatchdog else { return }
+        if change == .unchanged || !agentSupportsScopedBudgets {
             do {
                 let current = try await agent.watchdogStatus()
-                guard startRevision == agentStartRevision, hasRunningPod else { return }
-                reconcileAdoptedWatchdog(current)
-                applyWatchdogStatus(current, startRevision: startRevision)
-                if current.state == "stopping" || (current.state == "triggered" && current.stopConfirmed) {
-                    return
-                }
-                if current.state == "triggered", !shouldRearmDeclinedTrigger(current) {
-                    await enforcePodWatchdogTriggerIfNeeded(current)
-                    return
+                guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) else { return }
+                if current.state == "disarmed" || current.podID == pod?.id {
+                    reconcileAdoptedWatchdog(current)
+                    applyWatchdogStatus(current, startRevision: startRevision)
+                    if current.state == "stopping" || (current.state == "triggered" && current.stopConfirmed) {
+                        return
+                    }
+                    if current.state == "triggered", !shouldRearmDeclinedTrigger(current) {
+                        await enforcePodWatchdogTriggerIfNeeded(current)
+                        return
+                    }
+                    if current.armed { try? await enforceLimits() }
+                } else {
+                    watchdogStatus = current
+                    saved?.podWatchdogSelfStopArmed = false
                 }
             } catch {
+                guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) else { return }
                 watchdogSyncError = error.localizedDescription
                 return
             }
         }
-        guard let policy = desiredWatchdogPolicy else { return }
+        guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey),
+              agentSupportsScopedBudgets, var policy = desiredWatchdogPolicy else { return }
+        var allowRentalIncrease = false
+        if case let .rentalRaised(amount) = change {
+            policy.rentalBudgetUSD = amount
+            allowRentalIncrease = true
+        }
+        var claim: WatchdogRunClaim?
+        if case let .runAdmitted(admission) = change, admission.runID == policy.runBudgetID,
+           policy.runStopAtUSD != nil {
+            claim = admission
+        }
         let sendKey = needsRunPodKeyTransmission()
         let resetIdle = watchdogNeedsIdleReset || appWorkInFlight > 0 || isBusy
             || (watchdogStatus?.state == "triggered" && watchdogStatus?.triggeredReason == "idle_timeout_reached")
-        let policyDrifted = watchdogStatus.map { Self.watchdogStatusNeedsCorrection($0, policy: policy) } ?? true
-        let needsSync = forceRearm || policyDrifted || sendKey || lastSyncedWatchdogPolicy != policy || resetIdle
+        let needsSync = change != .unchanged || !podWatchdogPolicyMatches || sendKey || policy
+            .renewOutputHold || resetIdle
         guard needsSync else { return }
-        await pushWatchdogPolicy(policy, for: startRevision, sendKey: sendKey, resetIdle: resetIdle)
+        await pushWatchdogPolicy(
+            policy,
+            for: startRevision,
+            sendKey: sendKey,
+            resetIdle: resetIdle,
+            allowRentalIncrease: allowRentalIncrease, claim: claim
+        )
     }
 
-    func syncWatchdogNow(forceRearm: Bool = false) async {
-        guard hasRunningPod, agentReadyAt != nil else { return }
-        await probeAndSyncWatchdog(for: agentStartRevision, forceRearm: forceRearm)
+    func syncWatchdogNow() async {
+        await scheduleWatchdogSync()?.value
     }
 
-    func scheduleWatchdogSync(forceRearm: Bool = false) {
-        guard hasRunningPod, agentReadyAt != nil else { return }
+    @discardableResult
+    func scheduleWatchdogSync(_ change: WatchdogBudgetChange = .unchanged) -> Task<Void, Never>? {
+        guard hasRunningPod, agent != nil else { return nil }
         let previous = watchdogSyncTask
-        watchdogSyncTask = Task { [weak self] in
+        let revision = agentStartRevision
+        let key = runpodKeyFingerprint
+        let task = Task { [weak self] in
             await previous?.value
-            await self?.syncWatchdogNow(forceRearm: forceRearm)
+            guard let self, isCurrentWatchdogReply(for: revision, keyFingerprint: key) else { return }
+            await probeAndSyncWatchdog(for: revision, change: change)
         }
+        watchdogSyncTask = task
+        return task
     }
 
     private func needsRunPodKeyTransmission() -> Bool {
@@ -269,7 +299,8 @@ extension GPUWorkspace {
     private func reconcileAdoptedWatchdog(_ status: PodWatchdogStatus) {
         guard var saved, saved.adoptedPendingWatchdogReconcile else { return }
         if status.armed || status.isStoppingOrTriggered {
-            if let remoteBudget = status.budgetUSD, remoteBudget.isFinite, remoteBudget > 0 {
+            let remoteRental = agentSupportsScopedBudgets ? status.rentalBudgetUSD : status.budgetUSD
+            if let remoteBudget = remoteRental, remoteBudget.isFinite, remoteBudget > 0 {
                 saved.budget = min(saved.budget, remoteBudget)
                 budget = saved.budget
             }
@@ -277,6 +308,7 @@ extension GPUWorkspace {
                 saved.accruedGPUCostUSD = status.estimatedSpentUSD
                 saved.lastObservedGPUCostUSD = max(saved.lastObservedGPUCostUSD ?? 0, status.estimatedSpentUSD)
                 saved.started = Date()
+                saved.lastObservedRunningAt = saved.started
             }
             if status.outputsUnsettled { saved.adoptedOutputsUnsettled = true }
             if let remoteIdle = status.idleMinutes {
@@ -291,55 +323,83 @@ extension GPUWorkspace {
     }
 
     private func pushWatchdogPolicy(
-        _ policy: PodWatchdogPolicy, for startRevision: Int, sendKey: Bool, resetIdle: Bool
+        _ policy: PodWatchdogPolicy, for startRevision: Int, sendKey: Bool, resetIdle: Bool, allowRentalIncrease: Bool,
+        claim: WatchdogRunClaim?
     ) async {
         guard startRevision == agentStartRevision, hasRunningPod, let agent else { return }
+        let requestingKey = runpodKeyFingerprint
         let apiKey = sendKey ? runpodAPIKeyForWatchdog : nil
+        let foreignRun = claim == nil && policy.runStopAtUSD != nil && watchdogStatus?.runStopAtUSD != nil
+            && watchdogStatus?.runBudgetID != policy.runBudgetID
+        let preserve = policy.preservesRunCeiling || foreignRun
         let request = PodWatchdogRequest(
             enabled: true,
-            budgetUSD: policy.budgetUSD,
-            spentBeforeArmUSD: max(0, estimatedPodCost),
+            budgetUSD: policy.rentalBudgetUSD,
+            runStopAtUSD: policy.runStopAtUSD,
+            runBudgetID: preserve ? nil : policy.runBudgetID,
+            runClaim: claim,
+            preservesRunCeiling: preserve,
+            allowRentalBudgetIncrease: allowRentalIncrease,
+            spentBeforeArmUSD: max(policy.minimumSpentUSD, estimatedPodCost),
             hourlyRateUSD: policy.hourlyRateUSD,
             idleMinutes: policy.idleMinutes,
             keepRunningWhenIdle: policy.keepRunningWhenIdle,
             outputsUnsettled: policy.outputsUnsettled,
+            renewOutputHold: policy.renewOutputHold ? true : nil,
             podID: policy.podID,
             runpodAPIKey: apiKey,
             resetIdle: resetIdle
         )
         do {
             let updated = try await agent.configureWatchdog(request)
-            guard startRevision == agentStartRevision, hasRunningPod else { return }
-            if apiKey != nil, updated.canSelfStopPod, updated.stopCredentialSource == "client" {
-                acknowledgedWatchdogKeyFingerprint = runpodKeyFingerprint
+            guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) else { return }
+            guard updated.podID == policy.podID else { throw PodWatchdogPodIDMismatchError() }
+            let acceptedRun = preserve || policy.matchesRunReceipt(updated)
+            if apiKey != nil, acceptedRun, updated.canSelfStopPod, updated.stopCredentialSource == "client" {
+                acknowledgedWatchdogKeyFingerprint = requestingKey
             }
-            applyWatchdogStatus(updated, startRevision: startRevision)
-            lastSyncedWatchdogPolicy = policy
+            applyWatchdogStatus(
+                updated,
+                startRevision: startRevision,
+                authorizedRentalRaise: allowRentalIncrease && acceptedRun ? policy.rentalBudgetUSD : nil,
+                acknowledgedRun: acceptedRun && !preserve && policy.runStopAtUSD != nil ? policy.runBudgetID : nil
+            )
             if resetIdle { watchdogNeedsIdleReset = false }
             watchdogSyncError = nil
             if updated.state == "triggered", !updated.stopConfirmed {
                 await enforcePodWatchdogTriggerIfNeeded(updated)
+            } else if updated.armed {
+                try? await enforceLimits()
             }
         } catch is PodWatchdogStoppingError {
-            if let current = try? await agent.watchdogStatus(), startRevision == agentStartRevision {
+            if let current = try? await agent.watchdogStatus(), current.podID == policy.podID,
+               isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) {
                 applyWatchdogStatus(current, startRevision: startRevision)
             }
         } catch is PodWatchdogPodIDMismatchError {
-            guard startRevision == agentStartRevision, hasRunningPod else { return }
+            guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) else { return }
+            watchdogStatus = nil
             acknowledgedWatchdogKeyFingerprint = nil
             watchdogSyncError = "Cloud GPU pod identity mismatch; RunPod API key was not accepted."
         } catch {
-            guard startRevision == agentStartRevision, hasRunningPod else { return }
+            guard isCurrentWatchdogReply(for: startRevision, keyFingerprint: requestingKey) else { return }
             watchdogSyncError = error.localizedDescription
         }
     }
 
-    private func applyWatchdogStatus(_ status: PodWatchdogStatus, startRevision: Int) {
+    private func applyWatchdogStatus(
+        _ status: PodWatchdogStatus, startRevision: Int, authorizedRentalRaise: Double? = nil,
+        acknowledgedRun: String? = nil
+    ) {
         watchdogStatus = status
         watchdogStateSettledRevision = startRevision
-        if status.estimatedSpentUSD.isFinite, status.estimatedSpentUSD > 0 {
-            let observedCost = max(saved?.lastObservedGPUCostUSD ?? 0, status.estimatedSpentUSD)
-            saved?.lastObservedGPUCostUSD = observedCost
+        observeRunCeiling(status, acknowledgedRun: acknowledgedRun)
+        let reportedRental = agentSupportsScopedBudgets ? status.rentalBudgetUSD : status.budgetUSD
+        if status.podID == pod?.id, let ceiling = reportedRental, ceiling.isFinite, ceiling > 0,
+           let current = saved?.budget, ceiling < current || (ceiling == authorizedRentalRaise && ceiling != current) {
+            saved?.budget = ceiling
+            budget = ceiling
+            persist()
         }
         let protectsOffline = podWatchdogProtectsOffline
         saved?.podWatchdogSelfStopArmed = protectsOffline
@@ -369,6 +429,19 @@ extension GPUWorkspace {
             lastWatchdogTrigger = nil
             saved?.lastWatchdogTrigger = nil
         }
+    }
+
+    private func observeRunCeiling(_ status: PodWatchdogStatus, acknowledgedRun: String?) {
+        guard agentSupportsScopedBudgets, var saved, status.podID == saved.pod.id || status.state == "disarmed"
+        else { return }
+        var managed = acknowledgedRun ?? saved.managedWatchdogRunID
+        if managed != status.runBudgetID || status.runStopAtUSD == nil { managed = nil }
+        let inherited = managed == nil ? status.runStopAtUSD : nil
+        guard saved.managedWatchdogRunID != managed || saved.adoptedRunStopAtUSD != inherited else { return }
+        saved.managedWatchdogRunID = managed
+        saved.adoptedRunStopAtUSD = inherited
+        self.saved = saved
+        persist()
     }
 
     private func enforcePodWatchdogTriggerIfNeeded(_ status: PodWatchdogStatus) async {

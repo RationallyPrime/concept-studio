@@ -2,11 +2,21 @@ import CryptoKit
 import Foundation
 
 struct SavedPod: Codable {
+    struct OfflineGPUCharges: Codable, Equatable {
+        let lastRunningAt: Date
+        let firstStoppedAt: Date
+        let costAtLastObservation: Double
+        let previousReserve: Double
+        let hourlyRate: Double
+    }
+
     var pod: RentedPod
     var started: Date
     var accruedGPUCostUSD = 0.0
     var lastObservedGPUCostUSD: Double?
     var lastObservedRunningAt: Date?
+    var offlineGPUCharges: OfflineGPUCharges?
+    var unconfirmedSpendReserve = 0.0
     var hourlyRate: Double
     var budget: Double
     var trainer: String
@@ -23,6 +33,8 @@ struct SavedPod: Codable {
     var podWatchdogSelfStopArmed = false
     var adoptedPendingWatchdogReconcile = false
     var adoptedOutputsUnsettled = false
+    var adoptedRunStopAtUSD: Double?
+    var managedWatchdogRunID: String?
     var lastWatchdogTrigger: PodWatchdogTrigger?
     var networkVolume: GPUVolume?
     var storage: AgentStorageUsage?
@@ -44,6 +56,8 @@ extension SavedPod {
         accruedGPUCostUSD = try values.decodeIfPresent(Double.self, forKey: .accruedGPUCostUSD) ?? 0
         lastObservedGPUCostUSD = try values.decodeIfPresent(Double.self, forKey: .lastObservedGPUCostUSD)
         lastObservedRunningAt = try values.decodeIfPresent(Date.self, forKey: .lastObservedRunningAt)
+        offlineGPUCharges = try values.decodeIfPresent(OfflineGPUCharges.self, forKey: .offlineGPUCharges)
+        unconfirmedSpendReserve = try values.decodeIfPresent(Double.self, forKey: .unconfirmedSpendReserve) ?? 0
         hourlyRate = try values.decode(Double.self, forKey: .hourlyRate)
         budget = try values.decode(Double.self, forKey: .budget)
         trainer = try values.decode(String.self, forKey: .trainer)
@@ -62,6 +76,8 @@ extension SavedPod {
             Bool.self, forKey: .adoptedPendingWatchdogReconcile
         ) ?? false
         adoptedOutputsUnsettled = try values.decodeIfPresent(Bool.self, forKey: .adoptedOutputsUnsettled) ?? false
+        adoptedRunStopAtUSD = try values.decodeIfPresent(Double.self, forKey: .adoptedRunStopAtUSD)
+        managedWatchdogRunID = try values.decodeIfPresent(String.self, forKey: .managedWatchdogRunID)
         lastWatchdogTrigger = try values.decodeIfPresent(PodWatchdogTrigger.self, forKey: .lastWatchdogTrigger)
         runpodKey = try values.decodeIfPresent(String.self, forKey: .runpodKey) ?? ""
         networkVolume = try values.decodeIfPresent(GPUVolume.self, forKey: .networkVolume)

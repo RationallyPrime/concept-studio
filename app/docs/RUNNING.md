@@ -154,13 +154,14 @@ nested folders and shared albums, with `All`/`Photos`/`Videos` filters, batch se
 optional on-device face matching (**Match `<trigger>` faces**) inside any album. Imported items
 record their album provenance (`Apple Photos · <Album>`). Access uses the sandboxed
 `com.apple.security.personal-information.photos-library` entitlement. macOS requires full Photos
-library access (`.readWrite`) to list your albums and fetch the items you choose; ConceptStudio
-only reads the photos and clips you import and never modifies or deletes your library (with a
-direct System Settings link if denied or restricted). Because macOS 15's public PhotoKit API does
+library access (`.readWrite`) for browsing albums and previewing thumbnails. Face matching reads
+thumbnails on your Mac. Import copies the selected photos and clips into the project. If access
+was denied, the browser links to System Settings. Because macOS 15's public PhotoKit API does
 not expose People & Pets albums, **Use system Photos picker (includes People search)** remains one
 click away in the browser header and permission states whenever you want Apple's built-in People
 search or Limited-access selection without granting full library access.
-HEIC and TIFF images become oriented PNG training targets. Matching `.txt` captions and
+Apple Photos converts unsupported still formats, including HEIC, to JPEG for import.
+Finder folder imports convert HEIC and TIFF images to oriented PNG training targets. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
 protected. Use Captioning's bulk protection action before a rerun to keep imported captions.
@@ -375,6 +376,12 @@ and idle watchdog and keeps it in sync on every live change—raising the pod or
 toggling **Keep this cloud GPU running while idle**, starting or finishing app-managed work, and
 tracking output custody.
 
+Lowering the rental cap with `podctl watchdog arm` takes effect on the pod immediately. At its
+next check the Mac saves that lower cap for this rental, including after reopening the project.
+Completing a training run releases its own limit. Raising the rental cap in ConceptStudio
+requires confirming the new amount. Older agents that cannot distinguish these two limits
+continue under Mac-side enforcement.
+
 - **Pod-scoped stop key preferred, with Secure Cloud vetted-image fallback:** When a pod starts
   with a pod-scoped `RUNPOD_API_KEY` in its environment (`podagent` captures it into process memory
   at startup, strips it from all child processes, and reports `"watchdog_pod_key": true`),
@@ -384,8 +391,8 @@ tracking output custody.
   `ghcr.io/rationallyprime/concept-captioner-pod-*` image (kept strictly in agent memory, never
   baked into pod creation env, never sent across HTTP redirects, and omitted on live updates).
 - **Offline protection and disk custody:** When pod self-stop is armed and verified to match your
-  local caps, both the spending limit and idle stop stay enforced on the cloud GPU even if your Mac
-  sleeps or ConceptStudio closes. If training finishes while ConceptStudio is closed, the cloud GPU
+  local rate, caps and idle settings, the spending limit stays enforced even if your Mac sleeps
+  or ConceptStudio closes. With idle stop enabled, if training finishes while the app is closed, the cloud GPU
   stops after its idle limit and keeps your trained model on its persistent disk or network volume
   until you reconnect to download or publish it (storage continues billing while stopped).
 - **Community Cloud GPUs** (as well as unknown-cloud or non-vetted-image pods) never receive your
@@ -408,9 +415,14 @@ whether pod self-stop is armed (including disk-custody behavior) or Mac-enforced
 project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
 appear on Welcome after relaunch, even before a project is opened.
 
+If the Mac was offline when RunPod stopped the GPU, the spending screen shows a range. Its upper
+estimate counts against the existing limit. Posted hourly GPU charges can narrow the range.
+To restart, choose a limit above the upper estimate or confirm a specific additional allowance.
+
 Stopping clears temporary container storage, keeps the persistent pod disk or network volume,
 and leaves storage billing active. A stopped GPU can stay in the kept list while you rent
-another. Network volumes survive removal; the GPU's own disk does not. See
+another. Recovering an existing GPU also recovers its unsaved-output warning. Check your own
+copy before acknowledging it. Removing the GPU permanently deletes its disk. Network volumes survive removal. See
 [RunPod's storage rules](https://docs.runpod.io/pods/storage/types).
 
 Caption drafts follow you between samples and screens. **Save caption** or Command-S on

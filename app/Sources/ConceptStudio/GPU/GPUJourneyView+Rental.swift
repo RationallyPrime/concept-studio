@@ -138,7 +138,12 @@ extension GPUJourneyView {
                                 keptToStart = kept.pod.id
                             } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
                         }
-                        Button("Remove…", role: .destructive) { keptToRemove = kept.pod.id }
+                        Button("Remove…", role: .destructive) {
+                            diskToRemove = DiskRemoval(
+                                id: kept.pod.id, kept: true,
+                                outputs: workspace.undeliveredKeptPodOutputs(id: kept.pod.id)
+                            )
+                        }
                     }.disabled(workspace.isBusy || workspace.isStopping)
                 }.padding(.vertical, 8)
             }
@@ -212,7 +217,11 @@ extension GPUJourneyView {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if !workspace.hasRunningPod, !workspace.rentsCaptionServer { prerequisitesNotice(beforeBilling: true) }
-            if workspace.pod != nil {
+            if let pod = workspace.pod {
+                if let explanation = workspace.offlineSpendExplanation {
+                    Text(explanation).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    if !workspace.hasRunningPod { additionalAllowanceControls(podID: pod.id) }
+                }
                 if !workspace.hasRunningPod {
                     Button("Start this stopped cloud GPU · last rate "
                         + StudioMoney.perHour(workspace.saved?.hourlyRate ?? 0)) {
@@ -221,12 +230,13 @@ extension GPUJourneyView {
                     Text(workspace.outputCustodyExplanation)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
+                if workspace.saved?.adoptedOutputsUnsettled == true { recoveredOutputControls(podID: pod.id) }
                 if workspace.hasUndeliveredPodOutputs, !workspace.hasRunningPod {
                     Text("Unsaved outputs keep this cloud GPU from being removed. "
                         + workspace.stoppedPodDiskCostExplanation)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     Button("Remove anyway and delete these outputs…", role: .destructive) {
-                        confirmDiscardingTermination = true
+                        diskToRemove = DiskRemoval(id: pod.id, kept: false, outputs: workspace.undeliveredPodOutputs)
                     }
                     .disabled(workspace.isBusy)
                     .help("Deletes the cloud GPU's disk with the outputs that were never published or saved.")
@@ -234,12 +244,74 @@ extension GPUJourneyView {
                     Button(
                         "Remove cloud GPU…",
                         role: .destructive
-                    ) { confirmTermination = true }
+                    ) { diskToRemove = DiskRemoval(id: pod.id, kept: false, outputs: []) }
                         .disabled(workspace.hasUndeliveredPodOutputs)
                         .help("Publish or save outputs from the cloud GPU's disk before removing it.")
                 }
             }
         }
+    }
+
+    struct DiskRemoval {
+        let id: String
+        let kept: Bool
+        let outputs: [String]
+
+        var title: String {
+            outputs.isEmpty ? "Remove this cloud GPU and its disk?" : "Remove this cloud GPU and its unsaved outputs?"
+        }
+
+        var message: String {
+            let disk = "Removing \(id) deletes its disk, including model caches and datasets. Separate storage remains."
+            guard !outputs.isEmpty else { return disk }
+            return disk + " This permanently deletes " + outputs.joined(separator: ", ") + "."
+        }
+    }
+
+    func removeConfirmedDisk(_ disk: DiskRemoval) async {
+        let current = disk.kept ? workspace.undeliveredKeptPodOutputs(id: disk.id) : workspace.undeliveredPodOutputs
+        guard Set(current).isSubset(of: Set(disk.outputs)) else {
+            workspace.message = "The disk now holds other unsaved outputs. Review them before removing it."
+            return
+        }
+        if disk.kept {
+            await workspace.removeKeptPod(id: disk.id, discardingUndeliveredOutputs: !disk.outputs.isEmpty)
+        } else if workspace.pod?.id == disk.id {
+            await workspace.terminate(discardingUndeliveredOutputs: !disk.outputs.isEmpty)
+        }
+    }
+
+    private func additionalAllowanceControls(podID: String) -> some View {
+        HStack {
+            TextField("Additional GPU allowance (USD)", value: $additionalAllowance, format: .number)
+            Button("Authorize and start…") {
+                if let amount = additionalAllowance, amount.isFinite, amount > 0 {
+                    restartToConfirm = (podID, amount)
+                }
+            }.disabled(workspace.isBusy || !(additionalAllowance.map { $0.isFinite && $0 > 0 } ?? false))
+        }
+        .confirmationDialog("Authorize additional GPU spend?", isPresented: Binding(
+            get: { restartToConfirm != nil }, set: { if !$0 { restartToConfirm = nil } }
+        ), presenting: restartToConfirm) { restart in
+            Button("Authorize \(StudioMoney.format(restart.amount)) and start") {
+                Task { await workspace.startStoppedComputer(additionalAllowance: restart.amount, forPodID: restart.id) }
+            }
+        } message: { restart in
+            Text("The cloud GPU \(restart.id) can spend another \(StudioMoney.format(restart.amount)) "
+                + "above the upper estimate from its previous rental time.")
+        }
+    }
+
+    private func recoveredOutputControls(podID: String) -> some View {
+        Button("I have saved the recovered outputs…") { recoveredPodToAcknowledge = podID }
+            .confirmationDialog("Have you saved the outputs from this recovered cloud GPU?", isPresented: Binding(
+                get: { recoveredPodToAcknowledge != nil }, set: { if !$0 { recoveredPodToAcknowledge = nil } }
+            ), presenting: recoveredPodToAcknowledge) { id in
+                Button("I verified my copy") { workspace.acknowledgeAdoptedOutputs(forPodID: id) }
+            } message: { id in
+                Text("Confirm only after checking your copy of the recovered files from \(id). "
+                    + "ConceptStudio will still protect any training or generated outputs it tracks individually.")
+            }
     }
 
     var podsActionBar: some View {

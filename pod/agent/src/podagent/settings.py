@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -79,8 +78,8 @@ class Settings:
         return self.fake_gpus is not None
 
 
-def _load_runpod_api_key(source: Mapping[str, str]) -> str | None:
-    raw = source.get("RUNPOD_API_KEY", "").strip()
+def _load_runpod_api_key(value: str) -> str | None:
+    raw = value.strip()
     if not raw or any(ord(ch) < 33 or ord(ch) == 127 for ch in raw):
         return None
     return raw
@@ -106,10 +105,11 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         workspace=Path(source.get("PODAGENT_WORKSPACE", "/workspace")).expanduser(),
         prefix=Path(source.get("PODAGENT_PREFIX", "/opt")),
     )
+    key = os.environ.pop("RUNPOD_API_KEY", "") if env is None else env.get("RUNPOD_API_KEY", "")
     return Settings(
         token=token,
         paths=paths,
         fake_gpus=fake_gpus,
         telemetry=load_telemetry(source),
-        runpod_api_key=_load_runpod_api_key(source),
+        runpod_api_key=_load_runpod_api_key(key),
     )

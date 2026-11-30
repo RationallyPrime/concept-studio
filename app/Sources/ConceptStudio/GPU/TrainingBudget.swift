@@ -10,7 +10,7 @@ extension GPUWorkspace {
         runHistory[index].hourlyRateUSD = saved?.hourlyRate
         activeReportRunID = runID
         saveProjectRecord()
-        scheduleWatchdogSync()
+        scheduleWatchdogSync(.runAdmitted(.init(runID: runID, previousRunID: watchdogStatus?.runBudgetID)))
     }
 
     func captureReportCost() {
@@ -85,7 +85,7 @@ extension GPUWorkspace {
         }
         if saved?.run?.runID == run.runID { saved?.run = run }
         persist()
-        scheduleWatchdogSync(forceRearm: true)
+        scheduleWatchdogSync(.runRaised)
         message = "Training run budget raised to \(StudioMoney.format(cap))."
         return true
     }

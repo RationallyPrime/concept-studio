@@ -109,7 +109,6 @@ struct GPUVolume: Identifiable, Codable {
 struct RentedPod: Identifiable, Codable {
     struct GPUs: Codable { let count: Int }
     struct Mounts: Codable { let network: [PodNetworkMount]? }
-    struct Runtime: Codable { let uptimeInSeconds: Double? }
 
     let id: String
     let status: String
@@ -119,19 +118,11 @@ struct RentedPod: Identifiable, Codable {
     var mounts: Mounts?
     var cloud: String?
     var image: String?
-    var stoppedAt: Date?
-    var uptimeSeconds: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case id, status, cost, gpu, name, mounts, cloud, image, imageName
-        case stoppedAt, lastStatusChange, endedAt
-        case uptimeSeconds, runtimeSeconds, runtime
-    }
 
     init(
         id: String, status: String, cost: Double, gpu: GPUs,
         name: String? = nil, mounts: Mounts? = nil, cloud: String? = nil,
-        image: String? = nil, stoppedAt: Date? = nil, uptimeSeconds: Double? = nil
+        image: String? = nil
     ) {
         self.id = id
         self.status = status
@@ -141,49 +132,6 @@ struct RentedPod: Identifiable, Codable {
         self.mounts = mounts
         self.cloud = cloud
         self.image = image
-        self.stoppedAt = stoppedAt
-        self.uptimeSeconds = uptimeSeconds
-    }
-
-    init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        id = try values.decode(String.self, forKey: .id)
-        status = try values.decode(String.self, forKey: .status)
-        cost = try values.decode(Double.self, forKey: .cost)
-        gpu = try values.decode(GPUs.self, forKey: .gpu)
-        name = try values.decodeIfPresent(String.self, forKey: .name)
-        mounts = try values.decodeIfPresent(Mounts.self, forKey: .mounts)
-        cloud = try values.decodeIfPresent(String.self, forKey: .cloud)
-        image = try values.decodeIfPresent(String.self, forKey: .image)
-            ?? values.decodeIfPresent(String.self, forKey: .imageName)
-        let stopStamp = try values.decodeIfPresent(String.self, forKey: .stoppedAt)
-            ?? values.decodeIfPresent(String.self, forKey: .endedAt)
-            ?? values.decodeIfPresent(String.self, forKey: .lastStatusChange)
-        stoppedAt = stopStamp.flatMap(Self.parseTimestamp)
-        let runtime = try values.decodeIfPresent(Runtime.self, forKey: .runtime)
-        uptimeSeconds = try values.decodeIfPresent(Double.self, forKey: .uptimeSeconds)
-            ?? values.decodeIfPresent(Double.self, forKey: .runtimeSeconds)
-            ?? runtime?.uptimeInSeconds
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(id, forKey: .id)
-        try values.encode(status, forKey: .status)
-        try values.encode(cost, forKey: .cost)
-        try values.encode(gpu, forKey: .gpu)
-        try values.encodeIfPresent(name, forKey: .name)
-        try values.encodeIfPresent(mounts, forKey: .mounts)
-        try values.encodeIfPresent(cloud, forKey: .cloud)
-        try values.encodeIfPresent(image, forKey: .image)
-        try values.encodeIfPresent(stoppedAt?.formatted(.iso8601), forKey: .stoppedAt)
-        try values.encodeIfPresent(uptimeSeconds, forKey: .uptimeSeconds)
-    }
-
-    private static func parseTimestamp(_ value: String) -> Date? {
-        if let parsed = try? Date(value, strategy: .iso8601) { return parsed }
-        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-        return try? Date(value, strategy: fractional)
     }
 
     var resolvedCloud: GPUCloud? {
@@ -285,7 +233,7 @@ protocol GPUProvider: Sendable {
     func status(id: String) async throws -> RentedPod
     func exists(id: String) async throws -> Bool
     func list() async throws -> [RentedPod]
-    func start(id: String) async throws
+    func start(id: String) async throws -> RentedPod?
     func stop(id: String) async throws
     func terminate(id: String) async throws
     func url(for pod: RentedPod, port: Int) -> URL
@@ -376,6 +324,47 @@ struct RunPodProvider: GPUProvider {
         try await JSONDecoder().decode(RentedPod.self, from: call("pods/\(id)"))
     }
 
+    func reportedOfflineGPUCharges(
+        podID: String, interval: SavedPod.OfflineGPUCharges
+    ) async throws -> (total: Double, highestHourlyCharge: Double) {
+        struct Record: Decodable {
+            let podId: String
+            let startTime: Date
+            let endTime: Date
+            let gpuAmount: Double
+        }
+        struct Response: Decodable { let records: [Record] }
+        let first = Date(timeIntervalSince1970: ceil(interval.lastRunningAt.timeIntervalSince1970 / 3600) * 3600)
+        let last = Date(timeIntervalSince1970: floor(interval.firstStoppedAt.timeIntervalSince1970 / 3600) * 3600)
+        guard first < last else { return (0, 0) }
+        let data = try await call("billing/pods", query: [
+            URLQueryItem(name: "podId", value: podID),
+            URLQueryItem(name: "bucketSize", value: "hour"),
+            URLQueryItem(name: "startTime", value: first.formatted(.iso8601)),
+            URLQueryItem(name: "endTime", value: last.formatted(.iso8601)),
+        ])
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            if let date = try? Date(text, strategy: .iso8601) { return date }
+            return try Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        let records = try decoder.decode(Response.self, from: data).records
+        var seen = Set<Date>()
+        var charged = 0.0
+        var highestHourlyCharge = 0.0
+        for record in records {
+            guard record.podId == podID, record.startTime >= first, record.endTime <= last,
+                  record.startTime.timeIntervalSince(first).truncatingRemainder(dividingBy: 3600) == 0,
+                  record.endTime.timeIntervalSince(record.startTime) == 3600,
+                  record.gpuAmount.isFinite, record.gpuAmount >= 0, seen.insert(record.startTime).inserted
+            else { throw StudioError.message("RunPod returned inconsistent hourly GPU billing records.") }
+            charged += record.gpuAmount
+            highestHourlyCharge = max(highestHourlyCharge, record.gpuAmount)
+        }
+        return (charged, highestHourlyCharge)
+    }
+
     func exists(id: String) async throws -> Bool {
         try await response("pods/\(id)", accepting: [404]).status != 404
     }
@@ -403,8 +392,10 @@ struct RunPodProvider: GPUProvider {
         return entries
     }
 
-    func start(id: String) async throws {
-        _ = try await call("pods/\(id)/action", method: "POST", body: ["action": .string("start")])
+    func start(id: String) async throws -> RentedPod? {
+        let data = try await call("pods/\(id)/action", method: "POST", body: ["action": .string("start")])
+        guard let updated = try? JSONDecoder().decode(RentedPod.self, from: data), updated.id == id else { return nil }
+        return updated
     }
 
     func stop(id: String) async throws {
@@ -557,9 +548,11 @@ actor DemoGPUProvider: GPUProvider {
         Array(pods.values)
     }
 
-    func start(id: String) throws {
+    func start(id: String) throws -> RentedPod? {
         let pod = try status(id: id)
-        pods[id] = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        let updated = RentedPod(id: id, status: "RUNNING", cost: 1.5, gpu: pod.gpu, name: pod.name)
+        pods[id] = updated
+        return updated
     }
 
     func stop(id: String) throws {

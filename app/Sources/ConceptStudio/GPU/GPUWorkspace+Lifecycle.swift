@@ -4,6 +4,21 @@ import Foundation
 // MARK: - Cost guards and stopping
 
 extension GPUWorkspace {
+    static let monitorIntervalSeconds = 5
+
+    func watch() {
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                guard self?.hasRunningPod == true else { return }
+                do {
+                    try await Task.sleep(for: .seconds(self?.demoMode == true ? 1 : Self.monitorIntervalSeconds))
+                } catch { return }
+            }
+        }
+    }
+
     func refresh() async {
         if let refreshTask { await refreshTask.value; return }
         // The task clears itself as it finishes: a caller that joined it and resumes first must not find
@@ -19,6 +34,7 @@ extension GPUWorkspace {
     func refreshState() async {
         guard let provider, let current = pod, hasRunningPod else { return }
         let startRevision = agentStartRevision
+        let requestingKey = runpodKeyFingerprint
         let resultBefore = result
         let settlementRevision = isBusy ? nil : operationRevision
         let wasSelfStopArmed = wasPodWatchdogSelfStopArmed
@@ -26,24 +42,27 @@ extension GPUWorkspace {
         do {
             providerStatus = try await provider.status(id: current.id)
             try requireCurrentAgentStart(startRevision)
+            guard requestingKey == runpodKeyFingerprint, providerStatus.id == current.id else { return }
         } catch is CancellationError {
             return
         } catch {
+            guard requestingKey == runpodKeyFingerprint else { return }
             try? await enforceLimits()
             showRefreshFailure(error, for: startRevision)
-            if hasRunningPod { await probeAndSyncWatchdog(for: startRevision) }
+            if startRevision == agentStartRevision, hasRunningPod { await syncWatchdogNow() }
             await stopIfIdle(startRevision: startRevision)
             return
         }
         if !providerStatus.isRunning {
-            let costUncertain = freezePodCost(stoppedStatus: providerStatus)
+            let costUncertain = freezePodCost(stoppedRate: providerStatus.cost)
             pod = providerStatus
             persist()
             notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain)
+            await refreshStoppedGPUCharges()
             clearRefreshFailure()
             return
         }
-        recordVerifiedProviderPod(providerStatus, keyFingerprint: runpodKeyFingerprint)
+        recordVerifiedProviderPod(providerStatus, keyFingerprint: requestingKey)
         let observedCost = max(saved?.lastObservedGPUCostUSD ?? 0, estimatedPodCost)
         saved?.lastObservedRunningAt = Date()
         saved?.lastObservedGPUCostUSD = observedCost
@@ -67,7 +86,7 @@ extension GPUWorkspace {
         } catch {
             showRefreshFailure(error, for: startRevision)
         }
-        await probeAndSyncWatchdog(for: startRevision)
+        if startRevision == agentStartRevision { await syncWatchdogNow() }
         await stopIfIdle(startRevision: startRevision)
     }
 
@@ -129,9 +148,10 @@ extension GPUWorkspace {
     func enforceLimits(now: Date = Date()) async throws {
         guard let saved, hasRunningPod else { return }
         elapsedCost = saved.accruedGPUCostUSD + max(0, now.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
-        let exceededRun = activeBudgetedRun.flatMap { run in
-            run.gpuBudgetUSD.map { currentRunCost(run, podCost: elapsedCost) >= $0 }
-        } == true
+        let exceededRun = saved.adoptedRunStopAtUSD.map { elapsedCost >= $0 } == true || activeBudgetedRun
+            .flatMap { run in
+                run.gpuBudgetUSD.map { currentRunCost(run, podCost: elapsedCost) >= $0 }
+            } == true
         if elapsedCost >= saved.budget || exceededRun {
             let stranded = resultNeedsSaving || resultUnsettled
             await stopEverything(discardingPendingResult: true)
@@ -147,6 +167,11 @@ extension GPUWorkspace {
         hasRunningPod ? saved?.budget : nil
     }
 
+    var estimatedSpendText: String {
+        let amount = StudioMoney.format(elapsedCost)
+        return unconfirmedSpendReserve > 0 ? "up to \(amount)" : amount
+    }
+
     @discardableResult
     func raiseBudget(to newBudget: Double) -> Bool {
         guard var saved, hasRunningPod, newBudget.isFinite, newBudget > saved.budget else {
@@ -157,7 +182,7 @@ extension GPUWorkspace {
         self.saved = saved
         budget = newBudget
         persist()
-        scheduleWatchdogSync(forceRearm: true)
+        scheduleWatchdogSync(.rentalRaised(to: newBudget))
         message = "Spending limit raised to \(StudioMoney.format(newBudget))."
         return true
     }
@@ -174,10 +199,13 @@ extension GPUWorkspace {
         operationTask?.cancel()
         await operationTask?.value
         guard let provider, let pod else { return }
+        let requestingKey = runpodKeyFingerprint
         do {
             if let current = try? await provider.status(id: pod.id) {
+                guard current.id == pod.id, self.pod?.id == pod.id,
+                      requestingKey == runpodKeyFingerprint else { return }
                 if !current.isRunning {
-                    _ = freezePodCost(stoppedStatus: current)
+                    freezePodCost(stoppedRate: current.cost)
                     confirmWatchdogStoppedIfTriggered()
                 }
                 self.pod = current
@@ -186,14 +214,18 @@ extension GPUWorkspace {
                     message = "RunPod confirms this cloud GPU is stopped. "
                         + "Workspace files remain; storage charges continue."
                     trainingState = "stopped"
+                    await refreshStoppedGPUCharges()
                     return
                 }
             }
+            guard self.pod?.id == pod.id, requestingKey == runpodKeyFingerprint else { return }
             try await provider.stop(id: pod.id)
             for _ in 0 ..< 20 {
                 let updated = try await provider.status(id: pod.id)
+                guard updated.id == pod.id, self.pod?.id == pod.id,
+                      requestingKey == runpodKeyFingerprint else { return }
                 if !updated.isRunning {
-                    _ = freezePodCost()
+                    freezePodCost(stoppedRate: updated.cost)
                     confirmWatchdogStoppedIfTriggered()
                 }
                 self.pod = updated
@@ -202,6 +234,7 @@ extension GPUWorkspace {
                     message = "Cloud GPU stopped. GPU billing has ended; "
                         + "workspace files remain and storage charges continue."
                     trainingState = "stopped"
+                    await refreshStoppedGPUCharges()
                     return
                 }
                 try await Task.sleep(for: .seconds(1))
@@ -269,29 +302,41 @@ extension GPUWorkspace {
     }
 
     func terminate(discardingUndeliveredOutputs: Bool = false) async {
+        guard let provider, let target = pod else { return }
+        let requestingKey = runpodKeyFingerprint
         let lost = undeliveredPodOutputs
-        // A pod removed outside the app (RunPod console, another tool) cannot be stopped or deleted here, and
-        // the stale record would keep Rent disabled. A 404 under the current key is not proof of deletion: the
-        // key may belong to another account now, so the message says where it may still be.
-        if !demoMode, let provider, let pod, await (try? provider.exists(id: pod.id)) == false {
-            await forgetPod(pod)
-            message = "RunPod has no cloud GPU \(pod.id) under the current key, so this app no longer tracks it"
+        let approvedLoss = discardingUndeliveredOutputs ? Set(lost) : []
+        if !demoMode, await (try? provider.exists(id: target.id)) == false {
+            guard pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
+            if !undeliveredPodOutputs.isEmpty, saved?.runpodKey != requestingKey || requestingKey.isEmpty {
+                message = "Switch to the RunPod account that owns this disk to retrieve or remove its unsaved outputs."
+                failure = message
+                return
+            }
+            await forgetPod(target)
+            message = "RunPod has no cloud GPU \(target.id) under the current key, so this app no longer tracks it"
                 + (lost.isEmpty ? "" : " (with " + lost.joined(separator: ", ") + ")")
                 + ". If you changed RunPod accounts, it may still exist, and bill storage, in the other account."
             return
         }
-        guard lost.isEmpty || discardingUndeliveredOutputs else {
+        guard pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
+        guard Set(undeliveredPodOutputs).isSubset(of: approvedLoss) else {
             message = "This cloud GPU holds outputs that have not been published or saved. "
                 + "Start this same cloud GPU and retrieve them before removing it. " + stoppedPodDiskCostExplanation
             failure = message
             return
         }
         await stopEverything(discardingPendingResult: discardingUndeliveredOutputs)
-        guard !hasRunningPod, let provider, let pod else { return }
+        guard !hasRunningPod, pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
         await perform {
+            guard self.pod?.id == target.id, self.runpodKeyFingerprint == requestingKey,
+                  Set(self.undeliveredPodOutputs).isSubset(of: approvedLoss) else {
+                throw StudioError.message("The cloud GPU or its unsaved outputs changed. Review the disk again.")
+            }
             self.message = "Removing cloud GPU and its disk…"
-            try await provider.terminate(id: pod.id)
-            await self.forgetPod(pod)
+            try await provider.terminate(id: target.id)
+            guard self.pod?.id == target.id else { return }
+            await self.forgetPod(target)
             self.message = lost.isEmpty
                 ? "Cloud GPU removed. Its disk was deleted; separate saved storage remains in RunPod."
                 : "Cloud GPU removed. Its disk was deleted with "

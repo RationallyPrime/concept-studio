@@ -84,7 +84,7 @@ def make_harness(
     clock = FakeClock()
     seen: list[httpx.Request] = []
     delays: list[float] = []
-    queue = list(responses or [httpx.Response(200, json={"status": "EXITED"})])
+    queue = list(responses or [httpx.Response(200, json={"id": POD_ID, "status": "EXITED"})])
 
     async def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
@@ -170,6 +170,7 @@ def test_disarmed_default_and_delete_wipes_in_memory_key(settings: Settings) -> 
         assert body["idle_minutes"] is None
         assert body["can_self_stop_pod"] is False
         assert body["stop_confirmed"] is False
+        assert body["renew_output_hold"] is False
         assert body["stop_credential_source"] == "none"
         assert body["triggered_reason"] is None
         assert body["triggered_at"] is None
@@ -334,6 +335,7 @@ async def test_outputs_unsettled_and_keep_running_hold_off_idle_only(settings: S
     assert await watchdog.tick() is None
     assert watchdog.status().state == "armed"
     assert watchdog.status().idle_seconds == pytest.approx(600.0)
+    assert watchdog.status().outputs_unsettled and not watchdog.status().renew_output_hold
     assert seen == []
 
     watchdog.configure(
@@ -471,7 +473,7 @@ async def test_slow_retry_continues_with_capped_backoff_until_confirmed(
             httpx.Response(500, json={"detail": "internal"}),
             httpx.Response(401, json={"detail": "transient auth"}),
             httpx.Response(502, json={"detail": "bad gateway"}),
-            httpx.Response(200, json={"status": "EXITED"}),
+            httpx.Response(200, json={"id": POD_ID, "status": "EXITED"}),
         ],
         retry_delays_s=(2.0, 5.0, 15.0, 30.0, 60.0),
     )
@@ -516,7 +518,7 @@ async def test_stop_executor_catches_arbitrary_exception_and_never_sticks_in_sto
         seen.append(request)
         if attempts == 1:
             raise RuntimeError(f"unexpected transport failure {SECRET_RUNPOD_KEY}")
-        return httpx.Response(200, json={"status": "EXITED"})
+        return httpx.Response(200, json={"id": POD_ID, "status": "EXITED"})
 
     async def gated_sleep(seconds: float) -> None:
         delays.append(seconds)
@@ -689,7 +691,7 @@ async def test_disarm_during_in_flight_stop_cancels_task_and_put_returns_409_whi
         except asyncio.CancelledError:
             http_cancelled.set()
             raise
-        return httpx.Response(200, json={"status": "EXITED"})
+        return httpx.Response(200, json={"id": POD_ID, "status": "EXITED"})
 
     options = WatchdogOptions(
         monotonic=clock.monotonic,
@@ -1009,6 +1011,11 @@ def test_http_upload_and_service_start_reset_idle_for_active_work_only(settings:
         {"budget_usd": True},
         {"budget_usd": 0.0},
         {"budget_usd": -5.0},
+        {"run_stop_at_usd": True},
+        {"run_stop_at_usd": 0},
+        {"run_stop_at_usd": -1},
+        {"run_stop_at_usd": "nan"},
+        {"run_stop_at_usd": "inf"},
         {"hourly_rate_usd": True},
         {"hourly_rate_usd": -1.0},
         {"spent_before_arm_usd": -0.1},
@@ -1108,7 +1115,7 @@ async def test_pod_env_401_falls_back_to_client_key(settings: Settings) -> None:
         pod_env_key=POD_ENV_RUNPOD_KEY,
         responses=[
             httpx.Response(401, json={"detail": "pod key rejected"}),
-            httpx.Response(200, json={"status": "EXITED"}),
+            httpx.Response(200, json={"id": POD_ID, "status": "EXITED"}),
         ],
     )
     watchdog: Watchdog = app.state.watchdog
@@ -1413,10 +1420,10 @@ async def test_disarmed_skips_activity_checks_and_armed_avoids_availability_prob
     probe_calls = 0
     original_probe = supervisor.has_active_non_background_work
 
-    def counting_probe(passive: frozenset[str]) -> bool:
+    def counting_probe(passive: frozenset[str], *, timeout_s: float) -> bool:
         nonlocal probe_calls
         probe_calls += 1
-        return original_probe(passive)
+        return original_probe(passive, timeout_s=timeout_s)
 
     def forbid_available(_paths: Any) -> bool:
         raise AssertionError("watchdog must not call availability checks")
@@ -1437,3 +1444,515 @@ async def test_disarmed_skips_activity_checks_and_armed_avoids_availability_prob
     assert await watchdog.tick() is None
     assert watchdog.status().state == "armed"
     assert probe_calls > 0
+
+
+@pytest.mark.asyncio
+async def test_mac_renews_output_custody_until_disconnected(settings: Settings) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog = app.state.watchdog
+    policy = WatchdogConfigRequest(
+        budget_usd=20,
+        hourly_rate_usd=1,
+        idle_minutes=1,
+        outputs_unsettled=True,
+        renew_output_hold=True,
+    )
+    watchdog.configure(policy)
+    for _ in range(3):
+        clock.advance(50)
+        assert await watchdog.tick() is None
+        assert watchdog.configure(policy).renew_output_hold
+    clock.advance(59)
+    assert await watchdog.tick() is None
+    clock.advance(1)
+    assert await watchdog.tick() == "idle_timeout_reached"
+    assert watchdog.status().outputs_unsettled
+    assert watchdog.status().renew_output_hold
+    await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hold", ["keep_running_when_idle", "outputs_unsettled"])
+async def test_active_work_updates_idle_age_while_policy_suppresses_stop(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, hold: str
+) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog = app.state.watchdog
+    active = True
+    monkeypatch.setattr(watchdog, "has_active_service", lambda: active)
+    policy = WatchdogConfigRequest(budget_usd=20, hourly_rate_usd=1, idle_minutes=1)
+    watchdog.configure(policy.model_copy(update={hold: True}))
+    clock.advance(600)
+    assert await watchdog.tick() is None
+    active = False
+    clock.advance(5)
+    assert watchdog.configure(policy).idle_seconds == 5
+    assert await watchdog.tick() is None
+    clock.advance(55)
+    assert await watchdog.tick() == "idle_timeout_reached"
+    await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_renewable_hold_expires_but_waits_for_active_training(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog = app.state.watchdog
+    active = True
+    monkeypatch.setattr(watchdog, "has_active_service", lambda: active)
+    watchdog.configure(
+        WatchdogConfigRequest(
+            budget_usd=20,
+            hourly_rate_usd=1,
+            idle_minutes=1,
+            outputs_unsettled=True,
+            renew_output_hold=True,
+        )
+    )
+    clock.advance(600)
+    assert await watchdog.tick() is None
+    active = False
+    clock.advance(59)
+    assert await watchdog.tick() is None
+    clock.advance(1)
+    assert await watchdog.tick() == "idle_timeout_reached"
+    await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_idle_stop_yields_to_a_later_hard_cap(settings: Settings) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog, supervisor = app.state.watchdog, app.state.supervisor
+    watchdog.configure(
+        WatchdogConfigRequest(
+            budget_usd=5,
+            hourly_rate_usd=2,
+            spent_before_arm_usd=1,
+            idle_minutes=1,
+        )
+    )
+    try:
+        clock.advance(60)
+        assert await watchdog.tick() == "idle_timeout_reached"
+        assert supervisor.start("cleanup-datasets", [], {}).state == "running"
+        clock.advance(7200)
+        with pytest.raises(WatchdogTriggered):
+            watchdog.require_service_start_allowed()
+        assert await watchdog.tick() == "budget_cap_reached"
+        assert watchdog.status().triggered_reason == "budget_cap_reached"
+        assert supervisor.state("cleanup-datasets").state == "stopped"
+        with pytest.raises(WatchdogTriggered):
+            supervisor.start("cleanup-datasets", [], {})
+    finally:
+        await watchdog.shutdown()
+        supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_slow_activity_probes_share_one_worker(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _, _, _ = make_harness(settings, activity_probe_timeout_s=0.02)
+    watchdog = app.state.watchdog
+    release = threading.Event()
+    count = 0
+
+    def probe() -> bool:
+        nonlocal count
+        count += 1
+        release.wait(timeout=3)
+        return False
+
+    monkeypatch.setattr(watchdog, "has_active_service", probe)
+    watchdog.configure(WatchdogConfigRequest(budget_usd=20, hourly_rate_usd=1), active=False)
+    try:
+        for _ in range(3):
+            assert await watchdog.tick() is None
+        assert count == 1
+    finally:
+        release.set()
+        await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_reply",
+    [
+        httpx.Response(200, json={"id": POD_ID, "status": "RUNNING"}),
+        httpx.Response(200, json={"id": "other-pod", "status": "EXITED"}),
+        httpx.Response(200, json={"status": "EXITED"}),
+        httpx.Response(200, content=b""),
+        httpx.Response(204),
+    ],
+)
+async def test_provider_confirmation_identifies_the_exited_pod(
+    settings: Settings, first_reply: httpx.Response
+) -> None:
+    app, clock, seen, _ = make_harness(
+        settings,
+        responses=[first_reply, httpx.Response(200, json={"id": POD_ID, "status": "EXITED"})],
+        use_real_sleep=True,
+        retry_delays_s=(0.05,),
+    )
+    watchdog = app.state.watchdog
+    watchdog.configure(
+        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=5, spent_before_arm_usd=5))
+    )
+    try:
+        assert await watchdog.tick() == "budget_cap_reached"
+        assert not watchdog.status().stop_confirmed
+        clock.advance(3600)
+        assert watchdog.status().estimated_spent_usd == 7
+        await asyncio.wait_for(watchdog._stop_task, timeout=2)
+        assert watchdog.status().stop_confirmed
+        clock.advance(3600)
+        assert watchdog.status().estimated_spent_usd == 7
+        assert [request.method for request in seen] == ["POST", "POST"]
+    finally:
+        await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_conflict_readback_confirms_an_already_stopped_pod(settings: Settings) -> None:
+    app, _, seen, _ = make_harness(
+        settings,
+        responses=[
+            httpx.Response(409),
+            httpx.Response(200, json={"id": POD_ID, "status": "EXITED"}),
+        ],
+    )
+    watchdog = app.state.watchdog
+    watchdog.configure(
+        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=5, spent_before_arm_usd=5))
+    )
+    try:
+        assert await watchdog.tick() == "budget_cap_reached"
+        assert watchdog.status().stop_confirmed
+        assert [(req.method, req.url.path) for req in seen] == [
+            ("POST", f"/v2/pods/{POD_ID}/action"),
+            ("GET", f"/v2/pods/{POD_ID}"),
+        ]
+    finally:
+        await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service", ["pull-dataset", "upscale-media"])
+async def test_cap_during_preparation_rejects_spawn_and_restores_input_stage(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, service: str
+) -> None:
+    app, clock, _, _ = make_harness(settings, shutdown_grace_s=0.05)
+    watchdog, supervisor = app.state.watchdog, app.state.supervisor
+    stage = settings.paths.uploads / "ready"
+    stage.mkdir(parents=True)
+    (stage / "metadata.jsonl").write_text("{}\n")
+    (stage / "media.png").write_bytes(b"original")
+    args = {"local_name": "ready", "only_metadata": True}
+    gpus: list[int] = []
+    if service == "upscale-media":
+        (stage / "metadata.jsonl").unlink()
+        args = {"run_id": "watchdog-upscale", "upload": "ready"}
+        gpus = [0]
+    prepared = threading.Event()
+    release = threading.Event()
+    spec = CATALOG[service]
+
+    def paused_prepare(params: Any, paths: Paths) -> None:
+        spec.prepare(params, paths)
+        prepared.set()
+        assert release.wait(timeout=5)
+
+    monkeypatch.setitem(CATALOG, service, replace(spec, prepare=paused_prepare))
+    watchdog.configure(
+        WatchdogConfigRequest(budget_usd=2, hourly_rate_usd=2, spent_before_arm_usd=1)
+    )
+    pending = asyncio.create_task(asyncio.to_thread(supervisor.start, service, gpus, args))
+    try:
+        assert await asyncio.to_thread(prepared.wait, 2)
+        clock.advance(1800)
+        assert await watchdog.tick() == "budget_cap_reached"
+        release.set()
+        with pytest.raises(WatchdogTriggered):
+            await pending
+        assert supervisor.state(service).pid is None
+        assert (stage / "media.png").read_bytes() == b"original"
+        assert sorted(path.name for path in stage.iterdir()) == (
+            ["media.png", "metadata.jsonl"] if service == "pull-dataset" else ["media.png"]
+        )
+        assert not settings.paths.run_dir("watchdog-upscale").exists()
+        watchdog.configure(WatchdogConfigRequest(budget_usd=4, hourly_rate_usd=2))
+        assert supervisor.start(service, gpus, args).state == "running"
+    finally:
+        release.set()
+        await watchdog.shutdown()
+        supervisor.shutdown()
+
+
+def test_rejected_repeat_preserves_existing_run_record_and_log(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog, supervisor = app.state.watchdog, app.state.supervisor
+    run = run_config(settings)
+    run_dir = settings.paths.run_dir(run["run_id"])
+    run_dir.mkdir()
+    originals = {
+        "run.json": b"{}",
+        "run-state.json": b'{"state":"stopped"}',
+        "trainer.log": b"previous job",
+    }
+    for name, contents in originals.items():
+        (run_dir / name).write_bytes(contents)
+    spec = CATALOG["trainer-aitoolkit"]
+
+    def expire_after_preparing(params: Any, paths: Paths) -> None:
+        spec.prepare(params, paths)
+        clock.advance(3600)
+
+    monkeypatch.setitem(CATALOG, spec.name, replace(spec, prepare=expire_after_preparing))
+    watchdog.configure(WatchdogConfigRequest(budget_usd=1, hourly_rate_usd=1))
+    with pytest.raises(WatchdogTriggered):
+        supervisor.start(spec.name, [0], run)
+    for name, contents in originals.items():
+        assert (run_dir / name).read_bytes() == contents
+
+
+@pytest.mark.asyncio
+async def test_delayed_shutdown_spares_work_authorized_by_rearm(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _, _, _ = make_harness(settings, shutdown_grace_s=0.05)
+    watchdog, supervisor = app.state.watchdog, app.state.supervisor
+    original_shutdown = supervisor.shutdown
+    release, finished = threading.Event(), threading.Event()
+
+    def delayed_shutdown(grace: float, *, still_required: Any) -> None:
+        try:
+            assert release.wait(timeout=5)
+            original_shutdown(grace, still_required=still_required)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(supervisor, "shutdown", delayed_shutdown)
+    watchdog.configure(
+        WatchdogConfigRequest(budget_usd=1, hourly_rate_usd=1, spent_before_arm_usd=1)
+    )
+    try:
+        assert await watchdog.tick() == "budget_cap_reached"
+        assert watchdog.configure(WatchdogConfigRequest(budget_usd=2, hourly_rate_usd=1)).armed
+        assert supervisor.start("cleanup-datasets", [], {}).state == "running"
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+        assert supervisor.state("cleanup-datasets").state == "running"
+    finally:
+        release.set()
+        await watchdog.shutdown()
+        original_shutdown()
+
+
+def put_budget(client: TestClient, rental: float, **fields: Any) -> dict[str, Any]:
+    response = client.put("/watchdog", json={"budget_usd": rental, "hourly_rate_usd": 1, **fields})
+    assert response.status_code == 200
+    return response.json()
+
+
+def assert_watchdog_budget(state: dict[str, Any], rental: float, run_stop: float | None) -> None:
+    assert state["rental_budget_usd"] == rental
+    assert state["run_stop_at_usd"] == run_stop
+    assert state["budget_usd"] == (min(rental, run_stop) if run_stop is not None else rental)
+    assert state["remaining_usd"] == max(0, state["budget_usd"] - state["estimated_spent_usd"])
+
+
+def test_operator_rental_cap_survives_stale_native_sync_and_equal_run_completion(
+    settings: Settings,
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        assert client.get("/health").json()["watchdog_scoped_budgets"] is True
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=2), 10, 2)
+        last_seen_by_mac = client.get("/watchdog").json()
+        assert_watchdog_budget(put_budget(client, 2), 2, 2)
+        stale_rental = last_seen_by_mac["rental_budget_usd"]
+        assert_watchdog_budget(put_budget(client, stale_rental, run_stop_at_usd=None), 2, None)
+        assert_watchdog_budget(put_budget(client, stale_rental, run_stop_at_usd=3), 2, 3)
+        assert_watchdog_budget(put_budget(client, stale_rental, run_stop_at_usd=None), 2, None)
+        assert_watchdog_budget(client.get("/watchdog").json(), 2, None)
+        assert_watchdog_budget(
+            put_budget(client, 10, run_stop_at_usd=None, allow_rental_budget_increase=True),
+            10,
+            None,
+        )
+
+
+def test_adopting_client_preserves_unowned_run_ceiling_and_operator_rental_cap(
+    settings: Settings,
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=1), 10, 1)
+        assert_watchdog_budget(put_budget(client, 2), 2, 1)
+        assert_watchdog_budget(put_budget(client, 10, allow_rental_budget_increase=False), 2, 1)
+        assert_watchdog_budget(put_budget(client, 5, allow_rental_budget_increase=True), 5, 1)
+        assert_watchdog_budget(put_budget(client, 5, run_stop_at_usd=None), 5, None)
+
+
+def test_delayed_clear_cannot_release_a_different_runs_equal_ceiling(settings: Settings) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        first_id = "training.A-1"
+        next_id = "training_B-2"
+        owned = put_budget(client, 10, run_stop_at_usd=1, run_budget_id=first_id)
+        stale_clear = {"run_stop_at_usd": None, "run_budget_id": owned["run_budget_id"]}
+        switched = put_budget(
+            client, 10, run_stop_at_usd=1, run_budget_id=next_id, expected_run_budget_id=first_id
+        )
+        assert switched["run_budget_id"] == next_id
+        operator = put_budget(client, 2)
+        assert_watchdog_budget(operator, 2, 1)
+        assert operator["run_budget_id"] == next_id
+        adopted = put_budget(client, 10, allow_rental_budget_increase=False, outputs_unsettled=True)
+        assert adopted["run_budget_id"] == next_id
+        assert_watchdog_budget(adopted, 2, 1)
+        ignored = put_budget(
+            client, 50, **stale_clear, allow_rental_budget_increase=True, idle_minutes=1
+        )
+        assert ignored == adopted == client.get("/watchdog").json()
+        cleared = put_budget(client, 2, run_stop_at_usd=None, run_budget_id=next_id)
+        assert_watchdog_budget(cleared, 2, None)
+        assert cleared["run_budget_id"] is None
+
+        put_budget(client, 2, run_stop_at_usd=1, run_budget_id=first_id)
+        own_clear = put_budget(client, 2, **stale_clear)
+        assert_watchdog_budget(own_clear, 2, None)
+        assert own_clear["run_budget_id"] is None
+        put_budget(client, 2, run_stop_at_usd=1, run_budget_id=next_id)
+        direct_clear = put_budget(client, 2, run_stop_at_usd=None)
+        assert direct_clear["run_budget_id"] is None
+        assert_watchdog_budget(direct_clear, 2, None)
+
+
+def test_queued_and_later_heartbeats_cannot_replace_a_different_active_run(
+    settings: Settings,
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        first = put_budget(
+            client, 10, run_stop_at_usd=5, run_budget_id="run-A", expected_run_budget_id=None
+        )
+        queued = {"run_stop_at_usd": 5, "run_budget_id": first["run_budget_id"]}
+        admitted = put_budget(
+            client,
+            10,
+            run_stop_at_usd=1,
+            run_budget_id="run-B",
+            expected_run_budget_id="run-A",
+            idle_minutes=8,
+            outputs_unsettled=True,
+        )
+        assert_watchdog_budget(admitted, 10, 1)
+        assert admitted["run_budget_id"] == "run-B"
+        assert put_budget(client, 40, **queued, allow_rental_budget_increase=True) == admitted
+
+        observed = client.get("/watchdog").json()
+        assert observed == admitted
+        assert put_budget(client, 10, run_stop_at_usd=5, run_budget_id="run-A") == observed
+        assert put_budget(client, 10, **queued, expected_run_budget_id="run-A") == observed
+        assert put_budget(client, 10, **queued, expected_run_budget_id=None) == observed
+        assert (
+            put_budget(client, 10, run_stop_at_usd=None, expected_run_budget_id="run-A") == observed
+        )
+        current = put_budget(client, 10, run_stop_at_usd=1.5, run_budget_id="run-B")
+        assert_watchdog_budget(current, 10, 1.5)
+        assert current["run_budget_id"] == "run-B"
+
+
+def test_named_claim_of_anonymous_active_scope_requires_explicit_null_expectation(
+    settings: Settings,
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        anonymous = put_budget(client, 10, run_stop_at_usd=1)
+        assert anonymous["run_budget_id"] is None
+        assert put_budget(client, 10, run_stop_at_usd=5, run_budget_id="run-B") == anonymous
+        named = put_budget(
+            client, 10, run_stop_at_usd=5, run_budget_id="run-B", expected_run_budget_id=None
+        )
+        assert named["run_budget_id"] == "run-B"
+        assert_watchdog_budget(named, 10, 5)
+        assert put_budget(client, 10, run_stop_at_usd=6) == named
+        operator = put_budget(client, 2)
+        assert operator["run_budget_id"] == "run-B"
+        assert_watchdog_budget(operator, 2, 5)
+
+
+@pytest.mark.parametrize("field", ["run_budget_id", "expected_run_budget_id"])
+@pytest.mark.parametrize("run_id", [".begins-with-dot", "a" * 65, "run name"])
+def test_run_budget_id_uses_the_training_run_id_syntax(
+    settings: Settings, field: str, run_id: str
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        response = client.put(
+            "/watchdog",
+            json={
+                "budget_usd": 10,
+                "hourly_rate_usd": 1,
+                "run_stop_at_usd": 1,
+                field: run_id,
+            },
+        )
+        assert response.status_code == 422
+        assert client.get("/watchdog").json()["budget_usd"] is None
+
+
+def test_run_cap_clears_to_authorized_rental_and_both_raises_preserve_other_limit(
+    settings: Settings,
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=3), 10, 3)
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=None), 10, None)
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=3), 10, 3)
+        assert_watchdog_budget(put_budget(client, 2), 2, 3)
+        assert_watchdog_budget(put_budget(client, 10, run_stop_at_usd=4), 2, 4)
+        assert_watchdog_budget(put_budget(client, 15), 15, 4)
+        assert_watchdog_budget(
+            put_budget(client, 20, run_stop_at_usd=4, allow_rental_budget_increase=True), 20, 4
+        )
+        disarmed = client.delete("/watchdog").json()
+        assert disarmed["rental_budget_usd"] is None
+        assert disarmed["run_stop_at_usd"] is None
+        assert disarmed["run_budget_id"] is None
+        assert disarmed["budget_usd"] is None
+        assert_watchdog_budget(put_budget(client, 9), 9, None)
+
+
+@pytest.mark.asyncio
+async def test_trigger_and_rearm_use_effective_cap_across_scoped_and_operator_updates(
+    settings: Settings,
+) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog = app.state.watchdog
+    watchdog.configure(WatchdogConfigRequest(budget_usd=10, run_stop_at_usd=2, hourly_rate_usd=1))
+    clock.advance(7200)
+    try:
+        assert await watchdog.tick() == "budget_cap_reached"
+        raised_rental = watchdog.configure(WatchdogConfigRequest(budget_usd=15, hourly_rate_usd=1))
+        assert raised_rental.state == "triggered"
+        assert (raised_rental.budget_usd, raised_rental.rental_budget_usd) == (2, 15)
+        raised_run = watchdog.configure(
+            WatchdogConfigRequest(budget_usd=15, run_stop_at_usd=4, hourly_rate_usd=1)
+        )
+        assert raised_run.state == "armed" and raised_run.remaining_usd == 2
+        watchdog.configure(WatchdogConfigRequest(budget_usd=2, hourly_rate_usd=1))
+        assert await watchdog.tick() == "budget_cap_reached"
+        stale = watchdog.configure(
+            WatchdogConfigRequest(budget_usd=15, run_stop_at_usd=None, hourly_rate_usd=1)
+        )
+        assert stale.state == "triggered"
+        assert stale.budget_usd == 2 and stale.rental_budget_usd == 2
+        with pytest.raises(WatchdogTriggered):
+            watchdog.require_service_start_allowed()
+    finally:
+        await watchdog.shutdown()

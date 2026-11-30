@@ -4,32 +4,51 @@ import Foundation
 struct AgentHealth: Decodable, Equatable, Sendable {
     let watchdog: Bool
     let watchdogPodKey: Bool
+    let renewableOutputHold: Bool
+    let scopedBudgets: Bool
 
     enum CodingKeys: String, CodingKey {
         case watchdog
         case watchdogPodKey = "watchdog_pod_key"
+        case renewableOutputHold = "watchdog_renewable_output_hold"
+        case scopedBudgets = "watchdog_scoped_budgets"
     }
 
-    init(watchdog: Bool = false, watchdogPodKey: Bool = false) {
+    init(
+        watchdog: Bool = false,
+        watchdogPodKey: Bool = false,
+        renewableOutputHold: Bool = false,
+        scopedBudgets: Bool = false
+    ) {
         self.watchdog = watchdog
         self.watchdogPodKey = watchdogPodKey
+        self.renewableOutputHold = renewableOutputHold
+        self.scopedBudgets = scopedBudgets
     }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         watchdog = try values.decodeIfPresent(Bool.self, forKey: .watchdog) ?? false
         watchdogPodKey = try values.decodeIfPresent(Bool.self, forKey: .watchdogPodKey) ?? false
+        renewableOutputHold = try values.decodeIfPresent(Bool.self, forKey: .renewableOutputHold) ?? false
+        scopedBudgets = try values.decodeIfPresent(Bool.self, forKey: .scopedBudgets) ?? false
     }
 }
 
 struct PodWatchdogRequest: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     let enabled: Bool
     var budgetUSD: Double?
+    var runStopAtUSD: Double?
+    var runBudgetID: String?
+    var runClaim: WatchdogRunClaim?
+    var preservesRunCeiling = false
+    var allowRentalBudgetIncrease = false
     var spentBeforeArmUSD: Double?
     var hourlyRateUSD: Double?
     var idleMinutes: Int?
     var keepRunningWhenIdle: Bool?
     var outputsUnsettled: Bool?
+    var renewOutputHold: Bool?
     var podID: String?
     var runpodAPIKey: String?
     var resetIdle: Bool?
@@ -47,11 +66,16 @@ struct PodWatchdogRequest: Equatable, Sendable, CustomStringConvertible, CustomD
         var body: JSONObject = ["enabled": .bool(enabled)]
         guard enabled else { return body }
         if let budgetUSD { body["budget_usd"] = .double(budgetUSD) }
+        if !preservesRunCeiling { body["run_stop_at_usd"] = runStopAtUSD.map(JSONValue.double) ?? .null }
+        if let runBudgetID { body["run_budget_id"] = .string(runBudgetID) }
+        if let runClaim { body["expected_run_budget_id"] = runClaim.previousRunID.map(JSONValue.string) ?? .null }
+        body["allow_rental_budget_increase"] = .bool(allowRentalBudgetIncrease)
         if let spentBeforeArmUSD { body["spent_before_arm_usd"] = .double(spentBeforeArmUSD) }
         if let hourlyRateUSD { body["hourly_rate_usd"] = .double(hourlyRateUSD) }
         if let idleMinutes { body["idle_minutes"] = .int(idleMinutes) }
         if let keepRunningWhenIdle { body["keep_running_when_idle"] = .bool(keepRunningWhenIdle) }
         if let outputsUnsettled { body["outputs_unsettled"] = .bool(outputsUnsettled) }
+        if let renewOutputHold { body["renew_output_hold"] = .bool(renewOutputHold) }
         if let podID, !podID.isEmpty { body["pod_id"] = .string(podID) }
         if let runpodAPIKey, !runpodAPIKey.isEmpty { body["runpod_api_key"] = .string(runpodAPIKey) }
         if let resetIdle { body["reset_idle"] = .bool(resetIdle) }
@@ -63,6 +87,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
     let armed: Bool
     let state: String
     let budgetUSD: Double?
+    let rentalBudgetUSD: Double?
+    let runStopAtUSD: Double?
+    let runBudgetID: String?
     let spentBeforeArmUSD: Double?
     let hourlyRateUSD: Double?
     let estimatedSpentUSD: Double
@@ -71,6 +98,7 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
     let idleMinutes: Int?
     let keepRunningWhenIdle: Bool
     let outputsUnsettled: Bool
+    let renewOutputHold: Bool
     let podID: String?
     let canSelfStopPod: Bool
     let stopConfirmed: Bool
@@ -82,6 +110,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case armed, state
         case budgetUSD = "budget_usd"
+        case rentalBudgetUSD = "rental_budget_usd"
+        case runStopAtUSD = "run_stop_at_usd"
+        case runBudgetID = "run_budget_id"
         case spentBeforeArmUSD = "spent_before_arm_usd"
         case hourlyRateUSD = "hourly_rate_usd"
         case estimatedSpentUSD = "estimated_spent_usd"
@@ -90,6 +121,7 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         case idleMinutes = "idle_minutes"
         case keepRunningWhenIdle = "keep_running_when_idle"
         case outputsUnsettled = "outputs_unsettled"
+        case renewOutputHold = "renew_output_hold"
         case podID = "pod_id"
         case canSelfStopPod = "can_self_stop_pod"
         case stopConfirmed = "stop_confirmed"
@@ -103,6 +135,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         armed: Bool = false,
         state: String = "disarmed",
         budgetUSD: Double? = nil,
+        rentalBudgetUSD: Double? = nil,
+        runStopAtUSD: Double? = nil,
+        runBudgetID: String? = nil,
         spentBeforeArmUSD: Double? = nil,
         hourlyRateUSD: Double? = nil,
         estimatedSpentUSD: Double = 0,
@@ -111,6 +146,7 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         idleMinutes: Int? = nil,
         keepRunningWhenIdle: Bool = false,
         outputsUnsettled: Bool = false,
+        renewOutputHold: Bool = false,
         podID: String? = nil,
         canSelfStopPod: Bool = false,
         stopConfirmed: Bool = false,
@@ -122,6 +158,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         self.armed = armed
         self.state = state
         self.budgetUSD = budgetUSD
+        self.rentalBudgetUSD = rentalBudgetUSD
+        self.runStopAtUSD = runStopAtUSD
+        self.runBudgetID = runBudgetID
         self.spentBeforeArmUSD = spentBeforeArmUSD
         self.hourlyRateUSD = hourlyRateUSD
         self.estimatedSpentUSD = estimatedSpentUSD
@@ -130,6 +169,7 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         self.idleMinutes = idleMinutes
         self.keepRunningWhenIdle = keepRunningWhenIdle
         self.outputsUnsettled = outputsUnsettled
+        self.renewOutputHold = renewOutputHold
         self.podID = podID
         self.canSelfStopPod = canSelfStopPod
         self.stopConfirmed = stopConfirmed
@@ -144,6 +184,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         armed = try values.decode(Bool.self, forKey: .armed)
         state = try values.decode(String.self, forKey: .state)
         budgetUSD = try values.decodeIfPresent(Double.self, forKey: .budgetUSD)
+        rentalBudgetUSD = try values.decodeIfPresent(Double.self, forKey: .rentalBudgetUSD)
+        runStopAtUSD = try values.decodeIfPresent(Double.self, forKey: .runStopAtUSD)
+        runBudgetID = try values.decodeIfPresent(String.self, forKey: .runBudgetID)
         spentBeforeArmUSD = try values.decodeIfPresent(Double.self, forKey: .spentBeforeArmUSD)
         hourlyRateUSD = try values.decodeIfPresent(Double.self, forKey: .hourlyRateUSD)
         estimatedSpentUSD = try values.decodeIfPresent(Double.self, forKey: .estimatedSpentUSD) ?? 0
@@ -152,11 +195,11 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         idleMinutes = try values.decodeIfPresent(Int.self, forKey: .idleMinutes)
         keepRunningWhenIdle = try values.decodeIfPresent(Bool.self, forKey: .keepRunningWhenIdle) ?? false
         outputsUnsettled = try values.decodeIfPresent(Bool.self, forKey: .outputsUnsettled) ?? false
+        renewOutputHold = try values.decodeIfPresent(Bool.self, forKey: .renewOutputHold) ?? false
         podID = try values.decodeIfPresent(String.self, forKey: .podID)
         canSelfStopPod = try values.decodeIfPresent(Bool.self, forKey: .canSelfStopPod) ?? false
         stopConfirmed = try values.decodeIfPresent(Bool.self, forKey: .stopConfirmed) ?? false
-        stopCredentialSource = try values.decodeIfPresent(String.self, forKey: .stopCredentialSource)
-            ?? (canSelfStopPod ? "client" : "none")
+        stopCredentialSource = try values.decodeIfPresent(String.self, forKey: .stopCredentialSource) ?? "none"
         triggeredReason = try values.decodeIfPresent(String.self, forKey: .triggeredReason)
         let stamp = try values.decodeIfPresent(String.self, forKey: .triggeredAt)
         triggeredAt = stamp.flatMap { try? Date($0, strategy: .iso8601) }
@@ -249,13 +292,38 @@ struct PodWatchdogStoppingError: Error, Sendable {}
 struct PodWatchdogPodIDMismatchError: Error, Sendable {}
 
 struct PodWatchdogPolicy: Equatable, Sendable {
-    let budgetUSD: Double
+    var rentalBudgetUSD: Double
+    let runStopAtUSD: Double?
+    let runBudgetID: String?
+    let preservesRunCeiling: Bool
+    let minimumSpentUSD: Double
     let hourlyRateUSD: Double
     let idleMinutes: Int
     let keepRunningWhenIdle: Bool
     let outputsUnsettled: Bool
+    let renewOutputHold: Bool
     let podID: String
-    let expectsSelfStop: Bool
+
+    var budgetUSD: Double {
+        min(rentalBudgetUSD, runStopAtUSD ?? rentalBudgetUSD)
+    }
+
+    func matchesRunReceipt(_ status: PodWatchdogStatus) -> Bool {
+        status.runStopAtUSD == runStopAtUSD
+            && (preservesRunCeiling || status.runBudgetID == (runStopAtUSD == nil ? nil : runBudgetID))
+    }
+}
+
+enum WatchdogBudgetChange: Equatable {
+    case unchanged
+    case runRaised
+    case rentalRaised(to: Double)
+    case runAdmitted(WatchdogRunClaim)
+}
+
+struct WatchdogRunClaim: Equatable, Sendable {
+    let runID: String
+    let previousRunID: String?
 }
 
 enum PodWatchdogProtection: Equatable, Sendable {
@@ -286,7 +354,7 @@ enum PodWatchdogProtection: Equatable, Sendable {
         case .demoSimulated:
             "Demo mode simulates spending limits and idle stops locally. No cloud GPU or credentials are used."
         case .cloudProtected:
-            "Protected on the cloud GPU — your spending limit and idle stop still run even if this Mac sleeps."
+            "Protected on the cloud GPU — your spending limit and selected idle settings apply even if this Mac sleeps."
         case .communityCloudMacEnforced:
             "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
                 + "Community Cloud runs on independent hosts, so ConceptStudio never sends your RunPod API key "
