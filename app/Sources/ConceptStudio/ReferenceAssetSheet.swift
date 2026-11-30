@@ -22,12 +22,18 @@ struct ReferenceAssetSheet: View {
     @State private var buildError = ""
     @State private var latestBuilt: BuiltReferenceAsset?
     @State private var showingSceneBundle = false
+    @State private var activeBuildTask: Task<Void, Never>?
+    @State private var activeDraftTask: Task<Void, Never>?
 
     init(session: StudioSession, concept: Concept) {
         self.session = session
         self.concept = concept
         let mediaNames = (session.project?.images ?? []).map(\.id)
-        _config = State(initialValue: session.projectState.referenceConfig(for: concept, mediaNames: mediaNames))
+        var initial = session.projectState.referenceConfig(for: concept, mediaNames: mediaNames)
+        initial.selectedMediaNames = ConceptReferenceConfig.compatibleMediaNames(
+            initial.selectedMediaNames, for: initial.role
+        )
+        _config = State(initialValue: initial)
         _latestBuilt = State(initialValue: session.projectState.latestBuiltReferenceAsset(forTrigger: concept.trigger))
     }
 
@@ -48,9 +54,7 @@ struct ReferenceAssetSheet: View {
                     Divider()
                     builtSummarySection(latestBuilt)
                 }
-                if !buildError.isEmpty {
-                    StudioNotice(buildError, symbol: "exclamationmark.triangle")
-                }
+                if !buildError.isEmpty { StudioNotice(buildError, symbol: "exclamationmark.triangle") }
             }
             .padding(24)
         }
@@ -58,7 +62,40 @@ struct ReferenceAssetSheet: View {
         .frame(minWidth: 720, idealWidth: 860, minHeight: 540, idealHeight: 650)
         .tint(StudioStyle.accent)
         .task { await loadInitialAuditData() }
+        .onChange(of: config.role) { _, newRole in
+            config.selectedMediaNames = ConceptReferenceConfig.compatibleMediaNames(
+                config.selectedMediaNames, for: newRole
+            )
+        }
         .sheet(isPresented: $showingSceneBundle) { SceneBundleSheet(session: session) }
+    }
+
+    nonisolated static func validationMessage(
+        for config: ConceptReferenceConfig,
+        selectedMediaNames: [String],
+        budgetSummary: ReferenceBudgetSummary,
+        hasValidVoiceClip: Bool
+    ) -> String? {
+        guard !config.requestedFormats.isEmpty else { return "Enable RefPack or v5 RefMod to build." }
+        if let relative = config.voiceClipRelativePath, !relative.isEmpty, !hasValidVoiceClip {
+            return "The saved audio clip is missing or outside this project. Choose an audio clip again or remove it."
+        }
+        if config.role == .audio {
+            guard hasValidVoiceClip else { return "Choose a voice or audio clip for the Audio role." }
+        } else {
+            guard !selectedMediaNames.isEmpty else { return "Select at least one media sample below." }
+            if let required = config.role.requiredMediaKind,
+               !selectedMediaNames.allSatisfy({ Sources.isVideo(Sources.suffix(of: $0)) == (required == .video) }) {
+                return "Selected samples must all be \(required.rawValue) files for the "
+                    + "\(config.role.shortLabel) role."
+            }
+        }
+        if config.includeRefMod, budgetSummary.exceedsRefModCeiling {
+            return "RefMod estimate (\(budgetSummary.refModTotalTokens) tok) exceeds the "
+                + "\(config.refModMaxTokens)-token ceiling. Remove samples, lower RefMod resolution, "
+                + "raise the ceiling, or turn off v5 RefMod."
+        }
+        return nil
     }
 
     private var slug: String {
@@ -74,24 +111,23 @@ struct ReferenceAssetSheet: View {
     }
 
     private var filteredImages: [ProjectImage] {
-        let roleFiltered = allImages.filter { image in
-            let isVideo = Sources.isVideo(Sources.suffix(of: image.id))
-            switch config.role.requiredMediaKind {
-            case .image: return !isVideo
-            case .video: return isVideo
-            case .audio: return false
-            case nil: return true
-            }
-        }
+        let allowedNames = Set(ConceptReferenceConfig.compatibleMediaNames(allImages.map(\.id), for: config.role))
+        let roleFiltered = allImages.filter { allowedNames.contains($0.id) }
         guard soloMatchesOnly, !soloMatchIDs.isEmpty else { return roleFiltered }
         return roleFiltered.filter { soloMatchIDs.contains($0.id) }
     }
 
     private var selectedImages: [ProjectImage] {
+        guard config.role != .audio else { return [] }
         let allowed = Set(allImages.map(\.id))
         return config.selectedMediaNames.filter(allowed.contains).compactMap { id in
             allImages.first { $0.id == id }
         }
+    }
+
+    private var hasValidVoiceClip: Bool {
+        guard let project = session.project else { return false }
+        return config.voiceClipURL(in: project.directory) != nil
     }
 
     private var budgetSummary: ReferenceBudgetSummary {
@@ -107,16 +143,14 @@ struct ReferenceAssetSheet: View {
                 return ReferenceTokenCalculator.estimateVideo(
                     width: width, height: height, frameCount: frames, fps: fps,
                     referenceMegapixels: config.referenceMegapixels,
-                    refModResolution: config.refModResolution,
-                    policy: config.videoFramePolicy
+                    refModResolution: config.refModResolution, policy: config.videoFramePolicy
                 )
             }
             let width = analysis?.width ?? 0, height = analysis?.height ?? 0
             guard width > 0, height > 0 else { return nil }
             return ReferenceTokenCalculator.estimateStill(
                 width: width, height: height,
-                referenceMegapixels: config.referenceMegapixels,
-                refModResolution: config.refModResolution
+                referenceMegapixels: config.referenceMegapixels, refModResolution: config.refModResolution
             )
         }
         return ReferenceTokenCalculator.budgetSummary(
@@ -135,21 +169,12 @@ struct ReferenceAssetSheet: View {
     }
 
     private var validationError: String? {
-        guard !config.requestedFormats.isEmpty else { return "Enable RefPack or v5 RefMod to build." }
-        if config.role == .audio {
-            return config.voiceClipRelativePath == nil ? "Choose a voice or audio clip for the Audio role." : nil
-        }
-        guard !selectedImages.isEmpty else { return "Select at least one media sample below." }
-        if let required = config.role.requiredMediaKind {
-            let valid = selectedImages.allSatisfy { image in
-                let isVideo = Sources.isVideo(Sources.suffix(of: image.id))
-                return required == .video ? isVideo : !isVideo
-            }
-            if !valid {
-                return "Selected samples must all be \(required.rawValue) files for the \(config.role.shortLabel) role."
-            }
-        }
-        return nil
+        Self.validationMessage(
+            for: config,
+            selectedMediaNames: selectedImages.map(\.id),
+            budgetSummary: budgetSummary,
+            hasValidVoiceClip: hasValidVoiceClip
+        )
     }
 }
 
@@ -164,8 +189,7 @@ private extension ReferenceAssetSheet {
                 "Encode a curated subset into a MiniMax H3 RefPack and optional v5 RefMod bundle on your "
                     + "cloud GPU (~5–15 s, VAE only — no LoRA training required)."
             )
-            .foregroundStyle(StudioStyle.supportingText)
-            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.safetensors, .mask, .sface, .cloudGPU])
         }
     }
@@ -193,7 +217,10 @@ private extension ReferenceAssetSheet {
             HStack(spacing: 10) {
                 Button("Draft with AI", systemImage: "sparkles") { draftDescription() }
                     .disabled(draftingDescription || building || session.busy)
-                if draftingDescription { ProgressView().controlSize(.small) }
+                if draftingDescription {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") { activeDraftTask?.cancel(); session.cancel() }
+                }
                 Text(session.demoMode ? "Prepared demo draft; no model called." : session.assistantProviderNotice)
                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
             }
@@ -229,9 +256,7 @@ private extension ReferenceAssetSheet {
             if let warning = audioAudit?.leadingSilenceWarning {
                 StudioNotice(warning, symbol: "exclamationmark.triangle")
             }
-            if !audioAuditError.isEmpty {
-                StudioNotice(audioAuditError, symbol: "exclamationmark.triangle")
-            }
+            if !audioAuditError.isEmpty { StudioNotice(audioAuditError, symbol: "exclamationmark.triangle") }
         }
     }
 
@@ -248,9 +273,7 @@ private extension ReferenceAssetSheet {
                         + "Profile \(angleSpread.profile)\(extra) (target ~40/30/20/10)"
                 )
                 .font(.caption).monospacedDigit().foregroundStyle(StudioStyle.supportingText)
-                if let note = angleSpread.guidanceNote {
-                    StudioNotice(note, symbol: "person.crop.rectangle")
-                }
+                if let note = angleSpread.guidanceNote { StudioNotice(note, symbol: "person.crop.rectangle") }
             }
             if filteredImages.isEmpty {
                 let mediaName = config.role.requiredMediaKind?.rawValue ?? "media"
@@ -375,14 +398,10 @@ private extension ReferenceAssetSheet {
                         )
                         .font(.callout).monospacedDigit().foregroundStyle(InstantPrint.inkSecondary)
                         HStack(spacing: 8) {
-                            if let project = session.project {
-                                Button("Reveal in Finder") {
-                                    NSWorkspace.shared.activateFileViewerSelecting(
-                                        [built.directoryURL(in: project.directory)]
-                                    )
-                                }
+                            if let project = session.project, let dir = built.directoryURL(in: project.directory) {
+                                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([dir]) }
                             }
-                            if built.visualRefPackArtifact != nil || built.audioRefPackArtifact != nil {
+                            if let project = session.project, built.hasAvailableRefPack(in: project.directory) {
                                 Button("Assemble scene bundle…") { showingSceneBundle = true }
                             }
                         }
@@ -416,11 +435,19 @@ private extension ReferenceAssetSheet {
             }
             if let validationError {
                 Text(validationError).font(.callout).foregroundStyle(InstantPrint.attentionText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
-                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save settings") { session.saveReferenceConfig(config, for: concept.trigger) }
-                    .disabled(building)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).disabled(building)
+                if building {
+                    Button("Cancel build") {
+                        buildProgress = "Cancelling build on cloud GPU…"
+                        activeBuildTask?.cancel()
+                        session.cancel()
+                    }
+                } else {
+                    Button("Save settings") { session.saveReferenceConfig(config, for: concept.trigger) }
+                }
                 Spacer()
                 if unavailableReason != nil, !session.demoMode {
                     Button("Open Cloud GPU") { session.step = .pods; dismiss() }
@@ -479,11 +506,7 @@ private extension ReferenceAssetSheet {
         defer { auditingAngles = false }
         let items = filteredImages.map { ($0.id, $0.url) }
         faceAngles = await Task.detached(priority: .userInitiated) {
-            var map: [String: FaceAngleBucket] = [:]
-            for (id, url) in items {
-                map[id] = ReferenceFaceAudit.detectAngle(for: url)
-            }
-            return map
+            Dictionary(uniqueKeysWithValues: items.map { ($0.0, ReferenceFaceAudit.detectAngle(for: $0.1)) })
         }.value
     }
 
@@ -491,14 +514,16 @@ private extension ReferenceAssetSheet {
         draftingDescription = true
         buildError = ""
         let urls = (selectedImages.isEmpty ? Array(filteredImages.prefix(4)) : selectedImages).map(\.url)
-        session.draftReferenceDescription(concept: concept, role: config.role, sampleURLs: urls) { drafted in
-            draftingDescription = false
-            config.referenceDescription = drafted
-            session.saveReferenceConfig(config, for: concept.trigger)
-        } onFailure: { message in
-            draftingDescription = false
-            buildError = message
-        }
+        let reset: @MainActor () -> Void = { draftingDescription = false; activeDraftTask = nil }
+        activeDraftTask = session.draftReferenceDescription(
+            concept: concept, role: config.role, sampleURLs: urls,
+            apply: { drafted in
+                reset()
+                config.referenceDescription = drafted
+                session.saveReferenceConfig(config, for: concept.trigger)
+            },
+            onFailure: { reset(); buildError = $0 }, onCancelled: reset
+        )
     }
 
     func startBuild() {
@@ -506,20 +531,13 @@ private extension ReferenceAssetSheet {
         building = true
         buildError = ""
         buildProgress = "Preparing upload to cloud GPU…"
-        session.buildReferenceAsset(
-            for: concept,
-            config: config,
+        let reset: @MainActor () -> Void = { building = false; buildProgress = ""; activeBuildTask = nil }
+        activeBuildTask = session.buildReferenceAsset(
+            for: concept, config: config,
             onProgress: { buildProgress = $0 },
-            onSuccess: { built in
-                building = false
-                buildProgress = ""
-                latestBuilt = built
-            },
-            onFailure: { message in
-                building = false
-                buildProgress = ""
-                buildError = message
-            }
+            onSuccess: { reset(); latestBuilt = $0 },
+            onFailure: { reset(); buildError = $0 },
+            onCancelled: reset
         )
     }
 }
@@ -563,8 +581,7 @@ private struct ReferenceSamplePrintCard: View {
             }
             .environment(\.colorScheme, .light)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(image.id), \(selected ? "selected" : "not selected")")
+        .buttonStyle(.plain).accessibilityLabel("\(image.id), \(selected ? "selected" : "not selected")")
     }
 
     private func badge(_ text: String) -> some View {

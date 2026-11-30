@@ -13,8 +13,9 @@ struct SceneBundleSheet: View {
     @State private var errorText = ""
 
     private var availableAssets: [BuiltReferenceAsset] {
-        session.projectState.latestBuiltReferenceAssetsBySlug.filter {
-            $0.visualRefPackArtifact != nil || $0.audioRefPackArtifact != nil
+        guard let project = session.project else { return [] }
+        return session.projectState.latestBuiltReferenceAssetsBySlug.filter {
+            $0.hasAvailableRefPack(in: project.directory)
         }
     }
 

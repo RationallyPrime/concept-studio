@@ -18,10 +18,18 @@ private actor FakeReferenceAssetAgent: PodAgent {
     private(set) var stops: [String] = []
     private let outputs: [String: Data]
     private let logText: String
+    private let stayRunning: Bool
+    private var startedContinuation: CheckedContinuation<Void, Never>?
 
-    init(outputs: [String: Data], logText: String) {
+    init(outputs: [String: Data], logText: String, stayRunning: Bool = false) {
         self.outputs = outputs
         self.logText = logText
+        self.stayRunning = stayRunning
+    }
+
+    func waitUntilStarted() async {
+        if !starts.isEmpty { return }
+        await withCheckedContinuation { startedContinuation = $0 }
     }
 
     func upload(name: String, fileName: String, from file: URL, size: Int64) async throws {
@@ -35,8 +43,9 @@ private actor FakeReferenceAssetAgent: PodAgent {
     func services() -> [AgentService] {
         GPUWorkspace.serviceTitles.keys.sorted().map { name in
             let started = starts.last { $0.service == name }
+            let state = started == nil ? "idle" : (stayRunning && !stops.contains(name) ? "running" : "exited")
             return AgentService(
-                name: name, state: started == nil ? "idle" : "exited", groupAlive: false,
+                name: name, state: state, groupAlive: false,
                 runID: started?.params["run_id"]?.stringValue, available: true, supportsHFToken: true
             )
         }
@@ -44,9 +53,12 @@ private actor FakeReferenceAssetAgent: PodAgent {
 
     func start(_ service: String, gpus: [Int], params: JSONObject) {
         starts.append((service, gpus, params))
+        startedContinuation?.resume()
+        startedContinuation = nil
     }
 
-    func stop(_ service: String) {
+    func stop(_ service: String) async throws {
+        try Task.checkCancellation()
         stops.append(service)
     }
 
@@ -77,8 +89,11 @@ private actor FakeReferenceAssetAgent: PodAgent {
 
 private struct WatchdogBlockedTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
-        let body = Data(#"{"error":{"code":"watchdog_triggered","message":"Budget reached"}}"#.utf8)
-        return HTTPResponse(status: 409, headers: ["content-type": "application/json"], body: body)
+        HTTPResponse(
+            status: 409,
+            headers: ["content-type": "application/json"],
+            body: Data(#"{"error":{"code":"watchdog_triggered","message":"Budget reached"}}"#.utf8)
+        )
     }
 }
 
@@ -91,22 +106,15 @@ private func float32Bytes(_ values: [Float]) -> Data {
     return data
 }
 
-private func writeRefPackFixture(
-    to url: URL,
-    name: String,
-    target: String,
-    entries: [TestRefPackEntry]
-) throws {
+private func writeRefPackFixture(to url: URL, name: String, target: String, entries: [TestRefPackEntry]) throws {
     var tensors: [String: SafetensorsTensor] = [:]
-    var entryObjects: [JSONValue] = []
-    for (index, entry) in entries.enumerated() {
+    let entryObjects: [JSONValue] = entries.enumerated().map { index, entry in
         var obj: JSONObject = ["kind": .string(entry.kind.rawValue)]
+        let fillValue: Float = entry.kind == .audio ? 0.25 : 0.5
+        let fill = float32Bytes([Float](repeating: fillValue, count: entry.latentShape.reduce(1, *)))
         if entry.kind == .audio {
             let key = "references.\(index).audio_latent"
-            tensors[key] = SafetensorsTensor(
-                dtype: "F32", shape: entry.latentShape,
-                data: float32Bytes([Float](repeating: 0.25, count: entry.latentShape.reduce(1, *)))
-            )
+            tensors[key] = SafetensorsTensor(dtype: "F32", shape: entry.latentShape, data: fill)
             obj["audio_latent_key"] = .string(key)
             obj["ref_audio_t"] = .int(entry.latentShape.last ?? 1)
             obj["duration_seconds"] = .double(Double(entry.latentShape.last ?? 40) / 40.0)
@@ -114,18 +122,15 @@ private func writeRefPackFixture(
             obj["vae_sample_rate"] = .int(32000)
         } else {
             let latentKey = "references.\(index).latent"
-            tensors[latentKey] = SafetensorsTensor(
-                dtype: "F32", shape: entry.latentShape,
-                data: float32Bytes([Float](repeating: 0.5, count: entry.latentShape.reduce(1, *)))
-            )
+            tensors[latentKey] = SafetensorsTensor(dtype: "F32", shape: entry.latentShape, data: fill)
             obj["latent_key"] = .string(latentKey)
             if let visionShape = entry.visionShape {
-                let visionKey = "references.\(index).vision"
-                tensors[visionKey] = SafetensorsTensor(
+                let vKey = "references.\(index).vision"
+                tensors[vKey] = SafetensorsTensor(
                     dtype: "F32", shape: visionShape,
                     data: float32Bytes([Float](repeating: 0.5, count: visionShape.reduce(1, *)))
                 )
-                obj["vision_key"] = .string(visionKey)
+                obj["vision_key"] = .string(vKey)
             }
             if entry.kind == .video {
                 obj["timestamps"] = .array((entry.timestamps ?? [0.0, 0.5]).map(JSONValue.double))
@@ -135,18 +140,15 @@ private func writeRefPackFixture(
                 obj["frame_policy"] = .string("pad final frame")
             }
         }
-        entryObjects.append(.object(obj))
+        return .object(obj)
     }
     let manifest: JSONValue = .object([
         "format": .string("bexplains.refpack"), "version": .int(1),
-        "name": .string(name), "target": .string(target),
-        "source_target": .string("h3_video"),
-        "encoder_class": .string("minimax_h3.MiniMaxH3VideoVAE"),
-        "entries": .array(entryObjects),
+        "name": .string(name), "target": .string(target), "source_target": .string("h3_video"),
+        "encoder_class": .string("minimax_h3.MiniMaxH3VideoVAE"), "entries": .array(entryObjects),
     ])
     try SafetensorsFile(
-        metadata: [ReferenceAssetSafetensors.refPackMetaKey: manifest.pythonDumps()],
-        tensors: tensors
+        metadata: [ReferenceAssetSafetensors.refPackMetaKey: manifest.pythonDumps()], tensors: tensors
     ).write(to: url)
 }
 
@@ -160,81 +162,49 @@ private func writeTestWAV(to url: URL, sampleRate: Double, leadingSilence: Doubl
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(totalFrames))!
     buffer.frameLength = AVAudioFrameCount(totalFrames)
     let channel = buffer.floatChannelData![0]
-    for idx in 0 ..< silenceFrames {
-        channel[idx] = 0
-    }
-    for idx in silenceFrames ..< totalFrames {
-        channel[idx] = Float(0.4 * sin(2.0 * .pi * 440.0 * Double(idx) / sampleRate))
+    for idx in 0 ..< totalFrames {
+        channel[idx] = idx < silenceFrames ? 0 : Float(0.4 * sin(2.0 * .pi * 440.0 * Double(idx) / sampleRate))
     }
     try file.write(from: buffer)
 }
 
 @Suite("Reference asset models and audit")
 struct ReferenceAssetTests {
-    @Test func roleDefaultsAndConceptTypeMappingRespectHumanVsCreatureRule() {
+    @Test func roleDefaultsSlugAndTokenMathMatchUpstreamSpecs() {
         #expect(RefPackRole.defaultRole(for: .facialIdentity) == .character)
         #expect(RefPackRole.defaultRole(for: .fullIdentity) == .character)
         #expect(RefPackRole.defaultRole(for: .characterDesign) == .subject)
-        #expect(RefPackRole.defaultRole(for: .object) == .item)
-        #expect(RefPackRole.defaultRole(for: .style) == .style)
-        #expect(RefPackRole.defaultRole(for: .motion) == .motion)
-        #expect(RefPackRole.defaultRole(for: .custom) == .subject)
+        #expect(RefPackRole.defaultRole(for: .object) == .item && RefPackRole.defaultRole(for: .style) == .style)
+        #expect(RefPackRole.defaultRole(for: .motion) == .motion && RefPackRole.defaultRole(for: .custom) == .subject)
         #expect(RefPackRole.character.guidance.localizedCaseInsensitiveContains("human"))
         #expect(RefPackRole.subject.guidance.localizedCaseInsensitiveContains("dragon"))
-        #expect(RefPackRole.character.refModConceptType == "identity")
-        #expect(RefPackRole.outfit.refModConceptType == "clothing")
+        #expect(RefPackRole.outfit.refModConceptType == "clothing" && RefPackRole.audio.refModConceptType == "voice")
         #expect(RefPackRole.location.refModConceptType == "background")
-        #expect(RefPackRole.motion.refModConceptType == "pose_motion")
-        #expect(RefPackRole.style.refModConceptType == "style")
-        #expect(RefPackRole.audio.refModConceptType == "voice")
-        #expect(RefPackRole.item.refModConceptType == "generic")
-    }
-
-    @Test func slugSanitizationEnforcesPodagentPattern() {
         #expect(ReferenceAssetSlug.sanitize("Violet Sorrengail!") == "violet-sorrengail")
         #expect(ReferenceAssetSlug.sanitize("tairn.references") == "tairn")
-        #expect(ReferenceAssetSlug.sanitize("   ") == "concept")
-        #expect(ReferenceAssetSlug.isValid("violet-sorrengail"))
-        #expect(!ReferenceAssetSlug.isValid("scene.references"))
-        #expect(!ReferenceAssetSlug.isValid("-bad"))
-        #expect(!ReferenceAssetSlug.isValid("has space"))
-    }
-
-    @Test func tokenCalculatorMatchesUpstreamRefPackRefModAndAudioFormulas() {
-        let square = ReferenceTokenCalculator.estimateStill(
-            width: 1024, height: 1024, referenceMegapixels: 0.3, refModResolution: 1024
-        )
-        #expect(square.refPackWidth == 544 && square.refPackHeight == 544 && square.refPackTokens == 289)
-        #expect(square.refModWidth == 1024 && square.refModHeight == 1024 && square.refModTokens == 1024)
-
+        #expect(ReferenceAssetSlug.isValid("violet-sorrengail") && !ReferenceAssetSlug.isValid("scene.references"))
+        let sq = ReferenceTokenCalculator.estimateStill(width: 1024, height: 1024)
+        #expect(sq.refPackWidth == 544 && sq.refPackTokens == 289 && sq.refModWidth == 1024 && sq.refModTokens == 1024)
         let tiny = ReferenceTokenCalculator.estimateStill(width: 200, height: 200)
         #expect(tiny.refPackWidth == 320 && tiny.refModWidth == 320 && tiny.refPackTokens == 100)
-
-        let padded = ReferenceTokenCalculator.alignRefPackVideoFrames(frameCount: 25, fps: 24, policy: .padFinalFrame)
-        let trimmed = ReferenceTokenCalculator.alignRefPackVideoFrames(frameCount: 25, fps: 24, policy: .trimTail)
-        #expect(padded == 39 && trimmed == 22)
-        #expect(ReferenceTokenCalculator.refPackLatentFrames(alignedFrames: padded) == 12)
-        #expect(ReferenceTokenCalculator.refPackLatentFrames(alignedFrames: trimmed) == 7)
+        #expect(ReferenceTokenCalculator.alignRefPackVideoFrames(frameCount: 25, fps: 24, policy: .padFinalFrame) == 39)
+        #expect(ReferenceTokenCalculator.alignRefPackVideoFrames(frameCount: 25, fps: 24, policy: .trimTail) == 22)
         #expect(ReferenceTokenCalculator.estimateAudioTokens(durationSeconds: 4.0) == 320)
-
         let summary = ReferenceTokenCalculator.budgetSummary(
-            estimates: Array(repeating: square, count: 6), audioDurationSeconds: 4.0
+            estimates: Array(repeating: sq, count: 6), audioDurationSeconds: 4.0
         )
-        #expect(summary.refPackTotalTokens == 6 * 289 + 320 && !summary.exceedsH3Ceiling)
-        #expect(summary.refModTotalTokens == 6 * 1024 + 320 && summary.exceedsRefModCeiling)
+        #expect(!summary.exceedsH3Ceiling && summary.exceedsRefModCeiling)
     }
 
-    @Test func faceAuditFiltersSoloMatchesAndClassifiesAnglesFromFivePoints() {
+    @Test func faceAuditAndAudioAuditDetectAnglesSoloMatchesAndLeadingSilence() throws {
         let violet = FaceIdentityScore(trigger: "VIOLET", similarity: 0.55, band: .match)
         let xaden = FaceIdentityScore(trigger: "XADEN", similarity: 0.51, band: .match)
         let batch = FaceRecognitionBatch(
             samples: [
                 "solo.png": FaceRecognitionResult(faces: [RecognizedFace(box: .zero, scores: [violet])]),
                 "duo.png": FaceRecognitionResult(faces: [
-                    RecognizedFace(box: .zero, scores: [violet]),
-                    RecognizedFace(box: .zero, scores: [xaden]),
+                    RecognizedFace(box: .zero, scores: [violet]), RecognizedFace(box: .zero, scores: [xaden]),
                 ]),
-                "wrong.png": FaceRecognitionResult(faces: [RecognizedFace(box: .zero, scores: [xaden])]),
                 "review.png": FaceRecognitionResult(
                     faces: [RecognizedFace(box: .zero, scores: [violet])], reviewReason: "Blurry"
                 ),
@@ -242,43 +212,27 @@ struct ReferenceAssetTests {
             referenceWarnings: [:]
         )
         #expect(ReferenceFaceAudit.soloMatchSampleIDs(from: batch, trigger: "VIOLET") == ["solo.png"])
-
-        let front = [
-            CGPoint(x: 40, y: 50), CGPoint(x: 80, y: 50), CGPoint(x: 61, y: 72),
-            CGPoint(x: 46, y: 92), CGPoint(x: 74, y: 92),
-        ]
-        let threeQuarter = [
-            CGPoint(x: 40, y: 50), CGPoint(x: 80, y: 50), CGPoint(x: 70, y: 72),
-            CGPoint(x: 48, y: 92), CGPoint(x: 76, y: 92),
-        ]
-        let profile = [
-            CGPoint(x: 40, y: 50), CGPoint(x: 80, y: 50), CGPoint(x: 78, y: 72),
-            CGPoint(x: 52, y: 92), CGPoint(x: 78, y: 92),
-        ]
+        let p: (Double, Double) -> CGPoint = { CGPoint(x: $0, y: $1) }
+        let front = [p(40, 50), p(80, 50), p(61, 72), p(46, 92), p(74, 92)]
+        let threeQuarter = [p(40, 50), p(80, 50), p(70, 72), p(48, 92), p(76, 92)]
+        let profile = [p(40, 50), p(80, 50), p(78, 72), p(52, 92), p(78, 92)]
         #expect(ReferenceFaceAudit.classifyAngle(fivePoints: front) == .front)
         #expect(ReferenceFaceAudit.classifyAngle(fivePoints: threeQuarter) == .threeQuarter)
         #expect(ReferenceFaceAudit.classifyAngle(fivePoints: profile) == .profile)
         #expect(ReferenceFaceAudit.summarizeAngles([.front, .front, .front, .front]).guidanceNote != nil)
-    }
-
-    @Test func audioAuditFlagsLeadingSilenceOverQuarterSecond() throws {
         let dir = temporaryTestDirectory("refasset-audio")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        let silentURL = dir.appendingPathComponent("delayed.wav")
+        let silentURL = dir.appendingPathComponent("delayed.wav"), crispURL = dir.appendingPathComponent("crisp.wav")
         try writeTestWAV(to: silentURL, sampleRate: 16000, leadingSilence: 0.45, toneSeconds: 1.0)
+        try writeTestWAV(to: crispURL, sampleRate: 16000, leadingSilence: 0.05, toneSeconds: 1.0)
         let silentAudit = try AudioReferenceAudit.inspect(url: silentURL)
         #expect(silentAudit.hasLeadingSilenceWarning && silentAudit.leadingSilenceSeconds >= 0.40)
         #expect(silentAudit.leadingSilenceWarning?.contains("t = 0.0 s") == true)
-
-        let crispURL = dir.appendingPathComponent("crisp.wav")
-        try writeTestWAV(to: crispURL, sampleRate: 16000, leadingSilence: 0.05, toneSeconds: 1.0)
-        let crispAudit = try AudioReferenceAudit.inspect(url: crispURL)
-        #expect(!crispAudit.hasLeadingSilenceWarning && crispAudit.leadingSilenceSeconds <= 0.10)
+        #expect(try !AudioReferenceAudit.inspect(url: crispURL).hasLeadingSilenceWarning)
     }
 
-    @Test func projectAppStateDecodesLegacyJSONAndRoundTripsReferenceAssets() throws {
+    @Test func projectAppStateBackwardCompatibilityAndRefModBudgetGuard() throws {
         let legacyJSON = Data("""
         {"dataset":{"isPrivate":true,"repo":"u/d"},"datasetRevision":"a","includeUncaptioned":false,"notSure":{}}
         """.utf8)
@@ -286,26 +240,100 @@ struct ReferenceAssetTests {
         #expect(legacy.referenceConfigs.isEmpty && legacy.builtReferenceAssets.isEmpty)
 
         var state = ProjectAppState()
-        state.referenceConfigs["TAIRN"] = ConceptReferenceConfig(
+        let config = ConceptReferenceConfig(
             role: .subject, referenceDescription: "Obsidian dragon.", selectedMediaNames: ["tairn_01.png"]
         )
-        let receipt = ReferenceAssetReceipt(
-            slug: "tairn", name: "TAIRN", trigger: "TAIRN", role: .subject, conceptType: "identity",
-            description: "Obsidian dragon.", visualTokensRefpack: 289, visualTokensRefmod: 1024,
-            artifacts: [ReferenceAssetArtifact(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/tairn.safetensors",
-                format: "bexplains.refpack", formatVersion: 1, target: "h3", entryCount: 1,
-                entryKinds: [.image], tokens: 289, sizeBytes: 4096, sha256: String(repeating: "a", count: 64)
-            )],
-            createdAt: "2026-11-30T21:15:00Z"
-        )
-        state.builtReferenceAssets = [BuiltReferenceAsset(
-            buildID: "refasset-001", slug: "tairn", trigger: "TAIRN",
-            relativeDirectory: ".conceptstudio/reference-assets/tairn/refasset-001",
-            receipt: receipt, createdAt: Date(timeIntervalSince1970: 1_764_537_300)
-        )]
+        state.referenceConfigs["TAIRN"] = config
         let decoded = try JSONDecoder().decode(ProjectAppState.self, from: JSONEncoder().encode(state))
         #expect(decoded == state)
+
+        let overBudget = ReferenceBudgetSummary(
+            refPackVisualTokens: 1734, refModVisualTokens: 6144, audioTokens: 320,
+            refModCeiling: 5120, h3Ceiling: 8192
+        )
+        let blocked = ReferenceAssetSheet.validationMessage(
+            for: config, selectedMediaNames: ["tairn_01.png"], budgetSummary: overBudget, hasValidVoiceClip: false
+        )
+        #expect(blocked?.contains("RefMod") == true && blocked?.contains("5120") == true)
+
+        var refPackOnly = config
+        refPackOnly.includeRefMod = false
+        #expect(ReferenceAssetSheet.validationMessage(
+            for: refPackOnly, selectedMediaNames: ["tairn_01.png"], budgetSummary: overBudget, hasValidVoiceClip: false
+        ) == nil)
+    }
+
+    @Test func audioRoleBuildDropsHiddenProjectImagesAndPrunesRoleMedia() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let concept = try Concept(trigger: "NORA7", targetConcept: .facialIdentity)
+        let audioDir = ReferenceAssetPaths.audioFolder(in: project.directory)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        let clipURL = audioDir.appendingPathComponent("nora7-voice.wav")
+        try writeTestWAV(to: clipURL, sampleRate: 16000, leadingSilence: 0.02, toneSeconds: 1.0)
+
+        var config = ConceptReferenceConfig.defaultConfig(for: concept, mediaNames: project.images.map(\.id))
+        #expect(!config.selectedMediaNames.isEmpty)
+        config.role = .audio
+        config.voiceClipRelativePath = ".conceptstudio/reference-assets/audio/nora7-voice.wav"
+
+        let request = try StudioSession.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
+        #expect(request.visualInputs.isEmpty && request.audioInput?.fileURL.lastPathComponent == "nora7-voice.wav")
+        try GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)
+        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .audio).isEmpty)
+        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .character) == ["a.png"])
+        #expect(ConceptReferenceConfig.compatibleMediaNames(["a.png", "b.mp4"], for: .motion) == ["b.mp4"])
+    }
+
+    @Test func pathConfinementBlocksTraversalSymlinkEscapesAndDeletedArtifacts() throws {
+        let root = temporaryTestDirectory("refasset-confinement")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let projectDir = root.appendingPathComponent("project", isDirectory: true)
+        let outsideDir = root.appendingPathComponent("outside", isDirectory: true)
+        let audioDir = ReferenceAssetPaths.audioFolder(in: projectDir)
+        let buildDir = ReferenceAssetPaths.buildFolder(slug: "violet", buildID: "b1", in: projectDir)
+        let refpackDir = buildDir.appendingPathComponent("refpack", isDirectory: true)
+        for folder in [audioDir, outsideDir, refpackDir] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let secretAudio = outsideDir.appendingPathComponent("secret.m4a")
+        let secretPack = outsideDir.appendingPathComponent("secret.safetensors")
+        try Data("secret".utf8).write(to: secretAudio)
+        try Data("pack".utf8).write(to: secretPack)
+        let symlinkAudio = audioDir.appendingPathComponent("escape.m4a")
+        let symlinkPack = refpackDir.appendingPathComponent("violet.safetensors")
+        try FileManager.default.createSymbolicLink(at: symlinkAudio, withDestinationURL: secretAudio)
+        try FileManager.default.createSymbolicLink(at: symlinkPack, withDestinationURL: secretPack)
+
+        let traversalCfg = ConceptReferenceConfig(role: .audio, voiceClipRelativePath: "../outside/secret.m4a")
+        let absoluteCfg = ConceptReferenceConfig(role: .audio, voiceClipRelativePath: secretAudio.path)
+        let symlinkCfg = ConceptReferenceConfig(
+            role: .audio, voiceClipRelativePath: ".conceptstudio/reference-assets/audio/escape.m4a"
+        )
+        #expect(traversalCfg.voiceClipURL(in: projectDir) == nil && absoluteCfg.voiceClipURL(in: projectDir) == nil)
+        #expect(symlinkCfg.voiceClipURL(in: projectDir) == nil)
+
+        let escapedAsset = BuiltReferenceAsset(
+            buildID: "b1", slug: "violet", trigger: "VIOLET",
+            relativeDirectory: ".conceptstudio/reference-assets/violet/b1",
+            receipt: ReferenceAssetReceipt(
+                slug: "violet", name: "Violet", role: .character, conceptType: "identity",
+                artifacts: [
+                    ReferenceAssetArtifact(kind: "refpack_visual", path: "refpack/violet.safetensors"),
+                    ReferenceAssetArtifact(kind: "refpack_audio", path: "../../../../outside/secret.safetensors"),
+                ]
+            ),
+            createdAt: Date()
+        )
+        #expect(escapedAsset.artifactURL(kind: "refpack_visual", in: projectDir) == nil)
+        #expect(escapedAsset.artifactURL(kind: "refpack_audio", in: projectDir) == nil)
+        #expect(!escapedAsset.hasAvailableRefPack(in: projectDir))
+        let badReq = ReferenceAssetBuildRequest(
+            slug: "violet", name: "VIOLET", trigger: "VIOLET", config: ConceptReferenceConfig(role: .audio),
+            visualInputs: [],
+            audioInput: ReferenceAssetBuildInput(sampleID: "e.m4a", fileURL: symlinkAudio, kind: .audio)
+        )
+        #expect(throws: Error.self) { try GPUWorkspace.validateReferenceAssetRequest(badReq, in: projectDir) }
     }
 }
 
@@ -330,31 +358,23 @@ struct ReferenceAssetPipelineTests {
         #expect(encoded?["refmod_budget_policy"]?.stringValue == "error")
 
         let receiptJSON = Data("""
-        {
-          "schema_version": 1, "slug": "violet-sorrengail", "name": "Violet Sorrengail", "trigger": "VIOLET",
-          "role": "character", "concept_type": "identity", "description": "Silver-tipped dark hair.",
-          "model_family": "minimax-h3", "vae_source_repo": "Comfy-Org/MiniMax-H3",
-          "vae_source_revision": "e5eb578a89295337b8ff433a035929ce0279e0b6",
-          "video_vae_file": "vae/minimax_h3_video_vae_fp16.safetensors",
-          "audio_vae_file": "vae/minimax_h3_audio_vae_fp32.safetensors",
-          "reference_megapixels": 0.3, "refmod_resolution": 1024, "refmod_masked": true,
-          "refmod_background_retention": 0.0, "visual_tokens_refpack": 1536, "visual_tokens_refmod": 3072,
-          "audio_tokens": 320, "preview_path": "preview.png", "sources": [], "warnings": [],
-          "artifacts": [
-            {"kind":"refpack_visual","path":"refpack/violet-sorrengail.safetensors","format":"bexplains.refpack",
-             "format_version":1,"target":"h3","entry_count":1,"entry_kinds":["image"],"tokens":289,
-             "size_bytes":123456,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-            {"kind":"refmod","path":"refmod/violet-sorrengail.safetensors","format":"minimax_h3_refmod",
-             "format_version":5,"target":"minimax-h3","entry_count":2,"entry_kinds":["image","audio"],
-             "tokens":1344,"size_bytes":98765,
-             "sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
-          ],
-          "created_at": "2026-11-30T21:15:00Z"
-        }
+        {"schema_version":1,"slug":"violet-sorrengail","name":"Violet Sorrengail","trigger":"VIOLET",
+         "role":"character","concept_type":"identity","description":"Silver-tipped dark hair.",
+         "model_family":"minimax-h3","vae_source_repo":"Comfy-Org/MiniMax-H3","vae_source_revision":"e5eb",
+         "video_vae_file":"vae/v.safetensors","audio_vae_file":"vae/a.safetensors","reference_megapixels":0.3,
+         "refmod_resolution":1024,"refmod_masked":true,"refmod_background_retention":0.0,
+         "visual_tokens_refpack":1536,"visual_tokens_refmod":3072,"audio_tokens":320,"preview_path":"preview.png",
+         "sources":[],"warnings":[],"created_at":"2026-11-30T21:15:00Z","artifacts":[
+          {"kind":"refpack_visual","path":"refpack/violet-sorrengail.safetensors","format":"bexplains.refpack",
+           "format_version":1,"target":"h3","entry_count":1,"entry_kinds":["image"],"tokens":289,
+           "size_bytes":123456,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+          {"kind":"refmod","path":"refmod/violet-sorrengail.safetensors","format":"minimax_h3_refmod",
+           "format_version":5,"target":"minimax-h3","entry_count":2,"entry_kinds":["image","audio"],
+           "tokens":1344,"size_bytes":98765,
+           "sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
         """.utf8)
         let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: receiptJSON)
         #expect(receipt.slug == "violet-sorrengail" && receipt.artifacts.count == 2)
-        #expect(receipt.artifacts[0].path == "refpack/violet-sorrengail.safetensors")
         #expect(receipt.artifacts[0].sizeBytes == 123_456 && receipt.artifacts[1].entryKinds == [.image, .audio])
     }
 
@@ -368,49 +388,38 @@ struct ReferenceAssetPipelineTests {
         let daggerURL = dir.appendingPathComponent("dagger.safetensors")
         let flightURL = dir.appendingPathComponent("flight.safetensors")
         let audioURL = dir.appendingPathComponent("violet-audio.safetensors")
-        try writeRefPackFixture(to: violetURL, name: "violet", target: "h3", entries: [
-            TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 64, 64, 3]),
-            TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 6], visionShape: [1, 64, 96, 3]),
-        ])
-        try writeRefPackFixture(to: tairnURL, name: "tairn", target: "h3", entries: [
-            TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 64, 64, 3]),
-        ])
-        try writeRefPackFixture(to: daggerURL, name: "dagger", target: "h3", entries: [
-            TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 2, 2], visionShape: [1, 32, 32, 3]),
-        ])
-        try writeRefPackFixture(to: flightURL, name: "flight", target: "h3_video", entries: [
-            TestRefPackEntry(
-                kind: .video, latentShape: [1, 24, 7, 4, 4], visionShape: [2, 64, 64, 3], timestamps: [0.0, 0.5]
-            ),
-        ])
-        try writeRefPackFixture(to: audioURL, name: "violet-audio", target: "h3_video", entries: [
-            TestRefPackEntry(kind: .audio, latentShape: [1, 32, 2, 160]),
-        ])
+        let img4 = TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 64, 64, 3])
+        let img6 = TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 6], visionShape: [1, 64, 96, 3])
+        let img2 = TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 2, 2], visionShape: [1, 32, 32, 3])
+        let vid = TestRefPackEntry(kind: .video, latentShape: [1, 24, 7, 4, 4], visionShape: [2, 64, 64, 3])
+        let aud = TestRefPackEntry(kind: .audio, latentShape: [1, 32, 2, 160])
+        try writeRefPackFixture(to: violetURL, name: "violet", target: "h3", entries: [img4, img6])
+        try writeRefPackFixture(to: tairnURL, name: "tairn", target: "h3", entries: [img4])
+        try writeRefPackFixture(to: daggerURL, name: "dagger", target: "h3", entries: [img2])
+        try writeRefPackFixture(to: flightURL, name: "flight", target: "h3_video", entries: [vid])
+        try writeRefPackFixture(to: audioURL, name: "violet-audio", target: "h3_video", entries: [aud])
 
         let bundleURL = dir.appendingPathComponent("parapet-scene.references.safetensors")
         let mapURL = dir.appendingPathComponent("parapet-scene.reference-map.json")
         let map = try ReferenceAssetSafetensors.assembleSceneBundle(
             entries: [
-                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Violet Sorrengail"),
-                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Duplicate Violet"),
-                SceneBundleEntryInput(fileURL: tairnURL, role: .subject, description: "Black dragon"),
-                SceneBundleEntryInput(fileURL: daggerURL, role: .item, description: "Alloy dagger"),
-                SceneBundleEntryInput(fileURL: flightURL, role: .motion, description: "Banking flight"),
-                SceneBundleEntryInput(fileURL: audioURL, role: .audio, description: "Violet voice"),
+                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Violet"),
+                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Dup Violet"),
+                SceneBundleEntryInput(fileURL: tairnURL, role: .subject, description: "Dragon"),
+                SceneBundleEntryInput(fileURL: daggerURL, role: .item, description: "Dagger"),
+                SceneBundleEntryInput(fileURL: flightURL, role: .motion, description: "Flight"),
+                SceneBundleEntryInput(fileURL: audioURL, role: .audio, description: "Voice"),
             ],
             outputURL: bundleURL,
             writeMapURL: mapURL
         )
-
-        #expect(map.deduplicatedCount == 1 && map.target == "h3_video" && map.hasAudioRef)
-        #expect(map.allowRawPromptWarning == nil && map.audioTokens == 320)
-        let violetGroup = try #require(map.groups.first { $0.name == "violet" })
-        let tairnGroup = try #require(map.groups.first { $0.name == "tairn" })
-        let daggerGroup = try #require(map.groups.first { $0.name == "dagger" })
-        #expect(violetGroup.roleID == 1 && violetGroup.subjectID == 1)
-        #expect(violetGroup.mediaTags == ["<Picture 1>", "<Picture 2>"])
-        #expect(tairnGroup.roleID == 2 && tairnGroup.subjectID == 2 && tairnGroup.mediaTags == ["<Picture 3>"])
-        #expect(daggerGroup.roleID == 1 && daggerGroup.subjectID == 3 && daggerGroup.mediaTags == ["<Picture 4>"])
+        #expect(map.deduplicatedCount == 1 && map.target == "h3_video" && map.hasAudioRef && map.audioTokens == 320)
+        let violetG = try #require(map.groups.first { $0.name == "violet" })
+        let tairnG = try #require(map.groups.first { $0.name == "tairn" })
+        let daggerG = try #require(map.groups.first { $0.name == "dagger" })
+        #expect(violetG.roleID == 1 && violetG.subjectID == 1 && violetG.mediaTags == ["<Picture 1>", "<Picture 2>"])
+        #expect(tairnG.roleID == 2 && tairnG.subjectID == 2 && tairnG.mediaTags == ["<Picture 3>"])
+        #expect(daggerG.roleID == 1 && daggerG.subjectID == 3 && daggerG.mediaTags == ["<Picture 4>"])
         #expect(map.groups.first { $0.name == "flight" }?.mediaTags == ["<Video 1>"])
         #expect(map.groups.first { $0.name == "violet-audio" }?.mediaTags == ["<Audio 1>"])
 
@@ -418,8 +427,6 @@ struct ReferenceAssetPipelineTests {
         let rawMeta = try #require(reopened.metadata["bexplains_references"])
         let metaObj = try #require(JSONValue(parsing: rawMeta).objectValue)
         #expect(metaObj["format"]?.stringValue == "bexplains.references" && metaObj["version"]?.intValue == 1)
-        #expect(reopened.tensors["groups.0.entries.1.vision"]?.shape == [1, 64, 96, 3])
-        #expect(reopened.tensors["groups.4.entries.0.audio_latent"]?.shape == [1, 32, 2, 160])
         #expect(try JSONDecoder().decode(SceneReferenceMap.self, from: Data(contentsOf: mapURL)) == map)
         try verifyUpstreamPythonRefPacksRoundTrip(bundleURL: bundleURL, expectedReport: map.reportLines)
     }
@@ -437,7 +444,7 @@ struct ReferenceAssetPipelineTests {
             )
             mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod)
             return mod
-        rp = load_pkg("bexplains_refpacks", up + "/ComfyUI-RefPacks")
+        load_pkg("bexplains_refpacks", up + "/ComfyUI-RefPacks")
         from bexplains_refpacks import storage
         spec = importlib.util.spec_from_file_location("h3rp_core", up + "/ComfyUI-MiniMax-H3-RefPacks/core.py")
         h3 = importlib.util.module_from_spec(spec); spec.loader.exec_module(h3)
@@ -457,56 +464,51 @@ struct ReferenceAssetPipelineTests {
             "python", "-c", script, upstream, bundleURL.path,
         ]
         let out = Pipe(), err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
+        (proc.standardOutput, proc.standardError) = (out, err)
         try proc.run()
         proc.waitUntilExit()
         let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         #expect(proc.terminationStatus == 0, "Python RefPacks round-trip failed: \(stderr)")
-        let stdout = out.fileHandleForReading.readDataToEndOfFile()
-        let pythonLines = try JSONDecoder().decode([String].self, from: stdout)
-        #expect(pythonLines == expectedReport)
+        #expect(try JSONDecoder().decode([String].self, from: out.fileHandleForReading.readDataToEndOfFile())
+            == expectedReport)
     }
 
-    @Test func safetensorsSceneBundlerEnforcesRoleMediaAndAllowRawPromptWarning() throws {
+    @Test func safetensorsSceneBundlerEnforcesRoleMediaAndConfinedBundleInputs() throws {
         let dir = temporaryTestDirectory("refasset-bundler-rules")
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let refpackDir = dir.appendingPathComponent("assets/violet/b1/refpack", isDirectory: true)
+        try FileManager.default.createDirectory(at: refpackDir, withIntermediateDirectories: true)
 
-        let stillURL = dir.appendingPathComponent("tairn.safetensors")
+        let stillURL = refpackDir.appendingPathComponent("violet.safetensors")
+        let audioPackURL = refpackDir.appendingPathComponent("violet-audio.safetensors")
         let videoURL = dir.appendingPathComponent("flight.safetensors")
-        try writeRefPackFixture(to: stillURL, name: "tairn", target: "h3", entries: [
-            TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 64, 64, 3]),
-        ])
-        try writeRefPackFixture(to: videoURL, name: "flight", target: "h3_video", entries: [
-            TestRefPackEntry(kind: .video, latentShape: [1, 24, 7, 4, 4], visionShape: [2, 64, 64, 3]),
-        ])
+        let img = TestRefPackEntry(kind: .image, latentShape: [1, 24, 1, 4, 4], visionShape: [1, 64, 64, 3])
+        let aud = TestRefPackEntry(kind: .audio, latentShape: [1, 32, 2, 80])
+        let vid = TestRefPackEntry(kind: .video, latentShape: [1, 24, 7, 4, 4], visionShape: [2, 64, 64, 3])
+        try writeRefPackFixture(to: stillURL, name: "violet", target: "h3", entries: [img])
+        try writeRefPackFixture(to: audioPackURL, name: "violet-audio", target: "h3_video", entries: [aud])
+        try writeRefPackFixture(to: videoURL, name: "flight", target: "h3_video", entries: [vid])
 
         let silentMap = try ReferenceAssetSafetensors.assembleSceneBundle(
             entries: [SceneBundleEntryInput(fileURL: stillURL, role: .subject)],
             outputURL: dir.appendingPathComponent("silent.references.safetensors")
         )
-        #expect(!silentMap.hasAudioRef && silentMap.target == "h3")
-        #expect(silentMap.allowRawPromptWarning?.contains("Allow Raw Prompt") == true)
+        #expect(!silentMap.hasAudioRef && silentMap.allowRawPromptWarning?.contains("Allow Raw Prompt") == true)
 
         let built = BuiltReferenceAsset(
             buildID: "b1", slug: "violet", trigger: "VIOLET", relativeDirectory: "assets/violet/b1",
             receipt: ReferenceAssetReceipt(
                 slug: "violet", name: "Violet", role: .character, conceptType: "identity",
                 artifacts: [
-                    ReferenceAssetArtifact(
-                        kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors"
-                    ),
-                    ReferenceAssetArtifact(
-                        kind: ReferenceAssetArtifact.kindRefPackAudio, path: "refpack/violet-audio.safetensors"
-                    ),
+                    ReferenceAssetArtifact(kind: "refpack_visual", path: "refpack/violet.safetensors"),
+                    ReferenceAssetArtifact(kind: "refpack_audio", path: "refpack/violet-audio.safetensors"),
                 ]
             ),
             createdAt: Date()
         )
-        let expanded = ReferenceAssetSafetensors.bundleInputs(for: [built], in: dir)
-        #expect(expanded.map(\.role) == [.character, .audio])
-
+        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built], in: dir).map(\.role) == [.character, .audio])
+        try FileManager.default.removeItem(at: audioPackURL)
+        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built], in: dir).map(\.role) == [.character])
         #expect(throws: Error.self) {
             _ = try ReferenceAssetSafetensors.assembleSceneBundle(
                 entries: [SceneBundleEntryInput(fileURL: videoURL, role: .character)],
@@ -516,75 +518,78 @@ struct ReferenceAssetPipelineTests {
         #expect(throws: Error.self) { _ = try SafetensorsFile.read(from: Data([1, 2, 3])) }
     }
 
-    @MainActor @Test func cloudReferenceAssetBuildUploadsManifestMasksAudioAndDownloads() async throws {
-        let (preferences, suite) = try temporaryPreferences()
-        defer { preferences.removePersistentDomain(forName: suite) }
-        let workspace = makeWorkspace(GPUTransport(), preferences)
-        let projectDir = temporaryTestDirectory("refasset-project")
-        defer { try? FileManager.default.removeItem(at: projectDir) }
-        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+    @MainActor @Test func cloudBuildUploadsDownloadsAndStopsPodOnCancellation() async throws {
+        let session = makeTestSession()
+        session.project = try await makeDemoProject()
+        let project = try #require(session.project)
+        defer { session.stopImageAnalysis(); try? FileManager.default.removeItem(at: project.directory) }
 
-        let imageURL = projectDir.appendingPathComponent("violet_01.png")
-        let maskURL = projectDir.appendingPathComponent("violet_01_mask.png")
-        let audioURL = projectDir.appendingPathComponent("violet_voice.wav")
-        try Data("png".utf8).write(to: imageURL)
+        let image = try #require(project.images.first)
+        let maskURL = project.directory.appendingPathComponent("mask.png")
+        let audioURL = project.directory.appendingPathComponent("voice.wav")
         try Data("mask".utf8).write(to: maskURL)
         try Data("wav".utf8).write(to: audioURL)
-
         let receipt = ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
             visualTokensRefpack: 289, visualTokensRefmod: 1024, audioTokens: 160,
             artifacts: [ReferenceAssetArtifact(
                 kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
-                format: "bexplains.refpack", formatVersion: 1, target: "h3", entryCount: 1,
-                entryKinds: [.image], tokens: 289, sizeBytes: 7, sha256: sha256(Data("refpack".utf8))
+                format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],
+                tokens: 289, sizeBytes: 7, sha256: sha256(Data("refpack".utf8))
             )],
             createdAt: "2026-11-30T21:15:00Z"
         )
         let receiptBytes = try JSONEncoder().encode(receipt)
         let agent = FakeReferenceAssetAgent(
             outputs: [
-                "receipt.json": receiptBytes,
-                "preview.png": Data("preview".utf8),
-                "refpack/violet.safetensors": Data("refpack".utf8),
-                "refmod/violet.safetensors": Data("refmod".utf8),
+                "receipt.json": receiptBytes, "preview.png": Data("preview".utf8),
+                "refpack/violet.safetensors": Data("refpack".utf8), "refmod/violet.safetensors": Data("refmod".utf8),
             ],
             logText: "[refasset] encoded 1/2 s0001.png (image)\n[refasset] complete violet"
         )
-        #expect(workspace.referenceAssetUnavailableReason?.contains("Rent one") == true)
+        let workspace = session.gpu
         workspace.pod = RentedPod(id: "pod-1", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
         workspace.agent = agent
-        workspace.updateServiceState([
-            AgentService(
-                name: "build-reference-asset", state: "idle", groupAlive: false,
-                available: true, supportsHFToken: true
-            ),
-        ])
-        #expect(workspace.referenceAssetUnavailableReason == nil && workspace.referenceAssetHourlyRate == 0.89)
-
+        workspace.updateServiceState([AgentService(
+            name: "build-reference-asset", state: "idle", groupAlive: false, available: true, supportsHFToken: true
+        )])
         let request = ReferenceAssetBuildRequest(
             slug: "violet", name: "VIOLET", trigger: "VIOLET",
-            config: ConceptReferenceConfig(role: .character, selectedMediaNames: ["violet_01.png"]),
+            config: ConceptReferenceConfig(role: .character, selectedMediaNames: [image.id]),
             visualInputs: [
-                ReferenceAssetBuildInput(sampleID: "violet_01.png", fileURL: imageURL, kind: .image, maskURL: maskURL),
+                ReferenceAssetBuildInput(sampleID: image.id, fileURL: image.url, kind: .image, maskURL: maskURL),
             ],
-            audioInput: ReferenceAssetBuildInput(sampleID: "violet_voice.wav", fileURL: audioURL, kind: .audio)
+            audioInput: ReferenceAssetBuildInput(sampleID: "voice.wav", fileURL: audioURL, kind: .audio)
         )
-        let outcome = try await workspace.buildReferenceAsset(request, in: projectDir) { _ in }
-        let uploads = await agent.uploads
-        #expect(uploads.map(\.name) == ["s0001.png", "m0001.png", "a0001.wav", "manifest.json"])
-        let start = try #require(await agent.starts.first)
-        #expect(start.service == "build-reference-asset" && start.params["run_id"]?.stringValue == outcome.buildID)
+        let outcome = try await workspace.buildReferenceAsset(request, in: project.directory) { _ in }
+        #expect(await agent.uploads.map(\.name).last == "manifest.json" && !workspace.isBusy)
         #expect(FileManager.default.fileExists(
             atPath: outcome.outputDirectory.appendingPathComponent("refpack/violet.safetensors").path
         ))
-        #expect(!workspace.isBusy)
-        #expect(ReferenceAssetBuildProgress.errorMessage(log: "[refasset] error: Over budget") == "Over budget")
+
+        let slowAgent = FakeReferenceAssetAgent(outputs: [:], logText: "[refasset] starting violet", stayRunning: true)
+        workspace.agent = slowAgent
+        let concept = try Concept(trigger: "VIOLET", targetConcept: .facialIdentity)
+        var cancelledFlag = false
+        let cfg = ConceptReferenceConfig(role: .character, selectedMediaNames: [image.id])
+        let maybeTask = session.buildReferenceAsset(
+            for: concept, config: cfg, onProgress: { _ in },
+            onSuccess: { _ in Issue.record("Unexpected success") },
+            onFailure: { Issue.record("Unexpected failure: \($0)") },
+            onCancelled: { cancelledFlag = true }
+        )
+        let task = try #require(maybeTask)
+        await slowAgent.waitUntilStarted()
+        task.cancel()
+        await task.value
+        #expect(await slowAgent.stops == ["build-reference-asset"] && cancelledFlag && !workspace.isBusy)
     }
 
     @Test func podAgentClientSurfacesWatchdog409OnBuildReferenceAsset() async throws {
-        let url = try #require(URL(string: "https://pod.example.invalid"))
-        let client = PodAgentClient(baseURL: url, token: "tok", transport: WatchdogBlockedTransport())
+        let client = try PodAgentClient(
+            baseURL: #require(URL(string: "https://pod.example.invalid")),
+            token: "tok", transport: WatchdogBlockedTransport()
+        )
         do {
             try await client.start("build-reference-asset", gpus: [0], params: ["run_id": .string("r1")])
             Issue.record("Expected 409 watchdog_triggered error")

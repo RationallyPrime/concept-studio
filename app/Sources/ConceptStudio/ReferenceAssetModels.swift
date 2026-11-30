@@ -143,12 +143,9 @@ enum ReferenceAssetSlug {
 
     static func sanitize(_ raw: String) -> String {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        var result = ""
-        var lastWasDash = false
+        var result = "", lastWasDash = false
         for scalar in lower.unicodeScalars {
-            let allowed = (scalar.value >= 97 && scalar.value <= 122)
-                || (scalar.value >= 48 && scalar.value <= 57)
-                || scalar == "." || scalar == "_" || scalar == "-"
+            let allowed = isASCIIAlphanumeric(scalar) || scalar == "." || scalar == "_" || scalar == "-"
             if allowed {
                 result.unicodeScalars.append(scalar)
                 lastWasDash = scalar == "-"
@@ -161,9 +158,7 @@ enum ReferenceAssetSlug {
         if result.hasSuffix(".references") {
             result = trimEdgePunctuation(String(result.dropLast(".references".count)))
         }
-        if result.count > maxLength {
-            result = String(result.prefix(maxLength))
-        }
+        if result.count > maxLength { result = String(result.prefix(maxLength)) }
         return result.isEmpty ? "concept" : result
     }
 
@@ -175,20 +170,13 @@ enum ReferenceAssetSlug {
     }
 
     private static func trimEdgePunctuation(_ value: String) -> String {
-        var text = value
-        while let first = text.first, first == "." || first == "_" || first == "-" {
-            text.removeFirst()
-        }
-        while let last = text.last, last == "." || last == "_" || last == "-" {
-            text.removeLast()
-        }
-        return text
+        value.trimmingCharacters(in: CharacterSet(charactersIn: "._-"))
     }
 
     private static func isASCIIAlphanumeric(_ scalar: UnicodeScalar) -> Bool {
-        (scalar.value >= 65 && scalar.value <= 90)
-            || (scalar.value >= 97 && scalar.value <= 122)
-            || (scalar.value >= 48 && scalar.value <= 57)
+        (65 ... 90).contains(scalar.value)
+            || (97 ... 122).contains(scalar.value)
+            || (48 ... 57).contains(scalar.value)
     }
 }
 
@@ -199,21 +187,20 @@ enum ReferenceAssetPaths {
     static let referencesSuffix = ".references.safetensors"
     static let supportedAudioExtensions: Set<String> = ["wav", "flac", "mp3", "m4a", "ogg"]
 
-    static func rootFolder(in projectDirectory: URL) -> URL {
-        ProjectAppState.folder(in: projectDirectory).appendingPathComponent(rootFolderName, isDirectory: true)
+    static func rootFolder(in project: URL) -> URL {
+        ProjectAppState.folder(in: project).appendingPathComponent(rootFolderName, isDirectory: true)
     }
 
-    static func audioFolder(in projectDirectory: URL) -> URL {
-        rootFolder(in: projectDirectory).appendingPathComponent(audioFolderName, isDirectory: true)
+    static func audioFolder(in project: URL) -> URL {
+        rootFolder(in: project).appendingPathComponent(audioFolderName, isDirectory: true)
     }
 
-    static func bundlesFolder(in projectDirectory: URL) -> URL {
-        rootFolder(in: projectDirectory).appendingPathComponent(bundlesFolderName, isDirectory: true)
+    static func bundlesFolder(in project: URL) -> URL {
+        rootFolder(in: project).appendingPathComponent(bundlesFolderName, isDirectory: true)
     }
 
-    static func buildFolder(slug: String, buildID: String, in projectDirectory: URL) -> URL {
-        rootFolder(in: projectDirectory)
-            .appendingPathComponent(slug, isDirectory: true)
+    static func buildFolder(slug: String, buildID: String, in project: URL) -> URL {
+        rootFolder(in: project).appendingPathComponent(slug, isDirectory: true)
             .appendingPathComponent(buildID, isDirectory: true)
     }
 
@@ -221,12 +208,12 @@ enum ReferenceAssetPaths {
         "\(ProjectAppState.folderName)/\(rootFolderName)/\(slug)/\(buildID)"
     }
 
-    static func bundleFileURL(sceneSlug: String, in projectDirectory: URL) -> URL {
-        bundlesFolder(in: projectDirectory).appendingPathComponent(sceneSlug + referencesSuffix)
+    static func bundleFileURL(sceneSlug: String, in project: URL) -> URL {
+        bundlesFolder(in: project).appendingPathComponent(sceneSlug + referencesSuffix)
     }
 
-    static func bundleMapURL(sceneSlug: String, in projectDirectory: URL) -> URL {
-        bundlesFolder(in: projectDirectory).appendingPathComponent(sceneSlug + ".reference-map.json")
+    static func bundleMapURL(sceneSlug: String, in project: URL) -> URL {
+        bundlesFolder(in: project).appendingPathComponent(sceneSlug + ".reference-map.json")
     }
 }
 
@@ -249,11 +236,21 @@ struct ConceptReferenceConfig: Equatable, Sendable {
     var videoFramePolicy: RefPackVideoFramePolicy = .padFinalFrame
 
     static func defaultConfig(for concept: Concept, mediaNames: [String] = []) -> ConceptReferenceConfig {
-        ConceptReferenceConfig(
-            role: RefPackRole.defaultRole(for: concept.targetConcept),
+        let role = RefPackRole.defaultRole(for: concept.targetConcept)
+        return ConceptReferenceConfig(
+            role: role,
             referenceDescription: concept.traitsToLearn.joined(separator: "; "),
-            selectedMediaNames: Array(mediaNames.prefix(6))
+            selectedMediaNames: Array(compatibleMediaNames(mediaNames, for: role).prefix(6))
         )
+    }
+
+    static func compatibleMediaNames(_ mediaNames: [String], for role: RefPackRole) -> [String] {
+        switch role.requiredMediaKind {
+        case .audio: []
+        case .image: mediaNames.filter { !Sources.isVideo(Sources.suffix(of: $0)) }
+        case .video: mediaNames.filter { Sources.isVideo(Sources.suffix(of: $0)) }
+        case nil: mediaNames
+        }
     }
 
     var requestedFormats: [String] {
@@ -265,7 +262,7 @@ struct ConceptReferenceConfig: Equatable, Sendable {
 
     func voiceClipURL(in projectDirectory: URL) -> URL? {
         guard let voiceClipRelativePath, !voiceClipRelativePath.isEmpty else { return nil }
-        return projectDirectory.appendingPathComponent(voiceClipRelativePath)
+        return ReferenceAssetPaths.confinedURL(relativePath: voiceClipRelativePath, in: projectDirectory)
     }
 }
 
@@ -551,19 +548,24 @@ struct BuiltReferenceAsset: Codable, Equatable, Identifiable, Sendable {
         receipt.visualTokensRefmod + receipt.audioTokens
     }
 
-    func directoryURL(in projectDirectory: URL) -> URL {
-        projectDirectory.appendingPathComponent(relativeDirectory, isDirectory: true)
+    func directoryURL(in projectDirectory: URL) -> URL? {
+        ReferenceAssetPaths.confinedURL(relativePath: relativeDirectory, in: projectDirectory)
     }
 
     func artifactURL(kind: String, in projectDirectory: URL) -> URL? {
-        guard let artifact = receipt.artifacts.first(where: { $0.kind == kind }) else { return nil }
-        return directoryURL(in: projectDirectory).appendingPathComponent(artifact.path)
+        guard let directory = directoryURL(in: projectDirectory),
+              let artifact = receipt.artifacts.first(where: { $0.kind == kind }) else { return nil }
+        return ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: directory)
     }
 
     func previewURL(in projectDirectory: URL) -> URL? {
-        let relative = receipt.previewPath ?? "preview.png"
-        let url = directoryURL(in: projectDirectory).appendingPathComponent(relative)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        guard let directory = directoryURL(in: projectDirectory) else { return nil }
+        return ReferenceAssetPaths.confinedURL(relativePath: receipt.previewPath ?? "preview.png", in: directory)
+    }
+
+    func hasAvailableRefPack(in projectDirectory: URL) -> Bool {
+        artifactURL(kind: ReferenceAssetArtifact.kindRefPackVisual, in: projectDirectory) != nil
+            || artifactURL(kind: ReferenceAssetArtifact.kindRefPackAudio, in: projectDirectory) != nil
     }
 }
 
