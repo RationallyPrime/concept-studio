@@ -32,12 +32,14 @@ struct DecodingTests {
             prompt: ShotPrompt(
                 sections: [PromptSection(key: "k", text: "t")], text: "all", sceneRevision: 9, writtenBy: "template"
             ),
-            results: [ShotResult(id: "r", kind: "video", path: "p", sceneRevision: 3)]
+            results: [ShotResult(id: "r", kind: "video", path: "p", sceneRevision: 3)],
+            referenceAssetSlugs: ["parapet-location", "violet-voice"]
         )
         let entity = PrevisEntity(
             id: "a", assetID: "person.man", name: "Man", label: EntityLabel(text: "A", color: RGB(hex: "#e5484d")),
             placement: Placement(position: Vec3(1, 0, 2), heading: 1.2, scale: 1.1),
-            attachment: EntityAttachment(parentID: "bus", offset: Vec3(0, 1, 0), rotation: .yaw(0.5))
+            attachment: EntityAttachment(parentID: "bus", offset: Vec3(0, 1, 0), rotation: .yaw(0.5)),
+            referenceAssetSlug: "violet-sorrengail"
         )
         let scene = PrevisScene(
             id: "scene", name: "S", revision: 4, lighting: .night, entities: [entity],
@@ -83,6 +85,28 @@ struct DecodingTests {
         #expect(shot.frameCount == made.frameCount && shot.canvas == made.canvas)
         #expect(shot.camera.sensor == made.camera.sensor && shot.camera.seed == made.camera.seed)
         #expect(shot.camera.marks == made.camera.marks)
+        #expect(scene.entities.first?.referenceAssetSlug == nil)
+        #expect(shot.referenceAssetSlugs == [])
+    }
+
+    @Test(arguments: [1, 2])
+    func legacyVersionOneAndTwoDocumentsDecodeWithoutReferenceAssetFields(version: Int) throws {
+        let json = """
+        {"version": \(version), "scenes": [{"id": "s1", "name": "Courtyard", "revision": 3, "lighting": "day",
+          "entities": [{"id": "e1", "assetID": "person.woman", "name": "Violet",
+            "placement": {"position": {"x": 0, "y": 0, "z": 0}, "heading": 0, "scale": 1}}],
+          "blocking": [{"id": "t1", "name": "Master", "tracks": []}],
+          "shots": [{"id": "sh1", "name": "1A", "frameCount": 124,
+            "canvas": {"width": 640, "height": 1152}, "blockingTakeID": "t1",
+            "camera": {"sensor": "super35", "rig": "sticks", "rigIntensity": 0, "seed": 1, "marks": []},
+            "notes": {"description": "", "characters": [], "sound": "", "music": ""}}]}]}
+        """
+        let document = try JSONDecoder().decode(ShotsDocument.self, from: Data(json.utf8))
+        #expect(document.version == version)
+        let entity = try #require(document.scenes.first?.entities.first)
+        let shot = try #require(document.scenes.first?.shots.first)
+        #expect(entity.referenceAssetSlug == nil)
+        #expect(shot.referenceAssetSlugs == [])
     }
 
     @Test func aMissingIdentityIsAnErrorThatNamesIt() {

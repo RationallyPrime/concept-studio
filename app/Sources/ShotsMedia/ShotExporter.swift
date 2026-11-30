@@ -37,6 +37,11 @@ import PrevisCore
             _ = try images.image(for: plate)
             return images
         }
+        let refCatalog = options.referenceAssetFolder.map { ReferenceAssetCatalog.scan(in: $0) } ?? []
+        let resolvedRefs = refCatalog.isEmpty
+            ? nil : ReferenceAssetCatalog.resolve(scene: scene, shot: shot, catalog: refCatalog)
+        let referenceMap = resolvedRefs?.isEmpty == false ? resolvedRefs : nil
+        let referenceRecords = Dictionary(uniqueKeysWithValues: refCatalog.map { ($0.slug, $0) })
         let staging = try destination.stagingDirectory()
         do {
             if renderer == nil, plateImages != nil || passes.contains(where: { $0 == .clean || $0 == .matte }) {
@@ -49,11 +54,15 @@ import PrevisCore
                 folder: staging,
                 renderer: renderer,
                 promptFacts: shot.prompt.map { _ in
-                    try ShotPromptCompiler.facts(scene: scene, shotID: shotID, catalog: catalog)
+                    try ShotPromptCompiler.facts(
+                        scene: scene, shotID: shotID, catalog: catalog, referenceMap: referenceMap
+                    )
                 },
                 plateImages: plateImages,
                 staged: evaluator.staging(),
                 warnings: evaluator.warnings().map(\.message),
+                referenceMap: referenceMap,
+                referenceRecords: referenceRecords,
                 progress: progress
             )
             let manifest = try await writer.write(passes: passes)
@@ -85,6 +94,8 @@ import PrevisCore
     private let plateImages: PlateImages?
     private let staged: Staging?
     private let warnings: [String]
+    private let referenceMap: ShotReferenceMap?
+    private let referenceRecords: [String: ReferenceAssetRecord]
     private let look: PrevisLook
     private let progress: @MainActor (ExportProgress) -> Void
     private let guides: [(position: PackageFile.Position, frame: Int)]
@@ -102,12 +113,16 @@ import PrevisCore
         plateImages: PlateImages? = nil,
         staged: Staging? = nil,
         warnings: [String] = [],
+        referenceMap: ShotReferenceMap? = nil,
+        referenceRecords: [String: ReferenceAssetRecord] = [:],
         progress: @escaping @MainActor (ExportProgress) -> Void
     ) {
         plate = shot.plateID.flatMap { id in scene.plates.first { $0.id == id } }
         self.plateImages = plateImages
         self.staged = staged
         self.warnings = warnings
+        self.referenceMap = referenceMap
+        self.referenceRecords = referenceRecords
         self.promptFacts = promptFacts
         self.scene = scene
         self.shot = shot
@@ -153,6 +168,7 @@ import PrevisCore
         try await writeCompositionGuides()
         try writeStaging()
         try writeDescription()
+        let referenceAssets = try writeReferenceAssets()
         if let prompt = shot.prompt, let promptFacts {
             try writePrompt(prompt, facts: promptFacts)
         }
@@ -172,7 +188,8 @@ import PrevisCore
             keyCanvas: plate == nil ? nil : keyCanvas,
             plate: plate.map {
                 PlateRef(id: $0.id, name: $0.name, file: $0.file, size: $0.size)
-            }
+            },
+            referenceAssets: referenceAssets
         )
         try writeJSON(manifest, to: "manifest.json")
         return manifest
@@ -401,14 +418,26 @@ import PrevisCore
         files.append(PackageFile(role: .description, path: "shot.json"))
     }
 
+    private func writeReferenceAssets() throws -> [ReferenceAssetRef] {
+        guard let referenceMap, !referenceMap.isEmpty else { return [] }
+        let written = try ReferencePackageWriter.write(map: referenceMap, records: referenceRecords, into: folder)
+        files += written.files
+        return written.manifestRefs
+    }
+
     /// `prompt.txt` holds the prompt exactly as it goes into the graph; `prompt.json` adds its sections, the facts as
     /// the scene now stands, the revision the prompt was written from, and anything wrong with it (stale or long).
     private func writePrompt(_ prompt: ShotPrompt, facts: PromptFacts) throws {
         try Data(prompt.text.utf8).write(to: prepare("prompt.txt"), options: .atomic)
+        let allowRaw = ShotPromptCompiler.requiresRawPrompt(prompt, facts: facts) ? true : nil
         try writeJSON(
             PromptFile(
-                sections: prompt.sections, text: prompt.text, facts: facts, sceneRevision: prompt.sceneRevision,
-                problems: ShotPromptCompiler.problems(prompt, scene: scene)
+                sections: prompt.sections,
+                text: prompt.text,
+                facts: facts,
+                sceneRevision: prompt.sceneRevision,
+                problems: ShotPromptCompiler.problems(prompt, scene: scene, referenceMap: referenceMap),
+                allowRawPrompt: allowRaw
             ),
             to: "prompt.json"
         )
@@ -511,12 +540,13 @@ struct StagingFile: Encodable {
 }
 
 /// `prompt.json`.
-struct PromptFile: Encodable {
+struct PromptFile: Codable, Sendable, Equatable {
     var sections: [PromptSection]
     var text: String
     var facts: PromptFacts
     var sceneRevision: Int // the revision the prompt was written from
     var problems: [String]
+    var allowRawPrompt: Bool?
 }
 
 /// `shot.json`: the shot, its guides, the camera per frame and each subject, with the scene as stored.

@@ -27,7 +27,12 @@ struct ShotsInspectorView: View {
                         Text("\(ids.count) selected. Editing \(entity.name); choose another from Inspect to edit it.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
-                    ShotsEntityInspector(store: store, entity: entity, shot: shot)
+                    ShotsEntityInspector(
+                        store: store,
+                        entity: entity,
+                        shot: shot,
+                        projectDirectory: session.project?.directory
+                    )
                 }
             case let .actorMark(entityID, markID):
                 if let mark = scene.blocking.first(where: { $0.id == shot.blockingTakeID })?
