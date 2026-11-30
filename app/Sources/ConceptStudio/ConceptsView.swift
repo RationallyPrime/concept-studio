@@ -161,8 +161,7 @@ struct ConceptsView: View {
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            guard !isDirectory else { return false }
-            guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+            guard !isDirectory, let type = UTType(filenameExtension: url.pathExtension) else { return false }
             return type.conforms(to: .image)
         }
     }
