@@ -652,14 +652,47 @@ def load_mask_tensor(path: Path) -> Any:
     return (arr.float() / 255.0).unsqueeze(0).clamp(0.0, 1.0).contiguous()
 
 
-def _parse_rate(raw: str) -> float:
-    if "/" in raw:
-        num, den = raw.split("/", 1)
-        denom = float(den)
-        if denom == 0:
-            raise ValueError(f"invalid video frame rate {raw!r}")
-        return float(num) / denom
-    return float(raw)
+def _parse_rate(raw: Any) -> float:
+    if raw is None:
+        return 0.0
+    text = str(raw).strip()
+    if not text:
+        return 0.0
+    try:
+        if "/" in text:
+            num_s, den_s = text.split("/", 1)
+            numer, denom = float(num_s), float(den_s)
+            if not math.isfinite(numer) or not math.isfinite(denom) or numer <= 0 or denom <= 0:
+                return 0.0
+            return numer / denom
+        value = float(text)
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def _stream_rotation_degrees(stream: dict[str, Any]) -> int:
+    side_data = stream.get("side_data_list")
+    if isinstance(side_data, list):
+        for entry in side_data:
+            if isinstance(entry, dict) and entry.get("rotation") is not None:
+                try:
+                    angle = float(entry["rotation"])
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(angle):
+                    return round(angle)
+    tags = stream.get("tags")
+    if isinstance(tags, dict):
+        for key, value in tags.items():
+            if isinstance(key, str) and key.lower() == "rotate" and value is not None:
+                try:
+                    angle = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(angle):
+                    return round(angle)
+    return 0
 
 
 def load_video_tensor(path: Path) -> tuple[Any, float]:
@@ -672,8 +705,7 @@ def load_video_tensor(path: Path) -> tuple[Any, float]:
             "error",
             "-select_streams",
             "v:0",
-            "-show_entries",
-            "stream=width,height,avg_frame_rate,r_frame_rate",
+            "-show_streams",
             "-of",
             "json",
             str(path),
@@ -688,10 +720,18 @@ def load_video_tensor(path: Path) -> tuple[Any, float]:
         raise ValueError(f"{path.name} contains no video stream")
     stream = streams[0]
     width, height = int(stream["width"]), int(stream["height"])
-    rate_str = stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "24/1"
-    fps = _parse_rate(rate_str)
+    # ffmpeg auto-rotates rawvideo output using display rotation metadata.
+    if abs(_stream_rotation_degrees(stream)) % 180 == 90:
+        width, height = height, width
+    fps = _parse_rate(stream.get("avg_frame_rate"))
     if fps <= 0:
-        fps = _parse_rate(stream.get("r_frame_rate") or "24/1")
+        fps = _parse_rate(stream.get("r_frame_rate"))
+    if fps <= 0:
+        raise ValueError(
+            f"{path.name} has no valid frame rate "
+            f"(avg_frame_rate={stream.get('avg_frame_rate')!r}, "
+            f"r_frame_rate={stream.get('r_frame_rate')!r})"
+        )
     decoded = subprocess.run(
         [
             "ffmpeg",
