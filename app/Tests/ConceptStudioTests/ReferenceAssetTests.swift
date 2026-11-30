@@ -309,8 +309,7 @@ struct ReferenceAssetTests {
     }
 }
 
-@Suite("Reference asset wire contract and scene bundler")
-struct ReferenceAssetPipelineTests {
+extension ReferenceAssetTests {
     @Test func wireContractManifestAndCanonicalReceiptMatchPodagentSchema() throws {
         let manifest = ReferenceAssetManifest(
             slug: "violet-sorrengail", name: "Violet Sorrengail", trigger: "VIOLET",
@@ -429,19 +428,19 @@ struct ReferenceAssetPipelineTests {
               FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-RefPacks/storage.py"),
               FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-MiniMax-H3-RefPacks/core.py") else { return }
         let script = """
-        import importlib.util, json, sys
+        import importlib.util, json, sys, types
         up, bundle = sys.argv[1], sys.argv[2]
-        def load_pkg(name, path):
-            spec = importlib.util.spec_from_file_location(
-                name, path + "/__init__.py", submodule_search_locations=[path]
-            )
-            mod = importlib.util.module_from_spec(spec); sys.modules[name] = mod; spec.loader.exec_module(mod)
-            return mod
-        rp = load_pkg("bexplains_refpacks", up + "/ComfyUI-RefPacks")
-        from bexplains_refpacks import storage
-        spec = importlib.util.spec_from_file_location("h3rp_core", up + "/ComfyUI-MiniMax-H3-RefPacks/core.py")
-        h3 = importlib.util.module_from_spec(spec); spec.loader.exec_module(h3)
-        refs = storage.load_references(bundle)
+        def load_pkg(name, path, subs):
+            pkg = types.ModuleType(name); pkg.__path__ = [path]; sys.modules[name] = pkg; out = {}
+            for s in subs:
+                full = f"{name}.{s}"
+                spec = importlib.util.spec_from_file_location(full, f"{path}/{s}.py")
+                mod = importlib.util.module_from_spec(spec); sys.modules[full] = mod; spec.loader.exec_module(mod)
+                setattr(pkg, s, mod); out[s] = mod
+            return out
+        rp = load_pkg("bexplains_refpacks", up + "/ComfyUI-RefPacks", ("core", "storage"))
+        h3 = load_pkg("_upstream_h3_refpacks", up + "/ComfyUI-MiniMax-H3-RefPacks", ("core",))["core"]
+        refs = rp["storage"].load_references(bundle)
         assert refs["target"] == "h3_video" and len(refs["groups"]) == 5
         _, blocks, items, report = h3.assemble(refs, "<Character 1> and <Subject 2> hold <Item 1>.", "h3_video")
         assert len(blocks) == 6 and len(items) == 6
