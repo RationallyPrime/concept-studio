@@ -120,7 +120,8 @@ struct StudioPrompt: Identifiable {
             } else {
                 text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
                     + "Your Mac's spending and idle limits are not enforced while the app is closed. "
-                    + "ConceptStudio could not verify that the cloud GPU will stop itself."
+                    + "ConceptStudio could not verify that the cloud GPU will stop itself. "
+                    + "Reopen ConceptStudio to stop it."
             }
         }
         return text

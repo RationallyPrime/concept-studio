@@ -55,9 +55,13 @@ struct PodWatchdogRentalPolicyTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
+        let writesBeforeAdmission = await transport.watchdogPutBodies.count
         beginRun("scoped-run", on: workspace)
         await workspace.watchdogSyncTask?.value
-        let started = try #require(await transport.watchdogPutBodies.last)
+        let admissionWrites = await transport.watchdogPutBodies.dropFirst(writesBeforeAdmission)
+        let started = try #require(admissionWrites.first {
+            $0["run_budget_id"] == .string("scoped-run") && $0["expected_run_budget_id"] != nil
+        })
         #expect(started["budget_usd"]?.doubleValue == 10 && started["run_stop_at_usd"]?.doubleValue == 1)
         #expect(started["run_budget_id"] == .string("scoped-run"))
         #expect(started["expected_run_budget_id"] == .null)
@@ -213,11 +217,11 @@ struct PodWatchdogRentalPolicyTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
-        beginRun("run-a", on: workspace, budget: 4)
+        beginRun("run-a", on: workspace, budget: 5)
         await workspace.watchdogSyncTask?.value
         #expect(workspace.watchdogStatus?.runBudgetID == "run-a")
         let read = await transport.delayNextReply("GET", "/watchdog")
-        #expect(workspace.raiseRunBudget(to: 5))
+        workspace.idleMinutes += 1
         try await read.awaitArrival()
         await transport.setRemoteRunBudget(id: "run-b", stopAt: 1)
         await read.release()

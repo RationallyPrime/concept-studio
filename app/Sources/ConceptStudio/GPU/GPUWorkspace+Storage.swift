@@ -147,12 +147,8 @@ extension GPUWorkspace {
               posted.total.isFinite, !hasRunningPod, pod?.id == id, runpodKeyFingerprint == fingerprint,
               var saved, saved.offlineGPUCharges == charges else { return }
         let hours = charges.firstStoppedAt.timeIntervalSince(charges.lastRunningAt) / 3600
-        let upper = max(
-            saved.accruedGPUCostUSD, charges.costAtLastObservation + hours * max(
-                charges.hourlyRate,
-                posted.highestHourlyCharge
-            )
-        )
+        let rate = max(charges.hourlyRate, posted.highestHourlyCharge)
+        let upper = max(saved.accruedGPUCostUSD, charges.costAtLastObservation + hours * rate)
         let floor = max(
             saved.accruedGPUCostUSD - saved.unconfirmedSpendReserve,
             charges.costAtLastObservation - charges.previousReserve + posted.total
