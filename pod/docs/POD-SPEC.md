@@ -235,9 +235,10 @@ enforces no-double-booking, so a user who wants all N GPUs for a train-only run 
 
 ### 2.6 Services
 
-The current catalog (section 3) has thirteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
-`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`, `push-lora`,
-`generate-aitoolkit`, `generate-ltx`, `generate-musubi`, `cleanup-datasets`.
+The current catalog (section 3) has fourteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
+`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`,
+`build-reference-asset`, `push-lora`, `generate-aitoolkit`, `generate-ltx`, `generate-musubi`,
+`cleanup-datasets`.
 The upload route is not a GPU service. One instance per name at a time; the name is the
 instance key.
 
@@ -542,6 +543,9 @@ staged files for correction/retry.
 
 A stage can instead hold images and clips to upscale: `upscale-media` (3.9) moves the whole stage
 into its run directory as `inputs/` when it starts, so the stage name is free again at once.
+Audio files (`.wav`, `.flac`, `.mp3`, `.m4a`, `.ogg`) are also accepted in upload stages for
+`build-reference-asset` (3.10), which likewise moves the stage (`manifest.json`, media, masks,
+audio) into `<run>/inputs/` under the staging lock.
 
 ### 2.15 Watchdog: `GET /watchdog`, `PUT /watchdog`, `DELETE /watchdog`
 
@@ -971,6 +975,29 @@ original audio track. The log prints `[upscale] ready k/N` as results land and `
 <name>: <reason>` for an input with no usable result. Exit 0 = at least one result is in `output/`;
 2 = bad input (nothing run); 1 = every input failed. An image built before this service existed has
 no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refuses a start (409).
+
+### 3.10 `build-reference-asset` — GPUs 1
+
+Encodes staged images, videos, optional masks, and optional audio clips with the pinned MiniMax H3
+VAEs (`Comfy-Org/MiniMax-H3@e5eb578a89295337b8ff433a035929ce0279e0b6`) into ComfyUI-compatible
+`bexplains.refpack` v1 files (`output/refpack/<slug>.safetensors`, optional
+`output/refpack/<slug>-audio.safetensors`) and/or a v5 `ComfyUI-MiniMaxH3Mod` bundle
+(`output/refmod/<slug>.safetensors`), plus `output/receipt.json` and `output/preview.png`.
+A fixed service: no port, one GPU, the `aitoolkit` interpreter, `trainer.log` in its own run
+directory. Typed `ReferenceAssetParams` (extra fields forbidden):
+
+| field | default | meaning |
+| --- | --- | --- |
+| `run_id` | — | a new run ID; an existing directory is refused |
+| `upload` | — | the stage name holding `manifest.json` and every source/mask file it names |
+| `hf_token` | `null` | optional Hub token passed via `HF_TOKEN` only; stripped from `reference-asset.json` |
+
+argv is `[/opt/venvs/aitoolkit/bin/python, /opt/pod/scripts/build_reference_asset.py, --run,
+/workspace/runs/<id>]`. `prepare()` validates `manifest.json` and staged files under the staging
+lock, creates the run directory, renames the stage to `inputs/`, and writes `reference-asset.json`.
+If the watchdog blocks spawn after `prepare()`, the supervisor moves `inputs/` back to the upload
+stage. Exit 0 = artifacts and `receipt.json` written; 2 = invalid manifest/inputs or token budget
+exceeded; 1 = runtime failure.
 
 ## 4. Run config and the launch wrappers
 
@@ -1742,6 +1769,15 @@ overlap, ffmpeg video backend), then ffmpeg copies the restored video stream and
 into the result. Memory savings follow the GPU's memory from nvidia-smi: below 48 GiB the VAE is
 tiled, below 24 GiB (or unreadable) transformer blocks are swapped to system memory. Exit 0 at least
 one result, 2 bad input, 1 every input failed.
+
+### 7.7 `build_reference_asset.py`
+
+`--run DIR`: the `build-reference-asset` service (3.10). Stdlib-only at import time (`--help` works
+under `python -I`); defers `torch`, `safetensors`, `Pillow`, and `/opt/ai-toolkit` MiniMax H3 VAE
+imports to execution. Fetches only the needed pinned VAE file(s) via `h3_recipe.download_vaes` into
+`/workspace/models/h3-bf16-quality/` (reusing cached files), encodes deterministic posterior means
+(`sample=False, fp16_round=False`), applies RefMod-only latent-space masking (`1.0=keep`,
+`0.0=suppress`, zero inversion), and writes all outputs atomically.
 
 ## 8. `podctl`
 

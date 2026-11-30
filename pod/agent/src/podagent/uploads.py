@@ -24,6 +24,7 @@ INSTALLING = _rules["INSTALLING"]
 STAGING_LOCK = threading.RLock()
 INITIAL_FILES = frozenset({"initial-lora.safetensors", "initial-recipe.json"})
 COMPARISON_FILES = frozenset({"comparison-lora.safetensors", "comparison-recipe.json"})
+AUDIO_SUFFIXES = frozenset({".wav", ".flac", ".mp3", ".m4a", ".ogg"})
 
 
 def upload_folder(paths: Paths, name: str) -> Path:
@@ -44,9 +45,9 @@ def upload_name(paths: Paths, file_name: str) -> None:
     suffixes = runpy.run_path(str(script))["IMAGE_SUFFIXES"]
     if file_name not in (
         {"metadata.jsonl", "job.yaml"} | INITIAL_FILES | COMPARISON_FILES
-    ) and Path(file_name).suffix.lower() not in (suffixes | {".txt", ".json"}):
+    ) and Path(file_name).suffix.lower() not in (suffixes | AUDIO_SUFFIXES | {".txt", ".json"}):
         raise Validation(
-            "Upload accepts supported media, caption/response sidecars, metadata.jsonl and job.yaml"
+            "Upload accepts supported media, audio, caption/response sidecars, metadata.jsonl and job.yaml"
         )
 
 

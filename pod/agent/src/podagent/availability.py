@@ -98,3 +98,21 @@ def upscale(paths: Paths) -> bool:
             )
         )
     )
+
+
+def reference_asset(paths: Paths) -> bool:
+    if not script(paths, "aitoolkit", "build_reference_asset.py"):
+        return False
+    try:
+        builder = runpy.run_path(str(paths.scripts / "build_reference_asset.py"))
+        root = Path(builder["aitoolkit_directory"]())
+        return all(
+            (root / module).is_file()
+            for module in (
+                "toolkit/models/v2/_mixin.py",
+                "extensions_built_in/diffusion_models/minimax_h3/src/vae.py",
+                "extensions_built_in/diffusion_models/minimax_h3/src/audio_vae.py",
+            )
+        )
+    except (OSError, ImportError, SyntaxError, KeyError, ValueError):
+        return False
