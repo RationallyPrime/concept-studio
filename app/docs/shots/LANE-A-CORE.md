@@ -167,8 +167,12 @@ it in your status file.
 ### A5: corrections (day 3)
 
 **Deliver:**
-- **Turn blending.** An authored turn blends over the hold before its mark, or over the whole leg when
-  there is no hold.
+- **Turn blending.** A mark's `arriveHeading` is the facing on arrival. The turn into it blends over the leg
+  that arrives at the mark: from the leg's departure (the end of the previous mark's hold) to the arrival,
+  starting from the facing the actor has at departure, with the leg's easing. The facing then holds through
+  the mark's own `hold`, as in Blockout. A leg between two marks on one spot is an in-place turn. Legs into
+  marks without `arriveHeading` keep facing along travel, as in Blockout. (Wording authorized by the plan
+  maintainer, PR 67 comment 6424533971.)
 - **Vertical moves** keep their heading.
 - **One attachment graph,** resolved in dependency order with full transforms. Boarding resolves after
   attachment.
@@ -261,6 +265,8 @@ Parity stays green on scenes that don't use the changed features.
 | kneeL / kneeR | knee `.x` | `−=` |
 | torsoX / torsoY / torsoZ | torso `.x` `+=`, `.y` `+=`, `.z` `−=` | |
 | headX / headY / headZ | head `.x` `+=`, `.y` `+=`, `.z` `−=` | |
+
+**Convention.** The table above is Blockout's renderer. Where it contradicts Blockout's header and motion data, the header governs, because the data was authored to it. In stored values, a negative shoulder or hip X swings the limb forward, a positive elbow or knee bends it, and a positive torso or head X pitches forward; A3's rig maps them onto its pivots (recorded in `status/lane-a.md`). Positive `shoulderLZ`, `shoulderRZ`, `hipLZ` and `hipRZ` abduct the limb outward on both sides. Positive `torsoZ` and `headZ` tilt right, as the table gives. The mapping lives in one place, the rig's sign mapping. CONTRACTS section 4 lists every joint's sign.
 
 - **Gait poses.** Let `p` be the phase and `swing = sin(2πp)`.
   - **stand / gesture:** `root.y = sin(1.5t)·.005`. Gesture adds `shoulderR.x −2.3`,

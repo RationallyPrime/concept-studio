@@ -1,19 +1,23 @@
 import ConceptCore
-import PhotosUI
 import SwiftUI
 
 struct ImagesView: View {
     @Bindable var session: StudioSession
-    @State private var photos: [PhotosPickerItem] = []
+    @State private var showApplePhotos = false
     @State private var showHub = false
     @State private var showDuplicateExclusions = false
     @State private var showOutliers = false
     @State private var warningsOnly = false
     @State private var editingMedia: ProjectImage?
     @State private var maskingMedia: ProjectImage?
+    @State private var pendingLossMaskMedia: ProjectImage?
+    @State private var isDropTargeted = false
     @State private var confirmUndo = false
-    /// The samples the Upscale sheet opens with; nil while it is closed.
     @State private var upscaling: UpscaleChoice?
+
+    private var canDropMedia: Bool {
+        !session.busy && !session.demoMode && session.project != nil
+    }
 
     private var images: [ProjectImage] {
         session.project?.allMedia ?? []
@@ -37,12 +41,10 @@ struct ImagesView: View {
                         "Add your first images or clips",
                         systemImage: "photo.on.rectangle",
                         description: Text(
-                            "Import a folder, choose individual images or clips, or use one of the other sources above."
+                            "Drag folders, images, or clips here, or use one of the import options above."
                         )
                     )
                 } else {
-                    Button("Bring outliers into line…", systemImage: "slider.horizontal.3") { showOutliers = true }
-                        .disabled(session.busy || session.editing)
                     if !duplicateGroups.isEmpty { duplicateSection }
                     if !session.pendingUpscales.isEmpty { UpscaleReviewSection(session: session) }
                     gallery
@@ -57,9 +59,7 @@ struct ImagesView: View {
                 ) {
                     Button("Ask for dataset advice", systemImage: "sparkles") { session.datasetCritique() }
                         .disabled(session.busy || images.isEmpty)
-                    Text(session.demoMode ? "Prepared demo advice; no model called." :
-                        "Uses your selected captioning provider and may use account credits. "
-                        + "Set up a gateway key in Settings first.")
+                    Text(session.demoMode ? "Prepared demo advice; no model called." : session.assistantProviderNotice)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if !session.datasetAdvice.isEmpty {
                         Text(session.datasetAdvice).textSelection(.enabled)
@@ -69,8 +69,51 @@ struct ImagesView: View {
                 }
             }
         }
-        .onChange(of: photos) { _, items in session.importPhotos(items); photos = [] }
-        .sheet(item: $editingMedia) { media in MediaEditorView(session: session, media: media) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if isDropTargeted, canDropMedia {
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(InstantPrint.developer.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(InstantPrint.developer, lineWidth: 2.5)
+                    Label("Drop folders, images, or clips to import", systemImage: "square.and.arrow.down")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(InstantPrint.ink)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(InstantPrint.paper, in: Capsule())
+                        .overlay(Capsule().strokeBorder(InstantPrint.developer, lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
+                        .padding(.top, 16)
+                }
+                .padding(4)
+                .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let fileURLs = urls.filter(\.isFileURL)
+            guard canDropMedia, !fileURLs.isEmpty else { return false }
+            session.importDroppedMedia(fileURLs)
+            return true
+        } isTargeted: { targeted in
+            isDropTargeted = canDropMedia && targeted
+        }
+        .sheet(isPresented: $showApplePhotos) {
+            ApplePhotosBrowserSheet(session: session)
+        }
+        .sheet(
+            item: $editingMedia,
+            onDismiss: {
+                guard let pending = pendingLossMaskMedia else { return }
+                pendingLossMaskMedia = nil
+                maskingMedia = session.project?.allMedia.first(where: { $0.id == pending.id }) ?? pending
+            },
+            content: { media in
+                MediaEditorView(session: session, media: media) {
+                    pendingLossMaskMedia = media
+                }
+            }
+        )
         .sheet(item: $maskingMedia) { media in TrainingLossMaskEditor(session: session, media: media) }
         .sheet(item: $upscaling) { choice in UpscaleSheet(session: session, selection: choice.ids) }
         .confirmationDialog("Undo this target edit and discard its unsaved caption edits?", isPresented: $confirmUndo) {
@@ -95,11 +138,11 @@ struct ImagesView: View {
         .keyboardShortcut(.return, modifiers: .command)
         .help("Import a folder of images or clips (⌘↩)")
         Button("Choose images or clips…") { session.importImages(ProjectAccess.chooseMedia()) }
-        PhotosPicker(selection: $photos, matching: .any(of: [.images, .videos])) { Label(
-            "Apple Photos",
-            systemImage: "photo"
-        ) }
-        .disabled(session.demoMode)
+        Button("Apple Photos…", systemImage: "photo") { showApplePhotos = true }
+            .disabled(session.demoMode)
+            .help(session.demoMode
+                ? "Close the demo to import from Apple Photos."
+                : "Browse Apple Photos albums and import images or clips.")
         Button("Hugging Face dataset…") { showHub = true }
     }
 
@@ -140,7 +183,6 @@ struct ImagesView: View {
         }
     }
 
-    /// A slim row of quiet import buttons above the sheet; the first import is the screen's one primary action.
     private var importBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Add training images or clips").font(.system(size: 13.5, weight: .semibold))
@@ -152,31 +194,55 @@ struct ImagesView: View {
         }
     }
 
-    /// The contact sheet: every sample as a print, curation warnings stamped in its margin.
+    private var galleryCounts: some View {
+        Text(
+            "\(session.project?.images.count ?? 0) included · "
+                + "\(session.project?.excludedImages.count ?? 0) excluded"
+                + (warningCount > 0 ? " · \(warningCount) with warnings" : "")
+        )
+        .font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
+    }
+
+    @ViewBuilder private var galleryActions: some View {
+        Button("Undo curation") {
+            let replaced = session.project?.curationUndo.last?.replacedIDs ?? []
+            if images.contains(where: { replaced.contains($0.id) && session.hasUnsavedCaption(for: $0) }) {
+                confirmUndo = true
+            } else { session.undoMediaCuration() }
+        }
+        .disabled(session.busy || session.editing || session.project?.curationUndo.isEmpty != false)
+        Button("Upscale and restore…", systemImage: "arrow.up.backward.and.arrow.down.forward") {
+            upscaling = UpscaleChoice(ids: Set(session.upscaleSuggestions))
+        }
+        .disabled(session.busy || session.editing || session.project?.images.isEmpty != false)
+        .help("Enlarge and repair low-quality images and clips with SeedVR2 on a cloud GPU")
+        Button("Bring outliers into line…", systemImage: "slider.horizontal.3") { showOutliers = true }
+            .disabled(session.busy || session.editing)
+            .help("Match inconsistent exposure and colour across your photos without modifying originals.")
+    }
+
+    private var warningsToggle: some View {
+        Toggle("Show warnings only", isOn: $warningsOnly)
+            .toggleStyle(.checkbox).disabled(warningCount == 0 && !warningsOnly)
+    }
+
     private var gallery: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 18) {
-                Text(
-                    "\(session.project?.images.count ?? 0) included · "
-                        + "\(session.project?.excludedImages.count ?? 0) excluded"
-                        + (warningCount > 0 ? " · \(warningCount) with warnings" : "")
-                )
-                .font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
-                Button("Undo curation") {
-                    let replaced = session.project?.curationUndo.last?.replacedIDs ?? []
-                    if images.contains(where: { replaced.contains($0.id) && session.hasUnsavedCaption(for: $0) }) {
-                        confirmUndo = true
-                    } else { session.undoMediaCuration() }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    galleryCounts
+                    galleryActions
+                    Spacer()
+                    warningsToggle
                 }
-                .disabled(session.busy || session.editing || session.project?.curationUndo.isEmpty != false)
-                Button("Upscale and restore…", systemImage: "arrow.up.backward.and.arrow.down.forward") {
-                    upscaling = UpscaleChoice(ids: Set(session.upscaleSuggestions))
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 14) {
+                        galleryCounts
+                        Spacer()
+                        warningsToggle
+                    }
+                    HStack(spacing: 10) { galleryActions }
                 }
-                .disabled(session.busy || session.editing || session.project?.images.isEmpty != false)
-                .help("Enlarge and repair low-quality images and clips with SeedVR2 on a cloud GPU")
-                Spacer()
-                Toggle("Show warnings only", isOn: $warningsOnly)
-                    .toggleStyle(.checkbox).disabled(warningCount == 0 && !warningsOnly)
             }.font(.callout)
             if visibleImages.isEmpty {
                 ContentUnavailableView("No media with warnings to show", systemImage: "photo.on.rectangle")
@@ -296,13 +362,11 @@ struct ImagesView: View {
     }
 }
 
-/// The samples an Upscale sheet starts with chosen.
 private struct UpscaleChoice: Identifiable {
     let id = UUID()
     let ids: Set<String>
 }
 
-/// The import button is the screen's primary action only while there is nothing to curate yet.
 private struct PrimaryWhenEmpty: ViewModifier {
     let empty: Bool
 

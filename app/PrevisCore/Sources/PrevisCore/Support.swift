@@ -46,23 +46,6 @@ public enum ShotsError: Error, LocalizedError, Sendable {
     }
 }
 
-public enum ShotsValidation {
-    /// Skeleton: reports nothing until A5.
-    public static func problems(in document: ShotsDocument, catalog: ContentCatalog) -> [ShotsProblem] {
-        []
-    }
-}
-
-public enum BlockoutImport { // notes: what was dropped or changed, in plain sentences
-    public static func document(
-        fromProjectJSON data: Data,
-        catalog: ContentCatalog,
-        keepIDs: Bool = false
-    ) throws -> (document: ShotsDocument, notes: [String]) {
-        throw ShotsError.notImplemented("BlockoutImport.document")
-    }
-}
-
 public enum ShotsSamples {
     /// A man and a woman walk toward each other and turn, with a chair and a wall behind them; two camera marks
     /// make a push-in, and one middle guide. Fixed ids. Full: 124 frames, 640 × 1152, guide frame 61. Small: the
@@ -99,9 +82,105 @@ public enum ShotsSamples {
         return ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene])
     }
 
-    /// A small Blockout-format project for import tests. Empty until A1.
+    /// A small Blockout-format project for import tests: two actors approach each other while the camera pushes
+    /// in, 3 s at 24 fps (73 frames) in 9:16. Blockout's own ids, so `keepIDs: true` keeps them.
     public static func blockoutProjectJSON() -> Data {
-        Data()
+        Data(blockoutProject.utf8)
+    }
+
+    private static let blockoutProject = """
+    {
+      "version": 1, "id": "proj-1", "name": "Sample", "settings": {},
+      "scenes": [{
+        "id": "scene-1", "name": "Two actors", "number": 1,
+        "environment": {"lighting": "day"},
+        "entities": [
+          {"id": "e-man", "assetId": "person.man", "name": "Man",
+           "transform": {"position": {"x": -2, "y": 0, "z": 0}, "rotationY": -1.5707963267948966, "scale": 1},
+           "params": {"height": 1.1}},
+          {"id": "e-woman", "assetId": "person.woman", "name": "Woman",
+           "label": {"text": "W", "color": "#e5484d"},
+           "transform": {"position": {"x": 2, "y": 0, "z": 0}, "rotationY": 1.5707963267948966, "scale": 1}}
+        ],
+        "blocking": [{"id": "take-1", "name": "Master", "tracks": [
+          {"entityId": "e-man", "marks": [
+            {"id": "m1", "time": 0, "hold": 0, "easeIn": 0, "easeOut": 0.2,
+             "position": {"x": -2, "y": 0, "z": 0}, "gait": "walk"},
+            {"id": "m2", "time": 3, "hold": 0, "easeIn": 0.2, "easeOut": 0,
+             "position": {"x": -0.4, "y": 0, "z": 0}, "gait": "walk", "arriveHeading": 3.141592653589793}]},
+          {"entityId": "e-woman", "marks": [
+            {"id": "m3", "time": 0, "hold": 0, "easeIn": 0, "easeOut": 0.2,
+             "position": {"x": 2, "y": 0, "z": 0}, "gait": "walk"},
+            {"id": "m4", "time": 3, "hold": 0, "easeIn": 0.2, "easeOut": 0,
+             "position": {"x": 0.4, "y": 0, "z": 0}, "gait": "walk"}]}
+        ]}],
+        "shots": [{
+          "id": "shot-1", "name": "1A", "duration": 3, "fps": 24, "aspect": "9:16",
+          "blockingTakeId": "take-1", "notes": "Two people meet.",
+          "camera": {"sensorId": "super35", "rig": "sticks", "rigIntensity": 0, "seed": 1, "marks": [
+            {"id": "c1", "time": 0, "hold": 0, "easeIn": 0, "easeOut": 0,
+             "position": {"x": 0, "y": 1.6, "z": 6}, "pan": 0, "tilt": 0, "roll": 0, "focalLength": 20},
+            {"id": "c2", "time": 3, "hold": 0, "easeIn": 0, "easeOut": 0,
+             "position": {"x": 0, "y": 1.5, "z": 4.5}, "pan": 0, "tilt": 0, "roll": 0, "focalLength": 20}]}
+        }]
+      }]
+    }
+    """
+
+    /// A throne room seen from a matched plate camera: a long table across the foreground, a dais with a throne
+    /// behind it, a woman behind the table and a man on the dais. One shot of 22 frames on the plate, with a
+    /// 576 × 1024 canvas and a 1440 × 2560 key. Fixed ids. The plate's image is `plate.png`; tests draw their own.
+    public static func plateStaging() -> ShotsDocument {
+        let match = PlateMatch(
+            position: Vec3(0, 1.55, 0), pan: 0, tilt: -0.1, roll: 0, focalLength: 28, sensor: .super35
+        )
+        let plate = LocationPlate(
+            id: "plate_000000000001", name: "Hall C", file: "plate.png", size: PixelSize(width: 1440, height: 2560),
+            match: match, guides: .none
+        )
+        func piece(
+            _ n: Int, _ kind: SetPiece.Kind, _ name: String, _ at: Vec3, size: Vec3? = nil
+        ) -> PrevisEntity {
+            var set = SetPiece.standard(kind, inPlate: true)
+            if let size { set.size = size }
+            // Turned to face the camera, which looks down −Z from the origin.
+            return PrevisEntity(
+                id: "ent_00000000010\(n)", assetID: set.assetID, name: name,
+                placement: Placement(position: at, heading: .pi, scale: 1), setPiece: set
+            )
+        }
+        var shot = Shot.make(
+            id: "shot_000000000101", name: "TS-01", takeID: "take_000000000101", cameraMarkID: "cam_000000000101"
+        )
+        shot.frameCount = 22
+        shot.canvas = .portrait9x16
+        shot.keyCanvas = ShotCanvas(width: 1440, height: 2560)
+        shot.plateID = plate.id
+        shot.camera.sensor = match.sensor
+        shot.camera.marks = [match.cameraMark(id: "cam_000000000101")]
+        let scene = PrevisScene(
+            id: "scene_000000000101",
+            name: "Throne room",
+            revision: 0,
+            lighting: .interiorWarm,
+            entities: [
+                PrevisEntity(
+                    id: "ent_000000000111", assetID: "person.woman", name: "Woman",
+                    placement: Placement(position: Vec3(-0.5, 0, -5.2), heading: -.pi / 2, scale: 1)
+                ),
+                PrevisEntity(
+                    id: "ent_000000000112", assetID: "person.man", name: "Man",
+                    placement: Placement(position: Vec3(0.7, 0, -7.4), heading: .pi, scale: 1)
+                ),
+                piece(1, .table, "Long table", Vec3(0, 0, -4), size: Vec3(4.4, 0.78, 0.95)),
+                piece(2, .dais, "Dais", Vec3(0, 0, -8)),
+                piece(3, .throne, "Throne", Vec3(-0.6, 0.45, -8.4)),
+            ],
+            blocking: [BlockingTake(id: "take_000000000101", name: "Master")],
+            shots: [shot],
+            plates: [plate]
+        )
+        return ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene])
     }
 
     private static let man = "ent_000000000001"

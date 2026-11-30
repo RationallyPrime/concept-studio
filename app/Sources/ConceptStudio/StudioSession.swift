@@ -16,13 +16,8 @@ struct MappingUndo: Equatable {
     let snapshots: [MappingSnapshot]
 }
 
-/// A question the session needs the user to answer before it continues. The session never
-/// presents UI itself: `confirm(_:)` asks through `ask(_:)` (AppLifetime.swift), which publishes
-/// `pendingPrompt` for the window's `StudioPromptPresenter`.
 enum StudioConfirmation: Equatable {
-    /// Switching project, opening the demo or closing would discard unsaved caption edits.
     case discardCaptionDrafts(count: Int)
-    /// Closing (the project, the window or the app) while work runs or a rented computer bills.
     case stopAndClose(podRunning: Bool)
 
     var title: String {
@@ -60,7 +55,6 @@ enum StudioConfirmation: Equatable {
         }
     }
 
-    /// Confirming loses work or stops something; present the confirm button as destructive.
     var isDestructive: Bool {
         true
     }
@@ -77,6 +71,9 @@ enum WorkGate {
 final class StudioSession {
     var project: StudioProject? {
         didSet {
+            if oldValue?.directory != project?.directory {
+                recaptionBackups = [:]
+            }
             if oldValue?.directory != project?.directory || oldValue?.job.concepts != project?.job.concepts {
                 invalidateFaceRecognition(referencesChanged: true)
             } else if oldValue?.allMedia.map(\.url) != project?.allMedia.map(\.url) {
@@ -105,9 +102,7 @@ final class StudioSession {
     var selectedImageID: String?
     var message = ""
     var errorMessage: String?
-    /// The run gate is occupied (see `WorkGate.run`).
     var busy = false
-    /// The edit gate is occupied (see `WorkGate.edit`).
     var editing = false
     var completed = 0
     var partialCaptions: [String: String] = [:]
@@ -115,7 +110,6 @@ final class StudioSession {
     var editTask: Task<Void, Never>?
     @ObservationIgnored var runTitle = ""
     @ObservationIgnored var editTitle = ""
-    /// Photos the current caption run has not reported yet; saving one of them waits for its result.
     var runPendingIDs: Set<String> = []
     var scenario: DemoScenario = .success
     var analyses: [String: ImageAnalysis] = [:]
@@ -155,6 +149,7 @@ final class StudioSession {
     var mappingUndo: [MappingUndo] = []
     var comparison = ""
     var captionDrafts: [String: CaptionDraft] = [:]
+    var recaptionBackups: [String: CaptionDraft] = [:]
     var usingPodCaptioner = false
     var startupRestored = false
     var recentPaths: [String] = []
@@ -182,9 +177,11 @@ final class StudioSession {
     var customBaseURL = ""
     var requestBaseURL = ""
     var criticRequestBaseURL = ""
-    /// App-only settings for the open project (`<project>/.conceptstudio/project.json`).
     var projectState = ProjectAppState()
-    var podImageName = ""
+    var podImageName: String {
+        ""
+    }
+
     var sshPublicKey = ""
     var volumeID = ""
     var projectAccess: URL?
@@ -247,6 +244,7 @@ final class StudioSession {
     func setCaptionDraft(_ draft: CaptionDraft, for id: String) {
         guard let image = project?.images.first(where: { $0.id == id }) else { return }
         let saved = CaptionDraft(text: image.caption, isFinal: image.isFinal)
+        if draft != saved { recaptionBackups[id] = nil }
         captionDrafts[id] = draft == saved ? nil : draft
     }
 
@@ -257,6 +255,7 @@ final class StudioSession {
     func invalidateMediaDraft(id: String) {
         invalidateFaceRecognition()
         captionDrafts[id] = nil
+        recaptionBackups[id] = nil
         mappingProposals[id] = nil
         invalidateMappingUndo()
         comparison = ""
@@ -287,12 +286,11 @@ final class StudioSession {
     func clearSavedCaptionDraft(_ draft: CaptionDraft, for id: String) {
         // A later edit must survive completion of an earlier save.
         if captionDrafts[id] == draft { captionDrafts[id] = nil }
+        recaptionBackups[id] = nil
     }
 
     // MARK: Work gates
 
-    /// Start `operation` in the given gate and return true. When that gate is occupied the action
-    /// does not start, `errorMessage` says what it is waiting for, and the result is false.
     @discardableResult
     func perform(
         _ title: String,
@@ -367,15 +365,11 @@ final class StudioSession {
 
     // MARK: - Lane ui stored state (added 2026-10-11; owned by the view layer, see AppLifetime.swift)
 
-    /// The confirmation the window is presenting, if any. Views present it; `ask(_:)` awaits the answer.
     var pendingPrompt: StudioPrompt?
     /// Set once the user has answered the quit confirmation, so the second terminate pass does not ask again.
     var quitDecision: StudioCloseDecision?
-    /// The GPU workspace whose RunPod and Hub keys were last read from the Keychain.
     @ObservationIgnored weak var gpuKeysLoadedFor: GPUWorkspace?
-    /// Review's list selection; kept here so it survives moving between screens.
     var reviewSelection: Set<String> = []
-    /// The Monitor tab last shown.
     var monitorTab = MonitorTab.progress
 
     // MARK: - End lane ui stored state

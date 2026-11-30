@@ -1,7 +1,18 @@
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 extension StudioSession {
+    func showShots() {
+        guard project != nil, shots != nil else { return }
+        workspace = .shots
+    }
+
+    func showTraining(_ destination: StudioStep? = nil) {
+        if let destination { step = destination }
+        workspace = .training
+    }
+
     func loadShots(for project: StudioProject) {
         do {
             let catalog = try ContentCatalog.bundled()
@@ -11,6 +22,7 @@ extension StudioSession {
             let document = demoMode && !existed ? ShotsSamples.twoPersonWalk() : loaded.document
             let store = ShotsStore(catalog: catalog, document: document, saveURL: url, readOnly: loaded.readOnly)
             store.onError = { [weak self] in self?.errorMessage = $0 }
+            store.plateFolder = PlateImages.folder(inProject: project.directory)
             shots = store
             if let notice = loaded.notice { errorMessage = notice }
         } catch {

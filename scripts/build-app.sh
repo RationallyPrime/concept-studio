@@ -61,11 +61,11 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>LSItemContentTypes</key><array><string>public.folder</string></array>
 <key>LSHandlerRank</key><string>Alternate</string>
 </dict></array>
-<key>CFBundleShortVersionString</key><string>0.4.1</string>
+<key>CFBundleShortVersionString</key><string>0.5.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSPhotoLibraryUsageDescription</key><string>Choose images and video clips for your training project.</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Browse your Photos library, match faces on this Mac, and import the photos and clips you select.</string>
 </dict></plist>
 PLIST
 if [ -n "$signing_identity" ]; then

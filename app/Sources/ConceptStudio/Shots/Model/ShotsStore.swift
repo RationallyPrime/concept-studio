@@ -4,12 +4,14 @@ import PrevisCore
 
 enum ShotsEditingError: Error, LocalizedError {
     case readOnly
+    case finishCurrentEdit
     case missing(String)
     case duplicate(String)
 
     var errorDescription: String? {
         switch self {
         case .readOnly: "This Shots file needs a newer version of ConceptStudio. Update the app to edit it."
+        case .finishCurrentEdit: "Finish or cancel the current edit before adding an entity or mark."
         case let .missing(name): "The \(name) is no longer in this project. Select it again and retry."
         case let .duplicate(id): "The identifier \(id) is already in this project. Create a new item instead."
         }
@@ -32,8 +34,11 @@ final class ShotsStore {
     }
 
     var isPlaying = false
-    var preview: ShotsCommand?
+    /// Drawn in order, never saved or undoable; empty between gestures (`CONTRACTS.md` section 7).
+    var preview: [ShotsCommand] = []
     var onError: (@MainActor (String) -> Void)?
+    /// Where the project keeps its plate images (`Shots/Plates`); nil when the store has no project folder.
+    var plateFolder: URL?
 
     @ObservationIgnored private let saveURL: URL?
     private var undoDocuments: [ShotsDocument] = []
@@ -55,10 +60,10 @@ final class ShotsStore {
     }
 
     private var visibleDocument: ShotsDocument {
-        guard let preview, !isReadOnly else { return document }
+        guard !preview.isEmpty, !isReadOnly else { return document }
         var candidate = document
         do {
-            try ShotsCommandApplication.apply(preview, to: &candidate, catalog: catalog)
+            try apply(preview, to: &candidate)
             return candidate
         } catch {
             return document
@@ -97,9 +102,9 @@ final class ShotsStore {
 
     var problems: [ShotsProblem] {
         var candidate = document
-        if let preview, !isReadOnly {
+        if !preview.isEmpty, !isReadOnly {
             do {
-                try ShotsCommandApplication.apply(preview, to: &candidate, catalog: catalog)
+                try apply(preview, to: &candidate)
             } catch {
                 return [ShotsProblem(severity: .error, message: error.localizedDescription)]
             }
@@ -108,14 +113,31 @@ final class ShotsStore {
     }
 
     func perform(_ command: ShotsCommand, coalescing: Bool = false) throws {
+        try perform([command], coalescingKey: command.coalescingKey, coalescing: coalescing)
+    }
+
+    func perform(_ commands: [ShotsCommand]) throws {
+        try perform(commands, coalescingKey: nil, coalescing: false)
+    }
+
+    private func perform(
+        _ commands: [ShotsCommand],
+        coalescingKey key: ShotsCoalescingKey?,
+        coalescing: Bool
+    ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
+        guard !commands.isEmpty else { return }
         let before = document
         var candidate = before
-        try ShotsCommandApplication.apply(command, to: &candidate, catalog: catalog)
-        guard candidate != before else { preview = nil; return }
+        try apply(commands, to: &candidate)
+        guard candidate != before else { preview = []; return }
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
-        if case .setPrompt = command {} else {
+        let hasSceneMutation = commands.contains { command in
+            if case .setPrompt = command { return false }
+            return true
+        }
+        if hasSceneMutation {
             for index in candidate.scenes.indices {
                 let scene = candidate.scenes[index]
                 if let previous = before.scenes.first(where: { $0.id == scene.id }) {
@@ -126,7 +148,6 @@ final class ShotsStore {
             }
         }
         let now = ContinuousClock.now
-        let key = command.coalescingKey
         let joinsPrevious = coalescing && key != nil && lastEdit?.key == key
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
@@ -136,14 +157,28 @@ final class ShotsStore {
         lastEdit = key.map { ($0, now) }
         redoDocuments.removeAll()
         document = candidate
-        preview = nil
+        preview = []
         reconcileSelection()
         scheduleSave()
+    }
+
+    private func apply(_ commands: [ShotsCommand], to candidate: inout ShotsDocument) throws {
+        for command in commands {
+            try ShotsCommandApplication.apply(command, to: &candidate, catalog: catalog)
+        }
     }
 
     func run(_ command: ShotsCommand, coalescing: Bool = false) {
         do {
             try perform(command, coalescing: coalescing)
+        } catch {
+            onError?(error.localizedDescription)
+        }
+    }
+
+    func run(_ commands: [ShotsCommand]) {
+        do {
+            try perform(commands)
         } catch {
             onError?(error.localizedDescription)
         }
@@ -176,7 +211,7 @@ final class ShotsStore {
     }
 
     private func historyDidChange() {
-        preview = nil
+        preview = []
         lastEdit = nil
         reconcileSelection()
         scheduleSave()
@@ -222,8 +257,9 @@ final class ShotsStore {
 }
 
 enum ShotsCoalescingKey: Equatable {
-    case placement(EntityID), label(EntityID), lighting(SceneID)
-    case frames(ShotID), canvas(ShotID), notes(ShotID)
+    case placement(EntityID), label(EntityID), entityName(EntityID), lighting(SceneID)
+    case frames(ShotID), canvas(ShotID), notes(ShotID), cameraRig(ShotID)
+    case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID)
     case actorMark(ShotID, EntityID, MarkID), cameraMark(ShotID, MarkID)
 }
 
@@ -232,12 +268,17 @@ extension ShotsCommand {
         switch self {
         case let .setPlacement(id, _): .placement(id)
         case let .setLabel(id, _): .label(id)
+        case let .renameEntity(id, _): .entityName(id)
         case let .setLighting(id, _): .lighting(id)
         case let .setFrameCount(id, _): .frames(id)
         case let .setCanvas(id, _): .canvas(id)
         case let .setNotes(id, _): .notes(id)
+        case let .setCameraRig(id, _, _, _): .cameraRig(id)
         case let .updateActorMark(shot, entity, mark): .actorMark(shot, entity, mark.id)
         case let .updateCameraMark(shot, mark): .cameraMark(shot, mark.id)
+        case let .setSetPiece(id, _): .setPiece(id)
+        case let .updatePlate(_, plate): .plate(plate.id)
+        case let .setKeyCanvas(id, _): .keyCanvas(id)
         default: nil
         }
     }

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -90,6 +91,12 @@ class RequestTelemetry:
         import logfire
 
         method = scope.get("method", "")
+        path = scope.get("path", "")
+        poll_route: str | None = None
+        if method == "GET" and re.fullmatch(r"/runs/[^/]+/config", path):
+            poll_route = "/runs/{run_id}/config"
+        elif method == "GET" and path == "/watchdog":
+            poll_route = "/watchdog"
         if method not in {
             "GET",
             "POST",
@@ -111,6 +118,23 @@ class RequestTelemetry:
                 if type(value) is int and 100 <= value <= 599:
                     status = value
             await send(message)
+
+        if poll_route is not None:
+            started = time.monotonic()
+            try:
+                await self.app(scope, receive, record_status)
+            finally:
+                if status >= 400:
+                    logfire.warning(
+                        "Agent request failed",
+                        **{
+                            "http.method": method,
+                            "http.route": poll_route,
+                            "http.status_code": status,
+                            "duration_s": time.monotonic() - started,
+                        },
+                    )
+            return
 
         span = logfire.span("Agent request", **{"http.method": method})
         span.__enter__()
@@ -147,3 +171,9 @@ def instrument(app: FastAPI) -> None:
     # The agent's lifecycle lines (service started, exited) are INFO; the default threshold is WARNING.
     agent_log.setLevel(logging.INFO)
     agent_log.addHandler(logfire.LogfireLoggingHandler())
+
+
+def report_collection_failure() -> None:
+    import logfire
+
+    logfire.warning("Training telemetry collection failed")

@@ -1,6 +1,7 @@
 import AppKit
 import ConceptCore
 @testable import ConceptStudio
+import PrevisCore
 import SwiftUI
 import Testing
 
@@ -51,10 +52,7 @@ struct PreviewRenderTests {
         let originalAppearance = NSApplication.shared.appearance
         defer { NSApplication.shared.appearance = originalAppearance }
         var captures: [[String: String]] = []
-        if let garden = Bundle.module.url(forResource: "Demo", withExtension: nil)?
-            .appendingPathComponent("images/window.jpg") {
-            await prewarmThumbnails([garden])
-        }
+        await prewarmPreviewGarden()
         try await captureWelcome(session: session, output: output, filter: filter, captures: &captures)
         session.useDemo()
         await session.task?.value
@@ -92,6 +90,7 @@ struct PreviewRenderTests {
             )
             try await captureStates(of: step, session: session, output: output, filter: filter, captures: &captures)
         }
+        try await captureShots(session: session, output: output, filter: filter, captures: &captures)
         try await captureAdvancedModes(session: session, output: output, filter: filter, captures: &captures)
         try await captureAuxiliaryScreens(session: session, output: output, filter: filter, captures: &captures)
         try await captureUpscale(session: session, output: output, filter: filter, captures: &captures)
@@ -110,6 +109,41 @@ struct PreviewRenderTests {
         )
         try writeManifest(captures, to: output)
         print("OFFSCREEN PREVIEWS: \(output.path) (\(captures.count) PNGs)")
+    }
+
+    private func prewarmPreviewGarden() async {
+        if let garden = Bundle.module.url(forResource: "Demo", withExtension: nil)?
+            .appendingPathComponent("images/window.jpg") {
+            await prewarmThumbnails([garden])
+        }
+    }
+
+    private func captureShots(
+        session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
+    ) async throws {
+        let previousStore = session.shots, previousWorkspace = session.workspace
+        defer { session.shots = previousStore; session.workspace = previousWorkspace }
+        let catalog = try ContentCatalog.bundled()
+        session.workspace = .shots
+        for (name, document) in [
+            ("shots-empty", ShotsDocument(version: ShotsDocument.currentVersion, scenes: [])),
+            ("shots-sample", ShotsSamples.twoPersonWalk()),
+        ] {
+            session.shots = ShotsStore(catalog: catalog, document: document, saveURL: nil)
+            try await capture(
+                name, view: StudioRootView(session: session), output: output, filter: filter, captures: &captures
+            )
+        }
+        try await captureShotInspectors(
+            session: session,
+            catalog: catalog,
+            output: output,
+            filter: filter,
+            captures: &captures
+        )
+        try await captureShotsStates(
+            session: session, catalog: catalog, output: output, filter: filter, captures: &captures
+        )
     }
 
     /// Extra states of a journey screen: a prefilled suggestion, a multi-selection, a running computer, tabs.
@@ -172,10 +206,8 @@ struct PreviewRenderTests {
     private func captureAuxiliaryScreens(
         session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
     ) async throws {
-        try await capture(
-            "glossary-definition", view: StudioDefinitionView(term: .conceptBoundary),
-            output: output, filter: filter, captures: &captures,
-            renderSizes: [("popover-content", CGSize(width: 430, height: 440))]
+        try await captureGlossaryPopovers(
+            preferences: session.preferences, output: output, filter: filter, captures: &captures
         )
         try await capture(
             "concept-editor", view: ConceptEditor(session: session, existing: session.project?.job.concepts.first),
@@ -237,6 +269,11 @@ struct PreviewRenderTests {
                 ("minimum", CGSize(width: 640, height: 480)),
                 ("default", CGSize(width: 780, height: 720)),
             ]
+        )
+        try await capture(
+            "help-credits", view: StudioHelpView(page: .credits).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("minimum", CGSize(width: 640, height: 480)), ("default", CGSize(width: 780, height: 720))]
         )
         preferences.set(GlossaryReadingLevel.technical.rawValue, forKey: "studio.glossaryReadingLevel")
         try await capture(
@@ -323,17 +360,20 @@ struct PreviewRenderTests {
     }
 
     private func writeManifest(_ captures: [[String: String]], to output: URL) throws {
-        let metadata: [String: Any] = [
+        var metadata: [String: Any] = [
             "method": "NSHostingView in a never-shown NSWindow; offscreen cacheDisplay, no desktop screenshot",
             "fixtures": "Actual DemoProject, demo model actions and DemoGPUProvider; isolated UserDefaults. "
                 + "ChatGPT captures use a synthetic account/model catalog and injected credentials/HTTP/browser seams.",
             "appearance": "Light/dark scheme with simulated controlActiveState.key; no key window or activation",
             "limits": "Content only; native sidebar vibrancy may differ from a visible window. "
                 + "Concept editor and trained-model result sections are standalone content. "
+                + "Shots inspector-column and export captures are standalone content at the inspector's widths. "
                 + "Window alerts (close, quit, discard, budget prompts) are not drawn offscreen. "
                 + "No titlebar, input, focus, VoiceOver or live-service proof.",
-            "pixel_scale": 1, "captures": captures,
+            "captures": captures,
         ]
+        let scales = Set(captures.compactMap { $0["pixel_scale"].flatMap(Int.init) })
+        if scales.count == 1, let scale = scales.first { metadata["pixel_scale"] = scale }
         let data = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("render-manifest.json"))
     }
@@ -382,14 +422,16 @@ struct PreviewRenderTests {
                     if let bitmap { host.cacheDisplay(in: host.bounds, to: bitmap) }
                 }
                 let image = try #require(bitmap)
+                let scale = max(1, Int(window.backingScaleFactor.rounded()))
                 #expect(!window.isVisible)
-                #expect(image.pixelsWide == Int(size.width))
-                #expect(image.pixelsHigh == Int(size.height))
+                #expect(image.pixelsWide == Int(size.width) * scale)
+                #expect(image.pixelsHigh == Int(size.height) * scale)
                 let png = try #require(image.representation(using: .png, properties: [:]))
                 let filename = "\(name)-\(theme)-\(sizeName).png"
                 try png.write(to: output.appendingPathComponent(filename))
                 captures.append([
                     "screen": name, "theme": theme, "size": sizeName, "file": filename,
+                    "pixel_scale": String(scale),
                     "width": String(image.pixelsWide), "height": String(image.pixelsHigh),
                 ])
             }
@@ -398,6 +440,38 @@ struct PreviewRenderTests {
 }
 
 extension PreviewRenderTests {
+    private func captureGlossaryPopovers(
+        preferences: UserDefaults, output: URL, filter: Set<String>, captures: inout [[String: String]]
+    ) async throws {
+        preferences.set(GlossaryReadingLevel.plain.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "glossary-definition",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover-content", CGSize(width: 430, height: 440))]
+        )
+        try await capture(
+            "glossary-popover-plain",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 430, height: 440))]
+        )
+        preferences.set(GlossaryReadingLevel.technical.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "glossary-popover-technical",
+            view: StudioDefinitionView(term: .conceptBoundary).defaultAppStorage(preferences),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 430, height: 440))]
+        )
+        preferences.set(GlossaryReadingLevel.plain.rawValue, forKey: "studio.glossaryReadingLevel")
+        try await capture(
+            "definitions-popover",
+            view: StudioDefinitionsList(terms: StudioStep.training.definitionTerms),
+            output: output, filter: filter, captures: &captures,
+            renderSizes: [("popover", CGSize(width: 420, height: 480))]
+        )
+    }
+
     private func captureWelcome(
         session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
     ) async throws {
@@ -490,6 +564,35 @@ extension PreviewRenderTests {
             try await capture(
                 "advanced-\(mode)-training", view: StudioRootView(session: session),
                 output: output, filter: filter, captures: &captures
+            )
+        }
+    }
+}
+
+private extension PreviewRenderTests {
+    func captureShotInspectors(
+        session: StudioSession, catalog: ContentCatalog, output: URL,
+        filter: Set<String>, captures: inout [[String: String]]
+    ) async throws {
+        let store = ShotsStore(catalog: catalog, document: ShotsSamples.twoPersonWalk(), saveURL: nil)
+        session.shots = store
+        let scene = try #require(store.currentScene)
+        let shot = try #require(store.currentShot)
+        let track = try #require(scene.blocking.first?.tracks.first)
+        let actorMark = try #require(track.marks.first)
+        let cameraMark = try #require(shot.camera.marks.first)
+        let selections: [(String, ShotsSelection)] = [
+            ("shot", .none), ("entity", .entities([track.entityID])), ("camera", .camera),
+            ("actor-mark", .actorMark(track.entityID, actorMark.id)), ("camera-mark", .cameraMark(cameraMark.id)),
+        ]
+        for (name, selection) in selections {
+            store.selection = selection
+            try await capture(
+                "shots-inspector-\(name)",
+                view: StudioRootView(session: session),
+                output: output,
+                filter: filter,
+                captures: &captures
             )
         }
     }

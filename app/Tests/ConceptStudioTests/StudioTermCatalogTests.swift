@@ -76,4 +76,78 @@ struct StudioTermCatalogTests {
         #expect(activated == [.apiKey, .keychain, .captionFormat])
         #expect(try !coordinator.textView(view, clickedOnLink: #require(URL(string: "https://example.com")), at: 0))
     }
+
+    @Test func displayOrdersAreGloballyUniqueAndContiguousAcrossCatalogs() {
+        let allEntries = StudioGlossaryCatalog.allEntries
+        let orders = allEntries.map(\.displayOrder)
+        #expect(Set(orders).count == allEntries.count)
+        #expect(orders == Array(1 ... allEntries.count))
+        #expect(StudioGlossaryCatalog.supplied.entries.last?.displayOrder == 178)
+        #expect(StudioGlossaryCatalog.operations.first?.displayOrder == 179)
+    }
+
+    @Test func exposedStaticConstantsAndContextHelpResolveCleanly() {
+        let exposed: [StudioTerm] = [
+            .promptAdherence, .conceptLeakage, .likeness, .style, .comparisonGrid, .samplingSteps,
+            .mask, .upscaling, .duplicates, .augmentation, .crop, .bucketing, .captionDropout,
+            .gradientCheckpointing, .optimizer, .learningRateSchedule, .warmup, .regularization, .safetensors,
+            .shotsWorkspace, .shotsScene, .shotsShot, .shotsBlocking, .shotsMark, .shotsHold,
+            .shotsGait, .shotsGuideFrame, .shotsPackage, .shotsFrameGrid, .shotsCanvas,
+            .shotsLookThrough, .shotsAimLock,
+            .seedVR2, .sface, .vgg19StyleSimilarity, .capQwen, .tensorBoard, .trainingAdapter,
+            .secureVsCommunityCloud, .podDisk, .vllm, .trainer, .gatedModel, .spatialSymmetries,
+            .trainAudio, .captionSkill, .sshPublicKey, .logfireDiagnostics, .exposureEV,
+        ]
+        #expect(Set(exposed).count == exposed.count)
+        for term in exposed {
+            #expect(StudioTerm(rawValue: term.rawValue) == term)
+            #expect(!term.title.isEmpty)
+            #expect(!term.definition.isEmpty)
+            #expect(!term.technicalDefinition.isEmpty)
+        }
+        #expect(StudioContextHelp.shotsTerms.count == 13)
+        #expect(Set(StudioContextHelp.shotsTerms).count == 13)
+        #expect(StudioContextHelp.shotsTerms.allSatisfy { $0.rawValue.hasPrefix("shots-") })
+        #expect(Set([StudioTerm.duplicates, .upscaling, .mask]).isSubset(of: Set(StudioStep.images.definitionTerms)))
+        #expect(
+            Set([StudioTerm.keychain, .cloudGPU, .gatedModel]).isSubset(of: Set(StudioStep.publish.definitionTerms))
+        )
+    }
+
+    @Test func newOperationalTermsAndAliasesAreDirectlySearchable() {
+        let checks: [(String, StudioTerm)] = [
+            ("SeedVR2", .seedVR2),
+            ("SeedVR2 7B", .seedVR2),
+            ("SFace", .sface),
+            ("VGG19", .vgg19StyleSimilarity),
+            ("Gram-feature cosine", .vgg19StyleSimilarity),
+            ("CapQwen", .capQwen),
+            ("TensorBoard", .tensorBoard),
+            ("Circlestone adapter", .trainingAdapter),
+            ("Ostris adapter", .trainingAdapter),
+            ("Secure Cloud", .secureVsCommunityCloud),
+            ("Community Cloud", .secureVsCommunityCloud),
+            ("Pod disk", .podDisk),
+            ("vLLM", .vllm),
+            ("AI Toolkit", .trainer),
+            ("musubi-tuner", .trainer),
+            ("LTX trainer", .trainer),
+            ("Gated model", .gatedModel),
+            ("Horizontal flips", .spatialSymmetries),
+            ("All eight square symmetries", .spatialSymmetries),
+            ("Train audio", .trainAudio),
+            ("overall_soundscape", .trainAudio),
+            ("Skill folder", .captionSkill),
+            ("OpenRouter", .gateway),
+            ("Vercel AI Gateway", .gateway),
+            ("Pydantic AI Gateway", .gateway),
+            ("SSH public key", .sshPublicKey),
+            ("rsync", .sshPublicKey),
+            ("Logfire", .logfireDiagnostics),
+            ("EV", .exposureEV),
+        ]
+        for (query, expected) in checks {
+            #expect(StudioTerm.search(query).first == expected)
+        }
+    }
 }

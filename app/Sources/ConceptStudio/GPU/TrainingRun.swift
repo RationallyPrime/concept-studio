@@ -258,6 +258,7 @@ extension GPUWorkspace {
         }
         selectedHistoryRunID = runID
         saveProjectRecord()
+        scheduleWatchdogSync(.runAdmitted(.init(runID: runID, previousRunID: watchdogStatus?.runBudgetID)))
     }
 
     func captureRunProgress() {
@@ -283,9 +284,13 @@ extension GPUWorkspace {
     }
 
     var estimatedPodCost: Double {
+        estimatedPodCost(at: Date())
+    }
+
+    func estimatedPodCost(at now: Date) -> Double {
         guard let saved else { return 0 }
         return saved.accruedGPUCostUSD
-            + (hasRunningPod ? max(0, Date().timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate : 0)
+            + (hasRunningPod ? max(0, now.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate : 0)
     }
 
     func refreshRunFiles(_ id: String) async {

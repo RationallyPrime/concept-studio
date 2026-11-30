@@ -69,6 +69,11 @@ struct GPUReadinessTests {
         workspace.idleMinutes = 1
         workspace.lastActivity = Date().addingTimeInterval(-120)
         await workspace.refresh()
+        #expect(workspace.hasRunningPod)
+        #expect(await transport.stopCalls == 0)
+
+        workspace.updateResult(.pushed(repo: "test/model"))
+        await workspace.refresh()
         #expect(!workspace.hasRunningPod)
         #expect(await transport.stopCalls == 1)
     }
@@ -173,7 +178,8 @@ struct GPUReadinessTests {
         reopened.monitorTask?.cancel()
         await reopened.monitorTask?.value
         #expect(reopened.agentReadyAt == record.agentReadyAt)
-        reopened.idleMinutes = 0
+        reopened.idleMinutes = 1
+        reopened.lastActivity = .distantPast
         await reopened.refresh()
         #expect(reopened.hasRunningPod == !wasReady)
         await reopened.stopEverything()
@@ -203,7 +209,8 @@ struct GPUReadinessTests {
         #expect(workspace.agentReadyAt == nil)
         #expect(workspace.plan == nil)
         #expect(workspace.saved?.agentReadyAt == nil)
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.hasRunningPod)
         await workspace.stopEverything()
@@ -247,7 +254,8 @@ struct GPUReadinessTests {
         await workspace.refresh()
         #expect(workspace.agentReadyAt != nil)
         await transport.agentReachable(false)
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         for _ in 0 ..< 100 where workspace.hasRunningPod {
             try await Task.sleep(for: .milliseconds(10))
@@ -273,7 +281,7 @@ struct GPUReadinessTests {
         #expect(workspace.agentReadyAt != nil)
         await transport.agentReachable(false)
         workspace.keepsRunningWhenIdle = true
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
         workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.hasRunningPod)

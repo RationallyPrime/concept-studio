@@ -27,10 +27,13 @@ import contextlib
 import json
 import logging
 import os
+import secrets
+import shutil
 import signal
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +41,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from .catalog import CATALOG, SECRET_FIELDS, ServiceSpec, fake_argv, parse_params
+from .catalog import (
+    CATALOG,
+    RUN_JSON,
+    DrawRegularizationParams,
+    GenerationParams,
+    RunConfig,
+    ServiceSpec,
+    UpscaleMediaParams,
+    fake_argv,
+    parse_params,
+)
 from .errors import (
     AgentError,
     AlreadyRunning,
@@ -50,11 +63,13 @@ from .errors import (
     NotRunning,
     Unavailable,
     UnknownGpu,
+    WatchdogTriggered,
+    redact_validation_errors,
 )
 from .gpus import GpuBackend, GpuInfo, InventoryUnavailable
 from .settings import Settings
-from .storage import write_run_state
-from .uploads import release_stage
+from .storage import RUN_STATE_FILE, write_run_state
+from .uploads import STAGING_LOCK, release_stage, upload_folder
 
 log = logging.getLogger(__name__)
 
@@ -76,12 +91,9 @@ TAIL_CHUNK_BYTES = 64 * 1024
 # ``run_log`` for runs that finished before this agent started.
 TRAINER_LOG_NAME = "trainer.log"
 
-# Never inherited by a child. The control-plane bearer is only the agent's business; vLLM's key
-# is set explicitly by the ``vllm`` spec's ``env()`` and must not reach the other services, and
-# the Logfire write token reaches vLLM only as its OTLP header, through the same ``env()``.
-CHILD_ENV_DROP: frozenset[str] = frozenset({"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN"})
-# Per-service drops on top of that. TensorBoard is an unauthenticated public listener that never
-# talks to the Hub, so it has no use for a Hub token.
+CHILD_ENV_DROP: frozenset[str] = frozenset(
+    {"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN", "RUNPOD_API_KEY"}
+)
 CHILD_ENV_DROP_FOR: dict[str, frozenset[str]] = {
     "tensorboard": frozenset({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}),
 }
@@ -144,33 +156,11 @@ class _Run:
     group_term_at: float | None = None
     group_killed: bool = False
     recorded_terminal: tuple[str, int | None, bool] | None = None
+    export_marker: str | None = None
 
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _redact_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Pydantic's error list with secret inputs replaced by ``"***"``.
-
-    A field error carries only that field's input, but a model-level error (an after-validator,
-    for instance) carries the whole params dict, secrets included. Nothing a client sent as a
-    secret may come back in a response.
-    """
-    redacted: list[dict[str, Any]] = []
-    for error in errors:
-        error = dict(error)
-        loc = tuple(error.get("loc") or ())
-        if loc and loc[-1] in SECRET_FIELDS:
-            error["input"] = "***"
-        elif isinstance(error.get("input"), dict):
-            data = dict(error["input"])
-            for key in SECRET_FIELDS:
-                if key in data and data[key] is not None:
-                    data[key] = "***"
-            error["input"] = data
-        redacted.append(error)
-    return redacted
 
 
 def tail_file(
@@ -233,16 +223,37 @@ def child_env(
 
 
 class Supervisor:
-    def __init__(self, settings: Settings, backend: GpuBackend) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        backend: GpuBackend,
+        *,
+        before_spawn: Callable[[], None] | None = None,
+    ) -> None:
         self.settings = settings
         self.backend = backend
+        self._before_spawn = before_spawn
         self._lock = threading.Lock()
         self._runs: dict[str, _Run] = {
             name: _Run(state=ServiceState(name=name)) for name in CATALOG
         }
-        # The last inventory the backend answered with, and when: reported alongside a
-        # ``gpu_inventory_unavailable`` error so the app can tell a hiccup from an empty pod.
         self._last_inventory: tuple[list[GpuInfo], datetime] | None = None
+
+    def set_before_spawn(self, hook: Callable[[], None] | None) -> None:
+        self._before_spawn = hook
+
+    def has_active_non_background_work(self, passive: frozenset[str], *, timeout_s: float) -> bool:
+        if not self._lock.acquire(timeout=timeout_s):
+            return True
+        try:
+            for name in CATALOG:
+                if name in passive:
+                    continue
+                if self._poll(name).holds_gpus():
+                    return True
+            return False
+        finally:
+            self._lock.release()
 
     def names(self) -> list[str]:
         return list(CATALOG)
@@ -380,7 +391,7 @@ class Supervisor:
         except ValidationError as error:
             raise InvalidParams(
                 f"invalid params for {name}",
-                detail=_redact_errors(json.loads(error.json(include_url=False))),
+                detail=redact_validation_errors(json.loads(error.json(include_url=False))),
             ) from None
         gpus = list(gpus)
         self._check_gpu_count(spec, gpus)
@@ -414,6 +425,8 @@ class Supervisor:
                     f"{name}: the process group of the previous incarnation is still alive",
                     detail={"pid": current.pid, "state": current.state, "group_alive": True},
                 )
+            if self._before_spawn is not None:
+                self._before_spawn()
             return self._with_capabilities(self._spawn(spec, gpus, parsed))
 
     def _check_gpu_count(self, spec: ServiceSpec, gpus: list[int]) -> None:
@@ -437,6 +450,18 @@ class Supervisor:
 
     def _spawn(self, spec: ServiceSpec, gpus: list[int], parsed: Any) -> ServiceState:
         paths = self.settings.paths
+        new_run_dir = None
+        previous_run_files: dict[Path, bytes | None] = {}
+        if isinstance(
+            parsed, RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams
+        ):
+            run_dir = paths.run_dir(parsed.run_id)
+            if not run_dir.exists():
+                new_run_dir = run_dir
+            elif isinstance(parsed, RunConfig):
+                for name in (RUN_JSON, RUN_STATE_FILE, "dataset-manifest.json"):
+                    path = run_dir / name
+                    previous_run_files[path] = path.read_bytes() if path.is_file() else None
         spec.prepare(parsed, paths)
         cwd = spec.cwd(parsed, paths)
         log_path = spec.log_path(parsed, paths)
@@ -458,16 +483,21 @@ class Supervisor:
             port=getattr(parsed, "port", spec.port),
             run_id=spec.run_id(parsed),
         )
-        # Truncate at every start so a tail always shows the current run. The parent closes its
-        # handle right after the spawn; the child keeps its own file descriptor.
+        marker = None
+        if spec.name.startswith("trainer-") and state.run_id:
+            marker = ".export-outcome-" + secrets.token_hex(16)
+            env["PODAGENT_EXPORT_MARKER"] = marker
         try:
-            opened_log = log_path.open("wb")
+            opened_log = log_path.open("ab")
         except OSError:
             if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                 release_stage(paths, parsed.local_name)
             raise
         with opened_log as log_file:
             try:
+                if self._before_spawn is not None:
+                    self._before_spawn()
+                log_file.truncate(0)
                 proc = subprocess.Popen(
                     argv,
                     cwd=str(cwd),
@@ -477,6 +507,27 @@ class Supervisor:
                     stderr=subprocess.STDOUT,
                     start_new_session=True,
                 )
+            except WatchdogTriggered:
+                for path, old in previous_run_files.items():
+                    if old is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_bytes(old)
+                if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
+                    release_stage(paths, parsed.local_name)
+                if new_run_dir is not None:
+                    if isinstance(parsed, UpscaleMediaParams):
+                        with STAGING_LOCK:
+                            stage = upload_folder(paths, parsed.upload)
+                            if stage.exists():
+                                raise WatchdogTriggered(
+                                    "Watchdog blocked the start. Original media remain in this run's "
+                                    "inputs. The newer upload stage is retained.",
+                                    detail={"run_id": parsed.run_id},
+                                ) from None
+                            (new_run_dir / "inputs").rename(stage)
+                    shutil.rmtree(new_run_dir)
+                raise
             except OSError as error:
                 message = f"could not spawn {spec.name}: {error}"
                 log_file.write((message + "\n").encode())
@@ -489,8 +540,14 @@ class Supervisor:
         state.state = "running"
         state.pid = proc.pid
         self._record_training_state(state)
-        self._runs[spec.name] = _Run(state=state, proc=proc, finalized=False)
-        log.info("started %s pid=%d gpus=%s log=%s", spec.name, proc.pid, gpus, log_path)
+        self._runs[spec.name] = _Run(state=state, proc=proc, finalized=False, export_marker=marker)
+        log.info(
+            "started %s pid=%d gpus=%s",
+            spec.name,
+            proc.pid,
+            gpus,
+            extra={"service_name": spec.name, "run_id": state.run_id},
+        )
         return state
 
     # --- stopping ------------------------------------------------------------------------------
@@ -551,7 +608,9 @@ class Supervisor:
         while self._group_alive(pgid) and time.monotonic() < deadline:
             time.sleep(GROUP_POLL_S)
 
-    def shutdown(self, grace_s: float | None = None) -> None:
+    def shutdown(
+        self, grace_s: float | None = None, *, still_required: Callable[[], bool] | None = None
+    ) -> None:
         """Stop everything at once (agent shutdown hook), within ``grace_s`` (``SHUTDOWN_GRACE_S``).
 
         Every running group gets SIGTERM first, trainers before the rest (they have the only
@@ -566,6 +625,8 @@ class Supervisor:
         with self._lock:
             for name in CATALOG:
                 self._poll(name)
+            if still_required is not None and not still_required():
+                return
             ordered = sorted(
                 self._runs.values(),
                 key=lambda run: 0 if run.state.name.startswith("trainer-") else 1,
@@ -680,7 +741,41 @@ class Supervisor:
                 state.state = "failed"
             run.proc = None
             run.finalized = True
-            log.info("%s pid=%s exited with %d: %s", state.name, state.pid, code, state.state)
+            duration = (
+                (state.ended_at - state.started_at).total_seconds() if state.started_at else None
+            )
+            log.log(
+                logging.ERROR if state.state == "failed" else logging.INFO,
+                "service exit: %s",
+                state.state,
+                extra={
+                    "service_name": state.name,
+                    "run_id": state.run_id,
+                    "exit_code": code,
+                    "duration_s": duration,
+                },
+            )
+            if state.name.startswith("trainer-") and state.run_id and run.export_marker:
+                # The wrapper writes only a fixed outcome for its automatic export.
+                try:
+                    marker = self.settings.paths.run_dir(state.run_id) / run.export_marker
+                    fd = os.open(marker, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                    with os.fdopen(fd, "rb") as source:
+                        outcome = source.read(16)
+                    marker.unlink(missing_ok=True)
+                    if outcome in (b"success", b"failed"):
+                        log.log(
+                            logging.INFO if outcome == b"success" else logging.ERROR,
+                            "automatic export %s",
+                            outcome.decode(),
+                            extra={
+                                "service_name": state.name,
+                                "run_id": state.run_id,
+                                "outcome": outcome.decode(),
+                            },
+                        )
+                except OSError:
+                    pass
             if state.pid is not None and self._group_alive(state.pid):
                 state.group_alive = True
                 if run.group_term_at is None:

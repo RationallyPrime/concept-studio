@@ -190,7 +190,8 @@ struct GPUResultTests {
         defer { try? FileManager.default.removeItem(at: inputProject.directory) }
         await workspace.train(datasetRepo: "test/images")
         await transport.finish("trainer-aitoolkit", state: "exited")
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.result?.state == .training)
         #expect(workspace.hasRunningPod)
@@ -207,13 +208,15 @@ struct GPUResultTests {
         try workspace.configure(runpodKey: "test", hubToken: "test", imageName: "test")
         await workspace.refreshOffers()
         await workspace.rent()
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
         workspace.beginAppWork() // publishing the dataset this computer is waiting for
+        workspace.lastActivity = .distantPast
         for _ in 0 ..< 5 {
             await workspace.refresh()
         }
         #expect(workspace.hasRunningPod)
         workspace.endAppWork()
+        workspace.lastActivity = .distantPast
         for _ in 0 ..< 100 where workspace.hasRunningPod {
             try await Task.sleep(for: .milliseconds(10))
             await workspace.refresh()
@@ -295,7 +298,8 @@ struct GPUResultTests {
         try await waitUntil { !workspace.isBusy }
         #expect(workspace.result?.state == .pending)
         #expect(preferences.data(forKey: GPUWorkspace.pendingResultKey) != nil)
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.hasRunningPod)
         await workspace.stopEverything()
@@ -399,7 +403,9 @@ struct GPUResultTests {
         await workspace.terminate()
         #expect(deleted == ["pod.test"])
     }
+}
 
+extension GPUResultTests {
     @MainActor @Test
     func logsAndTheFullCurveComeFromTheRunAndPersist() async throws {
         let (preferences, suite) = try temporaryPreferences()
@@ -418,17 +424,13 @@ struct GPUResultTests {
         #expect(workspace.logs == "step 1 loss 0.5")
         let paths = await inner.agentRequests.compactMap { $0.url?.path() }
         #expect(paths.contains("/runs/previous-run/log"))
-        // TensorBoard was down (agent restarted), so the full curve's source is started again.
         #expect(paths.contains("/services/tensorboard/start"))
         #expect(!paths.contains { $0.hasPrefix("/services/trainer-") && $0.hasSuffix("/logs") })
         let data = try #require(preferences.data(forKey: GPUWorkspace.activePodKey))
         #expect(try JSONDecoder().decode(SavedPod.self, from: data).points.map(\.step) == [10, 20, 30])
         await workspace.stopEverything()
     }
-}
 
-/// Choosing the run artifacts to retrieve, and finding computers on launch.
-extension GPUResultTests {
     @Test
     func runArtifactsKeepTheFinalLoRAConfigAndSamples() {
         let files = [

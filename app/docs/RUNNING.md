@@ -147,7 +147,21 @@ Import from a folder, selected files, Apple Photos or a Hugging Face imagefolder
 Folder imports include subfolders. Hub imports accept URLs, revisions and subfolders on
 Images and in the new-project flow. **Exclude duplicates…** selects all but the highest-resolution
 copy in each group; inspect the selection before applying it.
-HEIC and TIFF images become oriented PNG training targets. Matching `.txt` captions and
+
+Choosing **Apple Photos…** on Images opens ConceptStudio's native album browser (`PHPhotoLibrary`),
+showing non-empty Smart Albums (Recents, Favorites, Selfies, Videos, Screenshots), User Albums,
+nested folders and shared albums, with `All`/`Photos`/`Videos` filters, batch selection and
+optional on-device face matching (**Match `<trigger>` faces**) inside any album. Imported items
+record their album provenance (`Apple Photos · <Album>`). Access uses the sandboxed
+`com.apple.security.personal-information.photos-library` entitlement. macOS requires full Photos
+library access (`.readWrite`) for browsing albums and previewing thumbnails. Face matching reads
+thumbnails on your Mac. Import copies the selected photos and clips into the project. If access
+was denied, the browser links to System Settings. Because macOS 15's public PhotoKit API does
+not expose People & Pets albums, **Use system Photos picker (includes People search)** remains one
+click away in the browser header and permission states whenever you want Apple's built-in People
+search or Limited-access selection without granting full library access.
+Apple Photos converts unsupported still formats, including HEIC, to JPEG for import.
+Finder folder imports convert HEIC and TIFF images to oriented PNG training targets. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
 protected. Use Captioning's bulk protection action before a rerun to keep imported captions.
@@ -254,12 +268,12 @@ endpoint. The default caption model,
 `RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4`, fits a 32 GB GPU.
 Complete captioning and dataset preparation before training on a single GPU.
 
-The app automatically chooses the training image for your trainer. Set a custom image under
-**Settings → Advanced user**, or clear and save the field to use **Automatic**. The GPU list
-shows stock beside your selected network volume. With **No saved storage**, the GPU receives
-a 300 GB persistent disk: **Stop** keeps its files, **Remove** deletes them. A network volume
-can be reused by another GPU in the same data center. Both storage choices continue billing
-while the GPU is stopped.
+ConceptStudio automatically chooses its pre-built, vetted GHCR container image
+(`ghcr.io/rationallyprime/concept-captioner-pod-*`) for your selected trainer; custom training
+container images are not supported. The GPU list shows stock beside your selected network volume.
+With **No saved storage**, the GPU receives a 300 GB persistent disk: **Stop** keeps its files,
+**Remove** deletes them. A network volume can be reused by another GPU in the same data center.
+Both storage choices continue billing while the GPU is stopped.
 
 The app checks which tools the running GPU image contains. Training, generation, captioning,
 Upscale, reports and cleanup are offered only when their tools are installed. Missing tools
@@ -275,12 +289,13 @@ and asks before stopping the current GPU.
 Only one GPU runs at a time. Remove confirms deletion of the selected GPU's disk, and the app
 blocks removal while its results remain unsettled or unsaved.
 
-Turn on **Settings → Advanced user** for custom servers and images, caption model and batch
-controls, multiple concepts, caption overrides and detailed training controls. Turning it off
-keeps your settings; each screen lists active non-default choices. The training picker adds
-18 AI Toolkit architectures with their licences and upstream issue notes. **Unverified recipe**
-identifies settings drawn from the trainer's defaults rather than a measured GPU run. Use a
-pod image containing the same model table; see [models and recipes](../../docs/model-table.md).
+Turn on **Settings → Advanced user** for custom captioning servers and key-only SSH
+(**Advanced: custom servers and cloud GPU**), caption model and batch controls, multiple concepts,
+caption overrides and detailed training controls. Turning it off keeps your settings; each screen
+lists active non-default choices. The training picker adds 18 AI Toolkit architectures with their
+licences and upstream issue notes. **Unverified recipe** identifies settings drawn from the
+trainer's defaults rather than a measured GPU run. ConceptStudio's vetted pod images share this
+model table; see [models and recipes](../../docs/model-table.md).
 
 Set training length in the number field. For H3, Advanced controls checkpoint cadence,
 retention, saved precision, resolution buckets and adapter selection. Automatic selects
@@ -354,19 +369,60 @@ training. A new run starts a new spend total. Resume keeps the run's cap and add
 cost; raise the cap explicitly before resuming a run that reached it. Either limit stops the
 GPU. Estimates cover GPU time; RunPod bills storage separately.
 
-**Keep ConceptStudio open on an awake Mac while the GPU runs.** The spending and idle guards
-run in the app. The idle clock starts when the cloud GPU's control agent first answers;
-image downloads and boot time do not consume it. Until then, the GPU shows **Starting**.
-The spending limit applies from rental, including startup. **Keep this cloud GPU running while
-idle** turns off the idle stop; the spending limit still applies. App-managed work such as
-dataset publishing holds off the idle stop and restarts the countdown when finished.
-**Stop everything** cancels local work, waits for it to settle and stops the GPU. Close and Quit
-warn while work or a GPU is active, and keep the project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
+**Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
+answers (`/health` advertises `"watchdog": true`), ConceptStudio arms the pod's own spending-cap
+and idle watchdog and keeps it in sync on every live change—raising the pod or run budget
+(tightening the active cap to the lower of the two), updating the idle limit (`1–10080` minutes),
+toggling **Keep this cloud GPU running while idle**, starting or finishing app-managed work, and
+tracking output custody.
+
+Lowering the rental cap with `podctl watchdog arm` takes effect on the pod immediately. At its
+next check the Mac saves that lower cap for this rental, including after reopening the project.
+Completing a training run releases its own limit. Raising the rental cap in ConceptStudio
+requires confirming the new amount. Older agents that cannot distinguish these two limits
+continue under Mac-side enforcement.
+
+- **Pod-scoped stop key preferred, with Secure Cloud vetted-image fallback:** When a pod starts
+  with a pod-scoped `RUNPOD_API_KEY` in its environment (`podagent` captures it into process memory
+  at startup, strips it from all child processes, and reports `"watchdog_pod_key": true`),
+  ConceptStudio arms `/watchdog` without sending your Mac's account key. Otherwise, ConceptStudio
+  transmits your RunPod API key to `PUT /watchdog` **only** after verifying live with RunPod that
+  the pod belongs to your active key, runs on **Secure Cloud**, and uses a vetted
+  `ghcr.io/rationallyprime/concept-captioner-pod-*` image (kept strictly in agent memory, never
+  baked into pod creation env, never sent across HTTP redirects, and omitted on live updates).
+- **Offline protection and disk custody:** When pod self-stop is armed and verified to match your
+  local rate, caps and idle settings, the spending limit stays enforced even if your Mac sleeps
+  or ConceptStudio closes. With idle stop enabled, if training finishes while the app is closed, the cloud GPU
+  stops after its idle limit and keeps your trained model on its persistent disk or network volume
+  until you reconnect to download or publish it (storage continues billing while stopped).
+- **Community Cloud GPUs** (as well as unknown-cloud or non-vetted-image pods) never receive your
+  RunPod API key; the pod watchdog arms without a key to stop local GPU services on limit or idle,
+  while your Mac remains responsible for stopping the pod. Older pod images without `/watchdog`
+  also enforce stops from your Mac.
+- **Keep ConceptStudio open on an awake Mac** whenever pod self-stop is not active; the Mac-side
+  spending and idle guards stay active as a belt-and-suspenders fallback in every mode.
+
+The idle clock starts when the cloud GPU's control agent first answers; image downloads and boot
+time do not consume it. Until then, the GPU shows **Starting**. The spending limit applies from
+rental, including startup, and a hard spending cap always overrides **Keep this cloud GPU running
+while idle** and unsettled-output holds to prevent runaway billing—rejecting new service starts
+(`409 watchdog_triggered`) and retrying RunPod stop with bounded backoff until RunPod confirms the
+pod stopped. While ConceptStudio is open, output custody (unsaved or unsettled results) and
+app-managed work such as dataset publishing hold off the **idle** stop and restart the countdown
+when finished. **Stop everything** cancels local work, waits for it to settle and stops the GPU.
+Close and Quit warn while work or a GPU is active—keeping Stop as the default choice and stating
+whether pod self-stop is armed (including disk-custody behavior) or Mac-enforced—and keep the
+project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
 appear on Welcome after relaunch, even before a project is opened.
+
+If the Mac was offline when RunPod stopped the GPU, the spending screen shows a range. Its upper
+estimate counts against the existing limit. Posted hourly GPU charges can narrow the range.
+To restart, choose a limit above the upper estimate or confirm a specific additional allowance.
 
 Stopping clears temporary container storage, keeps the persistent pod disk or network volume,
 and leaves storage billing active. A stopped GPU can stay in the kept list while you rent
-another. Network volumes survive removal; the GPU's own disk does not. See
+another. Recovering an existing GPU also recovers its unsaved-output warning. Check your own
+copy before acknowledging it. Removing the GPU permanently deletes its disk. Network volumes survive removal. See
 [RunPod's storage rules](https://docs.runpod.io/pods/storage/types).
 
 Caption drafts follow you between samples and screens. **Save caption** or Command-S on
@@ -486,8 +542,10 @@ using the offline demo and isolated preferences. It leaves the desktop untouched
 running app to check keyboard navigation, VoiceOver, titlebars and native vibrancy. Ordinary
 `swift test` skips this render pass.
 
-`app/ConceptStudio.entitlements` declares the sandbox, user-selected read/write access,
-security-scoped bookmarks and network-client access. The bundle includes its Photos usage
-description. Sign-in callbacks listen on `127.0.0.1` and close on completion, cancellation or
-timeout. Follow [Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
+`app/ConceptStudio.entitlements` declares the sandbox (`com.apple.security.app-sandbox`),
+user-selected read/write access, security-scoped bookmarks, Photos library access
+(`com.apple.security.personal-information.photos-library`) and network client/server access. The
+bundle includes its `NSPhotoLibraryUsageDescription` usage string. Sign-in callbacks listen on
+`127.0.0.1` and close on completion, cancellation or timeout. Follow
+[Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
 when preparing a release.

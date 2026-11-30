@@ -53,8 +53,8 @@ struct MediaIntakeTests {
             }
             #expect(copy != original)
             #expect(FileManager.default.fileExists(atPath: copy.path))
-            #expect(try await session.importPickedPhoto(picked))
-            #expect(try await !session.importPickedPhoto(picked))
+            let summary = try await session.runPhotoImportBatch([{ picked }, { picked }])
+            #expect(summary == PhotoImportSummary(added: 1, already: 1, skipped: 0))
             return copy
         }
 

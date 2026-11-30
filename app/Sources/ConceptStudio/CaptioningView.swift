@@ -63,6 +63,7 @@ struct CaptioningView: View {
                         if session.projectUsesAnotherSelfHostedModel { currentDefaultModelNotice }
                         if session.hasH3Clips {
                             H3AudioControls(workspace: session.gpu).disabled(session.busy)
+                            StudioTermsHelp(terms: [.trainAudio, .captionFormat])
                         }
                         if !session.demoMode && !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
                             if let modelCatalogStatus {
@@ -178,6 +179,7 @@ struct CaptioningView: View {
                                         + "and its available formats."
                                 )
                                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                                StudioTermsHelp(terms: [.captionSkill, .captionFormat, .conceptBoundary])
                             }.padding(.top, 12)
                         }.disabled(session.busy)
                         if !session.advancedUser {
@@ -219,6 +221,7 @@ struct CaptioningView: View {
                                             + "Turn this on to replace earlier model captions."
                                     )
                                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                                    StudioTermsHelp(terms: [.thinking, .structuredOutput, .vllm])
                                 }.formStyle(.columns).padding(.top, 12)
                             }.disabled(session.busy)
                         }
@@ -254,7 +257,6 @@ struct CaptioningView: View {
         .task(id: modelCatalogTaskID) { await refreshModels() }
     }
 
-    /// The contact sheet developing live: each print shows its first caption lines as they arrive.
     @ViewBuilder private var results: some View {
         if session.demoMode {
             Picker("Simulated outcome", selection: $session.scenario) {
@@ -386,7 +388,14 @@ struct CaptioningView: View {
         }.background(InstantPrint.ground)
     }
 
-    private var captionCost: String {
+    static func profileTitle(_ profile: String) -> String {
+        if profile == "plain" { return "Plain prose" }
+        return ModelTable.shared.captionTitles[profile] ?? profile
+    }
+}
+
+private extension CaptioningView {
+    var captionCost: String {
         if session.project?.images.isEmpty != false {
             return "No images or clips are included. Include at least one on Images before captioning."
         }
@@ -397,7 +406,7 @@ struct CaptioningView: View {
         return "Uses your provider account credits. Hosted captioning needs no rented GPU."
     }
 
-    private var availableModels: [ProviderModelChoice] {
+    var availableModels: [ProviderModelChoice] {
         ProviderModelCatalog.forCaptioning(
             session.providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)] ?? [],
             includesVideo: session.project?.images.contains {
@@ -406,19 +415,11 @@ struct CaptioningView: View {
         )
     }
 
-    private var profiles: [String] {
+    var profiles: [String] {
         (try? session.selectedSkill().profiles())
             ?? [session.project?.job.profile ?? ModelTable.shared.defaultRow.captions.imageProfile]
     }
 
-    /// The title the table gives a profile, "Plain prose" for the one profile no model owns, else the profile.
-    static func profileTitle(_ profile: String) -> String {
-        if profile == "plain" { return "Plain prose" }
-        return ModelTable.shared.captionTitles[profile] ?? profile
-    }
-}
-
-private extension CaptioningView {
     var triggers: [String] {
         session.project?.job.concepts.map(\.trigger) ?? []
     }
@@ -520,7 +521,6 @@ private extension CaptioningView {
 }
 
 extension CaptioningView {
-    /// The optional cloud GPU caption server: rent a cloud GPU that carries it, then start it on GPU 0.
     var podCaptioning: some View {
         DisclosureGroup("Optional: caption on a cloud GPU") {
             VStack(alignment: .leading, spacing: 14) {
@@ -556,6 +556,7 @@ extension CaptioningView {
                         session.requestBaseURL = ""
                     }
                 }
+                StudioTermsHelp(terms: [.vllm, .capQwen, .cloudGPU])
             }.padding(.top, 12)
         }.disabled(session.busy)
     }

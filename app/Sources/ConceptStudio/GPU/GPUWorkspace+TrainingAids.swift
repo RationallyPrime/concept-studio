@@ -141,7 +141,8 @@ extension GPUWorkspace {
     /// so a length in epochs doubles: "epochs" keeps meaning passes over the person's own images (at each bucket).
     func trainerSteps(items: Int) -> Int {
         let steps = optimizerSteps(items: items)
-        return usesRegularization && effectiveModelRow.recipe.lengthUnit == .epochs ? steps * 2 : steps
+        guard steps > 0, usesRegularization, effectiveModelRow.recipe.lengthUnit == .epochs else { return steps }
+        return steps > Int.max / 2 ? Int.max : steps * 2
     }
 
     // MARK: Choosing and repeating

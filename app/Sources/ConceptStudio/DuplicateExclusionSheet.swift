@@ -21,6 +21,7 @@ struct DuplicateExclusionSheet: View {
                 "Keep the best of each group: the highest-resolution copy stays included. Check the copies to exclude."
             )
             .foregroundStyle(StudioStyle.supportingText)
+            StudioTermsHelp(terms: [.duplicates, .resolution])
             Button("Keep the best of each group") {
                 selection = DuplicateCuration.recommendedExclusions(groups: groups, analyses: session.analyses)
             }

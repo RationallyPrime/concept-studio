@@ -41,9 +41,12 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install_args: swiftlint swiftformat
       - run: swift --version
-      - run: swift build
+      # Tests are built here, outside the watchdog: compiling them takes two to five minutes on this runner, and
+      # the watchdog's five minutes are for a hung test run, not a slow compile.
+      - run: swift build --build-tests
       - name: swift test (sampled and killed if it hangs for 5 minutes)
         run: ../.github/scripts/swift-test-watchdog.sh
+      - run: swift build --build-tests --package-path PrevisCore
       - name: swift test PrevisCore (standalone package, same watchdog)
         run: ../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore
       - run: swiftlint lint --strict --quiet
@@ -55,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tree: [agent, podctl, scripts]
+        tree: [agent, podctl, trace, scripts]
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v5
@@ -66,6 +69,8 @@ jobs:
         run: |
           if [ "${{ matrix.tree }}" = podctl ]; then
             cd pod/podctl && uv sync --locked --python 3.12
+          elif [ "${{ matrix.tree }}" = trace ]; then
+            cd pod/trace && uv sync --locked --python 3.12
           else
             # scripts/ is tested from the agent venv (pod/README.md)
             cd pod/agent && uv sync --locked --extra pod --python 3.12

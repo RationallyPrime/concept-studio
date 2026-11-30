@@ -66,11 +66,15 @@ generated agent bearer to a per-pod secret `conceptstudio_agent_<random>`, then 
 therefore never shows a token. The app deletes the agent secret when it removes the pod and,
 at launch, any `conceptstudio_agent_*` secret that no pod references; the Hub secret stays.
 
-Stopping a pod is the app's job; the pod side has no self-stop and no terminate-after guard.
-The app keeps the Mac awake while a pod runs; its launch-discovery limits are recorded in
-APP-STATUS and ADR-0003.
-Its budget and idle watchdog send `POST /v2/pods/<id>/action` with `{"action":"stop"}` and
-confirm a stopped status. Removal is a separate, confirmed DELETE operation.
+The agent enforces spending-cap and idle-stop guards on the pod itself once armed at runtime via
+`PUT /watchdog` (2.15), so closing the Mac lid cannot bypass the budget. On Secure Cloud pods the
+app supplies the RunPod API key strictly in process memory over `PUT /watchdog` (never in pod
+creation `env` vars or on disk), so the agent stops local services gracefully and calls RunPod
+REST v2 `POST https://api.runpod.io/v2/pods/<id>/action` with `{"action":"stop"}` (preserving
+the pod disk). On Community Cloud pods the key stays off the untrusted host: the pod watchdog
+still stops local services cleanly and reports `triggered_reason`, while the Mac app keeps
+belt-and-suspenders provider-level enforcement and confirms stopped status. Removal is a separate,
+confirmed DELETE operation.
 The temporary container disk is cleared on stop/restart. Both network storage and the pod
 disk retain `/workspace` files and remain billed while stopped; only the pod disk is deleted
 with the pod. Pending results, run history and comparisons use the network volume ID or
@@ -135,11 +139,14 @@ All errors, including FastAPI validation errors, use one envelope:
 | HTTP | `code` | when |
 | --- | --- | --- |
 | 400 | `bad_request` | `/plan` with neither `caption` nor `train`; malformed JSON |
+| 400 | `pod_id_mismatch` | production key-bearing `PUT /watchdog` with missing `RUNPOD_POD_ID` or mismatched `pod_id` |
 | 401 | `unauthorized` | missing or wrong bearer |
 | 404 | `not_found` | unknown service name, unknown run id, no log file yet, no such run output file (2.11) |
 | 409 | `already_running` | start of a service that is running |
 | 409 | `gpu_busy` | requested GPU is held by a running service |
 | 409 | `not_running` | stop of a service that is not running; `/tensorboard/…` while nothing listens on TensorBoard's port |
+| 409 | `watchdog_stopping` | `PUT /watchdog` with `enabled: true` while a triggered watchdog stop is actively executing |
+| 409 | `watchdog_triggered` | `POST /services/{name}/start` while watchdog is stopping or triggered due to `budget_cap_reached` |
 | 409 | `unavailable` | start of a service whose runtime or entrypoints this image does not carry, including a trainer from another image family or vLLM without the `-captioning` variant (6.1). `detail`: `{"service": "vllm"}` |
 | 413 | `payload_too_large` | request body above 1 MiB, or sent chunked (2.1); `detail`: `{"content_length": n, "max_bytes": 1048576}` |
 | 422 | `invalid_params` | pydantic rejects `params` (detail: pydantic's `errors()`) |
@@ -159,13 +166,20 @@ All errors, including FastAPI validation errors, use one envelope:
   "gpu_backend": "fake",
   "gpu_count": 2,
   "runpod": {"pod_id": "abc123xyz", "public_ip": null},
-  "time": "2026-10-10T12:00:00Z"
+  "time": "2026-10-10T12:00:00Z",
+  "watchdog": true,
+  "watchdog_pod_key": false,
+  "watchdog_renewable_output_hold": true,
+  "watchdog_scoped_budgets": true
 }
 ```
 
 `gpu_backend` is `nvidia-smi` or `fake`. `gpu_count` is `null` while the inventory is
 unavailable (section 5): the agent is still healthy. `runpod` fields are copied from `RUNPOD_*` env vars
-when set, else `null`.
+when set, else `null`. `watchdog` advertises `/watchdog` support (older images omit it);
+`watchdog_pod_key` is `true` when the agent captured a RunPod-injected `RUNPOD_API_KEY` at startup.
+`watchdog_renewable_output_hold` advertises the `renew_output_hold` field in §2.15.
+`watchdog_scoped_budgets` advertises separate rental and training-run spending ceilings.
 
 ### 2.4 `GET /gpus`
 
@@ -528,6 +542,116 @@ staged files for correction/retry.
 
 A stage can instead hold images and clips to upscale: `upscale-media` (3.9) moves the whole stage
 into its run directory as `inputs/` when it starts, so the stage name is free again at once.
+
+### 2.15 Watchdog: `GET /watchdog`, `PUT /watchdog`, `DELETE /watchdog`
+
+Bearer-authenticated (`PODAGENT_TOKEN`; TensorBoard session cookies are rejected). All three routes
+return the same `WatchdogStatus` JSON object:
+
+```json
+{
+  "armed": true,
+  "state": "armed",
+  "budget_usd": 10.0,
+  "rental_budget_usd": 10.0,
+  "run_stop_at_usd": null,
+  "run_budget_id": null,
+  "spent_before_arm_usd": 0.0,
+  "hourly_rate_usd": 1.89,
+  "estimated_spent_usd": 0.42,
+  "remaining_usd": 9.58,
+  "idle_seconds": 120.5,
+  "idle_minutes": 15,
+  "keep_running_when_idle": false,
+  "outputs_unsettled": false,
+  "renew_output_hold": false,
+  "pod_id": "abc123xyz",
+  "can_self_stop_pod": true,
+  "stop_confirmed": false,
+  "stop_credential_source": "pod_env",
+  "triggered_reason": null,
+  "triggered_at": null,
+  "stop_attempt_error": null
+}
+```
+
+- `state` ∈ `disarmed | armed | stopping | triggered`. `armed` is `true` in `armed` and `stopping`.
+- `stop_confirmed` becomes `true` on a RunPod HTTP 200 pod record whose `id` matches this pod and
+  whose `status` is `EXITED`. A 409 on the official stop action can mean an earlier stop succeeded,
+  so the agent reads the same pod's status before deciding to retry. Until confirmation, spend keeps
+  accruing. With a stop credential, retries continue on bounded backoff (`2s → 5s → 15s → 30s → 60s`)
+  until confirmation, disarm or valid re-arm.
+- `outputs_unsettled` records pending output custody. `renew_output_hold` reports whether the
+  client configured that custody hold to expire. Both remain visible after expiry.
+- The status reports the whole-rental ceiling as `rental_budget_usd` and the active run's absolute
+  cumulative spending ceiling as `run_stop_at_usd`. Both are finite positive USD amounts when set.
+  `budget_usd` is the lower of the two, or the rental ceiling when no run ceiling is set. Remaining
+  spend, triggering and re-arming use this effective budget. Disarming clears both ceilings.
+- `stop_credential_source` ∈ `pod_env | client | none`. At startup the agent captures
+  `RUNPOD_API_KEY` into process memory (stripping it from all child service environments) and
+  prefers `pod_env` when present, falling back to a held client key if `pod_env` returns `401`/`403`.
+- `triggered_reason` ∈ `budget_cap_reached | idle_timeout_reached | null`; `triggered_at` is UTC
+  ISO-8601 (`%Y-%m-%dT%H:%M:%SZ`) or `null`.
+- `PUT /watchdog` (`extra="forbid"`) configures or updates the watchdog:
+  `enabled` (default `true`; `false` disarms and wipes the client key), `budget_usd` (finite `> 0`,
+  required when enabled), `hourly_rate_usd` (finite `>= 0`, required when enabled),
+  `spent_before_arm_usd` (optional finite `>= 0`), `idle_minutes` (int `1..10080`, default `15`),
+  `keep_running_when_idle` (default `false`), `outputs_unsettled` (default `false`), `pod_id`
+  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`; outside
+  fake mode key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
+  values with `400 pod_id_mismatch` before mutating state), `runpod_api_key` (optional; omitted on a
+  live update preserves the held client key; explicit `null` or `""` clears it), `runpod_stop_url`
+  (optional; in production must be omitted/`null` or exactly
+  `https://api.runpod.io/v2/pods/{pod_id}/action`; fake mode also allows loopback
+  `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...`), `reset_idle` (default `false`;
+  resets accrued `idle_seconds` when `true`).
+- Live updates while armed keep spend monotonic (`max(current_estimated_spent_usd,
+  spent_before_arm_usd)`) and preserve accrued `idle_seconds` unless `reset_idle` is `true`.
+- A supplied `run_budget_id` or an explicit `run_stop_at_usd`, `expected_run_budget_id` or
+  `allow_rental_budget_increase` selects scoped updates. The agent retains the tighter of the stored
+  and requested rental ceilings unless `allow_rental_budget_increase` is explicitly `true`.
+  An adopting client sends `allow_rental_budget_increase: false` and omits `run_stop_at_usd` to
+  preserve both the active run ceiling and its owner. A `podctl` or older client omits all scoped
+  fields and sets its deliberately requested rental ceiling while preserving the run.
+- A numeric `run_stop_at_usd` can install a ceiling in an empty slot or update the same active
+  `run_budget_id`. To admit a different run, send its new ID and `expected_run_budget_id` naming the
+  observed prior owner. Explicit JSON `null` is the expectation for an empty or anonymous slot.
+  Ordinary updates omit the expectation. A clear with `run_stop_at_usd: null` and `run_budget_id`
+  removes only that owner's ceiling. A low-level caller can still clear directly with no ID.
+  Owner comparisons and the update happen under the same lock. A stale expectation or conflicting
+  ownership returns the current status with the entire policy unchanged.
+- `renew_output_hold` defaults to `false`. An explicit unsettled-output hold then lasts until a
+  client clears it. When the Mac sends both `outputs_unsettled` and `renew_output_hold` as `true`,
+  idle stopping waits one configured idle interval from the latest renewal. If the Mac disconnects,
+  the agent can stop after work has finished and the idle interval has elapsed. Outputs stay on
+  persistent storage. A hard cap takes precedence over both forms of hold.
+  Returns `409 watchdog_stopping` if `enabled: true` arrives while a triggered stop is in progress.
+  Re-arming from `triggered` with `!stop_confirmed` transitions back to `armed` only when
+  `budget_usd > estimated_spent_usd`.
+- `DELETE /watchdog` disarms immediately, cancels any in-flight stop/retry task, and wipes the
+  in-memory client key (never leaking or clearing the startup `pod_env` key).
+- Security: `runpod_api_key` and startup `RUNPOD_API_KEY` stay strictly in process memory (never
+  written to `/workspace`, never logged, never in `repr`, never echoed in responses or validation
+  errors, never exported to telemetry or child environments, and never copied across shutdown/retry
+  awaits). RunPod stop requests disable redirects and proxy env vars.
+- Enforcement:
+  - **Hard spending cap** (`estimated_spent_usd >= budget_usd`): evaluated before any supervisor
+    lock acquisition and always overrides `keep_running_when_idle`, `outputs_unsettled`, and running
+    services. Bounds local graceful shutdown (`supervisor.shutdown()`) within the shutdown grace
+    window so a blocked supervisor lock cannot delay RunPod stop, blocks `POST /services/{name}/start`
+    with `409 watchdog_triggered` through final process admission until disarm or valid re-arm,
+    records `triggered_reason = "budget_cap_reached"`, and sends
+    `POST https://api.runpod.io/v2/pods/{pod_id}/action` with `{"action": "stop"}` and
+    `Authorization: Bearer <key>`.
+    If an idle stop leaves the pod running past its hard cap, the cap shuts down any newly active
+    services and blocks further starts.
+  - **Activity-aware idle stop** fires when `idle_seconds >= idle_minutes * 60`, keep-running is
+    disabled, the output hold is clear or expired, uploads have completed, and no active
+    non-background service remains. Service activity continues to reset idle age during a hold.
+    Passive services are `tensorboard` and `vllm`. Other catalog services are active while
+    `running`, `stuck`, or `group_alive`.
+  - Without a stop credential, `can_self_stop_pod` is `false`: local services still stop cleanly and
+    `triggered_reason` is recorded, leaving pod-level stop to the client.
 
 ## 3. Service catalog
 
@@ -1641,6 +1765,9 @@ its checksum, 2 on usage, 3 on connection failure. `--json` prints the raw respo
 | `tensorboard [PATH] [--session]` | `GET /tensorboard/PATH` (default `data/runs`) with the bearer; `--session` does `POST /tensorboard-session` and then sends only the cookie |
 | `train aitoolkit|ltx|musubi --config run.json --gpus 1,2` | sugar for `start trainer-<x>` with the file as params |
 | `caption-up MODEL [--gpus 0]` | sugar for `start vllm` |
+| `watchdog status` | `GET /watchdog` |
+| `watchdog arm --budget USD --rate USD_PER_HR [--spent USD] [--idle-minutes N] [--keep-running-when-idle] [--outputs-unsettled] [--pod-id ID] [--runpod-api-key-env VAR \| --clear-runpod-api-key] [--reset-idle]` | `PUT /watchdog`. Sending an account key requires the pod-agent HTTPS proxy on port 8800 and a matching pod ID, Secure Cloud and a vetted ConceptStudio image in RunPod's `GET /v2/pods/{id}` response. |
+| `watchdog disarm` | `DELETE /watchdog` |
 
 Dependencies: `httpx` only. Tests use `httpx.MockTransport` (no network, no agent).
 

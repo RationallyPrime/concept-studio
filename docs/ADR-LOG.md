@@ -101,6 +101,13 @@ cancelled runs clear that preview; only a validated completed caption is saved. 
 confirmed native sign-in and live captioning with ChatGPT and OpenRouter. The remaining
 in-app plan-usage/allowance display is still a requirement; this repair does not close it.
 
+**API boundary check, 2026-11-30:** OpenAI Sign in with ChatGPT (SIWC) OAuth
+(`chatgpt.tokens.use.direct`) provides no documented remaining-allowance endpoint (only OIDC
+discovery at `auth.openai.com`, `GET /v1/models`, and `POST /v1/responses`), and OpenAI directs
+apps not to call internal `chatgpt.com/backend-api` routes. The `Manage usage` link
+(`https://chatgpt.com/settings/usage`) and reactive `subscription_sharing_usage_limit_exceeded`
+handling remain the supported path.
+
 ## ADR-0003 — Money safety and running computers
 
 **Status: Accepted. Decision date: 2026-10-11.**
@@ -132,6 +139,56 @@ These guards run on the Mac; they do not enforce limits while the app is absent 
 asleep. The spend figure excludes separately billed saved storage. Existing tests cover the
 guard logic, and native provider stop/readback has live evidence; physical sleep behavior,
 automatic budget expiry and missing-record discovery at actual launch are not live-verified.
+
+**Pod-side watchdog follow-up, 2026-11-30 (v0.6.0, owner-approved reversal of 2026-10-11 "no pod
+self-stop"):** On 2026-11-30 the owner explicitly reversed the earlier "no self-stop on the pod"
+operational rule so spending caps and idle stops stay enforced even when the Mac sleeps or
+ConceptStudio closes, while keeping Mac-side guards active as a fallback. `podagent`
+([watchdog.py](../pod/agent/src/podagent/watchdog.py)) and `ConceptStudio`
+([PodWatchdog.swift](../app/Sources/ConceptStudio/GPU/PodWatchdog.swift),
+[GPUWorkspace+Watchdog.swift](../app/Sources/ConceptStudio/GPU/GPUWorkspace+Watchdog.swift))
+implement `GET`/`PUT`/`DELETE /watchdog` (advertised via `GET /health` `"watchdog": true` and
+`"watchdog_pod_key": bool`) under three locked owner decisions:
+
+- **T1 (Pod-scoped key preference & Secure Cloud / vetted-image trust boundary):** `podagent`
+  captures any pod-scoped `RUNPOD_API_KEY` from its startup environment into process memory (still
+  stripping `RUNPOD_API_KEY` from all child process envs) and prefers that `pod_env` key
+  (`stop_credential_source = "pod_env"`), avoiding client key transmission when present. Otherwise,
+  ConceptStudio transmits the user's RunPod key via `PUT /watchdog` **only** after live provider
+  verification confirms the pod belongs to the active key, runs on **Secure Cloud**, and runs a
+  vetted `ghcr.io/rationallyprime/concept-captioner-pod-*` image (using a no-redirect HTTP
+  transport that refuses 307/308 redirects, omitting the key on live updates, and never baking it
+  into pod creation `env`). On the pod, keys stay strictly in process memory (scrubbed from logs,
+  responses, errors, telemetry, disk and child env; never held across awaits; bound to
+  `RUNPOD_POD_ID` in production with `400 pod_id_mismatch`), and self-stop is pinned to RunPod
+  REST v2 `POST https://api.runpod.io/v2/pods/{pod_id}/action` (`{"action":"stop"}`, preserving
+  disk) with bounded-backoff retries until RunPod returns the matching pod in state `EXITED`.
+  Both the Mac and podctl verify the provider-reported image before sending an account key.
+  The destination is the pod agent's HTTPS proxy on port 8800. Community
+  Cloud, unknown-cloud and non-vetted-image pods never receive a client key and arm for local
+  service shutdown only while the Mac owns pod-level stop.
+- **T2 (Offline completion & disk custody):** When training finishes while ConceptStudio is closed
+  or the Mac is asleep, the pod watchdog stops the pod after its idle limit and preserves the
+  finished LoRA on the pod's persistent disk or network volume until the user reconnects (while
+  ConceptStudio is open, it renews the unsettled-output hold each monitor cycle. Loss of the Mac
+  stops those renewals. The agent counts idle time after active work finishes. Hard spending caps always evaluate
+  before supervisor locks, bound graceful shutdown, reject new starts with `409 watchdog_triggered`,
+  and override idle/custody holds). Recovered output custody persists through stopping, restarting
+  and parking the disk until the user confirms that the outputs were saved or authorizes discarding them.
+- **T3 (Pre-built vetted GHCR images only):** Custom training container image overrides and UI are
+  removed; ConceptStudio exclusively launches and trusts its pre-built vetted
+  `ghcr.io/rationallyprime/concept-captioner-pod-*` images.
+
+The owner also confirmed that a lower rental cap set with podctl applies on both the GPU
+and the Mac. The pod keeps the rental ceiling and the active run ceiling separately and
+enforces the lower amount. The Mac saves an observed rental decrease. Finishing a run
+releases its run ceiling. Only an explicit rental increase can raise the rental ceiling.
+The agent matches a completion to the run ID that installed the limit. A Mac recovering a
+rental preserves the existing run limit and accounts for it locally.
+
+Covered by automated Swift/Python suites and cross-language wire-contract verification; live Secure
+Cloud self-stop awaits rebuilding pod images with the updated agent and running a bounded GPU
+check.
 
 ## ADR-0004 — Delivery of the trained LoRA
 

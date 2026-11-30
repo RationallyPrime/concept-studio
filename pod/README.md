@@ -11,9 +11,13 @@ agent/     podagent: FastAPI control agent on port 8800 (PID 1 in the image). /h
            /plan (the GPU topology rule), /services/{name}/{start,stop,logs}, /runs/{id}/events,
            /runs/{id}/files (the run's outputs), /runs/{id}/log-files (its trainer log and
            TensorBoard event files), /tensorboard/ (proxied, with a session from
-           /tensorboard-session). Bearer token from PODAGENT_TOKEN on every call; refuses to
-           start without one.
-podctl/    podctl: one subcommand per endpoint plus `train`, `caption-up` and `pull`; httpx only.
+           /tensorboard-session), /watchdog (pod-side spending-cap and idle-stop guard). Bearer
+           token from PODAGENT_TOKEN on every call; refuses to start without one.
+podctl/    podctl: one subcommand per endpoint plus `train`, `caption-up`, `pull` and `watchdog`;
+           httpx only.
+trace/     podtrace: load-time call, construction and state tracer for ComfyUI (JSONL run
+           directories, optional Logfire export); installed into the ComfyUI venv with a `.pth`.
+           See trace/README.md.
 images/    Dockerfile.base (CUDA + agent + concept-captioner), Dockerfile.aitoolkit,
            Dockerfile.ltx, Dockerfile.musubi (trainers layered on base), Dockerfile.captioning
            (vLLM on top of a trainer image, its `-captioning` tag), Dockerfile.fake +
@@ -73,8 +77,9 @@ GPU, Docker or the network. Counts are in `docs/POD-STATUS.md`.
    `8800,8000` exposed (agent and vLLM; TensorBoard stays internal), env
    `PODAGENT_TOKEN` (16+ characters, generated per pod) and `HF_TOKEN`. The trainer images are
    CUDA 13 stacks: filter the pod to a CUDA 13.0+ host (R580+ driver). A pod created without
-   the token exits immediately, visibly. Stopping the pod is the app's job; the pod has no
-   self-stop. The app keeps the Mac awake while a pod runs and reconciles its pods on launch.
+   the token exits immediately, visibly. Once `/health` answers, the app arms `/watchdog` on the
+   pod for spending-cap and idle-stop enforcement (with in-memory RunPod self-stop on Secure Cloud)
+   while keeping Mac-side checks as a fallback.
 3. Poll `GET https://<pod-id>-8800.proxy.runpod.net/health` with the bearer until it answers
    (the proxy returns 502 for the first 30–60 s). The proxy is public and has a 100 s request
    timeout; the agent and vLLM carry the token. TensorBoard uses the authenticated agent

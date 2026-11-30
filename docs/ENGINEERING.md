@@ -31,7 +31,7 @@ GPU costs and operating requirements, see [Running ConceptStudio](../app/docs/RU
   DINOv2 encoder for steadier training. Both are on by default for Qwen-Image-2.1.
 - **A private, native Mac app.** SwiftUI, sandboxed, with credentials in Keychain and projects
   in ordinary folders you choose. The app starts no subprocesses. Built-in Help explains every
-  term in a 178-entry glossary, each in two readings: *Plain language* and *Show me the good
+  term in a 233-entry glossary, each in two readings: *Plain language* and *Show me the good
   stuff*.
 
 ```mermaid

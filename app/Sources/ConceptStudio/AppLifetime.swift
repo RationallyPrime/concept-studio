@@ -5,15 +5,14 @@ import SwiftUI
 /// `StudioSession.ask(_:)` suspends until it is answered. Nothing here blocks the app modally.
 struct StudioPrompt: Identifiable {
     struct RunningWork {
-        /// A rented computer is billing.
         let hasRunningPod: Bool
-        /// The provider's hourly price for the running computer, when known.
         let hourlyRate: Double?
-        /// Estimated GPU spend since the computer was created.
         let spent: Double
-        /// Offer to leave the computer running (quitting or closing the window, never on Close project).
         let offerKeepRunning: Bool
         let purpose: StudioClosePurpose
+        var podWatchdogProtects = false
+        var keepsRunningWhenIdle = false
+        var spendIncludesReserve = false
     }
 
     enum Kind {
@@ -102,12 +101,28 @@ struct StudioPrompt: Identifiable {
             return "Completed captions are saved. Work still in progress will be cancelled first."
         }
         let price = work.hourlyRate.map { "It costs \(StudioMoney.format($0)) per hour" } ?? "It is still billing"
-        var text = "\(price) and has used about \(StudioMoney.format(work.spent)) so far. "
+        let spend = work.spendIncludesReserve
+            ? "estimated GPU spend is up to \(StudioMoney.format(work.spent)), including the offline reserve"
+            : "it has used about \(StudioMoney.format(work.spent)) so far"
+        var text = "\(price) and \(spend). "
             + "Stop ends GPU billing; saved storage and the cloud GPU's disk remain. "
             + "If the stop cannot be confirmed, ConceptStudio stays open so you can retry."
         if work.offerKeepRunning {
-            text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, and your budget "
-                + "and idle limits are not enforced. Reopen ConceptStudio to stop it."
+            if work.podWatchdogProtects, work.keepsRunningWhenIdle {
+                text += "\n\nIf you keep it running, the cloud GPU keeps billing and enforces the spending limit. "
+                    + "You selected Keep running while idle, so it can stay on after training finishes."
+            } else if work.podWatchdogProtects {
+                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, but its cloud-GPU "
+                    + "watchdog keeps your spending limit and idle stop armed while ConceptStudio is closed. "
+                    + "If training finishes while ConceptStudio is closed, the cloud GPU stops after its idle limit "
+                    + "and keeps your model on its disk until you reconnect. "
+                    + "Reopen ConceptStudio anytime to stop it early or collect outputs."
+            } else {
+                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
+                    + "Your Mac's spending and idle limits are not enforced while the app is closed. "
+                    + "ConceptStudio could not verify that the cloud GPU will stop itself. "
+                    + "Reopen ConceptStudio to stop it."
+            }
         }
         return text
     }
@@ -185,15 +200,16 @@ extension StudioSession {
         prompt.reply.resolve(choice)
     }
 
-    /// What is running now, for a stop prompt. Keep-running is offered only when quitting or closing the
-    /// window with a billing computer that is not in the middle of an action.
     func runningWork(for purpose: StudioClosePurpose) -> StudioPrompt.RunningWork {
         StudioPrompt.RunningWork(
             hasRunningPod: gpu.hasRunningPod,
             hourlyRate: gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
             spent: gpu.elapsedCost,
             offerKeepRunning: purpose != .closeProject && gpu.hasRunningPod && !gpu.isBusy && !gpu.isStopping,
-            purpose: purpose
+            purpose: purpose,
+            podWatchdogProtects: gpu.podWatchdogProtectsOffline,
+            keepsRunningWhenIdle: gpu.keepsRunningWhenIdle,
+            spendIncludesReserve: gpu.unconfirmedSpendReserve > 0
         )
     }
 
