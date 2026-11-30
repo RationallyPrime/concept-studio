@@ -67,7 +67,7 @@ extension StudioSession {
     }
 
     static let defaultPodImageName =
-        "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.3.16-20261025"
+        "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.6.0-20261130"
 
     private nonisolated static let vettedPodImagePattern: String? = {
         guard let url = Bundle.module.url(
