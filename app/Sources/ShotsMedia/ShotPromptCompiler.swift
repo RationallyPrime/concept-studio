@@ -301,8 +301,40 @@ public enum ShotPromptCompiler {
         return result
     }
 
+    /// Unique RefPack role alias tags (`<Character n>`, `<Item n>`, `<Outfit n>`, `<Location n>`, `<Motion n>`,
+    /// `<Style n>`, `<Picture N>`) that `ComfyUI-MiniMax-H3-RefPacks` does NOT expand under `Allow Raw Prompt`.
+    public static func aliasTags(in text: String) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for match in text.matches(of: /<(?:(Character|Item|Outfit|Location|Motion|Style) (\d+)|Picture N)>/) {
+            let tag = String(match.output.0)
+            if seen.insert(tag).inserted { result.append(tag) }
+        }
+        return result
+    }
+
+    /// Missing native reference tags and unexpanded alias tags (when `Allow Raw Prompt` applies).
+    public static func referenceTagProblems(_ prompt: ShotPrompt, referenceMap: ShotReferenceMap?) -> [String] {
+        var problems: [String] = []
+        let validTags = referenceMap?.allValidNativeTags ?? []
+        for tag in nativeTags(in: prompt.text) where !validTags.contains(tag) {
+            problems.append(
+                "The prompt refers to \(tag), which is not in this shot's reference map; write the prompt again."
+            )
+        }
+        if requiresRawPrompt(prompt) || referenceMap?.allowRawPromptRequired == true {
+            for alias in aliasTags(in: prompt.text) {
+                problems.append(
+                    "The prompt uses \(alias), which isn't expanded under Allow Raw Prompt; "
+                        + "use native <Subject n>, <Picture n>, <Video n>, or <Audio n> tags instead."
+                )
+            }
+        }
+        return problems
+    }
+
     /// What stands between a stored prompt and a package, as sentences for the user: stale revision, length,
-    /// and any native reference tag missing from the shot's post-merge `ShotReferenceMap`.
+    /// and any missing native reference tag or unexpanded raw-mode alias tag.
     public static func problems(
         _ prompt: ShotPrompt,
         scene: PrevisScene,
@@ -321,12 +353,7 @@ public enum ShotPromptCompiler {
                     + "the 512 text tokens H3 adapters are trained on; shorten it."
             )
         }
-        let validTags = referenceMap?.allValidNativeTags ?? []
-        for tag in nativeTags(in: prompt.text) where !validTags.contains(tag) {
-            problems.append(
-                "The prompt refers to \(tag), which is not in this shot's reference map; write the prompt again."
-            )
-        }
+        problems += referenceTagProblems(prompt, referenceMap: referenceMap)
         return problems
     }
 

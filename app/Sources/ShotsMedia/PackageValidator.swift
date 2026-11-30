@@ -6,7 +6,9 @@ import PrevisCore
 /// means valid.
 public enum PackageValidator {
     public static func problems(at packageURL: URL) async -> [String] {
-        guard let data = try? Data(contentsOf: packageURL.appendingPathComponent("manifest.json")),
+        let canonicalPackage = packageURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let manifestURL = confinedURL("manifest.json", in: canonicalPackage),
+              let data = try? Data(contentsOf: manifestURL),
               let manifest = try? JSONDecoder().decode(PackageManifest.self, from: data)
         else { return ["manifest.json is missing or doesn't decode."] }
         guard manifest.format == PackageManifest.formatName,
@@ -25,7 +27,10 @@ public enum PackageValidator {
         problems += repeated.sorted().map { "\($0) is listed more than once." }
         let size = manifest.canvas.pixelSize
         for file in manifest.files {
-            let url = packageURL.appendingPathComponent(file.path)
+            guard let url = confinedURL(file.path, in: canonicalPackage) else {
+                problems.append("\(file.path) escapes the package folder.")
+                continue
+            }
             guard FileManager.default.fileExists(atPath: url.path) else {
                 problems.append("\(file.path) is listed but missing.")
                 continue
@@ -150,13 +155,19 @@ public enum PackageValidator {
 
     /// With the matte pass, every actor in `shot.json` needs a matte video.
     private static func matteProblems(_ manifest: PackageManifest, packageURL: URL) -> [String] {
-        guard let data = try? Data(contentsOf: packageURL.appendingPathComponent("shot.json")),
+        let canonicalPackage = packageURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let shotURL = confinedURL("shot.json", in: canonicalPackage),
+              let data = try? Data(contentsOf: shotURL),
               let description = try? JSONDecoder().decode(DescribedSubjects.self, from: data)
         else { return ["shot.json is missing or doesn't decode, so the actors' mattes can't be checked."] }
         return description.subjects.filter(\.isActor).compactMap { actor in
             manifest.files.contains { $0.role == .matte && $0.entityID == actor.entityID && $0.frameCount != nil }
                 ? nil : "\(actor.name) has no matte video."
         }
+    }
+
+    private static func confinedURL(_ relativePath: String, in canonicalPackage: URL) -> URL? {
+        ReferenceAssetCatalog.safeRelativeURL(relativePath, base: canonicalPackage)
     }
 }
 

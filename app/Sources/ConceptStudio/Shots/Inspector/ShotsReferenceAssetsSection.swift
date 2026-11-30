@@ -50,11 +50,15 @@ struct ShotsEntityReferencePicker: View {
     }
 
     private static func assetSummary(_ asset: ReferenceAssetRecord) -> String {
-        var parts = ["\(asset.role.displayName) · \(asset.totalTokensRefPack) RefPack tokens"]
-        if asset.visualTokensRefMod > 0 {
-            parts.append("\(asset.totalTokensRefMod) RefMod")
+        var parts: [String] = []
+        if asset.totalTokensRefPack > 0 {
+            parts.append("\(asset.role.displayName) · \(asset.totalTokensRefPack) RefPack tokens")
         }
-        return parts.joined(separator: ", ")
+        if asset.totalTokensRefMod > 0 {
+            let prefix = parts.isEmpty ? "\(asset.role.displayName) · " : ""
+            parts.append("\(prefix)\(asset.totalTokensRefMod) RefMod tokens")
+        }
+        return parts.isEmpty ? asset.role.displayName : parts.joined(separator: ", ")
     }
 }
 
@@ -152,9 +156,9 @@ struct ShotsShotReferenceSection: View {
                     )
                     .shotsAttention()
                 }
-                if map.visualTokensRefMod > ReferenceAssetCatalog.refModTokenLimit {
+                if Self.exceedsRefModCeiling(map) {
                     Label(
-                        "RefMod total (\(map.visualTokensRefMod)) exceeds the "
+                        "RefMod total (\(map.totalTokensRefMod)) exceeds the "
                             + "\(ReferenceAssetCatalog.refModTokenLimit)-token RefMod limit.",
                         systemImage: "exclamationmark.triangle"
                     )
@@ -190,14 +194,21 @@ struct ShotsShotReferenceSection: View {
     }
 
     static func tokenSummary(_ map: ShotReferenceMap) -> String {
-        var parts = ["RefPack: \(map.totalTokensRefPack) tokens"]
+        var parts: [String] = []
+        if map.totalTokensRefPack > 0 {
+            parts.append("RefPack: \(map.totalTokensRefPack) tokens")
+        }
         if map.audioTokens > 0 {
             parts.append("audio \(map.audioTokens)")
         }
-        if map.visualTokensRefMod > 0 {
-            parts.append("RefMod: \(map.totalTokensRefMod)")
+        if map.totalTokensRefMod > 0 {
+            parts.append("RefMod: \(map.totalTokensRefMod) tokens")
         }
         return parts.joined(separator: " · ")
+    }
+
+    static func exceedsRefModCeiling(_ map: ShotReferenceMap) -> Bool {
+        map.totalTokensRefMod > ReferenceAssetCatalog.refModTokenLimit
     }
 
     static func tagPreviewLine(_ group: ShotReferenceMap.Group) -> String {
@@ -205,9 +216,6 @@ struct ShotsShotReferenceSection: View {
         if let subjectTag = group.subjectTag {
             return "\(subjectTag) · \(group.name) (\(joined))"
         }
-        if let alias = group.roleAlias {
-            return "\(alias) · \(group.name) (\(joined))"
-        }
-        return "\(joined) · \(group.name)"
+        return "\(joined) · \(group.name) (\(group.role.displayName))"
     }
 }

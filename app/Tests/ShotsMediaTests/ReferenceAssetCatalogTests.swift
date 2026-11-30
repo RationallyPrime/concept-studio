@@ -216,11 +216,24 @@ struct ReferenceAssetCatalogTests {
 
         var broken = prompt
         broken.text += "\n<Subject 9> meets <Picture 99> while <Video 1> and <Audio 1> play."
+            + " Also <Character 1> visits <Location 1> in <Outfit 1>"
+            + " holding <Item 1> with <Motion 1>, <Style 1>, <Picture N>."
         let tagProblems = ShotPromptCompiler.problems(broken, scene: scene, referenceMap: map)
         #expect(tagProblems.contains { $0.contains("<Subject 9>") })
         #expect(tagProblems.contains { $0.contains("<Picture 99>") })
         #expect(tagProblems.contains { $0.contains("<Video 1>") })
         #expect(tagProblems.contains { $0.contains("<Audio 1>") })
+        for alias in [
+            "<Character 1>",
+            "<Location 1>",
+            "<Outfit 1>",
+            "<Item 1>",
+            "<Motion 1>",
+            "<Style 1>",
+            "<Picture N>",
+        ] {
+            #expect(tagProblems.contains { $0.contains(alias) && $0.contains("Allow Raw Prompt") }, "missing \(alias)")
+        }
 
         // Standard FL2VA prompt without references does NOT require raw prompt and triggers zero tag errors.
         let plainScene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -265,6 +278,90 @@ struct ReferenceAssetCatalogTests {
         #expect(ShotPromptCompiler.requiresRawPrompt(written, facts: facts))
         #expect(ShotPromptCompiler.problems(written, scene: scene, referenceMap: map) == [])
     }
+
+    @Test func catalogRejectsSymlinksEscapingReferenceRootAndDeletedArtifacts() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        let outside = try ReferenceAssetFixtures.makeScratchFolder()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let secret = outside.appendingPathComponent("secret.safetensors")
+        try ReferenceAssetFixtures.writeValidSafetensors(to: secret)
+
+        // Blocker #4: symlinked artifact inside a build dir pointing outside must be rejected.
+        let escapedBuild = root.appendingPathComponent("escaped/20261130-120000", isDirectory: true)
+        let refpackDir = escapedBuild.appendingPathComponent("refpack", isDirectory: true)
+        try FileManager.default.createDirectory(at: refpackDir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: refpackDir.appendingPathComponent("escaped.safetensors"), withDestinationURL: secret
+        )
+        let escapedReceipt = ReferenceAssetReceipt(
+            slug: "escaped", name: "Escaped", role: .character, visualTokensRefPack: 289,
+            artifacts: [ReferenceAssetArtifact(kind: .refpackVisual, path: "refpack/escaped.safetensors")]
+        )
+        try JSONEncoder().encode(escapedReceipt).write(to: escapedBuild.appendingPathComponent("receipt.json"))
+        #expect(ReferenceAssetCatalog.scan(in: root).isEmpty)
+
+        // Blocker #5: deleting refpack visual on disk leaves only refmod (no dangling <Subject>/<Picture> tags).
+        let violet = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+        )
+        try FileManager.default
+            .removeItem(at: violet.buildDirectory.appendingPathComponent("refpack/violet.safetensors"))
+        let partialMap = ReferenceAssetCatalog.buildMap(bindings: [("violet", "ent_1")], catalog: [violet])
+        #expect(partialMap.groups.isEmpty && partialMap.pictureCount == 0 && !partialMap.allowRawPromptRequired)
+        #expect(partialMap.assets.first?.refpackVisualPath == nil)
+        #expect(partialMap.assets.first?.refmodPath == "references/refmod/violet.safetensors")
+        #expect(partialMap.totalTokensRefPack == 0 && partialMap.totalTokensRefMod == 1024)
+
+        // Deleting remaining refmod artifact causes buildMap to classify slug as missing.
+        try FileManager.default
+            .removeItem(at: violet.buildDirectory.appendingPathComponent("refmod/violet.safetensors"))
+        let goneMap = ReferenceAssetCatalog.buildMap(bindings: [("violet", "ent_1")], catalog: [violet])
+        #expect(goneMap.assets.isEmpty && goneMap.groups.isEmpty && goneMap.missingSlugs == ["violet"])
+    }
+
+    @Test func audioOnlyRefModAndCollidingSlugsComputeAccurateTokensAndPaths() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let audioRefMod = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "voice-mod", name: "Voice Mod", role: .audio, description: "Whispered voice",
+            visualEntries: [], visualTokensRefPack: 0, visualTokensRefMod: 0,
+            includeAudio: false, audioTokens: 400, includeRefMod: true, refmodEntryKindsOverride: [.audio]
+        )
+        let audioMap = ReferenceAssetCatalog.buildMap(bindings: [("voice-mod", nil)], catalog: [audioRefMod])
+        #expect(audioMap.totalTokensRefPack == 0 && audioMap.totalTokensRefMod == 400)
+
+        let foo = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "foo", name: "Foo", role: .character, description: "Hero",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 4900,
+            includeAudio: true, audioTokens: 320, includeRefMod: true
+        )
+        let fooAudio = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "foo-audio", name: "Foo Audio Visual", role: .location, description: "Room",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+        )
+        let fooDotAudio = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "foo.audio", name: "Foo Dot Audio", role: .item, description: "Relic",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+        )
+        let map = ReferenceAssetCatalog.buildMap(
+            bindings: [("foo", "e1"), ("foo-audio", nil), ("foo.audio", nil)],
+            catalog: [foo, fooAudio, fooDotAudio]
+        )
+        let refpackPaths = map.groups.compactMap(\.packagePath)
+        #expect(Set(refpackPaths).count == 4, "colliding package paths: \(refpackPaths)")
+        #expect(refpackPaths == [
+            "references/refpack/foo.safetensors",
+            "references/refpack/foo.audio.safetensors",
+            "references/refpack/foo-audio.safetensors",
+            "references/refpack/foo.audio-2.safetensors",
+        ])
+        #expect(map.totalTokensRefMod == 5220)
+    }
 }
 
 enum ReferenceAssetFixtures {
@@ -276,8 +373,9 @@ enum ReferenceAssetFixtures {
     }
 
     static func writeValidSafetensors(to url: URL, metadata: [String: String] = [:]) throws {
+        // 1 * 2 * 1 * 1 * 2 = 4 F16 elements = 8 bytes exact payload.
         var header: [String: Any] = [
-            "references.0.latent": ["dtype": "F16", "shape": [1, 24, 1, 2, 2], "data_offsets": [0, 8]],
+            "references.0.latent": ["dtype": "F16", "shape": [1, 2, 1, 1, 2], "data_offsets": [0, 8]],
         ]
         if !metadata.isEmpty { header["__metadata__"] = metadata }
         let headerData = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
@@ -309,7 +407,8 @@ enum ReferenceAssetFixtures {
         visualTokensRefMod: Int,
         includeAudio: Bool = false,
         audioTokens: Int = 0,
-        includeRefMod: Bool = false
+        includeRefMod: Bool = false,
+        refmodEntryKindsOverride: [ReferenceMediaKind]? = nil
     ) throws -> ReferenceAssetRecord {
         let buildDir = refFolder
             .appendingPathComponent(slug, isDirectory: true)
@@ -329,12 +428,13 @@ enum ReferenceAssetFixtures {
             ))
         }
         if includeRefMod {
+            let kinds = refmodEntryKindsOverride ?? (visualEntries + (includeAudio ? [.audio] : []))
             artifacts.append(ReferenceAssetArtifact(
                 kind: .refmod, path: "refmod/\(slug).safetensors", format: "minimax_h3_refmod",
                 formatVersion: 5, target: "minimax-h3",
-                entryCount: max(1, visualEntries.count + (includeAudio ? 1 : 0)),
-                entryKinds: visualEntries + (includeAudio ? [.audio] : []),
-                tokens: visualTokensRefMod + audioTokens
+                entryCount: max(1, kinds.count),
+                entryKinds: kinds,
+                tokens: visualTokensRefMod + (kinds.contains(.audio) ? audioTokens : 0)
             ))
         }
         let receipt = ReferenceAssetReceipt(

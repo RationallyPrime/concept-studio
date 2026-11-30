@@ -38,9 +38,10 @@ import PrevisCore
             return images
         }
         let refCatalog = options.referenceAssetFolder.map { ReferenceAssetCatalog.scan(in: $0) } ?? []
-        let resolvedRefs = refCatalog.isEmpty
-            ? nil : ReferenceAssetCatalog.resolve(scene: scene, shot: shot, catalog: refCatalog)
-        let referenceMap = resolvedRefs?.isEmpty == false ? resolvedRefs : nil
+        let resolvedRefs = options.referenceAssetFolder != nil
+            ? ReferenceAssetCatalog.resolve(scene: scene, shot: shot, catalog: refCatalog) : nil
+        let hasReferenceState = resolvedRefs.map { !$0.isEmpty || !$0.missingSlugs.isEmpty } ?? false
+        let referenceMap = hasReferenceState ? resolvedRefs : nil
         let referenceRecords = Dictionary(uniqueKeysWithValues: refCatalog.map { ($0.slug, $0) })
         let staging = try destination.stagingDirectory()
         do {
@@ -419,7 +420,7 @@ import PrevisCore
     }
 
     private func writeReferenceAssets() throws -> [ReferenceAssetRef] {
-        guard let referenceMap, !referenceMap.isEmpty else { return [] }
+        guard let referenceMap, !referenceMap.isEmpty || !referenceMap.missingSlugs.isEmpty else { return [] }
         let written = try ReferencePackageWriter.write(map: referenceMap, records: referenceRecords, into: folder)
         files += written.files
         return written.manifestRefs

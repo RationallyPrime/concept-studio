@@ -96,6 +96,93 @@ struct ReferenceAssetPackageTests {
         // Empty JSON object `{}` header is rejected.
         try framedHeader("{}").write(to: refpackURL)
         #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("empty safetensors header") })
+
+        // Advisory C: truncated payload (header expects 8 bytes, 0 payload bytes present).
+        try framedHeader(#"{"a":{"dtype":"F16","shape":[4],"data_offsets":[0,8]}}"#).write(to: refpackURL)
+        #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("invalid tensor entry") })
+
+        // Advisory C: overlapping tensor byte ranges rejected.
+        let overlapJSON = #"{"a":{"dtype":"F16","shape":[4],"data_offsets":[0,8]},"#
+            + #""b":{"dtype":"F16","shape":[4],"data_offsets":[4,12]}}"#
+        var overlap = framedHeader(overlapJSON)
+        overlap.append(Data(repeating: 0, count: 12))
+        try overlap.write(to: refpackURL)
+        #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("overlapping tensor") })
+
+        // Advisory C: unknown dtype rejected.
+        var badDtype = framedHeader(#"{"a":{"dtype":"F128","shape":[1],"data_offsets":[0,16]}}"#)
+        badDtype.append(Data(repeating: 0, count: 16))
+        try badDtype.write(to: refpackURL)
+        #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("invalid tensor entry") })
+    }
+
+    @Test func validatorRejectsTraversalAndEscapingSymlinks() async throws {
+        let package = try ReferenceAssetFixtures.makeScratchFolder()
+        let outside = try ReferenceAssetFixtures.makeScratchFolder()
+        defer {
+            try? FileManager.default.removeItem(at: package)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let secret = outside.appendingPathComponent("secret.safetensors")
+        try ReferenceAssetFixtures.writeValidSafetensors(to: secret)
+        try Data("{}".utf8).write(to: package.appendingPathComponent("shot.json"))
+        let linkURL = package.appendingPathComponent("references/refpack/link.safetensors")
+        try FileManager.default.createDirectory(
+            at: linkURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: secret)
+
+        let manifest = PackageManifest(
+            format: PackageManifest.formatName, formatVersion: 3, createdBy: "test",
+            shot: ShotRef(id: "sh1", name: "1A", sceneID: "sc1", sceneRevision: 0),
+            frameRate: 24, frameCount: 22, canvas: ShotCanvas(width: 64, height: 64),
+            files: [
+                PackageFile(role: .description, path: "shot.json"),
+                PackageFile(role: .refpack, path: "../outside.safetensors"),
+                PackageFile(role: .refpack, path: "references/refpack/link.safetensors"),
+            ]
+        )
+        try JSONEncoder().encode(manifest).write(to: package.appendingPathComponent("manifest.json"))
+        let problems = await PackageValidator.problems(at: package)
+        #expect(problems.contains { $0.contains("../outside.safetensors escapes the package folder.") })
+        #expect(problems.contains { $0.contains("references/refpack/link.safetensors escapes the package folder.") })
+        #expect(throws: SafetensorsHeader.ReadError.self) {
+            _ = try SafetensorsHeader.read(at: linkURL)
+        }
+    }
+
+    @Test @MainActor func exporterOmitsDeletedRefPackWhileKeepingValidRefMod() async throws {
+        let project = try ReferenceAssetFixtures.makeScratchFolder()
+        let out = try ReferenceAssetFixtures.makeScratchFolder()
+        defer {
+            try? FileManager.default.removeItem(at: project)
+            try? FileManager.default.removeItem(at: out)
+        }
+        let refFolder = ReferenceAssetCatalog.folder(inProject: project)
+        let violet = try ReferenceAssetFixtures.makeAsset(
+            in: refFolder, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+        )
+        // Delete only the RefPack file on disk; RefMod remains valid (Blocker #5).
+        let deletedRefPack = violet.buildDirectory.appendingPathComponent("refpack/violet.safetensors")
+        try FileManager.default.removeItem(at: deletedRefPack)
+
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.entities[0].referenceAssetSlug = "violet"
+        let exported = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
+            scene: scene, shotID: scene.shots[0].id,
+            options: ExportOptions(passes: [.layout], referenceAssetFolder: refFolder),
+            to: FolderDestination(parent: out), progress: { _ in }
+        )
+        #expect(await PackageValidator.problems(at: exported.url) == [])
+        let ref = try #require(exported.manifest.referenceAssets.first)
+        #expect(ref.refpackFile == nil && ref.refmodFile == "references/refmod/violet.safetensors" && ref.tags.isEmpty)
+        let savedMap = try JSONDecoder().decode(
+            ShotReferenceMap.self,
+            from: Data(contentsOf: exported.url.appendingPathComponent("references/reference-map.json"))
+        )
+        #expect(savedMap.groups.isEmpty && savedMap.assets.first?.refpackVisualPath == nil)
     }
 
     @Test func validatorFlagsMissingRefMapAndUnlistedReferenceArtifact() async throws {
@@ -164,7 +251,7 @@ struct ReferenceAssetPackageTests {
         let refFiles = exported.manifest.files.filter { [.refpack, .refmod, .refmap].contains($0.role) }
         #expect(Set(refFiles.map(\.path)) == [
             "references/refpack/violet.safetensors",
-            "references/refpack/violet-audio.safetensors",
+            "references/refpack/violet.audio.safetensors",
             "references/refmod/violet.safetensors",
             "references/refpack/parapet.safetensors",
             "references/refmod/parapet.safetensors",
@@ -199,6 +286,64 @@ struct ReferenceAssetPackageTests {
         )
         #expect(stalePrompt.allowRawPrompt == true)
         #expect(stalePrompt.problems.contains { $0.contains("<Subject 9>") })
+    }
+
+    @Test @MainActor func exporterPreservesMissingSlugsAndAvoidsAudioFilenameCollision() async throws {
+        let project = try ReferenceAssetFixtures.makeScratchFolder()
+        let outMissing = try ReferenceAssetFixtures.makeScratchFolder()
+        let outCollision = try ReferenceAssetFixtures.makeScratchFolder()
+        defer {
+            try? FileManager.default.removeItem(at: project)
+            try? FileManager.default.removeItem(at: outMissing)
+            try? FileManager.default.removeItem(at: outCollision)
+        }
+        let refFolder = ReferenceAssetCatalog.folder(inProject: project)
+        let options = ExportOptions(passes: [.layout], referenceAssetFolder: refFolder)
+
+        // (a) All bound slugs missing on disk -> reference-map.json still exported with missingSlugs.
+        var missingScene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        missingScene.entities[0].referenceAssetSlug = "missing-hero"
+        missingScene.shots[0].referenceAssetSlugs = ["missing-location"]
+        let exportedMissing = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
+            scene: missingScene, shotID: missingScene.shots[0].id, options: options,
+            to: FolderDestination(parent: outMissing), progress: { _ in }
+        )
+        #expect(await PackageValidator.problems(at: exportedMissing.url) == [])
+        let missingMap = try JSONDecoder().decode(
+            ShotReferenceMap.self,
+            from: Data(contentsOf: exportedMissing.url.appendingPathComponent("references/reference-map.json"))
+        )
+        #expect(missingMap.missingSlugs == ["missing-hero", "missing-location"] && missingMap.assets.isEmpty)
+
+        // (b) Slug `foo` (with companion audio) + visual slug `foo-audio` + visual slug `foo.audio` never collide.
+        _ = try ReferenceAssetFixtures.makeAsset(
+            in: refFolder, slug: "foo", name: "Foo", role: .character, description: "Hero",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0,
+            includeAudio: true, audioTokens: 320
+        )
+        _ = try ReferenceAssetFixtures.makeAsset(
+            in: refFolder, slug: "foo-audio", name: "Foo Audio", role: .location, description: "Room",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+        )
+        _ = try ReferenceAssetFixtures.makeAsset(
+            in: refFolder, slug: "foo.audio", name: "Foo Dot Audio", role: .item, description: "Relic",
+            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+        )
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.entities[0].referenceAssetSlug = "foo"
+        scene.shots[0].referenceAssetSlugs = ["foo-audio", "foo.audio"]
+        let exported = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
+            scene: scene, shotID: scene.shots[0].id, options: options,
+            to: FolderDestination(parent: outCollision), progress: { _ in }
+        )
+        #expect(await PackageValidator.problems(at: exported.url) == [])
+        let paths = exported.manifest.files.filter { $0.role == .refpack }.map(\.path)
+        #expect(Set(paths) == [
+            "references/refpack/foo.safetensors",
+            "references/refpack/foo.audio.safetensors",
+            "references/refpack/foo-audio.safetensors",
+            "references/refpack/foo.audio-2.safetensors",
+        ])
     }
 
     private func framedHeader(_ json: String) -> Data {
