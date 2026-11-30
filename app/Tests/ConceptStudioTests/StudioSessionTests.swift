@@ -55,7 +55,7 @@ struct StudioSessionTests {
         session.gpu.trainer = trainer
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let expected = "ghcr.io/rationallyprime/concept-captioner-pod-\(trainer):v0.3.16-20261025"
+        let expected = "ghcr.io/rationallyprime/concept-captioner-pod-\(trainer):v0.6.0-20261130"
         #expect(await transport.createdImages == [expected])
         #expect(session.podImageName.isEmpty)
         #expect(preferences.string(forKey: "podImage") == nil)
@@ -79,7 +79,7 @@ struct StudioSessionTests {
         session.gpu.keepCaptionServer = keepCaptionModel
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let slim = "ghcr.io/rationallyprime/concept-captioner-pod-musubi:v0.3.16-20261025"
+        let slim = "ghcr.io/rationallyprime/concept-captioner-pod-musubi:v0.6.0-20261130"
         let captioning = slim + GPUWorkspace.captioningTagSuffix
         #expect(await transport.createdImages == [fromCaptioning || keepCaptionModel ? captioning : slim])
         #expect(session.gpu.rentsCaptionServer == fromCaptioning)
@@ -96,7 +96,7 @@ struct StudioSessionTests {
 
     @Test func vettedPodImageValidationAllowsOnlyOfficialPrefix() {
         #expect(StudioSession.isVettedPodImage(
-            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.3.16-20261025"
+            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0-20261130"
         ))
         #expect(StudioSession.isVettedPodImage(
             "ghcr.io/rationallyprime/concept-captioner-pod-ltx:v0.6.0-captioning"
