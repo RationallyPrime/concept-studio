@@ -140,6 +140,25 @@ asleep. The spend figure excludes separately billed saved storage. Existing test
 guard logic, and native provider stop/readback has live evidence; physical sleep behavior,
 automatic budget expiry and missing-record discovery at actual launch are not live-verified.
 
+**Pod-side watchdog follow-up, 2026-11-30 (v0.6.0):** `podagent`
+([watchdog.py](../pod/agent/src/podagent/watchdog.py)) and `ConceptStudio`
+([PodWatchdog.swift](../app/Sources/ConceptStudio/GPU/PodWatchdog.swift)) now enforce spending caps
+and idle stops directly on watchdog-capable pods (`GET`/`PUT`/`DELETE /watchdog`, advertised via
+`GET /health` `"watchdog": true`), while keeping Mac-side guards active as a fallback. To enforce
+a strict **Secure Cloud vs. Community Cloud credential trust boundary**, ConceptStudio records
+`cloud: GPUCloud?` on `SavedPod`/`RentedPod` (failing closed when unknown) and transmits the
+RunPod API key via `PUT /watchdog` **only** to verified Secure Cloud pods (omitting it on live
+updates and never baking it into pod creation `env`). On the pod, `runpod_api_key` stays strictly
+in process memory (scrubbed from logs, responses, errors, telemetry, disk and child env) and pod
+self-stop is pinned to RunPod REST v2 `POST https://api.runpod.io/v2/pods/{pod_id}/action`
+(`{"action":"stop"}`, preserving disk). Community Cloud and unknown-cloud pods arm without a
+RunPod key so local GPU services still stop cleanly while the Mac owns pod-level stop. Hard
+spending caps always override idle keep-running and output-custody holds; idle stops yield to
+active non-background services (`tensorboard` and `vllm` are passive) and unsettled outputs.
+Covered by automated Swift/Python suites and a live in-memory wire-contract round-trip; live
+Secure Cloud self-stop awaits rebuilding pod images with the updated agent and running a bounded
+GPU check.
+
 ## ADR-0004 — Delivery of the trained LoRA
 
 **Status: Accepted. Decision date: 2026-10-11.**

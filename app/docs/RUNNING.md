@@ -147,6 +147,18 @@ Import from a folder, selected files, Apple Photos or a Hugging Face imagefolder
 Folder imports include subfolders. Hub imports accept URLs, revisions and subfolders on
 Images and in the new-project flow. **Exclude duplicates…** selects all but the highest-resolution
 copy in each group; inspect the selection before applying it.
+
+Choosing **Apple Photos…** on Images opens ConceptStudio's native album browser (`PHPhotoLibrary`),
+showing non-empty Smart Albums (Recents, Favorites, Selfies, Videos, Screenshots), User Albums,
+nested folders and shared albums, with `All`/`Photos`/`Videos` filters, batch selection and
+optional on-device face matching (**Match `<trigger>` faces**) inside any album. Imported items
+record their album provenance (`Apple Photos · <Album>`). Access uses the sandboxed
+`com.apple.security.personal-information.photos-library` entitlement and asks for Photos permission
+on first open (with a direct System Settings link if denied or restricted). Because macOS 15's
+public PhotoKit API does not expose People & Pets albums, **Use system Photos picker (includes
+People search)** remains one click away in the browser header and permission states whenever you
+want Apple's built-in People search or Limited-access selection without granting full library
+access.
 HEIC and TIFF images become oriented PNG training targets. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
@@ -354,15 +366,35 @@ training. A new run starts a new spend total. Resume keeps the run's cap and add
 cost; raise the cap explicitly before resuming a run that reached it. Either limit stops the
 GPU. Estimates cover GPU time; RunPod bills storage separately.
 
-**Keep ConceptStudio open on an awake Mac while the GPU runs.** The spending and idle guards
-run in the app. The idle clock starts when the cloud GPU's control agent first answers;
-image downloads and boot time do not consume it. Until then, the GPU shows **Starting**.
-The spending limit applies from rental, including startup. **Keep this cloud GPU running while
-idle** turns off the idle stop; the spending limit still applies. App-managed work such as
-dataset publishing holds off the idle stop and restarts the countdown when finished.
-**Stop everything** cancels local work, waits for it to settle and stops the GPU. Close and Quit
-warn while work or a GPU is active, and keep the project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
-appear on Welcome after relaunch, even before a project is opened.
+**Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
+answers (`/health` advertises `"watchdog": true`), ConceptStudio arms the pod's own spending-cap
+and idle watchdog and keeps it in sync on every live change—raising the pod or run budget
+(tightening the active cap to the lower of the two), updating the idle limit (`1–10080` minutes),
+toggling **Keep this cloud GPU running while idle**, starting or finishing app-managed work, and
+tracking output custody.
+
+- **Secure Cloud GPUs** running a watchdog-capable pod image receive your RunPod API key strictly
+  in the control agent's memory (never baked into pod environment variables or written to disk) so
+  the pod enforces spending caps and idle stops directly—even if your Mac sleeps or ConceptStudio
+  closes—stopping local GPU services cleanly first and then stopping the pod while preserving its
+  disk.
+- **Community Cloud GPUs** (and unknown-cloud pods) never receive your RunPod API key; the pod
+  watchdog arms without a key to stop local GPU services on limit or idle, while your Mac remains
+  responsible for stopping the pod. Older pod images without `/watchdog` also enforce stops from
+  your Mac.
+- **Keep ConceptStudio open on an awake Mac** whenever pod self-stop is not active; the Mac-side
+  spending and idle guards stay active as a belt-and-suspenders fallback in every mode.
+
+The idle clock starts when the cloud GPU's control agent first answers; image downloads and boot
+time do not consume it. Until then, the GPU shows **Starting**. The spending limit applies from
+rental, including startup, and a hard spending cap always overrides **Keep this cloud GPU running
+while idle** and unsettled-output holds to prevent runaway billing. Output custody (unsaved or
+unsettled results) and app-managed work such as dataset publishing hold off the **idle** stop and
+restart the countdown when finished. **Stop everything** cancels local work, waits for it to settle
+and stops the GPU. Close and Quit warn while work or a GPU is active—keeping Stop as the default
+choice and stating whether pod self-stop is armed or Mac-enforced—and keep the project open until a
+requested stop is confirmed. A saved running GPU's cost and Stop controls appear on Welcome after
+relaunch, even before a project is opened.
 
 Stopping clears temporary container storage, keeps the persistent pod disk or network volume,
 and leaves storage billing active. A stopped GPU can stay in the kept list while you rent
@@ -486,8 +518,10 @@ using the offline demo and isolated preferences. It leaves the desktop untouched
 running app to check keyboard navigation, VoiceOver, titlebars and native vibrancy. Ordinary
 `swift test` skips this render pass.
 
-`app/ConceptStudio.entitlements` declares the sandbox, user-selected read/write access,
-security-scoped bookmarks and network-client access. The bundle includes its Photos usage
-description. Sign-in callbacks listen on `127.0.0.1` and close on completion, cancellation or
-timeout. Follow [Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
+`app/ConceptStudio.entitlements` declares the sandbox (`com.apple.security.app-sandbox`),
+user-selected read/write access, security-scoped bookmarks, Photos library access
+(`com.apple.security.personal-information.photos-library`) and network client/server access. The
+bundle includes its `NSPhotoLibraryUsageDescription` usage string. Sign-in callbacks listen on
+`127.0.0.1` and close on completion, cancellation or timeout. Follow
+[Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
 when preparing a release.

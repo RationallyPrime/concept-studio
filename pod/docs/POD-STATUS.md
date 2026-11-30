@@ -6,6 +6,40 @@ the current tags, exact registry digests, compressed sizes and build source. The
 contract is [POD-SPEC.md](POD-SPEC.md); [APP-STATUS](../../app/docs/APP-STATUS.md) records the
 native app's completed workflows.
 
+## Pod-side spending-cap and idle watchdog (v0.6.0), 2026-11-30
+
+**`podagent` and `podctl` now implement pod-side spending-cap and idle-stop enforcement**
+([POD-SPEC.md](POD-SPEC.md) §2.3, §2.15, §8):
+
+- `GET /health` advertises `"watchdog": true` for backward-compatible client detection.
+- Bearer-authenticated `GET /watchdog`, `PUT /watchdog` (`extra="forbid"`) and `DELETE /watchdog`
+  (rejecting TensorBoard cookies) arm, update and disarm the guard at runtime; `podctl watchdog
+  {status, arm, disarm}` provides matching CLI controls (reading the RunPod key from an env var,
+  never argv).
+- **Security and custody invariants:** `runpod_api_key` stays strictly in process memory (scrubbed
+  from repr, logs, HTTP responses, telemetry spans, validation/stop errors, disk and child process
+  env). `pod_id` is strictly validated, and production self-stop is pinned to RunPod REST v2
+  `POST https://api.runpod.io/v2/pods/{pod_id}/action` (`{"action":"stop"}`, preserving disk,
+  `follow_redirects=False`, `trust_env=False`). Hard spending caps always override
+  `keep_running_when_idle`, `outputs_unsettled` and active services; idle timeouts stop only when
+  not kept running, outputs are settled, no upload is active, and no active non-background service
+  is running (`tensorboard` and `vllm` are passive). Without `runpod_api_key`
+  (`can_self_stop_pod=false`), local GPU services still stop cleanly.
+- **Automated verification (`candidate-v0.6.0-c0`, `af6b70e`, base `95868a3`):**
+  - `pod/agent`: **883 passed** (`uv run --extra pod pytest`, 1 warning), Ruff 0.17.2 check/format
+    clean (48 files), ty 0.0.91 clean.
+  - `pod/podctl`: **129 passed** (`uv run pytest`), Ruff 0.17.2 check/format clean (5 files),
+    ty 0.0.91 clean.
+  - `pod/scripts`: **412 passed**, Ruff 0.17.2 check/format clean (27 files).
+  - Combined release gate: **1,272 Swift** + **113 root Python** tests (total **2,809 passing
+    automated tests**), SwiftLint 0.65.1 strict 0 violations, SwiftFormat 0.64.1 0 issues, plus
+    live in-memory FastAPI `TestClient` ↔ Swift `JSONDecoder` `/watchdog` wire-contract round-trip
+    (0 mismatches across all 8 states/payloads, 409 `watchdog_stopping`, 422 extra-field rejection
+    and secret non-leakage).
+- **Live evidence boundary:** Source- and offline-verified only. Published GHCR pod images do not
+  yet include `/watchdog`; live Secure Cloud self-stop awaits rebuilding and publishing updated
+  pod images followed by a bounded GPU check.
+
 ## Current services and follow-up verification
 
 - **Control agent:** authenticated GPU inventory, topology, service supervision, logs and

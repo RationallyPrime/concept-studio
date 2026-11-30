@@ -6,12 +6,60 @@ The [Qwen-Image-2.1 run](#end-to-end-run-through-the-app-2026-10-14) trained for
 in 1 h 19 min at US$3.99 of GPU cost**. The signed, notarised app handled the full workflow,
 including regularisation, REPA, private publication and automatic idle stop.
 
-Updated 2026-10-25. The shared model table lists **25 models and 26 model/trainer pairings**,
-including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI Toolkit
-pairing; the other unverified models remain under Advanced user. The default GPU images
+Updated 2026-11-30 (`v0.6.0`). The shared model table lists **25 models and 26 model/trainer
+pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
+Toolkit pairing; the other unverified models remain under Advanced user. The default GPU images
 include SeedVR2 restoration and report the services each image can run.
 [Get started](RUNNING.md), explore [captioning](CORE-STATUS.md) and
 [GPU services](../../pod/docs/POD-STATUS.md), or see [published images](../../pod/images/README.md).
+
+## Pod-side spending watchdog and native Apple Photos browser (v0.6.0), 2026-11-30
+
+**Spending caps and idle stops now run directly on watchdog-capable Secure Cloud GPUs, and Apple
+Photos opens inside a native album browser with optional on-device face matching.**
+
+- **Pod-side spending-cap and idle watchdog:** ConceptStudio detects `GET /health` `"watchdog": true`
+  and arms `PUT /watchdog` as soon as the control agent answers, keeping budgets (tightening to the
+  lower of pod cap and active run cap), idle timeouts (`1–10080` minutes), keep-running toggles,
+  output-custody holds and Mac activity synced live. **Trust boundary:** `SavedPod`/`RentedPod`
+  track `cloud: GPUCloud?` (failing closed when unknown) and pass `runpod_api_key` strictly to
+  verified Secure Cloud pods (in agent memory only, omitted on live updates, never in pod creation
+  env). Community Cloud and unknown-cloud pods arm without a RunPod key so local GPU services stop
+  cleanly while the Mac owns pod-level stops; Mac-side enforcement stays active as a fallback in
+  all modes, and UI/quit copy reflects actual protection status with Stop remaining the default.
+- **Native Apple Photos browser (`PHPhotoLibrary`):** **Apple Photos…** on Images opens a native
+  album browser covering Smart Albums (Recents, Favorites, Selfies, Videos, Screenshots), User
+  Albums, nested folders and shared albums, with `All`/`Photos`/`Videos` filtering, batch
+  selection, album provenance (`Apple Photos · <Album>`), and optional on-device SFace face
+  matching (**Match `<trigger>` faces**) inside any album. `app/ConceptStudio.entitlements` adds
+  `com.apple.security.personal-information.photos-library`. Verified macOS 15 public PhotoKit SDK
+  boundary: `Photos.framework` exposes no `PHPerson`, `PHFace`, or People & Pets smart album, so
+  Apple's out-of-process `PhotosPicker` (**Use system Photos picker (includes People search)**)
+  stays one click away in the sheet header and permission states.
+
+**Automated verification (`candidate-v0.6.0-c0`, `af6b70e`, base `95868a3` — 2,809 passing tests):**
+
+- **Swift (`app` + `PrevisCore`, unfiltered):** **1,272 passed** (0 failures) —
+  `ConceptCoreTests` 276, `ConceptStudioTests` 697, `ShotsMediaTests` 110, `PrevisCore` 189
+  (5 env-gated Blockout/timing tests skipped).
+- **Python:** `pod/agent` **883 passed**, `pod/podctl` **129 passed**, `pod/scripts` **412 passed**,
+  root Python **113 passed** (3 skipped for optional `datasets`).
+- **Pinned static checks (`mise exec`):** SwiftLint 0.65.1 strict (`0 violations` in 476 files),
+  SwiftFormat 0.64.1 lint (`0/476` files require formatting), Ruff 0.17.2 check/format and ty 0.0.91
+  clean across all Python trees.
+- **Cross-language wire-contract check:** Live in-memory FastAPI `TestClient` ↔ Swift `JSONDecoder`
+  round-trip across all 8 `/watchdog` states/payloads, 409 `watchdog_stopping`, 422 extra-field
+  rejection and secret non-leakage passed with 0 mismatches.
+- **Signed/sandboxed debug bundle:** `scripts/build-app.sh debug` signed with Apple Development,
+  verified with `codesign --verify --strict --verbose=2`, with both
+  `com.apple.security.app-sandbox` and `com.apple.security.personal-information.photos-library`
+  confirmed embedded.
+
+**Live evidence boundary:** These are automated source, wire-contract and signed-bundle checks, not
+live GPU or desktop walkthrough proof. Live Secure Cloud pod self-stop awaits rebuilding/publishing
+pod images with the updated `podagent` and running a bounded GPU check; live `PHPhotoLibrary`
+permission prompts, iCloud asset downloads and desktop interaction await a desktop walkthrough on
+the signed build.
 
 ## Trainer choice, portable comparisons and full-size media, 2026-10-25
 
@@ -327,10 +375,13 @@ name collisions and the app's GPU flow; light/dark renders cover selection and r
 - **Manage projects and storage.** Recent projects retain recoverable entries after access failures.
   Storage controls report usage and clean completed datasets while retaining active inputs and the
   last three resumable datasets. A pruned Hub dataset is restored from its saved exact revision.
-- **Control GPU cost and output custody.** Budget and idle stops, startup reconciliation and
-  pending-output guards run in the Mac app. RunPod secrets deliver Hub and agent credentials to
-  the pod through secret references. Project-contained skills and CLI-compatible job/sidecar
-  formats keep work portable.
+- **Control GPU cost and output custody.** Watchdog-capable Secure Cloud pods enforce spending
+  caps and idle stops directly on the pod (using an in-memory RunPod key, never in pod env or
+  disk); Community Cloud pods arm local service shutdown only while the Mac enforces pod-level
+  stops, and Mac-side guards, startup reconciliation and pending-output checks stay active as a
+  fallback across all modes. RunPod secrets deliver Hub and agent credentials to the pod through
+  secret references. Project-contained skills and CLI-compatible job/sidecar formats keep work
+  portable.
 
 ## Exercised in the native window
 
@@ -356,6 +407,7 @@ Keyboard controls and downloaded media passed the
 
 | Gate | Passing checks |
 | --- | --- |
+| v0.6.0 watchdog & Apple Photos (`af6b70e`), 2026-11-30 | 1,272 Swift (276 Core, 697 Studio, 110 ShotsMedia, 189 PrevisCore); 883 agent, 129 podctl, 412 pod scripts, 113 root Python (2,809 total); SwiftLint 0.65.1 strict, SwiftFormat 0.64.1, Ruff 0.17.2, ty 0.0.91 clean; live Swift↔Python `/watchdog` round-trip; signed/sandboxed debug bundle verified |
 | Local Mapping, photo controls and reports, 2026-10-22 | 399 app + 267 core Swift tests; 753 agent + 375 pod-script tests; strict lint, format and type checks; native signed packaging and four-size/appearance UI renders |
 | Walkthrough/glossary integration, 2026-10-12 | 550 Swift: 289 app + 261 Core; 118 Python reference; 315 pod scripts |
 | Walkthrough/H3/help, 2026-10-11 | 498 Swift: 238 app in 39 suites + 260 Core in 38 suites; 117 Python reference |
@@ -436,9 +488,11 @@ status, and a labelled run budget (PR #17).
 - Record human VoiceOver navigation and signed-build Photos/bookmark behavior across rebuilds.
 - Publish a public download. Developer ID signing, notarisation and stapling are complete.
 
-**Operating requirements:** keep ConceptStudio running and the Mac awake for budget and idle
-stops. Startup reconciliation resumes these guards. Stopped GPU storage continues to accrue
-storage charges. [RUNNING.md](RUNNING.md) covers account, cost and storage operation.
+**Operating requirements:** Secure Cloud GPUs running a watchdog-capable pod image enforce
+spending caps and idle stops on the pod even if the Mac sleeps; keep ConceptStudio running and the
+Mac awake for Community Cloud GPUs and older pod images (and as a fallback). Startup reconciliation
+resumes these guards. Stopped GPU storage continues to accrue storage charges.
+[RUNNING.md](RUNNING.md) covers account, cost and storage operation.
 
 ## Unlocked-Mac follow-up, 2026-10-11
 
