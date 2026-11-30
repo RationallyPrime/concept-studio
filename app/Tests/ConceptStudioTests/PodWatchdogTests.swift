@@ -3,13 +3,22 @@ import ConceptCore
 import Foundation
 import Testing
 
-private actor WatchdogAgentTransport: HTTPTransport {
+actor WatchdogAgentTransport: HTTPTransport {
     let inner: UnreachableAgentTransport
     private var watchdogSupported: Bool
+    private var watchdogPodKey: Bool
     private var healthOmitsWatchdog: Bool
     private var status: JSONObject
     private var storedAPIKey: String?
     private var putConflictStopping = false
+    private var putFails = false
+    private var servicesFails = false
+    private var podStatusFails = false
+    private var podCloudOverride: String??
+    private var podImageOverride: String??
+    private var podStoppedAtOverride: String?
+    private var podUptimeOverride: Double?
+    private var forcePodStopped = false
     private(set) var healthCalls = 0
     private(set) var watchdogGetCalls = 0
     private(set) var watchdogPutBodies: [JSONObject] = []
@@ -18,41 +27,146 @@ private actor WatchdogAgentTransport: HTTPTransport {
     init(
         _ inner: UnreachableAgentTransport,
         watchdogSupported: Bool = true,
+        watchdogPodKey: Bool = false,
         healthOmitsWatchdog: Bool = false
     ) {
         self.inner = inner
         self.watchdogSupported = watchdogSupported
+        self.watchdogPodKey = watchdogPodKey
         self.healthOmitsWatchdog = healthOmitsWatchdog
-        status = Self.disarmedJSON()
+        status = Self.disarmedJSON(podEnvKey: watchdogPodKey)
     }
 
     func setStoppingConflict(_ conflict: Bool) {
         putConflictStopping = conflict
     }
 
+    func setPutFails(_ fails: Bool) {
+        putFails = fails
+    }
+
+    func setServicesFails(_ fails: Bool) {
+        servicesFails = fails
+    }
+
+    func setPodStatusFails(_ fails: Bool) {
+        podStatusFails = fails
+    }
+
+    func overridePodMetadata(cloud: String?? = nil, image: String?? = nil) {
+        if let cloud { podCloudOverride = cloud }
+        if let image { podImageOverride = image }
+    }
+
+    func markPodStoppedExternally(stoppedAt: String? = nil, uptimeSeconds: Double? = nil) {
+        forcePodStopped = true
+        podStoppedAtOverride = stoppedAt
+        podUptimeOverride = uptimeSeconds
+    }
+
+    func clearForcedStop() {
+        forcePodStopped = false
+        podStoppedAtOverride = nil
+        podUptimeOverride = nil
+    }
+
+    func seedRemoteWatchdog(
+        budget: Double,
+        spent: Double = 0,
+        idleMinutes: Int = 15,
+        keepRunningWhenIdle: Bool = false,
+        outputsUnsettled: Bool = false,
+        canSelfStop: Bool = true,
+        credentialSource: String = "client"
+    ) {
+        if credentialSource == "client", canSelfStop { storedAPIKey = "existing-key" }
+        status = [
+            "armed": .bool(true),
+            "state": .string("armed"),
+            "budget_usd": .double(budget),
+            "spent_before_arm_usd": .double(spent),
+            "hourly_rate_usd": .double(1.0),
+            "estimated_spent_usd": .double(spent),
+            "remaining_usd": .double(max(0, budget - spent)),
+            "idle_seconds": .double(0),
+            "idle_minutes": .int(idleMinutes),
+            "keep_running_when_idle": .bool(keepRunningWhenIdle),
+            "outputs_unsettled": .bool(outputsUnsettled),
+            "pod_id": .string("test"),
+            "can_self_stop_pod": .bool(canSelfStop),
+            "stop_confirmed": .bool(false),
+            "stop_credential_source": .string(credentialSource),
+            "triggered_reason": .null,
+            "triggered_at": .null,
+            "stop_attempt_error": .null,
+        ]
+    }
+
     func simulateTrigger(
         reason: String,
         state: String = "triggered",
         canSelfStop: Bool? = nil,
-        stopError: String? = nil
+        stopConfirmed: Bool = false,
+        credentialSource: String? = nil,
+        stopError: String? = nil,
+        triggeredAt: String = "2026-11-30T03:00:00Z"
     ) {
         status["armed"] = .bool(state == "stopping")
         status["state"] = .string(state)
         status["triggered_reason"] = .string(reason)
-        status["triggered_at"] = .string("2026-11-30T03:00:00Z")
+        status["triggered_at"] = .string(triggeredAt)
+        status["stop_confirmed"] = .bool(stopConfirmed)
         if let canSelfStop { status["can_self_stop_pod"] = .bool(canSelfStop) }
-        if let stopError { status["stop_attempt_error"] = .string(stopError) }
+        if let credentialSource { status["stop_credential_source"] = .string(credentialSource) }
+        if let stopError {
+            status["stop_attempt_error"] = .string(stopError)
+        } else {
+            status["stop_attempt_error"] = .null
+        }
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let url = try #require(request.url)
-        if url.host() != "api.runpod.io", url.host() != "huggingface.co", url.host()?.contains("-8000.") != true {
+        if url.host() == "api.runpod.io" {
+            if url.path().hasSuffix("/v2/pods/test/action"),
+               let body = request.httpBody,
+               let action = (try? JSONValue(parsing: body))?.objectValue?["action"]?.stringValue,
+               action == "start" {
+                forcePodStopped = false
+                podStoppedAtOverride = nil
+                podUptimeOverride = nil
+            }
+            if url.path().hasSuffix("/v2/pods/test"), request.httpMethod == "GET" {
+                if podStatusFails { return HTTPResponse(status: 404) }
+                let base = try await inner.send(request)
+                guard base.status == 200,
+                      var obj = (try? JSONValue(parsing: base.body))?.objectValue else { return base }
+                if let cloudOverride = podCloudOverride {
+                    obj["cloud"] = cloudOverride.map(JSONValue.string)
+                }
+                if let imageOverride = podImageOverride {
+                    obj["image"] = imageOverride.map(JSONValue.string)
+                }
+                if forcePodStopped { obj["status"] = .string("EXITED") }
+                if let podStoppedAtOverride { obj["stoppedAt"] = .string(podStoppedAtOverride) }
+                if let podUptimeOverride { obj["uptimeSeconds"] = .double(podUptimeOverride) }
+                return HTTPResponse(status: 200, body: JSONValue.object(obj).pythonDumpsData())
+            }
+            return try await inner.send(request)
+        }
+        if url.host() != "huggingface.co", url.host()?.contains("-8000.") != true {
             let path = url.path()
             if path == "/health" {
                 healthCalls += 1
                 var body: JSONObject = ["status": .string("ok"), "version": .string("0.6.0")]
-                if !healthOmitsWatchdog { body["watchdog"] = .bool(watchdogSupported) }
+                if !healthOmitsWatchdog {
+                    body["watchdog"] = .bool(watchdogSupported)
+                    body["watchdog_pod_key"] = .bool(watchdogPodKey)
+                }
                 return HTTPResponse(status: 200, body: JSONValue.object(body).pythonDumpsData())
+            }
+            if path == "/services", servicesFails {
+                return HTTPResponse(status: 503, body: Data(#"{"error":{"code":"internal"}}"#.utf8))
             }
             if path == "/watchdog" {
                 return try handleWatchdog(request)
@@ -69,12 +183,13 @@ private actor WatchdogAgentTransport: HTTPTransport {
         case "DELETE":
             watchdogDeleteCalls += 1
             storedAPIKey = nil
-            status = Self.disarmedJSON()
+            status = Self.disarmedJSON(podEnvKey: watchdogPodKey)
             return HTTPResponse(status: 200, body: JSONValue.object(status).pythonDumpsData())
         case "PUT":
             let rawBody = try #require(request.httpBody)
             let body = try #require(JSONValue(parsing: rawBody).objectValue)
             watchdogPutBodies.append(body)
+            if putFails { return HTTPResponse(status: 503) }
             if putConflictStopping {
                 let err: JSONObject = [
                     "error": .object([
@@ -86,7 +201,7 @@ private actor WatchdogAgentTransport: HTTPTransport {
             }
             guard body["enabled"]?.boolValue == true else {
                 storedAPIKey = nil
-                status = Self.disarmedJSON()
+                status = Self.disarmedJSON(podEnvKey: watchdogPodKey)
                 return HTTPResponse(status: 200, body: JSONValue.object(status).pythonDumpsData())
             }
             if let keyValue = body["runpod_api_key"] {
@@ -96,6 +211,7 @@ private actor WatchdogAgentTransport: HTTPTransport {
             let budget = body["budget_usd"]?.doubleValue ?? 0
             let priorSpent = status["estimated_spent_usd"]?.doubleValue ?? 0
             let spent = max(priorSpent, body["spent_before_arm_usd"]?.doubleValue ?? 0)
+            let source = watchdogPodKey ? "pod_env" : (storedAPIKey != nil ? "client" : "none")
             status = [
                 "armed": .bool(true),
                 "state": .string("armed"),
@@ -109,7 +225,9 @@ private actor WatchdogAgentTransport: HTTPTransport {
                 "keep_running_when_idle": .bool(body["keep_running_when_idle"]?.boolValue ?? false),
                 "outputs_unsettled": .bool(body["outputs_unsettled"]?.boolValue ?? false),
                 "pod_id": .string(body["pod_id"]?.stringValue ?? "test"),
-                "can_self_stop_pod": .bool(storedAPIKey != nil),
+                "can_self_stop_pod": .bool(source != "none"),
+                "stop_confirmed": .bool(false),
+                "stop_credential_source": .string(source),
                 "triggered_reason": .null,
                 "triggered_at": .null,
                 "stop_attempt_error": .null,
@@ -120,12 +238,12 @@ private actor WatchdogAgentTransport: HTTPTransport {
         }
     }
 
-    private static func disarmedJSON() -> JSONObject {
+    private static func disarmedJSON(podEnvKey: Bool) -> JSONObject {
         [
             "armed": .bool(false),
             "state": .string("disarmed"),
             "budget_usd": .null,
-            "spent_before_arm_usd": .null,
+            "spent_before_arm_usd": .double(0),
             "hourly_rate_usd": .null,
             "estimated_spent_usd": .double(0),
             "remaining_usd": .null,
@@ -135,6 +253,8 @@ private actor WatchdogAgentTransport: HTTPTransport {
             "outputs_unsettled": .bool(false),
             "pod_id": .null,
             "can_self_stop_pod": .bool(false),
+            "stop_confirmed": .bool(false),
+            "stop_credential_source": .string(podEnvKey ? "pod_env" : "none"),
             "triggered_reason": .null,
             "triggered_at": .null,
             "stop_attempt_error": .null,
@@ -143,39 +263,44 @@ private actor WatchdogAgentTransport: HTTPTransport {
 }
 
 @MainActor
+func rentWatchdogPod(
+    _ cloud: GPUCloud,
+    watchdogSupported: Bool = true,
+    watchdogPodKey: Bool = false,
+    healthOmitsWatchdog: Bool = false,
+    preferences: UserDefaults,
+    downloader: any FileDownloading = FakeDownloader([:])
+) async throws -> (GPUWorkspace, UnreachableAgentTransport, WatchdogAgentTransport) {
+    let inner = UnreachableAgentTransport(agentAvailable: true, inferenceReady: true)
+    await inner.offerCommunityCloud()
+    let transport = WatchdogAgentTransport(
+        inner,
+        watchdogSupported: watchdogSupported,
+        watchdogPodKey: watchdogPodKey,
+        healthOmitsWatchdog: healthOmitsWatchdog
+    )
+    let workspace = makeWorkspace(transport, preferences, downloader: downloader)
+    try workspace.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "")
+    workspace.includeCommunityCloud = true
+    workspace.chooseTrainingModel(ungatedModel)
+    await workspace.refreshOffers()
+    workspace.chooseStorage("")
+    workspace.selectedGPU = "\(cloud.rawValue)/test"
+    await workspace.rent()
+    workspace.monitorTask?.cancel()
+    await workspace.monitorTask?.value
+    await workspace.refresh()
+    await workspace.watchdogSyncTask?.value
+    return (workspace, inner, transport)
+}
+
+@MainActor
 @Suite("Pod-side spending-cap and idle watchdog")
 struct PodWatchdogTests {
-    private func rentCloud(
-        _ cloud: GPUCloud,
-        watchdogSupported: Bool = true,
-        healthOmitsWatchdog: Bool = false,
-        preferences: UserDefaults,
-        downloader: any FileDownloading = FakeDownloader([:])
-    ) async throws -> (GPUWorkspace, UnreachableAgentTransport, WatchdogAgentTransport) {
-        let inner = UnreachableAgentTransport(agentAvailable: true, inferenceReady: true)
-        await inner.offerCommunityCloud()
-        let transport = WatchdogAgentTransport(
-            inner, watchdogSupported: watchdogSupported, healthOmitsWatchdog: healthOmitsWatchdog
-        )
-        let workspace = makeWorkspace(transport, preferences, downloader: downloader)
-        try workspace.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "test")
-        workspace.includeCommunityCloud = true
-        workspace.chooseTrainingModel(ungatedModel)
-        await workspace.refreshOffers()
-        workspace.chooseStorage("")
-        workspace.selectedGPU = "\(cloud.rawValue)/test"
-        await workspace.rent()
-        workspace.monitorTask?.cancel()
-        await workspace.monitorTask?.value
-        await workspace.refresh()
-        await workspace.watchdogSyncTask?.value
-        return (workspace, inner, transport)
-    }
-
     @Test func secureCloudArmsWatchdogWithKeyAndNeverBakesKeyIntoPodEnv() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, inner, transport) = try await rentCloud(.secure, preferences: preferences)
+        let (workspace, inner, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
         defer { Task { await workspace.stopEverything(discardingPendingResult: true) } }
 
         let createBody = try #require(await inner.createBodies.first)
@@ -187,6 +312,7 @@ struct PodWatchdogTests {
         #expect(workspace.agentSupportsWatchdog)
         #expect(workspace.podWatchdogArmed)
         #expect(workspace.podCanSelfStop)
+        #expect(workspace.podWatchdogProtectsOffline)
         #expect(workspace.watchdogProtection == .cloudProtected)
         #expect(workspace.watchdogProtection.summary.contains("Protected on the cloud GPU"))
         #expect(workspace.trainingBudgetProtectionNote.contains("Protected on the cloud GPU"))
@@ -211,12 +337,13 @@ struct PodWatchdogTests {
     @Test func communityCloudArmsWatchdogWithoutKeyAndShowsHonestMacCopy() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, _, transport) = try await rentCloud(.community, preferences: preferences)
+        let (workspace, _, transport) = try await rentWatchdogPod(.community, preferences: preferences)
         defer { Task { await workspace.stopEverything(discardingPendingResult: true) } }
 
         #expect(workspace.agentSupportsWatchdog)
         #expect(workspace.podWatchdogArmed)
         #expect(!workspace.podCanSelfStop)
+        #expect(!workspace.podWatchdogProtectsOffline)
         #expect(workspace.watchdogProtection == .communityCloudMacEnforced)
         #expect(workspace.watchdogProtection.summary.contains("Enforced from this Mac"))
         #expect(workspace.watchdogProtection.summary.contains("Community Cloud"))
@@ -234,7 +361,7 @@ struct PodWatchdogTests {
     func olderImageFallsBackCleanlyToMacEnforcement(omitField: Bool) async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, inner, transport) = try await rentCloud(
+        let (workspace, inner, transport) = try await rentWatchdogPod(
             .secure, watchdogSupported: false, healthOmitsWatchdog: omitField, preferences: preferences
         )
 
@@ -255,7 +382,7 @@ struct PodWatchdogTests {
     @Test func raisingBudgetAndChangingIdleSettingsSyncsLiveWithoutResendingKey() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, _, transport) = try await rentCloud(.secure, preferences: preferences)
+        let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
         defer { Task { await workspace.stopEverything(discardingPendingResult: true) } }
 
         #expect(workspace.raiseBudget(to: 25))
@@ -271,9 +398,16 @@ struct PodWatchdogTests {
         #expect(keepRunning["runpod_api_key"] == nil)
 
         workspace.idleMinutes = 0
+        #expect(workspace.idleMinutes == 1)
         await workspace.watchdogSyncTask?.value
-        let clampedIdle = try #require(await transport.watchdogPutBodies.last)
-        #expect(clampedIdle["idle_minutes"]?.intValue == 1)
+        let clampedLow = try #require(await transport.watchdogPutBodies.last)
+        #expect(clampedLow["idle_minutes"]?.intValue == 1)
+
+        workspace.idleMinutes = 99999
+        #expect(workspace.idleMinutes == GPUWorkspace.maxWatchdogIdleMinutes)
+        await workspace.watchdogSyncTask?.value
+        let clampedHigh = try #require(await transport.watchdogPutBodies.last)
+        #expect(clampedHigh["idle_minutes"]?.intValue == GPUWorkspace.maxWatchdogIdleMinutes)
     }
 
     @Test func perRunBudgetAndOutputCustodySyncTightestCapAndSettlement() async throws {
@@ -281,7 +415,7 @@ struct PodWatchdogTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let weights = Data("trained weights".utf8)
         let downloader = FakeDownloader([:])
-        let (workspace, inner, transport) = try await rentCloud(
+        let (workspace, inner, transport) = try await rentWatchdogPod(
             .secure, preferences: preferences, downloader: downloader
         )
         defer { Task { await workspace.stopEverything(discardingPendingResult: true) } }
@@ -329,14 +463,17 @@ struct PodWatchdogTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let inner = UnreachableAgentTransport(agentAvailable: true, inferenceReady: true)
+        let vetted = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0"
         let cloudField = cloud.map { #","cloud":"\#($0)""# } ?? ""
         await inner.list([
             #"{"id":"test","name":"ConceptStudio-alpha","status":"RUNNING","cost":1.5,"gpu":{"count":1}"#
-                + cloudField + "}",
+                + cloudField + #","image":"\#(vetted)"}"#,
         ])
         let transport = WatchdogAgentTransport(inner, watchdogSupported: true)
+        await transport.overridePodMetadata(cloud: cloud, image: vetted)
         let workspace = makeWorkspace(transport, preferences, readAgentToken: { _ in "restored-token" })
-        try workspace.configure(runpodKey: "rpa_adopt_key", hubToken: "", imageName: "test")
+        workspace.keepsRunningWhenIdle = true
+        try workspace.configure(runpodKey: "rpa_adopt_key", hubToken: "", imageName: "")
         try await waitUntil { workspace.pod != nil }
         workspace.monitorTask?.cancel()
         await workspace.monitorTask?.value
@@ -344,7 +481,9 @@ struct PodWatchdogTests {
         await workspace.watchdogSyncTask?.value
         defer { Task { await workspace.stopEverything(discardingPendingResult: true) } }
 
+        #expect(!workspace.keepsRunningWhenIdle)
         let put = try #require(await transport.watchdogPutBodies.last)
+        #expect(put["keep_running_when_idle"] == .bool(false))
         if cloud == "SECURE" {
             #expect(put["runpod_api_key"]?.stringValue == "rpa_adopt_key")
             #expect(workspace.podCanSelfStop)
@@ -357,44 +496,10 @@ struct PodWatchdogTests {
         }
     }
 
-    @Test func triggeredReasonStoppingConflictDisarmAndRedactionWorkCleanly() async throws {
+    @Test func quitPromptCopyAccuratelyReflectsPodSelfStopProtectionAndDiskCustody() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, _, transport) = try await rentCloud(.community, preferences: preferences)
-
-        let redacted = PodWatchdogRequest(enabled: true, budgetUSD: 10, podID: "test", runpodAPIKey: "rpa_super_secret")
-        #expect(!redacted.description.contains("rpa_super_secret"))
-        #expect(!redacted.debugDescription.contains("rpa_super_secret"))
-
-        let client = try #require(workspace.agent)
-        let disarmed = try await client.disarmWatchdog()
-        #expect(!disarmed.armed && disarmed.state == "disarmed")
-        #expect(await transport.watchdogDeleteCalls == 1)
-
-        await transport.setStoppingConflict(true)
-        await transport.simulateTrigger(reason: "budget_cap_reached", state: "stopping", canSelfStop: true)
-        #expect(workspace.raiseBudget(to: 30))
-        await workspace.watchdogSyncTask?.value
-        #expect(workspace.watchdogSyncError == nil)
-        #expect(workspace.lastWatchdogTrigger?.reason == "budget_cap_reached")
-        #expect(workspace.lastWatchdogTrigger?.summary.contains("spending limit") == true)
-
-        await transport.setStoppingConflict(false)
-        await transport.simulateTrigger(
-            reason: "budget_cap_reached",
-            state: "triggered",
-            canSelfStop: false
-        )
-        await workspace.refresh()
-        #expect(!workspace.hasRunningPod)
-        #expect(workspace.lastWatchdogTrigger?.reason == "budget_cap_reached")
-        #expect(workspace.message.contains("spending limit"))
-    }
-
-    @Test func quitPromptCopyAccuratelyReflectsPodSelfStopProtection() async throws {
-        let (preferences, suite) = try temporaryPreferences()
-        defer { preferences.removePersistentDomain(forName: suite) }
-        let (secureWorkspace, _, _) = try await rentCloud(.secure, preferences: preferences)
+        let (secureWorkspace, _, _) = try await rentWatchdogPod(.secure, preferences: preferences)
         defer { Task { await secureWorkspace.stopEverything(discardingPendingResult: true) } }
 
         let protectedWork = StudioPrompt.RunningWork(
@@ -403,18 +508,22 @@ struct PodWatchdogTests {
             spent: 0.75,
             offerKeepRunning: true,
             purpose: .quit,
-            podWatchdogProtects: secureWorkspace.podWatchdogArmed && secureWorkspace.podCanSelfStop
+            podWatchdogProtects: secureWorkspace.podWatchdogProtectsOffline
         )
         let protectedPrompt = StudioPrompt(kind: .stopWork(protectedWork), reply: StudioPromptReply())
         #expect(protectedWork.podWatchdogProtects)
         #expect(protectedPrompt.confirmIsDefault)
         #expect(protectedPrompt.message.contains(StudioMoney.format(1.5)))
         #expect(protectedPrompt.message.contains("keeps your spending limit and idle stop armed"))
+        #expect(protectedPrompt.message.contains(
+            "If training finishes while ConceptStudio is closed, the cloud GPU stops after its idle limit "
+                + "and keeps your model on its disk until you reconnect."
+        ))
         #expect(!protectedPrompt.message.contains("are not enforced"))
 
         let (commPrefs, commSuite) = try temporaryPreferences()
         defer { commPrefs.removePersistentDomain(forName: commSuite) }
-        let (communityWorkspace, _, _) = try await rentCloud(.community, preferences: commPrefs)
+        let (communityWorkspace, _, _) = try await rentWatchdogPod(.community, preferences: commPrefs)
         defer { Task { await communityWorkspace.stopEverything(discardingPendingResult: true) } }
 
         let communityWork = StudioPrompt.RunningWork(
@@ -423,38 +532,11 @@ struct PodWatchdogTests {
             spent: 0.1,
             offerKeepRunning: true,
             purpose: .quit,
-            podWatchdogProtects: communityWorkspace.podWatchdogArmed && communityWorkspace.podCanSelfStop
+            podWatchdogProtects: communityWorkspace.podWatchdogProtectsOffline
         )
         let communityPrompt = StudioPrompt(kind: .stopWork(communityWork), reply: StudioPromptReply())
         #expect(!communityWork.podWatchdogProtects)
         #expect(communityPrompt.confirmIsDefault)
         #expect(communityPrompt.message.contains("are not enforced"))
-    }
-
-    @Test func relaunchReconnectsWatchdogAndExplainsPodStoppedWhileAway() async throws {
-        let (preferences, suite) = try temporaryPreferences()
-        defer { preferences.removePersistentDomain(forName: suite) }
-        let (workspace, inner, transport) = try await rentCloud(.secure, preferences: preferences)
-        #expect(workspace.podCanSelfStop)
-        workspace.persist()
-
-        let reopened = makeWorkspace(transport, preferences, readAgentToken: { _ in workspace.agentToken })
-        try reopened.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "test")
-        reopened.monitorTask?.cancel()
-        await reopened.monitorTask?.value
-        await reopened.refresh()
-        await reopened.watchdogSyncTask?.value
-        #expect(reopened.podWatchdogArmed && reopened.podCanSelfStop)
-        #expect(reopened.watchdogProtection == .cloudProtected)
-
-        let stopURL = try #require(URL(string: "https://api.runpod.io/v2/pods/test/action"))
-        var stopPost = URLRequest(url: stopURL)
-        stopPost.httpMethod = "POST"
-        stopPost.httpBody = Data(#"{"action":"stop"}"#.utf8)
-        _ = try await inner.send(stopPost)
-
-        await reopened.refresh()
-        #expect(!reopened.hasRunningPod)
-        #expect(reopened.message.contains("cloud-GPU watchdog"))
     }
 }

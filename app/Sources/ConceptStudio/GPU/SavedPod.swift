@@ -5,6 +5,8 @@ struct SavedPod: Codable {
     var pod: RentedPod
     var started: Date
     var accruedGPUCostUSD = 0.0
+    var lastObservedGPUCostUSD: Double?
+    var lastObservedRunningAt: Date?
     var hourlyRate: Double
     var budget: Double
     var trainer: String
@@ -19,6 +21,8 @@ struct SavedPod: Codable {
     var hubTokenOnPod = true
     var cloud: GPUCloud?
     var podWatchdogSelfStopArmed = false
+    var adoptedPendingWatchdogReconcile = false
+    var adoptedOutputsUnsettled = false
     var lastWatchdogTrigger: PodWatchdogTrigger?
     var networkVolume: GPUVolume?
     var storage: AgentStorageUsage?
@@ -38,12 +42,15 @@ extension SavedPod {
         pod = try values.decode(RentedPod.self, forKey: .pod)
         started = try values.decode(Date.self, forKey: .started)
         accruedGPUCostUSD = try values.decodeIfPresent(Double.self, forKey: .accruedGPUCostUSD) ?? 0
+        lastObservedGPUCostUSD = try values.decodeIfPresent(Double.self, forKey: .lastObservedGPUCostUSD)
+        lastObservedRunningAt = try values.decodeIfPresent(Date.self, forKey: .lastObservedRunningAt)
         hourlyRate = try values.decode(Double.self, forKey: .hourlyRate)
         budget = try values.decode(Double.self, forKey: .budget)
         trainer = try values.decode(String.self, forKey: .trainer)
         rentsCaptionServer = try values.decodeIfPresent(Bool.self, forKey: .rentsCaptionServer) ?? false
         runID = try values.decode(String.self, forKey: .runID)
-        idleMinutes = try values.decodeIfPresent(Int.self, forKey: .idleMinutes) ?? 15
+        let rawIdle = try values.decodeIfPresent(Int.self, forKey: .idleMinutes) ?? 15
+        idleMinutes = GPUWorkspace.normalizedIdleMinutes(rawIdle)
         keepsRunningWhenIdle = try values.decodeIfPresent(Bool.self, forKey: .keepsRunningWhenIdle) ?? false
         agentReadyAt = try values.decodeIfPresent(Date.self, forKey: .agentReadyAt)
         volumeID = try values.decodeIfPresent(String.self, forKey: .volumeID) ?? ""
@@ -51,6 +58,10 @@ extension SavedPod {
         hubTokenOnPod = try values.decodeIfPresent(Bool.self, forKey: .hubTokenOnPod) ?? true
         cloud = try values.decodeIfPresent(String.self, forKey: .cloud).flatMap { GPUCloud(rawValue: $0.uppercased()) }
         podWatchdogSelfStopArmed = try values.decodeIfPresent(Bool.self, forKey: .podWatchdogSelfStopArmed) ?? false
+        adoptedPendingWatchdogReconcile = try values.decodeIfPresent(
+            Bool.self, forKey: .adoptedPendingWatchdogReconcile
+        ) ?? false
+        adoptedOutputsUnsettled = try values.decodeIfPresent(Bool.self, forKey: .adoptedOutputsUnsettled) ?? false
         lastWatchdogTrigger = try values.decodeIfPresent(PodWatchdogTrigger.self, forKey: .lastWatchdogTrigger)
         runpodKey = try values.decodeIfPresent(String.self, forKey: .runpodKey) ?? ""
         networkVolume = try values.decodeIfPresent(GPUVolume.self, forKey: .networkVolume)

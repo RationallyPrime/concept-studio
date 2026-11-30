@@ -178,7 +178,10 @@ final class StudioSession {
     var requestBaseURL = ""
     var criticRequestBaseURL = ""
     var projectState = ProjectAppState()
-    var podImageName = ""
+    var podImageName: String {
+        ""
+    }
+
     var sshPublicKey = ""
     var volumeID = ""
     var projectAccess: URL?

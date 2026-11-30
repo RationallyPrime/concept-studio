@@ -21,53 +21,45 @@ extension GPUWorkspace {
         let startRevision = agentStartRevision
         let resultBefore = result
         let settlementRevision = isBusy ? nil : operationRevision
-        var agentAnswered = false
+        let wasSelfStopArmed = wasPodWatchdogSelfStopArmed
+        let providerStatus: RentedPod
+        do {
+            providerStatus = try await provider.status(id: current.id)
+            try requireCurrentAgentStart(startRevision)
+        } catch is CancellationError {
+            return
+        } catch {
+            try? await enforceLimits()
+            showRefreshFailure(error, for: startRevision)
+            if hasRunningPod { await probeAndSyncWatchdog(for: startRevision) }
+            await stopIfIdle(startRevision: startRevision)
+            return
+        }
+        if !providerStatus.isRunning {
+            let costUncertain = freezePodCost(stoppedStatus: providerStatus)
+            pod = providerStatus
+            persist()
+            notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed, costUncertain: costUncertain)
+            clearRefreshFailure()
+            return
+        }
+        recordVerifiedProviderPod(providerStatus, keyFingerprint: runpodKeyFingerprint)
+        let observedCost = max(saved?.lastObservedGPUCostUSD ?? 0, estimatedPodCost)
+        saved?.lastObservedRunningAt = Date()
+        saved?.lastObservedGPUCostUSD = observedCost
+        updateHourlyRate(providerStatus)
+        pod = providerStatus
+        persist()
         do {
             try await enforceLimits()
             guard hasRunningPod else { clearRefreshFailure(); return }
-            let wasSelfStopArmed = wasPodWatchdogSelfStopArmed
-            let currentStatus = try await provider.status(id: current.id)
-            try requireCurrentAgentStart(startRevision)
-            if !currentStatus.isRunning { freezePodCost() }
-            backfillPodCloud(from: currentStatus)
-            updateHourlyRate(currentStatus)
-            pod = currentStatus
-            persist()
-            guard hasRunningPod else {
-                notePodStoppedExternally(wasSelfStopArmed: wasSelfStopArmed)
-                clearRefreshFailure()
-                return
-            }
             guard let agent else {
                 throw StudioError.message("Open Settings to restore this cloud GPU’s saved connection.")
             }
-            if plan == nil {
-                let currentPlan = try await agent.plan()
-                try noteAgentReady(for: startRevision)
-                plan = currentPlan
-                let currentStorage = try? await agent.storageUsage()
-                try requireCurrentAgentStart(startRevision)
-                storage = currentStorage
-            }
-            let services = try await agent.services()
-            try noteAgentReady(for: startRevision)
-            updateServiceState(services)
-            agentAnswered = true
-            if message.hasPrefix("Your cloud GPU is rented and its control agent is connecting.") {
-                message = "Your cloud GPU is connected and ready. "
-                    + "Its cost is visible below; you can stop it at any time."
-            }
-            let active = services.contains { $0.active && !["tensorboard", "vllm"].contains($0.name) }
-            if active { lastActivity = Date() }
-            updateTrainingService(services)
-            if !runID.isEmpty { try await updateProgress(agent, services: services) }
-            if settlementRevision == operationRevision, !isBusy, result == resultBefore { try await settleResult(
-                agent,
-                services: services
-            ) }
-            if settlementRevision == operationRevision,
-               !isBusy { try await settleGeneration(agent, services: services) }
-            await probeAndSyncWatchdog(for: startRevision)
+            try await pollAgentState(
+                agent: agent, startRevision: startRevision,
+                settlementRevision: settlementRevision, resultBefore: resultBefore
+            )
             startAutomaticReport()
             clearRefreshFailure()
         } catch is CancellationError {
@@ -75,19 +67,49 @@ extension GPUWorkspace {
         } catch {
             showRefreshFailure(error, for: startRevision)
         }
-        await stopIfIdle(startRevision: startRevision, agentAnswered: agentAnswered)
+        await probeAndSyncWatchdog(for: startRevision)
+        await stopIfIdle(startRevision: startRevision)
     }
 
-    private func stopIfIdle(startRevision: Int, agentAnswered: Bool) async {
+    private func pollAgentState(
+        agent: any PodAgent, startRevision: Int, settlementRevision: Int?, resultBefore: TrainingResult?
+    ) async throws {
+        if plan == nil {
+            let currentPlan = try await agent.plan()
+            try noteAgentReady(for: startRevision)
+            plan = currentPlan
+            let currentStorage = try? await agent.storageUsage()
+            try requireCurrentAgentStart(startRevision)
+            storage = currentStorage
+        }
+        let services = try await agent.services()
+        try noteAgentReady(for: startRevision)
+        updateServiceState(services)
+        if message.hasPrefix("Your cloud GPU is rented and its control agent is connecting.") {
+            message = "Your cloud GPU is connected and ready. "
+                + "Its cost is visible below; you can stop it at any time."
+        }
+        let active = services.contains { $0.active && !["tensorboard", "vllm"].contains($0.name) }
+        if active { lastActivity = Date() }
+        updateTrainingService(services)
+        if !runID.isEmpty { try await updateProgress(agent, services: services) }
+        if settlementRevision == operationRevision, !isBusy, result == resultBefore {
+            try await settleResult(agent, services: services)
+        }
+        if settlementRevision == operationRevision, !isBusy {
+            try await settleGeneration(agent, services: services)
+        }
+    }
+
+    private func stopIfIdle(startRevision: Int) async {
         guard startRevision == agentStartRevision, hasRunningPod, agentReadyAt != nil,
-              !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !resultNeedsSaving,
-              !(agentAnswered && resultUnsettled),
-              Date().timeIntervalSince(lastActivity) >= Double(idleMinutes * 60) else { return }
+              !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !hasPendingOutputsCustody,
+              Date().timeIntervalSince(lastActivity) >= Double(Self.normalizedIdleMinutes(idleMinutes) * 60)
+        else { return }
         await stopEverything()
         if !hasRunningPod { message = "Stopped the idle cloud GPU to avoid further GPU charges." }
     }
 
-    /// A reply from a previous pod or start cannot make its replacement ready.
     func requireCurrentAgentStart(_ startRevision: Int) throws {
         try Task.checkCancellation()
         guard startRevision == agentStartRevision, hasRunningPod else { throw CancellationError() }
@@ -100,6 +122,7 @@ extension GPUWorkspace {
             agentReadyAt = ready
             lastActivity = ready
             persist()
+            scheduleWatchdogSync()
         }
     }
 
@@ -120,7 +143,6 @@ extension GPUWorkspace {
         }
     }
 
-    /// The spending limit enforced on the running pod.
     var activeBudget: Double? {
         hasRunningPod ? saved?.budget : nil
     }
@@ -140,8 +162,6 @@ extension GPUWorkspace {
         return true
     }
 
-    /// Stops the pod. Refuses, with a message, while a finished LoRA is unsaved unless
-    /// `discardingPendingResult` is set (the budget sets it; the run stays on the volume).
     func stopEverything(discardingPendingResult: Bool = false) async {
         guard !isStopping else { return }
         if !discardingPendingResult, resultNeedsSaving {
@@ -156,7 +176,10 @@ extension GPUWorkspace {
         guard let provider, let pod else { return }
         do {
             if let current = try? await provider.status(id: pod.id) {
-                if !current.isRunning { freezePodCost() }
+                if !current.isRunning {
+                    _ = freezePodCost(stoppedStatus: current)
+                    confirmWatchdogStoppedIfTriggered()
+                }
                 self.pod = current
                 persist()
                 if !current.isRunning {
@@ -166,11 +189,13 @@ extension GPUWorkspace {
                     return
                 }
             }
-            // Provider stop also works when the agent is unreachable; it is the final cost control.
             try await provider.stop(id: pod.id)
             for _ in 0 ..< 20 {
                 let updated = try await provider.status(id: pod.id)
-                if !updated.isRunning { freezePodCost() }
+                if !updated.isRunning {
+                    _ = freezePodCost()
+                    confirmWatchdogStoppedIfTriggered()
+                }
                 self.pod = updated
                 persist()
                 if !updated.isRunning {
@@ -207,11 +232,13 @@ extension GPUWorkspace {
     func beginAppWork() {
         appWorkInFlight += 1
         noteActivity()
+        scheduleWatchdogSync()
     }
 
     func endAppWork() {
         appWorkInFlight = max(0, appWorkInFlight - 1)
         noteActivity()
+        scheduleWatchdogSync()
     }
 
     func showRefreshFailure(_ error: any Error, for startRevision: Int) {
@@ -220,13 +247,11 @@ extension GPUWorkspace {
         refreshFailureMessage = message
     }
 
-    /// A refresh that succeeded clears the error an earlier one left on the status line.
     func clearRefreshFailure() {
         if let refreshFailureMessage, message == refreshFailureMessage { message = "" }
         refreshFailureMessage = nil
     }
 
-    /// Drops every local trace of `pod`: the record, its agent token and its agent secret.
     func forgetPod(_ pod: RentedPod) async {
         let agentSecret = saved?.agentSecret ?? ""
         self.pod = nil
@@ -240,12 +265,9 @@ extension GPUWorkspace {
             preferences.removeObject(forKey: Self.activePodKey)
             try? deleteAgentToken("pod.\(pod.id)")
         }
-        // A secret left behind is harmless once the pod is gone; launch pruning removes it.
         if !agentSecret.isEmpty, let provider { try? await provider.deleteSecret(name: agentSecret) }
     }
 
-    /// Removes the computer. Outputs only on its pod disk block removal unless the user has confirmed
-    /// `discardingUndeliveredOutputs`, which deletes them with the disk.
     func terminate(discardingUndeliveredOutputs: Bool = false) async {
         let lost = undeliveredPodOutputs
         // A pod removed outside the app (RunPod console, another tool) cannot be stopped or deleted here, and

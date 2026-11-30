@@ -187,7 +187,7 @@ extension GPUJourneyView {
                         + "The spending limit still stops it.")
                 TextField("Stop after idle minutes", value: Binding(
                     get: { workspace.idleMinutes },
-                    set: { workspace.idleMinutes = max(1, $0) }
+                    set: { workspace.idleMinutes = GPUWorkspace.normalizedIdleMinutes($0) }
                 ), format: .number.grouping(.never))
                     .disabled(workspace.keepsRunningWhenIdle)
             }.formStyle(.columns)

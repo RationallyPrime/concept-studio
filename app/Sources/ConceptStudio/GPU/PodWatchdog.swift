@@ -3,18 +3,22 @@ import Foundation
 
 struct AgentHealth: Decodable, Equatable, Sendable {
     let watchdog: Bool
+    let watchdogPodKey: Bool
 
     enum CodingKeys: String, CodingKey {
         case watchdog
+        case watchdogPodKey = "watchdog_pod_key"
     }
 
-    init(watchdog: Bool = false) {
+    init(watchdog: Bool = false, watchdogPodKey: Bool = false) {
         self.watchdog = watchdog
+        self.watchdogPodKey = watchdogPodKey
     }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         watchdog = try values.decodeIfPresent(Bool.self, forKey: .watchdog) ?? false
+        watchdogPodKey = try values.decodeIfPresent(Bool.self, forKey: .watchdogPodKey) ?? false
     }
 }
 
@@ -69,6 +73,8 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
     let outputsUnsettled: Bool
     let podID: String?
     let canSelfStopPod: Bool
+    let stopConfirmed: Bool
+    let stopCredentialSource: String
     let triggeredReason: String?
     let triggeredAt: Date?
     let stopAttemptError: String?
@@ -86,6 +92,8 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         case outputsUnsettled = "outputs_unsettled"
         case podID = "pod_id"
         case canSelfStopPod = "can_self_stop_pod"
+        case stopConfirmed = "stop_confirmed"
+        case stopCredentialSource = "stop_credential_source"
         case triggeredReason = "triggered_reason"
         case triggeredAt = "triggered_at"
         case stopAttemptError = "stop_attempt_error"
@@ -105,6 +113,8 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         outputsUnsettled: Bool = false,
         podID: String? = nil,
         canSelfStopPod: Bool = false,
+        stopConfirmed: Bool = false,
+        stopCredentialSource: String = "none",
         triggeredReason: String? = nil,
         triggeredAt: Date? = nil,
         stopAttemptError: String? = nil
@@ -122,6 +132,8 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         self.outputsUnsettled = outputsUnsettled
         self.podID = podID
         self.canSelfStopPod = canSelfStopPod
+        self.stopConfirmed = stopConfirmed
+        self.stopCredentialSource = stopCredentialSource
         self.triggeredReason = triggeredReason
         self.triggeredAt = triggeredAt
         self.stopAttemptError = stopAttemptError
@@ -142,6 +154,9 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         outputsUnsettled = try values.decodeIfPresent(Bool.self, forKey: .outputsUnsettled) ?? false
         podID = try values.decodeIfPresent(String.self, forKey: .podID)
         canSelfStopPod = try values.decodeIfPresent(Bool.self, forKey: .canSelfStopPod) ?? false
+        stopConfirmed = try values.decodeIfPresent(Bool.self, forKey: .stopConfirmed) ?? false
+        stopCredentialSource = try values.decodeIfPresent(String.self, forKey: .stopCredentialSource)
+            ?? (canSelfStopPod ? "client" : "none")
         triggeredReason = try values.decodeIfPresent(String.self, forKey: .triggeredReason)
         let stamp = try values.decodeIfPresent(String.self, forKey: .triggeredAt)
         triggeredAt = stamp.flatMap { try? Date($0, strategy: .iso8601) }
@@ -156,10 +171,50 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
 }
 
 struct PodWatchdogTrigger: Codable, Equatable, Sendable {
+    enum Stage: String, Codable, Equatable, Sendable {
+        case stopping
+        case triggeredRetrying
+        case triggeredLocalOnly
+        case stopRequestedByPod
+        case providerConfirmedStopped
+    }
+
     let reason: String
     let triggeredAt: Date?
-    let podStoppedItself: Bool
+    let stage: Stage
     let stopAttemptError: String?
+
+    init(reason: String, triggeredAt: Date?, stage: Stage, stopAttemptError: String? = nil) {
+        self.reason = reason
+        self.triggeredAt = triggeredAt
+        self.stage = stage
+        self.stopAttemptError = stopAttemptError
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case reason, triggeredAt, stage, stopAttemptError, podStoppedItself
+    }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        reason = try values.decode(String.self, forKey: .reason)
+        triggeredAt = try values.decodeIfPresent(Date.self, forKey: .triggeredAt)
+        stopAttemptError = try values.decodeIfPresent(String.self, forKey: .stopAttemptError)
+        if let decoded = try values.decodeIfPresent(Stage.self, forKey: .stage) {
+            stage = decoded
+        } else {
+            let legacyStopped = try values.decodeIfPresent(Bool.self, forKey: .podStoppedItself) ?? false
+            stage = legacyStopped ? .stopRequestedByPod : .triggeredLocalOnly
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(reason, forKey: .reason)
+        try values.encodeIfPresent(triggeredAt, forKey: .triggeredAt)
+        try values.encode(stage, forKey: .stage)
+        try values.encodeIfPresent(stopAttemptError, forKey: .stopAttemptError)
+    }
 
     var summary: String {
         let cause = switch reason {
@@ -167,19 +222,31 @@ struct PodWatchdogTrigger: Codable, Equatable, Sendable {
         case "idle_timeout_reached": "it sat idle past your idle limit"
         default: "its watchdog triggered (\(reason))"
         }
-        if podStoppedItself {
+        switch stage {
+        case .providerConfirmedStopped:
             return "The cloud GPU watchdog stopped this cloud GPU because \(cause)."
+        case .stopRequestedByPod:
+            return "The cloud GPU watchdog triggered because \(cause) and RunPod accepted its stop request; "
+                + "waiting for RunPod to confirm it is stopped."
+        case .stopping:
+            return "The cloud GPU watchdog triggered because \(cause) and is shutting down local services "
+                + "before requesting a RunPod stop."
+        case .triggeredRetrying:
+            if let stopAttemptError, !stopAttemptError.isEmpty {
+                return "The cloud GPU watchdog triggered because \(cause) and stopped local services, "
+                    + "but RunPod has not confirmed the pod stop yet (\(stopAttemptError)). Retrying."
+            }
+            return "The cloud GPU watchdog triggered because \(cause) and stopped local services; "
+                + "retrying the RunPod pod stop until confirmed."
+        case .triggeredLocalOnly:
+            return "The cloud GPU watchdog stopped local GPU services because \(cause). "
+                + "This cloud GPU is still running until ConceptStudio or RunPod confirms it is stopped."
         }
-        if let stopAttemptError, !stopAttemptError.isEmpty {
-            return "The cloud GPU watchdog stopped local services because \(cause), "
-                + "but RunPod did not confirm the pod stop (\(stopAttemptError))."
-        }
-        return "The cloud GPU watchdog stopped local GPU services because \(cause). "
-            + "ConceptStudio enforces the cloud GPU stop from this Mac."
     }
 }
 
 struct PodWatchdogStoppingError: Error, Sendable {}
+struct PodWatchdogPodIDMismatchError: Error, Sendable {}
 
 struct PodWatchdogPolicy: Equatable, Sendable {
     let budgetUSD: Double
@@ -192,9 +259,12 @@ struct PodWatchdogPolicy: Equatable, Sendable {
 }
 
 enum PodWatchdogProtection: Equatable, Sendable {
+    case demoSimulated
     case cloudProtected
     case communityCloudMacEnforced
+    case unverifiedImageMacEnforced
     case unknownCloudMacEnforced
+    case policySyncPending
     case olderImageMacEnforced
     case armingFailed
     case connecting
@@ -204,21 +274,34 @@ enum PodWatchdogProtection: Equatable, Sendable {
     }
 
     var symbol: String {
-        isCloudProtected ? "checkmark.shield" : "laptopcomputer"
+        switch self {
+        case .cloudProtected: "checkmark.shield"
+        case .demoSimulated: "leaf"
+        default: "laptopcomputer"
+        }
     }
 
     var summary: String {
         switch self {
+        case .demoSimulated:
+            "Demo mode simulates spending limits and idle stops locally. No cloud GPU or credentials are used."
         case .cloudProtected:
             "Protected on the cloud GPU — your spending limit and idle stop still run even if this Mac sleeps."
         case .communityCloudMacEnforced:
             "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
                 + "Community Cloud runs on independent hosts, so ConceptStudio never sends your RunPod API key "
                 + "to it; the cloud GPU still stops local training services on its own."
+        case .unverifiedImageMacEnforced:
+            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
+                + "ConceptStudio could not verify this cloud GPU is running an official ConceptStudio image, "
+                + "so your RunPod API key was not sent to it."
         case .unknownCloudMacEnforced:
             "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "ConceptStudio could not verify this cloud GPU is on Secure Cloud, so your RunPod API key "
-                + "was not sent to it."
+                + "ConceptStudio could not verify this cloud GPU is on Secure Cloud under your active RunPod key, "
+                + "so your RunPod API key was not sent to it."
+        case .policySyncPending:
+            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
+                + "Waiting for the cloud GPU watchdog to confirm your current spending and idle limits."
         case .olderImageMacEnforced:
             "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
                 + "Update to a newer pod image for cloud-side protection while this Mac sleeps."
@@ -228,220 +311,6 @@ enum PodWatchdogProtection: Equatable, Sendable {
         case .connecting:
             "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
                 + "Cloud-side protection arms once the control agent connects."
-        }
-    }
-}
-
-@MainActor
-extension GPUWorkspace {
-    static let maxWatchdogIdleMinutes = 10080
-
-    var podCloud: GPUCloud? {
-        saved?.cloud ?? pod?.resolvedCloud
-    }
-
-    var podTrustsRunPodKey: Bool {
-        !demoMode && podCloud?.trustsAccountCredentials == true
-    }
-
-    var podWatchdogArmed: Bool {
-        hasRunningPod && agentSupportsWatchdog && watchdogStatus?.armed == true
-    }
-
-    var podCanSelfStop: Bool {
-        podWatchdogArmed && watchdogStatus?.canSelfStopPod == true
-    }
-
-    var watchdogProtection: PodWatchdogProtection {
-        guard hasRunningPod else { return .connecting }
-        if podWatchdogArmed, podCanSelfStop { return .cloudProtected }
-        guard agentReadyAt != nil, agentHealthCheckedRevision == agentStartRevision else { return .connecting }
-        guard agentSupportsWatchdog else { return .olderImageMacEnforced }
-        if !podTrustsRunPodKey {
-            return podCloud == .community ? .communityCloudMacEnforced : .unknownCloudMacEnforced
-        }
-        if watchdogSyncError != nil { return .armingFailed }
-        return .connecting
-    }
-
-    var trainingBudgetProtectionNote: String {
-        guard hasRunningPod else {
-            return "On Secure Cloud with a current pod image, the cloud GPU enforces your spending limit even if "
-                + "this Mac sleeps. On Community Cloud or older images, keep this Mac awake with ConceptStudio open."
-        }
-        return watchdogProtection.summary
-    }
-
-    var effectiveWatchdogBudgetUSD: Double? {
-        guard let saved, hasRunningPod, saved.budget.isFinite, saved.budget > 0 else { return nil }
-        var cap = saved.budget
-        if let run = activeBudgetedRun, let runCap = run.gpuBudgetUSD, runCap.isFinite, runCap > 0 {
-            let runStopPodCost = run.podSpendAtStart + max(0, runCap - run.previousGPUCostUSD)
-            cap = min(cap, max(0.0001, runStopPodCost))
-        }
-        return cap
-    }
-
-    var desiredWatchdogPolicy: PodWatchdogPolicy? {
-        guard let pod, hasRunningPod, let saved, let budgetUSD = effectiveWatchdogBudgetUSD else { return nil }
-        let hourlyRate = saved.hourlyRate.isFinite && saved.hourlyRate >= 0 ? saved.hourlyRate : 0
-        let clampedIdle = min(Self.maxWatchdogIdleMinutes, max(1, idleMinutes))
-        return PodWatchdogPolicy(
-            budgetUSD: budgetUSD,
-            hourlyRateUSD: hourlyRate,
-            idleMinutes: clampedIdle,
-            keepRunningWhenIdle: keepsRunningWhenIdle,
-            outputsUnsettled: resultNeedsSaving || resultUnsettled,
-            podID: pod.id,
-            expectsSelfStop: runpodAPIKeyForWatchdog != nil
-        )
-    }
-
-    private var runpodAPIKeyForWatchdog: String? {
-        guard podTrustsRunPodKey, let key = (provider as? RunPodProvider)?.key, !key.isEmpty else { return nil }
-        return key
-    }
-
-    var wasPodWatchdogSelfStopArmed: Bool {
-        podCanSelfStop || saved?.podWatchdogSelfStopArmed == true
-    }
-
-    func backfillPodCloud(from status: RentedPod) {
-        if saved?.cloud == nil, let resolved = status.resolvedCloud { saved?.cloud = resolved }
-    }
-
-    func notePodStoppedExternally(wasSelfStopArmed: Bool) {
-        if let trigger = lastWatchdogTrigger {
-            message = trigger.summary
-            trainingState = "stopped"
-        } else if wasSelfStopArmed {
-            message = "This cloud GPU stopped while ConceptStudio was away (likely stopped by its "
-                + "cloud-GPU watchdog at the spending or idle limit). "
-                + "Workspace files remain; storage charges continue."
-            trainingState = "stopped"
-        }
-    }
-
-    func probeAndSyncWatchdog(for startRevision: Int, forceRearm: Bool = false) async {
-        guard hasRunningPod, agentReadyAt != nil, startRevision == agentStartRevision, let agent else { return }
-        if agentHealthCheckedRevision != startRevision {
-            do {
-                let health = try await agent.health()
-                guard startRevision == agentStartRevision, hasRunningPod else { return }
-                agentSupportsWatchdog = health.watchdog
-                agentHealthCheckedRevision = startRevision
-                if !agentSupportsWatchdog {
-                    watchdogStatus = nil
-                    watchdogSyncError = nil
-                    return
-                }
-            } catch {
-                return
-            }
-        }
-        guard agentSupportsWatchdog else { return }
-        if !forceRearm {
-            do {
-                let current = try await agent.watchdogStatus()
-                guard startRevision == agentStartRevision, hasRunningPod else { return }
-                applyWatchdogStatus(current)
-                if current.isStoppingOrTriggered {
-                    await enforcePodWatchdogTriggerIfNeeded(current)
-                    return
-                }
-            } catch {
-                watchdogSyncError = error.localizedDescription
-                return
-            }
-        }
-        guard let policy = desiredWatchdogPolicy else { return }
-        let currentArmed = watchdogStatus?.armed == true
-        let sendKey = policy.expectsSelfStop && watchdogStatus?.canSelfStopPod != true
-        let resetIdle = watchdogNeedsIdleReset || appWorkInFlight > 0 || isBusy
-        let needsSync = forceRearm || !currentArmed || sendKey || lastSyncedWatchdogPolicy != policy || resetIdle
-        guard needsSync else { return }
-        await pushWatchdogPolicy(policy, for: startRevision, sendKey: sendKey, resetIdle: resetIdle)
-    }
-
-    func syncWatchdogNow(forceRearm: Bool = false) async {
-        guard hasRunningPod, agentReadyAt != nil else { return }
-        await probeAndSyncWatchdog(for: agentStartRevision, forceRearm: forceRearm)
-    }
-
-    func scheduleWatchdogSync(forceRearm: Bool = false) {
-        guard hasRunningPod, agentReadyAt != nil else { return }
-        let previous = watchdogSyncTask
-        watchdogSyncTask = Task { [weak self] in
-            await previous?.value
-            await self?.syncWatchdogNow(forceRearm: forceRearm)
-        }
-    }
-
-    private func pushWatchdogPolicy(
-        _ policy: PodWatchdogPolicy, for startRevision: Int, sendKey: Bool, resetIdle: Bool
-    ) async {
-        guard startRevision == agentStartRevision, hasRunningPod, let agent else { return }
-        let request = PodWatchdogRequest(
-            enabled: true,
-            budgetUSD: policy.budgetUSD,
-            spentBeforeArmUSD: max(0, estimatedPodCost),
-            hourlyRateUSD: policy.hourlyRateUSD,
-            idleMinutes: policy.idleMinutes,
-            keepRunningWhenIdle: policy.keepRunningWhenIdle,
-            outputsUnsettled: policy.outputsUnsettled,
-            podID: policy.podID,
-            runpodAPIKey: sendKey ? runpodAPIKeyForWatchdog : nil,
-            resetIdle: resetIdle
-        )
-        do {
-            let updated = try await agent.configureWatchdog(request)
-            guard startRevision == agentStartRevision, hasRunningPod else { return }
-            applyWatchdogStatus(updated)
-            lastSyncedWatchdogPolicy = policy
-            if resetIdle { watchdogNeedsIdleReset = false }
-            watchdogSyncError = nil
-            if updated.isStoppingOrTriggered {
-                await enforcePodWatchdogTriggerIfNeeded(updated)
-            }
-        } catch is PodWatchdogStoppingError {
-            if let current = try? await agent.watchdogStatus(), startRevision == agentStartRevision {
-                applyWatchdogStatus(current)
-            }
-        } catch {
-            guard startRevision == agentStartRevision, hasRunningPod else { return }
-            watchdogSyncError = error.localizedDescription
-        }
-    }
-
-    private func applyWatchdogStatus(_ status: PodWatchdogStatus) {
-        watchdogStatus = status
-        saved?.podWatchdogSelfStopArmed = status.armed && status.canSelfStopPod
-        if let reason = status.triggeredReason {
-            let trigger = PodWatchdogTrigger(
-                reason: reason,
-                triggeredAt: status.triggeredAt,
-                podStoppedItself: status.canSelfStopPod && status.stopAttemptError == nil,
-                stopAttemptError: status.stopAttemptError
-            )
-            lastWatchdogTrigger = trigger
-            saved?.lastWatchdogTrigger = trigger
-            persist()
-            if !isBusy { message = trigger.summary }
-        } else if status.state == "armed" {
-            lastWatchdogTrigger = nil
-            saved?.lastWatchdogTrigger = nil
-        }
-    }
-
-    private func enforcePodWatchdogTriggerIfNeeded(_ status: PodWatchdogStatus) async {
-        guard hasRunningPod, status.state == "triggered", let reason = status.triggeredReason else { return }
-        let stopForBudget = reason == "budget_cap_reached"
-        let stopForIdle = reason == "idle_timeout_reached" && !keepsRunningWhenIdle
-            && !isBusy && appWorkInFlight == 0 && !resultNeedsSaving && !resultUnsettled
-        guard stopForBudget || stopForIdle else { return }
-        await stopEverything(discardingPendingResult: stopForBudget)
-        if !hasRunningPod, let trigger = lastWatchdogTrigger {
-            message = trigger.summary
         }
     }
 }

@@ -69,29 +69,14 @@ extension StudioSession {
     static let defaultPodImageName =
         "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.3.16-20261025"
 
-    /// Builds before 2026-10-12 saved the shipped default image as the training-image preference,
-    /// where it read as a manual override. Once per install, a stored value that is exactly such a
-    /// default (this registry path with the `{trainer}` placeholder, any tag) is cleared to mean
-    /// automatic. Anything else, and anything entered after the migration, is kept.
-    static let podImageMigrationKey = "ConceptStudio.shippedDefaultPodImageCleared"
+    nonisolated static let vettedPodImagePrefix = "ghcr.io/rationallyprime/concept-captioner-pod-"
 
-    nonisolated static func isShippedDefaultPodImage(_ name: String) -> Bool {
-        name.range(
-            of: #"\Aghcr\.io/rationallyprime/concept-captioner-pod-\{trainer\}:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z"#,
-            options: .regularExpression
-        ) != nil
-    }
-
-    private func loadPodImageChoice() {
-        var stored = preferences.string(forKey: "podImage") ?? ""
-        if !preferences.bool(forKey: Self.podImageMigrationKey) {
-            if Self.isShippedDefaultPodImage(stored) {
-                stored = ""
-                preferences.set("", forKey: "podImage")
-            }
-            preferences.set(true, forKey: Self.podImageMigrationKey)
-        }
-        podImageName = stored
+    nonisolated static func isVettedPodImage(_ image: String?) -> Bool {
+        guard let image else { return false }
+        let trimmed = image.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"\Aghcr\.io/rationallyprime/concept-captioner-pod-[a-z0-9-]+:"#
+            + #"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}(?:@sha256:[0-9a-f]{64})?\z"#
+        return trimmed.range(of: pattern, options: .regularExpression) != nil
     }
 
     var vllmTargetURL: String {
@@ -109,7 +94,7 @@ extension StudioSession {
         criticKind = endpointKind
         criticModel = modelName
         customBaseURL = preferences.string(forKey: "vllmBaseURL") ?? ""
-        loadPodImageChoice()
+        preferences.removeObject(forKey: "podImage")
         volumeID = preferences.string(forKey: "volumeID") ?? ""
         sshPublicKey = preferences.string(forKey: PodSSH.preferenceKey) ?? ""
         requestBaseURL = ""
