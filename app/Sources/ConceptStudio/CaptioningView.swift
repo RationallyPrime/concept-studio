@@ -65,7 +65,7 @@ struct CaptioningView: View {
                             H3AudioControls(workspace: session.gpu).disabled(session.busy)
                             StudioTermsHelp(terms: [.trainAudio, .captionFormat])
                         }
-                        if !session.demoMode && !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
+                        if !session.demoMode, !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
                             if let modelCatalogStatus {
                                 Text(modelCatalogStatus)
                                     .font(.callout)
