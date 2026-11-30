@@ -4,10 +4,28 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// PhotosPicker's temporary video is copied while its transfer is valid; its owner removes
-/// that copy after import or cancellation. Still images keep their existing normalization path.
+struct PhotoImportSummary: Equatable, Sendable {
+    var added = 0
+    var already = 0
+    var skipped = 0
+
+    var message: String {
+        let imported = added == 1 ? "1 image or clip imported." : "\(added) images or clips imported."
+        var parts = [imported]
+        if already > 0 {
+            parts.append(already == 1 ? "1 was already in this project." : "\(already) were already in this project.")
+        }
+        if skipped > 0 {
+            parts.append(skipped == 1 ? "1 could not be imported." : "\(skipped) could not be imported.")
+        }
+        return parts.joined(separator: " ")
+    }
+}
+
+/// PhotosPicker deletes its received video URL once the FileRepresentation closure returns,
+/// so the video is copied into a temporary directory owned by this instance until deinit.
 final class PickedPhoto: Transferable, Sendable {
-    enum Content {
+    enum Content: Sendable {
         case image(Data)
         case video(URL)
     }
@@ -15,7 +33,7 @@ final class PickedPhoto: Transferable, Sendable {
     let content: Content
     let suggestedName: String?
 
-    private init(content: Content, suggestedName: String?) {
+    init(content: Content, suggestedName: String?) {
         self.content = content
         self.suggestedName = suggestedName
     }
@@ -58,8 +76,6 @@ final class PickedPhoto: Transferable, Sendable {
     }
 }
 
-/// Readable, stable names for media imported from Apple Photos: the suggested name (or image
-/// capture date) plus a short content hash, so importing the same sample yields the same name.
 enum PhotoImportName {
     static func make(suggested: String?, captured: Date?, hash: String, suffix: String) -> String {
         let stem: String = if let readable = suggested.flatMap(readableStem) {
@@ -72,8 +88,6 @@ enum PhotoImportName {
         return "\(stem)-\(hash.prefix(8)).\(suffix)"
     }
 
-    /// The photo's bytes in a format the captioning pipeline reads, with the matching suffix.
-    /// PNG, JPEG and WebP pass through; anything else (HEIC, TIFF, ...) is converted to JPEG.
     static func readable(_ data: Data) throws -> (Data, String) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source).map({ UTType($0 as String) }) ?? nil else {
@@ -118,7 +132,6 @@ enum PhotoImportName {
         return formatter.string(from: date)
     }
 
-    /// A safe stem from a suggested file name, or nil when it carries no meaning (blank or a UUID).
     static func readableStem(_ name: String) -> String? {
         let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))

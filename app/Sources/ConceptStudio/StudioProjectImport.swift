@@ -1,12 +1,14 @@
 import ConceptCore
 import Foundation
 
-extension StudioProject {
-    // MARK: Images
+struct DroppedImportSummary: Equatable, Sendable {
+    let importedCount: Int
+    let ignoredCount: Int
+}
 
-    /// Imports media with any matching caption/record companions. A folder import lists the folder
-    /// it was granted; individually chosen files (`fromFolder: false`) may have a parent a sandboxed
-    /// build cannot list, and then import without companions.
+extension StudioProject {
+    /// Individually chosen files (`fromFolder: false`) may have a parent a sandboxed build
+    /// cannot list; those fall back to importing without sidecar companions.
     mutating func importFiles(_ files: [URL], fromFolder: Bool = true) async throws {
         let media = files.filter(Self.isImportableMedia)
         let companions = try Self.companionFiles(for: media, folderListingRequired: fromFolder)
@@ -61,7 +63,56 @@ extension StudioProject {
         let recordURL: URL?
     }
 
-    private static func isImportableMedia(_ url: URL) -> Bool {
+    mutating func importDroppedURLs(_ urls: [URL]) async throws -> DroppedImportSummary {
+        var seen: Set<URL> = []
+        var folderFiles: [URL] = []
+        var individualFiles: [URL] = []
+        var ignoredCount = 0
+        var directories: [URL] = []
+        var nonDirectories: [URL] = []
+        for url in urls {
+            guard url.isFileURL else {
+                ignoredCount += 1
+                continue
+            }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true, values?.isPackage != true {
+                directories.append(url)
+            } else {
+                nonDirectories.append(url)
+            }
+        }
+        for directory in directories {
+            try Task.checkCancellation()
+            for file in try MediaEditor.importableFiles(in: directory)
+                where seen.insert(file.standardizedFileURL).inserted {
+                folderFiles.append(file)
+            }
+        }
+        for file in nonDirectories {
+            try Task.checkCancellation()
+            let isRegular = (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            guard isRegular, Self.isImportableMedia(file) else {
+                ignoredCount += 1
+                continue
+            }
+            if seen.insert(file.standardizedFileURL).inserted {
+                individualFiles.append(file)
+            }
+        }
+        if !folderFiles.isEmpty {
+            try await importFiles(folderFiles, fromFolder: true)
+        }
+        if !individualFiles.isEmpty {
+            try await importFiles(individualFiles, fromFolder: false)
+        }
+        return DroppedImportSummary(
+            importedCount: folderFiles.count + individualFiles.count,
+            ignoredCount: ignoredCount
+        )
+    }
+
+    static func isImportableMedia(_ url: URL) -> Bool {
         let suffix = Sources.suffix(of: url.lastPathComponent).lowercased()
         return Sources.mediaSuffixes.contains(suffix) || MediaEditor.convertibleImageSuffixes.contains(suffix)
     }
@@ -185,8 +236,7 @@ extension StudioProject {
         return target.lastPathComponent
     }
 
-    /// A target in images/ whose stem no existing photo uses (sidecars are named by stem):
-    /// `name.ext`, then `name-2.ext`, `name-3.ext`, ...
+    /// Sidecars are named by stem, so each imported target needs a stem unused by any existing media.
     func availableTarget(for fileName: String) -> URL {
         let file = URL(fileURLWithPath: fileName)
         let stem = file.deletingPathExtension().lastPathComponent

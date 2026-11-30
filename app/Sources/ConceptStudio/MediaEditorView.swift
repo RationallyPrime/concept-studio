@@ -5,6 +5,7 @@ import SwiftUI
 struct MediaEditorView: View {
     @Bindable var session: StudioSession
     let media: ProjectImage
+    let onOpenLossMask: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var image: CGImage?
     @State private var originalImage: CGImage?
@@ -13,7 +14,6 @@ struct MediaEditorView: View {
     @State private var chosenPerson = ""
     @State private var personCropTask: Task<Void, Never>?
     @State private var suggestingPerson = false
-    @State private var showLossMask = false
     @State private var rectangle = CGRect(x: 0, y: 0, width: 1, height: 1)
     @State private var info: VideoInfo?
     @State private var frames: [MediaFrame] = []
@@ -28,9 +28,10 @@ struct MediaEditorView: View {
     @State private var error = ""
     @State private var confirmReset = false
 
-    init(session: StudioSession, media: ProjectImage) {
+    init(session: StudioSession, media: ProjectImage, onOpenLossMask: (() -> Void)? = nil) {
         self.session = session
         self.media = media
+        self.onOpenLossMask = onOpenLossMask
         _format = State(initialValue: VideoTrainingFormat(
             profile: session.project?.job.profile ?? VideoTrainingFormat.allCases[0].rawValue
         ))
@@ -145,7 +146,6 @@ struct MediaEditorView: View {
                 Button(isVideo ? "Approve segment and reset caption" : "Apply edits and reset caption") { approve() }
                 Button("Keep current target", role: .cancel) {}
             }
-            .sheet(isPresented: $showLossMask) { TrainingLossMaskEditor(session: session, media: media) }
     }
 
     @ViewBuilder private var cropControls: some View {
@@ -210,7 +210,12 @@ struct MediaEditorView: View {
             }.font(.caption)
             HStack {
                 Button("Exclude this image instead") { session.includeMedia(media.id, included: false); dismiss() }
-                Button("Mask other people in the saved photo…") { showLossMask = true }
+                Button("Mask other people in the saved photo…") {
+                    guard let onOpenLossMask else { return }
+                    onOpenLossMask()
+                    dismiss()
+                }
+                .disabled(onOpenLossMask == nil)
             }
             Text("Apply crop and colour edits before drawing a training loss mask.")
                 .font(.caption).foregroundStyle(StudioStyle.supportingText)
@@ -421,7 +426,6 @@ extension MediaEditorView {
         } else { ProgressView("Reading clip…") }
     }
 
-    /// Choose the nearest permitted decoded timestamp; moving the slider never invents a frame.
     static func nearestFrame(to seconds: Double, in times: [CMTime], maximumIndex: Int) -> Int {
         guard seconds.isFinite, !times.isEmpty else { return 0 }
         let maximum = min(max(0, maximumIndex), times.count - 1)
