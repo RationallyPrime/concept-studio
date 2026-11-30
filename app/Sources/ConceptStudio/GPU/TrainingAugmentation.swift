@@ -49,5 +49,9 @@ struct TrainingAugmentationControls: View {
         }
         LabeledContent("Loss masks", value: support.lossMask ? "Supported" : "Unavailable")
         Text(support.note).font(.callout).foregroundStyle(StudioStyle.supportingText)
+        StudioTermsHelp(
+            terms: [.augmentation, .spatialSymmetries, .mask],
+            title: "Augmentation and mask definitions"
+        )
     }
 }
