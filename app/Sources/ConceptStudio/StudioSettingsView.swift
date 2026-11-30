@@ -94,7 +94,7 @@ struct StudioSettingsView: View {
             }
         }
         .tint(StudioStyle.accent)
-        .frame(width: 700, height: 680)
+        .frame(minWidth: 640, idealWidth: 720, minHeight: 560, idealHeight: 660)
         .background(StudioStyle.canvas)
         .onAppear { reloadKeyStatuses() }
         .task(id: session.demoMode) {
@@ -377,7 +377,6 @@ struct StudioSettingsView: View {
     }
 }
 
-/// Advanced preferences live in an extension so the view type stays within SwiftLint's body length.
 extension StudioSettingsView {
     private var advancedPreferences: some View {
         VStack(alignment: .leading, spacing: 12) {

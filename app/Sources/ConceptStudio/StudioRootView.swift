@@ -5,8 +5,7 @@ struct StudioRootView: View {
     @Bindable var session: StudioSession
     @State private var showingDefinitions = false
     @State private var mediaViewer: MediaViewerSelection?
-    @State private var lastMediaViewer: MediaViewerSelection?
-    @FocusState private var viewerKeyboardFocus: Bool
+
     var body: some View {
         Group {
             if session.project == nil {
@@ -14,12 +13,6 @@ struct StudioRootView: View {
             } else {
                 journey
             }
-        }
-        .focusable().focused($viewerKeyboardFocus)
-        .onKeyPress(.space) {
-            guard session.workspace == .training, let lastMediaViewer else { return .ignored }
-            mediaViewer = lastMediaViewer
-            return .handled
         }
         .environment(\.openMediaViewer, OpenMediaViewer { item, items in
             mediaViewer = MediaViewerSelection(item: item, items: items)
@@ -29,15 +22,12 @@ struct StudioRootView: View {
                 MediaViewer(session: session, selection: Binding(
                     get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
                 )) {
-                    lastMediaViewer = mediaViewer
                     mediaViewer = nil
-                    viewerKeyboardFocus = true
                 }
             }
         }
         .onChange(of: session.project?.directory) { _, _ in
             mediaViewer = nil
-            lastMediaViewer = nil
         }
         .tint(StudioStyle.accent)
         .frame(minWidth: 980, minHeight: 680)
@@ -47,8 +37,6 @@ struct StudioRootView: View {
         .modifier(StudioPromptPresenter(session: session))
     }
 
-    /// The Instant Print frame: a charcoal sidebar of the nine steps, a title strip, and a footer that
-    /// carries the project, its progress and the one obvious next action across the whole window.
     private var journey: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -102,7 +90,6 @@ struct StudioRootView: View {
                 .buttonStyle(.plain).disabled(session.shots == nil)
                 .accessibilityAddTraits(session.workspace == .shots ? .isSelected : [])
                 .help("Open the Shots workspace (⌘0)")
-                stepRow(.pods, height: 44)
                 SettingsLink { sidebarAction("Settings", symbol: "gearshape") }
                     .buttonStyle(.plain)
                     .help("Accounts and settings (⌘,)")
@@ -134,27 +121,28 @@ struct StudioRootView: View {
     }
 
     private func stepList(compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let hasConcepts = session.project?.job.concepts.isEmpty != true
+        return VStack(alignment: .leading, spacing: 0) {
             stepGroup(
                 "Prepare training data",
                 session.journeySteps.filter { $0.rawValue < 3 },
                 top: compact ? 14 : 22,
                 compact: compact
             )
-            if session.project?.job.concepts.isEmpty != true {
+            if hasConcepts {
                 stepGroup(
                     "Write captions",
                     Array(StudioStep.allCases.dropFirst(3).prefix(3)),
                     top: compact ? 18 : 36,
                     compact: compact
                 )
-                stepGroup(
-                    "Train your model",
-                    [.training, .monitor],
-                    top: compact ? 18 : 36,
-                    compact: compact
-                )
             }
+            stepGroup(
+                "Train your model",
+                hasConcepts ? [.pods, .training, .monitor] : [.pods],
+                top: compact ? 18 : 36,
+                compact: compact
+            )
         }
         .padding(.bottom, compact ? 8 : 16)
     }
@@ -194,7 +182,6 @@ struct StudioRootView: View {
         .help("\(step.title) (⌘\(step.rawValue + 1))")
     }
 
-    /// Every screen explains itself here, in one sentence, with its definitions a click away.
     private var titleStrip: some View {
         let step = session.step ?? .images
         return HStack(spacing: 10) {
@@ -222,7 +209,6 @@ struct StudioRootView: View {
         .contentShape(Rectangle()).gesture(WindowDragGesture())
     }
 
-    /// What the footer reports for the open step, beside the project name.
     private var progress: String? {
         guard let project = session.project else { return nil }
         if session.workspace == .shots {
@@ -294,7 +280,7 @@ struct StudioRootView: View {
                         Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold))
                     }
                 }
-                .buttonStyle(PrintButtonStyle(kind: .primary)).frame(width: 156, height: 42)
+                .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 156, height: 42)
                 .help("⌘]")
             }
         }

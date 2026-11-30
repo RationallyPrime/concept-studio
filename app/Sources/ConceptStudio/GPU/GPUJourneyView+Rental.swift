@@ -24,6 +24,9 @@ extension GPUJourneyView {
                             )
                     } else {
                         trainerPicker
+                        Text("Shared with Training; changing the model here updates your training plan too.")
+                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Picker("Number of GPUs", selection: $workspace.gpuCount) {
                         ForEach([1, 2, 4], id: \.self) { Text("\($0)").tag($0) }
@@ -151,11 +154,20 @@ extension GPUJourneyView {
         ) {
             Form {
                 if workspace.quotedHourlyRate > 0 || workspace.hasRunningPod {
+                    let rate = workspace.hasRunningPod
+                        ? workspace.pod?.cost ?? workspace.quotedHourlyRate
+                        : workspace.quotedHourlyRate
                     LabeledContent("Price") {
-                        Text(StudioMoney.perHour(workspace.hasRunningPod
-                                ? workspace.pod?.cost ?? workspace.quotedHourlyRate
-                                : workspace.quotedHourlyRate))
-                            .font(.headline).monospacedDigit()
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(StudioMoney.perHour(rate))
+                                .font(.headline).monospacedDigit()
+                            if let estimate = estimatedRunCost(hourlyRate: rate) {
+                                Text(estimate.summary)
+                                    .font(.callout).monospacedDigit()
+                                    .foregroundStyle(StudioStyle.supportingText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
                 if workspace.hasRunningPod {
@@ -190,14 +202,6 @@ extension GPUJourneyView {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if !workspace.hasRunningPod, !workspace.rentsCaptionServer { prerequisitesNotice(beforeBilling: true) }
-            Button(workspace.quotedHourlyRate > 0
-                ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"
-                : "Choose a cloud GPU first") {
-                    Task { await workspace.rent() }
-                }
-                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                .disabled(workspace.isBusy || workspace.hasRunningPod || workspace.quotedHourlyRate <= 0)
-                .help("Renting starts GPU billing, so it has no keyboard shortcut.")
             if workspace.pod != nil {
                 if !workspace.hasRunningPod {
                     Button("Start this stopped cloud GPU · last rate "
@@ -228,6 +232,42 @@ extension GPUJourneyView {
         }
     }
 
+    var podsActionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 12) {
+                Button(workspace.quotedHourlyRate > 0
+                    ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"
+                    : "Choose a cloud GPU first") {
+                        Task { await workspace.rent() }
+                    }
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    .disabled(workspace.isBusy || workspace.hasRunningPod || workspace.quotedHourlyRate <= 0)
+                    .help("Renting starts GPU billing, so it has no keyboard shortcut.")
+                if workspace.hasRunningPod {
+                    Text("A cloud GPU is already running.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if let estimate = estimatedRunCost(hourlyRate: workspace.quotedHourlyRate) {
+                    Text(estimate.summary)
+                        .font(.callout).monospacedDigit()
+                        .foregroundStyle(StudioStyle.supportingText)
+                        .lineLimit(2)
+                } else if workspace.quotedHourlyRate <= 0 {
+                    Text("Choose an available cloud GPU to see its price.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                }
+            }
+        }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(InstantPrint.ground)
+    }
+
+    private func estimatedRunCost(hourlyRate: Double) -> MeasuredRunCostEstimate? {
+        let itemCount = workspace.datasetItemCount > 0 ? workspace.datasetItemCount : session.publishingImages.count
+        return MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: hourlyRate, itemCount: itemCount)
+    }
+
     private func raiseBudget() {
         let current = workspace.activeBudget ?? workspace.budget
         guard let target = newBudget, target > current else { return }
@@ -237,5 +277,39 @@ extension GPUJourneyView {
             else { return }
             if workspace.raiseBudget(to: target) { newBudget = nil }
         }
+    }
+}
+
+struct MeasuredRunCostEstimate: Equatable {
+    let lowUSD: Double
+    let highUSD: Double
+
+    private static let secondsPerStep: [String: (low: Double, high: Double)] = [
+        "qwen-image-2.1/aitoolkit": (0.38, 0.62),
+        "minimax-h3/aitoolkit": (0.40, 0.65),
+        "ltx-2.3/ltx": (2.40, 3.80),
+        "ltx-2.5/ltx": (2.80, 4.40),
+    ]
+
+    @MainActor
+    static func estimate(for workspace: GPUWorkspace, hourlyRate: Double, itemCount: Int) -> Self? {
+        guard !workspace.rentsCaptionServer,
+              hourlyRate.isFinite, hourlyRate > 0,
+              workspace.gpuCount <= 2,
+              let row = workspace.exactModelRow,
+              row.recipeStatus == .verified,
+              let rate = secondsPerStep["\(row.id)/\(row.trainer)"] else { return nil }
+        let optimizerSteps = workspace.optimizerSteps(items: itemCount)
+        guard optimizerSteps > 0 else { return nil }
+        let low = max(0.01, (Double(optimizerSteps) * rate.low / 3600) * hourlyRate)
+        let high = max(low, (Double(optimizerSteps) * rate.high / 3600) * hourlyRate)
+        return Self(lowUSD: low, highUSD: high)
+    }
+
+    var summary: String {
+        let lowText = StudioMoney.format(lowUSD)
+        let highText = StudioMoney.format(highUSD)
+        let range = lowText == highText ? "~\(highText)" : "\(lowText)–\(highText)"
+        return "Rough compute estimate: \(range) (excludes storage)"
     }
 }

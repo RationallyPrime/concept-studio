@@ -24,9 +24,9 @@ struct ChatGPTSettingsSection: View {
                                     .frame(width: 21, height: 21).accessibilityHidden(true)
                             }
                             Text(session.chatGPT.isBusy ? "Connecting…" : "Continue with ChatGPT")
-                        }.foregroundStyle(.white)
+                        }
                     }
-                    .buttonStyle(.borderedProminent).tint(.black)
+                    .buttonStyle(ChatGPTSignInButtonStyle())
                     .disabled(session.busy || session.chatGPT.isBusy)
                     .help(session.chatGPT.accounts.isEmpty
                         ? "Signs in through your browser; saved sessions stay in this Mac’s Keychain."
@@ -158,5 +158,31 @@ struct ChatGPTModelPicker: View {
 struct ChatGPTUsageLink: View {
     var body: some View {
         Link("Manage usage", destination: StudioSession.chatGPTUsageURL)
+    }
+}
+
+struct ChatGPTSignInButtonStyle: ButtonStyle {
+    static let lightBackground = Color.black
+    static let darkBackground = Color(red: 0.067, green: 0.067, blue: 0.067)
+    static let darkBorder = Color.white.opacity(0.38)
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        configuration.label
+            .font(.body.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(colorScheme == .dark ? Self.darkBackground : Self.lightBackground, in: shape)
+            .overlay {
+                if colorScheme == .dark {
+                    shape.strokeBorder(Self.darkBorder, lineWidth: 1)
+                }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.45)
+            .contentShape(shape)
     }
 }
