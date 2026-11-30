@@ -212,14 +212,54 @@ struct URLSessionDownloader: FileDownloading {
     }
 }
 
+struct NoRedirectHTTPTransport: HTTPTransport {
+    let session: URLSession
+    let timeout: TimeInterval
+
+    init(session: URLSession = .shared, timeout: TimeInterval = 45) {
+        self.session = session
+        self.timeout = timeout
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        var request = request
+        request.timeoutInterval = timeout
+        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+        guard let http = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        var headers: [String: String] = [:]
+        for (name, value) in http.allHeaderFields {
+            guard let name = name as? String, let value = value as? String else { continue }
+            headers[name.lowercased()] = value
+        }
+        return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+    }
+
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _: URLSession, task _: URLSessionTask,
+            willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
+}
+
 struct PodAgentClient: PodAgent {
     let baseURL: URL
     let token: String
     let transport: any HTTPTransport
     var downloader: any FileDownloading = URLSessionDownloader()
     var uploader: any FileUploading = URLSessionUploader()
-    /// Direct actions can reach the agent before its first background refresh.
     var onResponse: @Sendable () async throws -> Void = {}
+
+    private var agentTransport: any HTTPTransport {
+        if let urlTransport = transport as? URLSessionTransport {
+            return NoRedirectHTTPTransport(session: urlTransport.session, timeout: urlTransport.timeout)
+        }
+        return transport
+    }
 
     func health() async throws -> AgentHealth {
         try await JSONDecoder().decode(AgentHealth.self, from: call("health"))
@@ -230,10 +270,11 @@ struct PodAgentClient: PodAgent {
     }
 
     func configureWatchdog(_ request: PodWatchdogRequest) async throws -> PodWatchdogStatus {
-        let reply = try await response("watchdog", method: "PUT", body: request.jsonObject(), accepting: [409])
-        if reply.status == 409 {
-            let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
-            if code == "watchdog_stopping" { throw PodWatchdogStoppingError() }
+        let reply = try await response("watchdog", method: "PUT", body: request.jsonObject(), accepting: [400, 409])
+        let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
+        if reply.status == 409, code == "watchdog_stopping" { throw PodWatchdogStoppingError() }
+        if reply.status == 400, code == "pod_id_mismatch" { throw PodWatchdogPodIDMismatchError() }
+        guard (200 ..< 300).contains(reply.status) else {
             throw Self.failure(reply.status, body: reply.body)
         }
         return try JSONDecoder().decode(PodWatchdogStatus.self, from: reply.body)
@@ -264,11 +305,22 @@ struct PodAgentClient: PodAgent {
     }
 
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws {
-        _ = try await call(
+        let reply = try await response(
             "services/\(service)/start",
             method: "POST",
-            body: ["gpus": .array(gpus.map(JSONValue.int)), "params": .object(params)]
+            body: ["gpus": .array(gpus.map(JSONValue.int)), "params": .object(params)],
+            accepting: [409]
         )
+        if reply.status == 409 {
+            let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
+            if code == "watchdog_triggered" {
+                throw StudioError.message(
+                    "The cloud GPU watchdog triggered at your spending limit and blocked starting \(service). "
+                        + "Raise the spending limit or stop the cloud GPU."
+                )
+            }
+            throw Self.failure(reply.status, body: reply.body)
+        }
     }
 
     func stop(_ service: String) async throws {
@@ -381,7 +433,7 @@ struct PodAgentClient: PodAgent {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
-        let response = try await transport.send(request)
+        let response = try await agentTransport.send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             throw Self.failure(response.status, body: response.body)
         }

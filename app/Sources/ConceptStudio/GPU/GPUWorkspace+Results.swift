@@ -189,16 +189,20 @@ extension GPUWorkspace {
         if pod == nil, let adopted = running.first {
             keepsRunningWhenIdle = false
             rentsCaptionServer = false
+            let now = Date()
             saved = SavedPod(
-                pod: adopted, started: Date(), hourlyRate: adopted.cost, budget: budget, trainer: trainer,
-                runID: "", runpodKey: runpodKeyFingerprint, idleMinutes: idleMinutes,
+                pod: adopted, started: now, lastObservedGPUCostUSD: 0, lastObservedRunningAt: now,
+                hourlyRate: adopted.cost, budget: budget, trainer: trainer,
+                runID: "", runpodKey: runpodKeyFingerprint,
+                idleMinutes: Self.normalizedIdleMinutes(idleMinutes),
                 volumeID: adopted.volumeID ?? "pod:" + adopted.id, hubTokenOnPod: false,
-                cloud: adopted.resolvedCloud
+                cloud: adopted.resolvedCloud, adoptedPendingWatchdogReconcile: true
             )
             pod = adopted
+            recordVerifiedProviderPod(adopted, keyFingerprint: runpodKeyFingerprint)
             restoreAgentToken(podID: adopted.id)
             connectAgent(adopted)
-            lastActivity = Date()
+            lastActivity = now
             persist()
             watch()
             message = "Found a running cloud GPU this app created (\(adopted.name ?? adopted.id)) that this Mac "
@@ -438,6 +442,7 @@ extension GPUWorkspace {
 
     func forgetResult() {
         result = nil
+        saved?.adoptedOutputsUnsettled = false
         persist()
         persistResult()
         scheduleWatchdogSync()
@@ -447,6 +452,7 @@ extension GPUWorkspace {
         guard var result else { return }
         result.state = state
         self.result = result
+        if !resultNeedsSaving, !resultUnsettled { saved?.adoptedOutputsUnsettled = false }
         persist()
         persistResult()
         saveProjectRecord()

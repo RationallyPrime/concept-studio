@@ -86,12 +86,39 @@ extension GPUWorkspace {
             : "Your files stay on saved storage. Rent a cloud GPU on the same storage to retrieve them."
     }
 
-    func freezePodCost() {
-        guard hasRunningPod, var saved else { return }
-        saved.accruedGPUCostUSD = estimatedPodCost
-        saved.started = Date()
+    @discardableResult
+    func freezePodCost(stoppedStatus: RentedPod? = nil, now: Date = Date()) -> Bool {
+        guard hasRunningPod, var saved else { return false }
+        let observedCost = saved.lastObservedGPUCostUSD ?? saved.accruedGPUCostUSD
+        var costUncertain = false
+        let reconciled: Double
+        if let stoppedAt = stoppedStatus?.stoppedAt, stoppedAt >= saved.started {
+            let billed = max(0, min(now, stoppedAt).timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
+            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
+        } else if let uptime = stoppedStatus?.uptimeSeconds, uptime.isFinite, uptime >= 0 {
+            let billed = uptime / 3600 * saved.hourlyRate
+            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
+        } else if let triggeredAt = lastWatchdogTrigger?.triggeredAt, triggeredAt >= saved.started {
+            let billed = max(0, min(now, triggeredAt).timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
+            reconciled = max(observedCost, saved.accruedGPUCostUSD + billed)
+        } else if let stoppedStatus, !stoppedStatus.isRunning {
+            let lastObserved = saved.lastObservedRunningAt ?? saved.started
+            if now.timeIntervalSince(lastObserved) > 60 {
+                let elapsed = max(0, lastObserved.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
+                reconciled = max(observedCost, saved.accruedGPUCostUSD + elapsed)
+                costUncertain = true
+            } else {
+                reconciled = max(observedCost, estimatedPodCost(at: now))
+            }
+        } else {
+            reconciled = max(observedCost, estimatedPodCost(at: now))
+        }
+        saved.accruedGPUCostUSD = reconciled
+        saved.lastObservedGPUCostUSD = reconciled
+        saved.started = now
         self.saved = saved
         elapsedCost = saved.accruedGPUCostUSD
+        return costUncertain
     }
 
     func updateHourlyRate(_ pod: RentedPod) {
@@ -108,7 +135,6 @@ extension GPUWorkspace {
             guard self.budget.isFinite, self.budget > saved.accruedGPUCostUSD else {
                 throw StudioError.message("Set the cloud GPU's budget above its GPU cost so far before starting it.")
             }
-            // Only the latest attempt's refusal describes the host.
             self.restartBlockedByHost = false
             do {
                 try await provider.start(id: pod.id)
@@ -118,9 +144,14 @@ extension GPUWorkspace {
                 throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
                     + "Try again later, or rent another GPU and keep this one’s files.")
             }
-            saved.started = Date()
+            let started = Date()
+            saved.started = started
+            saved.lastObservedRunningAt = started
+            saved.lastObservedGPUCostUSD = saved.accruedGPUCostUSD
             saved.budget = self.budget
             saved.podWatchdogSelfStopArmed = false
+            saved.adoptedPendingWatchdogReconcile = false
+            saved.adoptedOutputsUnsettled = false
             saved.lastWatchdogTrigger = nil
             self.saved = saved
             self.pod = RentedPod(
@@ -130,11 +161,13 @@ extension GPUWorkspace {
                 gpu: pod.gpu,
                 name: pod.name,
                 mounts: pod.mounts,
-                cloud: pod.cloud
+                cloud: pod.cloud,
+                image: pod.image
             )
             self.persist()
             self.watch()
             let current = try await provider.status(id: pod.id)
+            self.recordVerifiedProviderPod(current, keyFingerprint: self.runpodKeyFingerprint)
             self.updateHourlyRate(current)
             self.pod = current
             self.connectAgent(current)

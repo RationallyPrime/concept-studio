@@ -46,16 +46,10 @@ extension GPUWorkspace {
         return PodCredentials(env: env, agentSecret: agentSecret)
     }
 
-    /// The image the next computer runs: the trainer's image, with the caption server (its "-captioning"
-    /// tag) when the captioning screen asked for one or a caption model is kept running during training.
-    /// A custom image from Settings is used as entered.
     var podImage: String {
-        let override = imageName.trimmingCharacters(in: .whitespacesAndNewlines)
         let captioning = rentsCaptionServer || keepCaptionServer
             || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
-        let image = override.isEmpty
-            ? StudioSession.defaultPodImageName + (captioning ? Self.captioningTagSuffix : "")
-            : override
+        let image = StudioSession.defaultPodImageName + (captioning ? Self.captioningTagSuffix : "")
         return image.replacingOccurrences(of: "{trainer}", with: trainer)
     }
 

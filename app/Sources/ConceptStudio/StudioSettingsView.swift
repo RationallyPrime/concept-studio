@@ -71,7 +71,7 @@ struct StudioSettingsView: View {
                             + ". Turn on Advanced user to edit them.")
                     }
                     if session.advancedUser {
-                        DisclosureGroup("Advanced: custom servers and training images") {
+                        DisclosureGroup("Advanced: custom servers and cloud GPU") {
                             advancedPreferences.padding(.top, 12)
                         }
                     }
@@ -386,12 +386,6 @@ extension StudioSettingsView {
             Form {
                 TextField("vLLM server URL", text: $session.customBaseURL)
                     .help("An OpenAI-compatible server you control; the vLLM key goes only to this configured host.")
-                TextField(
-                    "Custom training image",
-                    text: $session.podImageName,
-                    prompt: Text(StudioSession.defaultPodImageName)
-                )
-                .help("Leave blank to use the published default image when renting a cloud GPU.")
                 TextField("Saved storage ID", text: $session.volumeID, prompt: Text("Optional"))
                     .help("An existing persistent storage volume (a RunPod network volume) in the data center "
                         + "used for a rental.")

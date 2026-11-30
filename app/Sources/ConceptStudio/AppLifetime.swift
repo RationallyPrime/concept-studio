@@ -106,6 +106,8 @@ struct StudioPrompt: Identifiable {
             if work.podWatchdogProtects {
                 text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, but its cloud-GPU "
                     + "watchdog keeps your spending limit and idle stop armed while ConceptStudio is closed. "
+                    + "If training finishes while ConceptStudio is closed, the cloud GPU stops after its idle limit "
+                    + "and keeps your model on its disk until you reconnect. "
                     + "Reopen ConceptStudio anytime to stop it early or collect outputs."
             } else {
                 text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, and your budget "
@@ -195,7 +197,7 @@ extension StudioSession {
             spent: gpu.elapsedCost,
             offerKeepRunning: purpose != .closeProject && gpu.hasRunningPod && !gpu.isBusy && !gpu.isStopping,
             purpose: purpose,
-            podWatchdogProtects: gpu.podWatchdogArmed && gpu.podCanSelfStop
+            podWatchdogProtects: gpu.podWatchdogProtectsOffline
         )
     }
 
