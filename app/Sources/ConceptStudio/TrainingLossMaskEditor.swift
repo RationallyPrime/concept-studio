@@ -23,6 +23,7 @@ struct TrainingLossMaskEditor: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Leave other people out of training").font(.title2.bold())
             Text(media.id).lineLimit(1).foregroundStyle(StudioStyle.supportingText)
+            StudioTermsHelp(terms: [.mask, .loss])
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     maskContent
