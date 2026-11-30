@@ -760,3 +760,161 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
     h3_pkg["core"].validate_pack(fake_aud, require_vision=True)
     fake_bundle = rm_pkg["bundle"].load_bundle(str(fake_run / "output/refmod/nora-fake"))
     assert [m.kind for m, _ in fake_bundle] == ["image", "audio"]
+
+
+def test_parse_rate_and_stream_rotation_helpers() -> None:
+    assert builder._parse_rate("0/0") == 0.0
+    assert builder._parse_rate("24/0") == 0.0
+    assert builder._parse_rate(None) == 0.0
+    assert builder._parse_rate("") == 0.0
+    assert builder._parse_rate("24/1") == 24.0
+    assert builder._parse_rate("30000/1001") == pytest.approx(30000 / 1001)
+
+    assert builder._stream_rotation_degrees({"side_data_list": [{"rotation": -90}]}) == -90
+    assert builder._stream_rotation_degrees({"tags": {"rotate": "270"}}) == 270
+    assert (
+        builder._stream_rotation_degrees(
+            {"side_data_list": [{"rotation": 90}], "tags": {"rotate": "180"}}
+        )
+        == 90
+    )
+    assert builder._stream_rotation_degrees({}) == 0
+
+
+@requires_torch
+def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    clip = tmp_path / "vfr.mp4"
+    clip.write_bytes(b"mp4")
+    probe_json = json.dumps(
+        {
+            "streams": [
+                {
+                    "width": 32,
+                    "height": 16,
+                    "avg_frame_rate": "0/0",
+                    "r_frame_rate": "24/1",
+                    "side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}],
+                }
+            ]
+        }
+    )
+    raw_rgb = bytes([128] * (2 * 16 * 32 * 3))
+
+    def fake_run(argv: list[str], **_kwargs: Any) -> Any:
+        if argv[0] == "ffprobe":
+            return SimpleNamespace(stdout=probe_json)
+        return SimpleNamespace(stdout=raw_rgb)
+
+    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    frames, fps = builder.load_video_tensor(clip)
+    assert fps == 24.0
+    assert tuple(frames.shape) == (2, 32, 16, 3)
+
+    bad_probe = json.dumps(
+        {"streams": [{"width": 32, "height": 16, "avg_frame_rate": "0/0", "r_frame_rate": "0/0"}]}
+    )
+    monkeypatch.setattr(
+        builder.subprocess,
+        "run",
+        lambda argv, **_: SimpleNamespace(stdout=bad_probe if argv[0] == "ffprobe" else raw_rgb),
+    )
+    with pytest.raises(ValueError, match="no valid frame rate"):
+        builder.load_video_tensor(clip)
+
+
+@requires_torch
+@pytest.mark.parametrize("angle", [90, -90, 270, 180])
+def test_load_video_tensor_matches_ffmpeg_autorotate_on_rotated_clips(
+    tmp_path: Path, angle: int
+) -> None:
+    import shutil
+
+    import torch
+    from PIL import Image
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg and ffprobe required")
+
+    src_png = tmp_path / f"src_{angle}.png"
+    img = Image.new("RGB", (160, 90), (0, 0, 255))
+    px = img.load()
+    assert px is not None
+    for y in range(90):
+        for x in range(80):
+            px[x, y] = (255, 0, 0)
+    img.save(src_png, format="PNG")
+
+    raw_clip = tmp_path / f"raw_{angle}.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-loop",
+            "1",
+            "-i",
+            str(src_png),
+            "-t",
+            "0.25",
+            "-r",
+            "24",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(raw_clip),
+        ],
+        check=True,
+        timeout=60,
+    )
+    clip = tmp_path / f"rot_{angle}.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-display_rotation",
+            str(angle),
+            "-i",
+            str(raw_clip),
+            "-c",
+            "copy",
+            str(clip),
+        ],
+        check=True,
+        timeout=60,
+    )
+
+    ref_png = tmp_path / f"ref_{angle}.png"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(clip),
+            "-frames:v",
+            "1",
+            str(ref_png),
+        ],
+        check=True,
+        timeout=60,
+    )
+
+    frames, fps = builder.load_video_tensor(clip)
+    ref = builder.load_image_tensor(ref_png)[0]
+    expected_hw = (160, 90) if abs(angle) % 180 == 90 else (90, 160)
+    assert tuple(frames.shape[1:3]) == expected_hw
+    assert tuple(ref.shape[:2]) == expected_hw
+    assert fps == pytest.approx(24.0, abs=0.5)
+    assert torch.allclose(frames[0], ref, atol=2e-2)
