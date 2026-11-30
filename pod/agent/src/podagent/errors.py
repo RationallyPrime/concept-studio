@@ -9,13 +9,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-SECRET_FIELD_NAMES: frozenset[str] = frozenset({"hf_token", "api_key", "runpod_api_key"})
+SECRET_FIELDS: frozenset[str] = frozenset({"hf_token", "api_key", "runpod_api_key"})
 
 
 def _redact_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {
-            key: "***" if key in SECRET_FIELD_NAMES and item is not None else _redact_value(item)
+            key: "***" if key in SECRET_FIELDS and item is not None else _redact_value(item)
             for key, item in value.items()
         }
     if isinstance(value, list):
@@ -31,7 +31,7 @@ def redact_validation_errors(
         error = dict(raw)
         loc = tuple(error.get("loc") or ())
         if "input" in error:
-            if strip_raw_input or any(part in SECRET_FIELD_NAMES for part in loc):
+            if strip_raw_input or any(part in SECRET_FIELDS for part in loc):
                 error["input"] = "***"
             else:
                 value = error["input"]
@@ -41,7 +41,7 @@ def redact_validation_errors(
                         if isinstance(value, bytes)
                         else value
                     )
-                    if any(name in text for name in SECRET_FIELD_NAMES):
+                    if any(name in text for name in SECRET_FIELDS):
                         error["input"] = "***"
                 else:
                     error["input"] = _redact_value(value)
@@ -71,6 +71,10 @@ class AgentError(Exception):
 
 class BadRequest(AgentError):
     status, code = 400, "bad_request"
+
+
+class PodIdMismatch(AgentError):
+    status, code = 400, "pod_id_mismatch"
 
 
 class Unauthorized(AgentError):
@@ -107,6 +111,10 @@ class NotRunning(AgentError):
 
 class WatchdogStopping(AgentError):
     status, code = 409, "watchdog_stopping"
+
+
+class WatchdogTriggered(AgentError):
+    status, code = 409, "watchdog_triggered"
 
 
 class InvalidParams(AgentError):

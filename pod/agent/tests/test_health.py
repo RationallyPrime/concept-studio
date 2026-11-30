@@ -16,6 +16,7 @@ def test_health_reports_fake_backend(client) -> None:
     assert body["gpu_count"] == 2
     assert body["workspace"].endswith("workspace")
     assert body["watchdog"] is True
+    assert body["watchdog_pod_key"] is False
 
 
 def test_health_requires_bearer(anon_client) -> None:
@@ -47,3 +48,14 @@ def test_settings_fake_gpus() -> None:
     assert settings.fake_gpus is None and not settings.fake
     with pytest.raises(SettingsError):
         load_settings({"PODAGENT_TOKEN": "x" * 16, "PODAGENT_FAKE_GPUS": "-1"})
+
+
+def test_settings_captures_runpod_api_key_without_repr_leak() -> None:
+    secret = "rpa_startup_secret_12345"
+    settings = load_settings({"PODAGENT_TOKEN": "x" * 16, "RUNPOD_API_KEY": secret})
+    assert settings.runpod_api_key == secret
+    assert secret not in repr(settings)
+    assert (
+        load_settings({"PODAGENT_TOKEN": "x" * 16, "RUNPOD_API_KEY": "bad\nkey"}).runpod_api_key
+        is None
+    )

@@ -49,7 +49,7 @@ from typing_extensions import TypedDict
 from . import availability
 from .artifacts import resolve_run_file
 from .checkpoints import checkpoint_step, latest_checkpoint
-from .errors import AgentError
+from .errors import SECRET_FIELDS, AgentError
 from .ltx_rules import check_preprocess
 from .musubi_rules import check_extra as check_musubi_extra
 from .settings import Paths, Settings
@@ -72,7 +72,6 @@ MODEL_ID_PATTERN = r"^[\w.-]+(/[\w.-]+)?$"  # Hub id: "owner/name" or a bare "na
 EXTRA_ARG_PATTERN = r"^--[a-z0-9-]+(=[^\s]*)?$"  # shape only; the allowlist below decides
 COLUMN_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
 CAPTION_EXT_PATTERN = r"^[A-Za-z0-9]{1,16}$"
-SECRET_FIELDS: frozenset[str] = frozenset({"hf_token", "api_key"})
 ANY = -1  # upper bound meaning "any number of GPUs >= the lower bound"
 RUN_JSON = "run.json"
 MIN_RESOLUTION = 64

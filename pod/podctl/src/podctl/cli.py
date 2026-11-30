@@ -19,12 +19,14 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -38,9 +40,25 @@ TRAINERS: tuple[str, ...] = ("aitoolkit", "ltx", "musubi")
 TAIL_RANGE = (1, 5000)
 STOP_TIMEOUT_RANGE = (1.0, 90.0)
 IDLE_MINUTES_RANGE = (1, 10080)
+RUNPOD_API_BASE_URL = "https://api.runpod.io/v2"
+_POD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
+_RUNPOD_PROXY_HOST_RE = re.compile(
+    r"^(?P<pod_id>[A-Za-z0-9][A-Za-z0-9-]{0,63})-(?P<port>\d+)\.proxy\.runpod\.net$"
+)
 
-# Test seams: tests swap in a MockTransport-backed client and a recording no-op sleep.
+
+def _default_runpod_client(api_key: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=RUNPOD_API_BASE_URL,
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=httpx.Timeout(15.0, connect=10.0),
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 make_client: Callable[[str, str], AgentClient] = AgentClient
+make_runpod_client: Callable[[str], httpx.Client] = _default_runpod_client
 sleep: Callable[[float], None] = time.sleep
 
 
@@ -692,6 +710,74 @@ def cmd_caption_up(client: AgentClient, args: argparse.Namespace) -> int:
     return _start(client, "vllm", args.gpus, params, wait=False, raw=args.json)
 
 
+def _verify_secure_runpod_destination(
+    url: str,
+    *,
+    pod_id: str | None,
+    stop_url: str | None,
+    api_key: str,
+) -> str:
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise UsageError("invalid destination --url") from error
+    match = (
+        _RUNPOD_PROXY_HOST_RE.fullmatch(parsed.hostname)
+        if parsed.scheme == "https"
+        and parsed.username is None
+        and parsed.password is None
+        and port is None
+        and parsed.path in ("", "/")
+        and parsed.query == ""
+        and parsed.fragment == ""
+        and parsed.hostname is not None
+        else None
+    )
+    if match is None:
+        raise UsageError(
+            "refusing to send RunPod API key to a non-RunPod proxy URL; "
+            "omit --runpod-api-key-env to arm without a key"
+        )
+    url_pod_id = match.group("pod_id")
+    if pod_id is not None and (not _POD_ID_RE.fullmatch(pod_id) or pod_id != url_pod_id):
+        raise UsageError(f"--pod-id {pod_id!r} does not match destination pod URL ({url_pod_id!r})")
+    expected_stop_url = f"{RUNPOD_API_BASE_URL}/pods/{url_pod_id}/action"
+    if stop_url is not None and stop_url != expected_stop_url:
+        raise UsageError(
+            "refusing to send RunPod API key with a non-official or mismatched --runpod-stop-url"
+        )
+    with make_runpod_client(api_key) as runpod:
+        response = runpod.get(f"/pods/{url_pod_id}")
+    if response.status_code != 200:
+        raise UsageError(
+            f"RunPod could not verify pod {url_pod_id!r} under that API key "
+            f"(HTTP {response.status_code}); refusing to send the key"
+        )
+    try:
+        record = response.json()
+    except ValueError as error:
+        raise UsageError(
+            "RunPod returned an unreadable pod record; refusing to send the key"
+        ) from error
+    if not isinstance(record, dict) or record.get("id") != url_pod_id:
+        raise UsageError(
+            "RunPod pod record ID does not match destination pod; refusing to send the key"
+        )
+    cloud = record.get("cloud")
+    normalized_cloud = cloud.strip().upper() if isinstance(cloud, str) else ""
+    if normalized_cloud != "SECURE":
+        if normalized_cloud == "COMMUNITY":
+            raise UsageError(
+                "refusing to send RunPod API key to a Community Cloud pod; "
+                "omit --runpod-api-key-env to arm local-only protection"
+            )
+        raise UsageError(
+            "RunPod did not confirm this pod is on Secure Cloud; refusing to send RunPod API key"
+        )
+    return url_pod_id
+
+
 def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
     if args.watchdog_command == "status":
         emit(client.watchdog(), raw=args.json)
@@ -723,6 +809,17 @@ def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
         key = os.environ.get(args.runpod_api_key_env, "").strip()
         if not key:
             raise UsageError(f"environment variable {args.runpod_api_key_env!r} is unset or blank")
+        if any(ord(ch) < 33 or ord(ch) == 127 for ch in key):
+            raise UsageError(
+                f"environment variable {args.runpod_api_key_env!r} contains invalid characters"
+            )
+        verified_pod_id = _verify_secure_runpod_destination(
+            args.url,
+            pod_id=args.pod_id,
+            stop_url=args.runpod_stop_url,
+            api_key=key,
+        )
+        payload["pod_id"] = verified_pod_id
         payload["runpod_api_key"] = key
     elif args.clear_runpod_api_key:
         payload["runpod_api_key"] = None

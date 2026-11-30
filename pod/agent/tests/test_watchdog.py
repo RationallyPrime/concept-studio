@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
+import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,8 +21,9 @@ from podagent import telemetry
 from podagent.app import create_app
 from podagent.auth import TENSORBOARD_COOKIE
 from podagent.catalog import CATALOG, parse_params
+from podagent.errors import WatchdogStopping, WatchdogTriggered
 from podagent.gpus import FakeBackend
-from podagent.settings import Paths, Settings
+from podagent.settings import Paths, Settings, load_settings
 from podagent.supervisor import Supervisor, child_env
 from podagent.watchdog import (
     Watchdog,
@@ -33,6 +36,7 @@ from podagent.watchdog import (
 pytestmark = pytest.mark.usefixtures("tensorboard_port")
 
 SECRET_RUNPOD_KEY = "rpa_secret_never_leak_987654321"
+POD_ENV_RUNPOD_KEY = "rpa_pod_env_secret_1122334455"
 POD_ID = "abc123-xyz"
 BASE_UTC = datetime(2026, 11, 30, 12, 0, 0, tzinfo=UTC)
 
@@ -70,8 +74,12 @@ def make_harness(
     *,
     responses: list[httpx.Response | Exception] | None = None,
     check_interval_s: float = 3600.0,
+    shutdown_grace_s: float = 1.0,
+    activity_probe_timeout_s: float = 1.0,
     retry_delays_s: tuple[float, ...] = (0.0, 0.0, 0.0),
     fake: bool = True,
+    pod_env_key: str | None = None,
+    use_real_sleep: bool = False,
 ) -> tuple[Any, FakeClock, list[httpx.Request], list[float]]:
     clock = FakeClock()
     seen: list[httpx.Request] = []
@@ -88,14 +96,19 @@ def make_harness(
     async def fake_sleep(seconds: float) -> None:
         delays.append(seconds)
 
-    effective_settings = settings if fake else replace(settings, fake_gpus=None)
+    effective_settings = replace(
+        settings,
+        fake_gpus=settings.fake_gpus if fake else None,
+        runpod_api_key=pod_env_key,
+    )
     options = WatchdogOptions(
         monotonic=clock.monotonic,
         now_utc=clock.now_utc,
         check_interval_s=check_interval_s,
-        shutdown_grace_s=1.0,
+        shutdown_grace_s=shutdown_grace_s,
+        activity_probe_timeout_s=activity_probe_timeout_s,
         retry_delays_s=retry_delays_s,
-        sleep=fake_sleep,
+        sleep=asyncio.sleep if use_real_sleep else fake_sleep,
         http_transport=httpx.MockTransport(handler),
     )
     app = create_app(effective_settings, FakeBackend(2), watchdog_options=options)
@@ -156,6 +169,8 @@ def test_disarmed_default_and_delete_wipes_in_memory_key(settings: Settings) -> 
         assert body["idle_seconds"] == 0.0
         assert body["idle_minutes"] is None
         assert body["can_self_stop_pod"] is False
+        assert body["stop_confirmed"] is False
+        assert body["stop_credential_source"] == "none"
         assert body["triggered_reason"] is None
         assert body["triggered_at"] is None
         assert body["stop_attempt_error"] is None
@@ -164,6 +179,8 @@ def test_disarmed_default_and_delete_wipes_in_memory_key(settings: Settings) -> 
         assert armed.status_code == 200
         assert armed.json()["armed"] is True
         assert armed.json()["can_self_stop_pod"] is True
+        assert armed.json()["stop_credential_source"] == "client"
+        assert armed.json()["stop_confirmed"] is False
         assert SECRET_RUNPOD_KEY not in armed.text
 
         disarmed = client.delete("/watchdog")
@@ -171,13 +188,14 @@ def test_disarmed_default_and_delete_wipes_in_memory_key(settings: Settings) -> 
         assert disarmed.json()["armed"] is False
         assert disarmed.json()["state"] == "disarmed"
         assert disarmed.json()["can_self_stop_pod"] is False
-        assert app.state.watchdog._runpod_api_key is None
+        assert disarmed.json()["stop_credential_source"] == "none"
+        assert app.state.watchdog._client_api_key is None
 
         client.put("/watchdog", json=arm_payload())
         via_put = client.put("/watchdog", json={"enabled": False})
         assert via_put.status_code == 200
         assert via_put.json()["state"] == "disarmed"
-        assert app.state.watchdog._runpod_api_key is None
+        assert app.state.watchdog._client_api_key is None
 
 
 @pytest.mark.asyncio
@@ -441,97 +459,115 @@ async def test_community_cloud_without_key_stops_local_services_only(settings: S
 
 
 @pytest.mark.asyncio
-async def test_stop_retries_transient_errors_and_succeeds(settings: Settings) -> None:
-    app, _, seen, delays = make_harness(
+async def test_slow_retry_continues_with_capped_backoff_until_confirmed(
+    settings: Settings,
+) -> None:
+    app, clock, seen, delays = make_harness(
         settings,
         responses=[
             httpx.ConnectError("transient network glitch"),
             httpx.Response(503, json={"detail": "temporarily unavailable"}),
             httpx.Response(429, json={"message": "rate limited"}),
+            httpx.Response(500, json={"detail": "internal"}),
+            httpx.Response(401, json={"detail": "transient auth"}),
+            httpx.Response(502, json={"detail": "bad gateway"}),
             httpx.Response(200, json={"status": "EXITED"}),
         ],
-        retry_delays_s=(1.0, 2.0, 4.0),
+        retry_delays_s=(2.0, 5.0, 15.0, 30.0, 60.0),
     )
     watchdog: Watchdog = app.state.watchdog
-    watchdog.configure(
-        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0))
-    )
-    assert await watchdog.tick() == "budget_cap_reached"
-    assert len(seen) == 4
-    assert delays == [1.0, 2.0, 4.0]
-    assert watchdog.status().state == "triggered"
-    assert watchdog.status().stop_attempt_error is None
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0, hourly_rate_usd=2.0)
+            )
+        )
+        assert await watchdog.tick() == "budget_cap_reached"
+        stop_task = watchdog._stop_task
+        if stop_task is not None:
+            await stop_task
+
+        assert len(seen) == 7
+        assert delays == [2.0, 5.0, 15.0, 30.0, 60.0, 60.0]
+        status = watchdog.status()
+        assert status.state == "triggered"
+        assert status.stop_confirmed is True
+        assert status.stop_attempt_error is None
+        frozen_spent = status.estimated_spent_usd
+        clock.advance(3600.0)
+        assert watchdog.status().estimated_spent_usd == pytest.approx(frozen_spent)
+    finally:
+        await watchdog.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_stop_retries_exhaust_bounded_backoff_and_record_error(settings: Settings) -> None:
-    app, _, seen, delays = make_harness(
-        settings,
-        responses=[httpx.Response(503, json={"detail": f"overloaded {SECRET_RUNPOD_KEY}"})],
-        retry_delays_s=(1.0, 2.0, 4.0),
-    )
-    watchdog: Watchdog = app.state.watchdog
-    watchdog.configure(
-        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0))
-    )
-    assert await watchdog.tick() == "budget_cap_reached"
-    assert len(seen) == 4
-    assert delays == [1.0, 2.0, 4.0]
-    status = watchdog.status()
-    assert status.state == "triggered"
-    assert status.stop_attempt_error is not None
-    assert "503" in status.stop_attempt_error
-    assert SECRET_RUNPOD_KEY not in status.stop_attempt_error
-
-
-@pytest.mark.asyncio
-async def test_stop_failure_does_not_retry_auth_error_and_scrubs_secret(
+async def test_stop_executor_catches_arbitrary_exception_and_never_sticks_in_stopping(
     settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    app, _, seen, delays = make_harness(
-        settings,
-        responses=[httpx.Response(401, text=f"unauthorized bearer {SECRET_RUNPOD_KEY}")],
-        retry_delays_s=(1.0, 2.0, 4.0),
-    )
-    watchdog: Watchdog = app.state.watchdog
-    watchdog.configure(
-        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0))
-    )
-    with caplog.at_level(logging.INFO, logger="podagent"):
-        assert await watchdog.tick() == "budget_cap_reached"
+    retry_gate = asyncio.Event()
+    seen: list[httpx.Request] = []
+    delays: list[float] = []
+    clock = FakeClock()
+    attempts = 0
 
-    assert len(seen) == 1
-    assert delays == []
-    status = watchdog.status()
-    assert status.state == "triggered"
-    assert status.stop_attempt_error is not None
-    assert "401" in status.stop_attempt_error
-    assert SECRET_RUNPOD_KEY not in status.stop_attempt_error
-    assert "***" in status.stop_attempt_error
-    assert SECRET_RUNPOD_KEY not in caplog.text
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        seen.append(request)
+        if attempts == 1:
+            raise RuntimeError(f"unexpected transport failure {SECRET_RUNPOD_KEY}")
+        return httpx.Response(200, json={"status": "EXITED"})
+
+    async def gated_sleep(seconds: float) -> None:
+        delays.append(seconds)
+        await retry_gate.wait()
+
+    options = WatchdogOptions(
+        monotonic=clock.monotonic,
+        now_utc=clock.now_utc,
+        check_interval_s=3600.0,
+        shutdown_grace_s=1.0,
+        retry_delays_s=(2.0, 5.0),
+        sleep=gated_sleep,
+        http_transport=httpx.MockTransport(handler),
+    )
+    app = create_app(settings, FakeBackend(2), watchdog_options=options)
+    watchdog: Watchdog = app.state.watchdog
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0)
+            )
+        )
+        with caplog.at_level(logging.INFO, logger="podagent"):
+            assert await watchdog.tick() == "budget_cap_reached"
+
+        mid = watchdog.status()
+        assert mid.state == "triggered"
+        assert mid.stop_confirmed is False
+        assert mid.stop_attempt_error is not None
+        assert "RuntimeError" in mid.stop_attempt_error
+        assert SECRET_RUNPOD_KEY not in mid.stop_attempt_error
+        assert "***" in mid.stop_attempt_error
+        assert SECRET_RUNPOD_KEY not in caplog.text
+
+        retry_gate.set()
+        if watchdog._stop_task is not None:
+            await watchdog._stop_task
+
+        final = watchdog.status()
+        assert final.state == "triggered"
+        assert final.stop_confirmed is True
+        assert final.stop_attempt_error is None
+        assert delays == [2.0]
+        assert len(seen) == 2
+    finally:
+        await watchdog.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_stop_does_not_follow_redirects_and_records_error(settings: Settings) -> None:
-    app, _, seen, delays = make_harness(
-        settings,
-        responses=[httpx.Response(302, headers={"Location": "https://evil.example/steal"})],
-        retry_delays_s=(1.0,),
-    )
-    watchdog: Watchdog = app.state.watchdog
-    watchdog.configure(
-        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0))
-    )
-    assert await watchdog.tick() == "budget_cap_reached"
-    assert len(seen) == 1
-    assert delays == []
-    assert watchdog.status().stop_attempt_error is not None
-    assert "302" in watchdog.status().stop_attempt_error
-
-
-@pytest.mark.asyncio
-async def test_disarm_during_stopping_cancels_retries_and_returns_409_on_put(
-    settings: Settings,
+async def test_stop_failure_scrubs_secret_and_keeps_retrying_until_disarmed(
+    settings: Settings, caplog: pytest.LogCaptureFixture
 ) -> None:
     started_sleep = asyncio.Event()
     release_sleep = asyncio.Event()
@@ -540,7 +576,7 @@ async def test_disarm_during_stopping_cancels_retries_and_returns_409_on_put(
 
     async def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
-        return httpx.Response(503, json={"detail": "busy"})
+        return httpx.Response(401, text=f"unauthorized bearer {SECRET_RUNPOD_KEY}")
 
     async def blocking_sleep(_: float) -> None:
         started_sleep.set()
@@ -551,33 +587,148 @@ async def test_disarm_during_stopping_cancels_retries_and_returns_409_on_put(
         now_utc=clock.now_utc,
         check_interval_s=3600.0,
         shutdown_grace_s=1.0,
-        retry_delays_s=(1.0, 2.0),
+        retry_delays_s=(2.0, 5.0),
         sleep=blocking_sleep,
         http_transport=httpx.MockTransport(handler),
     )
     app = create_app(settings, FakeBackend(2), watchdog_options=options)
     watchdog: Watchdog = app.state.watchdog
-    watchdog.configure(
-        WatchdogConfigRequest.model_validate(arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0))
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0)
+            )
+        )
+        with caplog.at_level(logging.INFO, logger="podagent"):
+            assert await watchdog.tick() == "budget_cap_reached"
+            await started_sleep.wait()
+
+        status = watchdog.status()
+        assert status.state == "triggered"
+        assert status.stop_confirmed is False
+        assert status.stop_attempt_error is not None
+        assert "401" in status.stop_attempt_error
+        assert SECRET_RUNPOD_KEY not in status.stop_attempt_error
+        assert "***" in status.stop_attempt_error
+        assert SECRET_RUNPOD_KEY not in caplog.text
+
+        stop_task = watchdog._stop_task
+        assert stop_task is not None
+        coro = stop_task.get_coro()
+        assert SECRET_RUNPOD_KEY not in str(inspect.getcoroutinelocals(coro))
+
+        watchdog.disarm()
+        assert watchdog._client_api_key is None
+        with pytest.raises(asyncio.CancelledError):
+            await stop_task
+        assert len(seen) == 1
+    finally:
+        release_sleep.set()
+        await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_stop_does_not_follow_redirects_and_records_error(settings: Settings) -> None:
+    started_sleep = asyncio.Event()
+    release_sleep = asyncio.Event()
+    seen: list[httpx.Request] = []
+    clock = FakeClock()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(302, headers={"Location": "https://evil.example/steal"})
+
+    async def blocking_sleep(_: float) -> None:
+        started_sleep.set()
+        await release_sleep.wait()
+
+    options = WatchdogOptions(
+        monotonic=clock.monotonic,
+        now_utc=clock.now_utc,
+        check_interval_s=3600.0,
+        shutdown_grace_s=1.0,
+        retry_delays_s=(2.0,),
+        sleep=blocking_sleep,
+        http_transport=httpx.MockTransport(handler),
     )
+    app = create_app(settings, FakeBackend(2), watchdog_options=options)
+    watchdog: Watchdog = app.state.watchdog
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0)
+            )
+        )
+        assert await watchdog.tick() == "budget_cap_reached"
+        await started_sleep.wait()
+        assert len(seen) == 1
+        assert watchdog.status().stop_confirmed is False
+        assert watchdog.status().stop_attempt_error is not None
+        assert "302" in watchdog.status().stop_attempt_error
+    finally:
+        watchdog.disarm()
+        release_sleep.set()
+        await watchdog.shutdown()
 
-    task = asyncio.create_task(watchdog.tick())
-    await started_sleep.wait()
-    assert watchdog.status().state == "stopping"
 
-    from podagent.errors import WatchdogStopping
+@pytest.mark.asyncio
+async def test_disarm_during_in_flight_stop_cancels_task_and_put_returns_409_while_stopping(
+    settings: Settings,
+) -> None:
+    in_http = asyncio.Event()
+    http_cancelled = asyncio.Event()
+    release_http = asyncio.Event()
+    seen: list[httpx.Request] = []
+    clock = FakeClock()
 
-    with pytest.raises(WatchdogStopping):
-        watchdog.configure(WatchdogConfigRequest.model_validate(arm_payload(budget_usd=20.0)))
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        in_http.set()
+        try:
+            await release_http.wait()
+        except asyncio.CancelledError:
+            http_cancelled.set()
+            raise
+        return httpx.Response(200, json={"status": "EXITED"})
 
-    disarmed = watchdog.disarm()
-    assert disarmed.state == "disarmed"
-    assert watchdog._runpod_api_key is None
+    options = WatchdogOptions(
+        monotonic=clock.monotonic,
+        now_utc=clock.now_utc,
+        check_interval_s=3600.0,
+        shutdown_grace_s=1.0,
+        retry_delays_s=(2.0,),
+        http_transport=httpx.MockTransport(handler),
+    )
+    app = create_app(settings, FakeBackend(2), watchdog_options=options)
+    watchdog: Watchdog = app.state.watchdog
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0)
+            )
+        )
 
-    release_sleep.set()
-    await task
-    assert len(seen) == 1
-    assert watchdog.status().state == "disarmed"
+        tick_task = asyncio.create_task(watchdog.tick())
+        await in_http.wait()
+        assert watchdog.status().state == "stopping"
+
+        with pytest.raises(WatchdogStopping):
+            watchdog.configure(WatchdogConfigRequest.model_validate(arm_payload(budget_usd=20.0)))
+
+        stop_task = watchdog._stop_task
+        assert stop_task is not None
+        disarmed = watchdog.disarm()
+        assert disarmed.state == "disarmed"
+        assert watchdog._client_api_key is None
+
+        await asyncio.wait_for(http_cancelled.wait(), timeout=2.0)
+        await asyncio.wait_for(tick_task, timeout=2.0)
+        assert stop_task.cancelled()
+        assert len(seen) == 1
+        assert watchdog.status().state == "disarmed"
+    finally:
+        release_http.set()
+        await watchdog.shutdown()
 
 
 @pytest.mark.parametrize(
@@ -625,7 +776,10 @@ def test_invalid_pod_id_rejected_without_echoing_secret(
         "https://api.runpod.io/v2/pods/abc123-xyz/action\r\nX-Test: 1",
     ],
 )
-def test_ssrf_stop_urls_rejected_in_production_mode(settings: Settings, bad_url: str) -> None:
+def test_ssrf_stop_urls_rejected_in_production_mode(
+    settings: Settings, bad_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RUNPOD_POD_ID", POD_ID)
     app, _, _, _ = make_harness(settings, fake=False)
     with TestClient(app, headers=AUTH) as client:
         response = client.put("/watchdog", json=arm_payload(runpod_stop_url=bad_url))
@@ -761,9 +915,11 @@ def test_pod_id_defaults_from_runpod_env(
 
 
 def test_rearm_after_trigger_preserves_monotonic_spend(settings: Settings) -> None:
-    app, _, _, _ = make_harness(
+    app, _, seen, _ = make_harness(
         settings,
         responses=[httpx.Response(401, json={"detail": "bad key"})],
+        retry_delays_s=(60.0,),
+        use_real_sleep=True,
     )
     with TestClient(app, headers=AUTH) as client:
         client.put("/watchdog", json=arm_payload(budget_usd=3.0, spent_before_arm_usd=3.0))
@@ -772,7 +928,9 @@ def test_rearm_after_trigger_preserves_monotonic_spend(settings: Settings) -> No
             client.get("/watchdog").json()["state"] != "triggered" and time.monotonic() < deadline
         ):
             time.sleep(0.02)
-        assert client.get("/watchdog").json()["state"] == "triggered"
+        triggered = client.get("/watchdog").json()
+        assert triggered["state"] == "triggered"
+        assert triggered["stop_confirmed"] is False
 
         rearmed = client.put(
             "/watchdog",
@@ -792,6 +950,8 @@ def test_rearm_after_trigger_preserves_monotonic_spend(settings: Settings) -> No
         assert body["triggered_reason"] is None
         assert body["stop_attempt_error"] is None
         assert body["can_self_stop_pod"] is True
+        assert body["stop_confirmed"] is False
+        assert len(seen) == 1
 
 
 def test_settings_paths_unchanged_for_watchdog(tmp_path: Path) -> None:
@@ -866,3 +1026,414 @@ def test_invalid_numeric_fields_rejected_without_leaking_secret(
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation"
         assert SECRET_RUNPOD_KEY not in response.text
+
+
+@pytest.mark.asyncio
+async def test_pod_env_key_captured_at_startup_preferred_and_exposed_on_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loaded = load_settings(
+        {
+            "PODAGENT_TOKEN": TOKEN,
+            "PODAGENT_WORKSPACE": str(tmp_path / "workspace"),
+            "PODAGENT_PREFIX": str(tmp_path / "opt"),
+            "PODAGENT_FAKE_GPUS": "2",
+            "RUNPOD_API_KEY": POD_ENV_RUNPOD_KEY,
+        }
+    )
+    monkeypatch.setenv("RUNPOD_POD_ID", POD_ID)
+    app, _, seen, _ = make_harness(loaded, pod_env_key=loaded.runpod_api_key)
+    with TestClient(app, headers=AUTH) as client:
+        health = client.get("/health").json()
+        assert health["watchdog"] is True
+        assert health["watchdog_pod_key"] is True
+
+        initial = client.get("/watchdog").json()
+        assert initial["state"] == "disarmed"
+        assert initial["can_self_stop_pod"] is False
+        assert initial["stop_credential_source"] == "pod_env"
+        assert POD_ENV_RUNPOD_KEY not in json.dumps(initial)
+
+        armed = client.put(
+            "/watchdog",
+            json={
+                "enabled": True,
+                "budget_usd": 2.0,
+                "spent_before_arm_usd": 0.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+            },
+        )
+        assert armed.status_code == 200
+        body = armed.json()
+        assert body["can_self_stop_pod"] is True
+        assert body["stop_credential_source"] == "pod_env"
+        assert body["pod_id"] == POD_ID
+        assert POD_ENV_RUNPOD_KEY not in armed.text
+
+        disarmed = client.delete("/watchdog")
+        assert disarmed.status_code == 200
+        assert disarmed.json()["state"] == "disarmed"
+        assert disarmed.json()["can_self_stop_pod"] is False
+        assert disarmed.json()["stop_credential_source"] == "pod_env"
+        assert POD_ENV_RUNPOD_KEY not in disarmed.text
+
+    app2, _, seen2, _ = make_harness(loaded, pod_env_key=loaded.runpod_api_key)
+    watchdog2: Watchdog = app2.state.watchdog
+    try:
+        watchdog2.configure(
+            WatchdogConfigRequest.model_validate(
+                {
+                    "enabled": True,
+                    "budget_usd": 1.0,
+                    "spent_before_arm_usd": 1.0,
+                    "hourly_rate_usd": 2.0,
+                }
+            )
+        )
+        assert await watchdog2.tick() == "budget_cap_reached"
+        assert watchdog2.status().stop_confirmed is True
+        assert watchdog2.status().stop_credential_source == "pod_env"
+        assert len(seen2) == 1
+        assert seen2[0].headers["authorization"] == f"Bearer {POD_ENV_RUNPOD_KEY}"
+        assert seen == []
+    finally:
+        await watchdog2.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_pod_env_401_falls_back_to_client_key(settings: Settings) -> None:
+    app, _, seen, _ = make_harness(
+        settings,
+        pod_env_key=POD_ENV_RUNPOD_KEY,
+        responses=[
+            httpx.Response(401, json={"detail": "pod key rejected"}),
+            httpx.Response(200, json={"status": "EXITED"}),
+        ],
+    )
+    watchdog: Watchdog = app.state.watchdog
+    try:
+        armed = watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=1.0, spent_before_arm_usd=1.0)
+            )
+        )
+        assert armed.stop_credential_source == "pod_env"
+
+        assert await watchdog.tick() == "budget_cap_reached"
+        final = watchdog.status()
+        assert final.state == "triggered"
+        assert final.stop_confirmed is True
+        assert final.stop_attempt_error is None
+        assert final.stop_credential_source == "client"
+        assert len(seen) == 2
+        assert seen[0].headers["authorization"] == f"Bearer {POD_ENV_RUNPOD_KEY}"
+        assert seen[1].headers["authorization"] == f"Bearer {SECRET_RUNPOD_KEY}"
+    finally:
+        await watchdog.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_blocked_supervisor_lock_does_not_delay_budget_cap_or_runpod_stop(
+    settings: Settings,
+) -> None:
+    app, clock, seen, _ = make_harness(
+        settings,
+        shutdown_grace_s=0.15,
+        activity_probe_timeout_s=0.05,
+    )
+    watchdog: Watchdog = app.state.watchdog
+    supervisor: Supervisor = app.state.supervisor
+    lock_acquired = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_supervisor_lock() -> None:
+        with supervisor._lock:
+            lock_acquired.set()
+            release_lock.wait(timeout=5.0)
+
+    blocker = threading.Thread(target=hold_supervisor_lock, daemon=True)
+    blocker.start()
+    assert lock_acquired.wait(timeout=2.0)
+    try:
+        watchdog.configure(
+            WatchdogConfigRequest.model_validate(
+                arm_payload(budget_usd=2.0, spent_before_arm_usd=1.0, hourly_rate_usd=2.0)
+            ),
+            active=False,
+        )
+        clock.advance(1200.0)
+        assert await watchdog.tick() is None
+        assert seen == []
+
+        clock.advance(700.0)
+        started = time.monotonic()
+        reason = await watchdog.tick()
+        elapsed = time.monotonic() - started
+        assert reason == "budget_cap_reached"
+        assert elapsed < 1.5
+        assert len(seen) == 1
+        assert watchdog.status(active=False).stop_confirmed is True
+    finally:
+        release_lock.set()
+        blocker.join(timeout=2.0)
+        await watchdog.shutdown()
+
+
+def test_service_start_rejected_after_budget_cap_until_disarm_or_valid_rearm(
+    settings: Settings,
+) -> None:
+    app, clock, _, _ = make_harness(settings, check_interval_s=0.02)
+    with TestClient(app, headers=AUTH) as client:
+        client.put(
+            "/watchdog",
+            json={
+                "enabled": True,
+                "budget_usd": 5.0,
+                "spent_before_arm_usd": 5.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+                "pod_id": POD_ID,
+            },
+        )
+        deadline = time.monotonic() + 5.0
+        while (
+            client.get("/watchdog").json()["state"] != "triggered" and time.monotonic() < deadline
+        ):
+            time.sleep(0.02)
+        assert client.get("/watchdog").json()["state"] == "triggered"
+
+        blocked_trainer = client.post(
+            "/services/trainer-aitoolkit/start",
+            json={"gpus": [0], "params": run_config(settings)},
+        )
+        assert blocked_trainer.status_code == 409
+        assert blocked_trainer.json()["error"]["code"] == "watchdog_triggered"
+
+        blocked_vllm = client.post(
+            "/services/vllm/start",
+            json={"gpus": [0], "params": {"model": "org/m"}},
+        )
+        assert blocked_vllm.status_code == 409
+        assert blocked_vllm.json()["error"]["code"] == "watchdog_triggered"
+
+        clock.advance(3600.0)
+        too_low = client.put(
+            "/watchdog",
+            json={
+                "enabled": True,
+                "budget_usd": 6.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+                "pod_id": POD_ID,
+            },
+        )
+        assert too_low.status_code == 200
+        assert too_low.json()["state"] == "triggered"
+        assert too_low.json()["estimated_spent_usd"] == pytest.approx(7.0)
+        assert (
+            client.post(
+                "/services/vllm/start",
+                json={"gpus": [0], "params": {"model": "org/m"}},
+            ).status_code
+            == 409
+        )
+
+        raised = client.put(
+            "/watchdog",
+            json={
+                "enabled": True,
+                "budget_usd": 8.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+                "pod_id": POD_ID,
+            },
+        )
+        assert raised.status_code == 200
+        assert raised.json()["state"] == "armed"
+        assert raised.json()["remaining_usd"] == pytest.approx(1.0)
+
+        allowed = client.post(
+            "/services/vllm/start",
+            json={"gpus": [0], "params": {"model": "org/m"}},
+        )
+        assert allowed.status_code == 201
+
+
+def test_concurrent_service_start_race_blocked_under_supervisor_lock(settings: Settings) -> None:
+    app, clock, _, _ = make_harness(settings)
+    watchdog: Watchdog = app.state.watchdog
+    supervisor: Supervisor = app.state.supervisor
+    watchdog.configure(
+        WatchdogConfigRequest.model_validate(
+            {
+                "enabled": True,
+                "budget_usd": 2.0,
+                "spent_before_arm_usd": 1.0,
+                "hourly_rate_usd": 2.0,
+                "pod_id": POD_ID,
+            }
+        )
+    )
+    entered_inventory = threading.Event()
+    release_inventory = threading.Event()
+    original_inventory = supervisor._inventory
+
+    def delayed_inventory() -> Any:
+        entered_inventory.set()
+        release_inventory.wait(timeout=5.0)
+        return original_inventory()
+
+    supervisor._inventory = delayed_inventory  # type: ignore[method-assign]
+    result: list[Exception] = []
+
+    def try_start() -> None:
+        try:
+            supervisor.start("vllm", [0], {"model": "org/m"})
+        except Exception as error:
+            result.append(error)
+
+    worker = threading.Thread(target=try_start, daemon=True)
+    worker.start()
+    assert entered_inventory.wait(timeout=2.0)
+    try:
+        clock.advance(1800.0)
+        release_inventory.set()
+        worker.join(timeout=5.0)
+        assert len(result) == 1
+        assert isinstance(result[0], WatchdogTriggered)
+        assert supervisor.state("vllm").state == "idle"
+    finally:
+        release_inventory.set()
+        supervisor.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_local_only_triggered_pod_keeps_advancing_spend_until_confirmed(
+    settings: Settings,
+) -> None:
+    app, clock, seen, _ = make_harness(settings)
+    watchdog: Watchdog = app.state.watchdog
+    watchdog.configure(
+        WatchdogConfigRequest.model_validate(
+            {
+                "enabled": True,
+                "budget_usd": 5.0,
+                "spent_before_arm_usd": 3.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+                "pod_id": POD_ID,
+            }
+        )
+    )
+    clock.advance(3600.0)
+    assert await watchdog.tick() == "budget_cap_reached"
+    triggered = watchdog.status()
+    assert triggered.state == "triggered"
+    assert triggered.stop_confirmed is False
+    assert triggered.estimated_spent_usd == pytest.approx(5.0)
+    assert seen == []
+
+    clock.advance(3600.0)
+    later = watchdog.status()
+    assert later.estimated_spent_usd == pytest.approx(7.0)
+    assert later.remaining_usd == 0.0
+
+    raised = watchdog.configure(
+        WatchdogConfigRequest.model_validate(
+            {
+                "enabled": True,
+                "budget_usd": 8.0,
+                "spent_before_arm_usd": 3.0,
+                "hourly_rate_usd": 2.0,
+                "idle_minutes": 15,
+                "pod_id": POD_ID,
+            }
+        )
+    )
+    assert raised.state == "armed"
+    assert raised.estimated_spent_usd == pytest.approx(7.0)
+    assert raised.remaining_usd == pytest.approx(1.0)
+
+
+def test_production_binds_key_bearing_ops_strictly_to_runpod_pod_id(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    app, _, _, _ = make_harness(settings, fake=False)
+    with TestClient(app, headers=AUTH) as client:
+        missing_env = client.put("/watchdog", json=arm_payload())
+        assert missing_env.status_code == 400
+        assert missing_env.json()["error"]["code"] == "pod_id_mismatch"
+        assert SECRET_RUNPOD_KEY not in missing_env.text
+        assert client.get("/watchdog").json()["state"] == "disarmed"
+
+        keyless = client.put(
+            "/watchdog",
+            json={
+                "enabled": True,
+                "budget_usd": 10.0,
+                "hourly_rate_usd": 2.0,
+                "pod_id": "comm-pod",
+            },
+        )
+        assert keyless.status_code == 200
+        assert keyless.json()["can_self_stop_pod"] is False
+
+    monkeypatch.setenv("RUNPOD_POD_ID", "pod-real")
+    app2, _, _, _ = make_harness(settings, fake=False)
+    with TestClient(app2, headers=AUTH) as client:
+        armed = client.put("/watchdog", json=arm_payload(pod_id="pod-real", budget_usd=12.0))
+        assert armed.status_code == 200
+        assert armed.json()["pod_id"] == "pod-real"
+        assert armed.json()["can_self_stop_pod"] is True
+
+        mismatch = client.put(
+            "/watchdog",
+            json=arm_payload(pod_id="pod-other", budget_usd=99.0, runpod_api_key="rpa_other"),
+        )
+        assert mismatch.status_code == 400
+        assert mismatch.json()["error"]["code"] == "pod_id_mismatch"
+        assert "rpa_other" not in mismatch.text
+
+        preserved = client.get("/watchdog").json()
+        assert preserved["pod_id"] == "pod-real"
+        assert preserved["budget_usd"] == 12.0
+        assert preserved["can_self_stop_pod"] is True
+        assert app2.state.watchdog._client_api_key == SECRET_RUNPOD_KEY
+
+
+@pytest.mark.asyncio
+async def test_disarmed_skips_activity_checks_and_armed_avoids_availability_probes(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _, _, _ = make_harness(settings)
+    watchdog: Watchdog = app.state.watchdog
+    supervisor: Supervisor = app.state.supervisor
+    probe_calls = 0
+    original_probe = supervisor.has_active_non_background_work
+
+    def counting_probe(passive: frozenset[str]) -> bool:
+        nonlocal probe_calls
+        probe_calls += 1
+        return original_probe(passive)
+
+    def forbid_available(_paths: Any) -> bool:
+        raise AssertionError("watchdog must not call availability checks")
+
+    monkeypatch.setattr(supervisor, "has_active_non_background_work", counting_probe)
+    monkeypatch.setitem(CATALOG, "vllm", replace(CATALOG["vllm"], available=forbid_available))
+
+    assert await watchdog.tick() is None
+    assert watchdog.status().state == "disarmed"
+    assert await watchdog.probe_active_work_if_armed() is False
+    assert probe_calls == 0
+
+    watchdog.configure(
+        WatchdogConfigRequest.model_validate(
+            arm_payload(budget_usd=100.0, hourly_rate_usd=1.0, idle_minutes=15)
+        )
+    )
+    assert await watchdog.tick() is None
+    assert watchdog.status().state == "armed"
+    assert probe_calls > 0

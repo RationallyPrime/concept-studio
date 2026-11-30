@@ -302,7 +302,7 @@ def create_app(
             watchdog_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await watchdog_task
-            app.state.watchdog.clear_secrets()
+            await app.state.watchdog.shutdown()
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -323,6 +323,7 @@ def create_app(
     app.state.backend = backend
     app.state.supervisor = Supervisor(settings, backend)
     app.state.watchdog = Watchdog(settings, app.state.supervisor, watchdog_options)
+    app.state.supervisor.set_before_spawn(app.state.watchdog.require_service_start_allowed)
     uploads = UploadWriter(settings.paths)
     auth = app.state.auth = Authenticator(settings.token)
     install_handlers(app)
@@ -432,16 +433,17 @@ def create_app(
             },
             "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "watchdog": True,
+            "watchdog_pod_key": watchdog().has_pod_env_key,
         }
 
     @app.get("/watchdog", response_model=WatchdogStatus)
     async def get_watchdog() -> WatchdogStatus:
-        active = await run_in_threadpool(watchdog().has_active_service)
+        active = await watchdog().probe_active_work_if_armed()
         return watchdog().status(active=active)
 
     @app.put("/watchdog", response_model=WatchdogStatus)
     async def put_watchdog(body: WatchdogConfigRequest) -> WatchdogStatus:
-        active = await run_in_threadpool(watchdog().has_active_service)
+        active = await watchdog().probe_active_work_if_armed()
         return watchdog().configure(body, active=active)
 
     @app.delete("/watchdog", response_model=WatchdogStatus)
@@ -474,6 +476,7 @@ def create_app(
 
     @app.post("/services/{name}/start", status_code=201)
     def start(name: str, body: StartRequest) -> dict[str, Any]:
+        watchdog().require_service_start_allowed()
         started = supervisor().start(name, body.gpus, body.params)
         if name not in PASSIVE_SERVICES:
             watchdog().note_activity()

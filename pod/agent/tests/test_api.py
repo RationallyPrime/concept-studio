@@ -68,6 +68,7 @@ HEALTH_KEYS = {
     "runpod",
     "time",
     "watchdog",
+    "watchdog_pod_key",
 }
 ERROR_KEYS = {"code", "message", "detail"}
 ISO_SECONDS_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -478,6 +479,7 @@ def test_health_shape(
     assert body["runpod"] == {"pod_id": None, "public_ip": None}
     assert ISO_SECONDS_UTC.match(body["time"]), body["time"]
     assert body["watchdog"] is True
+    assert body["watchdog_pod_key"] is False
 
     monkeypatch.setenv("RUNPOD_POD_ID", "abc123xyz")
     monkeypatch.setenv("RUNPOD_PUBLIC_IP", "203.0.113.7")
