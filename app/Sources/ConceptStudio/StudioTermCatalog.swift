@@ -67,7 +67,6 @@ struct StudioGlossaryCatalog: Decodable, Sendable {
     }
 }
 
-/// Source IDs identify contextual help, search results and links to related entries.
 struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Sendable {
     let rawValue: String
 
@@ -136,6 +135,55 @@ struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Senda
     static let styleConcept = Self("concept-type-style")
     static let motionConcept = Self("concept-type-motion")
     static let customConcept = Self("concept-type-custom")
+    static let promptAdherence = Self("prompt-adherence")
+    static let conceptLeakage = Self("concept-leakage")
+    static let likeness = Self("likeness")
+    static let style = Self("style")
+    static let comparisonGrid = Self("comparison-grid")
+    static let samplingSteps = Self("sampling-steps")
+    static let mask = Self("mask")
+    static let upscaling = Self("upscaling")
+    static let duplicates = Self("duplicates")
+    static let augmentation = Self("augmentation")
+    static let crop = Self("crop")
+    static let bucketing = Self("bucketing")
+    static let captionDropout = Self("caption-dropout")
+    static let gradientCheckpointing = Self("gradient-checkpointing")
+    static let optimizer = Self("optimizer")
+    static let learningRateSchedule = Self("learning-rate-schedule")
+    static let warmup = Self("warmup")
+    static let regularization = Self("regularization")
+    static let safetensors = Self("safetensors")
+    static let shotsWorkspace = Self("shots-workspace")
+    static let shotsScene = Self("shots-scene")
+    static let shotsShot = Self("shots-shot")
+    static let shotsBlocking = Self("shots-blocking")
+    static let shotsMark = Self("shots-mark")
+    static let shotsHold = Self("shots-hold")
+    static let shotsGait = Self("shots-gait")
+    static let shotsGuideFrame = Self("shots-guide-frame")
+    static let shotsPackage = Self("shots-package")
+    static let shotsFrameGrid = Self("shots-frame-grid")
+    static let shotsCanvas = Self("shots-canvas")
+    static let shotsLookThrough = Self("shots-look-through")
+    static let shotsAimLock = Self("shots-aim-lock")
+    static let seedVR2 = Self("seedvr2")
+    static let sface = Self("sface")
+    static let vgg19StyleSimilarity = Self("vgg19-style-similarity")
+    static let capQwen = Self("capqwen")
+    static let tensorBoard = Self("tensorboard")
+    static let trainingAdapter = Self("training-adapter")
+    static let secureVsCommunityCloud = Self("secure-vs-community-cloud")
+    static let podDisk = Self("pod-disk")
+    static let vllm = Self("vllm")
+    static let trainer = Self("trainer")
+    static let gatedModel = Self("gated-model")
+    static let spatialSymmetries = Self("spatial-symmetries")
+    static let trainAudio = Self("train-audio")
+    static let captionSkill = Self("caption-skill")
+    static let sshPublicKey = Self("ssh-public-key")
+    static let logfireDiagnostics = Self("logfire-diagnostics")
+    static let exposureEV = Self("exposure-ev")
 
     static let introductory: [Self] = [
         .train, .diffusionModels, .baseModel, .concept, .trainingData,

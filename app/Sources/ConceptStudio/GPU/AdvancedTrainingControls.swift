@@ -58,24 +58,38 @@ struct AdvancedTrainingControls: View {
                 Text("Choose this model on Captioning, with the provider My cloud GPU / custom server.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
-            StudioTermsHelp(terms: [
-                .trainingSteps,
-                .checkpoint,
-                .precision,
-                .guidancePreservation,
-                .rank,
-                .alpha,
-                .learningRate,
-                .batchSize,
-                .gradientAccumulation,
-                .resolution,
-                .seed,
-                .trigger,
-            ])
+            StudioTermsHelp(terms: Self.definitionTerms)
         }.formStyle(.columns)
     }
 
-    /// The settings the model's row supplies defaults for and the pod writes into the trainer's recipe.
+    private static let definitionTerms: [StudioTerm] = [
+        .trainingSteps,
+        .checkpoint,
+        .precision,
+        .safetensors,
+        .bucketing,
+        .resolution,
+        .trainingAdapter,
+        .guidancePreservation,
+        .rank,
+        .alpha,
+        .learningRate,
+        .batchSize,
+        .gradientAccumulation,
+        .captionDropout,
+        .gradientCheckpointing,
+        .optimizer,
+        .learningRateSchedule,
+        .warmup,
+        .regularization,
+        .regularizationImages,
+        .seed,
+        .trigger,
+        .captionFormat,
+        .vllm,
+        .capQwen,
+    ]
+
     @ViewBuilder private var trainerSettingControls: some View {
         TextField("Caption dropout", value: $workspace.trainerSettings.captionDropout, format: .number)
             .help("The share of training images seen without their caption, from 0 to 1. A little dropout "
@@ -167,7 +181,6 @@ struct AdvancedTrainingControls: View {
         }
     }
 
-    /// The `native_recipe` hook's training adapter and guidance rules.
     @ViewBuilder private var guidanceControls: some View {
         Picker("Training adapter", selection: $workspace.h3TrainingAdapter) {
             Text(automaticAdapterLabel).tag(H3TrainingAdapter.automatic)

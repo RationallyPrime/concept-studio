@@ -18,6 +18,7 @@ struct PhotoOutliersSheet: View {
                     + "Each correction is specific to its photo; the rest of the set stays unchanged."
             )
             .fixedSize(horizontal: false, vertical: true)
+            StudioTermsHelp(terms: [.exposureEV])
             if loading {
                 ProgressView("Measuring included photos on this Mac…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if suggestions.isEmpty {
