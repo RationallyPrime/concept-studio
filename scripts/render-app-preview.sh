@@ -12,22 +12,72 @@ python3 - "$repo" "$snapshot" "$output" <<'PY'
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 repo, snapshot, output = map(Path, sys.argv[1:])
 app = repo / "app"
-yams = app / ".build/checkouts/Yams"
-if not (yams / "Package.swift").is_file():
-    raise SystemExit("Missing local Yams checkout. Run the existing app build once before rendering.")
+checkouts_dir = app / ".build/checkouts"
 
 original_manifest = (app / "Package.swift").read_text()
-remote = '.package(url: "https://github.com/jpsim/Yams.git", from: "6.0.2")'
-if original_manifest.count(remote) != 1:
-    raise SystemExit("App dependency declaration changed; inspect before adapting the preview snapshot.")
-(snapshot / "Package.swift").write_text(
-    original_manifest.replace(remote, f".package(path: {json.dumps(str(yams))})")
-)
+
+
+def find_checkout(url: str) -> Path:
+    name = Path(url.rstrip("/")).name
+    if name.endswith(".git"):
+        name = name[:-4]
+    exact = checkouts_dir / name
+    if (exact / "Package.swift").is_file():
+        return exact
+    if checkouts_dir.is_dir():
+        for candidate in sorted(checkouts_dir.iterdir()):
+            if candidate.name.lower() == name.lower() and (candidate / "Package.swift").is_file():
+                return candidate
+    raise SystemExit(
+        f"Missing local {name} checkout at {exact}. Run `swift build --package-path app` before rendering."
+    )
+
+
+def rewrite_remote_packages(manifest: str) -> tuple[str, list[str]]:
+    pattern = re.compile(r'(?m)^([ \t]*)\.package\(\s*url:\s*"([^"]+)"')
+    rewritten_parts: list[str] = []
+    local_deps: list[str] = []
+    cursor = 0
+    for match in pattern.finditer(manifest):
+        start = match.start() + len(match.group(1))
+        if start < cursor:
+            continue
+        depth = 0
+        end = start
+        while end < len(manifest):
+            ch = manifest[end]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    end += 1
+                    break
+            end += 1
+        else:
+            raise SystemExit("Unterminated .package(url:) declaration in app/Package.swift.")
+        checkout = find_checkout(match.group(2))
+        local_deps.append(checkout.name)
+        rewritten_parts.append(manifest[cursor:start])
+        rewritten_parts.append(f".package(path: {json.dumps(str(checkout))})")
+        cursor = end
+    if not local_deps:
+        raise SystemExit("No remote .package(url:) dependencies found in app/Package.swift.")
+    rewritten_parts.append(manifest[cursor:])
+    rewritten = "".join(rewritten_parts)
+    if re.search(r'(?m)^[ \t]*\.package\(\s*url:', rewritten):
+        raise SystemExit("Unrewritten remote package declaration remained in snapshot Package.swift.")
+    return rewritten, local_deps
+
+
+rewritten_manifest, local_deps = rewrite_remote_packages(original_manifest)
+(snapshot / "Package.swift").write_text(rewritten_manifest)
 # PrevisCore is a local package dependency: copy its manifest and sources, never its .build folder.
 source_files = sorted(
     [
@@ -57,7 +107,7 @@ manifest = {
     "head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip(),
     "snapshot": str(snapshot),
     "package_manifest_sha256": hashlib.sha256(original_manifest.encode()).hexdigest(),
-    "dependency": "Existing local Yams checkout; no package download",
+    "dependencies": local_deps,
     "source_sha256": hashes,
 }
 (output / "source-manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")

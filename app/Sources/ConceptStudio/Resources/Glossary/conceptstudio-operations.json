@@ -12,7 +12,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 178
+    "display_order": 179
   },
   {
     "id": "caption-format",
@@ -27,7 +27,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 179
+    "display_order": 180
   },
   {
     "id": "provider",
@@ -42,7 +42,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 180
+    "display_order": 181
   },
   {
     "id": "api-key",
@@ -57,7 +57,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 181
+    "display_order": 182
   },
   {
     "id": "keychain",
@@ -71,21 +71,26 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 182
+    "display_order": 183
   },
   {
     "id": "gateway",
     "term": "Gateway",
     "section_id": "using-conceptstudio",
-    "aliases": [],
-    "plain_language": "One service through which you can use models from several providers.",
-    "good_stuff": "A service that provides one connection to models run by several providers. Select a model through the gateway and use its credential; its available models, prices and limits belong to that account.",
+    "aliases": [
+      "OpenRouter",
+      "OpenRouter gateway",
+      "Vercel AI Gateway",
+      "Pydantic AI Gateway"
+    ],
+    "plain_language": "One service—such as OpenRouter, Vercel AI Gateway or Pydantic AI Gateway—through which you can use models from several providers.",
+    "good_stuff": "A service that provides one connection to models run by several providers. ConceptStudio supports three gateways: OpenRouter (via sign-in or an API key), Vercel AI Gateway and Pydantic AI Gateway. Select a model through the gateway and use its credential; its available models, prices and limits belong to that account.",
     "related_terms": [
       "provider"
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 183
+    "display_order": 184
   },
   {
     "id": "reviewer",
@@ -100,7 +105,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 184
+    "display_order": 185
   },
   {
     "id": "thinking",
@@ -114,7 +119,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 185
+    "display_order": 186
   },
   {
     "id": "structured-output",
@@ -129,7 +134,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 186
+    "display_order": 187
   },
   {
     "id": "dataset-revision",
@@ -144,7 +149,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 187
+    "display_order": 188
   },
   {
     "id": "gpu",
@@ -160,7 +165,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 188
+    "display_order": 189
   },
   {
     "id": "cloud-gpu",
@@ -181,7 +186,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 189
+    "display_order": 190
   },
   {
     "id": "network-storage",
@@ -194,12 +199,14 @@
     "plain_language": "Storage on RunPod that you can reuse with any cloud GPU in the same data centre.",
     "good_stuff": "A RunPod network volume, billed separately to your RunPod account. It keeps datasets, checkpoints and results across stops and replacement cloud GPUs, and only cloud GPUs in its data centre can use it. Without it, ConceptStudio uses the cloud GPU's own disk, which survives stopping but is deleted when that cloud GPU is removed.",
     "related_terms": [
+      "pod-disk",
+      "secure-vs-community-cloud",
       "checkpoint",
       "resume-training"
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 190
+    "display_order": 191
   },
   {
     "id": "container-image",
@@ -214,7 +221,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 191
+    "display_order": 192
   },
   {
     "id": "budget",
@@ -229,7 +236,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 192
+    "display_order": 193
   },
   {
     "id": "warm-start",
@@ -245,7 +252,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 193
+    "display_order": 194
   },
   {
     "id": "training-recipe",
@@ -261,7 +268,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 194
+    "display_order": 195
   },
   {
     "id": "guidance-preservation",
@@ -275,12 +282,13 @@
     "plain_language": "An optional training objective that uses an extra prediction without the caption to adjust what the model learns. It adds GPU work; the target controls the strength of that training adjustment.",
     "good_stuff": "AI Toolkit’s do_guidance_loss computes an unconditional prediction u without gradients and replaces training target t with u + g × (t − u), where g is guidance_loss_target. A two-value target samples g uniformly per example. This is a training objective; the generation guidance_scale setting is independent. The Circlestone H3 training adapter must not be combined with this objective; the Ostris adapter may be.",
     "related_terms": [
+      "training-adapter",
       "loss",
       "training-step"
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 195
+    "display_order": 196
   },
   {
     "id": "concept-type-person",
@@ -301,7 +309,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 196
+    "display_order": 197
   },
   {
     "id": "concept-type-whole-person",
@@ -319,7 +327,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 197
+    "display_order": 198
   },
   {
     "id": "concept-type-character",
@@ -338,7 +346,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 198
+    "display_order": 199
   },
   {
     "id": "concept-type-object",
@@ -357,7 +365,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 199
+    "display_order": 200
   },
   {
     "id": "concept-type-style",
@@ -376,7 +384,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 200
+    "display_order": 201
   },
   {
     "id": "concept-type-motion",
@@ -395,7 +403,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 201
+    "display_order": 202
   },
   {
     "id": "concept-type-custom",
@@ -413,7 +421,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 202
+    "display_order": 203
   },
   {
     "id": "shots-workspace",
@@ -429,7 +437,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 203
+    "display_order": 204
   },
   {
     "id": "shots-scene",
@@ -444,7 +452,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 204
+    "display_order": 205
   },
   {
     "id": "shots-shot",
@@ -460,7 +468,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 205
+    "display_order": 206
   },
   {
     "id": "shots-blocking",
@@ -476,7 +484,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 206
+    "display_order": 207
   },
   {
     "id": "shots-mark",
@@ -492,7 +500,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 207
+    "display_order": 208
   },
   {
     "id": "shots-hold",
@@ -507,7 +515,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 208
+    "display_order": 209
   },
   {
     "id": "shots-gait",
@@ -522,7 +530,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 209
+    "display_order": 210
   },
   {
     "id": "shots-guide-frame",
@@ -537,7 +545,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 210
+    "display_order": 211
   },
   {
     "id": "shots-package",
@@ -553,7 +561,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 211
+    "display_order": 212
   },
   {
     "id": "shots-frame-grid",
@@ -568,7 +576,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 212
+    "display_order": 213
   },
   {
     "id": "shots-canvas",
@@ -583,7 +591,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 213
+    "display_order": 214
   },
   {
     "id": "shots-look-through",
@@ -599,7 +607,7 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 214
+    "display_order": 215
   },
   {
     "id": "shots-aim-lock",
@@ -614,6 +622,378 @@
     ],
     "source_ids": [],
     "definition_scope": "concept_studio",
-    "display_order": 215
+    "display_order": 216
+  },
+  {
+    "id": "seedvr2",
+    "term": "SeedVR2",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "SeedVR2 3B",
+      "SeedVR2 7B",
+      "media restoration"
+    ],
+    "plain_language": "An upscaling and restoration model that enlarges and repairs blurry, noisy or compressed images and video clips on your cloud GPU before training.",
+    "good_stuff": "ByteDance Seed’s Apache-2.0 diffusion restoration model, offered in 3B (faster, 7.3 GB first download) and 7B (stronger on badly damaged media, 17.0 GB first download, higher VRAM) sizes. ConceptStudio upscales samples to the selected training model’s largest short side and keeps each result beside its original so you can compare before replacing. Because generative restoration can invent detail—especially on faces—inspect each result before keeping it.",
+    "related_terms": [
+      "upscaling",
+      "resolution",
+      "cloud-gpu",
+      "gpu-memory"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 217
+  },
+  {
+    "id": "sface",
+    "term": "SFace",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "SFace 2021dec",
+      "face matching",
+      "face similarity",
+      "identity scoring"
+    ],
+    "plain_language": "A compact face-comparison model that runs locally on your Mac to match people across your photos and measure face similarity in training reports.",
+    "good_stuff": "OpenCV Zoo’s Apache-2.0 face recognition model (SFace 2021dec, 39 MB download on first use) running locally on your Mac so photos never leave the device for face matching. It measures cosine similarity between aligned face embeddings and a person concept’s reference photo: in Mapping it groups single-face samples into match and review bands, and in post-training reports it scores concept face similarity (higher is better) and identity bleed on trigger-free prompts (lower is better).",
+    "related_terms": [
+      "subject-mapping",
+      "likeness",
+      "concept-leakage",
+      "concept-type-person"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 218
+  },
+  {
+    "id": "vgg19-style-similarity",
+    "term": "VGG19 style similarity",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "VGG19",
+      "Gram-feature cosine",
+      "Gram matrix",
+      "style similarity"
+    ],
+    "plain_language": "A measurement of how closely a generated image’s textures, brushwork and palette match your style training examples.",
+    "good_stuff": "A style metric computed on the cloud GPU by passing generated images and up to eight frozen training examples through VGG19 and taking the cosine similarity of their Gram-matrix feature correlations. First use downloads 548 MB of VGG19 weights on the GPU. It measures visual texture and colour statistics separately from prompt adherence and is not a probability or overall quality score.",
+    "related_terms": [
+      "style",
+      "concept-type-style",
+      "prompt-adherence",
+      "ablation"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 219
+  },
+  {
+    "id": "capqwen",
+    "term": "CapQwen",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "CapQwen3.6",
+      "CapQwen3.6-27B",
+      "GPU captioner",
+      "report judge"
+    ],
+    "plain_language": "ConceptStudio’s default self-hosted captioning model, which runs on your rented cloud GPU to write captions and judge prompt adherence in reports.",
+    "good_stuff": "RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4, served via vLLM on a rented cloud GPU (32 GB minimum GPU memory measured). It captions images and clips privately without a third-party API—including adult projects that hosted models may refuse—with thinking disabled by default for measured throughput, and also serves as the fixed-rubric prompt-adherence judge in post-training reports.",
+    "related_terms": [
+      "vllm",
+      "vlm",
+      "prompt-adherence",
+      "cloud-gpu",
+      "gpu-memory"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 220
+  },
+  {
+    "id": "tensorboard",
+    "term": "TensorBoard",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "TensorBoard charts",
+      "training metrics"
+    ],
+    "plain_language": "A live dashboard built into Monitor that charts detailed training loss, learning rate and step metrics from your cloud GPU.",
+    "good_stuff": "TensorFlow’s web-based metrics viewer running on the rented cloud GPU and proxied over ConceptStudio’s authenticated pod agent into Monitor’s TensorBoard tab. It plots raw and smoothed loss curves, learning-rate schedules and trainer diagnostics while a cloud GPU is running; offline demo runs and stopped GPUs use the Progress tab instead.",
+    "related_terms": [
+      "loss",
+      "learning-rate-schedule",
+      "training-step",
+      "cloud-gpu"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 221
+  },
+  {
+    "id": "training-adapter",
+    "term": "Training adapter",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "undistillation adapter",
+      "Circlestone adapter",
+      "Ostris adapter",
+      "de-distillation adapter"
+    ],
+    "plain_language": "A temporary add-on loaded during training so a fast distilled model can learn cleanly, then left out when you generate.",
+    "good_stuff": "A frozen auxiliary LoRA attached only during training to absorb undistillation drift in step- or guidance-distilled base models (such as MiniMax H3, Z-Image Turbo or Ming-Image) and omitted at generation time. For H3, ConceptStudio defaults to the Circlestone adapter for photo datasets (which requires guidance preservation loss off) and the Ostris adapter when clips are included (which preserves video knowledge and allows guidance preservation loss).",
+    "related_terms": [
+      "adapter",
+      "distillation",
+      "guidance-distillation",
+      "guidance-preservation",
+      "lora"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 222
+  },
+  {
+    "id": "secure-vs-community-cloud",
+    "term": "Secure Cloud vs. Community Cloud",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Secure Cloud",
+      "Community Cloud"
+    ],
+    "plain_language": "RunPod’s two tiers of rented GPUs: Secure Cloud runs in vetted data centres and supports saved storage and automatic publishing; Community Cloud runs on independent hosts for less money.",
+    "good_stuff": "RunPod Secure Cloud hosts GPUs in audited data centres, supports reusable saved storage (network volumes) and allows ConceptStudio to forward Hugging Face credentials so trained LoRAs publish automatically. Community Cloud rents GPUs from independent hosts at lower hourly rates with lower reliability; saved storage is unavailable, and ConceptStudio withholds your Hugging Face credentials from Community Cloud pods, saving trained results to your Mac instead.",
+    "related_terms": [
+      "cloud-gpu",
+      "network-storage",
+      "pod-disk",
+      "keychain"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 223
+  },
+  {
+    "id": "pod-disk",
+    "term": "Pod disk vs. Saved storage",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Pod disk",
+      "cloud GPU's own disk",
+      "container disk",
+      "volume disk"
+    ],
+    "plain_language": "A pod disk comes attached to one cloud GPU and disappears when you remove it; saved storage is separate storage you can reuse across different cloud GPUs in the same data centre.",
+    "good_stuff": "Every cloud GPU includes its own disk (300 GB by default in ConceptStudio), which holds cached base models, datasets and outputs across stops—still billed by RunPod while stopped—and is permanently deleted when that cloud GPU is removed. Saved storage (a RunPod network volume) is billed separately, outlives any individual pod and can be mounted by any Secure Cloud GPU in the same data centre.",
+    "related_terms": [
+      "network-storage",
+      "cloud-gpu",
+      "secure-vs-community-cloud",
+      "checkpoint"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 224
+  },
+  {
+    "id": "vllm",
+    "term": "vLLM",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "My cloud GPU / custom server",
+      "custom server",
+      "OpenAI-compatible server"
+    ],
+    "plain_language": "Open-source server software that runs self-hosted vision-language models for captioning on a cloud GPU or your own server.",
+    "good_stuff": "An open-source LLM and VLM inference server exposing an OpenAI-compatible HTTP API. ConceptStudio starts vLLM on GPU 0 of a rented cloud GPU when you run the self-hosted caption server (such as CapQwen), and the ‘My cloud GPU / custom server’ provider can also connect to any OpenAI-compatible vLLM server URL you configure in Settings.",
+    "related_terms": [
+      "capqwen",
+      "vlm",
+      "provider",
+      "cloud-gpu"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 225
+  },
+  {
+    "id": "trainer",
+    "term": "Trainer",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "AI Toolkit",
+      "musubi-tuner",
+      "LTX trainer",
+      "training backend",
+      "aitoolkit",
+      "musubi"
+    ],
+    "plain_language": "The software engine on the cloud GPU that runs the training loop for your chosen base model, such as AI Toolkit, musubi-tuner or the LTX trainer.",
+    "good_stuff": "The model-specific training backend packaged into ConceptStudio’s container image. ConceptStudio supports three trainers: AI Toolkit (most image models and MiniMax H3, with editable trainer settings, loss masks and checkpoint resume), LTX trainer (LTX-2.3 and LTX-2.5 video and audio-video models with resume support) and musubi-tuner (models such as Krea 2, without mid-run resume). Choosing a model on another trainer requires a cloud GPU running that trainer’s container image.",
+    "related_terms": [
+      "container-image",
+      "training-recipe",
+      "base-model",
+      "resume-training"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 226
+  },
+  {
+    "id": "gated-model",
+    "term": "Gated model",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "gated repo",
+      "gated repository",
+      "model licence access"
+    ],
+    "plain_language": "A base model on Hugging Face whose creator requires you to accept its licence on your own account before it can be downloaded.",
+    "good_stuff": "A Hugging Face repository with access control enabled (for example, FLUX.1-dev or other licence-restricted base models). To download its weights onto a cloud GPU, accept the model’s terms on huggingface.co and connect your Hugging Face account in ConceptStudio with gated-repository access (or save a manual token in Keychain).",
+    "related_terms": [
+      "base-model",
+      "keychain",
+      "api-key",
+      "cloud-gpu"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 227
+  },
+  {
+    "id": "spatial-symmetries",
+    "term": "Horizontal flips and square symmetries",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Horizontal flip",
+      "Horizontal flips",
+      "Square symmetries",
+      "All eight square symmetries",
+      "dihedral augmentation",
+      "flip augmentation"
+    ],
+    "plain_language": "Training-time transforms that mirror or rotate images on the fly so a small dataset teaches the concept from more orientations without making extra copies.",
+    "good_stuff": "On-the-fly geometric data augmentation applied during training without duplicating media files. Horizontal flips mirror an image left-to-right and are skipped automatically for any sample whose caption names ‘left’ or ‘right’. All eight square symmetries (four 90° rotations with and without reflection, the dihedral group D4) are restricted to still-image visual style concepts where orientation does not break anatomy or readability.",
+    "related_terms": [
+      "augmentation",
+      "dataset-diversity",
+      "concept-type-style",
+      "caption"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 228
+  },
+  {
+    "id": "train-audio",
+    "term": "Train audio and H3 audio fields",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Train audio",
+      "H3 audio fields",
+      "overall_soundscape",
+      "non_diegetic_music"
+    ],
+    "plain_language": "Controls whether MiniMax H3 video training learns sound from your clips or ignores clip audio and trains on picture and motion only.",
+    "good_stuff": "MiniMax H3 is an audio-video model whose video caption profile includes two audio fields—overall_soundscape and non_diegetic_music—alongside visual description. Keeping Train audio on teaches sound alongside motion (requiring a captioner that can hear clips); turning it off instructs the captioner to write N/A for both audio fields and tells the trainer to ignore clip audio so room noise or background music is not learned. Still images are unchanged.",
+    "related_terms": [
+      "caption-format",
+      "caption",
+      "text-to-video",
+      "training-recipe"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 229
+  },
+  {
+    "id": "caption-skill",
+    "term": "Caption skill",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Skill folder",
+      "custom skill",
+      "built-in skills",
+      "caption instructions"
+    ],
+    "plain_language": "A folder of caption-writing rules and model formats that tells the captioning model how to describe your images and clips.",
+    "good_stuff": "A structured instruction directory (containing SKILL.md and per-model format references) that defines ConceptStudio’s concept-boundary rules and available caption profiles. ConceptStudio ships with a bundled diffusion-training-captioner skill; projects can point to a custom skill folder to override rules or add formats while keeping the same structured-output workflow.",
+    "related_terms": [
+      "caption-format",
+      "concept-captioning",
+      "concept-boundary",
+      "structured-output"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 230
+  },
+  {
+    "id": "ssh-public-key",
+    "term": "SSH public key and rsync",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "SSH public key",
+      "SSH",
+      "rsync",
+      "id_ed25519.pub"
+    ],
+    "plain_language": "An optional public key that lets you connect directly to a rented cloud GPU from Terminal or sync large files with rsync; leave it blank to keep SSH off.",
+    "good_stuff": "Your OpenSSH public key (such as ~/.ssh/id_ed25519.pub) added to newly rented cloud GPUs when configured in Advanced settings; the matching private key stays on your Mac. With a public key saved, you can inspect a running pod over SSH or copy datasets and checkpoints directly with rsync; leaving the field blank keeps SSH disabled on new pods.",
+    "related_terms": [
+      "cloud-gpu",
+      "pod-disk",
+      "network-storage",
+      "keychain"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 231
+  },
+  {
+    "id": "logfire-diagnostics",
+    "term": "Logfire diagnostics token",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Diagnostics token",
+      "Logfire",
+      "telemetry"
+    ],
+    "plain_language": "An optional token that lets newly rented cloud GPUs send operational timings and status events to your own Logfire project—never your images, clips or captions.",
+    "good_stuff": "A Pydantic Logfire write token stored in macOS Keychain under Advanced settings. When saved before renting a cloud GPU, the pod agent sends structured timings and lifecycle state transitions to that Logfire project for debugging—excluding media files, captions and prompts. Without a token, nothing is sent.",
+    "related_terms": [
+      "keychain",
+      "api-key",
+      "cloud-gpu"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 232
+  },
+  {
+    "id": "exposure-ev",
+    "term": "Exposure (EV)",
+    "section_id": "using-conceptstudio",
+    "aliases": [
+      "Exposure",
+      "EV",
+      "exposure value",
+      "stops",
+      "photo outliers"
+    ],
+    "plain_language": "A measure of how bright or dark a photo is, in stops (EV). Each +1 EV doubles perceived brightness; −1 EV halves it.",
+    "good_stuff": "Exposure Value (EV) measures brightness shifts on a base-2 logarithmic scale, where +1.0 EV is one photographic stop brighter (2× luminance) and −1.0 EV is one stop darker (0.5×). In Bring outliers into line, ConceptStudio compares each included photo’s log-luminance against the dataset median and proposes per-image EV and colour-balance adjustments only for clear outliers, leaving original files untouched.",
+    "related_terms": [
+      "preprocessing",
+      "normalization",
+      "dataset-balance",
+      "training-example"
+    ],
+    "source_ids": [],
+    "definition_scope": "concept_studio",
+    "display_order": 233
   }
 ]

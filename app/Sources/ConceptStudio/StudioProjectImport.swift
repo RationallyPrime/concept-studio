@@ -1,77 +1,165 @@
 import ConceptCore
 import Foundation
 
-extension StudioProject {
-    // MARK: Images
+enum ImportContent: Sendable {
+    case image(Data)
+    case video(URL)
 
-    /// Imports media with any matching caption/record companions. A folder import lists the folder
-    /// it was granted; individually chosen files (`fromFolder: false`) may have a parent a sandboxed
-    /// build cannot list, and then import without companions.
-    mutating func importFiles(_ files: [URL], fromFolder: Bool = true) async throws {
-        let media = files.filter(Self.isImportableMedia)
-        let companions = try Self.companionFiles(for: media, folderListingRequired: fromFolder)
-        for source in media {
+    func write(to target: URL) throws {
+        try Task.checkCancellation()
+        switch self {
+        case let .image(data):
+            try AtomicFile.write(data, to: target)
+        case let .video(source):
+            guard Sources.isVideo(Sources.suffix(of: target.lastPathComponent)) else {
+                throw StudioError.message("Import this clip as an MP4, MOV or M4V file.")
+            }
+            let temporary = target.deletingLastPathComponent().appendingPathComponent(".\(UUID()).tmp")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try FileManager.default.copyItem(at: source, to: temporary)
             try Task.checkCancellation()
-            let previousJob = job
-            let sidecars = companions[source.standardizedFileURL]
-            let suffix = Sources.suffix(of: source.lastPathComponent).lowercased()
-            let target: String
-            if Sources.isVideo(suffix) {
-                target = try importVideo(source, name: source.lastPathComponent)
-            } else {
-                let imported = try MediaEditor.normalizedImport(
-                    Data(contentsOf: source), name: source.lastPathComponent
-                )
-                target = try importNormalizedData(imported.data, name: imported.name)
-            }
-            do {
-                try await importSidecars(sidecars, for: target)
-                mediaState.origins[target] = "Folder · " + source.lastPathComponent
-            } catch {
-                images.removeAll { $0.id == target }
-                job = previousJob
-                try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(target))
-                if let sink = try? SidecarSink(directory: imagesDirectory) {
-                    try? FileManager.default.removeItem(at: sink.captionURL(for: target))
-                    try? FileManager.default.removeItem(at: sink.recordURL(for: target))
-                }
-                try? save()
-                throw error
-            }
+            try FileManager.default.moveItem(at: temporary, to: target)
         }
-        try save()
+    }
+}
+
+struct ImportFile {
+    let source: URL
+    var captionURL: URL?
+    var recordURL: URL?
+
+    var origin: String {
+        "Folder · " + source.lastPathComponent
+    }
+}
+
+extension StudioProject {
+    mutating func importFiles(_ files: [URL], fromFolder: Bool = true) async throws {
+        for file in try await Self.filesForImport(at: files, fromFolder: fromFolder) {
+            let image = try await copyImport(file)
+            try commitImport(image, origin: file.origin)
+        }
     }
 
-    mutating func importData(_ data: Data, name: String) throws -> String {
+    mutating func importData(_ data: Data, name: String, origin: String? = nil) throws -> String {
         let imported = try MediaEditor.normalizedImport(data, name: URL(fileURLWithPath: name).lastPathComponent)
-        return try importNormalizedData(imported.data, name: imported.name)
+        return try importMedia(.image(imported.data), name: imported.name, origin: origin)
     }
 
-    private mutating func importNormalizedData(_ data: Data, name: String) throws -> String {
+    mutating func importMedia(_ content: ImportContent, name: String, origin: String?) throws -> String {
         let target = availableTarget(for: name)
-        try AtomicFile.write(data, to: target)
-        images.append(ProjectImage(url: target))
-        try job.setMapping(job.mappingIncludingWholeTargets(nil), for: target.lastPathComponent)
-        try save()
+        try content.write(to: target)
+        try commitImport(ProjectImage(url: target), origin: origin)
         return target.lastPathComponent
     }
 
-    private struct ImportSidecars {
-        let captionURL: URL?
-        let recordURL: URL?
+    func copyImport(_ file: ImportFile) async throws -> ProjectImage {
+        try Task.checkCancellation()
+        let name = file.source.lastPathComponent
+        let target: URL
+        if Sources.isVideo(Sources.suffix(of: name).lowercased()) {
+            target = availableTarget(for: name)
+            try ImportContent.video(file.source).write(to: target)
+        } else {
+            let imported = try MediaEditor.normalizedImport(Data(contentsOf: file.source), name: name)
+            target = availableTarget(for: imported.name)
+            try ImportContent.image(imported.data).write(to: target)
+        }
+        do {
+            return try await importSidecars(file, target: target)
+        } catch {
+            Self.discardImport(at: target)
+            throw error
+        }
     }
 
-    private static func isImportableMedia(_ url: URL) -> Bool {
+    /// File copying can suspend. Commit its result against the project's current job and media state.
+    mutating func commitImport(_ image: ProjectImage, origin: String?) throws {
+        do {
+            try Task.checkCancellation()
+            var updatedJob = job
+            try updatedJob.setMapping(job.mappingIncludingWholeTargets(nil), for: image.id)
+            var updatedMedia = mediaState
+            updatedMedia.origins[image.id] = origin
+            try updatedJob.save(to: jobURL)
+            do {
+                try updatedMedia.save(in: directory)
+            } catch {
+                try job.save(to: jobURL)
+                throw error
+            }
+            job = updatedJob
+            mediaState = updatedMedia
+            images.append(image)
+        } catch {
+            Self.discardImport(at: image.url)
+            throw error
+        }
+    }
+
+    static func discardImport(at target: URL) {
+        for url in importArtifacts(at: target) where FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    private static func importArtifacts(at target: URL) -> [URL] {
+        let stem = target.deletingPathExtension()
+        return [target, stem.appendingPathExtension("txt"), stem.appendingPathExtension("json")]
+    }
+
+    static func droppedFiles(_ urls: [URL]) async throws -> (files: [ImportFile], ignoredCount: Int) {
+        var seen: Set<URL> = []
+        var folderFiles: [URL] = []
+        var individualFiles: [URL] = []
+        var ignoredCount = 0
+        var directories: [URL] = []
+        var nonDirectories: [URL] = []
+        for url in urls {
+            guard url.isFileURL else {
+                ignoredCount += 1
+                continue
+            }
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true, values?.isPackage != true {
+                directories.append(url)
+            } else {
+                nonDirectories.append(url)
+            }
+        }
+        for directory in directories {
+            try Task.checkCancellation()
+            for file in try MediaEditor.importableFiles(in: directory)
+                where seen.insert(file.standardizedFileURL).inserted {
+                folderFiles.append(file)
+            }
+        }
+        for file in nonDirectories {
+            try Task.checkCancellation()
+            let isRegular = (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            guard isRegular, Self.isImportableMedia(file) else {
+                ignoredCount += 1
+                continue
+            }
+            if seen.insert(file.standardizedFileURL).inserted {
+                individualFiles.append(file)
+            }
+        }
+        let fromFolders = try await filesForImport(at: folderFiles, fromFolder: true)
+        let individual = try await filesForImport(at: individualFiles, fromFolder: false)
+        return (fromFolders + individual, ignoredCount)
+    }
+
+    static func isImportableMedia(_ url: URL) -> Bool {
         let suffix = Sources.suffix(of: url.lastPathComponent).lowercased()
         return Sources.mediaSuffixes.contains(suffix) || MediaEditor.convertibleImageSuffixes.contains(suffix)
     }
 
     /// Resolve companions against the original files before normalization or collision renaming.
     /// Case-insensitive matches are safe only when exactly one media file owns that stem.
-    private static func companionFiles(
-        for media: [URL], folderListingRequired: Bool
-    ) throws -> [URL: ImportSidecars] {
-        var result: [URL: ImportSidecars] = [:]
+    static func filesForImport(at files: [URL], fromFolder: Bool) async throws -> [ImportFile] {
+        let media = files.filter(isImportableMedia)
+        var result: [URL: ImportFile] = [:]
         let folders = Dictionary(grouping: media, by: { $0.deletingLastPathComponent().standardizedFileURL })
         for (folder, requested) in folders {
             let listing: [URL]
@@ -79,7 +167,7 @@ extension StudioProject {
                 listing = try FileManager.default.contentsOfDirectory(
                     at: folder, includingPropertiesForKeys: [.isRegularFileKey]
                 )
-            } catch where !folderListingRequired {
+            } catch where !fromFolder {
                 continue
             }
             let children = listing
@@ -116,12 +204,12 @@ extension StudioProject {
                     }
                     return candidates.first
                 }
-                result[source.standardizedFileURL] = try ImportSidecars(
-                    captionURL: one("txt"), recordURL: one("json")
+                result[source.standardizedFileURL] = try ImportFile(
+                    source: source, captionURL: one("txt"), recordURL: one("json")
                 )
             }
         }
-        return result
+        return media.map { result[$0.standardizedFileURL] ?? ImportFile(source: $0) }
     }
 
     private static func stemKey(_ name: String) -> String {
@@ -129,11 +217,11 @@ extension StudioProject {
             .precomposedStringWithCanonicalMapping
     }
 
-    private mutating func importSidecars(_ sidecars: ImportSidecars?, for sampleID: String) async throws {
-        guard let sidecars else { return }
-        let caption = try sidecars.captionURL.map { try String(contentsOf: $0, encoding: .utf8) }
+    private func importSidecars(_ file: ImportFile, target: URL) async throws -> ProjectImage {
+        let sampleID = target.lastPathComponent
+        let caption = try file.captionURL.map { try String(contentsOf: $0, encoding: .utf8) }
         var record: ResponseRecord?
-        if let url = sidecars.recordURL {
+        if let url = file.recordURL {
             do {
                 record = try ResponseRecord(json: JSONValue(parsing: Data(contentsOf: url)), sampleID: sampleID)
             } catch {
@@ -149,44 +237,19 @@ extension StudioProject {
                 sampleID: sampleID, status: .written, skill: skillName, profile: job.profile,
                 captioner: ModelNames(requested: ProjectImage.importedCaptioner), critic: nil
             )
-        }) else { return }
+        }) else { return ProjectImage(url: target) }
         record.sampleID = sampleID
         if let text {
             record.caption = Caption(caption: text, usable: record.caption?.usable ?? true, note: record.caption?.note)
         }
         try await SidecarSink(directory: imagesDirectory).write(sampleID, caption: text, record: record)
-        if let index = images.firstIndex(where: { $0.id == sampleID }) {
-            images[index].caption = text ?? ""
-            images[index].status = record.status
-            images[index].isFinal = record.isHumanFinal
-            images[index].isImported = ProjectImage.isImported(record, caption: text ?? "")
-        }
+        return ProjectImage(
+            url: target, caption: text ?? "", status: record.status, isFinal: record.isHumanFinal,
+            isImported: ProjectImage.isImported(record, caption: text ?? "")
+        )
     }
 
-    mutating func importVideo(_ source: URL, name: String) throws -> String {
-        guard Sources.isVideo(Sources.suffix(of: name)) else {
-            throw StudioError.message("Import this clip as an MP4, MOV or M4V file.")
-        }
-        let target = availableTarget(for: URL(fileURLWithPath: name).lastPathComponent)
-        try Task.checkCancellation()
-        try FileManager.default.copyItem(at: source, to: target)
-        let previousJob = job
-        do {
-            try Task.checkCancellation()
-            try job.setMapping(job.mappingIncludingWholeTargets(nil), for: target.lastPathComponent)
-            images.append(ProjectImage(url: target))
-            try save()
-        } catch {
-            images.removeAll { $0.url == target }
-            job = previousJob
-            try? FileManager.default.removeItem(at: target)
-            throw error
-        }
-        return target.lastPathComponent
-    }
-
-    /// A target in images/ whose stem no existing photo uses (sidecars are named by stem):
-    /// `name.ext`, then `name-2.ext`, `name-3.ext`, ...
+    /// Sidecars are named by stem, so each imported target needs a stem unused by any existing media.
     func availableTarget(for fileName: String) -> URL {
         let file = URL(fileURLWithPath: fileName)
         let stem = file.deletingPathExtension().lastPathComponent
@@ -194,13 +257,15 @@ extension StudioProject {
         let taken = Set(allMedia.map { $0.url.deletingPathExtension().lastPathComponent.lowercased() })
         var candidate = stem
         var counter = 1
+        func targetURL() -> URL {
+            imagesDirectory.appendingPathComponent(suffix.isEmpty ? candidate : "\(candidate).\(suffix)")
+        }
         while taken.contains(candidate.lowercased())
-            || FileManager.default.fileExists(atPath: imagesDirectory.appendingPathComponent(
-                suffix.isEmpty ? candidate : "\(candidate).\(suffix)"
-            ).path) {
+            || Self.importArtifacts(at: targetURL())
+            .contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
             counter += 1
             candidate = "\(stem)-\(counter)"
         }
-        return imagesDirectory.appendingPathComponent(suffix.isEmpty ? candidate : "\(candidate).\(suffix)")
+        return targetURL()
     }
 }

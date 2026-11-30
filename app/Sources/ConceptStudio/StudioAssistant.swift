@@ -3,9 +3,15 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-struct BoundaryDecision: Decodable {
-    let detail: String
-    let decision: String
+struct BoundaryDecision: Decodable, Equatable, Identifiable {
+    let id = UUID()
+    var detail: String
+    var decision: String
+
+    private enum CodingKeys: String, CodingKey {
+        case detail, decision
+    }
+
     static let schema: JSONValue = .object([
         "type": .string("object"),
         "properties": .object([

@@ -17,7 +17,6 @@ struct MappingView: View {
 
     /// The person changed the editor since it was filled; a late suggestion must not overwrite that.
     @State private var edited = false
-    /// Height of the photo detail's scroll area; below `shortDetail` the photo moves beside the subjects.
     @State private var detailHeight: CGFloat = 600
     private let shortDetail: CGFloat = 440
 
@@ -41,7 +40,6 @@ struct MappingView: View {
         images.first { $0.id == session.selectedImageID }
     }
 
-    /// The open sample, while it holds edits that are not confirmed yet; bulk actions leave it alone.
     private var heldDraftIDs: Set<String> {
         guard edited, let id = session.selectedImageID else { return [] }
         return [id]
@@ -137,8 +135,6 @@ struct MappingView: View {
                     if let image = selectedImage {
                         VStack(alignment: .leading, spacing: 16) {
                             suggestionResult(for: image)
-                            // The open print sits beside the assignment, so what a suggestion filled in stays in
-                            // view above the pinned Confirm bar next to the photo it describes.
                             HStack(alignment: .top, spacing: 18) {
                                 openPrint(
                                     image,
@@ -174,7 +170,6 @@ struct MappingView: View {
         .onChange(of: images.map(\.id)) { _, ids in selection.formIntersection(ids) }
         .onChange(of: session.selectedImageID) { _, _ in load() }
         .onChange(of: session.selectedImageID.flatMap { session.mappingProposals[$0] }) { _, _ in
-            // A suggestion that arrives while this photo is open fills it, unless the person already edited it.
             if !edited { load() }
         }
         .onChange(of: session.selectedImageID.flatMap { session.faceRecognitionResults[$0] }) { _, _ in
@@ -234,7 +229,6 @@ struct MappingView: View {
         )
     }
 
-    /// The open sample as a print at twice contact-sheet size, its name and state in the margin.
     private func openPrint(_ image: ProjectImage, photoSide: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             photo(image).frame(width: photoSide, height: photoSide)
@@ -263,7 +257,6 @@ struct MappingView: View {
 }
 
 private extension MappingView {
-    /// The samples as a slim strip of small prints; the open one is ringed. Arrow keys move through it.
     private var printStrip: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -381,11 +374,11 @@ private extension MappingView {
         }
     }
 
-    /// Pinned below the photo so Confirm stays visible at the minimum window size.
     private func confirmBar(for image: ProjectImage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let notSure = session.projectState.notSure[image.id] != nil
+        return VStack(alignment: .leading, spacing: 8) {
             Divider()
-            if session.projectState.notSure[image.id] != nil {
+            if notSure {
                 TextField("Not sure — optional note", text: Binding(
                     get: { session.projectState.notSure[image.id] ?? "" },
                     set: { session.markNotSure(id: image.id, note: $0) }
@@ -398,7 +391,7 @@ private extension MappingView {
                     .help("Save this sample's mapping and open the next unconfirmed one (⌘↩)")
                     .disabled((enabled.isEmpty && session.project?.job.wholeTargetMapping.isEmpty != false)
                         || enabled.contains { (locators[$0] ?? "").isBlank } || session.busy
-                        || session.projectState.notSure[image.id] != nil || filter == "excluded")
+                        || notSure || filter == "excluded")
                 Spacer(minLength: 8)
                 if session.project?.job.mapping(for: image.id) != nil {
                     Button("Mark as unconfirmed") { unconfirm(image) }.disabled(session.busy)
@@ -406,11 +399,18 @@ private extension MappingView {
             }
             HStack(spacing: 12) {
                 Button(
-                    session.projectState.notSure[image.id] == nil ? "Not sure" : "Clear Not sure",
+                    notSure ? "Clear Not sure" : "Not sure",
                     systemImage: "questionmark.circle"
                 ) {
-                    session.markNotSure(id: image.id, note: session.projectState.notSure[image.id] == nil ? "" : nil)
-                }.keyboardShortcut("?", modifiers: []).disabled(session.busy)
+                    session.markNotSure(id: image.id, note: notSure ? nil : "")
+                }
+                .keyboardShortcut("/", modifiers: .command)
+                .disabled(session.busy)
+                .help(
+                    notSure
+                        ? "Remove the Not sure mark so you can confirm this sample (⌘/)"
+                        : "Mark this sample Not sure to skip it during captioning and publishing (⌘/)"
+                )
                 Button(filter == "excluded" ? "Include" : "Exclude") {
                     session.includeMedia(image.id, included: filter == "excluded")
                 }.disabled(session.busy)
@@ -496,7 +496,6 @@ private extension MappingView {
         }
     }
 
-    /// Fills the editor with the confirmed mapping, or else the suggestion for this photo.
     private func load() {
         guard let id = session.selectedImageID else { return }
         let confirmed = session.project?.job.mapping(for: id)

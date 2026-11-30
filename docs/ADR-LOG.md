@@ -101,6 +101,13 @@ cancelled runs clear that preview; only a validated completed caption is saved. 
 confirmed native sign-in and live captioning with ChatGPT and OpenRouter. The remaining
 in-app plan-usage/allowance display is still a requirement; this repair does not close it.
 
+**API boundary check, 2026-11-30:** OpenAI Sign in with ChatGPT (SIWC) OAuth
+(`chatgpt.tokens.use.direct`) provides no documented remaining-allowance endpoint (only OIDC
+discovery at `auth.openai.com`, `GET /v1/models`, and `POST /v1/responses`), and OpenAI directs
+apps not to call internal `chatgpt.com/backend-api` routes. The `Manage usage` link
+(`https://chatgpt.com/settings/usage`) and reactive `subscription_sharing_usage_limit_exceeded`
+handling remain the supported path.
+
 ## ADR-0003 — Money safety and running computers
 
 **Status: Accepted. Decision date: 2026-10-11.**
