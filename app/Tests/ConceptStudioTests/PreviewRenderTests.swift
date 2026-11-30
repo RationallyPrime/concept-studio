@@ -360,7 +360,7 @@ struct PreviewRenderTests {
     }
 
     private func writeManifest(_ captures: [[String: String]], to output: URL) throws {
-        let metadata: [String: Any] = [
+        var metadata: [String: Any] = [
             "method": "NSHostingView in a never-shown NSWindow; offscreen cacheDisplay, no desktop screenshot",
             "fixtures": "Actual DemoProject, demo model actions and DemoGPUProvider; isolated UserDefaults. "
                 + "ChatGPT captures use a synthetic account/model catalog and injected credentials/HTTP/browser seams.",
@@ -370,8 +370,10 @@ struct PreviewRenderTests {
                 + "Shots inspector-column and export captures are standalone content at the inspector's widths. "
                 + "Window alerts (close, quit, discard, budget prompts) are not drawn offscreen. "
                 + "No titlebar, input, focus, VoiceOver or live-service proof.",
-            "pixel_scale": 1, "captures": captures,
+            "captures": captures,
         ]
+        let scales = Set(captures.compactMap { $0["pixel_scale"].flatMap(Int.init) })
+        if scales.count == 1, let scale = scales.first { metadata["pixel_scale"] = scale }
         let data = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("render-manifest.json"))
     }
@@ -429,6 +431,7 @@ struct PreviewRenderTests {
                 try png.write(to: output.appendingPathComponent(filename))
                 captures.append([
                     "screen": name, "theme": theme, "size": sizeName, "file": filename,
+                    "pixel_scale": String(scale),
                     "width": String(image.pixelsWide), "height": String(image.pixelsHigh),
                 ])
             }

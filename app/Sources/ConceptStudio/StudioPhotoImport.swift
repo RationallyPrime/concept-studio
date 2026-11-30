@@ -25,15 +25,10 @@ struct PhotoImportSummary: Equatable, Sendable {
 /// PhotosPicker deletes its received video URL once the FileRepresentation closure returns,
 /// so the video is copied into a temporary directory owned by this instance until deinit.
 final class PickedPhoto: Transferable, Sendable {
-    enum Content: Sendable {
-        case image(Data)
-        case video(URL)
-    }
-
-    let content: Content
+    let content: ImportContent
     let suggestedName: String?
 
-    init(content: Content, suggestedName: String?) {
+    init(content: ImportContent, suggestedName: String?) {
         self.content = content
         self.suggestedName = suggestedName
     }
@@ -41,6 +36,24 @@ final class PickedPhoto: Transferable, Sendable {
     deinit {
         if case let .video(file) = content {
             try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+    }
+
+    func prepareForImport() async throws -> (name: String, content: ImportContent) {
+        switch content {
+        case let .image(bytes):
+            let (data, suffix) = try PhotoImportName.readable(bytes)
+            let name = PhotoImportName.make(
+                suggested: suggestedName, captured: PhotoImportName.captureDate(data),
+                hash: VisionInspector.contentHash(data), suffix: suffix
+            )
+            return (name, .image(data))
+        case let .video(file):
+            let hash = try await VisionInspector.contentHash(fileURL: file)
+            let name = PhotoImportName.make(
+                suggested: suggestedName, captured: nil, hash: hash, suffix: file.pathExtension.lowercased()
+            )
+            return (name, .video(file))
         }
     }
 

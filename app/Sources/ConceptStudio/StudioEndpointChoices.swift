@@ -57,6 +57,15 @@ enum ProviderChoices {
 
 @MainActor
 extension StudioSession {
+    var assistantProviderNotice: String {
+        if endpointKind == "openai", openAIUsesChatGPT { return "Uses your ChatGPT plan." }
+        if endpointKind == "vllm" {
+            return usingPodCaptioner ? "Uses the captioning server on your rented cloud GPU."
+                : "Uses your configured captioning server."
+        }
+        return "Uses \(ProviderChoices.title(endpointKind)) and may spend account credits."
+    }
+
     static let defaultPodImageName =
         "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.3.16-20261025"
 

@@ -136,8 +136,7 @@ struct ContrastTests {
                 MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: 2.0, itemCount: 24)
             )
             #expect(estimate.lowUSD > 0 && estimate.highUSD >= estimate.lowUSD)
-            #expect(estimate.summary.contains("Rough compute estimate:"))
-            #expect(estimate.summary.contains("excludes storage"))
+            #expect(estimate.summary.contains("excludes setup, class-image generation and storage"))
         }
 
         workspace.chooseTrainingModel("Qwen/Qwen-Image-2.1")
@@ -155,5 +154,17 @@ struct ContrastTests {
 
         workspace.baseModel = "custom/unlisted-model"
         #expect(MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: 2.0, itemCount: 24) == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func rentalEstimatePricesSubmittedQwenSteps(regularization: Bool) throws {
+        let workspace = GPUWorkspace(demoMode: true)
+        workspace.chooseTrainingModel("Qwen/Qwen-Image-2.1")
+        workspace.regularizationOn = regularization
+        let estimate = try #require(MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: 2, itemCount: 24))
+        let steps = regularization ? 19200 : 9600
+        #expect(workspace.trainerSteps(items: 24) == steps)
+        #expect(abs(estimate.lowUSD - Double(steps) * 0.38 * 2 / 3600) < 0.00001)
+        #expect(abs(estimate.highUSD - Double(steps) * 0.62 * 2 / 3600) < 0.00001)
     }
 }

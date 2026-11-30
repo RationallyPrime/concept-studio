@@ -169,17 +169,110 @@ struct ImportFrictionTests {
         let pdf = loose.appendingPathComponent("notes.pdf")
         try Data("pdf".utf8).write(to: pdf)
 
-        var project = try StudioProject.create(at: directory.appendingPathComponent("project"))
-        let summary = try await project.importDroppedURLs([
+        let session = makeTestSession(preferences: isolatedDefaults())
+        session.project = try StudioProject.create(at: directory.appendingPathComponent("project"))
+        session.importDroppedMedia([
             directory.appendingPathComponent("folder"),
             nestedImage,
             looseImage,
             pdf,
         ])
 
-        #expect(summary == DroppedImportSummary(importedCount: 2, ignoredCount: 1))
+        await session.task?.value
+        session.stopImageAnalysis()
+        let project = try #require(session.project)
+        #expect(session.errorMessage == nil)
+        #expect(session.message == "Imported 2 images or clips. 1 unsupported item was ignored.")
         #expect(Set(project.images.map(\.id)) == ["nested.png", "solo.png"])
         #expect(project.images.first(where: { $0.id == "nested.png" })?.caption == "nested caption")
+    }
+
+    @Test(arguments: [false, true])
+    func finderImportPreservesConcurrentCaptionSave(final: Bool) async throws {
+        let folder = temporaryTestDirectory("drop-while-editing")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("input")
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        let bytes = try MediaEditor.png(MediaFixtures.image(width: 80, height: 60))
+        for index in 0 ..< 40 {
+            let name = String(format: "%02d", index)
+            try bytes.write(to: input.appendingPathComponent(name + ".png"))
+            try Data("companion".utf8).write(to: input.appendingPathComponent(name + ".txt"))
+        }
+        let session = makeTestSession(preferences: isolatedDefaults())
+        var project = try StudioProject.create(at: folder.appendingPathComponent("project"))
+        let id = try project.importData(bytes, name: "existing.png")
+        session.project = project
+        session.saveCaption(id: id, text: "Earlier caption.", final: !final)
+        await session.editTask?.value
+
+        session.importDroppedMedia([input])
+        let firstImport = project.imagesDirectory.appendingPathComponent("00.png")
+        while session.busy, !FileManager.default.fileExists(atPath: firstImport.path) {
+            await Task.yield()
+        }
+        try #require(session.busy)
+        session.saveCaption(id: id, text: "Saved during Finder import.", final: final)
+        await session.editTask?.value
+        await session.task?.value
+        session.stopImageAnalysis()
+
+        let live = try #require(session.project)
+        let reopened = try await StudioProject.open(at: project.directory)
+        for result in [live, reopened] {
+            let edited = try #require(result.images.first { $0.id == id })
+            #expect(edited.caption == "Saved during Finder import.")
+            #expect(edited.isFinal == final)
+            #expect(result.mediaState.editedCaptions.contains(id) == !final)
+            #expect(result.images.count == 41)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func photosDestinationFailurePreservesOnlyCompletedItems(blockMediaState: Bool) async throws {
+        let folder = temporaryTestDirectory("photos-write-failure")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = makeTestSession(preferences: isolatedDefaults())
+        let project = try StudioProject.create(at: folder.appendingPathComponent("project"))
+        session.project = project
+        let bytes = try MediaEditor.png(MediaFixtures.image(width: 64, height: 48))
+        let failedName = PhotoImportName.make(
+            suggested: "failed.png", captured: nil, hash: VisionInspector.contentHash(bytes), suffix: "png"
+        )
+        let existingSidecar = project.imagesDirectory.appendingPathComponent(failedName)
+            .deletingPathExtension().appendingPathExtension("txt")
+        let existingContents = Data("Keep this sidecar".utf8)
+        try existingContents.write(to: existingSidecar)
+        let metadata = blockMediaState ? ProjectMediaState.url(in: project.directory) : project.jobURL
+        let held = folder.appendingPathComponent("held")
+        session.importPhotoLoaders([
+            { PickedPhoto(content: .image(bytes), suggestedName: "kept.png") },
+            {
+                try FileManager.default.moveItem(at: metadata, to: held)
+                try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: false)
+                try Data().write(to: metadata.appendingPathComponent("occupied"))
+                return PickedPhoto(content: .image(bytes), suggestedName: "failed.png")
+            },
+            {
+                Issue.record("Photos should stop when its destination cannot be written")
+                return nil
+            },
+        ])
+        await session.task?.value
+        session.stopImageAnalysis()
+        #expect(session.errorMessage?.contains("1 image or clip imported. Could not save") == true)
+        #expect(try Data(contentsOf: existingSidecar) == existingContents)
+        try FileManager.default.removeItem(at: metadata)
+        try FileManager.default.moveItem(at: held, to: metadata)
+        let live = try #require(session.project)
+        let reopened = try await StudioProject.open(at: project.directory)
+        for result in [live, reopened] {
+            #expect(result.images.count == 1)
+            let kept = try #require(result.images.first)
+            #expect(kept.id.hasPrefix("kept-"))
+            #expect(result.mediaState.origins == [kept.id: "Apple Photos"])
+            #expect(Set(result.job.samples.keys) == [kept.id])
+        }
     }
 
     @Test func referenceDropPicksFirstRegularImageURL() throws {

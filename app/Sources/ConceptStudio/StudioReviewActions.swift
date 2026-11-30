@@ -96,37 +96,17 @@ struct ReviewSelection: Equatable, Sendable {
 
 extension StudioSession {
     func canUndoRecaption(for id: String) -> Bool {
-        guard let backup = recaptionBackups[id],
-              !runPendingIDs.contains(id),
-              let image = project?.images.first(where: { $0.id == id }) else { return false }
-        return CaptionDraft(text: image.caption, isFinal: image.isFinal) != backup
+        recaptionBackups[id] != nil && !runPendingIDs.contains(id) && project?.images.contains { $0.id == id } == true
     }
 
     func recaptionSample(_ id: String) {
-        if !busy,
-           let currentProject = project,
-           !currentProject.job.concepts.isEmpty,
-           projectState.notSure[id] == nil,
-           let image = currentProject.images.first(where: { $0.id == id }),
-           !image.isFinal,
-           !hasUnsavedCaption(for: image) {
-            recaptionBackups[id] = image.caption.isBlank
-                ? nil
-                : CaptionDraft(text: image.caption, isFinal: image.isFinal)
-        }
-        caption(only: [id], overwrite: true)
+        guard !editing, let image = project?.images.first(where: { $0.id == id }),
+              !image.isFinal, !hasUnsavedCaption(for: image) else { return }
+        caption(only: [id], overwrite: true, keepUndo: true)
     }
 
     func undoRecaption(for id: String) {
-        guard !busy, !editing, !runPendingIDs.contains(id), let backup = recaptionBackups[id] else { return }
-        captionDrafts[id] = nil
-        recaptionBackups[id] = nil
+        guard !busy, !editing, canUndoRecaption(for: id), let backup = recaptionBackups[id] else { return }
         saveCaption(id: id, text: backup.text, final: backup.isFinal)
-    }
-
-    func clearRecaptionBackups(for ids: Set<String>) {
-        for id in ids {
-            recaptionBackups[id] = nil
-        }
     }
 }

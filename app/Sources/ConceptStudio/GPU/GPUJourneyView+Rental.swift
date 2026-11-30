@@ -303,10 +303,10 @@ struct MeasuredRunCostEstimate: Equatable {
               let row = workspace.exactModelRow,
               row.recipeStatus == .verified,
               let rate = secondsPerStep["\(row.id)/\(row.trainer)"] else { return nil }
-        let optimizerSteps = workspace.optimizerSteps(items: itemCount)
-        guard optimizerSteps > 0 else { return nil }
-        let low = max(0.01, (Double(optimizerSteps) * rate.low / 3600) * hourlyRate)
-        let high = max(low, (Double(optimizerSteps) * rate.high / 3600) * hourlyRate)
+        let steps = workspace.trainerSteps(items: itemCount)
+        guard steps > 0 else { return nil }
+        let low = max(0.01, (Double(steps) * rate.low / 3600) * hourlyRate)
+        let high = max(low, (Double(steps) * rate.high / 3600) * hourlyRate)
         return Self(lowUSD: low, highUSD: high)
     }
 
@@ -314,6 +314,6 @@ struct MeasuredRunCostEstimate: Equatable {
         let lowText = StudioMoney.format(lowUSD)
         let highText = StudioMoney.format(highUSD)
         let range = lowText == highText ? "~\(highText)" : "\(lowText)–\(highText)"
-        return "Rough compute estimate: \(range) (excludes storage)"
+        return "Estimated training compute \(range) · excludes setup, class-image generation and storage"
     }
 }

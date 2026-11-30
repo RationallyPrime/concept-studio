@@ -60,9 +60,7 @@ struct ImagesView: View {
                 ) {
                     Button("Ask for dataset advice", systemImage: "sparkles") { session.datasetCritique() }
                         .disabled(session.busy || images.isEmpty)
-                    Text(session.demoMode ? "Prepared demo advice; no model called." :
-                        "Uses your selected captioning provider and may use account credits. "
-                        + "Set up a gateway key in Settings first.")
+                    Text(session.demoMode ? "Prepared demo advice; no model called." : session.assistantProviderNotice)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if !session.datasetAdvice.isEmpty {
                         Text(session.datasetAdvice).textSelection(.enabled)

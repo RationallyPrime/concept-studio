@@ -19,6 +19,7 @@ extension FocusedValues {
 struct ReviewView: View {
     @Bindable var session: StudioSession
     @Environment(\.openMediaViewer) private var openMediaViewer
+    @FocusState private var openedPreviewFocused: Bool
     @State private var filter = ReviewFilter.all
     @State private var selectionAnchor: String?
     @State private var comparingImage: ProjectImage?
@@ -104,12 +105,6 @@ struct ReviewView: View {
                     }
                 }
                 .scrollIndicators(.automatic)
-                .focusable()
-                .onKeyPress(.space) {
-                    guard let image = lead else { return .ignored }
-                    openViewer(image)
-                    return .handled
-                }
             }
         }
         .padding(.leading, 12).padding(.trailing, 18).padding(.top, 10)
@@ -253,6 +248,7 @@ struct ReviewView: View {
         )
         session.reviewSelection = updated.selectedIDs
         selectionAnchor = updated.anchorID
+        if updated.selectedIDs == [image.id] { openedPreviewFocused = true }
         resultA = ""; resultB = ""
     }
 
@@ -267,6 +263,7 @@ struct ReviewView: View {
                 .opacity(excluded ? 0.55 : 1)
                 .overlay { if excluded { StrikeLine() } }
                 .mediaViewerPreview(.project(image.id), among: MediaViewerItem.projects(shown))
+                .focused($openedPreviewFocused)
             Text(triggers.joined(separator: ", "))
                 .font(InstantPrint.display(size: 38 * width / 425)).tracking(3.5 * width / 425)
                 .foregroundStyle(InstantPrint.ink)
@@ -302,7 +299,7 @@ struct ReviewView: View {
                         .buttonStyle(PrintButtonStyle(kind: .secondary))
                         .disabled(session.editing)
                 } else {
-                    Button("Mark final") { markFinal(image) }
+                    Button("Mark final") { markFinal() }
                         .buttonStyle(PrintButtonStyle(kind: .primary))
                         .keyboardShortcut(.return, modifiers: .command)
                         .disabled(session.editing || session.captionDraft(for: image).text.isBlank)
@@ -310,7 +307,8 @@ struct ReviewView: View {
                 }
                 Button("Re-caption") { session.recaptionSample(image.id) }
                     .buttonStyle(PrintButtonStyle(kind: .plain))
-                    .disabled(session.busy || excluded || image.isFinal || session.hasUnsavedCaption(for: image))
+                    .disabled(session.busy || session.editing || excluded || image.isFinal
+                        || session.hasUnsavedCaption(for: image))
                     .help("Ask the captioning model for a new caption. Final captions are protected.")
             }
             .padding(.top, 9)
@@ -354,7 +352,6 @@ struct ReviewView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button("Re-caption \(eligible.count) prints") {
-                session.clearRecaptionBackups(for: eligible)
                 session.caption(only: eligible, overwrite: true)
             }
             .buttonStyle(PrintButtonStyle(kind: .primary))
@@ -387,14 +384,16 @@ extension ReviewView {
         session.saveCaption(id: image.id, text: draft.text, final: final ?? draft.isFinal)
     }
 
-    private func markFinal(_ image: ProjectImage) {
+    private func markFinal() {
+        guard !session.editing, selection.count <= 1, let image = lead,
+              state(of: image) != .excluded, !image.isFinal || session.hasUnsavedCaption(for: image) else { return }
         // Snapshot before saving removes this sample from a filtered list.
         let order = shown.map(\.id)
         let previousSelection = session.reviewSelection
         let draft = session.captionDraft(for: image)
-        let previousTask = session.editTask
+        guard !draft.text.isBlank else { return }
         session.saveCaption(id: image.id, text: draft.text, final: true)
-        guard let saveTask = session.editTask, saveTask != previousTask else { return }
+        guard let saveTask = session.editTask else { return }
         Task {
             await saveTask.value
             guard session.errorMessage == nil,

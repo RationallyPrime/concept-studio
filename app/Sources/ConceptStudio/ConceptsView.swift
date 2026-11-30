@@ -241,20 +241,58 @@ struct ConceptsView: View {
     }
 }
 
-struct BoundaryPrefill: Equatable, Sendable {
-    let intent: String
-    let describe: String
-    let decisions: String
+struct ConceptEditorFields: Equatable {
+    var trigger: String
+    var classNoun: String
+    var target: TargetConcept
+    var intent: String
+    var describe: String
+    var decisions: [BoundaryDecision]
 
-    init(_ draft: BoundaryDraft) {
-        intent = Self.cleanLines(draft.learn).joined(separator: "; ")
-        describe = Self.cleanLines(draft.describe).joined(separator: "\n")
+    init(existing: Concept?, newTrigger: String) {
+        target = existing?.targetConcept ?? .facialIdentity
+        trigger = existing?.trigger ?? newTrigger
+        classNoun = existing?.classNoun ?? target.defaultClassNoun
+        intent = existing?.traitsToLearn.joined(separator: "; ") ?? ""
+        describe = (existing?.attributesToDescribe ?? target.defaultDescribedAttributes).joined(separator: "\n")
+        decisions = existing?.explicitBoundaryDecisions.map { BoundaryDecision(detail: $0.key, decision: $0.value) }
+            ?? []
+    }
+
+    mutating func apply(_ draft: BoundaryDraft, requestedFor original: Self) -> Bool {
+        guard self == original else { return false }
+        let learned = Self.cleanLines(draft.learn)
+        let described = Self.cleanLines(draft.describe)
+        if !learned.isEmpty { intent = learned.joined(separator: "; ") }
+        if !described.isEmpty { describe = described.joined(separator: "\n") }
         decisions = draft.decisions.compactMap { entry in
-            let detail = Self.singleLine(entry.detail)
+            let detail = entry.detail.trimmingCharacters(in: .whitespacesAndNewlines)
             let decision = Self.singleLine(entry.decision)
             guard !detail.isEmpty, !decision.isEmpty else { return nil }
-            return "\(detail): \(decision)"
-        }.joined(separator: "\n")
+            return BoundaryDecision(detail: detail, decision: decision)
+        }
+        return true
+    }
+
+    func concept() throws -> Concept {
+        var exceptions = OrderedDictionary<String, String>()
+        for entry in decisions {
+            if entry.detail.isBlank, entry.decision.isBlank { continue }
+            guard !entry.detail.isBlank, !entry.decision.isBlank else {
+                throw StudioError.message("Enter a detail and a decision for each boundary exception.")
+            }
+            guard exceptions[entry.detail] == nil else {
+                throw StudioError.message("The detail ‘\(entry.detail)’ has two boundary exceptions. Combine them.")
+            }
+            exceptions[entry.detail] = entry.decision
+        }
+        return try Concept(
+            trigger: trigger.trimmingCharacters(in: .whitespacesAndNewlines),
+            classNoun: classNoun.trimmingCharacters(in: .whitespacesAndNewlines), targetConcept: target,
+            traitsToLearn: [intent.trimmingCharacters(in: .whitespacesAndNewlines)],
+            attributesToDescribe: describe.split(separator: "\n").map(String.init),
+            explicitBoundaryDecisions: exceptions
+        )
     }
 
     private static func cleanLines(_ values: [String]) -> [String] {
@@ -274,12 +312,7 @@ struct ConceptEditor: View {
     @Bindable var session: StudioSession
     let existing: Concept?
     @Environment(\.dismiss) private var dismiss
-    @State private var trigger = ""
-    @State private var classNoun = "person"
-    @State private var target = TargetConcept.facialIdentity
-    @State private var intent = ""
-    @State private var describe = ""
-    @State private var decisions = ""
+    @State private var fields: ConceptEditorFields
     @State private var drafting = false
     @State private var draftReady = false
     @State private var error = ""
@@ -287,15 +320,9 @@ struct ConceptEditor: View {
     init(session: StudioSession, existing: Concept?) {
         self.session = session
         self.existing = existing
-        let category = existing?.targetConcept ?? .facialIdentity
-        _trigger = State(initialValue: existing?.trigger ?? "CONCEPT\((session.project?.job.concepts.count ?? 0) + 1)")
-        _classNoun = State(initialValue: existing?.classNoun ?? category.defaultClassNoun)
-        _target = State(initialValue: category)
-        _intent = State(initialValue: existing?.traitsToLearn.joined(separator: "; ") ?? "")
-        _describe = State(initialValue: (existing?.attributesToDescribe ?? category.defaultDescribedAttributes)
-            .joined(separator: "\n"))
-        _decisions = State(initialValue: existing?.explicitBoundaryDecisions
-            .map { "\($0.key): \($0.value)" }.joined(separator: "\n") ?? "")
+        _fields = State(initialValue: ConceptEditorFields(
+            existing: existing, newTrigger: "CONCEPT\((session.project?.job.concepts.count ?? 0) + 1)"
+        ))
     }
 
     var body: some View {
@@ -305,33 +332,34 @@ struct ConceptEditor: View {
             StudioTermsHelp(terms: [.concept, .conceptBoundary, .trigger, .classNoun] + choices.map(\.term))
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Picker("Concept category", selection: $target) {
+                    Picker("Concept category", selection: $fields.target) {
                         ForEach(choices, id: \.self) { Text($0.title).tag($0) }
                     }
                     StudioSection(
-                        title: target.question,
+                        title: fields.target.question,
                         subtitle: "Describe the one concept your training examples share."
                     ) {
-                        TextField(target.example, text: $intent, axis: .vertical).lineLimit(2 ... 4)
-                            .accessibilityLabel(target.question)
+                        TextField(fields.target.example, text: $fields.intent, axis: .vertical).lineLimit(2 ... 4)
+                            .accessibilityLabel(fields.target.question)
                         boundaryDraftControls
-                        Text(target.captionExplanation).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        Text(fields.target.captionExplanation).font(.callout)
+                            .foregroundStyle(StudioStyle.supportingText)
                     }
                     StudioSection(title: "Trigger", subtitle: "An uncommon name for the concept, such as NORA7.") {
-                        TextField("Trigger", text: $trigger)
+                        TextField("Trigger", text: $fields.trigger)
                         Text(
                             "Captions include this exact name. Use it in generation prompts to request the concept."
                         )
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
                     if !session.advancedUser {
-                        let overrides = (classNoun != target.defaultClassNoun ? ["Class noun: \(classNoun)"] : [])
-                            + (describe != target.defaultDescribedAttributes.joined(separator: "\n")
-                                ? ["Caption details: \(describe)"] : [])
-                            + (!decisions.isEmpty ? ["Boundary exceptions: \(decisions)"] : [])
-                            +
-                            (!TargetConcept.beginnerChoices
-                                .contains(target) ? ["Detailed category: \(target.title)"] : [])
+                        let overrides = (fields.classNoun != fields.target.defaultClassNoun
+                            ? ["Class noun: \(fields.classNoun)"] : [])
+                            + (fields.describe != fields.target.defaultDescribedAttributes.joined(separator: "\n")
+                                ? ["Caption details: \(fields.describe)"] : [])
+                            + fields.decisions.map { "\($0.detail): \($0.decision)" }
+                            + (!TargetConcept.beginnerChoices.contains(fields.target)
+                                ? ["Detailed category: \(fields.target.title)"] : [])
                         if !overrides.isEmpty {
                             StudioNotice("Advanced settings still in force: " + overrides.joined(separator: "; ")
                                 + ". Turn on Advanced user to edit them.")
@@ -340,20 +368,16 @@ struct ConceptEditor: View {
                     if session.advancedUser {
                         DisclosureGroup("Advanced settings") {
                             VStack(alignment: .leading, spacing: 14) {
-                                TextField("Class noun", text: $classNoun)
+                                TextField("Class noun", text: $fields.classNoun)
                                 Text("The ordinary noun used beside the trigger: person, dog, mug, style or motion.")
                                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                                 Text("Caption detail overrides").font(.headline)
                                 Text("The category supplies these defaults. Change them only to refine which details "
                                     + "the captions should describe; use one per line.").font(.callout)
-                                TextEditor(text: $describe).frame(height: 100).border(.quaternary)
+                                TextEditor(text: $fields.describe).frame(height: 100).border(.quaternary)
                                     .accessibilityLabel("Caption detail overrides")
-                                Text("Boundary exceptions").font(.headline)
-                                Text("Optional: detail: decision, one per line. For example, explain whether a "
-                                    + "character's permanent costume belongs to the concept.").font(.callout)
-                                TextEditor(text: $decisions).frame(height: 75).border(.quaternary)
-                                    .accessibilityLabel("Boundary exceptions")
-                                Picker("Detailed category", selection: $target) {
+                                boundaryExceptions
+                                Picker("Detailed category", selection: $fields.target) {
                                     ForEach(TargetConcept.allCases, id: \.self) { Text($0.title).tag($0) }
                                 }
                             }.padding(.top, 10)
@@ -368,32 +392,48 @@ struct ConceptEditor: View {
                 Spacer()
                 Button("Save concept") { save() }.buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(intent.isBlank || trigger.isBlank || drafting)
+                    .disabled(fields.intent.isBlank || fields.trigger.isBlank || drafting)
             }
         }.padding(28).frame(width: 660, height: 650).tint(StudioStyle.accent)
-            .onChange(of: target) { old, new in
+            .onChange(of: fields.target) { old, new in
                 guard old != new else { return }
-                if classNoun == old.defaultClassNoun { classNoun = new.defaultClassNoun }
-                if intent == old.defaultLearningTarget { intent = new.defaultLearningTarget }
-                describe = new.defaultDescribedAttributes.joined(separator: "\n")
+                if fields.classNoun == old.defaultClassNoun { fields.classNoun = new.defaultClassNoun }
+                if fields.intent == old.defaultLearningTarget { fields.intent = new.defaultLearningTarget }
+                fields.describe = new.defaultDescribedAttributes.joined(separator: "\n")
             }
             .onChange(of: session.busy) { _, busy in
                 if !busy { drafting = false }
             }
     }
 
+    @ViewBuilder private var boundaryExceptions: some View {
+        Text("Boundary exceptions").font(.headline)
+        Text("For each detail, describe whether it belongs to the concept or should vary in captions.")
+            .font(.callout)
+        ForEach($fields.decisions) { $entry in
+            HStack(alignment: .top) {
+                TextField("Detail", text: $entry.detail, axis: .vertical)
+                TextField("Decision", text: $entry.decision, axis: .vertical)
+                Button("Remove exception", systemImage: "minus.circle") {
+                    let id = entry.id
+                    fields.decisions.removeAll { $0.id == id }
+                }.labelStyle(.iconOnly)
+            }
+        }
+        Button("Add exception", systemImage: "plus") {
+            fields.decisions.append(BoundaryDecision(detail: "", decision: ""))
+        }
+    }
+
     @ViewBuilder private var boundaryDraftControls: some View {
         HStack(spacing: 10) {
             Button("Draft boundary with AI", systemImage: "sparkles") { draftBoundary() }
-                .disabled(intent.isBlank || session.busy)
+                .disabled(fields.intent.isBlank || session.busy)
             if drafting {
                 ProgressView().controlSize(.small)
             }
         }
-        Text(session.demoMode
-            ? "Prepared demo draft; no model called."
-            : "Uses your selected captioning provider and may use account credits. "
-            + "Set up a gateway key in Settings first.")
+        Text(session.demoMode ? "Prepared demo draft; no model called." : session.assistantProviderNotice)
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
         if draftReady {
             StudioNotice(
@@ -406,23 +446,22 @@ struct ConceptEditor: View {
     }
 
     private var choices: [TargetConcept] {
-        TargetConcept.beginnerChoices.contains(target)
-            ? TargetConcept.beginnerChoices : TargetConcept.beginnerChoices + [target]
+        TargetConcept.beginnerChoices.contains(fields.target)
+            ? TargetConcept.beginnerChoices : TargetConcept.beginnerChoices + [fields.target]
     }
 
     private func draftBoundary() {
-        let description = intent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = fields
+        let description = original.intent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !description.isEmpty else { return }
         error = ""
         draftReady = false
         drafting = true
         session.draftBoundary(description: description) { draft in
-            let prefill = BoundaryPrefill(draft)
-            if !prefill.intent.isEmpty { intent = prefill.intent }
-            if !prefill.describe.isEmpty { describe = prefill.describe }
-            decisions = prefill.decisions
             drafting = false
-            draftReady = true
+            draftReady = fields.apply(draft, requestedFor: original)
+            if !draftReady { error = "The concept changed while drafting. Draft again to use your latest edits." }
+            return draftReady
         } onFailure: { message in
             drafting = false
             error = message
@@ -431,20 +470,7 @@ struct ConceptEditor: View {
 
     private func save() {
         do {
-            let pairs = try decisions.split(separator: "\n").map { line -> (String, String) in
-                let parts = line.split(separator: ":", maxSplits: 1)
-                guard parts.count == 2
-                else { throw StudioError.message("Use detail: decision for each boundary exception.") }
-                return (parts[0].trimmingCharacters(in: .whitespaces), parts[1].trimmingCharacters(in: .whitespaces))
-            }
-            let concept = try Concept(
-                trigger: trigger.trimmingCharacters(in: .whitespacesAndNewlines),
-                classNoun: classNoun.trimmingCharacters(in: .whitespacesAndNewlines), targetConcept: target,
-                traitsToLearn: [intent.trimmingCharacters(in: .whitespacesAndNewlines)],
-                attributesToDescribe: describe.split(separator: "\n").map(String.init),
-                explicitBoundaryDecisions: OrderedDictionary(pairs)
-            )
-            try session.saveConcept(concept, replacing: existing?.trigger)
+            try session.saveConcept(fields.concept(), replacing: existing?.trigger)
             dismiss()
         } catch { self.error = StudioSession.describe(error) }
     }

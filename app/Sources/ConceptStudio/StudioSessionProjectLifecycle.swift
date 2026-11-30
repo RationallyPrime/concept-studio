@@ -247,24 +247,28 @@ extension StudioSession {
 
     // MARK: Photos and analysis
 
-    func importImages(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        perform("Importing training data…") {
-            guard var project = self.project else { return }
-            let projectDirectory = project.directory.standardizedFileURL
-            defer {
-                if self.project?.directory.standardizedFileURL == projectDirectory { self.project = project }
+    func importLocalFiles(_ files: [ImportFile], into directory: URL) async throws {
+        for file in files {
+            try Task.checkCancellation()
+            guard let current = project, current.directory == directory else { throw CancellationError() }
+            let image = try await current.copyImport(file)
+            guard project?.directory == directory else {
+                StudioProject.discardImport(at: image.url)
+                throw CancellationError()
             }
+            try project?.commitImport(image, origin: file.origin)
+            completed += 1
+        }
+    }
+
+    func importImages(_ urls: [URL]) {
+        guard !urls.isEmpty, let directory = project?.directory else { return }
+        perform("Importing training data…") {
             for url in urls {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                try await project.importFiles([url], fromFolder: false)
-                try Task.checkCancellation()
-                guard self.busy, self.project?.directory.standardizedFileURL == projectDirectory else {
-                    throw CancellationError()
-                }
-                self.project = project
-                self.completed += 1
+                let files = try await StudioProject.filesForImport(at: [url], fromFolder: false)
+                try await self.importLocalFiles(files, into: directory)
             }
             self.selectedImageID = self.project?.images.first?.id
             self.startImageAnalysis()
@@ -273,21 +277,15 @@ extension StudioSession {
     }
 
     func importFolder(_ folder: URL) {
+        guard let directory = project?.directory else { return }
         perform("Importing folder contents…") {
-            guard var project = self.project else { return }
-            let projectDirectory = project.directory.standardizedFileURL
-            defer {
-                if self.project?.directory.standardizedFileURL == projectDirectory { self.project = project }
-            }
             let accessed = folder.startAccessingSecurityScopedResource()
             defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-            let files = try MediaEditor.importableFiles(in: folder)
-            try await project.importFiles(files)
-            try Task.checkCancellation()
-            guard self.busy, self.project?.directory.standardizedFileURL == projectDirectory else {
-                throw CancellationError()
-            }
-            self.project = project
+            let files = try await StudioProject.filesForImport(
+                at: MediaEditor.importableFiles(in: folder),
+                fromFolder: true
+            )
+            try await self.importLocalFiles(files, into: directory)
             self.selectedImageID = self.project?.images.first?.id
             self.startImageAnalysis()
             self.message = "Imported \(files.count) images and clips, including subfolders."
