@@ -1,7 +1,24 @@
 import SwiftUI
 
+private let trainingReportTerms: [StudioTerm] = [
+    .likeness,
+    .sface,
+    .conceptLeakage,
+    .style,
+    .vgg19StyleSimilarity,
+    .promptAdherence,
+    .capQwen,
+    .samplingSteps,
+    .seed,
+    .prompt,
+]
+
 struct ReportPlanView: View {
     @Bindable var workspace: GPUWorkspace
+
+    private var locked: Bool {
+        workspace.isBusy || workspace.isTraining
+    }
 
     var body: some View {
         StudioSection(
@@ -27,6 +44,7 @@ struct ReportPlanView: View {
                             }
                         }
                     }
+                    .disabled(locked)
                 }
                 Text(workspace.reportCostSummary).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -58,7 +76,7 @@ struct ReportPlanView: View {
                                 get: { workspace.selectedReportGroup?.prompts.first { $0.id == prompt.id }?.text ?? ""
                                 },
                                 set: { workspace.editReportPrompt(prompt.id, text: $0) }
-                            ), axis: .vertical).lineLimit(2 ... 4)
+                            ), axis: .vertical).lineLimit(2 ... 4).disabled(locked)
                             if !prompt.heldOutAttributes.isEmpty {
                                 Text("Not mentioned in the saved captions: " + prompt.heldOutAttributes
                                     .joined(separator: "; "))
@@ -77,8 +95,8 @@ struct ReportPlanView: View {
             } else {
                 ProgressView("Preparing report prompts…")
             }
+            StudioTermsHelp(terms: trainingReportTerms)
         }
-        .disabled(workspace.isBusy || workspace.isTraining)
         .task(id: workspace.baseModel + (workspace.projectFolder?.path ?? "")) {
             do { try await workspace.prepareReportDraft() } catch { workspace.failure = error.localizedDescription }
         }
@@ -153,6 +171,7 @@ struct TrainingReportResultsView: View {
                 }
                 Divider()
             }
+            StudioTermsHelp(terms: trainingReportTerms)
         }
     }
 
@@ -196,8 +215,8 @@ struct TrainingReportResultsView: View {
                             Text(report.runID).font(.caption)
                             if let sample = report.samples
                                 .first(where: { $0.promptID == prompt.id && $0.seed == seed }),
-                               let comparison = workspace.generations
-                                   .first(where: { $0.runID == sample.comparisonID }) {
+                                let comparison = workspace.generations
+                                .first(where: { $0.runID == sample.comparisonID }) {
                                 HStack(alignment: .top, spacing: 12) {
                                     reportRender(
                                         sample.basePath,
