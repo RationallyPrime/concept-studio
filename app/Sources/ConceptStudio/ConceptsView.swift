@@ -1,10 +1,12 @@
 import ConceptCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ConceptsView: View {
     @Bindable var session: StudioSession
     @State private var editor: EditorSelection?
     @State private var multipleConcepts = false
+    @State private var targetedReferenceTrigger: String?
 
     private var concepts: [Concept] {
         session.project?.job.concepts ?? []
@@ -97,8 +99,6 @@ struct ConceptsView: View {
         let existing: Concept?
     }
 
-    /// The concept boundary made visible: the concept as a print with its trigger, beside what the trigger
-    /// holds and what the captions describe instead.
     private func conceptSummary(_ concept: Concept) -> some View {
         HStack(alignment: .top, spacing: 22) {
             conceptPrint(concept).frame(width: 300)
@@ -151,9 +151,24 @@ struct ConceptsView: View {
         }
     }
 
-    /// The reference as a print, its trigger set large in the bottom margin.
+    private func canDropReference(for concept: Concept) -> Bool {
+        concept.targetConcept.requiresLocator && !session.busy && !session.editing
+    }
+
+    static func firstDroppedImageURL(in urls: [URL]) -> URL? {
+        urls.first { url in
+            guard url.isFileURL else { return false }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            guard !isDirectory else { return false }
+            guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+            return type.conforms(to: .image)
+        }
+    }
+
     private func conceptPrint(_ concept: Concept) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let card = VStack(alignment: .leading, spacing: 0) {
             Group {
                 if concept.targetConcept.requiresLocator, let reference = session.references[concept.trigger] {
                     TrainingTargetPreview(url: reference, fill: true).id(session.referenceRevision)
@@ -182,7 +197,36 @@ struct ConceptsView: View {
         .padding([.horizontal, .top], 8)
         .background(InstantPrint.paper, in: RoundedRectangle(cornerRadius: 4))
         .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1.5)
+        .overlay {
+            if targetedReferenceTrigger == concept.trigger, canDropReference(for: concept) {
+                RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(InstantPrint.developer, lineWidth: 2.5)
+                    .padding(-3)
+                    .allowsHitTesting(false)
+            }
+        }
         .environment(\.colorScheme, .light)
+
+        return Group {
+            if concept.targetConcept.requiresLocator {
+                card
+                    .help("Drop an image here to set the reference for \(concept.trigger).")
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard canDropReference(for: concept),
+                              let url = Self.firstDroppedImageURL(in: urls) else { return false }
+                        session.chooseReference(trigger: concept.trigger, from: url)
+                        return true
+                    } isTargeted: { targeted in
+                        if targeted, canDropReference(for: concept) {
+                            targetedReferenceTrigger = concept.trigger
+                        } else if targetedReferenceTrigger == concept.trigger {
+                            targetedReferenceTrigger = nil
+                        }
+                    }
+            } else {
+                card
+            }
+        }
     }
 
     private func boundaryColumn(_ title: String, _ lines: [String]) -> some View {
@@ -198,6 +242,35 @@ struct ConceptsView: View {
     }
 }
 
+struct BoundaryPrefill: Equatable, Sendable {
+    let intent: String
+    let describe: String
+    let decisions: String
+
+    init(_ draft: BoundaryDraft) {
+        intent = Self.cleanLines(draft.learn).joined(separator: "; ")
+        describe = Self.cleanLines(draft.describe).joined(separator: "\n")
+        decisions = draft.decisions.compactMap { entry in
+            let detail = Self.singleLine(entry.detail)
+            let decision = Self.singleLine(entry.decision)
+            guard !detail.isEmpty, !decision.isEmpty else { return nil }
+            return "\(detail): \(decision)"
+        }.joined(separator: "\n")
+    }
+
+    private static func cleanLines(_ values: [String]) -> [String] {
+        values.map(singleLine).filter { !$0.isEmpty }
+    }
+
+    private static func singleLine(_ value: String) -> String {
+        value
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
 struct ConceptEditor: View {
     @Bindable var session: StudioSession
     let existing: Concept?
@@ -208,6 +281,8 @@ struct ConceptEditor: View {
     @State private var intent = ""
     @State private var describe = ""
     @State private var decisions = ""
+    @State private var drafting = false
+    @State private var draftReady = false
     @State private var error = ""
 
     init(session: StudioSession, existing: Concept?) {
@@ -240,6 +315,7 @@ struct ConceptEditor: View {
                     ) {
                         TextField(target.example, text: $intent, axis: .vertical).lineLimit(2 ... 4)
                             .accessibilityLabel(target.question)
+                        boundaryDraftControls
                         Text(target.captionExplanation).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
                     StudioSection(title: "Trigger", subtitle: "An uncommon name for the concept, such as NORA7.") {
@@ -293,7 +369,7 @@ struct ConceptEditor: View {
                 Spacer()
                 Button("Save concept") { save() }.buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(intent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || trigger.isEmpty)
+                    .disabled(intent.isBlank || trigger.isBlank || drafting)
             }
         }.padding(28).frame(width: 660, height: 650).tint(StudioStyle.accent)
             .onChange(of: target) { old, new in
@@ -302,11 +378,56 @@ struct ConceptEditor: View {
                 if intent == old.defaultLearningTarget { intent = new.defaultLearningTarget }
                 describe = new.defaultDescribedAttributes.joined(separator: "\n")
             }
+            .onChange(of: session.busy) { _, busy in
+                if !busy { drafting = false }
+            }
+    }
+
+    @ViewBuilder private var boundaryDraftControls: some View {
+        HStack(spacing: 10) {
+            Button("Draft boundary with AI", systemImage: "sparkles") { draftBoundary() }
+                .disabled(intent.isBlank || session.busy)
+            if drafting {
+                ProgressView().controlSize(.small)
+            }
+        }
+        Text(session.demoMode
+            ? "Prepared demo draft; no model called."
+            : "Uses your selected captioning provider and may use account credits. "
+            + "Set up a gateway key in Settings first.")
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        if draftReady {
+            StudioNotice(
+                "Draft applied. Review what the trigger holds"
+                    + (session.advancedUser ? " and the advanced boundary fields below" : "")
+                    + ", then choose Save concept to confirm.",
+                symbol: "sparkles"
+            )
+        }
     }
 
     private var choices: [TargetConcept] {
         TargetConcept.beginnerChoices.contains(target)
             ? TargetConcept.beginnerChoices : TargetConcept.beginnerChoices + [target]
+    }
+
+    private func draftBoundary() {
+        let description = intent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !description.isEmpty else { return }
+        error = ""
+        draftReady = false
+        drafting = true
+        session.draftBoundary(description: description) { draft in
+            let prefill = BoundaryPrefill(draft)
+            if !prefill.intent.isEmpty { intent = prefill.intent }
+            if !prefill.describe.isEmpty { describe = prefill.describe }
+            decisions = prefill.decisions
+            drafting = false
+            draftReady = true
+        } onFailure: { message in
+            drafting = false
+            error = message
+        }
     }
 
     private func save() {
