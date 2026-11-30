@@ -151,6 +151,9 @@ def test_parser_covers_every_spec_command() -> None:
         ["pull", "nora7-h3-001", "--to", "out", "--include", "*.safetensors"],
         ["pull", "nora7-h3-001", "--latest"],
         ["tensorboard", "data/runs", "--session"],
+        ["watchdog", "status"],
+        ["watchdog", "arm", "--budget", "10", "--rate", "1.89"],
+        ["watchdog", "disarm"],
     ):
         args = parser.parse_args(["--url", URL, "--token", TOKEN, *argv])
         assert args.command == argv[0]
@@ -169,6 +172,7 @@ def test_parser_covers_every_spec_command() -> None:
         "tensorboard",
         "train",
         "caption-up",
+        "watchdog",
     }
 
 
@@ -1230,3 +1234,135 @@ def test_tensorboard_not_running_is_exit_1(
     )
     code, _, err = run("tensorboard")
     assert code == 1 and "not_running" in err
+
+
+def watchdog_payload(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "armed": True,
+        "state": "armed",
+        "budget_usd": 10.0,
+        "spent_before_arm_usd": 0.5,
+        "hourly_rate_usd": 1.89,
+        "estimated_spent_usd": 0.75,
+        "remaining_usd": 9.25,
+        "idle_seconds": 30.0,
+        "idle_minutes": 15,
+        "keep_running_when_idle": False,
+        "outputs_unsettled": False,
+        "pod_id": "pod-123",
+        "can_self_stop_pod": True,
+        "triggered_reason": None,
+        "triggered_at": None,
+        "stop_attempt_error": None,
+    }
+    body.update(overrides)
+    return body
+
+
+def test_watchdog_status_and_disarm(
+    agent: FakeAgent, run: Callable[..., tuple[int, str, str]]
+) -> None:
+    agent.on("GET", "/watchdog", (200, watchdog_payload()))
+    agent.on(
+        "DELETE",
+        "/watchdog",
+        (200, watchdog_payload(armed=False, state="disarmed", can_self_stop_pod=False)),
+    )
+
+    code, out, _ = run("watchdog", "status")
+    assert code == 0
+    kv = pairs(out)
+    assert kv["state"] == "armed"
+    assert kv["can_self_stop_pod"] == "true"
+    assert kv["budget_usd"] == "10"
+
+    code, out, _ = run("--json", "watchdog", "disarm")
+    assert code == 0
+    assert json.loads(out)["state"] == "disarmed"
+    assert len(agent.calls("GET", "/watchdog")) == 1
+    assert len(agent.calls("DELETE", "/watchdog")) == 1
+
+
+def test_watchdog_arm_sends_exact_payload_and_reads_key_from_env(
+    agent: FakeAgent,
+    run: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TEST_RP_KEY", "rpa_from_env")
+    agent.on("PUT", "/watchdog", (200, watchdog_payload()))
+
+    code, out, _ = run(
+        "--json",
+        "watchdog",
+        "arm",
+        "--budget",
+        "12.5",
+        "--rate",
+        "2.1",
+        "--spent",
+        "1.25",
+        "--idle-minutes",
+        "20",
+        "--keep-running-when-idle",
+        "--outputs-unsettled",
+        "--pod-id",
+        "pod-123",
+        "--runpod-api-key-env",
+        "TEST_RP_KEY",
+        "--reset-idle",
+    )
+    assert code == 0
+    assert json.loads(out)["armed"] is True
+    calls = agent.calls("PUT", "/watchdog")
+    assert len(calls) == 1
+    assert calls[0].body == {
+        "enabled": True,
+        "budget_usd": 12.5,
+        "spent_before_arm_usd": 1.25,
+        "hourly_rate_usd": 2.1,
+        "idle_minutes": 20,
+        "keep_running_when_idle": True,
+        "outputs_unsettled": True,
+        "pod_id": "pod-123",
+        "runpod_api_key": "rpa_from_env",
+        "reset_idle": True,
+    }
+
+
+def test_watchdog_arm_clear_key_and_usage_errors(
+    agent: FakeAgent,
+    run: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent.on("PUT", "/watchdog", (200, watchdog_payload(can_self_stop_pod=False)))
+    code, _, _ = run(
+        "watchdog",
+        "arm",
+        "--budget",
+        "10",
+        "--rate",
+        "1.5",
+        "--clear-runpod-api-key",
+    )
+    assert code == 0
+    assert agent.calls("PUT", "/watchdog")[0].body["runpod_api_key"] is None
+
+    monkeypatch.delenv("MISSING_RP_KEY", raising=False)
+    for bad_argv in (
+        ("watchdog", "arm", "--budget", "0", "--rate", "1"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "-1"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "1", "--spent", "-0.5"),
+        ("watchdog", "arm", "--budget", "10", "--rate", "1", "--idle-minutes", "0"),
+        (
+            "watchdog",
+            "arm",
+            "--budget",
+            "10",
+            "--rate",
+            "1",
+            "--runpod-api-key-env",
+            "MISSING_RP_KEY",
+        ),
+    ):
+        code, _, _ = run(*bad_argv)
+        assert code == 2

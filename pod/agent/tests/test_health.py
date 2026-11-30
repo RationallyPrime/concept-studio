@@ -15,6 +15,7 @@ def test_health_reports_fake_backend(client) -> None:
     assert body["gpu_backend"] == "fake"
     assert body["gpu_count"] == 2
     assert body["workspace"].endswith("workspace")
+    assert body["watchdog"] is True
 
 
 def test_health_requires_bearer(anon_client) -> None:
