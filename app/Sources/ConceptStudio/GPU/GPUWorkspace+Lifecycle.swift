@@ -36,11 +36,6 @@ extension GPUWorkspace {
         }
     }
 
-    func noteActivity() {
-        lastActivity = Date()
-        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
-    }
-
     static let monitorIntervalSeconds = 5
 
     func watch() {

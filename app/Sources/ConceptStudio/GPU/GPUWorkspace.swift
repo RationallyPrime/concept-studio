@@ -515,6 +515,11 @@ extension GPUWorkspace {
         }
     }
 
+    func noteActivity() {
+        lastActivity = Date()
+        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
+    }
+
     var prefersNoSavedStorage: Bool {
         !demoMode && preferences.bool(forKey: Self.noSavedStorageKey)
     }
