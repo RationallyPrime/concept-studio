@@ -5,7 +5,7 @@ import Testing
 
 private actor ImageChoiceTransport: HTTPTransport {
     private var stopped = false
-    private(set) var createdImages: [String] = []
+    private(set) var createdTemplates: [String] = []
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let url = try #require(request.url)
@@ -24,7 +24,7 @@ private actor ImageChoiceTransport: HTTPTransport {
         } else {
             if url.path() == "/v2/pods", request.httpMethod == "POST" {
                 let payload = try JSONValue(parsing: #require(request.httpBody)).objectValue
-                try createdImages.append(#require(payload?["image"]?.stringValue))
+                try createdTemplates.append(#require(payload?["templateId"]?.stringValue))
             }
             if url.path().hasSuffix("action") { stopped = true }
             body = "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
@@ -55,8 +55,8 @@ struct StudioSessionTests {
         session.gpu.trainer = trainer
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let expected = "ghcr.io/rationallyprime/concept-captioner-pod-\(trainer):v0.3.17-20261026"
-        #expect(await transport.createdImages == [expected])
+        let expected = try PodTemplates.id(trainer: trainer, captioning: false)
+        #expect(await transport.createdTemplates == [expected])
         #expect(session.podImageName.isEmpty)
         #expect(preferences.string(forKey: "podImage") == nil)
         #expect(session.advancedAccountOverrides.allSatisfy { !$0.contains("Training image") })
@@ -79,11 +79,10 @@ struct StudioSessionTests {
         session.gpu.keepCaptionServer = keepCaptionModel
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let slim = "ghcr.io/rationallyprime/concept-captioner-pod-musubi:v0.3.17-20261026"
-        let captioning = slim + GPUWorkspace.captioningTagSuffix
-        #expect(await transport.createdImages == [fromCaptioning || keepCaptionModel ? captioning : slim])
+        let expected = fromCaptioning || keepCaptionModel ? "3d94upgm8m" : "46xgozw8p8"
+        #expect(await transport.createdTemplates == [expected])
         #expect(session.gpu.rentsCaptionServer == fromCaptioning)
-        #expect(session.gpu.podImage == (fromCaptioning || keepCaptionModel ? captioning : slim))
+        #expect(try session.gpu.podTemplateID == expected)
         await session.gpu.stopEverything()
 
         session.gpu.updateServiceState([AgentService(
@@ -96,7 +95,7 @@ struct StudioSessionTests {
 
     @Test func vettedPodImageValidationAllowsOnlyOfficialPrefix() {
         #expect(StudioSession.isVettedPodImage(
-            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.3.16-20261025"
+            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0-20261130"
         ))
         #expect(StudioSession.isVettedPodImage(
             "ghcr.io/rationallyprime/concept-captioner-pod-ltx:v0.6.0-captioning"

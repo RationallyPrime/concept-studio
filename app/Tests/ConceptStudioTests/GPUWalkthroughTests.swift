@@ -43,7 +43,7 @@ struct GPUWalkthroughTests {
         let provider = RunPodProvider(key: "fixture", transport: transport)
         _ = try await provider.create(.init(
             name: "ConceptStudio-fixture", offer: offer("large", locations: []), count: 1,
-            image: "fixture/image", minCudaVersion: "13.0", volume: nil, env: [:]
+            templateID: "fixture", minCudaVersion: "13.0", volume: nil, env: [:]
         ))
         let request = try #require(await transport.requests.first)
         let data = try #require(request.httpBody)
@@ -72,7 +72,7 @@ struct GPUWalkthroughTests {
         }
     }
 
-    @MainActor @Test func blankImageChoiceUsesThePublishedDefaultAtRental() async throws {
+    @MainActor @Test func blankImageChoiceRentsFromThePublishedTemplate() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let transport = UnreachableAgentTransport()
@@ -83,8 +83,7 @@ struct GPUWalkthroughTests {
         await workspace.rent()
         workspace.monitorTask?.cancel()
         let body = try #require(await transport.createBodies.first)
-        #expect(body["image"]?.stringValue == StudioSession.defaultPodImageName
-            .replacingOccurrences(of: "{trainer}", with: "aitoolkit"))
+        #expect(body["templateId"]?.stringValue == "mfelia91ws")
         #expect(workspace.imageName.isEmpty)
         await workspace.stopEverything()
     }
