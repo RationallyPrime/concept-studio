@@ -24,6 +24,7 @@ final class FakePhotoLibraryClient: PhotoLibraryClient, Sendable {
     }
 
     private let state: OSAllocatedUnfairLock<State>
+    private let thumbnailHook: (@Sendable (String) async -> CGImage?)?
 
     init(
         authorization: PhotoLibraryAuthorization = .authorized,
@@ -32,8 +33,10 @@ final class FakePhotoLibraryClient: PhotoLibraryClient, Sendable {
         assetsByAlbum: [String: [PhotoLibraryAsset]] = [:],
         fetchHooks: [String: @Sendable () async throws -> [PhotoLibraryAsset]] = [:],
         thumbnails: [String: CGImage] = [:],
+        thumbnailHook: (@Sendable (String) async -> CGImage?)? = nil,
         exports: [String: @Sendable () async throws -> PickedPhoto?] = [:]
     ) {
+        self.thumbnailHook = thumbnailHook
         state = OSAllocatedUnfairLock(initialState: State(
             authorization: authorization,
             authorizationAfterRequest: authorizationAfterRequest,
@@ -47,6 +50,10 @@ final class FakePhotoLibraryClient: PhotoLibraryClient, Sendable {
 
     var snapshot: State {
         state.withLock { $0 }
+    }
+
+    func replaceCatalog(_ catalog: PhotoLibraryCatalog) {
+        state.withLock { $0.catalog = catalog }
     }
 
     func authorizationStatus() -> PhotoLibraryAuthorization {
@@ -78,7 +85,8 @@ final class FakePhotoLibraryClient: PhotoLibraryClient, Sendable {
     }
 
     func thumbnail(for assetID: String, maxPixels _: Int) async -> CGImage? {
-        state.withLock { $0.thumbnails[assetID] }
+        if let thumbnailHook { return await thumbnailHook(assetID) }
+        return state.withLock { $0.thumbnails[assetID] }
     }
 
     func exportAsset(_ asset: PhotoLibraryAsset) async throws -> PickedPhoto? {
