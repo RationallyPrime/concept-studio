@@ -14,11 +14,7 @@ struct StudioHelpView: View {
     }
 
     private var matchingTerms: [StudioTerm] {
-        StudioTerm.search(query).filter { sectionID.isEmpty || $0.entry.sectionId == sectionID }
-    }
-
-    private var displayedTerm: StudioTerm? {
-        matchingTerms.first { $0 == selectedTerm } ?? matchingTerms.first
+        StudioTerm.search(query, sectionID: sectionID)
     }
 
     var body: some View {
@@ -48,14 +44,13 @@ struct StudioHelpView: View {
         .padding(24)
         .frame(minWidth: 640, minHeight: 480)
         .background(StudioStyle.canvas)
-        .onChange(of: query) { _, _ in
-            if !query.isEmpty || !matchingTerms.contains(where: { $0 == selectedTerm }) {
-                selectedTerm = matchingTerms.first
-            }
-        }
-        .onChange(of: sectionID) { _, _ in
-            if !matchingTerms.contains(where: { $0 == selectedTerm }) { selectedTerm = matchingTerms.first }
-        }
+        .onChange(of: query) { _, query in selectMatch(preferFirst: !query.isEmpty) }
+        .onChange(of: sectionID) { _, _ in selectMatch(preferFirst: false) }
+    }
+
+    private func selectMatch(preferFirst: Bool) {
+        let terms = matchingTerms
+        if preferFirst || !terms.contains(where: { $0 == selectedTerm }) { selectedTerm = terms.first }
     }
 
     private var credits: some View {
@@ -77,7 +72,8 @@ struct StudioHelpView: View {
     }
 
     private var glossary: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let terms = matchingTerms
+        return VStack(alignment: .leading, spacing: 14) {
             TextField("Search terms, aliases or definitions", text: $query)
                 .textFieldStyle(.roundedBorder).accessibilityLabel("Search definitions")
             Picker("Section", selection: $sectionID) {
@@ -85,12 +81,12 @@ struct StudioHelpView: View {
                 ForEach(StudioGlossaryCatalog.allSections) { Text($0.title).tag($0.id) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             Divider()
-            if matchingTerms.isEmpty {
+            if terms.isEmpty {
                 ContentUnavailableView.search(text: query).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HStack(alignment: .top, spacing: 20) {
                     ScrollViewReader { scroll in
-                        List(matchingTerms, selection: $selectedTerm) { term in
+                        List(terms, selection: $selectedTerm) { term in
                             Text(term.title).tag(term)
                         }
                         .listStyle(.sidebar).accessibilityLabel("Matching definitions")
@@ -100,7 +96,7 @@ struct StudioHelpView: View {
                         }
                     }.frame(width: 200)
                     Divider()
-                    if let term = displayedTerm {
+                    if let term = terms.first(where: { $0 == selectedTerm }) ?? terms.first {
                         ScrollView {
                             StudioDefinitionContent(term: term) { related in
                                 query = ""

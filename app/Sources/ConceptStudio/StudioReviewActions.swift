@@ -2,18 +2,16 @@ import AppKit
 import ConceptCore
 import Foundation
 
-enum ReviewFilter: CaseIterable, Equatable, Sendable {
-    case all, notFinal, attention, edited, final, excluded
+enum ReviewFilter: String, CaseIterable, Sendable {
+    case all = "All"
+    case notFinal = "Not final"
+    case attention = "Needs attention"
+    case edited = "Edited"
+    case final = "Final"
+    case excluded = "Excluded"
 
     var title: String {
-        switch self {
-        case .all: "All"
-        case .notFinal: "Not final"
-        case .attention: "Needs attention"
-        case .edited: "Edited"
-        case .final: "Final"
-        case .excluded: "Excluded"
-        }
+        rawValue
     }
 
     func matches(_ state: PrintState) -> Bool {
@@ -44,43 +42,25 @@ struct ReviewSelection: Equatable, Sendable {
         return .none
     }
 
-    static func apply(
-        click id: String,
-        modifier: Modifier,
-        order: [String],
-        current: Set<String>,
-        anchor: String?,
-        leadID: String? = nil
-    ) -> Self {
-        let visible = Set(order)
-        var next = current.intersection(visible)
-        if next.isEmpty, let leadID, visible.contains(leadID) {
-            next = [leadID]
-        }
-        let resolvedAnchor = anchor.flatMap { visible.contains($0) ? $0 : nil }
-            ?? leadID.flatMap { visible.contains($0) ? $0 : nil }
-
+    func clicking(_ id: String, modifier: Modifier, in order: [String], leadID: String? = nil) -> Self {
         switch modifier {
         case .shift:
-            if let resolvedAnchor,
-               let start = order.firstIndex(of: resolvedAnchor),
-               let end = order.firstIndex(of: id) {
-                return Self(
-                    selectedIDs: Set(order[min(start, end) ... max(start, end)]),
-                    anchorID: resolvedAnchor
-                )
+            let start = anchorID.flatMap { order.firstIndex(of: $0) } ?? leadID.flatMap { order.firstIndex(of: $0) }
+            if let start, let end = order.firstIndex(of: id) {
+                return Self(selectedIDs: Set(order[min(start, end) ... max(start, end)]), anchorID: order[start])
             }
-            return Self(selectedIDs: [id], anchorID: id)
         case .command:
+            var next = selectedIDs.intersection(order)
+            if next.isEmpty, let leadID, order.contains(leadID) { next.insert(leadID) }
             if next.contains(id) {
                 next.remove(id)
             } else {
                 next.insert(id)
             }
             return Self(selectedIDs: next, anchorID: id)
-        case .none:
-            return Self(selectedIDs: [id], anchorID: id)
+        case .none: break
         }
+        return Self(selectedIDs: [id], anchorID: id)
     }
 
     static func nextNonFinal(
@@ -99,9 +79,13 @@ extension StudioSession {
         recaptionBackups[id] != nil && !runPendingIDs.contains(id) && project?.images.contains { $0.id == id } == true
     }
 
+    func canRecaption(_ image: ProjectImage) -> Bool {
+        !image.isFinal && !hasUnsavedCaption(for: image)
+    }
+
     func recaptionSample(_ id: String) {
         guard !editing, let image = project?.images.first(where: { $0.id == id }),
-              !image.isFinal, !hasUnsavedCaption(for: image) else { return }
+              canRecaption(image) else { return }
         caption(only: [id], overwrite: true, keepUndo: true)
     }
 

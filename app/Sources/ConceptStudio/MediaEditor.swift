@@ -178,6 +178,11 @@ enum MediaEditor {
     static let maximumVideoFrames = 257
     static let convertibleImageSuffixes: Set<String> = [".heic", ".heif", ".tif", ".tiff"]
 
+    static func isImportableMedia(_ url: URL) -> Bool {
+        let suffix = Sources.suffix(of: url.lastPathComponent).lowercased()
+        return Sources.mediaSuffixes.contains(suffix) || convertibleImageSuffixes.contains(suffix)
+    }
+
     static func importableFiles(in directory: URL) throws -> [URL] {
         var failure: (any Error)?
         guard let contents = FileManager.default.enumerator(
@@ -187,8 +192,7 @@ enum MediaEditor {
         ) else { throw StudioError.message("This folder could not be read. Choose it again to grant access.") }
         var files: [URL] = []
         for case let file as URL in contents {
-            let suffix = Sources.suffix(of: file.lastPathComponent).lowercased()
-            if Sources.mediaSuffixes.contains(suffix) || convertibleImageSuffixes.contains(suffix),
+            if isImportableMedia(file),
                try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
                 files.append(file)
             }
