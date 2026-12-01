@@ -362,6 +362,24 @@ struct ReferenceAssetCatalogTests {
         ])
         #expect(map.totalTokensRefMod == 5220)
     }
+
+    @Test func builtRefModCountsItsOwnCappedAudioNotTheRefPackAudio() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // 65 s of audio: RefPack keeps all of it (5200 tokens), RefMod is capped at 30 s (2400).
+        let voice = try ReferenceAssetFixtures.makeAsset(
+            in: root, slug: "long-voice", name: "Long Voice", role: .audio, description: "Narration",
+            visualEntries: [], visualTokensRefPack: 0, visualTokensRefMod: 0,
+            includeAudio: true, audioTokens: 5200, includeRefMod: true,
+            refmodEntryKindsOverride: [.audio], refmodAudioTokens: 2400
+        )
+        #expect(voice.totalTokensRefMod == 2400)
+        #expect(voice.totalTokensRefPack == 5200)
+        let map = ReferenceAssetCatalog.buildMap(bindings: [("long-voice", nil)], catalog: [voice])
+        #expect(map.totalTokensRefMod == 2400)
+        #expect(map.totalTokensRefMod <= ReferenceAssetCatalog.refModTokenLimit)
+    }
 }
 
 enum ReferenceAssetFixtures {
@@ -408,7 +426,8 @@ enum ReferenceAssetFixtures {
         includeAudio: Bool = false,
         audioTokens: Int = 0,
         includeRefMod: Bool = false,
-        refmodEntryKindsOverride: [ReferenceMediaKind]? = nil
+        refmodEntryKindsOverride: [ReferenceMediaKind]? = nil,
+        refmodAudioTokens: Int? = nil
     ) throws -> ReferenceAssetRecord {
         let buildDir = refFolder
             .appendingPathComponent(slug, isDirectory: true)
@@ -434,7 +453,7 @@ enum ReferenceAssetFixtures {
                 formatVersion: 5, target: "minimax-h3",
                 entryCount: max(1, kinds.count),
                 entryKinds: kinds,
-                tokens: visualTokensRefMod + (kinds.contains(.audio) ? audioTokens : 0)
+                tokens: visualTokensRefMod + (kinds.contains(.audio) ? refmodAudioTokens ?? audioTokens : 0)
             ))
         }
         let receipt = ReferenceAssetReceipt(

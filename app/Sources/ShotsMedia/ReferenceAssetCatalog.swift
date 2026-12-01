@@ -301,8 +301,10 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
 
     public var totalTokensRefMod: Int {
         guard let refmod = artifact(for: .refmod), artifactURL(for: .refmod) != nil else { return 0 }
-        let computed = receipt.visualTokensRefMod + (refModIncludesAudio ? receipt.audioTokens : 0)
-        return computed > 0 ? computed : refmod.tokens
+        // The artifact's own count is exact; `receipt.audioTokens` is the larger RefPack count
+        // when RefMod audio was capped at 30 s. Older receipts without it fall back to the sum.
+        if refmod.tokens > 0 { return refmod.tokens }
+        return receipt.visualTokensRefMod + (refModIncludesAudio ? receipt.audioTokens : 0)
     }
 
     public init(receipt: ReferenceAssetReceipt, buildDirectory: URL) {
