@@ -211,14 +211,17 @@ def child_env(
     entries, then ``CUDA_VISIBLE_DEVICES`` (comma-joined requested indices; ``""`` for 0-GPU
     services so they see no GPU), ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` (nvidia-smi numbers GPUs in
     PCI bus order; without this the CUDA runtime's default FASTEST_FIRST enumeration may not
-    match, and the index the agent booked would not be the board the child uses), ``HF_HOME``
-    and the spec's own additions, which win over everything inherited.
+    match, and the index the agent booked would not be the board the child uses), ``HF_HOME``,
+    ``MODELS_PATH`` (AI Toolkit's comfy-layout weight folder, which otherwise defaults to the
+    container disk and is lost with the pod) and the spec's own additions, which win over
+    everything inherited.
     """
     dropped = CHILD_ENV_DROP | CHILD_ENV_DROP_FOR.get(spec.name, frozenset())
     env = {key: value for key, value in os.environ.items() if key not in dropped}
     env["CUDA_VISIBLE_DEVICES"] = ",".join(str(index) for index in gpus)
     env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     env["HF_HOME"] = str(settings.paths.hf_cache)
+    env["MODELS_PATH"] = str(settings.paths.models / "ai-toolkit")
     env.update(spec.env(parsed, settings))
     return env
 

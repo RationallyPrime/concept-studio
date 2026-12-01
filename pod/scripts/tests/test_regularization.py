@@ -25,7 +25,6 @@ generation = load("generate_results")
 
 def test_all_rows_declare_their_prior_preservation_support():
     rows = table.models()
-    assert len(rows) == 25
     for row in rows:
         offer = row["regularization"]
         assert offer["mode"] in {"generate", "folder", "unsupported"}

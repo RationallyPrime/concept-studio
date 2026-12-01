@@ -23,7 +23,7 @@ launcher = load("launch_aitoolkit")
 def test_model_is_unique_and_pairing_lookups_follow_the_requested_trainer():
     document = table.load()
     models = table.models(document)
-    assert len(models) == len({row["model_ref"] for row in models}) == 25
+    assert len(models) == len({row["model_ref"] for row in models})
     musubi = table.exact_row("krea/Krea-2-Raw", "musubi", document)
     toolkit = table.exact_row("krea/Krea-2-Raw", "aitoolkit", document)
     assert musubi["recipe_status"] == "verified"

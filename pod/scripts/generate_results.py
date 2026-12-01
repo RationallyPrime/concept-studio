@@ -33,7 +33,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-AI_PIN = "f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47"
+AI_PIN = "5b1670a5b8c411e71c6d32a704e873dee4e74a9f"
 LTX_PIN = "be6d6d0a69d11a0a399c462ed92606692e5f8697"
 MUSUBI_PIN = "30c658c4f4b0bf05038b3346eff9670259b10fc7"
 UPSTREAM_PINS = {"aitoolkit": AI_PIN, "ltx": LTX_PIN, "musubi": MUSUBI_PIN}
