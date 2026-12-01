@@ -1,27 +1,24 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import Observation
 import Testing
 
 actor WatchdogResponseGate {
-    private let gate = AsyncGate()
-    private var held = false
+    private let arrived = AsyncGate()
+    private let released = AsyncGate()
 
     func hold() async {
-        held = true
-        await gate.wait()
+        await arrived.open()
+        await released.wait()
     }
 
-    func awaitArrival() async throws {
-        for _ in 0 ..< 300 where !held {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        if !held { await gate.open() }
-        try #require(held, "The expected HTTP response never reached the gate")
+    func awaitArrival() async {
+        await arrived.wait()
     }
 
     func release() async {
-        await gate.open()
+        await released.open()
     }
 }
 
@@ -34,9 +31,15 @@ struct PodWatchdogAuthorityTests {
     private func quitWarning(for workspace: GPUWorkspace, preferences: UserDefaults) async throws -> StudioPrompt {
         let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
         session.gpu = workspace
-        let decision = Task { await session.decideClose(.quit) }
+        let presented = AsyncGate()
+        _ = withObservationTracking { session.pendingPrompt } onChange: { Task { await presented.open() } }
+        let decision = Task {
+            let result = await session.decideClose(.quit)
+            await presented.open()
+            return result
+        }
         defer { decision.cancel() }
-        try await waitUntil { session.pendingPrompt != nil }
+        await presented.wait()
         let prompt = try #require(session.pendingPrompt)
         session.answer(prompt, .cancel)
         #expect(await decision.value == nil)
@@ -57,7 +60,7 @@ struct PodWatchdogAuthorityTests {
         let gate = await transport.delayNextReply("PUT", "/watchdog")
         let correction = Task { await workspace.refresh() }
         defer { Task { await gate.release() } }
-        try await gate.awaitArrival()
+        await gate.awaitArrival()
         let pending = try await quitWarning(for: workspace, preferences: preferences)
         #expect(!workspace.podWatchdogPolicyMatches)
         #expect(pending.message.contains("are not enforced"))
@@ -124,7 +127,7 @@ struct PodWatchdogAuthorityTests {
             if isProviderStatus { await workspace.refresh() } else { await workspace.syncWatchdogNow() }
         }
         defer { Task { await gate.release() } }
-        try await gate.awaitArrival()
+        await gate.awaitArrival()
         if !isProviderStatus {
             #expect(await transport.watchdogPutBodies.last?["runpod_api_key"] == .string(Self.accountA))
         }
@@ -151,12 +154,12 @@ struct PodWatchdogAuthorityTests {
         ])
         let transport = WatchdogAgentTransport(inner)
         await transport.refuseProviderReads(for: Self.accountB)
-        let workspace = makeWorkspace(transport, preferences)
+        let workspace = makeWorkspace(transport, preferences, billingDate: { watchdogBillingDate })
         workspace.provider = RunPodProvider(key: Self.accountA, transport: transport)
         let gate = await transport.delayNextReply("GET", "/v2/pods")
         let list = Task { await workspace.reconcile() }
         defer { Task { await gate.release() } }
-        try await gate.awaitArrival()
+        await gate.awaitArrival()
         try workspace.configure(runpodKey: Self.accountB, hubToken: "")
         await gate.release()
         await list.value

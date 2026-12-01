@@ -116,7 +116,8 @@ extension GPUWorkspace {
     }
 
     @discardableResult
-    func freezePodCost(stoppedRate: Double? = nil, now: Date = Date()) -> Bool {
+    func freezePodCost(stoppedRate: Double? = nil, now suppliedDate: Date? = nil) -> Bool {
+        let now = suppliedDate ?? billingDate()
         guard hasRunningPod, var saved else { return false }
         let lastRunning = min(now, max(saved.started, saved.lastObservedRunningAt ?? saved.started))
         let observed = max(saved.lastObservedGPUCostUSD ?? 0, estimatedPodCost(at: lastRunning))
@@ -201,7 +202,7 @@ extension GPUWorkspace {
                   self.runpodKeyFingerprint == fingerprint else { throw CancellationError() }
             let cap = try self.restartLimit(for: saved, additionalAllowance: additionalAllowance, confirmedPodID: id)
             self.restartBlockedByHost = false
-            let started = Date()
+            let started = self.billingDate()
             var receipt: RentedPod?
             do {
                 receipt = try await provider.start(id: pod.id)

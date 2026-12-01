@@ -4,6 +4,7 @@ import Observation
 
 @MainActor @Observable
 final class GPUWorkspace {
+    let billingDate: () -> Date
     let demoMode: Bool
     var offers: [GPUOffer] = []
     var volumes: [GPUVolume] = []
@@ -274,8 +275,10 @@ final class GPUWorkspace {
         downloader: any FileDownloading = URLSessionDownloader(),
         uploader: any FileUploading = URLSessionUploader(),
         keepAwake: SleepAssertion? = nil,
-        modelTable: ModelTable = .shared
+        modelTable: ModelTable = .shared,
+        billingDate: @escaping () -> Date = Date.init
     ) {
+        self.billingDate = billingDate
         self.demoMode = demoMode
         self.modelTable = modelTable
         let start = modelTable.defaultRow
@@ -405,7 +408,7 @@ extension GPUWorkspace {
             }
             let volume = self.volumes.first { $0.id == self.selectedVolume }
             let rentingKey = self.runpodKeyFingerprint
-            let started = Date()
+            let started = self.billingDate()
             self.message = "Reserving your cloud GPU…"
             await self.keepStoppedPod()
             self.agentToken = try Self.newAgentToken()
@@ -482,38 +485,6 @@ extension GPUWorkspace {
             }
         }
     }
-
-    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
-        guard !isBusy, !isStopping else { return }
-        operationRevision += 1
-        isBusy = true
-        if hasRunningPod, agentReadyAt != nil, agentSupportsWatchdog { scheduleWatchdogSync() }
-        let work = Task {
-            defer {
-                self.isBusy = false
-                self.noteActivity()
-                if self.hasRunningPod, self.agentReadyAt != nil, self.agentSupportsWatchdog {
-                    self.scheduleWatchdogSync()
-                }
-            }
-            do {
-                try await action()
-            } catch is CancellationError {
-                self.message = ""
-            } catch {
-                // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
-                guard !Task.isCancelled else { self.message = ""; return }
-                self.message = error.localizedDescription
-                if !self.restartBlockedByHost { self.failure = self.message }
-            }
-        }
-        operationTask = work
-        await withTaskCancellationHandler {
-            await work.value
-        } onCancel: {
-            work.cancel()
-        }
-    }
 }
 
 extension GPUWorkspace {
@@ -542,11 +513,6 @@ extension GPUWorkspace {
             await whileWaiting?()
             try await Task.sleep(for: .seconds(demoMode ? 0.1 : 2))
         }
-    }
-
-    func noteActivity() {
-        lastActivity = Date()
-        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
     }
 
     var prefersNoSavedStorage: Bool {

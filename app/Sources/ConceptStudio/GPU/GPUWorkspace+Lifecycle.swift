@@ -4,6 +4,43 @@ import Foundation
 // MARK: - Cost guards and stopping
 
 extension GPUWorkspace {
+    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
+        guard !isBusy, !isStopping else { return }
+        operationRevision += 1
+        isBusy = true
+        if hasRunningPod, agentReadyAt != nil, agentSupportsWatchdog { scheduleWatchdogSync() }
+        let work = Task {
+            defer {
+                self.isBusy = false
+                self.noteActivity()
+                if self.hasRunningPod, self.agentReadyAt != nil, self.agentSupportsWatchdog {
+                    self.scheduleWatchdogSync()
+                }
+            }
+            do {
+                try await action()
+            } catch is CancellationError {
+                self.message = ""
+            } catch {
+                // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
+                guard !Task.isCancelled else { self.message = ""; return }
+                self.message = error.localizedDescription
+                if !self.restartBlockedByHost { self.failure = self.message }
+            }
+        }
+        operationTask = work
+        await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    func noteActivity() {
+        lastActivity = Date()
+        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
+    }
+
     static let monitorIntervalSeconds = 5
 
     func watch() {
@@ -64,7 +101,7 @@ extension GPUWorkspace {
         }
         recordVerifiedProviderPod(providerStatus, keyFingerprint: requestingKey)
         let observedCost = max(saved?.lastObservedGPUCostUSD ?? 0, estimatedPodCost)
-        saved?.lastObservedRunningAt = Date()
+        saved?.lastObservedRunningAt = billingDate()
         saved?.lastObservedGPUCostUSD = observedCost
         updateHourlyRate(providerStatus)
         pod = providerStatus
@@ -145,9 +182,9 @@ extension GPUWorkspace {
         }
     }
 
-    func enforceLimits(now: Date = Date()) async throws {
+    func enforceLimits(now: Date? = nil) async throws {
         guard let saved, hasRunningPod else { return }
-        elapsedCost = saved.accruedGPUCostUSD + max(0, now.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
+        elapsedCost = estimatedPodCost(at: now ?? billingDate())
         let exceededRun = saved.adoptedRunStopAtUSD.map { elapsedCost >= $0 } == true || activeBudgetedRun
             .flatMap { run in
                 run.gpuBudgetUSD.map { currentRunCost(run, podCost: elapsedCost) >= $0 }

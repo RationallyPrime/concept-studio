@@ -25,7 +25,12 @@ struct PodWatchdogRentalPolicyTests {
         } else {
             #expect(original.activeBudget == 10)
         }
-        let reopened = makeWorkspace(transport, preferences, readAgentToken: { _ in original.agentToken })
+        let reopened = makeWorkspace(
+            transport,
+            preferences,
+            readAgentToken: { _ in original.agentToken },
+            billingDate: { watchdogBillingDate }
+        )
         reopened.reconciled = true
         try reopened.configure(runpodKey: "rpa_secret_test_key", hubToken: "")
         await reopened.refresh()
@@ -116,9 +121,14 @@ struct PodWatchdogRentalPolicyTests {
         let transport = WatchdogAgentTransport(inner)
         await transport.overridePodMetadata(cloud: "SECURE", image: image)
         await transport.seedRemoteWatchdog(budget: 10, run: ("other-run", 1))
-        let adopted = makeWorkspace(transport, preferences, readAgentToken: { _ in "fixture-agent" })
-        try adopted.configure(runpodKey: "fixture", hubToken: "")
-        try await waitUntil { adopted.pod?.id == "test" }
+        let adopted = makeWorkspace(
+            transport,
+            preferences,
+            readAgentToken: { _ in "fixture-agent" },
+            billingDate: { watchdogBillingDate }
+        )
+        adopted.provider = RunPodProvider(key: "fixture", transport: transport)
+        await adopted.reconcile()
         await adopted.refresh()
         adopted.monitorTask?.cancel()
         await adopted.monitorTask?.value
@@ -127,7 +137,12 @@ struct PodWatchdogRentalPolicyTests {
         #expect(adopted.saved?.budget == 10 && adopted.saved?.adoptedRunStopAtUSD == 1)
         #expect(adopted.runHistory.isEmpty && adopted.watchdogStatus?.budgetUSD == 1)
 
-        let reopened = makeWorkspace(transport, preferences, readAgentToken: { _ in "fixture-agent" })
+        let reopened = makeWorkspace(
+            transport,
+            preferences,
+            readAgentToken: { _ in "fixture-agent" },
+            billingDate: { watchdogBillingDate }
+        )
         reopened.reconciled = true
         try reopened.configure(runpodKey: "fixture", hubToken: "")
         await reopened.refresh()
@@ -153,7 +168,7 @@ struct PodWatchdogRentalPolicyTests {
             watchdogPodKey: true,
             preferences: preferences
         )
-        let now = Date()
+        let now = watchdogBillingDate
         workspace.saved?.accruedGPUCostUSD = fromPriorRunningObservation ? 0 : 4
         workspace.saved?.started = fromPriorRunningObservation ? now.addingTimeInterval(-4 * 3600) : now
         workspace.saved?.lastObservedRunningAt = now
@@ -198,7 +213,7 @@ struct PodWatchdogRentalPolicyTests {
         #expect(workspace.watchdogStatus?.runStopAtUSD == 1)
         let read = await transport.delayNextReply("GET", "/watchdog")
         workspace.updateResult(.saved(folder: "/fixture"))
-        try await read.awaitArrival()
+        await read.awaitArrival()
         await transport.setRemoteRunBudget(id: "run-b", stopAt: 1)
         await read.release()
         await workspace.watchdogSyncTask?.value
@@ -222,7 +237,7 @@ struct PodWatchdogRentalPolicyTests {
         #expect(workspace.watchdogStatus?.runBudgetID == "run-a")
         let read = await transport.delayNextReply("GET", "/watchdog")
         workspace.idleMinutes += 1
-        try await read.awaitArrival()
+        await read.awaitArrival()
         await transport.setRemoteRunBudget(id: "run-b", stopAt: 1)
         await read.release()
         await workspace.watchdogSyncTask?.value
@@ -268,7 +283,7 @@ extension PodWatchdogTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         workspace.projectFolder = project.directory
         workspace.saved?.accruedGPUCostUSD = 2.0
-        workspace.saved?.started = Date()
+        workspace.saved?.started = watchdogBillingDate
         #expect(workspace.raiseBudget(to: 20))
         await workspace.watchdogSyncTask?.value
 
@@ -297,7 +312,8 @@ extension PodWatchdogTests {
         await downloader.serve(["\(runID).safetensors": weights])
         await inner.finish("trainer-aitoolkit", state: "exited")
         await workspace.refresh()
-        try await waitUntil { if case .saved = workspace.result?.state { true } else { false } }
+        await workspace.retrievalTask?.value
+        guard case .saved = workspace.result?.state else { Issue.record("The trained result was not saved"); return }
         await workspace.watchdogSyncTask?.value
 
         let afterCollect = try #require(await transport.watchdogPutBodies.last)

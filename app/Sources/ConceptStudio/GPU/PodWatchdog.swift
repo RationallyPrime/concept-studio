@@ -84,29 +84,37 @@ struct PodWatchdogRequest: Equatable, Sendable, CustomStringConvertible, CustomD
 }
 
 struct PodWatchdogStatus: Decodable, Equatable, Sendable {
-    let armed: Bool
-    let state: String
-    let budgetUSD: Double?
-    let rentalBudgetUSD: Double?
-    let runStopAtUSD: Double?
-    let runBudgetID: String?
-    let spentBeforeArmUSD: Double?
-    let hourlyRateUSD: Double?
-    let estimatedSpentUSD: Double
-    let remainingUSD: Double?
-    let idleSeconds: Double
-    let idleMinutes: Int?
-    let keepRunningWhenIdle: Bool
-    let outputsUnsettled: Bool
-    let renewOutputHold: Bool
-    let podID: String?
-    let canSelfStopPod: Bool
-    let stopConfirmed: Bool
-    let stopCredentialSource: String
-    let triggeredReason: String?
-    let triggeredAt: Date?
-    let stopAttemptError: String?
+    private(set) var armed: Bool = false
+    private(set) var state: String = "disarmed"
+    private(set) var budgetUSD: Double?
+    private(set) var rentalBudgetUSD: Double?
+    private(set) var runStopAtUSD: Double?
+    private(set) var runBudgetID: String?
+    private(set) var spentBeforeArmUSD: Double?
+    private(set) var hourlyRateUSD: Double?
+    private(set) var estimatedSpentUSD: Double = 0
+    private(set) var remainingUSD: Double?
+    private(set) var idleSeconds: Double = 0
+    private(set) var idleMinutes: Int?
+    private(set) var keepRunningWhenIdle: Bool = false
+    private(set) var outputsUnsettled: Bool = false
+    private(set) var renewOutputHold: Bool = false
+    private(set) var podID: String?
+    private(set) var canSelfStopPod: Bool = false
+    private(set) var stopConfirmed: Bool = false
+    private(set) var stopCredentialSource: String = "none"
+    private(set) var triggeredReason: String?
+    private(set) var triggeredAt: Date?
+    private(set) var stopAttemptError: String?
 
+    static let disarmed = PodWatchdogStatus()
+
+    var isStoppingOrTriggered: Bool {
+        state == "stopping" || state == "triggered"
+    }
+}
+
+extension PodWatchdogStatus {
     enum CodingKeys: String, CodingKey {
         case armed, state
         case budgetUSD = "budget_usd"
@@ -129,54 +137,6 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         case triggeredReason = "triggered_reason"
         case triggeredAt = "triggered_at"
         case stopAttemptError = "stop_attempt_error"
-    }
-
-    init(
-        armed: Bool = false,
-        state: String = "disarmed",
-        budgetUSD: Double? = nil,
-        rentalBudgetUSD: Double? = nil,
-        runStopAtUSD: Double? = nil,
-        runBudgetID: String? = nil,
-        spentBeforeArmUSD: Double? = nil,
-        hourlyRateUSD: Double? = nil,
-        estimatedSpentUSD: Double = 0,
-        remainingUSD: Double? = nil,
-        idleSeconds: Double = 0,
-        idleMinutes: Int? = nil,
-        keepRunningWhenIdle: Bool = false,
-        outputsUnsettled: Bool = false,
-        renewOutputHold: Bool = false,
-        podID: String? = nil,
-        canSelfStopPod: Bool = false,
-        stopConfirmed: Bool = false,
-        stopCredentialSource: String = "none",
-        triggeredReason: String? = nil,
-        triggeredAt: Date? = nil,
-        stopAttemptError: String? = nil
-    ) {
-        self.armed = armed
-        self.state = state
-        self.budgetUSD = budgetUSD
-        self.rentalBudgetUSD = rentalBudgetUSD
-        self.runStopAtUSD = runStopAtUSD
-        self.runBudgetID = runBudgetID
-        self.spentBeforeArmUSD = spentBeforeArmUSD
-        self.hourlyRateUSD = hourlyRateUSD
-        self.estimatedSpentUSD = estimatedSpentUSD
-        self.remainingUSD = remainingUSD
-        self.idleSeconds = idleSeconds
-        self.idleMinutes = idleMinutes
-        self.keepRunningWhenIdle = keepRunningWhenIdle
-        self.outputsUnsettled = outputsUnsettled
-        self.renewOutputHold = renewOutputHold
-        self.podID = podID
-        self.canSelfStopPod = canSelfStopPod
-        self.stopConfirmed = stopConfirmed
-        self.stopCredentialSource = stopCredentialSource
-        self.triggeredReason = triggeredReason
-        self.triggeredAt = triggeredAt
-        self.stopAttemptError = stopAttemptError
     }
 
     init(from decoder: any Decoder) throws {
@@ -204,12 +164,6 @@ struct PodWatchdogStatus: Decodable, Equatable, Sendable {
         let stamp = try values.decodeIfPresent(String.self, forKey: .triggeredAt)
         triggeredAt = stamp.flatMap { try? Date($0, strategy: .iso8601) }
         stopAttemptError = try values.decodeIfPresent(String.self, forKey: .stopAttemptError)
-    }
-
-    static let disarmed = PodWatchdogStatus()
-
-    var isStoppingOrTriggered: Bool {
-        state == "stopping" || state == "triggered"
     }
 }
 
