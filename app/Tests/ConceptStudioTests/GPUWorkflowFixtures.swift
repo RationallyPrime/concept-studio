@@ -171,7 +171,13 @@ actor UnreachableAgentTransport: HTTPTransport {
             let unwrapped = try #require(created)
             createBodies.append(unwrapped)
             createdCloud = unwrapped["cloud"]?.stringValue
-            createdImage = unwrapped["image"]?.stringValue
+            // RunPod resolves the template into the image it names, as `tag@digest`.
+            createdImage = unwrapped["templateId"]?.stringValue.map {
+                "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:\($0)@sha256:" + String(
+                    repeating: "0",
+                    count: 64
+                )
+            }
             if createFails { return HTTPResponse(status: 500) }
         }
         if url.path().hasSuffix("action") {

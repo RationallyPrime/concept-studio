@@ -1560,7 +1560,12 @@ venv has no torch at all except what `tensorboard` needs (none). Image tags carr
 `concept-captioner-pod-aitoolkit:<tag>`, `concept-captioner-pod-ltx:<tag>`,
 `concept-captioner-pod-musubi:<tag>`, each also as `<tag>-captioning` with vLLM. A pod runs one
 trainer image; the app rents the `-captioning` tag only when the person asks to caption on the
-rented computer. `COPY --link` makes the vLLM layer independent of the trainer below it, so it is
+rented computer. The app does not name an image: it creates the pod from one of six public RunPod
+templates on the owner's account (`app/Sources/ConceptStudio/GPU/PodTemplates.swift`, one per
+trainer with and without `-captioning`), and each template names its image as
+`<repo>:<tag>@sha256:<digest>`. Releasing an image therefore means editing those templates; RunPod
+resolves a template once, at creation, so the edit reaches only pods created afterwards.
+`COPY --link` makes the vLLM layer independent of the trainer below it, so it is
 byte-identical in the three variants and the registry stores it once.
 
 Build hygiene: `--platform=linux/amd64`, pinned base digests where possible, `pip`/`uv` caches

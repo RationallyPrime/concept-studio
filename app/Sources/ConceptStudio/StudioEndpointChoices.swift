@@ -66,9 +66,6 @@ extension StudioSession {
         return "Uses \(ProviderChoices.title(endpointKind)) and may spend account credits."
     }
 
-    static let defaultPodImageName =
-        "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.3.16-20261025"
-
     private nonisolated static let vettedPodImagePattern: String? = {
         guard let url = Bundle.module.url(
                   forResource: "vetted-pod-image",
