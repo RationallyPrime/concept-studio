@@ -213,7 +213,7 @@ struct PodWatchdogRentalPolicyTests {
         #expect(workspace.watchdogStatus?.runStopAtUSD == 1)
         let read = await transport.delayNextReply("GET", "/watchdog")
         workspace.updateResult(.saved(folder: "/fixture"))
-        await read.awaitArrival()
+        try await read.awaitArrival(during: workspace.watchdogSyncTask)
         await transport.setRemoteRunBudget(id: "run-b", stopAt: 1)
         await read.release()
         await workspace.watchdogSyncTask?.value
@@ -237,7 +237,7 @@ struct PodWatchdogRentalPolicyTests {
         #expect(workspace.watchdogStatus?.runBudgetID == "run-a")
         let read = await transport.delayNextReply("GET", "/watchdog")
         workspace.idleMinutes += 1
-        await read.awaitArrival()
+        try await read.awaitArrival(during: workspace.watchdogSyncTask)
         await transport.setRemoteRunBudget(id: "run-b", stopAt: 1)
         await read.release()
         await workspace.watchdogSyncTask?.value

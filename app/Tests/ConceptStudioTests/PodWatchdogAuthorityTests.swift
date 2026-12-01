@@ -5,16 +5,23 @@ import Observation
 import Testing
 
 actor WatchdogResponseGate {
-    private let arrived = AsyncGate()
+    private let arrivalOrCompletion = AsyncGate()
+    private var held = false
     private let released = AsyncGate()
 
     func hold() async {
-        await arrived.open()
+        held = true
+        await arrivalOrCompletion.open()
         await released.wait()
     }
 
-    func awaitArrival() async {
-        await arrived.wait()
+    func awaitArrival(during operation: Task<Void, Never>?) async throws {
+        Task { await operation?.value; await arrivalOrCompletion.open() }
+        await arrivalOrCompletion.wait()
+        guard held else {
+            await released.open()
+            throw StudioError.message("The operation finished without the expected watchdog request.")
+        }
     }
 
     func release() async {
@@ -27,6 +34,12 @@ actor WatchdogResponseGate {
 struct PodWatchdogAuthorityTests {
     private static let accountA = "rpa_secret_test_key"
     private static let accountB = "fixture-another-account"
+
+    @Test func aMissingRequestFailsWhenItsOperationFinishes() async {
+        let gate = WatchdogResponseGate()
+        await #expect(throws: StudioError.self) { try await gate.awaitArrival(during: Task {}) }
+        await gate.hold() // a late request must be able to finish too
+    }
 
     private func quitWarning(for workspace: GPUWorkspace, preferences: UserDefaults) async throws -> StudioPrompt {
         let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
@@ -60,7 +73,7 @@ struct PodWatchdogAuthorityTests {
         let gate = await transport.delayNextReply("PUT", "/watchdog")
         let correction = Task { await workspace.refresh() }
         defer { Task { await gate.release() } }
-        await gate.awaitArrival()
+        try await gate.awaitArrival(during: correction)
         let pending = try await quitWarning(for: workspace, preferences: preferences)
         #expect(!workspace.podWatchdogPolicyMatches)
         #expect(pending.message.contains("are not enforced"))
@@ -127,7 +140,7 @@ struct PodWatchdogAuthorityTests {
             if isProviderStatus { await workspace.refresh() } else { await workspace.syncWatchdogNow() }
         }
         defer { Task { await gate.release() } }
-        await gate.awaitArrival()
+        try await gate.awaitArrival(during: request)
         if !isProviderStatus {
             #expect(await transport.watchdogPutBodies.last?["runpod_api_key"] == .string(Self.accountA))
         }
@@ -159,7 +172,7 @@ struct PodWatchdogAuthorityTests {
         let gate = await transport.delayNextReply("GET", "/v2/pods")
         let list = Task { await workspace.reconcile() }
         defer { Task { await gate.release() } }
-        await gate.awaitArrival()
+        try await gate.awaitArrival(during: list)
         try workspace.configure(runpodKey: Self.accountB, hubToken: "")
         await gate.release()
         await list.value
