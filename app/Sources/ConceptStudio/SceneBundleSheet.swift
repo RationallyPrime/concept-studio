@@ -132,7 +132,7 @@ struct SceneBundleSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(asset.receipt.name).fontWeight(.semibold)
-                        PrintStateChip(state: .other(asset.receipt.role.shortLabel))
+                        PrintStateChip(state: .other(asset.receipt.role.displayName))
                         if asset.audioRefPackArtifact != nil {
                             PrintStateChip(state: .other("+ Audio"))
                         }

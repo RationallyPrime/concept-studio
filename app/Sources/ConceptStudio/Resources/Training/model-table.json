@@ -465,6 +465,22 @@
         "first_download_gb": 98.2,
         "download_note": "The four BF16 components named in h3-recipe-fields.json at the pinned revision (DiT 40.2 GB, Qwen3-VL text encoder 51.5 GB, video and audio VAEs), plus the training adapter the run uses: Circlestone's 0.6 GB or Ostris's 0.3 GB."
       },
+      "reference_assets": {
+        "minimum_vae_edge": 320,
+        "refpack_short_edge_cap": 2048,
+        "spatial_multiple": 32,
+        "latent_patch_edge": 2,
+        "latent_frames_first": 2,
+        "latent_frames_step": 5,
+        "audio_sample_rate": 32000,
+        "audio_hop_length": 800,
+        "audio_tokens_per_tick": 2,
+        "refmod_max_audio_seconds": 30,
+        "refmod_max_tokens": 5120,
+        "h3_attention_token_ceiling": 8192,
+        "reference_megapixels": 0.3,
+        "refmod_resolution": 1024
+      },
       "video": {
         "title": "MiniMax H3",
         "frame_law": {

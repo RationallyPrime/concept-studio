@@ -14,6 +14,9 @@ struct ReferenceAssetSlugAndBudgetTests {
         }
         #expect(ReferenceAssetSlug.forConcept("AUDIO") == "audio-ref")
         #expect(ReferenceAssetSlug.forConcept("Bundles") == "bundles-ref")
+        #expect(ReferenceAssetSlug.forConcept("audio.references.references") == "audio-ref")
+        let longStem = String(repeating: "a", count: 53)
+        #expect(ReferenceAssetSlug.forConcept(longStem + ".references-extra") == longStem)
     }
 
     @Test func refModAudioBudgetUsesTheEncodersThirtySecondCap() {
@@ -23,8 +26,25 @@ struct ReferenceAssetSlugAndBudgetTests {
         #expect(!longVoice.exceedsRefModCeiling && !longVoice.exceedsH3Ceiling)
     }
 
-    /// A build missing an artifact its receipt lists never becomes visible beside the complete one.
-    @MainActor @Test func anIncompleteDownloadNeverReplacesTheCompleteBuild() async throws {
+    @Test func builtFormatsUseTheirOwnArtifactCounts() {
+        let receipt = ReferenceAssetReceipt(
+            slug: "voice", name: "Voice", role: .audio, conceptType: "voice", audioTokens: 5200,
+            artifacts: [
+                ReferenceAssetArtifact(kind: "refpack_audio", path: "voice.audio.safetensors", tokens: 5200),
+                ReferenceAssetArtifact(kind: "refmod", path: "voice.safetensors", entryKinds: [.audio], tokens: 2400),
+            ]
+        )
+        let built = BuiltReferenceAsset(
+            buildID: "build", slug: "voice", trigger: "Voice", relativeDirectory: "build", receipt: receipt,
+            createdAt: Date()
+        )
+        #expect(built.totalRefPackTokens == 5200)
+        #expect(built.totalRefModTokens == 2400)
+    }
+
+    /// A missing or truncated artifact must never publish a build, even if its transfer checksum is correct.
+    @MainActor @Test(arguments: [nil, Data("ref".utf8), Data("wrong!!".utf8)] as [Data?])
+    func anIncompleteDownloadNeverReplacesTheCompleteBuild(artifact: Data?) async throws {
         let session = makeTestSession()
         session.project = try await makeDemoProject()
         let project = try #require(session.project)
@@ -40,11 +60,9 @@ struct ReferenceAssetSlugAndBudgetTests {
             )],
             createdAt: "2026-12-01T10:00:00Z"
         )
-        // The run returned its receipt but not the RefPack the receipt lists.
-        let agent = try FakeReferenceAssetAgent(
-            outputs: ["receipt.json": JSONEncoder().encode(receipt)],
-            logText: "[refasset] complete violet"
-        )
+        var outputs = try ["receipt.json": JSONEncoder().encode(receipt)]
+        outputs["refpack/violet.safetensors"] = artifact
+        let agent = FakeReferenceAssetAgent(outputs: outputs, logText: "[refasset] complete violet")
         let workspace = session.gpu
         workspace.pod = RentedPod(id: "pod-1", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
         workspace.agent = agent

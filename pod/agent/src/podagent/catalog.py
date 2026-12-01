@@ -46,10 +46,10 @@ from pydantic import (
 from pydantic_core import InitErrorDetails, PydanticCustomError
 from typing_extensions import TypedDict
 
-from . import availability
+from . import availability, reference_upload
 from .artifacts import resolve_run_file
 from .checkpoints import checkpoint_step, latest_checkpoint
-from .errors import SECRET_FIELDS, AgentError, InvalidParams
+from .errors import SECRET_FIELDS, AgentError
 from .ltx_rules import check_preprocess
 from .musubi_rules import check_extra as check_musubi_extra
 from .settings import Paths, Settings
@@ -1041,35 +1041,14 @@ def _validate_draw(params: DrawRegularizationParams, paths: Paths) -> None:
         _invalid(params, UNSUPPORTED_REGULARIZATION, ("regularization",))
 
 
-def _reference_asset_rules(paths: Paths) -> dict[str, Any]:
-    script = paths.scripts / "build_reference_asset.py"
-    if not script.is_file():
-        script = Path(__file__).resolve().parents[3] / "scripts/build_reference_asset.py"
-    return runpy.run_path(str(script))
-
-
 def _validate_reference_asset(params: ReferenceAssetParams, paths: Paths) -> None:
-    """A new run directory, and a finished stage holding a valid manifest.json and its media."""
     if paths.run_dir(params.run_id).exists():
         _invalid(params, "Choose a new run_id; existing outputs are kept")
     try:
-        folder = upload_folder(paths, params.upload)
-        stage_bytes(folder)
+        with STAGING_LOCK:
+            reference_upload.validated_stage(paths, params.upload)
     except AgentError as error:
         _invalid(params, error.message, ("upload",))
-    files = [p.name for p in folder.iterdir()] if folder.is_dir() else []
-    if not files:
-        _invalid(params, "Upload manifest.json and reference media first", ("upload",))
-    if any(name.endswith(".part") or name == INSTALLING for name in files):
-        _invalid(params, "Wait for every upload to finish", ("upload",))
-    manifest_path = folder / "manifest.json"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        _invalid(params, "Upload manifest.json before building reference assets", ("upload",))
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        _reference_asset_rules(paths)["validate_manifest"](raw, input_dir=folder)
-    except (OSError, json.JSONDecodeError, ValueError) as error:
-        _invalid(params, str(error), ("upload",))
 
 
 def _validate_upscale(params: UpscaleMediaParams, paths: Paths) -> None:
@@ -1688,25 +1667,9 @@ def _upscale_argv(params: ServiceParams, _gpus: list[int], paths: Paths) -> list
 
 
 def _reference_asset_prepare(params: ServiceParams, paths: Paths) -> None:
-    """Move the staged media and manifest into the run as inputs and save reference-asset.json."""
     cfg = _as(params, ReferenceAssetParams)
-    run_dir = paths.run_dir(cfg.run_id)
-    with STAGING_LOCK:
-        folder = upload_folder(paths, cfg.upload)
-        stage_bytes(folder)
-        manifest_path = folder / "manifest.json"
-        if manifest_path.is_symlink() or not manifest_path.is_file():
-            raise InvalidParams("Upload manifest.json before building reference assets")
-        try:
-            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-            _reference_asset_rules(paths)["validate_manifest"](raw, input_dir=folder)
-        except (OSError, json.JSONDecodeError, ValueError) as error:
-            raise InvalidParams(str(error)) from None
-        run_dir.mkdir(parents=True, exist_ok=False)
-        folder.rename(run_dir / "inputs")
-    (run_dir / "reference-asset.json").write_text(
-        json.dumps(cfg.model_dump(mode="json", exclude=set(SECRET_FIELDS)), indent=2) + "\n",
-        encoding="utf-8",
+    reference_upload.prepare(
+        paths, cfg.run_id, cfg.upload, cfg.model_dump(mode="json", exclude=set(SECRET_FIELDS))
     )
 
 

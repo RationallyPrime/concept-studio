@@ -363,6 +363,21 @@ struct ReferenceAssetCatalogTests {
         #expect(map.totalTokensRefMod == 5220)
     }
 
+    @Test func exportedNamesRemainDistinctOnCaseInsensitiveVolumes() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let assets = try ["Hero", "hero"].enumerated().map { index, slug in
+            try ReferenceAssetFixtures.makeAsset(
+                in: root.appendingPathComponent(String(index)), slug: slug, name: slug, role: .character,
+                description: "", visualEntries: [.image], visualTokensRefPack: 20, visualTokensRefMod: 0
+            )
+        }
+        let map = ReferenceAssetCatalog.buildMap(bindings: [("Hero", nil), ("hero", nil)], catalog: assets)
+        #expect(map.assets.compactMap(\.refpackVisualPath) == [
+            "references/refpack/Hero.safetensors", "references/refpack/hero-2.safetensors",
+        ])
+    }
+
     @Test func builtRefModCountsItsOwnCappedAudioNotTheRefPackAudio() throws {
         let root = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: root) }

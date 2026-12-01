@@ -26,7 +26,7 @@ let package = Package(
         .target(
             name: "ShotsMedia",
             dependencies: [.product(name: "PrevisCore", package: "PrevisCore"), "ConceptCore"],
-            resources: [.copy("Resources")],
+            resources: [.copy("Resources"), .copy("../ConceptStudio/Resources/Training/model-table.json")],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .executableTarget(

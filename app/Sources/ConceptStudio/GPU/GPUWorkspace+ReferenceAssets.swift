@@ -1,5 +1,6 @@
 import ConceptCore
 import Foundation
+import ShotsMedia
 
 extension ReferenceAssetPaths {
     static func confinedURL(
@@ -7,26 +8,12 @@ extension ReferenceAssetPaths {
         in rootDirectory: URL,
         requireExisting: Bool = true
     ) -> URL? {
-        guard !relativePath.isEmpty,
-              !relativePath.contains("\0"),
-              !relativePath.hasPrefix("/"),
-              !relativePath.hasPrefix("~"),
-              !relativePath.contains("\\") else { return nil }
-        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false)
-        guard !parts.isEmpty,
-              !parts.contains(where: { ["", ".", ".."].contains(String($0)) }) else { return nil }
-        let manager = FileManager.default
-        let resolvedRoot = rootDirectory.resolvingSymlinksInPath().standardizedFileURL
-        let rootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
-        var cursor = resolvedRoot
-        for part in parts {
-            cursor.appendPathComponent(String(part))
-            if (try? manager.destinationOfSymbolicLink(atPath: cursor.path)) != nil { return nil }
-        }
-        let resolved = cursor.resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.path.hasPrefix(rootPrefix) else { return nil }
-        if requireExisting, !manager.fileExists(atPath: resolved.path) { return nil }
-        return resolved
+        guard !relativePath.hasPrefix("~"), let url = ReferenceAssetCatalog.safeRelativeURL(
+                  relativePath,
+                  base: rootDirectory
+              ),
+              !requireExisting || FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
     }
 
     static func isConfined(_ url: URL, in rootDirectory: URL) -> Bool {
@@ -109,7 +96,6 @@ struct ReferenceAssetBuildOutcome: Equatable, Sendable {
     let relativeDirectory: String
     let outputDirectory: URL
     let receipt: ReferenceAssetReceipt
-    let downloadedPaths: [String]
 }
 
 extension GPUWorkspace {
@@ -173,11 +159,11 @@ extension GPUWorkspace {
         guard let required = role.requiredMediaKind else { return }
         guard !request.visualInputs.isEmpty else {
             throw StudioError.message(
-                "Select at least one \(required.rawValue) sample for the \(role.shortLabel) role."
+                "Select at least one \(required.rawValue) sample for the \(role.displayName) role."
             )
         }
         guard request.visualInputs.allSatisfy({ $0.kind == required }) else {
-            throw StudioError.message("The \(role.shortLabel) role accepts \(required.rawValue) references only.")
+            throw StudioError.message("The \(role.displayName) role accepts \(required.rawValue) references only.")
         }
     }
 
@@ -307,13 +293,16 @@ extension GPUWorkspace {
             service: Self.referenceAssetServiceName,
             agent: agent
         )
-        try await agent.start(Self.referenceAssetServiceName, gpus: [plan.train?.gpus.first ?? 0], params: params)
-        progress(
-            "Encoding \(manifest.name) on the cloud GPU. "
-                + "First run downloads the ~5.2 GB MiniMax H3 Video VAE to pod storage."
-        )
+        let service = Self.referenceAssetServiceName
+        var started = false
         do {
-            try await waitForService(Self.referenceAssetServiceName) {
+            try await agent.start(service, gpus: [plan.train?.gpus.first ?? 0], params: params)
+            started = true
+            progress(
+                "Encoding \(manifest.name) on the cloud GPU. "
+                    + "First run downloads the ~5.2 GB MiniMax H3 Video VAE to pod storage."
+            )
+            try await waitForService(service, runID: runID) {
                 guard let log = try? await agent.runLog(runID: runID),
                       let state = ReferenceAssetBuildProgress.parse(log: log) else { return }
                 progress(state.text)
@@ -322,10 +311,15 @@ extension GPUWorkspace {
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled
             if cancelled {
                 // Run stop in an uncancelled task so URLSession sends POST /stop instead of aborting immediately.
-                await Task { try? await agent.stop(Self.referenceAssetServiceName) }.value
+                await Task {
+                    if let current = try? await agent.services().first(where: { $0.name == service }),
+                       current.runID == runID, current.active {
+                        try? await agent.stop(service)
+                    }
+                }.value
                 throw CancellationError()
             }
-            if let log = try? await agent.runLog(runID: runID),
+            if started, let log = try? await agent.runLog(runID: runID),
                let detail = ReferenceAssetBuildProgress.errorMessage(log: log) {
                 throw StudioError.message("Reference asset build failed: \(detail)")
             }
@@ -349,42 +343,40 @@ extension GPUWorkspace {
         // once the receipt and every artifact it lists have arrived. A cancelled or failed download then
         // never replaces the previous complete build with a partial one.
         let staging = destination.deletingLastPathComponent()
-            .appendingPathComponent(".\(runID).partial", isDirectory: true)
+            .appendingPathComponent(".\(UUID().uuidString).partial", isDirectory: true)
         let manager = FileManager.default
-        try? manager.removeItem(at: staging)
         try manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        var downloaded: [String] = []
-        let receipt: ReferenceAssetReceipt
-        do {
-            for (index, file) in files.enumerated() {
-                try Task.checkCancellation()
-                progress("Downloading \(file.path) (\(index + 1) of \(files.count))…")
-                try await download(file, runID: runID, into: staging, agent: agent)
-                downloaded.append(file.path)
-            }
-            let receiptURL = staging.appendingPathComponent("receipt.json")
-            guard manager.fileExists(atPath: receiptURL.path) else {
-                throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
-            }
-            receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: Data(contentsOf: receiptURL))
-            guard !receipt.artifacts.isEmpty else {
-                throw StudioError.message("Reference asset build \(runID) listed no artifacts.")
-            }
-            for artifact in receipt.artifacts
-                where !manager.fileExists(atPath: staging.appendingPathComponent(artifact.path).path) {
+        defer { try? manager.removeItem(at: staging) }
+        for (index, file) in files.enumerated() {
+            try Task.checkCancellation()
+            progress("Downloading \(file.path) (\(index + 1) of \(files.count))…")
+            try await download(file, runID: runID, into: staging, agent: agent)
+        }
+        guard files.contains(where: { $0.path == "receipt.json" }) else {
+            throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
+        }
+        let receipt = try JSONDecoder().decode(
+            ReferenceAssetReceipt.self, from: Data(contentsOf: staging.appendingPathComponent("receipt.json"))
+        )
+        guard !receipt.artifacts.isEmpty else {
+            throw StudioError.message("Reference asset build \(runID) listed no artifacts.")
+        }
+        for artifact in receipt.artifacts {
+            guard let file = files.first(where: { $0.path == artifact.path }),
+                  let url = ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: staging),
+                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
                 throw StudioError.message("Reference asset build \(runID) is missing \(artifact.path).")
             }
-            try Task.checkCancellation()
-            try? manager.removeItem(at: destination)
-            try manager.moveItem(at: staging, to: destination)
-        } catch {
-            try? manager.removeItem(at: staging)
-            throw error
+            guard artifact.sizeBytes == 0 || artifact.sizeBytes == file.size,
+                  artifact.sha256.isEmpty || artifact.sha256.lowercased() == file.sha256.lowercased()
+            else { throw StudioError.message("\(artifact.path) differs from the reference build receipt.") }
         }
+        try Task.checkCancellation()
+        try manager.moveItem(at: staging, to: destination)
         return ReferenceAssetBuildOutcome(
             buildID: runID, slug: slug,
             relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: slug, buildID: runID),
-            outputDirectory: destination, receipt: receipt, downloadedPaths: downloaded
+            outputDirectory: destination, receipt: receipt
         )
     }
 }

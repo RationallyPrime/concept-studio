@@ -9,8 +9,10 @@ import math
 import struct
 import subprocess
 import sys
+import threading
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,15 +24,17 @@ UPSTREAM_ROOT = Path(
 )
 
 
-def _load_builder():
-    spec = importlib.util.spec_from_file_location("build_reference_asset", SCRIPT_PATH)
+def _load_script(name: str):
+    spec = importlib.util.spec_from_file_location(name, SCRIPT_PATH.with_name(name + ".py"))
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-builder = _load_builder()
+builder = _load_script("build_reference_asset")
+media = _load_script("reference_media")
+manifest_rules = _load_script("reference_manifest")
 
 
 def _has_torch_and_safetensors() -> bool:
@@ -240,7 +244,7 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
 )
 def test_validate_manifest_rejects_invalid_inputs(override: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):
-        builder.validate_manifest(_base_manifest(**override))
+        manifest_rules.validate_manifest(_base_manifest(**override))
 
 
 def test_cli_returns_exit_2_on_bad_manifest(tmp_path: Path) -> None:
@@ -330,8 +334,10 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
         assert z0.shape[-2:] != z1.shape[-2:]
 
         # Recompute unmasked z for portrait at RefMod resolution and verify mask polarity (1=keep, 0=suppress).
-        raw_img = builder.load_image_tensor(inputs / "portrait.png")
-        rm_pixels = builder.resize_for_refmod(raw_img, 512)
+        raw_img = media.load_image_tensor(inputs / "portrait.png")
+        rm_pixels = builder._lanczos_resize_bhwc(
+            raw_img, *builder.refmod_dims(raw_img.shape[2], raw_img.shape[1], 512)
+        )
         unmasked_z = builder.encode_visual(FakeVideoVAE(), rm_pixels, "cpu")
         blurred_z = builder.blur_latent(unmasked_z, factor=8)
         half_w = z0.shape[-1] // 2
@@ -448,7 +454,7 @@ def test_audio_mono_upmix_resample_chunking_and_separate_refpack(tmp_path: Path)
         run_dir,
         workspace=tmp_path / "workspace",
         vae_factory=lambda *_, **__: (FakeVideoVAE(), audio_vae),
-        audio_loader=builder._load_wav_stdlib,
+        audio_loader=media._load_wav_stdlib,
         device="cpu",
     )
 
@@ -555,7 +561,7 @@ def test_audio_only_build_skips_video_vae_and_writes_waveform_preview(tmp_path: 
         run_dir,
         workspace=tmp_path / "workspace",
         vae_factory=fake_factory,
-        audio_loader=builder._load_wav_stdlib,
+        audio_loader=media._load_wav_stdlib,
         device="cpu",
     )
     assert requested == {"video": False, "audio": True}
@@ -651,7 +657,7 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
         char_run,
         workspace=tmp_path / "workspace",
         vae_factory=lambda *_, **__: (FakeVideoVAE(), FakeAudioVAE()),
-        audio_loader=builder._load_wav_stdlib,
+        audio_loader=media._load_wav_stdlib,
         device="cpu",
     )
 
@@ -763,22 +769,58 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
 
 
 def test_parse_rate_and_stream_rotation_helpers() -> None:
-    assert builder._parse_rate("0/0") == 0.0
-    assert builder._parse_rate("24/0") == 0.0
-    assert builder._parse_rate(None) == 0.0
-    assert builder._parse_rate("") == 0.0
-    assert builder._parse_rate("24/1") == 24.0
-    assert builder._parse_rate("30000/1001") == pytest.approx(30000 / 1001)
+    assert media._parse_rate("0/0") == 0.0
+    assert media._parse_rate("24/0") == 0.0
+    assert media._parse_rate(None) == 0.0
+    assert media._parse_rate("") == 0.0
+    assert media._parse_rate("24/1") == 24.0
+    assert media._parse_rate("30000/1001") == pytest.approx(30000 / 1001)
 
-    assert builder._stream_rotation_degrees({"side_data_list": [{"rotation": -90}]}) == -90
-    assert builder._stream_rotation_degrees({"tags": {"rotate": "270"}}) == 270
+    assert media._stream_rotation_degrees({"side_data_list": [{"rotation": -90}]}) == -90
+    assert media._stream_rotation_degrees({"tags": {"rotate": "270"}}) == 270
     assert (
-        builder._stream_rotation_degrees(
+        media._stream_rotation_degrees(
             {"side_data_list": [{"rotation": 90}], "tags": {"rotate": "180"}}
         )
         == 90
     )
-    assert builder._stream_rotation_degrees({}) == 0
+    assert media._stream_rotation_degrees({}) == 0
+
+
+def test_stalled_ffmpeg_is_killed_while_reading_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed = threading.Event()
+
+    class StalledDecoder:
+        def __enter__(self) -> StalledDecoder:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        @property
+        def stdout(self) -> StalledDecoder:
+            return self
+
+        def read(self, _: int) -> bytes:
+            assert killed.wait(timeout=1), "ffmpeg remained blocked before wait()"
+            return b""
+
+        def kill(self) -> None:
+            killed.set()
+
+        def wait(self) -> int:
+            return -9
+
+    # No tensor can arrive from the stalled process. Exercise the deadline even on the agent's CPU-only CI.
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    probe = {"streams": [{"width": 32, "height": 32, "avg_frame_rate": "24/1"}]}
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(probe))
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: StalledDecoder())
+    monkeypatch.setattr(media, "VIDEO_DECODE_TIMEOUT_S", 0.01, raising=False)
+    with pytest.raises(subprocess.TimeoutExpired):
+        media.load_video_tensor(Path("stalled.mp4"))
 
 
 def _fake_ffmpeg(raw: bytes, commands: list[list[str]] | None = None) -> Any:
@@ -813,7 +855,6 @@ def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A 4K clip decodes near the reference size, not at full resolution."""
-    from types import SimpleNamespace
 
     clip = tmp_path / "uhd.mp4"
     clip.write_bytes(b"mp4")
@@ -828,18 +869,18 @@ def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
     assert all(tw <= out_w and th <= out_h for tw, th in targets)
     commands: list[list[str]] = []
     monkeypatch.setattr(
-        builder.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
+        media.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
     )
     monkeypatch.setattr(
-        builder.subprocess, "Popen", _fake_ffmpeg(bytes(2 * out_w * out_h * 3), commands)
+        media.subprocess, "Popen", _fake_ffmpeg(bytes(2 * out_w * out_h * 3), commands)
     )
-    frames, _ = builder.load_video_tensor(
+    frames, _ = media.load_video_tensor(
         clip, decode_size=lambda w, h: builder.video_decode_size(w, h, targets)
     )
     assert tuple(frames.shape) == (2, out_h, out_w, 3)
     assert f"scale={out_w}:{out_h}:flags=lanczos" in commands[0]
     # The final sizes come from the source dimensions, not the reduced working frames.
-    rm = builder.resize_for_refmod(frames, 1024, source_size=(3840, 2160))
+    rm = builder._lanczos_resize_bhwc(frames, *builder.refmod_dims(3840, 2160, 1024))
     assert (int(rm.shape[2]), int(rm.shape[1])) == targets[0]
 
 
@@ -847,7 +888,6 @@ def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
 def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from types import SimpleNamespace
 
     clip = tmp_path / "vfr.mp4"
     clip.write_bytes(b"mp4")
@@ -867,10 +907,10 @@ def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
     raw_rgb = bytes([128] * (2 * 16 * 32 * 3))
 
     monkeypatch.setattr(
-        builder.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
+        media.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
     )
-    monkeypatch.setattr(builder.subprocess, "Popen", _fake_ffmpeg(raw_rgb))
-    frames, fps = builder.load_video_tensor(clip)
+    monkeypatch.setattr(media.subprocess, "Popen", _fake_ffmpeg(raw_rgb))
+    frames, fps = media.load_video_tensor(clip)
     assert fps == 24.0
     assert tuple(frames.shape) == (2, 32, 16, 3)
 
@@ -878,12 +918,12 @@ def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
         {"streams": [{"width": 32, "height": 16, "avg_frame_rate": "0/0", "r_frame_rate": "0/0"}]}
     )
     monkeypatch.setattr(
-        builder.subprocess,
+        media.subprocess,
         "run",
         lambda argv, **_: SimpleNamespace(stdout=bad_probe),
     )
     with pytest.raises(ValueError, match="no valid frame rate"):
-        builder.load_video_tensor(clip)
+        media.load_video_tensor(clip)
 
 
 @requires_torch
@@ -971,8 +1011,8 @@ def test_load_video_tensor_matches_ffmpeg_autorotate_on_rotated_clips(
         timeout=60,
     )
 
-    frames, fps = builder.load_video_tensor(clip)
-    ref = builder.load_image_tensor(ref_png)[0]
+    frames, fps = media.load_video_tensor(clip)
+    ref = media.load_image_tensor(ref_png)[0]
     expected_hw = (160, 90) if abs(angle) % 180 == 90 else (90, 160)
     assert tuple(frames.shape[1:3]) == expected_hw
     assert tuple(ref.shape[:2]) == expected_hw

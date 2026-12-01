@@ -14,106 +14,44 @@ import hashlib
 import json
 import math
 import os
-import re
 import runpy
-import subprocess
 import sys
 import tempfile
-import wave
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-SCHEMA_VERSION = 1
-MODEL_FAMILY = "minimax-h3"
 PARAMS_FILE = "reference-asset.json"
 MANIFEST_FILE = "manifest.json"
 INPUT_DIR = "inputs"
 OUTPUT_DIR = "output"
 
-REFPACK_META_KEY = "bexplains_refpack"
-REFPACK_FORMAT = "bexplains.refpack"
-REFPACK_VERSION = 1
-
-REFMOD_META_KEY = "refmod_meta"
-REFMOD_FORMAT = "minimax_h3_refmod"
-REFMOD_BUNDLE_VERSION = 5
+containers = SimpleNamespace(
+    **runpy.run_path(str(Path(__file__).with_name("reference_containers.py")))
+)
 REFMOD_MEMBER_VERSION = 4
 
-SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
-VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".m4v"})
-AUDIO_SUFFIXES = frozenset({".wav", ".flac", ".mp3", ".m4a", ".ogg"})
-
-REFPACK_ROLES = frozenset(
-    {
-        "subject",
-        "character",
-        "item",
-        "video",
-        "motion",
-        "outfit",
-        "location",
-        "reference",
-        "audio",
-        "style",
-    }
-)
-IMAGE_ONLY_ROLES = frozenset({"subject", "character", "item", "outfit", "location", "style"})
-VIDEO_ONLY_ROLES = frozenset({"video", "motion"})
-CONCEPT_TYPES = frozenset(
-    {
-        "generic",
-        "identity",
-        "pose_motion",
-        "clothing",
-        "background",
-        "voice",
-        "singing",
-        "music_style",
-        "sound_fx",
-        "ambience",
-        "style",
-    }
-)
-AUDIO_CONCEPT_TYPES = frozenset({"voice", "singing", "music_style", "sound_fx", "ambience"})
-ALLOWED_FORMATS = frozenset({"refpack", "refmod"})
-VIDEO_FRAME_POLICIES = frozenset({"pad final frame", "trim tail"})
-BUDGET_POLICIES = frozenset({"error", "truncate"})
-SOURCE_KINDS = frozenset({"image", "video", "audio"})
-
-MANIFEST_KEYS = frozenset(
-    {
-        "schema_version",
-        "slug",
-        "name",
-        "trigger",
-        "role",
-        "concept_type",
-        "description",
-        "formats",
-        "reference_megapixels",
-        "refmod_resolution",
-        "refmod_max_tokens",
-        "refmod_budget_policy",
-        "refmod_background_retention",
-        "video_frame_policy",
-        "sources",
-    }
-)
-SOURCE_KEYS = frozenset({"filename", "kind", "mask_filename", "original_name"})
-
-MIN_VAE_EDGE = 320
-REFPACK_SHORT_EDGE_CAP = 2048
-TARGET_VIDEO_FPS = 24.0
-AUDIO_SAMPLE_RATE = 32000
-AUDIO_HOP_LENGTH = 800
+media = runpy.run_path(str(Path(__file__).with_name("reference_media.py")))
+manifest_rules = runpy.run_path(str(Path(__file__).with_name("reference_manifest.py")))
+budget = manifest_rules["BUDGET"]
+video_model = manifest_rules["H3"]["video"]
+MIN_VAE_EDGE = budget["minimum_vae_edge"]
+REFPACK_SHORT_EDGE_CAP = budget["refpack_short_edge_cap"]
+SPATIAL_MULTIPLE = budget["spatial_multiple"]
+LATENT_PATCH_EDGE = budget["latent_patch_edge"]
+TARGET_VIDEO_FPS = float(video_model["fixed_fps"])
+FIRST_VIDEO_FRAMES = video_model["frame_law"]["first"]
+VIDEO_FRAME_STEP = video_model["frame_law"]["step"]
+AUDIO_SAMPLE_RATE = budget["audio_sample_rate"]
+AUDIO_HOP_LENGTH = budget["audio_hop_length"]
+AUDIO_TICKS_PER_SECOND = AUDIO_SAMPLE_RATE / AUDIO_HOP_LENGTH
+AUDIO_TOKENS_PER_TICK = budget["audio_tokens_per_tick"]
 AUDIO_CHUNK_SECONDS = 10.0
-AUDIO_MAX_SECONDS_REFMOD = 30.0
+AUDIO_MAX_SECONDS_REFMOD = budget["refmod_max_audio_seconds"]
 REFPACK_HEAVY_TOKEN_WARNING = 5120
-MAX_SOURCES = 256
-
 EXIT_FAILED = 1
 EXIT_BAD_INPUT = 2
 
@@ -130,241 +68,22 @@ def _h3_recipe() -> dict[str, Any]:
     return runpy.run_path(str(Path(__file__).with_name("h3_recipe.py")))
 
 
-def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _check_basename(name: Any, field: str, allowed_suffixes: frozenset[str]) -> str:
-    if (
-        not isinstance(name, str)
-        or not name
-        or name in {".", ".."}
-        or any(ch in name for ch in ("/", "\\", "\x00"))
-    ):
-        raise ValueError(f"{field} must be a flat filename without path separators")
-    if Path(name).suffix.lower() not in allowed_suffixes:
-        raise ValueError(f"{field} ({name!r}) has an unsupported file extension")
-    return name
-
-
-def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]:
-    """Validate and normalize staged ``manifest.json`` (stdlib-only; shared with podagent)."""
-    if not isinstance(raw, dict):
-        raise ValueError("manifest.json must be a JSON object")
-    unknown = set(raw) - MANIFEST_KEYS
-    if unknown:
-        names = ", ".join(sorted(str(key) for key in unknown))
-        raise ValueError(f"manifest.json has unsupported fields: {names}")
-    try:
-        json.dumps(raw, allow_nan=False)
-    except ValueError as exc:
-        raise ValueError("manifest.json must contain finite JSON values") from exc
-
-    schema_version = raw.get("schema_version", SCHEMA_VERSION)
-    if not _is_int(schema_version) or schema_version != SCHEMA_VERSION:
-        raise ValueError(f"schema_version must be {SCHEMA_VERSION}")
-
-    slug = raw.get("slug")
-    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
-        raise ValueError("slug must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-    if slug.lower().endswith(".references"):
-        raise ValueError("slug must not end with '.references'")
-
-    name = raw.get("name")
-    if not isinstance(name, str) or not name.strip() or "\x00" in name or len(name) > 200:
-        raise ValueError("name must be a non-blank string up to 200 characters")
-    name = name.strip()
-
-    trigger = raw.get("trigger")
-    if trigger is not None:
-        if (
-            not isinstance(trigger, str)
-            or not trigger.strip()
-            or "\x00" in trigger
-            or len(trigger.strip()) > 128
-        ):
-            raise ValueError("trigger must be null or a non-blank string up to 128 characters")
-        trigger = trigger.strip()
-
-    role = raw.get("role")
-    if role not in REFPACK_ROLES:
-        raise ValueError(f"role must be one of {', '.join(sorted(REFPACK_ROLES))}")
-
-    concept_type = raw.get("concept_type")
-    if concept_type not in CONCEPT_TYPES:
-        raise ValueError(f"concept_type must be one of {', '.join(sorted(CONCEPT_TYPES))}")
-
-    description = raw.get("description", "")
-    if not isinstance(description, str) or "\x00" in description or len(description) > 4000:
-        raise ValueError("description must be a string up to 4000 characters")
-
-    formats_raw = raw.get("formats", ["refpack", "refmod"])
-    if (
-        not isinstance(formats_raw, list)
-        or not formats_raw
-        or any(not isinstance(item, str) or item not in ALLOWED_FORMATS for item in formats_raw)
-        or len(set(formats_raw)) != len(formats_raw)
-    ):
-        raise ValueError("formats must be a non-empty list of unique values from refpack, refmod")
-    formats = list(formats_raw)
-
-    reference_megapixels = raw.get("reference_megapixels", 0.3)
-    if not _is_number(reference_megapixels) or not 0.01 <= float(reference_megapixels) <= 8.0:
-        raise ValueError("reference_megapixels must be between 0.01 and 8.0")
-    reference_megapixels = float(reference_megapixels)
-
-    refmod_resolution = raw.get("refmod_resolution", 1024)
-    if not _is_int(refmod_resolution) or not MIN_VAE_EDGE <= refmod_resolution <= 2048:
-        raise ValueError("refmod_resolution must be an integer between 320 and 2048")
-
-    refmod_max_tokens = raw.get("refmod_max_tokens", 5120)
-    if not _is_int(refmod_max_tokens) or refmod_max_tokens < 0:
-        raise ValueError("refmod_max_tokens must be a non-negative integer")
-
-    refmod_budget_policy = raw.get("refmod_budget_policy", "error")
-    if refmod_budget_policy not in BUDGET_POLICIES:
-        raise ValueError("refmod_budget_policy must be 'error' or 'truncate'")
-
-    refmod_bg = raw.get("refmod_background_retention", 0.0)
-    if not _is_number(refmod_bg) or not 0.0 <= float(refmod_bg) <= 1.0:
-        raise ValueError("refmod_background_retention must be between 0.0 and 1.0")
-    refmod_bg = float(refmod_bg)
-
-    video_frame_policy = raw.get("video_frame_policy", "pad final frame")
-    if video_frame_policy not in VIDEO_FRAME_POLICIES:
-        raise ValueError("video_frame_policy must be 'pad final frame' or 'trim tail'")
-
-    raw_sources = raw.get("sources")
-    if not isinstance(raw_sources, list) or not 1 <= len(raw_sources) <= MAX_SOURCES:
-        raise ValueError(f"sources must contain between 1 and {MAX_SOURCES} entries")
-
-    sources: list[dict[str, Any]] = []
-    suffixes_by_kind = {
-        "image": IMAGE_SUFFIXES,
-        "video": VIDEO_SUFFIXES,
-        "audio": AUDIO_SUFFIXES,
-    }
-    for index, item in enumerate(raw_sources):
-        if not isinstance(item, dict):
-            raise ValueError(f"sources[{index}] must be an object")
-        extra = set(item) - SOURCE_KEYS
-        if extra:
-            names = ", ".join(sorted(str(key) for key in extra))
-            raise ValueError(f"sources[{index}] has unsupported fields: {names}")
-        kind = item.get("kind")
-        if not isinstance(kind, str) or kind not in SOURCE_KINDS:
-            raise ValueError(f"sources[{index}].kind must be image, video, or audio")
-        filename = _check_basename(
-            item.get("filename"), f"sources[{index}].filename", suffixes_by_kind[kind]
-        )
-        mask_filename = item.get("mask_filename")
-        if mask_filename is not None:
-            if kind == "audio":
-                raise ValueError(f"sources[{index}].mask_filename is not supported for audio")
-            mask_filename = _check_basename(
-                mask_filename, f"sources[{index}].mask_filename", IMAGE_SUFFIXES
-            )
-        original_name = item.get("original_name")
-        if original_name is not None:
-            if (
-                not isinstance(original_name, str)
-                or not original_name.strip()
-                or "\x00" in original_name
-            ):
-                raise ValueError(f"sources[{index}].original_name must be a non-blank string")
-            original_name = original_name.strip()
-        sources.append(
-            {
-                "filename": filename,
-                "kind": kind,
-                "mask_filename": mask_filename,
-                "original_name": original_name or filename,
-            }
-        )
-
-    visual_kinds = {src["kind"] for src in sources if src["kind"] != "audio"}
-    has_audio = any(src["kind"] == "audio" for src in sources)
-    if role in IMAGE_ONLY_ROLES:
-        if "video" in visual_kinds:
-            raise ValueError(
-                f"role {role!r} accepts image sources (plus optional audio), not video"
-            )
-        if not visual_kinds:
-            raise ValueError(f"role {role!r} requires at least one image source")
-    elif role in VIDEO_ONLY_ROLES:
-        if "image" in visual_kinds:
-            raise ValueError(
-                f"role {role!r} accepts video sources (plus optional audio), not image"
-            )
-        if not visual_kinds:
-            raise ValueError(f"role {role!r} requires at least one video source")
-    elif role == "audio" and (visual_kinds or not has_audio):
-        raise ValueError("role 'audio' requires audio sources only")
-
-    if input_dir is not None:
-        if not input_dir.is_dir() or input_dir.is_symlink():
-            raise ValueError("input directory is missing or invalid")
-        for entry in input_dir.iterdir():
-            if entry.is_symlink() or not entry.is_file():
-                raise ValueError("staged inputs must contain regular flat files only")
-            if entry.name.endswith(".part"):
-                raise ValueError("wait for every upload to finish")
-        for index, src in enumerate(sources):
-            media_path = input_dir / src["filename"]
-            if (
-                media_path.is_symlink()
-                or not media_path.is_file()
-                or media_path.stat().st_size == 0
-            ):
-                raise ValueError(f"sources[{index}] missing staged file {src['filename']!r}")
-            mask = src["mask_filename"]
-            if mask is not None:
-                mask_path = input_dir / mask
-                if (
-                    mask_path.is_symlink()
-                    or not mask_path.is_file()
-                    or mask_path.stat().st_size == 0
-                ):
-                    raise ValueError(f"sources[{index}] missing staged mask {mask!r}")
-
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "slug": slug,
-        "name": name,
-        "trigger": trigger,
-        "role": role,
-        "concept_type": concept_type,
-        "description": description,
-        "formats": formats,
-        "reference_megapixels": reference_megapixels,
-        "refmod_resolution": refmod_resolution,
-        "refmod_max_tokens": refmod_max_tokens,
-        "refmod_budget_policy": refmod_budget_policy,
-        "refmod_background_retention": refmod_bg,
-        "video_frame_policy": video_frame_policy,
-        "sources": sources,
-    }
-
-
 def _sha256_file(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def _atomic_write_bytes(destination: Path, data: bytes) -> None:
+@contextmanager
+def _atomic_destination(destination: Path) -> Generator[Path, None, None]:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".refasset-", suffix=".tmp", dir=destination.parent)
+    fd, name = tempfile.mkstemp(prefix=".refasset-", suffix=".tmp", dir=destination.parent)
+    os.close(fd)
+    temporary = Path(name)
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.replace(tmp_name, destination)
+        yield temporary
+        temporary.replace(destination)
     finally:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+        temporary.unlink(missing_ok=True)
 
 
 def _atomic_save_safetensors(
@@ -372,18 +91,20 @@ def _atomic_save_safetensors(
 ) -> None:
     from safetensors.torch import save_file
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".refasset-", suffix=".tmp", dir=destination.parent)
-    os.close(fd)
-    try:
-        save_file(tensors, tmp_name, metadata=metadata)
-        os.replace(tmp_name, destination)
-    finally:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+    with _atomic_destination(destination) as temporary:
+        save_file(tensors, str(temporary), metadata=metadata)
 
 
 # --- geometry, sampling, and latent math (parity with ComfyUI-MiniMax-H3-RefPacks & H3Mod) ---
+
+
+def _scaled_dims(
+    width: int, height: int, scale: float, floor: int = SPATIAL_MULTIPLE
+) -> tuple[int, int]:
+    return (
+        max(floor, round(width * scale / SPATIAL_MULTIPLE) * SPATIAL_MULTIPLE),
+        max(floor, round(height * scale / SPATIAL_MULTIPLE) * SPATIAL_MULTIPLE),
+    )
 
 
 def resize_area_dims(
@@ -394,27 +115,21 @@ def resize_area_dims(
     scale = min(1.0, math.sqrt(megapixels * 1_000_000.0 / (width * height)))
     if short_edge is not None:
         scale = min(scale, short_edge / min(width, height))
-    tw = max(32, round(width * scale / 32) * 32)
-    th = max(32, round(height * scale / 32) * 32)
-    return tw, th
+    return _scaled_dims(width, height, scale)
 
 
 def resize_ref_dims(width: int, height: int, short_edge: int) -> tuple[int, int]:
     if width <= 0 or height <= 0:
         raise ValueError(f"invalid source dimensions {width}x{height}")
     scale = min(1.0, short_edge / min(width, height))
-    tw = max(32, round(width * scale / 32) * 32)
-    th = max(32, round(height * scale / 32) * 32)
-    return tw, th
+    return _scaled_dims(width, height, scale)
 
 
 def ensure_min_size_dims(width: int, height: int, floor: int = MIN_VAE_EDGE) -> tuple[int, int]:
     if width >= floor and height >= floor:
         return width, height
     scale = floor / min(width, height)
-    tw = max(floor, round(width * scale / 32) * 32)
-    th = max(floor, round(height * scale / 32) * 32)
-    return tw, th
+    return _scaled_dims(width, height, scale, floor)
 
 
 def _tensor_u8_bytes(tensor: Any) -> bytes:
@@ -446,12 +161,6 @@ def _lanczos_resize_bhwc(frames: Any, target_w: int, target_h: int) -> Any:
     return torch.stack(resized, dim=0).clamp(0.0, 1.0).contiguous()
 
 
-def ensure_min_size(frames: Any, floor: int = MIN_VAE_EDGE) -> Any:
-    h, w = int(frames.shape[1]), int(frames.shape[2])
-    tw, th = ensure_min_size_dims(w, h, floor=floor)
-    return _lanczos_resize_bhwc(frames, tw, th)
-
-
 def refpack_dims(
     width: int, height: int, megapixels: float, *, short_edge: int | None = REFPACK_SHORT_EDGE_CAP
 ) -> tuple[int, int]:
@@ -460,31 +169,6 @@ def refpack_dims(
 
 def refmod_dims(width: int, height: int, short_edge: int) -> tuple[int, int]:
     return ensure_min_size_dims(*resize_ref_dims(width, height, short_edge=short_edge))
-
-
-def resize_for_refpack(
-    frames: Any,
-    megapixels: float,
-    *,
-    short_edge: int | None = REFPACK_SHORT_EDGE_CAP,
-    source_size: tuple[int, int] | None = None,
-) -> Any:
-    """Resizes to the RefPack size of `source_size` (width, height), or of the frames themselves.
-
-    A video decoded at a reduced working size passes its source size, so the output size, and the
-    token count, stay exactly what the source would give.
-    """
-    w, h = source_size or (int(frames.shape[2]), int(frames.shape[1]))
-    tw, th = refpack_dims(w, h, megapixels, short_edge=short_edge)
-    return _lanczos_resize_bhwc(frames, tw, th)
-
-
-def resize_for_refmod(
-    frames: Any, short_edge: int, *, source_size: tuple[int, int] | None = None
-) -> Any:
-    w, h = source_size or (int(frames.shape[2]), int(frames.shape[1]))
-    tw, th = refmod_dims(w, h, short_edge)
-    return _lanczos_resize_bhwc(frames, tw, th)
 
 
 def video_decode_size(width: int, height: int, targets: list[tuple[int, int]]) -> tuple[int, int]:
@@ -504,7 +188,7 @@ def resample_video_refpack(frames: Any, fps: float, frame_policy: str) -> tuple[
         raise ValueError("video reference must contain at least 2 frames")
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError(f"video has invalid fps: {fps}")
-    n = max(5, round(int(frames.shape[0]) * TARGET_VIDEO_FPS / fps))
+    n = max(FIRST_VIDEO_FRAMES, round(int(frames.shape[0]) * TARGET_VIDEO_FPS / fps))
     idx = (
         (torch.arange(n, device=frames.device) * fps / TARGET_VIDEO_FPS)
         .floor()
@@ -514,14 +198,12 @@ def resample_video_refpack(frames: Any, fps: float, frame_policy: str) -> tuple[
     sampled = frames[idx]
     original = n
     if frame_policy == "pad final frame":
-        while n % 17 != 5:
-            n += 1
+        n += (FIRST_VIDEO_FRAMES - n) % VIDEO_FRAME_STEP
         if n > sampled.shape[0]:
             pad = sampled[-1:].expand(n - int(sampled.shape[0]), -1, -1, -1)
             sampled = torch.cat([sampled, pad], dim=0)
     else:
-        while n % 17 != 5:
-            n -= 1
+        n = snap_to_causal_grid(n)
         sampled = sampled[:n]
     return sampled.contiguous(), original
 
@@ -529,9 +211,9 @@ def resample_video_refpack(frames: Any, fps: float, frame_policy: str) -> tuple[
 def snap_to_causal_grid(n_frames: int) -> int:
     if n_frames < 1:
         raise ValueError("video reference must contain at least 1 frame")
-    if n_frames < 5:
+    if n_frames < FIRST_VIDEO_FRAMES:
         return 1
-    return ((n_frames - 5) // 17) * 17 + 5
+    return n_frames - (n_frames - FIRST_VIDEO_FRAMES) % VIDEO_FRAME_STEP
 
 
 def sample_video_for_refmod(frames: Any) -> Any:
@@ -626,8 +308,7 @@ def fit_video_token_budget(latent: Any, budget: int, label: str) -> Any:
 
     if budget <= 0:
         return latent
-    h, w = int(latent.shape[3]), int(latent.shape[4])
-    per_frame = (h // 2) * (w // 2)
+    per_frame = visual_tokens_per_frame(latent)
     t = int(latent.shape[2])
     if per_frame > budget:
         raise ValueError(
@@ -647,241 +328,21 @@ def fit_video_token_budget(latent: Any, budget: int, label: str) -> Any:
     return latent.contiguous()
 
 
+def visual_tokens_per_frame(latent: Any) -> int:
+    return math.ceil(int(latent.shape[3]) / LATENT_PATCH_EDGE) * math.ceil(
+        int(latent.shape[4]) / LATENT_PATCH_EDGE
+    )
+
+
 def visual_tokens(latent: Any) -> int:
-    t, h, w = int(latent.shape[2]), int(latent.shape[3]), int(latent.shape[4])
-    return t * math.ceil(h / 2) * math.ceil(w / 2)
+    return int(latent.shape[2]) * visual_tokens_per_frame(latent)
 
 
 def audio_tokens(latent: Any) -> int:
-    return 2 * int(latent.shape[-1])
+    return AUDIO_TOKENS_PER_TICK * int(latent.shape[-1])
 
 
 # --- media loaders ---
-
-
-def load_image_tensor(path: Path) -> Any:
-    import torch
-    from PIL import Image, ImageOps
-
-    with Image.open(path) as img:
-        rgb = ImageOps.exif_transpose(img).convert("RGB")
-        w, h = rgb.size
-        arr = torch.frombuffer(bytearray(rgb.tobytes()), dtype=torch.uint8).reshape(h, w, 3)
-    return (arr.float() / 255.0).unsqueeze(0).clamp(0.0, 1.0).contiguous()
-
-
-def load_mask_tensor(path: Path) -> Any:
-    import torch
-    from PIL import Image, ImageOps
-
-    with Image.open(path) as img:
-        gray = ImageOps.exif_transpose(img).convert("L")
-        w, h = gray.size
-        arr = torch.frombuffer(bytearray(gray.tobytes()), dtype=torch.uint8).reshape(h, w)
-    return (arr.float() / 255.0).unsqueeze(0).clamp(0.0, 1.0).contiguous()
-
-
-def _parse_rate(raw: Any) -> float:
-    if raw is None:
-        return 0.0
-    text = str(raw).strip()
-    if not text:
-        return 0.0
-    try:
-        if "/" in text:
-            num_s, den_s = text.split("/", 1)
-            numer, denom = float(num_s), float(den_s)
-            if not math.isfinite(numer) or not math.isfinite(denom) or numer <= 0 or denom <= 0:
-                return 0.0
-            return numer / denom
-        value = float(text)
-    except ValueError:
-        return 0.0
-    return value if math.isfinite(value) and value > 0 else 0.0
-
-
-def _stream_rotation_degrees(stream: dict[str, Any]) -> int:
-    side_data = stream.get("side_data_list")
-    if isinstance(side_data, list):
-        for entry in side_data:
-            if isinstance(entry, dict) and entry.get("rotation") is not None:
-                try:
-                    angle = float(entry["rotation"])
-                except (TypeError, ValueError):
-                    continue
-                if math.isfinite(angle):
-                    return round(angle)
-    tags = stream.get("tags")
-    if isinstance(tags, dict):
-        for key, value in tags.items():
-            if isinstance(key, str) and key.lower() == "rotate" and value is not None:
-                try:
-                    angle = float(value)
-                except (TypeError, ValueError):
-                    continue
-                if math.isfinite(angle):
-                    return round(angle)
-    return 0
-
-
-def load_video_tensor(
-    path: Path, *, decode_size: Callable[[int, int], tuple[int, int]] | None = None
-) -> tuple[Any, float]:
-    """Decodes a clip to float RGB frames in [0, 1].
-
-    `decode_size` maps the displayed source size to the size to decode at; ffmpeg scales while
-    decoding and frames are read one at a time, so peak memory follows the decoded size.
-    """
-    import torch
-
-    probe_out = subprocess.run(
-        [
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_streams",
-            "-of",
-            "json",
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=120,
-    ).stdout
-    streams = json.loads(probe_out).get("streams") or []
-    if not streams:
-        raise ValueError(f"{path.name} contains no video stream")
-    stream = streams[0]
-    width, height = int(stream["width"]), int(stream["height"])
-    # ffmpeg auto-rotates rawvideo output using display rotation metadata.
-    if abs(_stream_rotation_degrees(stream)) % 180 == 90:
-        width, height = height, width
-    fps = _parse_rate(stream.get("avg_frame_rate"))
-    if fps <= 0:
-        fps = _parse_rate(stream.get("r_frame_rate"))
-    if fps <= 0:
-        raise ValueError(
-            f"{path.name} has no valid frame rate "
-            f"(avg_frame_rate={stream.get('avg_frame_rate')!r}, "
-            f"r_frame_rate={stream.get('r_frame_rate')!r})"
-        )
-    out_w, out_h = decode_size(width, height) if decode_size else (width, height)
-    command = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path)]
-    if (out_w, out_h) != (width, height):
-        command += ["-vf", f"scale={out_w}:{out_h}:flags=lanczos"]
-    command += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
-    frame_bytes = out_w * out_h * 3
-    if frame_bytes <= 0:
-        raise ValueError(f"{path.name} has invalid dimensions {out_w}x{out_h}")
-    raw_frames: list[Any] = []
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-        assert proc.stdout is not None
-        while chunk := proc.stdout.read(frame_bytes):
-            if len(chunk) != frame_bytes:
-                proc.kill()
-                raise ValueError(f"{path.name} decoded to an unexpected byte length")
-            raw_frames.append(torch.frombuffer(bytearray(chunk), dtype=torch.uint8))
-        stderr = proc.stderr.read() if proc.stderr else b""
-        if proc.wait(timeout=600) != 0:
-            raise subprocess.CalledProcessError(proc.returncode, command, stderr=stderr)
-    if not raw_frames:
-        raise ValueError(f"{path.name} decoded to an unexpected byte length")
-    frames = torch.empty((len(raw_frames), out_h, out_w, 3), dtype=torch.float32)
-    for index in range(len(raw_frames)):
-        frames[index] = raw_frames[index].reshape(out_h, out_w, 3).float() / 255.0
-        raw_frames[index] = None
-    return frames, fps
-
-
-def _load_wav_stdlib(path: Path) -> tuple[Any, int]:
-    import struct
-
-    import torch
-
-    with wave.open(str(path), "rb") as wf:
-        channels = wf.getnchannels()
-        sampwidth = wf.getsampwidth()
-        sample_rate = wf.getframerate()
-        n_frames = wf.getnframes()
-        raw = wf.readframes(n_frames)
-    if channels not in (1, 2) or n_frames < 1:
-        raise ValueError(f"{path.name} must be a non-empty mono or stereo WAV file")
-    if sampwidth == 2:
-        values = struct.unpack(f"<{n_frames * channels}h", raw)
-        tensor = torch.tensor(values, dtype=torch.float32) / 32768.0
-    elif sampwidth == 4:
-        values = struct.unpack(f"<{n_frames * channels}i", raw)
-        tensor = torch.tensor(values, dtype=torch.float32) / 2147483648.0
-    elif sampwidth == 1:
-        values = struct.unpack(f"<{n_frames * channels}B", raw)
-        tensor = (torch.tensor(values, dtype=torch.float32) - 128.0) / 128.0
-    else:
-        raise ValueError(f"unsupported WAV sample width {sampwidth} bytes in {path.name}")
-    waveform = tensor.reshape(n_frames, channels).transpose(0, 1).unsqueeze(0).contiguous()
-    return waveform, int(sample_rate)
-
-
-def load_audio_tensor(path: Path) -> tuple[Any, int]:
-    import torch
-
-    try:
-        probe_out = subprocess.run(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=sample_rate,channels",
-                "-of",
-                "json",
-                str(path),
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=120,
-        ).stdout
-        streams = json.loads(probe_out).get("streams") or []
-        if not streams:
-            raise ValueError(f"{path.name} contains no audio stream")
-        source_sr = int(streams[0]["sample_rate"])
-        channels = min(2, max(1, int(streams[0].get("channels", 1))))
-        decoded = subprocess.run(
-            [
-                "ffmpeg",
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                str(path),
-                "-ac",
-                str(channels),
-                "-ar",
-                str(source_sr),
-                "-f",
-                "f32le",
-                "-",
-            ],
-            capture_output=True,
-            check=True,
-            timeout=600,
-        ).stdout
-        if len(decoded) < 4 * channels or len(decoded) % (4 * channels) != 0:
-            raise ValueError(f"{path.name} decoded to an unexpected audio byte length")
-        n_samples = len(decoded) // (4 * channels)
-        tensor = torch.frombuffer(bytearray(decoded), dtype=torch.float32).reshape(
-            n_samples, channels
-        )
-        return tensor.transpose(0, 1).unsqueeze(0).contiguous(), source_sr
-    except FileNotFoundError:
-        if path.suffix.lower() == ".wav":
-            return _load_wav_stdlib(path)
-        raise
 
 
 def prepare_audio_waveform(waveform: Any, sample_rate: int) -> tuple[Any, float]:
@@ -899,7 +360,7 @@ def prepare_audio_waveform(waveform: Any, sample_rate: int) -> tuple[Any, float]
         raise ValueError("audio waveform must have shape [1, 1|2, samples] with samples >= 1")
     if not waveform.is_floating_point() or not torch.isfinite(waveform).all():
         raise ValueError("audio waveform must contain finite floating-point samples")
-    if not _is_int(sample_rate) or sample_rate <= 0:
+    if not manifest_rules["_is_int"](sample_rate) or sample_rate <= 0:
         raise ValueError(f"invalid audio sample rate {sample_rate!r}")
     duration_seconds = float(waveform.shape[-1]) / float(sample_rate)
     audio = waveform.float()
@@ -974,7 +435,9 @@ def encode_audio_stereo(audio_vae: Any, stereo_32k: Any, device: str) -> Any:
     """Encode [1, 2, L] stereo 32 kHz audio in 10 s (320,000-sample) chunks -> [1, 32, 2, T]."""
     import torch
 
-    chunk_samples = max(AUDIO_HOP_LENGTH, round(AUDIO_CHUNK_SECONDS * 40) * AUDIO_HOP_LENGTH)
+    chunk_samples = max(
+        AUDIO_HOP_LENGTH, round(AUDIO_CHUNK_SECONDS * AUDIO_TICKS_PER_SECOND) * AUDIO_HOP_LENGTH
+    )
     chunks = []
     with torch.no_grad():
         for start in range(0, int(stereo_32k.shape[-1]), chunk_samples):
@@ -1001,9 +464,8 @@ def _render_preview_png(
     from PIL import Image, ImageDraw
 
     if visual_frames:
-        selected = visual_frames[:4]
         pil_frames = []
-        for frame in selected:
+        for frame in visual_frames:
             h, w = int(frame.shape[0]), int(frame.shape[1])
             u8 = (frame.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
             pil_frames.append(Image.frombytes("RGB", (w, h), _tensor_u8_bytes(u8)))
@@ -1034,15 +496,8 @@ def _render_preview_png(
                 bar = max(1, int(min(1.0, amp) * (height * 0.42)))
                 draw.line([(x, mid - bar), (x, mid + bar)], fill=(248, 99, 25), width=1)
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".preview-", suffix=".png", dir=destination.parent)
-    os.close(fd)
-    try:
-        canvas.save(tmp_name, format="PNG")
-        os.replace(tmp_name, destination)
-    finally:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
+    with _atomic_destination(destination) as temporary:
+        canvas.save(temporary, format="PNG")
 
 
 # --- container writers ---
@@ -1054,9 +509,7 @@ def _write_refpack(
     *,
     encoder_class: str,
     destination: Path,
-) -> tuple[str, int, str]:
-    all_images = all(entry["kind"] == "image" for entry in entries)
-    target = "h3" if all_images else "h3_video"
+) -> tuple[dict[str, Any], int, str]:
     tensors: dict[str, Any] = {}
     manifest_entries: list[dict[str, Any]] = []
     for idx, entry in enumerate(entries):
@@ -1068,42 +521,29 @@ def _write_refpack(
             tensors[key] = entry[field].detach().cpu().contiguous().clone()
             record[f"{field}_key"] = key
         manifest_entries.append(record)
-    manifest = {
-        "format": REFPACK_FORMAT,
-        "version": REFPACK_VERSION,
-        "name": slug,
-        "target": target,
-        "source_target": "h3_video",
-        "encoder_class": encoder_class,
-        "entries": manifest_entries,
-    }
+    header = containers.refpack(slug, encoder_class, manifest_entries)
     _atomic_save_safetensors(
-        tensors, {REFPACK_META_KEY: json.dumps(manifest, ensure_ascii=False)}, destination
+        tensors, {containers.REFPACK_META_KEY: json.dumps(header, ensure_ascii=False)}, destination
     )
-    return target, destination.stat().st_size, _sha256_file(destination)
+    return header, destination.stat().st_size, _sha256_file(destination)
 
 
 def _write_refmod_bundle(
     slug: str,
     members: list[tuple[dict[str, Any], Any]],
     destination: Path,
-) -> tuple[int, str]:
-    if not 1 <= len(members) <= MAX_SOURCES:
-        raise ValueError(f"RefMod bundle must contain 1..{MAX_SOURCES} members")
-    metadata = {
-        "_format_version": REFMOD_BUNDLE_VERSION,
-        "kind": "bundle",
-        "name": slug,
-        "members": [meta for meta, _ in members],
-    }
+) -> tuple[dict[str, Any], int, str]:
+    if not 1 <= len(members) <= manifest_rules["MAX_SOURCES"]:
+        raise ValueError(f"RefMod bundle must contain 1..{manifest_rules['MAX_SOURCES']} members")
+    header = containers.refmod(slug, [meta for meta, _ in members])
     tensors = {
         f"ref_{idx}": tensor.detach().cpu().contiguous().clone()
         for idx, (_, tensor) in enumerate(members)
     }
     _atomic_save_safetensors(
-        tensors, {REFMOD_META_KEY: json.dumps(metadata, ensure_ascii=False)}, destination
+        tensors, {containers.REFMOD_META_KEY: json.dumps(header, ensure_ascii=False)}, destination
     )
-    return destination.stat().st_size, _sha256_file(destination)
+    return header, destination.stat().st_size, _sha256_file(destination)
 
 
 def _enforce_refmod_budget(
@@ -1134,15 +574,15 @@ def _enforce_refmod_budget(
         if remaining <= 0:
             break
         if meta["kind"] == "video":
-            per_frame = (int(tensor.shape[3]) // 2) * (int(tensor.shape[4]) // 2)
+            per_frame = visual_tokens_per_frame(tensor)
             if per_frame <= remaining:
                 trimmed = fit_video_token_budget(tensor, remaining, meta["name"])
                 meta = {**meta, "latent_t": int(trimmed.shape[2])}
                 used += visual_tokens(trimmed)
                 kept.append((meta, trimmed))
         elif meta["kind"] == "audio":
-            if remaining >= 2:
-                max_t = remaining // 2
+            if remaining >= AUDIO_TOKENS_PER_TICK:
+                max_t = remaining // AUDIO_TOKENS_PER_TICK
                 trimmed = tensor[..., :max_t].contiguous()
                 meta = {**meta, "latent_t": int(trimmed.shape[-1])}
                 used += audio_tokens(trimmed)
@@ -1182,7 +622,7 @@ def build_reference_asset(
     input_dir = run_dir / INPUT_DIR
     output_dir = run_dir / OUTPUT_DIR
     raw_manifest = json.loads((input_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
-    manifest = validate_manifest(raw_manifest, input_dir=input_dir)
+    manifest = manifest_rules["validate_manifest"](raw_manifest, input_dir=input_dir)
 
     import torch
 
@@ -1217,10 +657,10 @@ def build_reference_asset(
         hf_token=hf_token,
     )
 
-    img_load = image_loader or load_image_tensor
-    msk_load = mask_loader or load_mask_tensor
-    vid_load = video_loader or load_video_tensor
-    aud_load = audio_loader or load_audio_tensor
+    img_load = image_loader or media["load_image_tensor"]
+    msk_load = mask_loader or media["load_mask_tensor"]
+    vid_load = video_loader or media["load_video_tensor"]
+    aud_load = audio_loader or media["load_audio_tensor"]
 
     refpack_visual_entries: list[dict[str, Any]] = []
     refpack_audio_entries: list[dict[str, Any]] = []
@@ -1240,105 +680,16 @@ def build_reference_asset(
         kind = src["kind"]
         src_sha = _sha256_file(path)
         mask_file = src["mask_filename"]
-        src_record: dict[str, Any] = {
-            "filename": src["filename"],
-            "original_name": src["original_name"],
-            "kind": kind,
-            "masked": bool(want_refmod and mask_file is not None),
-            "sha256": src_sha,
-            "refpack_width": None,
-            "refpack_height": None,
-            "refpack_frames": None,
-            "refpack_latent_shape": None,
-            "refmod_latent_shape": None,
-            "duration_seconds": None,
-            "sample_rate": None,
-            "tokens_refpack": 0,
-            "tokens_refmod": 0,
-        }
+        src_record = containers.source_record(src, src_sha, want_refmod and mask_file is not None)
 
-        if kind == "image":
+        if kind in ("image", "video"):
             visual_index += 1
-            raw_img = img_load(path)
-            if raw_img.ndim != 4 or raw_img.shape[0] != 1 or raw_img.shape[-1] != 3:
-                raise ValueError(
-                    f"{src['filename']} decoded to invalid image shape {tuple(raw_img.shape)}"
-                )
-            preview_frames.append(raw_img[0])
-            h0, w0 = int(raw_img.shape[1]), int(raw_img.shape[2])
-            rp_dims = ensure_min_size_dims(
-                *resize_area_dims(
-                    w0, h0, manifest["reference_megapixels"], short_edge=REFPACK_SHORT_EDGE_CAP
-                )
-            )
-            rm_dims = ensure_min_size_dims(*resize_ref_dims(w0, h0, manifest["refmod_resolution"]))
+            is_image = kind == "image"
+            source_size: tuple[int, int] | None = None
 
-            rp_latent = None
-            if want_refpack:
-                rp_pixels = _lanczos_resize_bhwc(raw_img, rp_dims[0], rp_dims[1])
-                rp_latent = encode_visual(video_vae, rp_pixels, resolved_device)
-                vision = rp_pixels[..., :3].detach().cpu().float().clamp(0.0, 1.0).contiguous()
-                refpack_visual_entries.append(
-                    {"kind": "image", "latent": rp_latent, "vision": vision}
-                )
-                src_record["refpack_width"] = rp_dims[0]
-                src_record["refpack_height"] = rp_dims[1]
-                src_record["refpack_frames"] = 1
-                src_record["refpack_latent_shape"] = list(rp_latent.shape)
-                src_record["tokens_refpack"] = visual_tokens(rp_latent)
-
-            if want_refmod:
-                if rp_latent is not None and rp_dims == rm_dims:
-                    rm_latent = rp_latent.clone()
-                else:
-                    rm_pixels = _lanczos_resize_bhwc(raw_img, rm_dims[0], rm_dims[1])
-                    rm_latent = encode_visual(video_vae, rm_pixels, resolved_device)
-                tags = [f"separate ref {visual_index}/{visual_total_sources}"]
-                if mask_file is not None:
-                    mask_raw = msk_load(input_dir / mask_file)
-                    mask_px = resize_mask_to_pixels(mask_raw, rm_dims[1], rm_dims[0])
-                    rm_latent = mask_latent(
-                        rm_latent,
-                        mask_px,
-                        background_retention=manifest["refmod_background_retention"],
-                    )
-                    any_refmod_masked = True
-                    tags.append(f"masked (bg_retention={manifest['refmod_background_retention']})")
-                rm_latent = rm_latent.to(torch.float16).contiguous()
-                h_lat, w_lat = int(rm_latent.shape[3]), int(rm_latent.shape[4])
-                if h_lat % 2 != 0 or w_lat % 2 != 0:
-                    raise ValueError(
-                        f"{src['filename']} produced odd RefMod latent dims {h_lat}x{w_lat}"
-                    )
-                member_meta = {
-                    "_format_version": REFMOD_MEMBER_VERSION,
-                    "name": f"{slug}_{visual_index:02d}",
-                    "kind": "image",
-                    "latent_h": h_lat,
-                    "latent_w": w_lat,
-                    "latent_t": 1,
-                    "mode": "encode",
-                    "source": "image",
-                    "source_shape": f"1x{h_lat}x{w_lat}",
-                    "pool": f"full-res {rm_dims[0]}x{rm_dims[1]}px (short-edge cap {manifest['refmod_resolution']}px)",
-                    "optimize_steps": 0,
-                    "tags": tags,
-                    "description": manifest["description"],
-                    "concept_type": manifest["concept_type"],
-                    "sample_rate": AUDIO_SAMPLE_RATE,
-                }
-                refmod_members.append((member_meta, rm_latent))
-                src_record["refmod_latent_shape"] = list(rm_latent.shape)
-                src_record["tokens_refmod"] = visual_tokens(rm_latent)
-
-        elif kind == "video":
-            visual_index += 1
-            source_size: list[tuple[int, int]] = []
-
-            def decode_size(
-                width: int, height: int, sizes: list[tuple[int, int]] = source_size
-            ) -> tuple[int, int]:
-                sizes.append((width, height))
+            def decode_size(width: int, height: int) -> tuple[int, int]:
+                nonlocal source_size
+                source_size = (width, height)
                 targets = [refmod_dims(width, height, manifest["refmod_resolution"])]
                 if want_refpack:
                     targets.append(
@@ -1348,87 +699,96 @@ def build_reference_asset(
                     )
                 return video_decode_size(width, height, targets)
 
-            raw_frames, fps = vid_load(path, decode_size=decode_size)
-            source = source_size[0] if source_size else None
-            if raw_frames.ndim != 4 or raw_frames.shape[0] < 1 or raw_frames.shape[-1] != 3:
+            frames, fps = (
+                (img_load(path), TARGET_VIDEO_FPS)
+                if is_image
+                else vid_load(path, decode_size=decode_size)
+            )
+            if (
+                frames.ndim != 4
+                or frames.shape[-1] != 3
+                or frames.shape[0] < 1
+                or (is_image and frames.shape[0] != 1)
+            ):
                 raise ValueError(
-                    f"{src['filename']} decoded to invalid video shape {tuple(raw_frames.shape)}"
+                    f"{src['filename']} decoded to invalid {kind} shape {tuple(frames.shape)}"
                 )
-            preview_frames.append(raw_frames[0])
+            width, height = source_size or (int(frames.shape[2]), int(frames.shape[1]))
+            rp_dims = refpack_dims(
+                width,
+                height,
+                manifest["reference_megapixels"],
+                short_edge=REFPACK_SHORT_EDGE_CAP if is_image else None,
+            )
+            rm_dims = refmod_dims(width, height, manifest["refmod_resolution"])
+            if len(preview_frames) < 4:
+                # A slice would keep the complete video tensor alive until preview output.
+                preview_frames.append(frames[0].clone())
 
+            rp_latent = None
             if want_refpack:
-                aligned, orig_resampled = resample_video_refpack(
-                    raw_frames, fps, manifest["video_frame_policy"]
-                )
-                rp_pixels = resize_for_refpack(
-                    aligned, manifest["reference_megapixels"], short_edge=None, source_size=source
-                )
+                rp_frames = frames
+                entry = {"kind": kind}
+                if not is_image:
+                    rp_frames, original = resample_video_refpack(
+                        frames, fps, manifest["video_frame_policy"]
+                    )
+                    count = int(rp_frames.shape[0])
+                    entry.update(
+                        timestamps=[i / TARGET_VIDEO_FPS for i in range(0, count, 12)],
+                        frame_count=count,
+                        fps=TARGET_VIDEO_FPS,
+                        original_resampled_frames=original,
+                        frame_policy=manifest["video_frame_policy"],
+                    )
+                rp_pixels = _lanczos_resize_bhwc(rp_frames, *rp_dims)
                 rp_latent = encode_visual(video_vae, rp_pixels, resolved_device)
-                n_frames = int(rp_pixels.shape[0])
-                vis_idx = list(range(0, n_frames, 12))
                 vision = (
-                    rp_pixels[vis_idx, ..., :3].detach().cpu().float().clamp(0.0, 1.0).contiguous()
+                    rp_pixels[::12, ..., :3].detach().cpu().float().clamp(0.0, 1.0).contiguous()
                 )
-                timestamps = [i / TARGET_VIDEO_FPS for i in vis_idx]
-                refpack_visual_entries.append(
-                    {
-                        "kind": "video",
-                        "latent": rp_latent,
-                        "vision": vision,
-                        "timestamps": timestamps,
-                        "frame_count": n_frames,
-                        "fps": TARGET_VIDEO_FPS,
-                        "original_resampled_frames": orig_resampled,
-                        "frame_policy": manifest["video_frame_policy"],
-                    }
+                refpack_visual_entries.append({**entry, "latent": rp_latent, "vision": vision})
+                src_record.update(
+                    refpack_width=rp_dims[0],
+                    refpack_height=rp_dims[1],
+                    refpack_frames=int(rp_pixels.shape[0]),
+                    refpack_latent_shape=list(rp_latent.shape),
+                    tokens_refpack=visual_tokens(rp_latent),
                 )
-                src_record["refpack_width"] = int(rp_pixels.shape[2])
-                src_record["refpack_height"] = int(rp_pixels.shape[1])
-                src_record["refpack_frames"] = n_frames
-                src_record["refpack_latent_shape"] = list(rp_latent.shape)
-                src_record["tokens_refpack"] = visual_tokens(rp_latent)
 
             if want_refmod:
-                sampled = sample_video_for_refmod(raw_frames)
-                rm_pixels = resize_for_refmod(
-                    sampled, manifest["refmod_resolution"], source_size=source
-                )
-                rm_latent = encode_visual(video_vae, rm_pixels, resolved_device)
-                rm_kind = "image" if int(rm_latent.shape[2]) == 1 else "video"
+                if is_image and rp_latent is not None and rp_dims == rm_dims:
+                    rm_latent = rp_latent.clone()
+                else:
+                    sampled = frames if is_image else sample_video_for_refmod(frames)
+                    rm_pixels = _lanczos_resize_bhwc(sampled, *rm_dims)
+                    rm_latent = encode_visual(video_vae, rm_pixels, resolved_device)
                 tags = [f"separate ref {visual_index}/{visual_total_sources}"]
                 if mask_file is not None:
-                    mask_raw = msk_load(input_dir / mask_file)
                     mask_px = resize_mask_to_pixels(
-                        mask_raw, int(rm_pixels.shape[1]), int(rm_pixels.shape[2])
+                        msk_load(input_dir / mask_file), rm_dims[1], rm_dims[0]
                     )
-                    rm_latent = mask_latent(
-                        rm_latent,
-                        mask_px,
-                        background_retention=manifest["refmod_background_retention"],
-                    )
+                    retention = manifest["refmod_background_retention"]
+                    rm_latent = mask_latent(rm_latent, mask_px, background_retention=retention)
                     any_refmod_masked = True
-                    tags.append(f"masked (bg_retention={manifest['refmod_background_retention']})")
+                    tags.append(f"masked (bg_retention={retention})")
                 rm_latent = rm_latent.to(torch.float16).contiguous()
-                t_lat, h_lat, w_lat = (
-                    int(rm_latent.shape[2]),
-                    int(rm_latent.shape[3]),
-                    int(rm_latent.shape[4]),
-                )
-                if h_lat % 2 != 0 or w_lat % 2 != 0:
+                latent_t = 1 if is_image else int(rm_latent.shape[2])
+                h_lat, w_lat = int(rm_latent.shape[3]), int(rm_latent.shape[4])
+                if h_lat % LATENT_PATCH_EDGE or w_lat % LATENT_PATCH_EDGE:
                     raise ValueError(
                         f"{src['filename']} produced odd RefMod latent dims {h_lat}x{w_lat}"
                     )
                 member_meta = {
                     "_format_version": REFMOD_MEMBER_VERSION,
                     "name": f"{slug}_{visual_index:02d}",
-                    "kind": rm_kind,
+                    "kind": "image" if latent_t == 1 else "video",
                     "latent_h": h_lat,
                     "latent_w": w_lat,
-                    "latent_t": t_lat,
+                    "latent_t": latent_t,
                     "mode": "encode",
-                    "source": "video",
-                    "source_shape": f"{t_lat}x{h_lat}x{w_lat}",
-                    "pool": f"full-res {int(rm_pixels.shape[2])}x{int(rm_pixels.shape[1])}px (short-edge cap {manifest['refmod_resolution']}px)",
+                    "source": kind,
+                    "source_shape": f"{latent_t}x{h_lat}x{w_lat}",
+                    "pool": f"full-res {rm_dims[0]}x{rm_dims[1]}px (short-edge cap {manifest['refmod_resolution']}px)",
                     "optimize_steps": 0,
                     "tags": tags,
                     "description": manifest["description"],
@@ -1436,14 +796,17 @@ def build_reference_asset(
                     "sample_rate": AUDIO_SAMPLE_RATE,
                 }
                 refmod_members.append((member_meta, rm_latent))
-                src_record["refmod_latent_shape"] = list(rm_latent.shape)
-                src_record["tokens_refmod"] = visual_tokens(rm_latent)
+                src_record.update(
+                    refmod_latent_shape=list(rm_latent.shape),
+                    tokens_refmod=visual_tokens(rm_latent),
+                )
 
         else:  # audio
             audio_index += 1
             raw_wave, source_sr = aud_load(path)
             stereo_32k, duration_seconds = prepare_audio_waveform(raw_wave, source_sr)
-            preview_audio.append(stereo_32k)
+            if not need_video and not preview_audio:
+                preview_audio.append(stereo_32k)
             aud_latent = encode_audio_stereo(audio_vae, stereo_32k, resolved_device)
             src_record["duration_seconds"] = round(duration_seconds, 6)
             src_record["sample_rate"] = int(source_sr)
@@ -1463,7 +826,7 @@ def build_reference_asset(
                 src_record["tokens_refpack"] = audio_tokens(aud_latent)
 
             if want_refmod:
-                max_ticks = round(AUDIO_MAX_SECONDS_REFMOD * 40)
+                max_ticks = round(AUDIO_MAX_SECONDS_REFMOD * AUDIO_TICKS_PER_SECOND)
                 rm_aud = aud_latent[..., :max_ticks].contiguous()
                 if int(rm_aud.shape[-1]) < int(aud_latent.shape[-1]):
                     warnings.append(
@@ -1471,7 +834,7 @@ def build_reference_asset(
                     )
                 aud_concept = (
                     manifest["concept_type"]
-                    if manifest["concept_type"] in AUDIO_CONCEPT_TYPES
+                    if manifest["concept_type"] in manifest_rules["AUDIO_CONCEPT_TYPES"]
                     else "voice"
                 )
                 member_meta = {
@@ -1511,82 +874,35 @@ def build_reference_asset(
 
     visual_tokens_refpack = 0
     audio_tokens_total = 0
-    if want_refpack and refpack_visual_entries:
-        rel = f"refpack/{slug}.safetensors"
-        target, size_bytes, digest = _write_refpack(
-            slug,
-            refpack_visual_entries,
-            encoder_class=_encoder_class_name(video_vae),
+    for kind, entries, asset_name, encoder in (
+        ("refpack_visual", refpack_visual_entries, slug, video_vae),
+        ("refpack_audio", refpack_audio_entries, f"{slug}-audio", audio_vae),
+    ):
+        if not entries:
+            continue
+        rel = f"refpack/{asset_name}.safetensors"
+        header, size_bytes, digest = _write_refpack(
+            asset_name,
+            entries,
+            encoder_class=_encoder_class_name(encoder),
             destination=output_dir / rel,
         )
-        toks = sum(visual_tokens(e["latent"]) for e in refpack_visual_entries)
-        visual_tokens_refpack = toks
-        artifacts.append(
-            {
-                "kind": "refpack_visual",
-                "path": rel,
-                "format": REFPACK_FORMAT,
-                "format_version": REFPACK_VERSION,
-                "target": target,
-                "entry_count": len(refpack_visual_entries),
-                "entry_kinds": [e["kind"] for e in refpack_visual_entries],
-                "tokens": toks,
-                "size_bytes": size_bytes,
-                "sha256": digest,
-            }
-        )
-        say(f"wrote {rel} ({toks} tokens, {size_bytes} bytes)")
-
-    if want_refpack and refpack_audio_entries:
-        rel = f"refpack/{slug}-audio.safetensors"
-        target, size_bytes, digest = _write_refpack(
-            f"{slug}-audio",
-            refpack_audio_entries,
-            encoder_class=_encoder_class_name(audio_vae),
-            destination=output_dir / rel,
-        )
-        toks = sum(audio_tokens(e["audio_latent"]) for e in refpack_audio_entries)
-        audio_tokens_total = max(audio_tokens_total, toks)
-        artifacts.append(
-            {
-                "kind": "refpack_audio",
-                "path": rel,
-                "format": REFPACK_FORMAT,
-                "format_version": REFPACK_VERSION,
-                "target": target,
-                "entry_count": len(refpack_audio_entries),
-                "entry_kinds": [e["kind"] for e in refpack_audio_entries],
-                "tokens": toks,
-                "size_bytes": size_bytes,
-                "sha256": digest,
-            }
-        )
-        say(f"wrote {rel} ({toks} tokens, {size_bytes} bytes)")
+        if kind == "refpack_visual":
+            tokens = visual_tokens_refpack = sum(visual_tokens(e["latent"]) for e in entries)
+        else:
+            tokens = audio_tokens_total = sum(audio_tokens(e["audio_latent"]) for e in entries)
+        artifacts.append(containers.artifact(kind, rel, header, tokens, size_bytes, digest))
 
     visual_tokens_refmod = 0
     if want_refmod and refmod_members:
         rel = f"refmod/{slug}.safetensors"
-        size_bytes, digest = _write_refmod_bundle(slug, refmod_members, output_dir / rel)
+        header, size_bytes, digest = _write_refmod_bundle(slug, refmod_members, output_dir / rel)
         vis_toks = sum(visual_tokens(t) for meta, t in refmod_members if meta["kind"] != "audio")
         aud_toks = sum(audio_tokens(t) for meta, t in refmod_members if meta["kind"] == "audio")
         visual_tokens_refmod = vis_toks
         audio_tokens_total = max(audio_tokens_total, aud_toks)
         total_toks = vis_toks + aud_toks
-        artifacts.append(
-            {
-                "kind": "refmod",
-                "path": rel,
-                "format": REFMOD_FORMAT,
-                "format_version": REFMOD_BUNDLE_VERSION,
-                "target": MODEL_FAMILY,
-                "entry_count": len(refmod_members),
-                "entry_kinds": [meta["kind"] for meta, _ in refmod_members],
-                "tokens": total_toks,
-                "size_bytes": size_bytes,
-                "sha256": digest,
-            }
-        )
-        say(f"wrote {rel} ({total_toks} tokens, {size_bytes} bytes)")
+        artifacts.append(containers.artifact("refmod", rel, header, total_toks, size_bytes, digest))
 
     if want_refpack and visual_tokens_refpack + audio_tokens_total > REFPACK_HEAVY_TOKEN_WARNING:
         warnings.append(
@@ -1599,14 +915,14 @@ def build_reference_asset(
     recipe = _h3_recipe()
     assets = recipe["ASSETS"]
     receipt = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": manifest_rules["SCHEMA_VERSION"],
         "slug": slug,
         "name": manifest["name"],
         "trigger": manifest["trigger"],
         "role": manifest["role"],
         "concept_type": manifest["concept_type"],
         "description": manifest["description"],
-        "model_family": MODEL_FAMILY,
+        "model_family": manifest_rules["MODEL_FAMILY"],
         "vae_source_repo": recipe["MODEL"],
         "vae_source_revision": recipe["MODEL_REVISION"],
         "video_vae_file": assets["video_vae_path"] if need_video else None,
@@ -1624,10 +940,10 @@ def build_reference_asset(
         "warnings": warnings,
         "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    _atomic_write_bytes(
-        output_dir / "receipt.json",
-        (json.dumps(receipt, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
-    )
+    with _atomic_destination(output_dir / "receipt.json") as temporary:
+        temporary.write_text(
+            json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     say(
         f"complete {slug} (visual_refpack={visual_tokens_refpack}, "
         f"visual_refmod={visual_tokens_refmod}, audio={audio_tokens_total})"
@@ -1643,7 +959,7 @@ def run(run_dir: Path) -> int:
             if not isinstance(params, dict):
                 raise ValueError(f"{PARAMS_FILE} must be a JSON object")
         build_reference_asset(run_dir)
-    except (ValueError, json.JSONDecodeError) as error:
+    except ValueError as error:
         say(f"error: {error}")
         return EXIT_BAD_INPUT
     except Exception as error:  # pragma: no cover - runtime/hardware failures

@@ -233,11 +233,9 @@ public extension ReferenceAssetCatalog {
                 missingSlugs.append(slug)
                 continue
             }
-            let visualArtifact = record.artifactURL(for: .refpackVisual) != nil ? record
-                .artifact(for: .refpackVisual) : nil
-            let audioArtifact = record.artifactURL(for: .refpackAudio) != nil ? record
-                .artifact(for: .refpackAudio) : nil
-            let refmodArtifact = record.artifactURL(for: .refmod) != nil ? record.artifact(for: .refmod) : nil
+            let visualArtifact = record.availableArtifact(.refpackVisual)
+            let audioArtifact = record.availableArtifact(.refpackAudio)
+            let refmodArtifact = record.availableArtifact(.refmod)
             guard visualArtifact != nil || audioArtifact != nil || refmodArtifact != nil else {
                 missingSlugs.append(slug)
                 continue
@@ -275,8 +273,9 @@ public extension ReferenceAssetCatalog {
             visualRefPack += record.visualTokensRefPack
             visualRefMod += record.visualTokensRefMod
             audioTokens += record.audioTokens
-            totalRefPack += record.totalTokensRefPack
-            totalRefMod += record.totalTokensRefMod
+            let tokens = record.tokens(visual: visualArtifact, audio: audioArtifact, mod: refmodArtifact)
+            totalRefPack += tokens.refPack
+            totalRefMod += tokens.refMod
         }
 
         let numbered = assignIDsAndPresentationTags(rawGroups)
@@ -293,7 +292,7 @@ public extension ReferenceAssetCatalog {
 private func claimPackagePath(directory: String, stem: String, used: inout Set<String>) -> String {
     var candidate = "\(directory)/\(stem).safetensors"
     var suffix = 2
-    while !used.insert(candidate).inserted {
+    while !used.insert(candidate.lowercased()).inserted {
         candidate = "\(directory)/\(stem)-\(suffix).safetensors"
         suffix += 1
     }
@@ -324,49 +323,9 @@ private func entryKinds(
 }
 
 private func assignIDsAndPresentationTags(_ rawGroups: [RawReferenceGroup]) -> NumberedReferenceGroups {
-    var usedSubjects: Set<Int> = []
-    var usedRoleIDs: [ReferenceAssetRole: Set<Int>] = [:]
-    var assignedIDs: [(roleID: Int, subjectID: Int?)] = []
-
-    func nextFree(in used: Set<Int>) -> Int {
-        var candidate = 1
-        while used.contains(candidate) {
-            candidate += 1
-        }
-        return candidate
-    }
-
-    // Exact `ComfyUI-RefPacks/core.py:add_pack` numbering rules.
-    for raw in rawGroups {
-        let used = raw.role == .subject ? usedSubjects : (usedRoleIDs[raw.role] ?? [])
-        let roleID = nextFree(in: used)
-        let subjectID: Int?
-        if raw.role.isSubjectRole {
-            let sid = raw.role == .subject ? roleID : nextFree(in: usedSubjects)
-            subjectID = sid
-            usedSubjects.insert(sid)
-        } else {
-            subjectID = nil
-        }
-        usedRoleIDs[raw.role, default: []].insert(roleID)
-        assignedIDs.append((roleID: roleID, subjectID: subjectID))
-    }
-
-    // Exact `ComfyUI-MiniMax-H3-RefPacks/core.py:reference_layout` presentation order.
-    var groupTags = rawGroups.map { Array(repeating: "", count: $0.mediaKinds.count) }
-    var counters: [ReferenceMediaKind: Int] = [.image: 0, .video: 0, .audio: 0]
-    for kind in [ReferenceMediaKind.image, .video, .audio] {
-        for (groupIndex, raw) in rawGroups.enumerated() {
-            for (entryIndex, entryKind) in raw.mediaKinds.enumerated() where entryKind == kind {
-                let next = (counters[kind] ?? 0) + 1
-                counters[kind] = next
-                groupTags[groupIndex][entryIndex] = "<\(kind.tagPrefix) \(next)>"
-            }
-        }
-    }
-
-    let groups = zip(rawGroups.indices, rawGroups).map { index, raw in
-        let ids = assignedIDs[index]
+    var numbering = ReferenceGroupNumbering()
+    let groups = rawGroups.map { raw in
+        let ids = numbering.next(role: raw.role, entries: raw.mediaKinds)
         return ShotReferenceMap.Group(
             slug: raw.record.slug,
             name: raw.record.name,
@@ -375,7 +334,7 @@ private func assignIDsAndPresentationTags(_ rawGroups: [RawReferenceGroup]) -> N
             subjectID: ids.subjectID,
             subjectTag: ids.subjectID.map { "<Subject \($0)>" },
             roleAlias: raw.role.aliasTag(roleID: ids.roleID),
-            tags: groupTags[index],
+            tags: ids.tags,
             mediaKinds: raw.mediaKinds,
             description: raw.record.description,
             entityIDs: raw.entityIDs,
@@ -384,9 +343,9 @@ private func assignIDsAndPresentationTags(_ rawGroups: [RawReferenceGroup]) -> N
     }
     return NumberedReferenceGroups(
         groups: groups,
-        pictureCount: counters[.image] ?? 0,
-        videoCount: counters[.video] ?? 0,
-        audioCount: counters[.audio] ?? 0
+        pictureCount: numbering.mediaCounts[.image] ?? 0,
+        videoCount: numbering.mediaCounts[.video] ?? 0,
+        audioCount: numbering.mediaCounts[.audio] ?? 0
     )
 }
 
@@ -407,7 +366,6 @@ enum ReferencePackageWriter {
                 throw ShotsMediaError("Refusing to write reference file outside package: \(relativePath).")
             }
             try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
             try manager.copyItem(at: source, to: destination)
             files.append(PackageFile(role: role, path: relativePath))
         }
@@ -416,31 +374,16 @@ enum ReferencePackageWriter {
             guard let record = records[summary.slug] else {
                 throw ShotsMediaError("Reference asset \"\(summary.slug)\" is no longer available on disk.")
             }
-            var copiedVisual: String?
-            var copiedAudio: String?
-            var copiedRefMod: String?
-
-            if let path = summary.refpackVisualPath {
-                guard let source = record.artifactURL(for: .refpackVisual) else {
-                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its RefPack file.")
+            func copy(_ path: String?, kind: ReferenceAssetArtifact.Kind, role: PackageFile.Role, name: String) throws {
+                guard let path else { return }
+                guard let source = record.artifactURL(for: kind) else {
+                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its \(name) file.")
                 }
-                try copyArtifact(source, to: path, role: .refpack)
-                copiedVisual = path
+                try copyArtifact(source, to: path, role: role)
             }
-            if let path = summary.refpackAudioPath {
-                guard let source = record.artifactURL(for: .refpackAudio) else {
-                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its audio RefPack file.")
-                }
-                try copyArtifact(source, to: path, role: .refpack)
-                copiedAudio = path
-            }
-            if let path = summary.refmodPath {
-                guard let source = record.artifactURL(for: .refmod) else {
-                    throw ShotsMediaError("Reference asset \"\(summary.slug)\" is missing its RefMod file.")
-                }
-                try copyArtifact(source, to: path, role: .refmod)
-                copiedRefMod = path
-            }
+            try copy(summary.refpackVisualPath, kind: .refpackVisual, role: .refpack, name: "RefPack")
+            try copy(summary.refpackAudioPath, kind: .refpackAudio, role: .refpack, name: "audio RefPack")
+            try copy(summary.refmodPath, kind: .refmod, role: .refmod, name: "RefMod")
             let slugGroups = map.groups.filter { $0.slug == summary.slug }
             let primaryGroup = slugGroups.first { $0.role == summary.role } ?? slugGroups.first
             manifestRefs.append(ReferenceAssetRef(
@@ -452,9 +395,9 @@ enum ReferencePackageWriter {
                 tags: slugGroups.flatMap(\.tags),
                 description: summary.description,
                 entityIDs: summary.entityIDs,
-                refpackFile: copiedVisual,
-                refpackAudioFile: copiedAudio,
-                refmodFile: copiedRefMod,
+                refpackFile: summary.refpackVisualPath,
+                refpackAudioFile: summary.refpackAudioPath,
+                refmodFile: summary.refmodPath,
                 visualTokensRefPack: summary.visualTokensRefPack,
                 visualTokensRefMod: summary.visualTokensRefMod,
                 audioTokens: summary.audioTokens

@@ -493,28 +493,6 @@ extension GPUWorkspace {
         set { trainingResolutions = [newValue] }
     }
 
-    /// Waits until the service has exited. `whileWaiting` runs after each check that finds it still running.
-    func waitForService(
-        _ name: String, allowStopped: Bool = false, whileWaiting: (() async -> Void)? = nil
-    ) async throws {
-        guard let agent else { return }
-        while true {
-            try Task.checkCancellation()
-            let services = try await agent.services()
-            updateServiceState(services)
-            let service = services.first(where: { $0.name == name })
-            if let service, !service.active {
-                guard service.state == "exited" || (allowStopped && service.state == "stopped") else {
-                    throw StudioError
-                        .message("\(name) did not finish. Read its logs and retry after correcting the cause.")
-                }
-                return
-            }
-            await whileWaiting?()
-            try await Task.sleep(for: .seconds(demoMode ? 0.1 : 2))
-        }
-    }
-
     func noteActivity() {
         lastActivity = Date()
         if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }

@@ -1,6 +1,34 @@
 import Foundation
 
 extension GPUWorkspace {
+    /// Waits until the service has exited. `whileWaiting` runs after each check that finds it still running.
+    func waitForService(
+        _ name: String, allowStopped: Bool = false, runID: String? = nil, whileWaiting: (() async -> Void)? = nil
+    ) async throws {
+        guard let agent else {
+            if let runID { throw StudioError.message("The cloud GPU disconnected during run \(runID).") }
+            return
+        }
+        while true {
+            try Task.checkCancellation()
+            let services = try await agent.services()
+            updateServiceState(services)
+            let service = services.first(where: { $0.name == name })
+            if let runID, service?.runID != runID {
+                throw StudioError.message("The cloud GPU no longer reports \(name) for run \(runID).")
+            }
+            if let service, !service.active {
+                guard service.state == "exited" || (allowStopped && service.state == "stopped") else {
+                    throw StudioError
+                        .message("\(name) did not finish. Read its logs and retry after correcting the cause.")
+                }
+                return
+            }
+            await whileWaiting?()
+            try await Task.sleep(for: .seconds(demoMode ? 0.1 : 2))
+        }
+    }
+
     nonisolated static let serviceTitles = [
         "vllm": "The caption server",
         "tensorboard": "TensorBoard",
