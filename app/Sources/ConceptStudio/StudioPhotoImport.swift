@@ -74,21 +74,24 @@ final class PickedPhoto: Transferable, Sendable {
         }
     }
 
-    static func copyVideo(from source: URL) throws -> PickedPhoto {
-        guard Sources.isVideo(Sources.suffix(of: source.lastPathComponent)) else {
+    /// The transfer owns the directory as soon as it exists, including while Photos is still filling the file.
+    static func videoDestination(
+        named filename: String, captured: Date? = nil
+    ) throws -> (file: URL, photo: PickedPhoto) {
+        guard Sources.isVideo(Sources.suffix(of: filename)) else {
             throw StudioError.message("This clip format is not supported. Export an MP4 or MOV file from Photos.")
         }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ConceptStudio-Photos-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        do {
-            let target = directory.appendingPathComponent(source.lastPathComponent)
-            try FileManager.default.copyItem(at: source, to: target)
-            return PickedPhoto(content: .video(target), suggestedName: source.lastPathComponent)
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            throw error
-        }
+        let target = directory.appendingPathComponent(URL(fileURLWithPath: filename).lastPathComponent)
+        return (target, PickedPhoto(content: .video(target), suggestedName: filename, fallbackCaptureDate: captured))
+    }
+
+    static func copyVideo(from source: URL) throws -> PickedPhoto {
+        let destination = try videoDestination(named: source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: destination.file)
+        return destination.photo
     }
 
     static var transferRepresentation: some TransferRepresentation {
