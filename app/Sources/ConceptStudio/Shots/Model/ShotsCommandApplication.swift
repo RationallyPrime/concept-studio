@@ -55,6 +55,11 @@ enum ShotsCommandApplication {
         case let .setLabel(id, label):
             let index = try entityIndex(id, in: document)
             document.scenes[index.scene].entities[index.entity].label = label
+        case let .setEntityReferenceAsset(id, slug):
+            let index = try entityIndex(id, in: document)
+            let trimmed = slug?.trimmingCharacters(in: .whitespacesAndNewlines)
+            document.scenes[index.scene].entities[index.entity].referenceAssetSlug =
+                trimmed?.isEmpty == false ? trimmed : nil
         default: return false
         }
         return true
@@ -98,6 +103,15 @@ enum ShotsCommandApplication {
             try editShot(id, in: &document) { $0.notes = notes }
         case let .setPrompt(id, prompt):
             try editShot(id, in: &document) { $0.prompt = prompt }
+        case let .setShotReferenceAssets(id, slugs):
+            try editShot(id, in: &document) { shot in
+                var seen: Set<String> = []
+                shot.referenceAssetSlugs = slugs.compactMap { raw in
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return nil }
+                    return trimmed
+                }
+            }
         default: return false
         }
         return true

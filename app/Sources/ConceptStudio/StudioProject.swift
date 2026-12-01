@@ -408,15 +408,21 @@ struct ProjectAppState: Codable, Equatable {
     var datasetRevision = ""
     /// Where the trained LoRA is uploaded (GPU journey).
     var trainingOutput = HubDestination()
+    var referenceConfigs: [String: ConceptReferenceConfig] = [:]
+    var builtReferenceAssets: [BuiltReferenceAsset] = []
 
     init(
         dataset: HubDestination = HubDestination(),
         datasetRevision: String = "",
-        trainingOutput: HubDestination = HubDestination()
+        trainingOutput: HubDestination = HubDestination(),
+        referenceConfigs: [String: ConceptReferenceConfig] = [:],
+        builtReferenceAssets: [BuiltReferenceAsset] = []
     ) {
         self.dataset = dataset
         self.datasetRevision = datasetRevision
         self.trainingOutput = trainingOutput
+        self.referenceConfigs = referenceConfigs
+        self.builtReferenceAssets = builtReferenceAssets
     }
 
     init(from decoder: any Decoder) throws {
@@ -432,6 +438,14 @@ struct ProjectAppState: Codable, Equatable {
         datasetRevision = try container.decodeIfPresent(String.self, forKey: .datasetRevision) ?? ""
         trainingOutput = try container.decodeIfPresent(HubDestination.self, forKey: .trainingOutput)
             ?? HubDestination()
+        referenceConfigs = try container.decodeIfPresent(
+            [String: ConceptReferenceConfig].self,
+            forKey: .referenceConfigs
+        ) ?? [:]
+        builtReferenceAssets = try container.decodeIfPresent(
+            [BuiltReferenceAsset].self,
+            forKey: .builtReferenceAssets
+        ) ?? []
     }
 
     static func folder(in projectDirectory: URL) -> URL {

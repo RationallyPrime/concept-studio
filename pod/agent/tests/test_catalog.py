@@ -26,6 +26,7 @@ from podagent.catalog import (
     MusubiRunConfig,
     PullDatasetParams,
     PushLoraParams,
+    ReferenceAssetParams,
     RunConfig,
     ServiceParams,
     TensorboardParams,
@@ -81,6 +82,7 @@ def test_catalog_contract() -> None:
         "pull-dataset",
         "draw-regularization",
         "upscale-media",
+        "build-reference-asset",
         "push-lora",
         "generate-aitoolkit",
         "generate-ltx",
@@ -96,6 +98,7 @@ def test_catalog_contract() -> None:
         "pull-dataset": ((0, 0), None, PullDatasetParams),
         "draw-regularization": ((1, 1), None, DrawRegularizationParams),
         "upscale-media": ((1, 1), None, UpscaleMediaParams),
+        "build-reference-asset": ((1, 1), None, ReferenceAssetParams),
         "push-lora": ((0, 0), None, PushLoraParams),
         "generate-aitoolkit": ((1, 1), None, GenerationParams),
         "generate-ltx": ((1, 1), None, GenerationParams),
@@ -464,6 +467,7 @@ def test_trainer_env(paths: Paths, agent_settings: Settings, name: str) -> None:
             },
         ),
         ("upscale-media", {"run_id": "upscale", "upload": "upscale"}),
+        ("build-reference-asset", {"run_id": "refasset", "upload": "refasset"}),
     ],
 )
 def test_fresh_hf_token_overrides_stale_environment_without_public_exposure(

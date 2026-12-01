@@ -12,6 +12,7 @@ public enum ShotsCommandLine {
            shots-export --document <shots.json> --block <briefs.json> [--scene <id|index>]
            Blockout input also takes [--frames N] [--canvas WxH] [--passes clean,pose,layout,matte].
            --plates is the folder of plate images; by default the Shots/Plates folder beside the document's project.
+           A document export packages its bound reference assets from the project's .conceptstudio/reference-assets.
            --plate-sample blocks the built-in throne-room sample over your image, to see a plate export.
            shots-export --document <shots.json> --shot <id> [--plates <dir>] --fit-check <picture.png>
            --block places the shots a briefs file describes and saves them into the document; it exports nothing.
@@ -31,6 +32,7 @@ public enum ShotsCommandLine {
             let (scene, shotID) = try job.shot(catalog: catalog)
             var options = job.options
             options.plateFolder = job.plateFolder
+            options.referenceAssetFolder = job.referenceAssetFolder
             let package = try await ShotExporter(catalog: catalog).export(
                 scene: scene,
                 shotID: shotID,
@@ -222,6 +224,13 @@ struct Job {
         case .sample, .blockout:
             return nil
         }
+    }
+
+    /// The project's built reference assets, beside a document at `<project>/.conceptstudio/shots.json`.
+    var referenceAssetFolder: URL? {
+        guard case let .document(path, _) = input else { return nil }
+        let project = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
+        return ReferenceAssetCatalog.folder(inProject: project)
     }
 
     /// Checks every option before anything is read, so a usage error never leaves a half-done export.

@@ -1,6 +1,6 @@
 """The service catalog: fixed argv builders over validated params (POD-SPEC §3, §4.1).
 
-Thirteen services, one ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
+Fourteen services, one ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
 passes two checks before anything is built:
 
 1. ``spec.params_model.model_validate(raw)``: shape, patterns and ranges, including the rules
@@ -49,7 +49,7 @@ from typing_extensions import TypedDict
 from . import availability
 from .artifacts import resolve_run_file
 from .checkpoints import checkpoint_step, latest_checkpoint
-from .errors import SECRET_FIELDS, AgentError
+from .errors import SECRET_FIELDS, AgentError, InvalidParams
 from .ltx_rules import check_preprocess
 from .musubi_rules import check_extra as check_musubi_extra
 from .settings import Paths, Settings
@@ -677,6 +677,14 @@ class UpscaleMediaParams(ServiceParams):
         return self
 
 
+class ReferenceAssetParams(ServiceParams):
+    """Build MiniMax H3 RefPack and v5 RefMod assets from staged media (build_reference_asset.py)."""
+
+    run_id: str = Field(pattern=RUN_ID_PATTERN)
+    upload: str = Field(pattern=NAME_PATTERN)
+    hf_token: Secret = None
+
+
 class PushLoraParams(ServiceParams):
     run_id: str = Field(pattern=RUN_ID_PATTERN)
     repo_id: str = Field(pattern=REPO_ID_PATTERN)
@@ -951,11 +959,19 @@ def parse_params(
         _validate_draw(params, paths)
     elif isinstance(params, UpscaleMediaParams):
         _validate_upscale(params, paths)
+    elif isinstance(params, ReferenceAssetParams):
+        _validate_reference_asset(params, paths)
     return params
 
 
 def _invalid(
-    model: RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams,
+    model: (
+        RunConfig
+        | GenerationParams
+        | DrawRegularizationParams
+        | UpscaleMediaParams
+        | ReferenceAssetParams
+    ),
     reason: str,
     loc: tuple[str, ...] = ("run_id",),
 ) -> NoReturn:
@@ -1023,6 +1039,37 @@ def _validate_draw(params: DrawRegularizationParams, paths: Paths) -> None:
     row = table["exact_row"](params.base_model, "aitoolkit")
     if row is None or not table["supports_regularization"](row, "generate"):
         _invalid(params, UNSUPPORTED_REGULARIZATION, ("regularization",))
+
+
+def _reference_asset_rules(paths: Paths) -> dict[str, Any]:
+    script = paths.scripts / "build_reference_asset.py"
+    if not script.is_file():
+        script = Path(__file__).resolve().parents[3] / "scripts/build_reference_asset.py"
+    return runpy.run_path(str(script))
+
+
+def _validate_reference_asset(params: ReferenceAssetParams, paths: Paths) -> None:
+    """A new run directory, and a finished stage holding a valid manifest.json and its media."""
+    if paths.run_dir(params.run_id).exists():
+        _invalid(params, "Choose a new run_id; existing outputs are kept")
+    try:
+        folder = upload_folder(paths, params.upload)
+        stage_bytes(folder)
+    except AgentError as error:
+        _invalid(params, error.message, ("upload",))
+    files = [p.name for p in folder.iterdir()] if folder.is_dir() else []
+    if not files:
+        _invalid(params, "Upload manifest.json and reference media first", ("upload",))
+    if any(name.endswith(".part") or name == INSTALLING for name in files):
+        _invalid(params, "Wait for every upload to finish", ("upload",))
+    manifest_path = folder / "manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        _invalid(params, "Upload manifest.json before building reference assets", ("upload",))
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        _reference_asset_rules(paths)["validate_manifest"](raw, input_dir=folder)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        _invalid(params, str(error), ("upload",))
 
 
 def _validate_upscale(params: UpscaleMediaParams, paths: Paths) -> None:
@@ -1640,6 +1687,39 @@ def _upscale_argv(params: ServiceParams, _gpus: list[int], paths: Paths) -> list
     ]
 
 
+def _reference_asset_prepare(params: ServiceParams, paths: Paths) -> None:
+    """Move the staged media and manifest into the run as inputs and save reference-asset.json."""
+    cfg = _as(params, ReferenceAssetParams)
+    run_dir = paths.run_dir(cfg.run_id)
+    with STAGING_LOCK:
+        folder = upload_folder(paths, cfg.upload)
+        stage_bytes(folder)
+        manifest_path = folder / "manifest.json"
+        if manifest_path.is_symlink() or not manifest_path.is_file():
+            raise InvalidParams("Upload manifest.json before building reference assets")
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+            _reference_asset_rules(paths)["validate_manifest"](raw, input_dir=folder)
+        except (OSError, json.JSONDecodeError, ValueError) as error:
+            raise InvalidParams(str(error)) from None
+        run_dir.mkdir(parents=True, exist_ok=False)
+        folder.rename(run_dir / "inputs")
+    (run_dir / "reference-asset.json").write_text(
+        json.dumps(cfg.model_dump(mode="json", exclude=set(SECRET_FIELDS)), indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _reference_asset_argv(params: ServiceParams, _gpus: list[int], paths: Paths) -> list[str]:
+    p = _as(params, ReferenceAssetParams)
+    return [
+        paths.venv_bin("aitoolkit", "python"),
+        str(paths.scripts / "build_reference_asset.py"),
+        "--run",
+        str(paths.run_dir(p.run_id)),
+    ]
+
+
 def _generation_argv(trainer: str) -> Callable[[ServiceParams, list[int], Paths], list[str]]:
     def build(params: ServiceParams, _gpus: list[int], paths: Paths) -> list[str]:
         p = _as(params, GenerationParams)
@@ -1836,6 +1916,20 @@ CATALOG: dict[str, ServiceSpec] = {
         run_id=_params_run_id,
         available=availability.upscale,
         missing="This image has no SeedVR2 GPU runtime. Rent a GPU with a current trainer image to upscale.",
+    ),
+    "build-reference-asset": ServiceSpec(
+        name="build-reference-asset",
+        params_model=ReferenceAssetParams,
+        gpus=(1, 1),
+        port=None,
+        argv=_reference_asset_argv,
+        cwd=_run_dir,
+        log_path=_trainer_log,
+        env=_trainer_env,
+        prepare=_reference_asset_prepare,
+        run_id=_params_run_id,
+        available=availability.reference_asset,
+        missing="This image has no MiniMax H3 VAE runtime. Rent a GPU with the AI Toolkit image to build reference assets.",
     ),
     "push-lora": ServiceSpec(
         name="push-lora",

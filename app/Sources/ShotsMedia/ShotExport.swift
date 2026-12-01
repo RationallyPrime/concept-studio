@@ -7,15 +7,22 @@ public struct ExportOptions: Sendable, Equatable {
     public var passes: Set<PassKind>
     /// Where the scene's plate images are: a project's `Shots/Plates`. A shot blocked over a plate needs it.
     public var plateFolder: URL?
+    /// Where built reference assets live: a project's `.conceptstudio/reference-assets`.
+    public var referenceAssetFolder: URL?
 
-    public init(passes: Set<PassKind>, plateFolder: URL? = nil) {
+    public init(passes: Set<PassKind>, plateFolder: URL? = nil, referenceAssetFolder: URL? = nil) {
         self.passes = passes
         self.plateFolder = plateFolder
+        self.referenceAssetFolder = referenceAssetFolder
     }
 
-    /// All four passes, with the plates of `project`.
+    /// All four passes, with the plates and built reference assets of `project`.
     public static func standard(inProject project: URL) -> ExportOptions {
-        ExportOptions(passes: Set(PassKind.allCases), plateFolder: PlateImages.folder(inProject: project))
+        ExportOptions(
+            passes: Set(PassKind.allCases),
+            plateFolder: PlateImages.folder(inProject: project),
+            referenceAssetFolder: ReferenceAssetCatalog.folder(inProject: project)
+        )
     }
 
     /// All four passes.

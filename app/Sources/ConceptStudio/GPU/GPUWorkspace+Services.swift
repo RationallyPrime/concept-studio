@@ -15,6 +15,7 @@ extension GPUWorkspace {
         "generate-musubi": "musubi generation",
         "draw-regularization": "Regularisation image generation",
         "upscale-media": "SeedVR2 upscaling",
+        "build-reference-asset": "Reference asset builder",
     ]
 
     /// The same explanation gates the visible action and its preflight before any inputs are sent.
@@ -62,6 +63,10 @@ extension GPUWorkspace {
 
     var upscaleServices: [String] {
         ["upscale-media"] + retainedCaptionServices
+    }
+
+    var referenceAssetServices: [String] {
+        ["build-reference-asset"] + retainedCaptionServices
     }
 
     func generationServices(_ trainer: String) -> [String] {

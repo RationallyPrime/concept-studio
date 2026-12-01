@@ -1,7 +1,15 @@
+import ConceptCore
 import SwiftUI
 
 struct PublishView: View {
     @Bindable var session: StudioSession
+    @State private var showingSceneBundle = false
+    @State private var referenceAssetSelection: ReferenceSelection?
+
+    private struct ReferenceSelection: Identifiable {
+        let id = UUID()
+        let concept: Concept
+    }
 
     var body: some View {
         ScrollView {
@@ -41,6 +49,8 @@ struct PublishView: View {
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
+                Divider()
+                referenceAssetsSection
                 StudioTermsHelp(terms: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel])
                 Text(
                     "Continue to Cloud GPU to choose one for training and review its price. "
@@ -82,6 +92,43 @@ struct PublishView: View {
         }
         .onAppear { session.preparePublishing() }
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }
+        .sheet(isPresented: $showingSceneBundle) { SceneBundleSheet(session: session) }
+        .sheet(item: $referenceAssetSelection) { ReferenceAssetSheet(session: session, concept: $0.concept) }
+    }
+
+    private var referenceAssetsSection: some View {
+        let concepts = session.project?.job.concepts ?? []
+        let builtCount = session.projectState.latestBuiltReferenceAssetsBySlug.count
+        return StudioSection(
+            title: "Reference assets & bundles",
+            subtitle: "Encode MiniMax H3 RefPack and v5 RefMod assets on an AI Toolkit cloud GPU (~5–15 s, "
+                + "no LoRA training), or merge built RefPacks into a scene bundle locally with zero GPU cost."
+        ) {
+            HStack(spacing: 10) {
+                Button("Reference assets & bundles…", systemImage: "shippingbox") {
+                    showingSceneBundle = true
+                }
+                .disabled(session.project == nil || session.busy)
+                if concepts.count == 1, let only = concepts.first {
+                    Button("Configure \(only.trigger)…", systemImage: "square.stack.3d.up") {
+                        referenceAssetSelection = ReferenceSelection(concept: only)
+                    }
+                    .disabled(session.busy || session.editing)
+                } else if concepts.count > 1 {
+                    Menu("Configure concept…", systemImage: "square.stack.3d.up") {
+                        ForEach(concepts, id: \.trigger) { concept in
+                            Button(concept.trigger) {
+                                referenceAssetSelection = ReferenceSelection(concept: concept)
+                            }
+                        }
+                    }
+                    .disabled(session.busy || session.editing)
+                }
+                if builtCount > 0 {
+                    PrintStateChip(state: .other("\(builtCount) built"))
+                }
+            }
+        }
     }
 
     private var publishActionNote: String {

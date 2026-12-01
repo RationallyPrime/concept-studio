@@ -15,6 +15,8 @@ struct ShotsShotInspector: View {
             Divider()
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.project?.directory)
             Divider()
+            ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.project?.directory)
+            Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
                 .help("Frames exported as still pictures to steer the video. The first and last frames always are.")
             ForEach(shot.guideFrames, id: \.self) { frame in
@@ -70,6 +72,9 @@ struct ShotsShotInspector: View {
                     )
                     .shotsAttention()
                 }
+                ForEach(brokenTagWarnings(for: prompt), id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.triangle").shotsAttention()
+                }
             } else {
                 Text("The written description of this shot that the H3 video model reads. It goes in the shot package.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -95,17 +100,42 @@ struct ShotsShotInspector: View {
         })
     }
 
+    private func currentReferenceMap(for scene: PrevisScene, shot: Shot) -> ShotReferenceMap? {
+        guard let directory = session.project?.directory else { return nil }
+        let map = ReferenceAssetCatalog.resolve(
+            scene: scene, shot: shot, in: ReferenceAssetCatalog.folder(inProject: directory)
+        )
+        return map.isEmpty ? nil : map
+    }
+
+    private func brokenTagWarnings(for prompt: ShotPrompt) -> [String] {
+        guard let scene = store.currentScene else { return [] }
+        let map = currentReferenceMap(for: scene, shot: shot)
+        return ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: map)
+    }
+
     private func writePrompt() {
         guard promptTask == nil else { return }
         promptTask = Task { @MainActor in
             defer { promptTask = nil }
             do {
-                try await ShotsPromptAction.write(store: store) { facts in
-                    if session.demoMode || session.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return ShotPromptCompiler.template(facts)
+                try await ShotsPromptAction.write(
+                    store: store,
+                    facts: { scene, shotID, catalog in
+                        let targetShot = scene.shots.first { $0.id == shotID }
+                        let map = targetShot.flatMap { currentReferenceMap(for: scene, shot: $0) }
+                        return try ShotPromptCompiler.facts(
+                            scene: scene, shotID: shotID, catalog: catalog, referenceMap: map
+                        )
+                    },
+                    writer: { facts in
+                        if session.demoMode || session.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .isEmpty {
+                            return ShotPromptCompiler.template(facts)
+                        }
+                        return try await ShotPromptCompiler.write(facts, endpoint: session.endpoint())
                     }
-                    return try await ShotPromptCompiler.write(facts, endpoint: session.endpoint())
-                }
+                )
                 AccessibilityNotification.Announcement("H3 prompt written.").post()
             } catch is CancellationError {
                 // Cancellation intentionally leaves the previous prompt intact.

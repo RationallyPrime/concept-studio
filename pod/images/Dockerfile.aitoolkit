@@ -76,6 +76,7 @@ RUN set -eux \
  && $PIP $TORCH "torchcodec==${TORCHCODEC_VERSION}+${AI_TOOLKIT_CUDA}" \
       --find-links https://whl.natten.org "${NATTEN_SPEC}" "${FLASH_ATTN_WHEEL}" \
  && /opt/venvs/aitoolkit/bin/python -c "import torch, flash_attn, natten, torchcodec, diffusers, transformers; v = torch.__version__; assert v == '${TORCH_VERSION}+${AI_TOOLKIT_CUDA}', v; print('torch', v, 'flash_attn', flash_attn.__version__, 'natten', natten.__version__, 'torchcodec', torchcodec.__version__, 'diffusers', diffusers.__version__, 'transformers', transformers.__version__)" \
+ && PYTHONPATH=/opt/ai-toolkit /opt/venvs/aitoolkit/bin/python -c "from extensions_built_in.diffusion_models.minimax_h3.src.vae import MiniMaxH3VideoVAE; from extensions_built_in.diffusion_models.minimax_h3.src.audio_vae import MiniMaxH3AudioVAE; print('H3 VAEs:', MiniMaxH3VideoVAE.__name__, MiniMaxH3AudioVAE.__name__)" \
  && uv pip freeze --python /opt/venvs/aitoolkit/bin/python > /opt/venvs/aitoolkit/freeze.txt
 
 # SeedVR2 keeps its small dependencies isolated and reuses this trainer's PyTorch/CUDA.

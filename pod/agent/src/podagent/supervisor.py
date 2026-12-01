@@ -46,6 +46,7 @@ from .catalog import (
     RUN_JSON,
     DrawRegularizationParams,
     GenerationParams,
+    ReferenceAssetParams,
     RunConfig,
     ServiceSpec,
     UpscaleMediaParams,
@@ -453,7 +454,12 @@ class Supervisor:
         new_run_dir = None
         previous_run_files: dict[Path, bytes | None] = {}
         if isinstance(
-            parsed, RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams
+            parsed,
+            RunConfig
+            | GenerationParams
+            | DrawRegularizationParams
+            | UpscaleMediaParams
+            | ReferenceAssetParams,
         ):
             run_dir = paths.run_dir(parsed.run_id)
             if not run_dir.exists():
@@ -516,7 +522,7 @@ class Supervisor:
                 if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                     release_stage(paths, parsed.local_name)
                 if new_run_dir is not None:
-                    if isinstance(parsed, UpscaleMediaParams):
+                    if isinstance(parsed, UpscaleMediaParams | ReferenceAssetParams):
                         with STAGING_LOCK:
                             stage = upload_folder(paths, parsed.upload)
                             if stage.exists():
