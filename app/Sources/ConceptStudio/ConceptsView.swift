@@ -152,7 +152,7 @@ struct ConceptsView: View {
                         referenceAssetSelection = ReferenceSelection(concept: concept)
                     }
                     .disabled(session.busy || session.editing)
-                    PrintStateChip(state: .other(refConfig.role.shortLabel))
+                    PrintStateChip(state: .other(refConfig.role.displayName))
                     if let built {
                         PrintStateChip(state: .other("Built · \(built.totalRefPackTokens) tok"))
                     }

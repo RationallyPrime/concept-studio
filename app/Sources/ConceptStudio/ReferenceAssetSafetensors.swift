@@ -1,177 +1,7 @@
 import ConceptCore
 import CryptoKit
 import Foundation
-
-struct SafetensorsTensor: Equatable, Sendable {
-    let dtype: String
-    let shape: [Int]
-    let data: Data
-
-    static func elementSize(for dtype: String) -> Int? {
-        switch dtype {
-        case "BOOL", "U8", "I8", "F8_E5M2", "F8_E4M3": 1
-        case "I16", "U16", "F16", "BF16": 2
-        case "I32", "U32", "F32": 4
-        case "I64", "U64", "F64": 8
-        default: nil
-        }
-    }
-
-    static func expectedByteCount(dtype: String, shape: [Int]) throws -> Int {
-        guard let unit = elementSize(for: dtype) else {
-            throw StudioError.message("Unsupported safetensors dtype ‘\(dtype)’.")
-        }
-        var count = 1
-        for dim in shape {
-            guard dim >= 0 else { throw StudioError.message("Safetensors shape contains negative dimension \(dim).") }
-            let (product, overflow) = count.multipliedReportingOverflow(by: dim)
-            guard !overflow else { throw StudioError.message("Safetensors tensor shape overflows addressable memory.") }
-            count = product
-        }
-        let (bytes, overflow) = count.multipliedReportingOverflow(by: unit)
-        guard !overflow else { throw StudioError.message("Safetensors tensor byte size overflows addressable memory.") }
-        return bytes
-    }
-}
-
-struct SafetensorsFile: Equatable, Sendable {
-    static let maxHeaderBytes: UInt64 = 100_000_000
-
-    var metadata: [String: String] = [:]
-    var tensors: [String: SafetensorsTensor] = [:]
-
-    static func read(from url: URL) throws -> SafetensorsFile {
-        try read(from: Data(contentsOf: url, options: .mappedIfSafe))
-    }
-
-    static func read(from data: Data) throws -> SafetensorsFile {
-        guard data.count >= 8 else {
-            throw StudioError.message("File is too short to be a valid safetensors container.")
-        }
-        var headerLengthLE: UInt64 = 0
-        _ = withUnsafeMutableBytes(of: &headerLengthLE) { dst in
-            data.copyBytes(to: dst, from: 0 ..< 8)
-        }
-        let headerLength = UInt64(littleEndian: headerLengthLE)
-        guard headerLength > 0, headerLength <= maxHeaderBytes, headerLength <= UInt64(data.count - 8) else {
-            throw StudioError.message("Safetensors header length is invalid or truncated.")
-        }
-        let headerEnd = 8 + Int(headerLength)
-        guard let header = try JSONValue(parsing: data.subdata(in: 8 ..< headerEnd)).objectValue else {
-            throw StudioError.message("Safetensors header is not a JSON object.")
-        }
-        let payloadLength = data.count - headerEnd
-        let metadata = try parseMetadata(from: header)
-        let tensors = try parseTensors(from: header, data: data, payloadStart: headerEnd, payloadLength: payloadLength)
-        return SafetensorsFile(metadata: metadata, tensors: tensors)
-    }
-
-    func serialized() throws -> Data {
-        var header = JSONObject()
-        if !metadata.isEmpty {
-            let pairs = metadata.keys.sorted().map { ($0, JSONValue.string(metadata[$0] ?? "")) }
-            header["__metadata__"] = .object(JSONObject(pairs))
-        }
-        let sortedKeys = tensors.keys.sorted()
-        var totalBytes = 0
-        for key in sortedKeys {
-            guard let tensor = tensors[key] else { continue }
-            let expected = try SafetensorsTensor.expectedByteCount(dtype: tensor.dtype, shape: tensor.shape)
-            guard tensor.data.count == expected else {
-                throw StudioError.message(
-                    "Tensor ‘\(key)’ byte count (\(tensor.data.count)) does not match \(tensor.dtype) \(tensor.shape)."
-                )
-            }
-            totalBytes += expected
-        }
-        var payload = Data(capacity: totalBytes)
-        var offset = 0
-        for key in sortedKeys {
-            guard let tensor = tensors[key] else { continue }
-            let start = offset
-            let end = start + tensor.data.count
-            offset = end
-            header[key] = .object([
-                "dtype": .string(tensor.dtype),
-                "shape": .array(tensor.shape.map(JSONValue.int)),
-                "data_offsets": .array([.int(start), .int(end)]),
-            ])
-            payload.append(tensor.data)
-        }
-        var headerBytes = JSONValue.object(header).pythonDumpsData()
-        let remainder = headerBytes.count % 8
-        if remainder != 0 { headerBytes.append(contentsOf: [UInt8](repeating: 0x20, count: 8 - remainder)) }
-        var headerLenLE = UInt64(headerBytes.count).littleEndian
-        var output = Data(capacity: 8 + headerBytes.count + payload.count)
-        withUnsafeBytes(of: &headerLenLE) { output.append(contentsOf: $0) }
-        output.append(headerBytes)
-        output.append(payload)
-        return output
-    }
-
-    func write(to url: URL) throws {
-        try AtomicFile.write(serialized(), to: url)
-    }
-
-    private static func parseMetadata(from header: JSONObject) throws -> [String: String] {
-        guard let metaValue = header["__metadata__"] else { return [:] }
-        guard let metaObject = metaValue.objectValue else {
-            throw StudioError.message("Safetensors __metadata__ must be a JSON object.")
-        }
-        var result: [String: String] = [:]
-        for (key, value) in metaObject.pairs {
-            guard let text = value.stringValue else {
-                throw StudioError.message("Safetensors metadata entry ‘\(key)’ must be a string.")
-            }
-            result[key] = text
-        }
-        return result
-    }
-
-    private static func parseTensors(
-        from header: JSONObject,
-        data: Data,
-        payloadStart: Int,
-        payloadLength: Int
-    ) throws -> [String: SafetensorsTensor] {
-        struct Span { let key: String; let start: Int; let end: Int }
-        var spans: [Span] = []
-        var tensors: [String: SafetensorsTensor] = [:]
-        for (key, value) in header.pairs where key != "__metadata__" {
-            guard let info = value.objectValue,
-                  let dtype = info["dtype"]?.stringValue,
-                  let shapeValues = info["shape"]?.arrayValue,
-                  let offsets = info["data_offsets"]?.arrayValue, offsets.count == 2,
-                  let start = offsets[0].intValue, let end = offsets[1].intValue else {
-                throw StudioError.message("Malformed tensor descriptor ‘\(key)’ in safetensors header.")
-            }
-            let shape = try shapeValues.map { item -> Int in
-                guard let dim = item.intValue else {
-                    throw StudioError.message("Non-integer dimension in tensor ‘\(key)’.")
-                }
-                return dim
-            }
-            let expectedBytes = try SafetensorsTensor.expectedByteCount(dtype: dtype, shape: shape)
-            guard start >= 0, end >= start, end <= payloadLength, (end - start) == expectedBytes else {
-                throw StudioError.message("Out-of-bounds or mismatched data_offsets for tensor ‘\(key)’.")
-            }
-            spans.append(Span(key: key, start: start, end: end))
-            tensors[key] = SafetensorsTensor(
-                dtype: dtype,
-                shape: shape,
-                data: data.subdata(in: (payloadStart + start) ..< (payloadStart + end))
-            )
-        }
-        var cursor = 0
-        for span in spans.sorted(by: { ($0.start, $0.end) < ($1.start, $1.end) }) {
-            guard span.start >= cursor else {
-                throw StudioError.message("Overlapping tensor payload offsets at ‘\(span.key)’.")
-            }
-            cursor = span.end
-        }
-        return tensors
-    }
-}
+import ShotsMedia
 
 struct SceneBundleEntryInput: Equatable, Sendable {
     let fileURL: URL
@@ -313,17 +143,17 @@ enum ReferenceAssetSafetensors {
     }
 
     static func visualTokens(forLatentShape shape: [Int]) -> Int {
-        if shape.count == 5 {
-            return max(0, shape[2]) * ((max(0, shape[3]) + 1) / 2) * ((max(0, shape[4]) + 1) / 2)
+        guard (4 ... 5).contains(shape.count) else { return 0 }
+        let patch = H3ReferenceBudget.shared.latentPatchEdge
+        func patches(_ edge: Int) -> Int {
+            (max(0, edge) + patch - 1) / patch
         }
-        if shape.count == 4 {
-            return ((max(0, shape[2]) + 1) / 2) * ((max(0, shape[3]) + 1) / 2)
-        }
-        return 0
+        let t = shape.count == 5 ? max(0, shape[2]) : 1
+        return t * patches(shape[shape.count - 2]) * patches(shape[shape.count - 1])
     }
 
     static func audioTokens(forLatentShape shape: [Int]) -> Int {
-        shape.count == 4 ? max(0, shape[3]) * 2 : 0
+        shape.count == 4 ? max(0, shape[3]) * H3ReferenceBudget.shared.audioTokensPerTick : 0
     }
 }
 
@@ -342,9 +172,11 @@ private extension ReferenceAssetSafetensors {
     struct AssignedGroup {
         let index: Int
         let pack: LoadedPack
-        let role: RefPackRole
-        let roleID: Int
-        let subjectID: Int?
+        var role: RefPackRole {
+            pack.input.role
+        }
+
+        let number: ReferenceGroupNumbering.Group
     }
 
     static func defaultBundleName(for outputURL: URL) -> String {
@@ -444,29 +276,14 @@ private extension ReferenceAssetSafetensors {
     }
 
     static func assignIdentifiers(_ packs: [LoadedPack]) -> [AssignedGroup] {
-        var usedSubjects = Set<Int>()
-        var usedRoles: [RefPackRole: Set<Int>] = [:]
+        var numbering = ReferenceGroupNumbering()
         return packs.enumerated().map { index, pack in
-            let role = pack.input.role
-            let used = role == .subject ? usedSubjects : (usedRoles[role] ?? [])
-            let roleID = firstFreePositive(excluding: used)
-            var subjectID: Int?
-            if role.isSubjectRole {
-                let sid = role == .subject ? roleID : firstFreePositive(excluding: usedSubjects)
-                subjectID = sid
-                usedSubjects.insert(sid)
-            }
-            usedRoles[role, default: []].insert(roleID)
-            return AssignedGroup(index: index, pack: pack, role: role, roleID: roleID, subjectID: subjectID)
+            AssignedGroup(
+                index: index,
+                pack: pack,
+                number: numbering.next(role: pack.input.role, entries: pack.entryKinds)
+            )
         }
-    }
-
-    static func firstFreePositive(excluding used: Set<Int>) -> Int {
-        var candidate = 1
-        while used.contains(candidate) {
-            candidate += 1
-        }
-        return candidate
     }
 
     static func combinedTargetFamily(for groups: [AssignedGroup]) -> String {
@@ -495,7 +312,7 @@ private extension ReferenceAssetSafetensors {
             }
             var obj: JSONObject = [
                 "role": .string(group.role.rawValue),
-                "role_id": .int(group.roleID),
+                "role_id": .int(group.number.roleID),
                 "name": .string(group.pack.name),
                 "entries": .array(savedEntries),
                 "source_target": .string(group.pack.sourceTarget),
@@ -503,7 +320,7 @@ private extension ReferenceAssetSafetensors {
                 "source_file": .string(group.pack.input.sourceFile ?? group.pack.input.fileURL.lastPathComponent),
                 "target": .string(group.pack.target),
             ]
-            if let subjectID = group.subjectID { obj["subject_id"] = .int(subjectID) }
+            if let subjectID = group.number.subjectID { obj["subject_id"] = .int(subjectID) }
             return .object(obj)
         }
         let manifest: JSONValue = .object([
@@ -518,43 +335,33 @@ private extension ReferenceAssetSafetensors {
     static func buildReferenceMap(
         assigned: [AssignedGroup], family: String, bundleName: String, dropped: Int
     ) -> SceneReferenceMap {
-        var entryLabels: [String: String] = [:]
-        var counters: [RefPackMediaKind: Int] = [.image: 0, .video: 0, .audio: 0]
         var visualTokens = 0
         var audioTokens = 0
-        var groupTokens = [Int](repeating: 0, count: assigned.count)
-        for kind in [RefPackMediaKind.image, .video, .audio] {
-            for group in assigned {
-                for (ei, entryKind) in group.pack.entryKinds.enumerated() where entryKind == kind {
-                    let count = (counters[kind] ?? 0) + 1
-                    counters[kind] = count
-                    let prefix = kind == .image ? "Picture" : (kind == .video ? "Video" : "Audio")
-                    entryLabels["\(group.index):\(ei)"] = "<\(prefix) \(count)>"
-                    let tokens = entryTokenCount(entry: group.pack.entries[ei], kind: kind, file: group.pack.file)
-                    groupTokens[group.index] += tokens
-                    if kind == .audio { audioTokens += tokens } else { visualTokens += tokens }
-                }
-            }
-        }
         let ordered = assigned.sorted {
-            ($0.role.presentationRank, $0.subjectID ?? $0.roleID, $0.index)
-                < ($1.role.presentationRank, $1.subjectID ?? $1.roleID, $1.index)
+            ($0.role.presentationBucket, $0.number.subjectID ?? $0.number.roleID, $0.index)
+                < ($1.role.presentationBucket, $1.number.subjectID ?? $1.number.roleID, $1.index)
         }
         var groupMaps: [SceneReferenceGroupMap] = []
         var reportLines: [String] = []
         for group in ordered {
-            let mediaTags = (0 ..< group.pack.entries.count).compactMap { entryLabels["\(group.index):\($0)"] }
+            let mediaTags = group.number.tags
+            var groupTokens = 0
+            for (entry, kind) in zip(group.pack.entries, group.pack.entryKinds) {
+                let tokens = entryTokenCount(entry: entry, kind: kind, file: group.pack.file)
+                groupTokens += tokens
+                if kind == .audio { audioTokens += tokens } else { visualTokens += tokens }
+            }
             let labels = formatGroupLabels(group: group, mediaTags: mediaTags)
             reportLines.append(labels.line)
             groupMaps.append(SceneReferenceGroupMap(
-                role: group.role, roleID: group.roleID, subjectID: group.subjectID, name: group.pack.name,
+                role: group.role, roleID: group.number.roleID, subjectID: group.number.subjectID, name: group.pack.name,
                 slug: group.pack.input.slug, description: group.pack.input.description,
                 sourceFile: group.pack.input.sourceFile ?? group.pack.input.fileURL.lastPathComponent,
                 primaryTag: labels.primary, roleAlias: labels.alias, mediaTags: mediaTags,
-                entryKinds: group.pack.entryKinds, tokens: groupTokens[group.index]
+                entryKinds: group.pack.entryKinds, tokens: groupTokens
             ))
         }
-        let hasAudio = (counters[.audio] ?? 0) > 0
+        let hasAudio = assigned.contains { $0.pack.entryKinds.contains(.audio) }
         return SceneReferenceMap(
             schemaVersion: 1, bundleName: bundleName, target: family, deduplicatedCount: dropped,
             groups: groupMaps, visualTokens: visualTokens, audioTokens: audioTokens,
@@ -577,21 +384,19 @@ private extension ReferenceAssetSafetensors {
     ) -> (primary: String, alias: String?, line: String) {
         let joined = mediaTags.joined(separator: ", ")
         switch group.role {
-        case .character:
-            let alias = "<Character \(group.roleID)>", primary = "<Subject \(group.subjectID ?? group.roleID)>"
-            return (primary, alias, "\(alias) -> \(primary): \(group.pack.name) -> \(joined)")
-        case .item:
-            let alias = "<Item \(group.roleID)>", primary = "<Subject \(group.subjectID ?? group.roleID)>"
+        case .character, .item:
+            let alias = "<\(group.role.displayName) \(group.number.roleID)>"
+            let primary = "<Subject \(group.number.subjectID ?? group.number.roleID)>"
             return (primary, alias, "\(alias) -> \(primary): \(group.pack.name) -> \(joined)")
         case .subject:
-            let primary = "<Subject \(group.subjectID ?? group.roleID)>"
-            return (primary, nil, "subject \(group.roleID): \(group.pack.name) -> \(joined)")
+            let primary = "<Subject \(group.number.subjectID ?? group.number.roleID)>"
+            return (primary, nil, "subject \(group.number.roleID): \(group.pack.name) -> \(joined)")
         case .outfit, .location, .style, .motion:
-            let alias = "<\(group.role.shortLabel) \(group.roleID)>"
+            let alias = "<\(group.role.displayName) \(group.number.roleID)>"
             return (alias, alias, "\(alias): \(group.pack.name) -> \(joined)")
         case .video, .audio, .reference:
-            let primary = mediaTags.first ?? "\(group.role.rawValue) \(group.roleID)"
-            return (primary, nil, "\(group.role.rawValue) \(group.roleID): \(group.pack.name) -> \(joined)")
+            let primary = mediaTags.first ?? "\(group.role.rawValue) \(group.number.roleID)"
+            return (primary, nil, "\(group.role.rawValue) \(group.number.roleID): \(group.pack.name) -> \(joined)")
         }
     }
 }
