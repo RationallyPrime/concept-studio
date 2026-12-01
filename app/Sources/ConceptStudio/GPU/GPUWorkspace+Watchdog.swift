@@ -307,7 +307,7 @@ extension GPUWorkspace {
             if status.estimatedSpentUSD.isFinite, status.estimatedSpentUSD > estimatedPodCost {
                 saved.accruedGPUCostUSD = status.estimatedSpentUSD
                 saved.lastObservedGPUCostUSD = max(saved.lastObservedGPUCostUSD ?? 0, status.estimatedSpentUSD)
-                saved.started = Date()
+                saved.started = billingDate()
                 saved.lastObservedRunningAt = saved.started
             }
             if status.outputsUnsettled { saved.adoptedOutputsUnsettled = true }

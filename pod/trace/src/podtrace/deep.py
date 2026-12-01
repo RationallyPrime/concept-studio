@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from contextlib import suppress
 from typing import Any
 
 _TOOL_NAMES = ("podtrace",)
@@ -117,10 +118,8 @@ def leave(rec: Any, exc: BaseException | None = None) -> None:
         ctl = runtime.state.control
         if (ctl is None or not ctl.deep) and _tool[0] is not None:
             for code in list(_codes):
-                try:  # noqa: SIM105
+                with suppress(Exception):
                     _mon().set_local_events(_tool[0], code, 0)
-                except Exception:
-                    pass
             _codes.clear()
 
 
@@ -242,10 +241,8 @@ def _reset() -> None:
     """Forget every bound frame and release local events (tests)."""
     if _tool[0] is not None:
         for code in list(_codes):
-            try:  # noqa: SIM105
+            with suppress(Exception):
                 _mon().set_local_events(_tool[0], code, 0)
-            except Exception:
-                pass
     _codes.clear()
     _frames.clear()
     _active.clear()

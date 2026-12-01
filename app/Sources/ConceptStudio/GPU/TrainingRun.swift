@@ -284,7 +284,7 @@ extension GPUWorkspace {
     }
 
     var estimatedPodCost: Double {
-        estimatedPodCost(at: Date())
+        estimatedPodCost(at: billingDate())
     }
 
     func estimatedPodCost(at now: Date) -> Double {

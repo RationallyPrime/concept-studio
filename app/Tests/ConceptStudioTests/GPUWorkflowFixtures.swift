@@ -382,12 +382,13 @@ func makeWorkspace(
     downloader: any FileDownloading = FakeDownloader([:]), sleep: SleepCounter = SleepCounter(),
     readAgentToken: @escaping (String) throws -> String? = { _ in nil },
     saveAgentToken: @escaping (String, String) throws -> Void = { _, _ in },
-    deleteAgentToken: @escaping (String) throws -> Void = { _ in }
+    deleteAgentToken: @escaping (String) throws -> Void = { _ in },
+    billingDate: @escaping () -> Date = Date.init
 ) -> GPUWorkspace {
     let workspace = GPUWorkspace(
         demoMode: false, transport: transport, preferences: preferences, readAgentToken: readAgentToken,
         saveAgentToken: saveAgentToken, deleteAgentToken: deleteAgentToken, downloader: downloader,
-        uploader: RecordingUploader(), keepAwake: sleep.assertion
+        uploader: RecordingUploader(), keepAwake: sleep.assertion, billingDate: billingDate
     )
     // These service fixtures test training lifecycle without a project captioner/class-image generation.
     workspace.regularizationOn = false

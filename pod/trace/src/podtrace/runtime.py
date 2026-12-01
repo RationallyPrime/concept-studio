@@ -23,6 +23,7 @@ import random
 import sys
 import threading
 import time
+from contextlib import suppress
 from typing import Any
 
 from . import __version__, deep
@@ -90,10 +91,8 @@ _comp: list[Any] = [None]
 
 
 def _stderr(msg: str) -> None:
-    try:  # noqa: SIM105
+    with suppress(Exception):
         sys.stderr.write(f"podtrace: {msg}\n")
-    except Exception:
-        pass
 
 
 # --------------------------------------------------------------------------------- configuration
@@ -190,7 +189,7 @@ def _reset() -> None:
     """Return to the state before ``configure`` (tests; also drops the poller thread)."""
     state.stop.set()
     state.on = False
-    state.__init__()  # type: ignore[misc]
+    state.__init__()
     _comp[0] = None
     deep._reset()
 
@@ -213,10 +212,8 @@ def report_error(kind: str, exc: BaseException | str) -> None:
     state.error_marked.add(kind)
     text = f"{type(exc).__name__}: {exc}" if isinstance(exc, BaseException) else str(exc)
     _stderr(f"recorder error ({kind}): {text[:200]}")
-    try:  # noqa: SIM105
+    with suppress(Exception):
         _emit_mark(_CTX.get(), "podtrace.error", {"error": kind, "msg": text[:300]})
-    except Exception:
-        pass
 
 
 def _thread_alias() -> int:
@@ -331,10 +328,8 @@ def _close_run() -> None:
         return
     for kind, n in state.errors.items():
         if n > 1:
-            try:  # noqa: SIM105
+            with suppress(Exception):
                 _emit_mark(None, "podtrace.error.count", {"error": kind, "count": n})
-            except Exception:
-                pass
     if state.jsonl is not None:
         state.jsonl.flush()
         _write_meta()
@@ -1062,10 +1057,8 @@ def _decorator_for(site: Site) -> Any:
 
 
 def _mark_wrapper(wrapper: Any, site: Site) -> Any:
-    try:  # noqa: SIM105
+    with suppress(Exception):
         wrapper.__podtrace__ = site.name
-    except Exception:
-        pass
     return wrapper
 
 
