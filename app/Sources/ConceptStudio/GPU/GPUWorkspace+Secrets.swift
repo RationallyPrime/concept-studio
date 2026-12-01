@@ -46,14 +46,14 @@ extension GPUWorkspace {
         return PodCredentials(env: env, agentSecret: agentSecret)
     }
 
-    var podImage: String {
-        let captioning = rentsCaptionServer || keepCaptionServer
-            || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
-        let image = StudioSession.defaultPodImageName + (captioning ? Self.captioningTagSuffix : "")
-        return image.replacingOccurrences(of: "{trainer}", with: trainer)
+    var podTemplateID: String {
+        get throws {
+            let captioning = rentsCaptionServer || keepCaptionServer
+                || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
+            return try PodTemplates.id(trainer: trainer, captioning: captioning)
+        }
     }
 
-    nonisolated static let captioningTagSuffix = "-captioning"
     nonisolated static let noCaptionServer = "This cloud GPU was rented without the caption server. "
         + "Use hosted captioning, or rent a cloud GPU for captioning from the Captioning screen."
 
@@ -67,7 +67,7 @@ extension GPUWorkspace {
             env["PODAGENT_WORKSPACE_BYTES"] = String(Int64(volume?.size ?? RunPodProvider.podDiskGB) * 1_000_000_000)
             return try await provider.create(PodCreation(
                 name: PodNaming.name(project: projectFolder?.lastPathComponent ?? ""),
-                offer: offer, count: gpuCount, image: podImage,
+                offer: offer, count: gpuCount, templateID: podTemplateID,
                 minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env
             ))
         } catch {

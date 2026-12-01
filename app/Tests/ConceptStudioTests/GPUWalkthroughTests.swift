@@ -72,7 +72,7 @@ struct GPUWalkthroughTests {
         }
     }
 
-    @MainActor @Test func blankImageChoiceUsesThePublishedDefaultAtRental() async throws {
+    @MainActor @Test func blankImageChoiceRentsFromThePublishedTemplate() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let transport = UnreachableAgentTransport()
@@ -83,8 +83,7 @@ struct GPUWalkthroughTests {
         await workspace.rent()
         workspace.monitorTask?.cancel()
         let body = try #require(await transport.createBodies.first)
-        #expect(body["image"]?.stringValue == StudioSession.defaultPodImageName
-            .replacingOccurrences(of: "{trainer}", with: "aitoolkit"))
+        #expect(body["templateId"]?.stringValue == "mfelia91ws")
         #expect(workspace.imageName.isEmpty)
         await workspace.stopEverything()
     }

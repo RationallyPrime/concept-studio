@@ -193,7 +193,7 @@ struct PodCreation {
     let name: String
     let offer: GPUOffer
     let count: Int
-    let image: String
+    let templateID: String
     let minCudaVersion: String
     let volume: GPUVolume?
     let env: [String: String]
@@ -291,7 +291,7 @@ struct RunPodProvider: GPUProvider {
             throw StudioError.message("Saved storage works only with Secure Cloud GPUs. Choose a Secure Cloud GPU.")
         }
         var payload: JSONObject = [
-            "name": .string(request.name), "image": .string(request.image),
+            "name": .string(request.name), "templateId": .string(request.templateID),
             "cloud": .string(request.offer.cloud.rawValue),
             "gpu": .object([
                 "id": .string(request.offer.gpuID),
@@ -529,7 +529,7 @@ actor DemoGPUProvider: GPUProvider {
         let pod = RentedPod(
             id: "demo-\(nextID)", status: "RUNNING",
             cost: request.offer.price * Double(request.count), gpu: .init(count: request.count),
-            name: request.name, cloud: request.offer.cloud.rawValue, image: request.image
+            name: request.name, cloud: request.offer.cloud.rawValue
         )
         pods[pod.id] = pod
         return pod
