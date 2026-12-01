@@ -345,19 +345,42 @@ extension GPUWorkspace {
             throw StudioError.message("The cloud GPU returned no files for reference asset build \(runID).")
         }
         let destination = ReferenceAssetPaths.buildFolder(slug: slug, buildID: runID, in: projectDirectory)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        // Download into a hidden sibling, which the Shots catalog skips, and publish it with one rename
+        // once the receipt and every artifact it lists have arrived. A cancelled or failed download then
+        // never replaces the previous complete build with a partial one.
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(runID).partial", isDirectory: true)
+        let manager = FileManager.default
+        try? manager.removeItem(at: staging)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
         var downloaded: [String] = []
-        for (index, file) in files.enumerated() {
+        let receipt: ReferenceAssetReceipt
+        do {
+            for (index, file) in files.enumerated() {
+                try Task.checkCancellation()
+                progress("Downloading \(file.path) (\(index + 1) of \(files.count))…")
+                try await download(file, runID: runID, into: staging, agent: agent)
+                downloaded.append(file.path)
+            }
+            let receiptURL = staging.appendingPathComponent("receipt.json")
+            guard manager.fileExists(atPath: receiptURL.path) else {
+                throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
+            }
+            receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: Data(contentsOf: receiptURL))
+            guard !receipt.artifacts.isEmpty else {
+                throw StudioError.message("Reference asset build \(runID) listed no artifacts.")
+            }
+            for artifact in receipt.artifacts
+                where !manager.fileExists(atPath: staging.appendingPathComponent(artifact.path).path) {
+                throw StudioError.message("Reference asset build \(runID) is missing \(artifact.path).")
+            }
             try Task.checkCancellation()
-            progress("Downloading \(file.path) (\(index + 1) of \(files.count))…")
-            try await download(file, runID: runID, into: destination, agent: agent)
-            downloaded.append(file.path)
+            try? manager.removeItem(at: destination)
+            try manager.moveItem(at: staging, to: destination)
+        } catch {
+            try? manager.removeItem(at: staging)
+            throw error
         }
-        let receiptURL = destination.appendingPathComponent("receipt.json")
-        guard FileManager.default.fileExists(atPath: receiptURL.path) else {
-            throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
-        }
-        let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: Data(contentsOf: receiptURL))
         return ReferenceAssetBuildOutcome(
             buildID: runID, slug: slug,
             relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: slug, buildID: runID),
@@ -397,7 +420,7 @@ extension StudioSession {
         config: ConceptReferenceConfig,
         in project: StudioProject
     ) throws -> ReferenceAssetBuildRequest {
-        let slug = ReferenceAssetSlug.sanitize(concept.trigger)
+        let slug = try ReferenceAssetSlug.forConcept(concept.trigger, among: project.job.concepts)
         let visualInputs: [ReferenceAssetBuildInput]
         if config.role == .audio {
             visualInputs = []

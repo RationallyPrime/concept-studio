@@ -398,7 +398,7 @@ def test_video_refpack_and_refmod_alignment(
         run_dir,
         workspace=tmp_path / "workspace",
         vae_factory=lambda *_, **__: (FakeVideoVAE(), None),
-        video_loader=lambda _p: (synthetic_frames, 30.0),
+        video_loader=lambda _p, **_: (synthetic_frames, 30.0),
         device="cpu",
     )
 
@@ -674,7 +674,7 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
         vid_run,
         workspace=tmp_path / "workspace",
         vae_factory=lambda *_, **__: (FakeVideoVAE(), None),
-        video_loader=lambda _p: (torch.rand(22, 480, 640, 3, dtype=torch.float32), 24.0),
+        video_loader=lambda _p, **_: (torch.rand(22, 480, 640, 3, dtype=torch.float32), 24.0),
         device="cpu",
     )
 
@@ -781,6 +781,68 @@ def test_parse_rate_and_stream_rotation_helpers() -> None:
     assert builder._stream_rotation_degrees({}) == 0
 
 
+def _fake_ffmpeg(raw: bytes, commands: list[list[str]] | None = None) -> Any:
+    """A stand-in for `subprocess.Popen` running ffmpeg that writes `raw` to stdout."""
+    import io
+
+    class FakePopen:
+        def __init__(self, argv: list[str], **_kwargs: Any) -> None:
+            if commands is not None:
+                commands.append(argv)
+            self.stdout = io.BytesIO(raw)
+            self.stderr = io.BytesIO(b"")
+            self.returncode = 0
+
+        def __enter__(self) -> FakePopen:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+        def kill(self) -> None:
+            return None
+
+    return FakePopen
+
+
+@requires_torch
+def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 4K clip decodes near the reference size, not at full resolution."""
+    from types import SimpleNamespace
+
+    clip = tmp_path / "uhd.mp4"
+    clip.write_bytes(b"mp4")
+    probe_json = json.dumps(
+        {"streams": [{"width": 3840, "height": 2160, "avg_frame_rate": "24/1"}]}
+    )
+    targets = [
+        builder.refmod_dims(3840, 2160, 1024),
+        builder.refpack_dims(3840, 2160, 0.3, short_edge=None),
+    ]
+    out_w, out_h = builder.video_decode_size(3840, 2160, targets)
+    assert all(tw <= out_w and th <= out_h for tw, th in targets)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        builder.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
+    )
+    monkeypatch.setattr(
+        builder.subprocess, "Popen", _fake_ffmpeg(bytes(2 * out_w * out_h * 3), commands)
+    )
+    frames, _ = builder.load_video_tensor(
+        clip, decode_size=lambda w, h: builder.video_decode_size(w, h, targets)
+    )
+    assert tuple(frames.shape) == (2, out_h, out_w, 3)
+    assert f"scale={out_w}:{out_h}:flags=lanczos" in commands[0]
+    # The final sizes come from the source dimensions, not the reduced working frames.
+    rm = builder.resize_for_refmod(frames, 1024, source_size=(3840, 2160))
+    assert (int(rm.shape[2]), int(rm.shape[1])) == targets[0]
+
+
 @requires_torch
 def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -804,12 +866,10 @@ def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
     )
     raw_rgb = bytes([128] * (2 * 16 * 32 * 3))
 
-    def fake_run(argv: list[str], **_kwargs: Any) -> Any:
-        if argv[0] == "ffprobe":
-            return SimpleNamespace(stdout=probe_json)
-        return SimpleNamespace(stdout=raw_rgb)
-
-    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        builder.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
+    )
+    monkeypatch.setattr(builder.subprocess, "Popen", _fake_ffmpeg(raw_rgb))
     frames, fps = builder.load_video_tensor(clip)
     assert fps == 24.0
     assert tuple(frames.shape) == (2, 32, 16, 3)
@@ -820,7 +880,7 @@ def test_load_video_tensor_falls_back_when_avg_frame_rate_is_zero(
     monkeypatch.setattr(
         builder.subprocess,
         "run",
-        lambda argv, **_: SimpleNamespace(stdout=bad_probe if argv[0] == "ffprobe" else raw_rgb),
+        lambda argv, **_: SimpleNamespace(stdout=bad_probe),
     )
     with pytest.raises(ValueError, match="no valid frame rate"):
         builder.load_video_tensor(clip)

@@ -12,7 +12,7 @@ private struct TestRefPackEntry {
     var timestamps: [Double]?
 }
 
-private actor FakeReferenceAssetAgent: PodAgent {
+actor FakeReferenceAssetAgent: PodAgent {
     private(set) var uploads: [(stage: String, name: String, data: Data)] = []
     private(set) var starts: [(service: String, gpus: [Int], params: JSONObject)] = []
     private(set) var stops: [String] = []

@@ -27,6 +27,7 @@ public enum SafetensorsHeader {
         case invalidMetadata
         case invalidTensorEntry(String)
         case overlappingTensors
+        case noTensors
 
         public var errorDescription: String? {
             switch self {
@@ -39,6 +40,7 @@ public enum SafetensorsHeader {
             case .invalidMetadata: "has invalid safetensors __metadata__."
             case let .invalidTensorEntry(name): "has an invalid tensor entry \"\(name)\"."
             case .overlappingTensors: "has overlapping tensor byte ranges."
+            case .noTensors: "has no tensors."
             }
         }
     }
@@ -85,13 +87,14 @@ public enum SafetensorsHeader {
 
         let dataSize = fileSize - 8 - headerLength
         let tensorNames = object.keys.filter { $0 != "__metadata__" }.sorted()
+        guard !tensorNames.isEmpty else { throw ReadError.noTensors }
         var intervals: [(start: UInt64, end: UInt64)] = []
         for name in tensorNames {
             let interval = try validateTensor(name: name, raw: object[name], dataSize: dataSize)
             intervals.append(interval)
         }
         intervals.sort { $0.start != $1.start ? $0.start < $1.start : $0.end < $1.end }
-        for index in 1 ..< intervals.count where intervals[index - 1].end > intervals[index].start {
+        for index in intervals.indices.dropFirst() where intervals[index - 1].end > intervals[index].start {
             throw ReadError.overlappingTensors
         }
         return Parsed(headerByteCount: headerLength, tensorNames: tensorNames, metadata: metadata)

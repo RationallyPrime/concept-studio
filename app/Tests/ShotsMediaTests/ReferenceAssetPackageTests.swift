@@ -97,6 +97,10 @@ struct ReferenceAssetPackageTests {
         try framedHeader("{}").write(to: refpackURL)
         #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("empty safetensors header") })
 
+        // A header with only `__metadata__` has no tensors; it is rejected, not trapped on.
+        try framedHeader(#"{"__metadata__":{"format":"pt"}}"#).write(to: refpackURL)
+        #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("no tensors") })
+
         // Advisory C: truncated payload (header expects 8 bytes, 0 payload bytes present).
         try framedHeader(#"{"a":{"dtype":"F16","shape":[4],"data_offsets":[0,8]}}"#).write(to: refpackURL)
         #expect(await PackageValidator.problems(at: package).allSatisfy { $0.contains("invalid tensor entry") })
@@ -286,6 +290,41 @@ struct ReferenceAssetPackageTests {
         )
         #expect(stalePrompt.allowRawPrompt == true)
         #expect(stalePrompt.problems.contains { $0.contains("<Subject 9>") })
+    }
+
+    /// `shots-export --document` finds the project's reference assets beside the document.
+    @Test @MainActor func documentExportFromTheCommandLinePackagesBoundReferences() async throws {
+        let project = try ReferenceAssetFixtures.makeScratchFolder()
+        let out = try ReferenceAssetFixtures.makeScratchFolder()
+        defer {
+            try? FileManager.default.removeItem(at: project)
+            try? FileManager.default.removeItem(at: out)
+        }
+        _ = try ReferenceAssetFixtures.makeAsset(
+            in: ReferenceAssetCatalog.folder(inProject: project), slug: "violet", name: "Violet",
+            role: .character, description: "Silver-tipped dark hair", visualEntries: [.image],
+            visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+        )
+        var document = ShotsSamples.twoPersonWalk(small: true)
+        document.scenes[0].entities[0].referenceAssetSlug = "violet"
+        document.scenes[0].shots[0].referenceAssetSlugs = ["violet"]
+        let shotID = document.scenes[0].shots[0].id
+        let folder = project.appendingPathComponent(".conceptstudio", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.appendingPathComponent("shots.json")
+        try JSONEncoder().encode(document).write(to: path)
+
+        let arguments = ["--document", path.path, "--shot", shotID, "--out", out.path]
+        #expect(await ShotsCommandLine.run(arguments: arguments) == 0)
+        let shots = try FileManager.default.contentsOfDirectory(at: out, includingPropertiesForKeys: nil)
+        let shotFolder = try #require(shots.first)
+        let packages = try FileManager.default.contentsOfDirectory(at: shotFolder, includingPropertiesForKeys: nil)
+        let package = try #require(packages.first)
+        let manifest = try JSONDecoder().decode(
+            PackageManifest.self, from: Data(contentsOf: package.appendingPathComponent("manifest.json"))
+        )
+        #expect(manifest.referenceAssets.map(\.slug) == ["violet"])
+        #expect(manifest.files.contains { $0.path == "references/refpack/violet.safetensors" })
     }
 
     @Test @MainActor func exporterPreservesMissingSlugsAndAvoidsAudioFilenameCollision() async throws {

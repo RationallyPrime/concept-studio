@@ -452,20 +452,49 @@ def ensure_min_size(frames: Any, floor: int = MIN_VAE_EDGE) -> Any:
     return _lanczos_resize_bhwc(frames, tw, th)
 
 
+def refpack_dims(
+    width: int, height: int, megapixels: float, *, short_edge: int | None = REFPACK_SHORT_EDGE_CAP
+) -> tuple[int, int]:
+    return ensure_min_size_dims(*resize_area_dims(width, height, megapixels, short_edge=short_edge))
+
+
+def refmod_dims(width: int, height: int, short_edge: int) -> tuple[int, int]:
+    return ensure_min_size_dims(*resize_ref_dims(width, height, short_edge=short_edge))
+
+
 def resize_for_refpack(
-    frames: Any, megapixels: float, *, short_edge: int | None = REFPACK_SHORT_EDGE_CAP
+    frames: Any,
+    megapixels: float,
+    *,
+    short_edge: int | None = REFPACK_SHORT_EDGE_CAP,
+    source_size: tuple[int, int] | None = None,
 ) -> Any:
-    h, w = int(frames.shape[1]), int(frames.shape[2])
-    tw, th = resize_area_dims(w, h, megapixels, short_edge=short_edge)
-    tw, th = ensure_min_size_dims(tw, th, floor=MIN_VAE_EDGE)
+    """Resizes to the RefPack size of `source_size` (width, height), or of the frames themselves.
+
+    A video decoded at a reduced working size passes its source size, so the output size, and the
+    token count, stay exactly what the source would give.
+    """
+    w, h = source_size or (int(frames.shape[2]), int(frames.shape[1]))
+    tw, th = refpack_dims(w, h, megapixels, short_edge=short_edge)
     return _lanczos_resize_bhwc(frames, tw, th)
 
 
-def resize_for_refmod(frames: Any, short_edge: int) -> Any:
-    h, w = int(frames.shape[1]), int(frames.shape[2])
-    tw, th = resize_ref_dims(w, h, short_edge=short_edge)
-    tw, th = ensure_min_size_dims(tw, th, floor=MIN_VAE_EDGE)
+def resize_for_refmod(
+    frames: Any, short_edge: int, *, source_size: tuple[int, int] | None = None
+) -> Any:
+    w, h = source_size or (int(frames.shape[2]), int(frames.shape[1]))
+    tw, th = refmod_dims(w, h, short_edge)
     return _lanczos_resize_bhwc(frames, tw, th)
+
+
+def video_decode_size(width: int, height: int, targets: list[tuple[int, int]]) -> tuple[int, int]:
+    """The smallest aspect-preserving decode size no smaller than any target, never above the source.
+
+    Decoding at this size keeps memory proportional to the reference resolution rather than the
+    source clip's, while every later resize remains a downscale to the exact target.
+    """
+    scale = min(1.0, max(max(tw / width, th / height) for tw, th in targets))
+    return min(width, math.ceil(width * scale)), min(height, math.ceil(height * scale))
 
 
 def resample_video_refpack(frames: Any, fps: float, frame_policy: str) -> tuple[Any, int]:
@@ -695,7 +724,14 @@ def _stream_rotation_degrees(stream: dict[str, Any]) -> int:
     return 0
 
 
-def load_video_tensor(path: Path) -> tuple[Any, float]:
+def load_video_tensor(
+    path: Path, *, decode_size: Callable[[int, int], tuple[int, int]] | None = None
+) -> tuple[Any, float]:
+    """Decodes a clip to float RGB frames in [0, 1].
+
+    `decode_size` maps the displayed source size to the size to decode at; ffmpeg scales while
+    decoding and frames are read one at a time, so peak memory follows the decoded size.
+    """
     import torch
 
     probe_out = subprocess.run(
@@ -732,32 +768,32 @@ def load_video_tensor(path: Path) -> tuple[Any, float]:
             f"(avg_frame_rate={stream.get('avg_frame_rate')!r}, "
             f"r_frame_rate={stream.get('r_frame_rate')!r})"
         )
-    decoded = subprocess.run(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-i",
-            str(path),
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgb24",
-            "-",
-        ],
-        capture_output=True,
-        check=True,
-        timeout=600,
-    ).stdout
-    frame_bytes = width * height * 3
-    if frame_bytes <= 0 or len(decoded) < frame_bytes or len(decoded) % frame_bytes != 0:
+    out_w, out_h = decode_size(width, height) if decode_size else (width, height)
+    command = ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path)]
+    if (out_w, out_h) != (width, height):
+        command += ["-vf", f"scale={out_w}:{out_h}:flags=lanczos"]
+    command += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    frame_bytes = out_w * out_h * 3
+    if frame_bytes <= 0:
+        raise ValueError(f"{path.name} has invalid dimensions {out_w}x{out_h}")
+    raw_frames: list[Any] = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        assert proc.stdout is not None
+        while chunk := proc.stdout.read(frame_bytes):
+            if len(chunk) != frame_bytes:
+                proc.kill()
+                raise ValueError(f"{path.name} decoded to an unexpected byte length")
+            raw_frames.append(torch.frombuffer(bytearray(chunk), dtype=torch.uint8))
+        stderr = proc.stderr.read() if proc.stderr else b""
+        if proc.wait(timeout=600) != 0:
+            raise subprocess.CalledProcessError(proc.returncode, command, stderr=stderr)
+    if not raw_frames:
         raise ValueError(f"{path.name} decoded to an unexpected byte length")
-    n_frames = len(decoded) // frame_bytes
-    arr = torch.frombuffer(bytearray(decoded), dtype=torch.uint8).reshape(
-        n_frames, height, width, 3
-    )
-    return (arr.float() / 255.0).clamp(0.0, 1.0).contiguous(), fps
+    frames = torch.empty((len(raw_frames), out_h, out_w, 3), dtype=torch.float32)
+    for index in range(len(raw_frames)):
+        frames[index] = raw_frames[index].reshape(out_h, out_w, 3).float() / 255.0
+        raw_frames[index] = None
+    return frames, fps
 
 
 def _load_wav_stdlib(path: Path) -> tuple[Any, int]:
@@ -1138,7 +1174,7 @@ def build_reference_asset(
     vae_factory: Callable[..., tuple[Any, Any]] | None = None,
     image_loader: Callable[[Path], Any] | None = None,
     mask_loader: Callable[[Path], Any] | None = None,
-    video_loader: Callable[[Path], tuple[Any, float]] | None = None,
+    video_loader: Callable[..., tuple[Any, float]] | None = None,
     audio_loader: Callable[[Path], tuple[Any, int]] | None = None,
     device: str | None = None,
     hf_token: str | None = None,
@@ -1297,7 +1333,23 @@ def build_reference_asset(
 
         elif kind == "video":
             visual_index += 1
-            raw_frames, fps = vid_load(path)
+            source_size: list[tuple[int, int]] = []
+
+            def decode_size(
+                width: int, height: int, sizes: list[tuple[int, int]] = source_size
+            ) -> tuple[int, int]:
+                sizes.append((width, height))
+                targets = [refmod_dims(width, height, manifest["refmod_resolution"])]
+                if want_refpack:
+                    targets.append(
+                        refpack_dims(
+                            width, height, manifest["reference_megapixels"], short_edge=None
+                        )
+                    )
+                return video_decode_size(width, height, targets)
+
+            raw_frames, fps = vid_load(path, decode_size=decode_size)
+            source = source_size[0] if source_size else None
             if raw_frames.ndim != 4 or raw_frames.shape[0] < 1 or raw_frames.shape[-1] != 3:
                 raise ValueError(
                     f"{src['filename']} decoded to invalid video shape {tuple(raw_frames.shape)}"
@@ -1309,7 +1361,7 @@ def build_reference_asset(
                     raw_frames, fps, manifest["video_frame_policy"]
                 )
                 rp_pixels = resize_for_refpack(
-                    aligned, manifest["reference_megapixels"], short_edge=None
+                    aligned, manifest["reference_megapixels"], short_edge=None, source_size=source
                 )
                 rp_latent = encode_visual(video_vae, rp_pixels, resolved_device)
                 n_frames = int(rp_pixels.shape[0])
@@ -1338,7 +1390,9 @@ def build_reference_asset(
 
             if want_refmod:
                 sampled = sample_video_for_refmod(raw_frames)
-                rm_pixels = resize_for_refmod(sampled, manifest["refmod_resolution"])
+                rm_pixels = resize_for_refmod(
+                    sampled, manifest["refmod_resolution"], source_size=source
+                )
                 rm_latent = encode_visual(video_vae, rm_pixels, resolved_device)
                 rm_kind = "image" if int(rm_latent.shape[2]) == 1 else "video"
                 tags = [f"separate ref {visual_index}/{visual_total_sources}"]

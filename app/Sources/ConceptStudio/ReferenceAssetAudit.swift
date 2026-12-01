@@ -23,16 +23,35 @@ struct ReferenceBudgetSummary: Equatable, Sendable {
 
     let refPackVisualTokens: Int
     let refModVisualTokens: Int
+    /// Audio tokens in the RefPack, which encodes the whole clip.
     let audioTokens: Int
+    /// Audio tokens in the RefMod, which the encoder truncates to `refModMaxAudioSeconds`.
+    let refModAudioTokens: Int
     let refModCeiling: Int
     let h3Ceiling: Int
+
+    init(
+        refPackVisualTokens: Int,
+        refModVisualTokens: Int,
+        audioTokens: Int,
+        refModAudioTokens: Int? = nil,
+        refModCeiling: Int,
+        h3Ceiling: Int
+    ) {
+        self.refPackVisualTokens = refPackVisualTokens
+        self.refModVisualTokens = refModVisualTokens
+        self.audioTokens = audioTokens
+        self.refModAudioTokens = refModAudioTokens ?? audioTokens
+        self.refModCeiling = refModCeiling
+        self.h3Ceiling = h3Ceiling
+    }
 
     var refPackTotalTokens: Int {
         refPackVisualTokens + audioTokens
     }
 
     var refModTotalTokens: Int {
-        refModVisualTokens + audioTokens
+        refModVisualTokens + refModAudioTokens
     }
 
     var exceedsRefModCeiling: Bool {
@@ -202,10 +221,14 @@ enum ReferenceTokenCalculator {
         let rpVisual = estimates.reduce(0) { $0 + $1.refPackTokens }
         let rmVisual = estimates.reduce(0) { $0 + $1.refModTokens }
         let audio = audioDurationSeconds.map { estimateAudioTokens(durationSeconds: $0) } ?? 0
+        let refModAudio = audioDurationSeconds.map {
+            estimateAudioTokens(durationSeconds: $0, maxSeconds: refModMaxAudioSeconds)
+        } ?? 0
         return ReferenceBudgetSummary(
             refPackVisualTokens: rpVisual,
             refModVisualTokens: rmVisual,
             audioTokens: audio,
+            refModAudioTokens: refModAudio,
             refModCeiling: refModCeiling,
             h3Ceiling: h3Ceiling
         )

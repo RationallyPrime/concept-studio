@@ -99,7 +99,7 @@ struct ReferenceAssetSheet: View {
     }
 
     private var slug: String {
-        ReferenceAssetSlug.sanitize(concept.trigger)
+        ReferenceAssetSlug.forConcept(concept.trigger)
     }
 
     private var allImages: [ProjectImage] {
