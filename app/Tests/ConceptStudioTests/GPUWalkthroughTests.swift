@@ -43,7 +43,7 @@ struct GPUWalkthroughTests {
         let provider = RunPodProvider(key: "fixture", transport: transport)
         _ = try await provider.create(.init(
             name: "ConceptStudio-fixture", offer: offer("large", locations: []), count: 1,
-            image: "fixture/image", minCudaVersion: "13.0", volume: nil, env: [:]
+            templateID: "fixture", minCudaVersion: "13.0", volume: nil, env: [:]
         ))
         let request = try #require(await transport.requests.first)
         let data = try #require(request.httpBody)

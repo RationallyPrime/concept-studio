@@ -55,7 +55,8 @@ struct StudioSessionTests {
         session.gpu.trainer = trainer
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        #expect(await transport.createdTemplates == [PodTemplates.id(trainer: trainer, captioning: false)])
+        let expected = try PodTemplates.id(trainer: trainer, captioning: false)
+        #expect(await transport.createdTemplates == [expected])
         #expect(session.podImageName.isEmpty)
         #expect(preferences.string(forKey: "podImage") == nil)
         #expect(session.advancedAccountOverrides.allSatisfy { !$0.contains("Training image") })
