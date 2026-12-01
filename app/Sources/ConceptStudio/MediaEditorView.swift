@@ -65,8 +65,8 @@ struct MediaEditorView: View {
             Text(media.id).foregroundStyle(StudioStyle.supportingText).lineLimit(1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    StudioTermsHelp(terms: isVideo ? [.trainingData, .fps, .resolution, .captionFormat]
-                        : [.trainingData, .resolution, .mapping])
+                    StudioTermsHelp(terms: isVideo ? [.dataset, .fps, .resolution, .captionFormat]
+                        : [.dataset, .resolution, .mapping])
                     if isVideo { videoControls } else { cropControls }
                     if hasCaptionToReset {
                         Text(

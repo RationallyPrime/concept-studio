@@ -7,97 +7,41 @@ struct ReviewSelectionTests {
     private let order = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
 
     @Test func singleClickReplacesSelectionAndSetsAnchor() {
-        let fromSingle = ReviewSelection.apply(
-            click: "c.jpg",
-            modifier: .none,
-            order: order,
-            current: ["a.jpg"],
-            anchor: "a.jpg"
-        )
-        #expect(fromSingle == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
-
-        let fromMulti = ReviewSelection.apply(
-            click: "e.jpg",
-            modifier: .none,
-            order: order,
-            current: ["a.jpg", "b.jpg", "c.jpg"],
-            anchor: "a.jpg"
-        )
-        #expect(fromMulti == ReviewSelection(selectedIDs: ["e.jpg"], anchorID: "e.jpg"))
+        let single = ReviewSelection(selectedIDs: ["a.jpg"], anchorID: "a.jpg")
+        #expect(single.clicking("c.jpg", modifier: .none, in: order)
+            == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
+        let multi = ReviewSelection(selectedIDs: ["a.jpg", "b.jpg", "c.jpg"], anchorID: "a.jpg")
+        #expect(multi.clicking("e.jpg", modifier: .none, in: order)
+            == ReviewSelection(selectedIDs: ["e.jpg"], anchorID: "e.jpg"))
     }
 
     @Test func commandClickTogglesItemsAndSeedsFromVisibleLead() {
-        let added = ReviewSelection.apply(
-            click: "d.jpg",
-            modifier: .command,
-            order: order,
-            current: ["a.jpg"],
-            anchor: "a.jpg",
-            leadID: "a.jpg"
-        )
+        let current = ReviewSelection(selectedIDs: ["a.jpg"], anchorID: "a.jpg")
+        let added = current.clicking("d.jpg", modifier: .command, in: order, leadID: "a.jpg")
         #expect(added == ReviewSelection(selectedIDs: ["a.jpg", "d.jpg"], anchorID: "d.jpg"))
+        #expect(added.clicking("d.jpg", modifier: .command, in: order, leadID: "a.jpg")
+            == ReviewSelection(selectedIDs: ["a.jpg"], anchorID: "d.jpg"))
 
-        let removed = ReviewSelection.apply(
-            click: "d.jpg",
-            modifier: .command,
-            order: order,
-            current: added.selectedIDs,
-            anchor: added.anchorID,
-            leadID: "a.jpg"
-        )
-        #expect(removed == ReviewSelection(selectedIDs: ["a.jpg"], anchorID: "d.jpg"))
-
-        let seededFromLead = ReviewSelection.apply(
-            click: "c.jpg",
-            modifier: .command,
-            order: order,
-            current: ["hidden-from-other-filter.jpg"],
-            anchor: nil,
-            leadID: "a.jpg"
-        )
-        #expect(seededFromLead == ReviewSelection(selectedIDs: ["a.jpg", "c.jpg"], anchorID: "c.jpg"))
+        let hidden = ReviewSelection(selectedIDs: ["hidden-from-other-filter.jpg"], anchorID: nil)
+        #expect(hidden.clicking("c.jpg", modifier: .command, in: order, leadID: "a.jpg")
+            == ReviewSelection(selectedIDs: ["a.jpg", "c.jpg"], anchorID: "c.jpg"))
     }
 
     @Test func shiftClickSelectsForwardAndReverseRangesWhileKeepingAnchor() {
-        let forward = ReviewSelection.apply(
-            click: "d.jpg",
-            modifier: .shift,
-            order: order,
-            current: ["b.jpg"],
-            anchor: "b.jpg"
-        )
+        let current = ReviewSelection(selectedIDs: ["b.jpg"], anchorID: "b.jpg")
+        let forward = current.clicking("d.jpg", modifier: .shift, in: order)
         #expect(forward == ReviewSelection(selectedIDs: ["b.jpg", "c.jpg", "d.jpg"], anchorID: "b.jpg"))
-
-        let reverse = ReviewSelection.apply(
-            click: "a.jpg",
-            modifier: .shift,
-            order: order,
-            current: forward.selectedIDs,
-            anchor: forward.anchorID
-        )
-        #expect(reverse == ReviewSelection(selectedIDs: ["a.jpg", "b.jpg"], anchorID: "b.jpg"))
+        #expect(forward.clicking("a.jpg", modifier: .shift, in: order)
+            == ReviewSelection(selectedIDs: ["a.jpg", "b.jpg"], anchorID: "b.jpg"))
     }
 
     @Test func shiftClickFallsBackToLeadOrClickedItemWhenAnchorIsMissing() {
-        let fromLead = ReviewSelection.apply(
-            click: "c.jpg",
-            modifier: .shift,
-            order: order,
-            current: ["stale.jpg"],
-            anchor: "stale.jpg",
-            leadID: "a.jpg"
-        )
-        #expect(fromLead == ReviewSelection(selectedIDs: ["a.jpg", "b.jpg", "c.jpg"], anchorID: "a.jpg"))
-
-        let noAnchorOrLead = ReviewSelection.apply(
-            click: "c.jpg",
-            modifier: .shift,
-            order: order,
-            current: [],
-            anchor: nil,
-            leadID: nil
-        )
-        #expect(noAnchorOrLead == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
+        let stale = ReviewSelection(selectedIDs: ["stale.jpg"], anchorID: "stale.jpg")
+        #expect(stale.clicking("c.jpg", modifier: .shift, in: order, leadID: "a.jpg")
+            == ReviewSelection(selectedIDs: ["a.jpg", "b.jpg", "c.jpg"], anchorID: "a.jpg"))
+        let empty = ReviewSelection(selectedIDs: [], anchorID: nil)
+        #expect(empty.clicking("c.jpg", modifier: .shift, in: order)
+            == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
     }
 
     @Test func modifierFlagsPrioritizeShiftOverCommand() {

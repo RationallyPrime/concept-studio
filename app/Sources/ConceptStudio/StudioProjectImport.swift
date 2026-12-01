@@ -47,7 +47,7 @@ extension StudioProject {
     }
 
     mutating func importMedia(_ content: ImportContent, name: String, origin: String?) throws -> String {
-        let target = availableTarget(for: name)
+        let target = try availableTarget(for: name)
         try content.write(to: target)
         try commitImport(ProjectImage(url: target), origin: origin)
         return target.lastPathComponent
@@ -57,12 +57,12 @@ extension StudioProject {
         try Task.checkCancellation()
         let name = file.source.lastPathComponent
         let target: URL
-        if Sources.isVideo(Sources.suffix(of: name).lowercased()) {
-            target = availableTarget(for: name)
+        if Sources.isVideo(Sources.suffix(of: name)) {
+            target = try availableTarget(for: name)
             try ImportContent.video(file.source).write(to: target)
         } else {
             let imported = try MediaEditor.normalizedImport(Data(contentsOf: file.source), name: name)
-            target = availableTarget(for: imported.name)
+            target = try availableTarget(for: imported.name)
             try ImportContent.image(imported.data).write(to: target)
         }
         do {
@@ -97,15 +97,17 @@ extension StudioProject {
         }
     }
 
+    private static let sidecarExtensions = ["txt", "json"]
+
     static func discardImport(at target: URL) {
-        for url in importArtifacts(at: target) where FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.removeItem(at: url)
+        for file in mediaAndSidecars(at: target) {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
-    private static func importArtifacts(at target: URL) -> [URL] {
+    static func mediaAndSidecars(at target: URL) -> [URL] {
         let stem = target.deletingPathExtension()
-        return [target, stem.appendingPathExtension("txt"), stem.appendingPathExtension("json")]
+        return [target] + sidecarExtensions.map { stem.appendingPathExtension($0) }
     }
 
     static func droppedFiles(_ urls: [URL]) async throws -> (files: [ImportFile], ignoredCount: Int) {
@@ -113,52 +115,34 @@ extension StudioProject {
         var folderFiles: [URL] = []
         var individualFiles: [URL] = []
         var ignoredCount = 0
-        var directories: [URL] = []
-        var nonDirectories: [URL] = []
+        func firstOccurrence(_ url: URL) -> Bool {
+            seen.insert(url.standardizedFileURL).inserted
+        }
         for url in urls {
             guard url.isFileURL else {
                 ignoredCount += 1
                 continue
             }
-            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            try Task.checkCancellation()
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isRegularFileKey])
             if values?.isDirectory == true, values?.isPackage != true {
-                directories.append(url)
+                folderFiles += try MediaEditor.importableFiles(in: url).filter(firstOccurrence)
+            } else if values?.isRegularFile == true, MediaEditor.isImportableMedia(url) {
+                individualFiles.append(url)
             } else {
-                nonDirectories.append(url)
-            }
-        }
-        for directory in directories {
-            try Task.checkCancellation()
-            for file in try MediaEditor.importableFiles(in: directory)
-                where seen.insert(file.standardizedFileURL).inserted {
-                folderFiles.append(file)
-            }
-        }
-        for file in nonDirectories {
-            try Task.checkCancellation()
-            let isRegular = (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            guard isRegular, Self.isImportableMedia(file) else {
                 ignoredCount += 1
-                continue
-            }
-            if seen.insert(file.standardizedFileURL).inserted {
-                individualFiles.append(file)
             }
         }
+        // A loose file also dropped inside a folder gets the folder's companion-discovery rules.
         let fromFolders = try await filesForImport(at: folderFiles, fromFolder: true)
-        let individual = try await filesForImport(at: individualFiles, fromFolder: false)
+        let individual = try await filesForImport(at: individualFiles.filter(firstOccurrence), fromFolder: false)
         return (fromFolders + individual, ignoredCount)
-    }
-
-    static func isImportableMedia(_ url: URL) -> Bool {
-        let suffix = Sources.suffix(of: url.lastPathComponent).lowercased()
-        return Sources.mediaSuffixes.contains(suffix) || MediaEditor.convertibleImageSuffixes.contains(suffix)
     }
 
     /// Resolve companions against the original files before normalization or collision renaming.
     /// Case-insensitive matches are safe only when exactly one media file owns that stem.
     static func filesForImport(at files: [URL], fromFolder: Bool) async throws -> [ImportFile] {
-        let media = files.filter(isImportableMedia)
+        let media = files.filter(MediaEditor.isImportableMedia)
         var result: [URL: ImportFile] = [:]
         let folders = Dictionary(grouping: media, by: { $0.deletingLastPathComponent().standardizedFileURL })
         for (folder, requested) in folders {
@@ -173,14 +157,15 @@ extension StudioProject {
             let children = listing
                 .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
             let requestedStems = Set(requested.map { stemKey($0.lastPathComponent) })
-            let siblings = children.filter(isImportableMedia)
-            let mediaByStem = Dictionary(grouping: siblings, by: { stemKey($0.lastPathComponent) })
-            let companions = children.filter {
-                ["txt", "json"].contains($0.pathExtension.lowercased())
-                    && requestedStems.contains(stemKey($0.lastPathComponent))
+            let mediaByStem = Dictionary(grouping: children.filter(MediaEditor.isImportableMedia)) {
+                stemKey($0.lastPathComponent)
             }
-            let companionStems = Set(companions.map { stemKey($0.lastPathComponent) })
-            for key in companionStems {
+            let companions = children.filter {
+                sidecarExtensions.contains($0.pathExtension.lowercased()) && requestedStems
+                    .contains(stemKey($0.lastPathComponent))
+            }
+            let companionsByStem = Dictionary(grouping: companions, by: { stemKey($0.lastPathComponent) })
+            for key in companionsByStem.keys {
                 let matchingMedia = mediaByStem[key] ?? []
                 guard matchingMedia.count == 1 else {
                     let stem = Sources.stem(of: matchingMedia.first?.lastPathComponent ?? key)
@@ -191,9 +176,7 @@ extension StudioProject {
                 }
             }
             for source in requested {
-                let key = stemKey(source.lastPathComponent)
-                let matching = companions.filter { stemKey($0.lastPathComponent) == key }
-                guard !matching.isEmpty else { continue }
+                guard let matching = companionsByStem[stemKey(source.lastPathComponent)] else { continue }
                 func one(_ suffix: String) throws -> URL? {
                     let candidates = matching.filter { $0.pathExtension.caseInsensitiveCompare(suffix) == .orderedSame }
                     guard candidates.count <= 1 else {
@@ -249,23 +232,30 @@ extension StudioProject {
         )
     }
 
-    /// Sidecars are named by stem, so each imported target needs a stem unused by any existing media.
-    func availableTarget(for fileName: String) -> URL {
+    /// Finder can add files after the project opens. Reserve their stems along with the tracked media.
+    private func availableTarget(for fileName: String) throws -> URL {
         let file = URL(fileURLWithPath: fileName)
         let stem = file.deletingPathExtension().lastPathComponent
-        let suffix = file.pathExtension
-        let taken = Set(allMedia.map { $0.url.deletingPathExtension().lastPathComponent.lowercased() })
-        var candidate = stem
+        let suffix = Sources.suffix(of: file.lastPathComponent)
+        let manager = FileManager.default
+        var taken = Set((images + excludedImages).map { Self.stemKey($0.id) })
+        for directory in [imagesDirectory, excludedDirectory] where manager.fileExists(atPath: directory.path) {
+            let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])
+            for entry in files {
+                let media = Sources.mediaSuffixes.contains(Sources.suffix(of: entry.lastPathComponent).lowercased())
+                let sidecar = directory == imagesDirectory && Self.sidecarExtensions
+                    .contains(entry.pathExtension.lowercased())
+                if sidecar || (media && (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false) {
+                    taken.insert(Self.stemKey(entry.lastPathComponent))
+                }
+            }
+        }
+        var target = imagesDirectory.appendingPathComponent(file.lastPathComponent)
         var counter = 1
-        func targetURL() -> URL {
-            imagesDirectory.appendingPathComponent(suffix.isEmpty ? candidate : "\(candidate).\(suffix)")
-        }
-        while taken.contains(candidate.lowercased())
-            || Self.importArtifacts(at: targetURL())
-            .contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+        while taken.contains(Self.stemKey(target.lastPathComponent)) || manager.fileExists(atPath: target.path) {
             counter += 1
-            candidate = "\(stem)-\(counter)"
+            target = imagesDirectory.appendingPathComponent("\(stem)-\(counter)\(suffix)")
         }
-        return targetURL()
+        return target
     }
 }
