@@ -430,6 +430,8 @@ struct PodWatchdogTests {
         #expect(firstPut["runpod_api_key"]?.stringValue == "rpa_secret_test_key")
         #expect(firstPut["runpod_stop_url"] == nil)
 
+        // Renting ends by noting activity and queueing an idle-reset sync; let it land before counting.
+        await workspace.syncWatchdogNow()
         let putCountAfterArm = await transport.watchdogPutBodies.count
         await workspace.refresh()
         #expect(await transport.watchdogPutBodies.count == putCountAfterArm)
