@@ -18,9 +18,10 @@ from pydantic import ValidationError
 
 from podagent.app import create_app
 from podagent.catalog import CATALOG, parse_params
-from podagent.errors import WatchdogTriggered
+from podagent.errors import InvalidParams, WatchdogTriggered
 from podagent.gpus import FakeBackend
 from podagent.settings import Paths, Settings
+from podagent.uploads import INSTALLING
 from podagent.watchdog import WatchdogConfigRequest, WatchdogOptions
 
 AUTH = {"Authorization": "Bearer test-token-0123456789"}
@@ -111,6 +112,35 @@ def test_prepare_moves_upload_and_strips_hf_token(paths: Paths) -> None:
     assert argv[-2:] == ["--run", str(run)]
 
 
+def test_prepare_leaves_a_newly_claimed_upload_for_its_owner(paths: Paths) -> None:
+    stage = stage_reference_upload(paths)
+    parsed = parse_params("build-reference-asset", {"run_id": "asset", "upload": stage.name}, paths)
+    (stage / INSTALLING).touch()
+    with pytest.raises(InvalidParams, match="Wait for every upload to finish"):
+        CATALOG["build-reference-asset"].prepare(parsed, paths)
+    assert (stage / "s0001.png").read_bytes() == b"png-data"
+    assert not paths.run_dir("asset").exists()
+
+
+def test_failed_prepare_preserves_the_upload_for_retry(
+    paths: Paths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = stage_reference_upload(paths)
+    parsed = parse_params("build-reference-asset", {"run_id": "asset", "upload": stage.name}, paths)
+    spec = CATALOG["build-reference-asset"]
+
+    def disk_full(*args: Any, **kwargs: Any) -> int:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", disk_full)
+        with pytest.raises(OSError, match="disk full"):
+            spec.prepare(parsed, paths)
+    assert (stage / "s0001.png").read_bytes() == b"png-data"
+    spec.prepare(parsed, paths)
+    assert (paths.run_dir("asset") / "inputs/s0001.png").read_bytes() == b"png-data"
+
+
 @pytest.mark.parametrize(
     ("setup", "manifest_override", "loc"),
     [
@@ -120,6 +150,7 @@ def test_prepare_moves_upload_and_strips_hf_token(paths: Paths) -> None:
         ("missing_media", None, ("upload",)),
         ("existing_run", None, ("run_id",)),
         ("ok", {"slug": "bad.references"}, ("upload",)),
+        ("ok", {"role": ["character"]}, ("upload",)),
         (
             "ok",
             {"role": "character", "sources": [{"filename": "clip.mp4", "kind": "video"}]},

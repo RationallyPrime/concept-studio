@@ -155,6 +155,7 @@ def test_shared_wrappers_and_interpreters_are_not_installed_trainers(image: Path
             "ai-toolkit/extensions_built_in/diffusion_models/minimax_h3/src/audio_vae.py",
             {"build-reference-asset"},
         ),
+        ("aitoolkit", "pod/scripts/reference_media.py", {"build-reference-asset"}),
         ("ltx", "ltx-2/packages/ltx-trainer/scripts/process_dataset.py", {"trainer-ltx"}),
         ("ltx", LTX_GENERATOR, {"generate-ltx"}),
         (

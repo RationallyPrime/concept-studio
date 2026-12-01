@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import signal
 import struct
 import subprocess
@@ -48,6 +49,7 @@ import zlib
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 EXIT_USAGE = 2
@@ -180,6 +182,12 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     manifest_path = run_dir / "inputs" / "manifest.json"
     if not manifest_path.is_file():
         return
+    helpers = (
+        Path(os.environ.get("PODAGENT_PREFIX", "/opt")) / "pod/scripts/reference_containers.py"
+    )
+    if not helpers.is_file():
+        helpers = Path(__file__).resolve().parents[3] / "scripts/reference_containers.py"
+    containers = SimpleNamespace(**runpy.run_path(str(helpers)))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     slug = str(manifest["slug"])
     formats = set(manifest.get("formats") or ["refpack", "refmod"])
@@ -222,22 +230,7 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         masked = bool("refmod" in formats and src.get("mask_filename") is not None)
         if masked:
             any_masked = True
-        rec: dict[str, Any] = {
-            "filename": filename,
-            "original_name": src.get("original_name") or filename,
-            "kind": kind,
-            "masked": masked,
-            "sha256": digest,
-            "refpack_width": None,
-            "refpack_height": None,
-            "refpack_frames": None,
-            "refpack_latent_shape": None,
-            "refmod_latent_shape": None,
-            "duration_seconds": None,
-            "sample_rate": None,
-            "tokens_refpack": 0,
-            "tokens_refmod": 0,
-        }
+        rec = containers.source_record(src, digest, masked)
         if kind in ("image", "video"):
             has_video = True
             visual_idx += 1
@@ -356,95 +349,36 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     visual_tokens_rm = 0
     audio_tokens_total = 0
 
-    if "refpack" in formats and rp_visual_entries:
-        rel = f"refpack/{slug}.safetensors"
-        target = "h3" if all(e["kind"] == "image" for e in rp_visual_entries) else "h3_video"
-        meta = {
-            "format": "bexplains.refpack",
-            "version": 1,
-            "name": slug,
-            "target": target,
-            "source_target": "h3_video",
-            "encoder_class": "podagent.fakeservice.FakeMiniMaxH3VideoVAE",
-            "entries": rp_visual_entries,
-        }
+    for kind, asset_name, entries, tensors, encoder in (
+        ("refpack_visual", slug, rp_visual_entries, rp_visual_tensors, "Video"),
+        ("refpack_audio", f"{slug}-audio", rp_audio_entries, rp_audio_tensors, "Audio"),
+    ):
+        if not entries:
+            continue
+        rel = f"refpack/{asset_name}.safetensors"
+        meta = containers.refpack(
+            asset_name, f"podagent.fakeservice.FakeMiniMaxH3{encoder}VAE", entries
+        )
         size, digest = _write_fake_safetensors(
-            output_dir / rel, rp_visual_tensors, {"bexplains_refpack": json.dumps(meta)}
+            output_dir / rel, tensors, {containers.REFPACK_META_KEY: json.dumps(meta)}
         )
-        visual_tokens_rp = sum(1 if e["kind"] == "image" else 2 for e in rp_visual_entries)
-        artifacts.append(
-            {
-                "kind": "refpack_visual",
-                "path": rel,
-                "format": "bexplains.refpack",
-                "format_version": 1,
-                "target": target,
-                "entry_count": len(rp_visual_entries),
-                "entry_kinds": [e["kind"] for e in rp_visual_entries],
-                "tokens": visual_tokens_rp,
-                "size_bytes": size,
-                "sha256": digest,
-            }
-        )
-        print(f"[refasset] wrote {rel} ({visual_tokens_rp} tokens, {size} bytes)", flush=True)
+        if kind == "refpack_visual":
+            tokens = visual_tokens_rp = sum(1 if e["kind"] == "image" else 2 for e in entries)
+        else:
+            tokens = audio_tokens_total = 80 * len(entries)
+        artifacts.append(containers.artifact(kind, rel, meta, tokens, size, digest))
 
-    if "refpack" in formats and rp_audio_entries:
-        rel = f"refpack/{slug}-audio.safetensors"
-        meta = {
-            "format": "bexplains.refpack",
-            "version": 1,
-            "name": f"{slug}-audio",
-            "target": "h3_video",
-            "source_target": "h3_video",
-            "encoder_class": "podagent.fakeservice.FakeMiniMaxH3AudioVAE",
-            "entries": rp_audio_entries,
-        }
-        size, digest = _write_fake_safetensors(
-            output_dir / rel, rp_audio_tensors, {"bexplains_refpack": json.dumps(meta)}
-        )
-        toks = 80 * len(rp_audio_entries)
-        audio_tokens_total = max(audio_tokens_total, toks)
-        artifacts.append(
-            {
-                "kind": "refpack_audio",
-                "path": rel,
-                "format": "bexplains.refpack",
-                "format_version": 1,
-                "target": "h3_video",
-                "entry_count": len(rp_audio_entries),
-                "entry_kinds": ["audio"] * len(rp_audio_entries),
-                "tokens": toks,
-                "size_bytes": size,
-                "sha256": digest,
-            }
-        )
-        print(f"[refasset] wrote {rel} ({toks} tokens, {size} bytes)", flush=True)
-
-    if "refmod" in formats and rm_members:
+    if rm_members:
         rel = f"refmod/{slug}.safetensors"
-        meta = {"_format_version": 5, "kind": "bundle", "name": slug, "members": rm_members}
+        meta = containers.refmod(slug, rm_members)
         size, digest = _write_fake_safetensors(
-            output_dir / rel, rm_tensors, {"refmod_meta": json.dumps(meta)}
+            output_dir / rel, rm_tensors, {containers.REFMOD_META_KEY: json.dumps(meta)}
         )
         visual_tokens_rm = sum(m["latent_t"] for m in rm_members if m["kind"] != "audio")
         aud_rm = sum(2 * m["latent_t"] for m in rm_members if m["kind"] == "audio")
         audio_tokens_total = max(audio_tokens_total, aud_rm)
         artifacts.append(
-            {
-                "kind": "refmod",
-                "path": rel,
-                "format": "minimax_h3_refmod",
-                "format_version": 5,
-                "target": "minimax-h3",
-                "entry_count": len(rm_members),
-                "entry_kinds": [m["kind"] for m in rm_members],
-                "tokens": visual_tokens_rm + aud_rm,
-                "size_bytes": size,
-                "sha256": digest,
-            }
-        )
-        print(
-            f"[refasset] wrote {rel} ({visual_tokens_rm + aud_rm} tokens, {size} bytes)", flush=True
+            containers.artifact("refmod", rel, meta, visual_tokens_rm + aud_rm, size, digest)
         )
 
     _write_fake_png(output_dir / "preview.png")
