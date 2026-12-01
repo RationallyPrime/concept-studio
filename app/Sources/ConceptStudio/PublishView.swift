@@ -51,7 +51,7 @@ struct PublishView: View {
                 HuggingFaceAccountView(session: session)
                 Divider()
                 referenceAssetsSection
-                StudioTermsHelp(terms: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel])
+                StudioTermsHelp(terms: StudioStep.publish.definitionTerms)
                 Text(
                     "Continue to Cloud GPU to choose one for training and review its price. "
                         + "Training uses your saved captions and included media."

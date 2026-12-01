@@ -309,10 +309,6 @@ struct CaptioningView: View {
     private func developingPrint(_ image: ProjectImage) -> some View {
         let partial = session.partialCaptions[image.id] ?? ""
         let state = image.captionState
-        let failed: Bool = switch state {
-        case let .outcome(status), let .importedOutcome(status): ![.written, .skipped].contains(status)
-        default: false
-        }
         return VStack(alignment: .leading, spacing: 0) {
             TrainingTargetPreview(url: image.url, fill: true)
                 .frame(maxWidth: .infinity).frame(height: 160).clipped()
@@ -331,7 +327,7 @@ struct CaptioningView: View {
                 .frame(height: 32, alignment: .topLeading)
                 if !partial.isEmpty {
                     PrintStateChip(state: .other("Writing…"))
-                } else if failed {
+                } else if state.needsAttention {
                     PrintStateChip(state: .attention(nil))
                 } else if state == .ready {
                     PrintStateChip(state: .other(session.runPendingIDs
@@ -339,14 +335,14 @@ struct CaptioningView: View {
                 } else {
                     PrintStateChip(state: .other(state.label))
                 }
-                if failed || !image.notes.isEmpty {
+                if state.needsAttention || !image.notes.isEmpty {
                     Text(([state.label] + image.notes).joined(separator: ". "))
                         .font(.system(size: 11.5)).foregroundStyle(InstantPrint.ink)
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 7).padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            failed ? InstantPrint.attention : InstantPrint.filterTrack,
+                            state.needsAttention ? InstantPrint.attention : InstantPrint.filterTrack,
                             in: RoundedRectangle(cornerRadius: 5)
                         )
                 }
@@ -354,7 +350,7 @@ struct CaptioningView: View {
             .padding(.horizontal, 6).padding(.top, 6).padding(.bottom, 8)
         }
         .padding([.horizontal, .top], 6)
-        .background(failed ? InstantPrint.attentionWash : InstantPrint.paper)
+        .background(state.needsAttention ? InstantPrint.attentionWash : InstantPrint.paper)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1.5)
         .environment(\.colorScheme, .light)

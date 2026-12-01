@@ -50,30 +50,18 @@ struct ReviewView: View {
         session.reviewSelection.intersection(shown.map(\.id))
     }
 
-    private var selectedImages: [ProjectImage] {
-        images.filter { selection.contains($0.id) }
-    }
-
     func state(of image: ProjectImage) -> PrintState {
         if session.project?.excludedImages.contains(where: { $0.id == image.id }) == true { return .excluded }
         if session.hasUnsavedCaption(for: image) { return .edited }
         if image.isFinal { return .final }
         if let note = image.notes.first { return .attention(note) }
-        switch image.captionState {
-        case let .outcome(status), let .importedOutcome(status):
-            if [.rejected, .unusable, .failed, .needsMapping].contains(status) { return .attention(nil) }
-        default: break
-        }
+        if image.captionState.needsAttention { return .attention(nil) }
         if session.project?.mediaState.editedCaptions.contains(image.id) == true { return .edited }
         return .other(image.captionState.label)
     }
 
-    private func matches(_ image: ProjectImage, _ filter: ReviewFilter) -> Bool {
-        filter.matches(state(of: image))
-    }
-
     private var shown: [ProjectImage] {
-        media.filter { matches($0, filter) }
+        media.filter { filter.matches(state(of: $0)) }
     }
 
     private var lead: ProjectImage? {
@@ -134,7 +122,7 @@ struct ReviewView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 ForEach(ReviewFilter.allCases, id: \.self) { item in
-                    let count = media.filter { matches($0, item) }.count
+                    let count = media.count { item.matches(state(of: $0)) }
                     Button { filter = item } label: {
                         HStack(spacing: 8) {
                             Text(item.title).font(.system(size: 14.5))
@@ -180,7 +168,9 @@ struct ReviewView: View {
         let besideColumns = max(1, Int((besideWidth + gap) / (150 + gap)))
         let besideCard = (besideWidth - CGFloat(besideColumns - 1) * gap) / CGFloat(besideColumns)
         let scale = leadWidth / 425
-        let others = shown.filter { $0.id != lead?.id || selection.count > 1 }
+        let selected = selection
+        let leadImage = lead
+        let others = selected.count > 1 ? shown : shown.filter { $0.id != leadImage?.id }
         let beside = Array(others.prefix(besideColumns * 2))
         let below = Array(others.dropFirst(besideColumns * 2))
         let belowColumns = max(1, Int((width + 15) / (185 + 15)))
@@ -188,10 +178,10 @@ struct ReviewView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: gap) {
                 Group {
-                    if selection.count > 1 {
-                        batch
-                    } else if let lead {
-                        openPrint(lead, width: leadWidth, editorHeight: editorHeight)
+                    if selected.count > 1 {
+                        batch(selected: selected)
+                    } else if let leadImage {
+                        openPrint(leadImage, width: leadWidth, editorHeight: editorHeight)
                     }
                 }
                 .frame(width: leadWidth)
@@ -199,22 +189,22 @@ struct ReviewView: View {
                     columns: Array(repeating: GridItem(.fixed(besideCard), spacing: gap), count: besideColumns),
                     alignment: .leading, spacing: 9
                 ) {
-                    ForEach(beside) { image in print(image, photoHeight: 141 * scale) }
+                    ForEach(beside) { image in print(image, photoHeight: 141 * scale, selected: selected) }
                 }
             }
             LazyVGrid(
                 columns: Array(repeating: GridItem(.fixed(belowCard), spacing: 15), count: belowColumns),
                 alignment: .leading, spacing: 8
             ) {
-                ForEach(below) { image in print(image, photoHeight: (belowCard - 12) / 1.78) }
+                ForEach(below) { image in print(image, photoHeight: (belowCard - 12) / 1.78, selected: selected) }
             }
         }
     }
 
-    private func print(_ image: ProjectImage, photoHeight: CGFloat) -> some View {
+    private func print(_ image: ProjectImage, photoHeight: CGFloat, selected: Set<String>) -> some View {
         PrintCard(
             image: image, state: state(of: image), triggers: triggers, photoHeight: photoHeight,
-            selected: selection.count > 1 && selection.contains(image.id)
+            selected: selected.count > 1 && selected.contains(image.id)
         )
         .onTapGesture(count: 2) { openViewer(image) }
         .onTapGesture { choose(image) }
@@ -238,12 +228,11 @@ struct ReviewView: View {
     }
 
     private func choose(_ image: ProjectImage, modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) {
-        let updated = ReviewSelection.apply(
-            click: image.id,
+        let current = ReviewSelection(selectedIDs: session.reviewSelection, anchorID: selectionAnchor)
+        let updated = current.clicking(
+            image.id,
             modifier: ReviewSelection.modifier(from: modifiers),
-            order: shown.map(\.id),
-            current: selection,
-            anchor: selectionAnchor,
+            in: shown.map(\.id),
             leadID: lead?.id
         )
         session.reviewSelection = updated.selectedIDs
@@ -307,8 +296,7 @@ struct ReviewView: View {
                 }
                 Button("Re-caption") { session.recaptionSample(image.id) }
                     .buttonStyle(PrintButtonStyle(kind: .plain))
-                    .disabled(session.busy || session.editing || excluded || image.isFinal
-                        || session.hasUnsavedCaption(for: image))
+                    .disabled(session.busy || session.editing || excluded || !session.canRecaption(image))
                     .help("Ask the captioning model for a new caption. Final captions are protected.")
             }
             .padding(.top, 9)
@@ -336,17 +324,18 @@ struct ReviewView: View {
 
     // MARK: Several prints
 
-    private var batch: some View {
-        let skipped = selectedImages.filter { $0.isFinal || session.hasUnsavedCaption(for: $0) }
-        let eligible = Set(selectedImages.map(\.id)).subtracting(skipped.map(\.id))
+    private func batch(selected: Set<String>) -> some View {
+        let selectedImages = images.filter { selected.contains($0.id) }
+        let eligible = Set(selectedImages.filter(session.canRecaption).map(\.id))
+        let skippedCount = selectedImages.count - eligible.count
         return VStack(alignment: .leading, spacing: 12) {
-            Text("\(selection.count) prints selected").font(.system(size: 20, weight: .semibold))
+            Text("\(selected.count) prints selected").font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(InstantPrint.ink)
             Text("Re-captioning replaces their model captions with new ones from your Captioning choices.")
                 .font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if !skipped.isEmpty {
-                Text("\(skipped.count) of them are skipped: final captions are protected, and prints with unsaved "
+            if skippedCount > 0 {
+                Text("\(skippedCount) of them are skipped: final captions are protected, and prints with unsaved "
                     + "edits must be saved or discarded first.")
                     .font(.system(size: 13.5)).foregroundStyle(InstantPrint.ink)
                     .fixedSize(horizontal: false, vertical: true)

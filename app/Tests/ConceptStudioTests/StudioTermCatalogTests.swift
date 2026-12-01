@@ -91,9 +91,6 @@ struct StudioTermCatalogTests {
             .promptAdherence, .conceptLeakage, .likeness, .style, .comparisonGrid, .samplingSteps,
             .mask, .upscaling, .duplicates, .augmentation, .crop, .bucketing, .captionDropout,
             .gradientCheckpointing, .optimizer, .learningRateSchedule, .warmup, .regularization, .safetensors,
-            .shotsWorkspace, .shotsScene, .shotsShot, .shotsBlocking, .shotsMark, .shotsHold,
-            .shotsGait, .shotsGuideFrame, .shotsPackage, .shotsFrameGrid, .shotsCanvas,
-            .shotsLookThrough, .shotsAimLock,
             .seedVR2, .sface, .vgg19StyleSimilarity, .capQwen, .tensorBoard, .trainingAdapter,
             .secureVsCommunityCloud, .podDisk, .vllm, .trainer, .gatedModel, .spatialSymmetries,
             .trainAudio, .captionSkill, .sshPublicKey, .logfireDiagnostics, .exposureEV,
@@ -105,9 +102,11 @@ struct StudioTermCatalogTests {
             #expect(!term.definition.isEmpty)
             #expect(!term.technicalDefinition.isEmpty)
         }
-        #expect(StudioContextHelp.shotsTerms.count == 13)
-        #expect(Set(StudioContextHelp.shotsTerms).count == 13)
-        #expect(StudioContextHelp.shotsTerms.allSatisfy { $0.rawValue.hasPrefix("shots-") })
+        #expect(StudioContextHelp.shotsTerms.map(\.rawValue) == [
+            "shots-workspace", "shots-scene", "shots-shot", "shots-blocking", "shots-mark", "shots-hold", "shots-gait",
+            "shots-guide-frame", "shots-package", "shots-frame-grid", "shots-canvas", "shots-look-through",
+            "shots-aim-lock",
+        ])
         #expect(Set([StudioTerm.duplicates, .upscaling, .mask]).isSubset(of: Set(StudioStep.images.definitionTerms)))
         #expect(
             Set([StudioTerm.keychain, .cloudGPU, .gatedModel]).isSubset(of: Set(StudioStep.publish.definitionTerms))
