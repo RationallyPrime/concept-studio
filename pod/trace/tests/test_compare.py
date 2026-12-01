@@ -543,7 +543,11 @@ def test_large_pair_is_fast_and_bounded(tmp_path):
     t1 = time.perf_counter()
     res = compare.diff_runs(la, lb)
     t_diff = time.perf_counter() - t1
-    rss_growth_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss_before) / 1024
+    # getrusage reports bytes on Darwin and KiB on Linux.
+    units_per_mib = 1024**2 if sys.platform == "darwin" else 1024
+    rss_growth_mb = (
+        resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - rss_before
+    ) / units_per_mib
     print(f"load {t_load:.2f}s diff {t_diff:.2f}s rss growth {rss_growth_mb:.0f}MB")
     assert len(la) == n
     assert t_load < 10

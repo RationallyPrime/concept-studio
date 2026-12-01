@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import time
+from contextlib import suppress
 from typing import Any
 
 from .config import Config
@@ -73,10 +74,8 @@ class JsonlSink:
         with self._lock:
             fh, self._fh = self._fh, None
         if fh is not None:
-            try:  # noqa: SIM105
+            with suppress(OSError):
                 fh.close()
-            except OSError:
-                pass
 
 
 def logfire_wanted(cfg: Config, env: Any = None) -> tuple[bool, str]:
