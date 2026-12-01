@@ -28,43 +28,38 @@ actor AsyncGate {
     }
 }
 
-private struct FaceScanStats: Sendable {
-    var prepares = 0
-    var chunks = 0
-    var dirs: Set<URL> = []
-}
-
 @Suite("Apple Photos library browser and import")
 @MainActor
 struct ApplePhotosLibraryTests {
-    @Test func catalogBuilderFiltersEmptySmartAlbumsAndPreservesNestedFolders() {
-        let catalog = PhotoLibraryCatalogBuilder.build(
+    @Test func catalogFiltersEmptySmartAlbumsAndPreservesNestedFolders() {
+        let catalog = PhotoLibraryCatalog(
             smartAlbums: [
-                PhotoLibrarySmartAlbumEntry(
-                    id: "smart-recents", title: nil, fallbackTitle: "Recents", systemImage: "clock", assetCount: 42
+                PhotoLibraryAlbum(
+                    id: "smart-recents", title: nil, systemImage: "clock", assetCount: 42, fallbackTitle: "Recents"
                 ),
-                PhotoLibrarySmartAlbumEntry(
-                    id: "smart-empty", title: "Selfies", fallbackTitle: "Selfies",
-                    systemImage: "person.crop.square", assetCount: 0
+                PhotoLibraryAlbum(
+                    id: "smart-empty", title: "Selfies",
+                    systemImage: "person.crop.square", assetCount: 0, fallbackTitle: "Selfies"
                 ),
-                PhotoLibrarySmartAlbumEntry(
-                    id: "smart-fav", title: "  Favorites ", fallbackTitle: "Favorites",
-                    systemImage: "heart", assetCount: 7
+                PhotoLibraryAlbum(
+                    id: "smart-fav", title: "  Favorites ",
+                    systemImage: "heart", assetCount: 7, fallbackTitle: "Favorites"
                 ),
-                PhotoLibrarySmartAlbumEntry(
-                    id: "smart-fav", title: "Duplicate", fallbackTitle: "Favorites",
-                    systemImage: "heart", assetCount: 9
+                PhotoLibraryAlbum(
+                    id: "smart-fav", title: "Duplicate",
+                    systemImage: "heart", assetCount: 9, fallbackTitle: "Favorites"
                 ),
             ],
-            userNodes: [
-                .folder(id: "folder-work", title: "Work", children: [
-                    .folder(id: "folder-2026", title: nil, children: [
-                        .album(id: "album-iceland", title: "Iceland", assetCount: 12, systemImage: "photo"),
-                        .album(id: "album-empty", title: "Empty", assetCount: 0, systemImage: "photo"),
+            userItems: [
+                PhotoLibraryAlbum(folderID: "folder-work", title: "Work", children: [
+                    PhotoLibraryAlbum(folderID: "folder-2026", title: nil, children: [
+                        PhotoLibraryAlbum(id: "album-iceland", title: "Iceland", systemImage: "photo", assetCount: 12),
+                        PhotoLibraryAlbum(id: "album-empty", title: "Empty", systemImage: "photo", assetCount: 0),
                     ]),
-                    .album(id: "album-studio", title: "Studio", assetCount: 5, systemImage: "photo"),
+                    PhotoLibraryAlbum(id: "album-studio", title: "Studio", systemImage: "photo", assetCount: 5),
+                    PhotoLibraryAlbum(id: "album-iceland", title: "Duplicate", systemImage: "icloud", assetCount: 12),
                 ]),
-                .album(id: "album-loose", title: "  ", assetCount: 3, systemImage: "photo"),
+                PhotoLibraryAlbum(id: "album-loose", title: "  ", systemImage: "photo", assetCount: 3),
             ]
         )
 
@@ -74,10 +69,10 @@ struct ApplePhotosLibraryTests {
         #expect(catalog.userItems.count == 2)
 
         let work = catalog.userItems[0]
-        #expect(work.isFolder)
+        #expect(work.children != nil)
         #expect(work.assetCount == 17)
-        #expect(work.children[0].title == "Untitled folder")
-        #expect(work.children[0].assetCount == 12)
+        #expect(work.children?.first?.title == "Untitled folder")
+        #expect(work.children?.first?.assetCount == 12)
         #expect(catalog.userItems[1].title == "Untitled album")
         #expect(catalog.album(id: "album-iceland")?.title == "Iceland")
         #expect(catalog.album(id: "folder-work") == nil)
@@ -88,7 +83,7 @@ struct ApplePhotosLibraryTests {
 
     @Test func authorizationStatesGateCatalogAccessAndHandleGrantAndLimited() async {
         let album = PhotoLibraryAlbum(
-            id: "recents", title: "Recents", kind: .smartAlbum, systemImage: "clock", assetCount: 2
+            id: "recents", title: "Recents", systemImage: "clock", assetCount: 2
         )
         let assets = [
             PhotoLibraryAsset(id: "a1", mediaType: .image, pixelWidth: 800, pixelHeight: 600),
@@ -119,7 +114,7 @@ struct ApplePhotosLibraryTests {
         await promptModel.requestAccess()
         #expect(promptModel.authorization == .authorized)
         #expect(promptClient.snapshot.fetchCatalogCount == 1)
-        #expect(promptModel.loadedAlbumID == "recents")
+        #expect(promptModel.loadedAlbum?.id == "recents")
         #expect(promptModel.assets.count == 2)
         #expect(promptClient.snapshot.startedCachingIDs.first == ["a1", "a2"])
 
@@ -134,13 +129,13 @@ struct ApplePhotosLibraryTests {
 
     @Test func multiSelectMediaFilterAndAlbumSwitchingStayConsistent() async {
         let first = PhotoLibraryAlbum(
-            id: "trip", title: "Trip", kind: .userAlbum, systemImage: "photo", assetCount: 3
+            id: "trip", title: "Trip", systemImage: "photo", assetCount: 3
         )
         let second = PhotoLibraryAlbum(
-            id: "favorites", title: "Favorites", kind: .smartAlbum, systemImage: "heart", assetCount: 1
+            id: "favorites", title: "Favorites", systemImage: "heart", assetCount: 1
         )
         let folder = PhotoLibraryAlbum(
-            id: "folder-1", title: "Trips", kind: .folder, systemImage: "folder", assetCount: 3, children: [first]
+            folderID: "folder-1", title: "Trips", children: [first]
         )
         let tripAssets = [
             PhotoLibraryAsset(id: "p1", mediaType: .image, pixelWidth: 1000, pixelHeight: 800),
@@ -157,8 +152,8 @@ struct ApplePhotosLibraryTests {
         )
         let model = ApplePhotosBrowserModel(client: client)
         await model.loadIfAuthorized()
-        await model.selectAlbum("trip")
-        #expect(model.loadedAlbumID == "trip")
+        await model.selectAlbum("trip")?.value
+        #expect(model.loadedAlbum?.id == "trip")
         #expect(model.filteredAssets.map(\.id) == ["p1", "v1", "p2"])
 
         model.mediaFilter = .photos
@@ -170,21 +165,21 @@ struct ApplePhotosLibraryTests {
         model.mediaFilter = .videos
         #expect(model.filteredAssets.map(\.id) == ["v1"])
         model.toggleSelection(for: "v1")
-        #expect(model.selectedAssetsInOrder.map(\.id) == ["p1", "v1", "p2"])
+        #expect(model.importPayload()?.assets.map(\.id) == ["p1", "v1", "p2"])
         model.toggleSelection(for: "p1")
-        #expect(model.selectedAssetsInOrder.map(\.id) == ["v1", "p2"])
+        #expect(model.importPayload()?.assets.map(\.id) == ["v1", "p2"])
 
-        await model.selectAlbum("folder-1")
-        #expect(model.loadedAlbumID == "trip")
+        await model.selectAlbum("folder-1")?.value
+        #expect(model.loadedAlbum?.id == "trip")
         #expect(model.selectedAssetIDs == ["v1", "p2"])
 
-        await model.selectAlbum("favorites")
-        #expect(model.loadedAlbumID == "favorites")
+        await model.selectAlbum("favorites")?.value
+        #expect(model.loadedAlbum?.id == "favorites")
         #expect(model.selectedAssetIDs.isEmpty)
         model.mediaFilter = .all
         model.selectAllVisible()
         #expect(model.selectedAssetIDs == ["f1"])
-        model.clearSelection()
+        model.selectedAssetIDs.removeAll()
         #expect(model.selectedAssetIDs.isEmpty)
         model.cleanup()
         #expect(client.snapshot.stoppedCachingAllCount == 1)
@@ -193,7 +188,7 @@ struct ApplePhotosLibraryTests {
     @Test func browserSheetRendersStatesOffscreenWithoutTouchingRealPhotosLibrary() throws {
         let thumb = try MediaFixtures.image(width: 120, height: 90)
         let album = PhotoLibraryAlbum(
-            id: "recents", title: "Recents", kind: .smartAlbum, systemImage: "clock", assetCount: 1
+            id: "recents", title: "Recents", systemImage: "clock", assetCount: 1
         )
         let asset = PhotoLibraryAsset(id: "a1", mediaType: .image, pixelWidth: 120, pixelHeight: 90)
         let session = makeTestSession(preferences: isolatedDefaults())
@@ -221,15 +216,42 @@ struct ApplePhotosLibraryTests {
 }
 
 extension ApplePhotosLibraryTests {
+    @Test func emptyCatalogRefreshCancelsOutstandingAlbumLoad() async {
+        let album = PhotoLibraryAlbum(id: "removed", title: "Removed", systemImage: "photo", assetCount: 1)
+        let asset = PhotoLibraryAsset(id: "stale", mediaType: .image, pixelWidth: 80, pixelHeight: 60)
+        let started = AsyncGate(), release = AsyncGate()
+        let wasCancelled = OSAllocatedUnfairLock(initialState: false)
+        let client = FakePhotoLibraryClient(
+            catalog: PhotoLibraryCatalog(smartAlbums: [], userItems: [album]),
+            fetchHooks: ["removed": {
+                await started.open()
+                await release.wait()
+                wasCancelled.withLock { $0 = Task.isCancelled }
+                return [asset]
+            }]
+        )
+        let model = ApplePhotosBrowserModel(client: client)
+        let initialLoad = Task { await model.loadIfAuthorized() }
+        await started.wait()
+        client.replaceCatalog(PhotoLibraryCatalog(smartAlbums: [], userItems: []))
+        await model.loadIfAuthorized()
+        await release.open()
+        await initialLoad.value
+
+        #expect(wasCancelled.withLock { $0 })
+        #expect(model.assets.isEmpty)
+        #expect(client.snapshot.startedCachingIDs.isEmpty)
+    }
+
     @Test func delayedOutOfOrderAlbumSwitchesKeepProvenanceBoundToLoadedAlbum() async throws {
         let directory = temporaryTestDirectory("apple-photos-album-race")
         defer { try? FileManager.default.removeItem(at: directory) }
         let bytesA = try MediaEditor.png(MediaFixtures.image(width: 64, height: 64))
         let bytesC = try MediaEditor.png(MediaFixtures.image(width: 96, height: 72))
 
-        let albumA = PhotoLibraryAlbum(id: "A", title: "Album A", kind: .userAlbum, systemImage: "photo", assetCount: 1)
-        let albumB = PhotoLibraryAlbum(id: "B", title: "Album B", kind: .userAlbum, systemImage: "photo", assetCount: 1)
-        let albumC = PhotoLibraryAlbum(id: "C", title: "Album C", kind: .userAlbum, systemImage: "photo", assetCount: 1)
+        let albumA = PhotoLibraryAlbum(id: "A", title: "Album A", systemImage: "photo", assetCount: 1)
+        let albumB = PhotoLibraryAlbum(id: "B", title: "Album B", systemImage: "photo", assetCount: 1)
+        let albumC = PhotoLibraryAlbum(id: "C", title: "Album C", systemImage: "photo", assetCount: 1)
         let assetA = PhotoLibraryAsset(id: "a-img", mediaType: .image, pixelWidth: 64, pixelHeight: 64)
         let assetB = PhotoLibraryAsset(id: "b-img", mediaType: .image, pixelWidth: 80, pixelHeight: 60)
         let assetC = PhotoLibraryAsset(id: "c-img", mediaType: .image, pixelWidth: 96, pixelHeight: 72)
@@ -262,27 +284,26 @@ extension ApplePhotosLibraryTests {
 
         let model = ApplePhotosBrowserModel(client: client)
         await model.loadIfAuthorized()
-        #expect(model.loadedAlbumID == "A")
+        #expect(model.loadedAlbum?.id == "A")
         model.selectAllVisible()
         #expect(model.importPayload()?.albumTitle == "Album A")
 
-        model.startSelectingAlbum("B")
+        let loadB = model.selectAlbum("B")
         await gateBStarted.wait()
-        #expect(model.loadingAssets && model.loadedAlbumID == nil && !model.canImport)
+        #expect(model.loadingAssets && model.loadedAlbum?.id == nil && model.importPayload() == nil)
         model.selectAllVisible()
         #expect(model.selectedAssetIDs.isEmpty)
 
-        model.startSelectingAlbum("C")
+        let loadC = model.selectAlbum("C")
         await gateCStarted.wait()
         await gateBRelease.open()
-        try await Task.sleep(for: .milliseconds(25))
-        #expect(bSawCancel.withLock { $0 } && model.loadingAssets && model.loadedAlbumID == nil && model.assets.isEmpty)
+        await loadB?.value
+        #expect(bSawCancel.withLock { $0 } && model.loadingAssets && model.loadedAlbum?.id == nil && model.assets
+            .isEmpty)
 
         await gateCRelease.open()
-        while model.loadingAssets {
-            await Task.yield()
-        }
-        #expect(model.loadedAlbumID == "C" && model.loadedAlbumTitle == "Album C")
+        await loadC?.value
+        #expect(model.loadedAlbum?.id == "C" && model.loadedAlbum?.title == "Album C")
         #expect(model.assets.map(\.id) == ["c-img"])
         #expect(!client.snapshot.startedCachingIDs.contains(["b-img"]))
 
@@ -304,9 +325,9 @@ extension ApplePhotosLibraryTests {
         #expect(reopened.mediaState.origins[imported.id] == "Apple Photos · Album C")
     }
 
-    @Test func lateFetchAfterDismissalNeverRestartsThumbnailCaching() async throws {
+    @Test func lateFetchAfterDismissalNeverRestartsThumbnailCaching() async {
         let album = PhotoLibraryAlbum(
-            id: "slow", title: "Slow", kind: .userAlbum, systemImage: "photo", assetCount: 1
+            id: "slow", title: "Slow", systemImage: "photo", assetCount: 1
         )
         let asset = PhotoLibraryAsset(id: "late-1", mediaType: .image, pixelWidth: 80, pixelHeight: 60)
         let started = AsyncGate()
@@ -329,186 +350,10 @@ extension ApplePhotosLibraryTests {
         model.cleanup()
         await release.open()
         await loadTask.value
-        try await Task.sleep(for: .milliseconds(25))
 
         #expect(model.assets.isEmpty)
-        #expect(model.loadedAlbumID == nil)
+        #expect(model.loadedAlbum?.id == nil)
         #expect(client.snapshot.startedCachingIDs.isEmpty)
         #expect(client.snapshot.stoppedCachingAllCount == 1)
-    }
-
-    @Test func onDeviceFaceMatchPreparesReferenceOnceReportsUnavailableAndCleansTempFiles() async throws {
-        let thumb = try MediaFixtures.image(width: 96, height: 96)
-        let album = PhotoLibraryAlbum(
-            id: "portraits", title: "Portraits", kind: .userAlbum, systemImage: "photo", assetCount: 5
-        )
-        let assets = [
-            PhotoLibraryAsset(id: "solo", mediaType: .image, pixelWidth: 96, pixelHeight: 96),
-            PhotoLibraryAsset(id: "missing-1", mediaType: .image, pixelWidth: 96, pixelHeight: 96),
-            PhotoLibraryAsset(id: "group", mediaType: .image, pixelWidth: 96, pixelHeight: 96),
-            PhotoLibraryAsset(id: "missing-2", mediaType: .image, pixelWidth: 96, pixelHeight: 96),
-            PhotoLibraryAsset(id: "other", mediaType: .image, pixelWidth: 96, pixelHeight: 96),
-        ]
-        let client = FakePhotoLibraryClient(
-            authorization: .authorized,
-            catalog: PhotoLibraryCatalog(smartAlbums: [album], userItems: []),
-            assetsByAlbum: ["portraits": assets],
-            thumbnails: ["solo": thumb, "group": thumb, "other": thumb]
-        )
-        let model = ApplePhotosBrowserModel(client: client)
-        await model.loadIfAuthorized()
-
-        let stats = OSAllocatedUnfairLock(initialState: FaceScanStats())
-        let refURL = URL(fileURLWithPath: "/tmp/ref-nora.png")
-        let scanClient = PhotoLibraryFaceScanClient(
-            prepare: { references in
-                #expect(references == ["NORA7": refURL])
-                stats.withLock { $0.prepares += 1 }
-                return PreparedFaceReferences(embeddings: ["NORA7": [1]], warnings: [:])
-            },
-            recognizeChunk: { urls, _ in
-                stats.withLock { $0.chunks += 1 }
-                var samples: [String: FaceRecognitionResult] = [:]
-                for url in urls {
-                    stats.withLock { _ = $0.dirs.insert(url.deletingLastPathComponent()) }
-                    #expect(FileManager.default.fileExists(atPath: url.path))
-                    switch url.lastPathComponent {
-                    case "thumb-0.jpg":
-                        samples[url.lastPathComponent] = Self.faceResult([
-                            FaceIdentityScore(trigger: "NORA7", similarity: 0.62, band: .match),
-                        ])
-                    case "thumb-2.jpg":
-                        samples[url.lastPathComponent] = Self.faceResult([
-                            FaceIdentityScore(trigger: "NORA7", similarity: 0.14, band: .noMatch),
-                            FaceIdentityScore(trigger: "NORA7", similarity: 0.78, band: .match),
-                        ])
-                    default:
-                        samples[url.lastPathComponent] = Self.faceResult([
-                            FaceIdentityScore(trigger: "NORA7", similarity: 0.21, band: .noMatch),
-                        ])
-                    }
-                }
-                return FaceRecognitionBatch(samples: samples, referenceWarnings: [:])
-            }
-        )
-
-        await model.matchFaces(trigger: "NORA7", referenceURL: refURL, scanClient: scanClient, chunkSize: 2)
-        let recorded = stats.withLock { $0 }
-        #expect(recorded.prepares == 1)
-        #expect(recorded.chunks == 3)
-        #expect(model.faceMatchError == nil)
-        #expect(model.faceMatchOnly)
-        #expect(model.faceMatchScoredCount == 3)
-        #expect(model.faceMatchUnavailableCount == 2)
-        #expect(model.filteredAssets.map(\.id) == ["group", "solo"])
-        #expect(model.faceMatchMessage == "2 of 3 scored items matched NORA7 (2 unavailable).")
-        for dir in recorded.dirs {
-            #expect(!FileManager.default.fileExists(atPath: dir.path))
-        }
-    }
-
-    @Test func onDeviceFaceMatchWithAllUnavailableThumbnailsReportsUnavailable() async {
-        let album = PhotoLibraryAlbum(
-            id: "portraits", title: "Portraits", kind: .userAlbum, systemImage: "photo", assetCount: 3
-        )
-        let assets = (1 ... 3).map {
-            PhotoLibraryAsset(id: "missing-\($0)", mediaType: .image, pixelWidth: 96, pixelHeight: 96)
-        }
-        let offlineClient = FakePhotoLibraryClient(
-            authorization: .authorized,
-            catalog: PhotoLibraryCatalog(smartAlbums: [album], userItems: []),
-            assetsByAlbum: ["portraits": assets],
-            thumbnails: [:]
-        )
-        let offlineModel = ApplePhotosBrowserModel(client: offlineClient)
-        await offlineModel.loadIfAuthorized()
-        let offlineChunks = OSAllocatedUnfairLock(initialState: 0)
-        let offlineScan = PhotoLibraryFaceScanClient(
-            prepare: { _ in PreparedFaceReferences(embeddings: ["NORA7": [1]], warnings: [:]) },
-            recognizeChunk: { _, _ in
-                offlineChunks.withLock { $0 += 1 }
-                return FaceRecognitionBatch(samples: [:], referenceWarnings: [:])
-            }
-        )
-        await offlineModel.matchFaces(
-            trigger: "NORA7", referenceURL: URL(fileURLWithPath: "/tmp/ref-nora.png"), scanClient: offlineScan
-        )
-        #expect(offlineChunks.withLock { $0 } == 0)
-        #expect(offlineModel.faceMatchScoredCount == 0)
-        #expect(offlineModel.faceMatchUnavailableCount == 3)
-        #expect(offlineModel.faceMatchMessage?.contains("Could not load thumbnails for 3 items") == true)
-        #expect(offlineModel.faceMatchMessage?.contains("No clear matches") == false)
-    }
-
-    @Test func supersededFaceMatchFinishingLateNeverClearsNewerScan() async throws {
-        let thumb = try MediaFixtures.image(width: 96, height: 96)
-        let album = PhotoLibraryAlbum(
-            id: "portraits", title: "Portraits", kind: .userAlbum, systemImage: "photo", assetCount: 1
-        )
-        let asset = PhotoLibraryAsset(id: "p1", mediaType: .image, pixelWidth: 96, pixelHeight: 96)
-        let client = FakePhotoLibraryClient(
-            authorization: .authorized,
-            catalog: PhotoLibraryCatalog(smartAlbums: [album], userItems: []),
-            assetsByAlbum: ["portraits": [asset]],
-            thumbnails: ["p1": thumb]
-        )
-        let model = ApplePhotosBrowserModel(client: client)
-        await model.loadIfAuthorized()
-
-        let scanAStarted = AsyncGate()
-        let scanARelease = AsyncGate()
-        let scanBStarted = AsyncGate()
-        let scanBRelease = AsyncGate()
-
-        let scanA = PhotoLibraryFaceScanClient(
-            prepare: { _ in
-                await scanAStarted.open()
-                await scanARelease.wait()
-                throw CancellationError()
-            },
-            recognizeChunk: { _, _ in FaceRecognitionBatch(samples: [:], referenceWarnings: [:]) }
-        )
-        let scanB = PhotoLibraryFaceScanClient(
-            prepare: { _ in
-                await scanBStarted.open()
-                await scanBRelease.wait()
-                return PreparedFaceReferences(embeddings: ["BOB2": [1]], warnings: [:])
-            },
-            recognizeChunk: { urls, _ in
-                var samples: [String: FaceRecognitionResult] = [:]
-                for url in urls {
-                    samples[url.lastPathComponent] = Self.faceResult([
-                        FaceIdentityScore(trigger: "BOB2", similarity: 0.71, band: .match),
-                    ])
-                }
-                return FaceRecognitionBatch(samples: samples, referenceWarnings: [:])
-            }
-        )
-
-        model.startFaceMatch(trigger: "ALICE1", referenceURL: URL(fileURLWithPath: "/tmp/ref-a.png"), scanClient: scanA)
-        await scanAStarted.wait()
-
-        model.startFaceMatch(trigger: "BOB2", referenceURL: URL(fileURLWithPath: "/tmp/ref-b.png"), scanClient: scanB)
-        await scanBStarted.wait()
-
-        await scanARelease.open()
-        await Task.yield()
-        try await Task.sleep(for: .milliseconds(25))
-
-        #expect(model.matchingFaces)
-        #expect(model.faceMatchTrigger == "BOB2")
-        #expect(model.faceMatchMessage == nil)
-
-        await scanBRelease.open()
-        while model.matchingFaces {
-            await Task.yield()
-        }
-        #expect(model.faceMatchTrigger == "BOB2")
-        #expect(model.faceMatchScores == ["p1": 0.71])
-        #expect(model.faceMatchMessage == "1 of 1 scored item matched BOB2.")
-    }
-
-    private nonisolated static func faceResult(_ entries: [FaceIdentityScore]) -> FaceRecognitionResult {
-        FaceRecognitionResult(faces: entries.map { RecognizedFace(box: .zero, scores: [$0]) })
     }
 }

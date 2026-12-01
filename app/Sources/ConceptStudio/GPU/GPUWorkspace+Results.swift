@@ -194,7 +194,7 @@ extension GPUWorkspace {
         if pod == nil, let adopted = running.first {
             keepsRunningWhenIdle = false
             rentsCaptionServer = false
-            let now = Date()
+            let now = billingDate()
             saved = SavedPod(
                 pod: adopted, started: now, lastObservedGPUCostUSD: 0, lastObservedRunningAt: now,
                 hourlyRate: adopted.cost, budget: budget, trainer: trainer,
@@ -207,7 +207,7 @@ extension GPUWorkspace {
             recordVerifiedProviderPod(adopted, keyFingerprint: requestingKey)
             restoreAgentToken(podID: adopted.id)
             connectAgent(adopted)
-            lastActivity = now
+            lastActivity = Date()
             persist()
             watch()
             message = "Found a running cloud GPU this app created (\(adopted.name ?? adopted.id)) that this Mac "

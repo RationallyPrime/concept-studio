@@ -99,9 +99,7 @@ extension StudioProject {
 
     /// Media and its two caption sidecars travel together. Roll back a partial move.
     func moveTarget(_ source: URL, to directory: URL) throws -> URL {
-        let stem = source.deletingPathExtension()
-        let files = [source, stem.appendingPathExtension("txt"), stem.appendingPathExtension("json")]
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        let files = Self.mediaAndSidecars(at: source).filter { FileManager.default.fileExists(atPath: $0.path) }
         var moved: [(URL, URL)] = []
         do {
             for file in files {

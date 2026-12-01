@@ -1276,7 +1276,10 @@ class Doc:
     def _table(self, headers: list[str], rows: list[list[Any]], width: int) -> str:
         cells = [[_cell(c, width) for c in row] for row in rows]
         if self.md:
-            esc = lambda s: s.replace("|", "\\|")  # noqa: E731
+
+            def esc(text: str) -> str:
+                return text.replace("|", "\\|")
+
             lines = ["| " + " | ".join(esc(h) for h in headers) + " |"]
             lines.append("|" + "|".join("---" for _ in headers) + "|")
             lines += ["| " + " | ".join(esc(c) for c in row) + " |" for row in cells]

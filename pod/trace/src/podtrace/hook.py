@@ -108,6 +108,7 @@ def install(cfg: Config) -> bool:
     if getattr(SourceFileLoader.get_code, "__podtrace__", False):
         return True
     _orig_get_code = SourceFileLoader.get_code
+    # Replace only the inherited method on the concrete file loader.
     setattr(SourceFileLoader, "get_code", _patched_get_code)  # noqa: B010
     return True
 
@@ -116,7 +117,7 @@ def uninstall() -> None:
     """Remove the hook (tests)."""
     global _orig_get_code
     if getattr(SourceFileLoader.get_code, "__podtrace__", False) and _orig_get_code is not None:
-        SourceFileLoader.get_code = _orig_get_code  # type: ignore[method-assign]
+        SourceFileLoader.get_code = _orig_get_code
     _orig_get_code = None
     _decided[0] = None
     registry.CONFIG = None

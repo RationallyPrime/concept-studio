@@ -4,15 +4,7 @@ extension TargetConcept {
     static let beginnerChoices: [TargetConcept] = [.facialIdentity, .object, .characterDesign, .style, .motion]
 
     var title: String {
-        switch self {
-        case .facialIdentity: "Person"
-        case .fullIdentity: "Whole-person identity"
-        case .object: "Object"
-        case .characterDesign: "Character"
-        case .style: "Visual style"
-        case .motion: "Motion or activity"
-        case .custom: "Custom concept"
-        }
+        term.title
     }
 
     /// The glossary entry that explains this category.

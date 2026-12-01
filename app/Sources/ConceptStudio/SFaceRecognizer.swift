@@ -42,16 +42,11 @@ actor SFaceRecognizer {
         for (trigger, url) in references.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()
             let image = try Self.image(url)
-            let faces = try detect(image)
-            guard faces.count == 1, let face = faces.first else {
-                referenceWarnings[trigger] = ["Choose a reference with exactly one visible face."]
-                continue
+            let reference = try referenceFace(in: image)
+            referenceWarnings[trigger] = reference.warnings
+            if let face = reference.face {
+                embeddings[trigger] = try embedding(image: image, points: face.points)
             }
-            var warnings = face.referenceWarnings
-            if let reason = face.reviewReason { warnings.append(reason) }
-            referenceWarnings[trigger] = warnings
-            guard face.reviewReason == nil else { continue }
-            embeddings[trigger] = try embedding(image: image, points: face.points)
         }
         guard !embeddings.isEmpty else {
             throw StudioError.message("The reference faces need review. Choose clear, upright photos with one face.")
@@ -130,11 +125,16 @@ actor SFaceRecognizer {
     }
 
     func referenceWarnings(url: URL) throws -> [String] {
-        let faces = try detect(Self.image(url))
+        try referenceFace(in: Self.image(url)).warnings
+    }
+
+    private func referenceFace(in image: CGImage) throws -> (face: DetectedFace?, warnings: [String]) {
+        let faces = try detect(image)
         guard faces.count == 1, let face = faces.first else {
-            return ["Choose a reference with exactly one visible face."]
+            return (nil, ["Choose a reference with exactly one visible face."])
         }
-        return face.referenceWarnings + (face.reviewReason.map { [$0] } ?? [])
+        if let reason = face.reviewReason { return (nil, face.referenceWarnings + [reason]) }
+        return (face, face.referenceWarnings)
     }
 
     private func prepareModel() async throws {

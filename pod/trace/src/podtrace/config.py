@@ -126,9 +126,8 @@ class Config:
 
     def match_file(self, path: str) -> Rule | None:
         """First rule whose path glob matches (as given, or with symlinks resolved)."""
-        hit = self._match_cache.get(path, False)
-        if hit is not False:
-            return hit  # type: ignore[return-value]
+        if path in self._match_cache:
+            return self._match_cache[path]
         found: Rule | None = None
         candidates = [_norm_path(path)]
         try:
