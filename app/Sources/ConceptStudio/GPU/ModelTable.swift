@@ -219,10 +219,17 @@ struct ModelTable: Sendable {
         Dictionary(uniqueKeysWithValues: trainers.map { ($0.name, $0.minimumCUDA) })
     }
 
-    /// The model a caption profile trains by default: the first row whose `profile_prefix` starts it,
-    /// else the table's default model.
+    /// Prefer the most specific matching prefix. Equal prefixes retain the table's default ordering.
     func row(forProfile profile: String) -> ModelRow {
-        models.first { row in row.captions.profilePrefix.map { profile.hasPrefix($0) } == true } ?? defaultRow
+        var selected = defaultRow
+        var longest = 0
+        for row in models {
+            if let prefix = row.captions.profilePrefix, profile.hasPrefix(prefix), prefix.count > longest {
+                selected = row
+                longest = prefix.count
+            }
+        }
+        return selected
     }
 
     func selectableRows(advancedUser: Bool) -> [ModelRow] {
