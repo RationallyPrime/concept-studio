@@ -108,6 +108,25 @@ struct GPUHubCredentialTests {
     }
 
     @Test(arguments: [false, true])
+    func pendingCheckpointSpoolSurvivesFinalPushFailureOrSignOut(hasCredential: Bool) async {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let agent = HistoryAgent()
+        await agent.reportPendingCheckpoints(true)
+        await agent.unavailable(["push-lora"])
+        let gpu = connected(preferences.defaults, agent: agent)
+        if hasCredential { gpu.hubToken = "fixture-access" }
+        gpu.result = TrainingResult(
+            runID: "native-run", outputRepo: "fixture/model", destination: .hub,
+            volumeID: "storage", state: .pending
+        )
+        await gpu.retrieveResult()
+        #expect(gpu.resultNeedsSaving)
+        #expect(gpu.message.contains("Checkpoint uploads"))
+        #expect(await agent.downloadedRunIDs.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
     func unsupportedAgentFailsBeforeReadingCredential(explicitFalse: Bool) async throws {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
