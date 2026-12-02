@@ -27,6 +27,20 @@ extension GPUWorkspace {
         agentHasPodEnvKey || watchdogStatus?.stopCredentialSource == "pod_env"
     }
 
+    /// A pod whose reported image is not one of this app's own gets no agent: no credentials, no
+    /// uploads and no jobs. Stop and Remove go through RunPod and stay available.
+    nonisolated static func refusesPodImage(_ image: String?) -> Bool {
+        guard let image, !image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !StudioSession.isVettedPodImage(image)
+    }
+
+    var podImageRefused: Bool {
+        !demoMode && Self.refusesPodImage(verifiedPodImage ?? pod?.image)
+    }
+
+    nonisolated static let refusedPodImageMessage = "This cloud GPU runs a pod image ConceptStudio did not "
+        + "build, so the app sends it no credentials or work. Stop it or remove it here."
+
     var podTrustsRunPodKey: Bool {
         guard !demoMode, hasRunningPod, !podCloudConflict,
               verifiedPodKeyFingerprint == runpodKeyFingerprint, !runpodKeyFingerprint.isEmpty,
@@ -134,6 +148,10 @@ extension GPUWorkspace {
         verifiedPodKeyFingerprint = keyFingerprint
         verifiedPodCloud = status.resolvedCloud
         verifiedPodImage = status.image
+        if !demoMode, Self.refusesPodImage(status.image) {
+            agent = nil
+            message = Self.refusedPodImageMessage
+        }
         if saved?.cloud == nil, let resolved = status.resolvedCloud { saved?.cloud = resolved }
         if saved?.runpodKey != keyFingerprint { saved?.runpodKey = keyFingerprint }
     }
