@@ -97,6 +97,7 @@ extension GPUWorkspace {
         if demoMode { return .demoSimulated }
         guard hasRunningPod else { return .connecting }
         if podWatchdogProtectsOffline { return .cloudProtected }
+        if podImageRefused { return .unverifiedImageMacEnforced }
         guard agentReadyAt != nil, agentHealthCheckedRevision == agentStartRevision else { return .connecting }
         guard agentSupportsWatchdog, agentSupportsScopedBudgets else { return .olderImageMacEnforced }
         if !podUsesPodEnvKey, !podTrustsRunPodKey {
