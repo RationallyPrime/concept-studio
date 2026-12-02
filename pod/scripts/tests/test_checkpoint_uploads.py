@@ -6,6 +6,7 @@ import json
 import os
 import runpy
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -16,6 +17,14 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 uploads = runpy.run_path(str(SCRIPTS / "checkpoint_uploads.py"))
+
+
+def test_trainer_can_load_the_uploader_without_agent_packages() -> None:
+    command = "import runpy, sys; assert callable(runpy.run_path(sys.argv[1])['track'])"
+    subprocess.run(
+        [sys.executable, "-I", "-S", "-c", command, str(SCRIPTS / "checkpoint_uploads.py")],
+        check=True,
+    )
 
 
 def safetensors(value: int, *keys: str) -> bytes:

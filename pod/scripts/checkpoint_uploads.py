@@ -17,8 +17,6 @@ from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
-from podagent.artifacts import checkpoint_queue, staged_checkpoints
-
 SCAN_SECONDS = 0.25
 FINAL_RETRY_SECONDS = 2.0
 FINAL_FAILURE_LIMIT = 2
@@ -238,6 +236,8 @@ def publish_checkpoint(checkpoint: Path, repo_path: str, repo: str, hub: Checkpo
 
 def pending_checkpoint_exports(run_dir: Path, run_id: str, repo: str) -> list[tuple[str, Path]]:
     """Recover every remaining complete snapshot for an atomic final Hub commit."""
+    from podagent.artifacts import checkpoint_queue, staged_checkpoints
+
     queue = checkpoint_queue(run_dir, repo)
     exports = []
     for file in staged_checkpoints(queue):
@@ -311,6 +311,9 @@ def watch(
     finished: threading.Event,
     started_at_ns: int = 0,
 ) -> None:
+    # The wrapper loads track() in the trainer venv; only the worker reaches this import.
+    from podagent.artifacts import checkpoint_queue
+
     pattern = checkpoint_pattern(trainer, name)
     queue = checkpoint_queue(run_dir, repo)
     repo_root = checkpoint_repo_root(run_id)

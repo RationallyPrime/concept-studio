@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from podagent.artifacts import checkpoint_queue
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCRIPT = SCRIPTS / "push_lora.py"
@@ -300,9 +301,8 @@ def test_final_push_recovers_pending_checkpoints_in_its_final_commit(
     if not ordinary_weights:
         for path in (run_dir / "output").rglob("*.safetensors"):
             path.unlink()
-    uploader = _load("checkpoint_uploads_replay", SCRIPTS / "checkpoint_uploads.py")
     repo = RUN["hub"]["repo_id"]
-    queue = uploader.checkpoint_queue(run_dir, repo)
+    queue = checkpoint_queue(run_dir, repo)
     output = queue / "output" / "nora7-h3-001"
     output.mkdir(parents=True)
     earlier = output / "checkpoint-10.safetensors"
