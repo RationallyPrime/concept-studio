@@ -479,7 +479,8 @@ def test_checkpoint_hub_uses_the_replaced_token_file_at_the_next_request(
 
     monkeypatch.setattr(huggingface_hub, "HfApi", API)
     token_file = tmp_path / "token"
-    hub = push.Hub("test-initial", token_file=token_file)
+    monkeypatch.setenv("PODAGENT_CHECKPOINT_TOKEN_FILE", str(token_file))
+    hub = push.Hub("test-initial")
     hub.create_repo("owner/model", private=True)
     original_api = hub.api
 
@@ -495,3 +496,29 @@ def test_checkpoint_hub_uses_the_replaced_token_file_at_the_next_request(
     token_file.unlink()
     hub.create_repo("owner/model", private=True)
     assert requested_tokens == ["test-initial", "test-refresh", "test-refresh", "test-initial"]
+
+
+def test_final_publication_uses_the_renewed_run_token(tmp_path: Path, monkeypatch):
+    import huggingface_hub
+
+    run_dir = make_run(tmp_path)
+    token_file = tmp_path / "run-token"
+    token_file.write_text("test-renewed")
+    monkeypatch.setenv("HF_TOKEN", "test-expired")
+    monkeypatch.setenv("PODAGENT_CHECKPOINT_TOKEN_FILE", str(token_file))
+    requests = []
+
+    class API:
+        def __init__(self, *, token):
+            self.token = token
+
+        def create_repo(self, *_args, **_kwargs):
+            requests.append(("create", self.token))
+            return "https://huggingface.co/owner/model"
+
+        def create_commit(self, **_kwargs):
+            requests.append(("commit", self.token))
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", API)
+    assert push.main(["--run-dir", str(run_dir), "--repo", "owner/model"]) == 0
+    assert requests == [("create", "test-renewed"), ("commit", "test-renewed")]

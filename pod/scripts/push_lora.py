@@ -426,12 +426,13 @@ def token_from_env() -> str | None:
 class Hub:
     """Every call this script makes to the Hub, behind one object so tests can substitute a fake."""
 
-    def __init__(self, token: str | None, *, token_file: Path | None = None) -> None:
+    def __init__(self, token: str | None) -> None:
         from huggingface_hub import HfApi
 
         self.api = HfApi(token=token)
         self._initial_token = token
-        self._token_file = token_file
+        token_file = os.environ.get("PODAGENT_CHECKPOINT_TOKEN_FILE")
+        self._token_file = Path(token_file) if token_file else None
 
     def _refresh_checkpoint_token(self) -> None:
         if self._token_file is None:

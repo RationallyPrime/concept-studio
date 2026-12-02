@@ -388,7 +388,6 @@ def main() -> int:
         return client
 
     set_client_factory(timed_client)
-    token_file = os.environ.get("PODAGENT_CHECKPOINT_TOKEN_FILE")
     watch(
         run_dir,
         args.run_id,
@@ -398,9 +397,7 @@ def main() -> int:
         args.name,
         args.repo,
         args.private,
-        publisher["Hub"](
-            publisher["token_from_env"](), token_file=Path(token_file) if token_file else None
-        ),
+        publisher["Hub"](publisher["token_from_env"]()),
         finished,
         args.started_at_ns,
     )
