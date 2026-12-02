@@ -218,6 +218,53 @@ def pending_files(
             yield checkpoint, (location.repo_prefix / checkpoint.name).as_posix()
 
 
+def checkpoint_queue(run_dir: Path, repo: str) -> Path:
+    return run_dir / ".checkpoint-uploads" / hashlib.sha256(repo.encode()).hexdigest()
+
+
+def checkpoint_repo_root(run_id: str) -> Path:
+    return Path("checkpoints", run_id)
+
+
+def publish_checkpoint(checkpoint: Path, repo_path: str, repo: str, hub: CheckpointHub) -> None:
+    if hub.checkpoint_matches(repo, repo_path, checkpoint):
+        say(f"{repo_path} already on {repo}")
+    else:
+        commit = hub.commit(
+            repo,
+            [(repo_path, checkpoint)],
+            commit_message=f"Upload LoRA checkpoint {checkpoint.name}",
+        )
+        say(f"{repo_path} uploaded to {repo}" + (f" ({commit})" if commit else ""))
+    checkpoint.unlink(missing_ok=True)
+
+
+def replay_pending(run_dir: Path, run_id: str, repo: str, hub: CheckpointHub) -> None:
+    """The ordinary final publisher can retry stored checkpoints with its current access token."""
+    queue = checkpoint_queue(run_dir, repo)
+    if not queue.is_dir() or queue.resolve() != queue:
+        return
+    pending = [
+        file
+        for file in sorted(queue.rglob("*.safetensors"))
+        if file.is_file() and file.resolve() == file
+    ]
+    for checkpoint in pending:
+        if not complete_safetensors(checkpoint):
+            say(f"{checkpoint.name} is invalid and remains on the run disk")
+            continue
+        relative = checkpoint.relative_to(queue)
+        try:
+            publish_checkpoint(
+                checkpoint, (checkpoint_repo_root(run_id) / relative).as_posix(), repo, hub
+            )
+        except Exception as error:
+            say(
+                f"final checkpoint upload failed ({type(error).__name__}); pending copies remain on the run disk"
+            )
+            break
+
+
 def drain(
     locations: list[CheckpointLocation],
     pattern: re.Pattern[str],
@@ -243,16 +290,7 @@ def drain(
             if not repo_ready:
                 hub.create_repo(repo, private=private)
                 repo_ready = True
-            if hub.checkpoint_matches(repo, repo_path, checkpoint):
-                say(f"{repo_path} already on {repo}")
-            else:
-                commit = hub.commit(
-                    repo,
-                    [(repo_path, checkpoint)],
-                    commit_message=f"Upload LoRA checkpoint {checkpoint.name}",
-                )
-                say(f"{repo_path} uploaded to {repo}" + (f" ({commit})" if commit else ""))
-            checkpoint.unlink()
+            publish_checkpoint(checkpoint, repo_path, repo, hub)
             retry = RETRY_SECONDS
             final_failures = 0
         except Exception as error:
@@ -289,7 +327,8 @@ def watch(
     started_at_ns: int = 0,
 ) -> None:
     pattern = checkpoint_pattern(trainer, name)
-    dest_key = hashlib.sha256(repo.encode()).hexdigest()
+    queue = checkpoint_queue(run_dir, repo)
+    repo_root = checkpoint_repo_root(run_id)
     locations = []
     for source in sources:
         owned = source.is_relative_to(run_dir)
@@ -301,8 +340,8 @@ def watch(
         locations.append(
             CheckpointLocation(
                 source,
-                run_dir / ".checkpoint-uploads" / dest_key / relative,
-                Path("checkpoints", run_id) / relative,
+                queue / relative,
+                repo_root / relative,
                 0 if owned else started_at_ns,
             )
         )
@@ -350,11 +389,17 @@ def main() -> int:
     if not sources:
         return 0
 
-    from httpx import Timeout
-    from huggingface_hub.utils import get_session
+    from httpx import Client, Timeout
+    from huggingface_hub import set_client_factory
+    from huggingface_hub.utils._http import default_client_factory
 
-    # Bound individual I/O stalls; a progressing transfer can run past this interval.
-    get_session().timeout = Timeout(60.0, connect=10.0)
+    def timed_client() -> Client:
+        client = default_client_factory()
+        # Bound individual I/O stalls; a progressing transfer can run past this interval.
+        client.timeout = Timeout(60.0, connect=10.0)
+        return client
+
+    set_client_factory(timed_client)
     token_file = os.environ.get("PODAGENT_CHECKPOINT_TOKEN_FILE")
     watch(
         run_dir,

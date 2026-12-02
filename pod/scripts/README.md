@@ -120,8 +120,8 @@ When a training run names a Hub destination, the AI Toolkit, LTX and musubi-tune
 start a supervised uploader alongside the trainer. It snapshots complete native step or epoch
 safetensors, checks the destination for identical content, and retries Hub errors in the
 background. The trainer can keep saving and pruning files while requests run. The scanner
-checks every quarter-second and captures each complete file it observes. A checkpoint
-pruned before the scanner reaches and opens it can only be recovered from an existing copy.
+pauses a quarter-second between passes and captures each complete file it opens. A
+checkpoint can still be pruned during the poll interval or while an earlier copy is staged.
 Pending snapshots stay hidden under the run directory and can be retried on a subsequent start.
 The supervised worker finishes healthy transfers after the trainer exits. After two
 consecutive failures at that point, it reports pending snapshots in the trainer log and
