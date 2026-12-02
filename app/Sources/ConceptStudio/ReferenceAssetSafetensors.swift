@@ -100,17 +100,17 @@ enum ReferenceAssetSafetensors {
             + "contains dialogue or music, or RefPacks will inject 'No dialogue.' and 'No music is requested.'"
 
     static func bundleInputs(
-        for assets: [BuiltReferenceAsset], in projectDirectory: URL
+        for assets: [ReferenceAssetRecord]
     ) -> [SceneBundleEntryInput] {
         var result: [SceneBundleEntryInput] = []
         for asset in assets {
-            if let visualURL = asset.artifactURL(kind: ReferenceAssetArtifact.kindRefPackVisual, in: projectDirectory) {
+            if let visualURL = asset.artifactURL(for: .refpackVisual) {
                 result.append(SceneBundleEntryInput(
                     fileURL: visualURL, role: asset.receipt.role,
                     sourceFile: "\(asset.slug).safetensors", slug: asset.slug, description: asset.receipt.description
                 ))
             }
-            if let audioURL = asset.artifactURL(kind: ReferenceAssetArtifact.kindRefPackAudio, in: projectDirectory) {
+            if let audioURL = asset.artifactURL(for: .refpackAudio) {
                 result.append(SceneBundleEntryInput(
                     fileURL: audioURL,
                     role: .audio,

@@ -21,7 +21,8 @@ struct ReferenceAssetSheet: View {
     @State private var buildProgress = ""
     @State private var buildError = ""
     @State private var latestBuilt: BuiltReferenceAsset?
-    @State private var showingSceneBundle = false
+    @State private var cutOntoWhite = true
+    @State private var reviewingCuts = false
     @State private var activeBuildTask: Task<Void, Never>?
     @State private var activeDraftTask: Task<Void, Never>?
 
@@ -47,9 +48,10 @@ struct ReferenceAssetSheet: View {
                 if config.role != .audio {
                     Divider()
                     curationSection
+                    if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
                 }
                 Divider()
-                exportOptionsSection
+                ReferenceBuildOptions(config: $config, maskCount: validMasks.count).disabled(building)
                 if let latestBuilt {
                     Divider()
                     builtSummarySection(latestBuilt)
@@ -67,7 +69,17 @@ struct ReferenceAssetSheet: View {
                 config.selectedMediaNames, for: newRole
             )
         }
-        .sheet(isPresented: $showingSceneBundle) { SceneBundleSheet(session: session) }
+        .sheet(isPresented: $reviewingCuts) {
+            let inputs = selectedImages.map { image in
+                ReferenceAssetBuildInput(
+                    sampleID: image.id,
+                    fileURL: image.url,
+                    kind: .image,
+                    maskURL: validMasks[image.id]
+                )
+            }
+            CharacterCutReview(inputs: inputs, onFinish: { startBuild($0) })
+        }
     }
 
     nonisolated static func validationMessage(
@@ -189,8 +201,7 @@ private extension ReferenceAssetSheet {
                 Text(concept.trigger).font(InstantPrint.display(size: 20)).tracking(1.2)
             }
             Text(
-                "Encode a curated subset into a MiniMax H3 RefPack and optional v5 RefMod bundle on your "
-                    + "cloud GPU (~5–15 s, VAE only — no LoRA training required)."
+                "Start a project reference from these Concept photos. Building uses your cloud GPU."
             )
             .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.safetensors, .mask, .sface, .cloudGPU])
@@ -266,17 +277,16 @@ private extension ReferenceAssetSheet {
     var curationSection: some View {
         StudioSection(
             title: "Curated reference subset (\(selectedImages.count) selected)",
-            subtitle: "Pick 4–10 clear, varied examples. Keep total tokens within MiniMax H3's 8,192-token budget."
+            subtitle: "Start with clear media and clean backdrops. Check the token estimate before building."
         ) {
             curationToolbar
             if angleSpread.classifiedTotal > 0 {
                 let extra = angleSpread.unknown > 0 ? " · Other \(angleSpread.unknown)" : ""
                 Text(
                     "Detected face angles: Front \(angleSpread.front) · 3/4 \(angleSpread.threeQuarter) · "
-                        + "Profile \(angleSpread.profile)\(extra) (target ~40/30/20/10)"
+                        + "Profile \(angleSpread.profile)\(extra)"
                 )
                 .font(.caption).monospacedDigit().foregroundStyle(StudioStyle.supportingText)
-                if let note = angleSpread.guidanceNote { StudioNotice(note, symbol: "person.crop.rectangle") }
             }
             if filteredImages.isEmpty {
                 let mediaName = config.role.requiredMediaKind?.rawValue ?? "media"
@@ -312,7 +322,6 @@ private extension ReferenceAssetSheet {
                     PrintStateChip(state: budgetSummary.exceedsRefModCeiling ? .attention(label) : .other(label))
                 }
                 Spacer()
-                Button("Select first 6") { config.selectedMediaNames = Array(filteredImages.prefix(6).map(\.id)) }
                 Button("Clear") { config.selectedMediaNames = [] }
             }
             HStack(spacing: 10) {
@@ -329,58 +338,6 @@ private extension ReferenceAssetSheet {
                 }
             }
         }
-    }
-
-    var exportOptionsSection: some View {
-        StudioSection(title: "Export formats") {
-            Toggle(
-                "Build RefPack (.safetensors — primary for ComfyUI RefPacks & H3Forge)",
-                isOn: $config.includeRefPack
-            )
-            Toggle(
-                "Build v5 RefMod bundle (.safetensors — separate stills, no Issue #24 stack)",
-                isOn: $config.includeRefMod
-            )
-            if config.includeRefMod {
-                Toggle(
-                    "Apply saved training loss masks to v5 RefMod (\(validMasks.count) valid masks)",
-                    isOn: $config.useMasksForRefMod
-                )
-                Text(ReferenceMaskAudit.scopeLabel).font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
-            DisclosureGroup("Resolution, token ceiling and video settings") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Picker("RefPack image area", selection: $config.referenceMegapixels) {
-                        Text("0.2 MP (compact)").tag(0.2)
-                        Text("0.3 MP (RefPacks default)").tag(0.3)
-                        Text("0.5 MP (detailed)").tag(0.5)
-                        Text("1.0 MP (high)").tag(1.0)
-                    }
-                    Picker("RefMod short-edge cap", selection: $config.refModResolution) {
-                        Text("512 px").tag(512)
-                        Text("768 px").tag(768)
-                        Text("1024 px (default)").tag(1024)
-                    }
-                    Picker("RefMod max tokens", selection: $config.refModMaxTokens) {
-                        Text("5,120 tokens (default)").tag(5120)
-                        Text("8,192 tokens").tag(8192)
-                        Text("Unlimited (0)").tag(0)
-                    }
-                    if config.includeRefMod, config.useMasksForRefMod {
-                        HStack {
-                            Text("Mask background retention: \(String(format: "%.2f", config.backgroundRetention))")
-                                .monospacedDigit()
-                            Slider(value: $config.backgroundRetention, in: 0 ... 1, step: 0.05)
-                        }
-                    }
-                    Picker("Video frame alignment", selection: $config.videoFramePolicy) {
-                        ForEach(RefPackVideoFramePolicy.allCases) { policy in Text(policy.title).tag(policy) }
-                    }
-                }
-                .padding(.top, 8)
-            }
-        }
-        .disabled(building)
     }
 
     func builtSummarySection(_ built: BuiltReferenceAsset) -> some View {
@@ -400,14 +357,6 @@ private extension ReferenceAssetSheet {
                                 + "\(built.receipt.artifacts.count) file(s)"
                         )
                         .font(.callout).monospacedDigit().foregroundStyle(InstantPrint.inkSecondary)
-                        HStack(spacing: 8) {
-                            if let project = session.project, let dir = built.directoryURL(in: project.directory) {
-                                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([dir]) }
-                            }
-                            if let project = session.project, built.hasAvailableRefPack(in: project.directory) {
-                                Button("Assemble scene bundle…") { showingSceneBundle = true }
-                            }
-                        }
                     }
                     Spacer()
                 }
@@ -430,7 +379,7 @@ private extension ReferenceAssetSheet {
                     .fixedSize(horizontal: false, vertical: true)
             } else if let rate = session.gpu.referenceAssetHourlyRate {
                 Text(
-                    "Uses your running cloud GPU at \(StudioMoney.perHour(rate)) (~5–15 s once VAE is cached). "
+                    "Uses your running cloud GPU at \(StudioMoney.perHour(rate)). "
                         + "Your spending limit and idle stop still apply."
                 )
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -455,10 +404,12 @@ private extension ReferenceAssetSheet {
                 if unavailableReason != nil, !session.demoMode {
                     Button("Open Cloud GPU") { session.step = .pods; dismiss() }
                 }
-                Button("Build on GPU Pod", systemImage: "cpu") { startBuild() }
-                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(building || session.busy || unavailableReason != nil || validationError != nil)
+                Button("Build on GPU Pod", systemImage: "cpu") {
+                    if config.role == .character, cutOntoWhite { reviewingCuts = true } else { startBuild() }
+                }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .keyboardShortcut(.defaultAction)
+                .disabled(building || session.busy || unavailableReason != nil || validationError != nil)
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)
@@ -529,14 +480,14 @@ private extension ReferenceAssetSheet {
         )
     }
 
-    func startBuild() {
+    func startBuild(_ cuts: ApprovedCharacterCuts? = nil) {
         session.saveReferenceConfig(config, for: concept.trigger)
         building = true
         buildError = ""
         buildProgress = "Preparing upload to cloud GPU…"
         let reset: @MainActor () -> Void = { building = false; buildProgress = ""; activeBuildTask = nil }
         activeBuildTask = session.buildReferenceAsset(
-            for: concept, config: config,
+            for: concept, config: config, approvedCuts: cuts,
             onProgress: { buildProgress = $0 },
             onSuccess: { reset(); latestBuilt = $0 },
             onFailure: { reset(); buildError = $0 },

@@ -79,6 +79,7 @@ struct ReferenceAssetBuildInput: Equatable, Sendable {
     let fileURL: URL
     let kind: RefPackMediaKind
     var maskURL: URL?
+    var originalURL: URL?
 }
 
 struct ReferenceAssetBuildRequest: Equatable, Sendable {
@@ -184,9 +185,14 @@ extension GPUWorkspace {
         }
     }
 
+    nonisolated static func referenceBuildID() -> String {
+        "refasset-" + UUID().uuidString.prefix(12).lowercased()
+    }
+
     func buildReferenceAsset(
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
+        runID: String = GPUWorkspace.referenceBuildID(),
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
@@ -201,7 +207,6 @@ extension GPUWorkspace {
             isBusy = false
             endAppWork()
         }
-        let runID = "refasset-" + UUID().uuidString.prefix(12).lowercased()
         let manifest = try await stageReferenceAssetUploads(
             request: request, runID: runID, agent: agent, progress: progress
         )
@@ -413,6 +418,9 @@ extension StudioSession {
         in project: StudioProject
     ) throws -> ReferenceAssetBuildRequest {
         let slug = try ReferenceAssetSlug.forConcept(concept.trigger, among: project.job.concepts)
+        guard !ProjectReferenceLibrary.records(in: project.directory).contains(where: {
+            $0.slug.caseInsensitiveCompare(slug) == .orderedSame && $0.receipt.trigger != concept.trigger
+        }) else { throw StudioError.message("A project reference already uses the slug ‘\(slug)’.") }
         let visualInputs: [ReferenceAssetBuildInput]
         if config.role == .audio {
             visualInputs = []
@@ -485,6 +493,7 @@ extension StudioSession {
     func buildReferenceAsset(
         for concept: Concept,
         config: ConceptReferenceConfig,
+        approvedCuts: ApprovedCharacterCuts? = nil,
         onProgress: @escaping @MainActor (String) -> Void,
         onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
         onFailure: @escaping @MainActor (String) -> Void,
@@ -501,21 +510,61 @@ extension StudioSession {
             onFailure(Self.describe(error))
             return nil
         }
-        let started = perform("Building reference asset for \(concept.trigger)…") {
+        return buildReferenceAsset(
+            request, approvedCuts: approvedCuts, onProgress: onProgress, onSuccess: onSuccess,
+            onFailure: onFailure, onCancelled: onCancelled
+        )
+    }
+
+    @discardableResult
+    func buildReferenceAsset(
+        _ request: ReferenceAssetBuildRequest,
+        approvedCuts: ApprovedCharacterCuts? = nil,
+        onProgress: @escaping @MainActor (String) -> Void,
+        onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
+        onFailure: @escaping @MainActor (String) -> Void,
+        onCancelled: @escaping @MainActor () -> Void = {}
+    ) -> Task<Void, Never>? {
+        guard let project else {
+            onFailure("Open a project before building a reference asset.")
+            return nil
+        }
+        let started = perform("Building reference asset for \(request.name)…") {
             var settled = false
             defer { if !settled { onCancelled() } }
             do {
-                let outcome = try await self.gpu.buildReferenceAsset(request, in: project.directory) { line in
+                try GPUWorkspace.validateReferenceAssetRequest(request)
+                let buildID = GPUWorkspace.referenceBuildID()
+                let folder = try ProjectReferenceSources.folder(
+                    for: request.slug, buildID: buildID, in: project.directory
+                )
+                var completed = false
+                defer { if !completed { try? FileManager.default.removeItem(at: folder) } }
+                let copying = Task.detached(priority: .userInitiated) {
+                    try ProjectReferenceSources.store(request, approvedCuts: approvedCuts, in: folder)
+                }
+                let staged = try await withTaskCancellationHandler {
+                    try await copying.value
+                } onCancel: {
+                    copying.cancel()
+                }
+                try Task.checkCancellation()
+                let outcome = try await self.gpu.buildReferenceAsset(
+                    staged, in: project.directory, runID: buildID
+                ) { line in
                     self.message = line
                     onProgress(line)
                 }
+                completed = true
                 let built = BuiltReferenceAsset(
-                    buildID: outcome.buildID, slug: outcome.slug, trigger: concept.trigger,
+                    buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
                     relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
                 )
-                self.updateProjectState { state in
-                    state.referenceConfigs[concept.trigger] = config
-                    state.builtReferenceAssets.append(built)
+                if let trigger = request.trigger {
+                    self.updateProjectState { state in
+                        state.referenceConfigs[trigger] = request.config
+                        state.builtReferenceAssets.append(built)
+                    }
                 }
                 settled = true
                 self.message = "Built reference asset \(built.slug)."

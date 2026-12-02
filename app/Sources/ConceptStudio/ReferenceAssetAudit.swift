@@ -258,8 +258,6 @@ struct AudioReferenceAudit: Equatable, Sendable {
 // MARK: - Mask Availability
 
 enum ReferenceMaskAudit {
-    static let scopeLabel = "Applied to v5 RefMod only — RefPack stays clean"
-
     static func validMasks(for images: [ProjectImage], in projectDirectory: URL) -> [String: URL] {
         var result: [String: URL] = [:]
         for image in images {

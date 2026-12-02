@@ -1,26 +1,28 @@
 import AppKit
+import ShotsMedia
 import SwiftUI
 
 struct SceneBundleSheet: View {
     @Bindable var session: StudioSession
+    var onExport: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
     @State private var sceneName = "scene-01"
-    @State private var selectedBuildIDs: [String] = []
+    @State private var selectedSlugs: [String] = []
     @State private var exportedBundleURL: URL?
     @State private var exportedMap: SceneReferenceMap?
     @State private var copiedTagMap = false
     @State private var errorText = ""
 
-    private var availableAssets: [BuiltReferenceAsset] {
+    private var availableAssets: [ReferenceAssetRecord] {
         guard let project = session.project else { return [] }
-        return session.projectState.latestBuiltReferenceAssetsBySlug.filter {
-            $0.hasAvailableRefPack(in: project.directory)
+        return ProjectReferenceLibrary.records(in: project.directory).filter {
+            $0.artifactURL(for: .refpackVisual) != nil || $0.hasRefPackAudio
         }
     }
 
-    private var selectedAssets: [BuiltReferenceAsset] {
-        selectedBuildIDs.compactMap { id in availableAssets.first { $0.buildID == id } }
+    private var selectedAssets: [ReferenceAssetRecord] {
+        selectedSlugs.compactMap { slug in availableAssets.first { $0.slug == slug } }
     }
 
     private var sanitizedSlug: String {
@@ -28,8 +30,8 @@ struct SceneBundleSheet: View {
     }
 
     private var previewResult: Result<SceneReferenceMap, Error>? {
-        guard let project = session.project, !selectedAssets.isEmpty else { return nil }
-        let inputs = ReferenceAssetSafetensors.bundleInputs(for: selectedAssets, in: project.directory)
+        guard !selectedAssets.isEmpty else { return nil }
+        let inputs = ReferenceAssetSafetensors.bundleInputs(for: selectedAssets)
         return Result {
             try ReferenceAssetSafetensors.previewSceneMap(entries: inputs, bundleName: sanitizedSlug)
         }
@@ -41,7 +43,7 @@ struct SceneBundleSheet: View {
                 headerSection
                 if availableAssets.isEmpty {
                     StudioNotice(
-                        "Build at least one RefPack from Concepts before assembling a scene bundle. "
+                        "Build or import at least one RefPack before assembling a scene bundle. "
                             + "Scene bundling merges existing RefPacks locally on your Mac with zero GPU cost."
                     )
                 } else {
@@ -62,8 +64,8 @@ struct SceneBundleSheet: View {
         .frame(minWidth: 680, idealWidth: 780, minHeight: 520, idealHeight: 620)
         .tint(StudioStyle.accent)
         .onAppear {
-            if selectedBuildIDs.isEmpty {
-                selectedBuildIDs = availableAssets.map(\.buildID)
+            if selectedSlugs.isEmpty {
+                selectedSlugs = availableAssets.map(\.slug)
             }
         }
     }
@@ -109,22 +111,22 @@ struct SceneBundleSheet: View {
         }
     }
 
-    private func assetRow(_ asset: BuiltReferenceAsset) -> some View {
-        let isSelected = selectedBuildIDs.contains(asset.buildID)
+    private func assetRow(_ asset: ReferenceAssetRecord) -> some View {
+        let isSelected = selectedSlugs.contains(asset.slug)
         return Toggle(isOn: Binding(
             get: { isSelected },
             set: { checked in
                 if checked {
-                    if !selectedBuildIDs.contains(asset.buildID) { selectedBuildIDs.append(asset.buildID) }
+                    if !selectedSlugs.contains(asset.slug) { selectedSlugs.append(asset.slug) }
                 } else {
-                    selectedBuildIDs.removeAll { $0 == asset.buildID }
+                    selectedSlugs.removeAll { $0 == asset.slug }
                 }
                 exportedBundleURL = nil
                 copiedTagMap = false
             }
         )) {
             HStack(spacing: 10) {
-                if let project = session.project, let preview = asset.previewURL(in: project.directory) {
+                if let preview = asset.previewURL {
                     PhotoView(url: preview, fill: true)
                         .frame(width: 44, height: 34).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 3))
@@ -133,11 +135,11 @@ struct SceneBundleSheet: View {
                     HStack(spacing: 6) {
                         Text(asset.receipt.name).fontWeight(.semibold)
                         PrintStateChip(state: .other(asset.receipt.role.displayName))
-                        if asset.audioRefPackArtifact != nil {
+                        if asset.hasRefPackAudio {
                             PrintStateChip(state: .other("+ Audio"))
                         }
                     }
-                    Text("\(asset.slug) · \(asset.totalRefPackTokens) tok")
+                    Text("\(asset.slug) · \(asset.totalTokensRefPack) tok")
                         .font(.caption).monospacedDigit()
                         .foregroundStyle(StudioStyle.supportingText)
                 }
@@ -246,7 +248,7 @@ struct SceneBundleSheet: View {
         errorText = ""
         copiedTagMap = false
         do {
-            let inputs = ReferenceAssetSafetensors.bundleInputs(for: selectedAssets, in: project.directory)
+            let inputs = ReferenceAssetSafetensors.bundleInputs(for: selectedAssets)
             let bundleURL = ReferenceAssetPaths.bundleFileURL(sceneSlug: sanitizedSlug, in: project.directory)
             let mapURL = ReferenceAssetPaths.bundleMapURL(sceneSlug: sanitizedSlug, in: project.directory)
             let map = try ReferenceAssetSafetensors.assembleSceneBundle(
@@ -257,6 +259,7 @@ struct SceneBundleSheet: View {
             )
             exportedBundleURL = bundleURL
             exportedMap = map
+            onExport()
         } catch {
             errorText = StudioSession.describe(error)
         }
