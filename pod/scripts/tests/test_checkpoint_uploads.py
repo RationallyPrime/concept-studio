@@ -18,9 +18,15 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 uploads = runpy.run_path(str(SCRIPTS / "checkpoint_uploads.py"))
 
 
-def safetensors(value: int) -> bytes:
-    header = json.dumps({"adapter": {"dtype": "U8", "shape": [1], "data_offsets": [0, 1]}}).encode()
-    return struct.pack("<Q", len(header)) + header + bytes([value])
+def safetensors(value: int, *keys: str) -> bytes:
+    names = keys or ("adapter",)
+    header = json.dumps(
+        {
+            key: {"dtype": "U8", "shape": [1], "data_offsets": [index, index + 1]}
+            for index, key in enumerate(names)
+        }
+    ).encode()
+    return struct.pack("<Q", len(header)) + header + bytes([value] * len(names))
 
 
 def wait_for(predicate) -> None:
@@ -35,7 +41,12 @@ def wait_for(predicate) -> None:
     [
         (
             "aitoolkit",
-            ["run_000000250.safetensors", "run_LoRA_000000500.safetensors"],
+            [
+                "run_000000250.safetensors",
+                "run_LoRA_000000500.safetensors",
+                "run_000000750_high_noise.safetensors",
+                "run_000000750_low_noise.safetensors",
+            ],
             [
                 "run.safetensors",
                 "run_refiner_000000250.safetensors",
@@ -81,7 +92,8 @@ def test_snapshot_validation_covers_entire_payload(tmp_path):
 
 
 class RecordingHub:
-    def __init__(self) -> None:
+    def __init__(self, *, fail_first: bool = True) -> None:
+        self.fail_first = fail_first
         self.committed: dict[str, bytes] = {}
         self.commits: list[str] = []
         self.attempts: list[str] = []
@@ -98,7 +110,7 @@ class RecordingHub:
     def commit(self, repo, files, *, commit_message):
         ((path, source),) = files
         self.attempts.append(path)
-        if len(self.attempts) == 1:
+        if self.fail_first and len(self.attempts) == 1:
             self.upload_active.set()
             assert self.allow_upload.wait(5), "test never released the Hub call"
             raise OSError("transient connection failure")
@@ -120,12 +132,12 @@ def test_uploads_before_finish_and_keeps_pruned_checkpoints_while_retrying(
     first.write_bytes(safetensors(1))
     second.write_bytes(safetensors(2)[:-1])
     hub = RecordingHub()
-    repo_paths = [f"output/checkpoints/{name}" for name in names]
+    repo_paths = [f"checkpoints/run/output/checkpoints/{name}" for name in names]
     hub.committed[repo_paths[2]] = safetensors(3)
     finished = threading.Event()
     worker = threading.Thread(
         target=watcher,
-        args=(tmp_path, "ltx", output, "run", "demo/model", True, hub, finished),
+        args=(tmp_path, "run", tmp_path, "ltx", [output], "run", "demo/model", True, hub, finished),
         daemon=True,
     )
     worker.start()
@@ -160,14 +172,24 @@ def test_external_save_directory_ignores_older_shared_checkpoints(tmp_path, monk
     prior.write_bytes(safetensors(1))
     current = output / "lora_weights_step_00002.safetensors"
     hub = RecordingHub()
-    repo_path = f"output/checkpoints/{current.name}"
+    repo_path = f"checkpoints/run/external/shared/checkpoints/{current.name}"
     hub.committed[repo_path] = safetensors(2)
     finished = threading.Event()
     finished.set()
     start = time.time_ns()
     current.write_bytes(safetensors(2))
     watcher(
-        tmp_path / "runs" / "run", "ltx", output, "run", "demo/model", True, hub, finished, start
+        tmp_path / "runs" / "run",
+        "run",
+        tmp_path,
+        "ltx",
+        [output],
+        "run",
+        "demo/model",
+        True,
+        hub,
+        finished,
+        start,
     )
     assert hub.created == [("demo/model", True)]
     assert hub.attempts == []
@@ -185,7 +207,18 @@ def test_tracker_waits_for_healthy_transfer_after_trainer_exits(tmp_path, monkey
     track = uploads["track"]
     monkeypatch.setitem(track.__wrapped__.__globals__, "__file__", str(uploader))
     monkeypatch.setitem(track.__wrapped__.__globals__, "FINISH_SECONDS", 0.01)
-    with track(sys.executable, os.environ, tmp_path, "ltx", tmp_path, "run", "demo/model", True):
+    with track(
+        sys.executable,
+        os.environ,
+        tmp_path,
+        "run",
+        tmp_path,
+        "ltx",
+        [tmp_path],
+        "run",
+        "demo/model",
+        True,
+    ):
         pass
     assert receipt.read_text() == "uploaded"
 
@@ -210,7 +243,18 @@ def test_outage_drain_returns_with_checkpoint_pending(tmp_path, capsys, monkeypa
             raise OSError("Hub unavailable")
 
     finished.set()
-    watcher(tmp_path, "ltx", output, "run", "demo/model", True, OfflineHub(), finished)
+    watcher(
+        tmp_path,
+        "run",
+        tmp_path,
+        "ltx",
+        [output],
+        "run",
+        "demo/model",
+        True,
+        OfflineHub(),
+        finished,
+    )
     assert attempts == ["demo/model", "demo/model"]
     assert "1 checkpoint(s) pending on the run disk" in capsys.readouterr().out
     staged = list(
@@ -239,6 +283,51 @@ def test_collect_captures_a_checkpoint_pruned_before_the_next_scan(tmp_path, mon
     collector = uploads["collect"]
     monkeypatch.setitem(collector.__globals__, "time", SimpleNamespace(sleep=finished.wait))
     pattern = uploads["checkpoint_pattern"]("aitoolkit", "run")
-    collector(output, pending, pattern, finished, 0)
+    location = uploads["CheckpointLocation"](output, pending, Path(), 0)
+    collector([location], pattern, finished, require_lora=False)
     assert (pending / first.name).read_bytes() == safetensors(1)
     assert (pending / second.name).read_bytes() == safetensors(2)
+
+
+def test_ai_toolkit_publishes_lora_pairs_from_all_native_save_folders(tmp_path, monkeypatch):
+    run = tmp_path / "runs" / "run"
+    first, second = run / "output" / "run", tmp_path / "shared" / "other-process"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    kohya = first / "run_000000025.safetensors"
+    peft = second / "run_LoRA_000000050.safetensors"
+    full = first / "run_000000075.safetensors"
+    kohya.write_bytes(safetensors(1, "layer.lora_down.weight", "layer.lora_up.weight"))
+    peft.write_bytes(safetensors(2, "layer.lora_A.weight", "layer.lora_B.weight"))
+    full.write_bytes(safetensors(3, "model.layer.weight", "model.layer.lora_A.weight"))
+    hub = RecordingHub(fail_first=False)
+    finished = threading.Event()
+    finished.set()
+    watcher = uploads["watch"]
+    monkeypatch.setitem(watcher.__globals__, "SCAN_SECONDS", 0.02)
+    watcher(
+        run, "run", tmp_path, "aitoolkit", [first, second], "run", "demo/model", True, hub, finished
+    )
+    assert hub.committed == {
+        f"checkpoints/run/output/run/{kohya.name}": kohya.read_bytes(),
+        f"checkpoints/run/external/shared/other-process/{peft.name}": peft.read_bytes(),
+    }
+
+
+def test_ltx_repeat_keeps_identical_step_names_in_distinct_hub_paths(tmp_path, monkeypatch):
+    hub = RecordingHub(fail_first=False)
+    finished = threading.Event()
+    finished.set()
+    watcher = uploads["watch"]
+    monkeypatch.setitem(watcher.__globals__, "SCAN_SECONDS", 0.02)
+    name = "lora_weights_step_00250.safetensors"
+    for value, run_id in enumerate(("original", "repeat")):
+        run = tmp_path / "runs" / run_id
+        output = run / "output" / "checkpoints"
+        output.mkdir(parents=True)
+        (output / name).write_bytes(safetensors(value))
+        watcher(run, run_id, tmp_path, "ltx", [output], run_id, "demo/model", True, hub, finished)
+    assert hub.committed == {
+        f"checkpoints/original/output/checkpoints/{name}": safetensors(0),
+        f"checkpoints/repeat/output/checkpoints/{name}": safetensors(1),
+    }

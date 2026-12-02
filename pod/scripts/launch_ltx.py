@@ -769,18 +769,20 @@ def push_lora_argv(run_dir: Path, cfg: dict[str, Any]) -> list[str]:
 
 
 def checkpoint_uploads(
-    run_dir: Path, cfg: dict[str, Any], trainer: str, checkpoint_dir: Path, name: str
+    run_dir: Path, cfg: dict[str, Any], trainer: str, checkpoint_dirs: list[Path], name: str
 ) -> contextlib.AbstractContextManager[None]:
     hub = cfg["hub"]
-    if hub is None:
+    if hub is None or not checkpoint_dirs:
         return contextlib.nullcontext()
     track = runpy.run_path(str(Path(__file__).with_name("checkpoint_uploads.py")))["track"]
     return track(
         agent_python(),
         child_env(cfg),
         run_dir,
+        cfg["run_id"],
+        workspace_root(),
         trainer,
-        checkpoint_dir,
+        checkpoint_dirs,
         name,
         hub["repo_id"],
         hub["private"],
@@ -1370,7 +1372,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         say("preprocessed/ already populated; skipping preprocessing (--reprocess to redo)")
     checkpoints = Path(native["output_dir"]) / "checkpoints"
-    with checkpoint_uploads(run_dir, cfg, "ltx", checkpoints, cfg["run_id"]):
+    with checkpoint_uploads(run_dir, cfg, "ltx", [checkpoints], cfg["run_id"]):
         code = run_trainer(cmd, run_dir, cfg, sys.stdout)
     return finish(run_dir, cfg, code, sys.stdout)
 

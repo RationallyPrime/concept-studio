@@ -128,9 +128,11 @@ consecutive failures at that point, it reports pending snapshots in the trainer 
 returns control to final publication. The pod watchdog treats the drain as active work
 and still enforces the hard cap.
 
-Incremental commits contain checkpoint weights. Final publication keeps its existing
-README, logs and `push.json` receipt and still follows `hub.push_on_finish` or the app's
-separately authorized push. The uploader uses the trainer's existing Hub credential.
+Incremental commits put checkpoint weights under `checkpoints/<run_id>/` so different runs
+can share the same destination. Final publication keeps its existing layout, README, logs
+and `push.json` receipt and still follows `hub.push_on_finish` or the app's separately
+authorized push. The uploader uses the trainer's Hub credential and adopts updates supplied
+by the Mac for the active OAuth run.
 
 ## `regularization.py` and REPA (POD-SPEC §4.3, §7.5)
 

@@ -16,13 +16,20 @@ import threading
 import time
 from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 SCAN_SECONDS = 0.25
 FINAL_RETRY_SECONDS = 2.0
 FINAL_FAILURE_LIMIT = 2
 RETRY_SECONDS = 5.0
 TRAINERS = ("aitoolkit", "ltx", "musubi")
+
+
+class CheckpointLocation(NamedTuple):
+    source: Path
+    pending: Path
+    repo_prefix: Path
+    fresh_after_ns: int
 
 
 class CheckpointHub(Protocol):
@@ -44,8 +51,10 @@ def track(
     python: str,
     env: Mapping[str, str],
     run_dir: Path,
+    run_id: str,
+    workspace: Path,
     trainer: str,
-    checkpoint_dir: Path,
+    checkpoint_dirs: list[Path],
     name: str,
     repo: str,
     private: bool,
@@ -57,10 +66,12 @@ def track(
         __file__,
         "--run-dir",
         str(run_dir),
+        "--run-id",
+        run_id,
+        "--workspace",
+        str(workspace),
         "--trainer",
         trainer,
-        "--checkpoint-dir",
-        str(checkpoint_dir),
         "--name",
         name,
         "--started-at-ns",
@@ -68,6 +79,8 @@ def track(
         "--repo",
         repo,
     ]
+    for directory in checkpoint_dirs:
+        argv += ["--checkpoint-dir", str(directory)]
     if private:
         argv.append("--private")
     try:
@@ -91,7 +104,7 @@ def checkpoint_pattern(trainer: str, name: str) -> re.Pattern[str]:
     name = re.escape(name)
     return re.compile(
         {
-            "aitoolkit": rf"{name}(?:_LoRA)?_[0-9]+\.safetensors",
+            "aitoolkit": rf"{name}(?:_LoRA)?_[0-9]+(?:_(?:high|low)_noise)?\.safetensors",
             "ltx": r"lora_weights_step_[0-9]+\.safetensors",
             "musubi": rf"{name}-(?:step)?[0-9]+\.safetensors",
         }[trainer]
@@ -106,14 +119,28 @@ def checkpoint_files(directory: Path, pattern: re.Pattern[str]) -> Iterator[Path
             yield path
 
 
-def complete_safetensors(path: Path) -> bool:
+def complete_safetensors(path: Path, *, require_lora: bool = False) -> bool:
     # Opening parses the full header and verifies buffer length, offsets, shapes and dtypes.
     # No tensor is materialized and the agent does not need torch.
     from safetensors import SafetensorError, safe_open
 
     try:
         with safe_open(str(path), framework="np") as tensors:
-            return bool(tensors.keys())
+            keys = set(tensors.keys())
+            if not require_lora:
+                return bool(keys)
+            # AI Toolkit can give full-model saves the same name. Check matched adapter
+            # parameters in both native Kohya/ComfyUI and PEFT exports.
+            return any(
+                key.removesuffix(down) + up in keys
+                for down, up in (
+                    (".lora_down.weight", ".lora_up.weight"),
+                    (".lora_A.weight", ".lora_B.weight"),
+                    (".lora_A.default.weight", ".lora_B.default.weight"),
+                )
+                for key in keys
+                if key.endswith(down)
+            )
     except (OSError, SafetensorError):
         return False
 
@@ -122,7 +149,9 @@ def contents_identity(info: os.stat_result) -> tuple[int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def stage(source: Path, destination: Path, observed: os.stat_result) -> bool:
+def stage(
+    source: Path, destination: Path, observed: os.stat_result, *, require_lora: bool = False
+) -> bool:
     """Capture independent bytes before a native trainer can prune or rewrite a checkpoint."""
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(".partial")
@@ -139,7 +168,7 @@ def stage(source: Path, destination: Path, observed: os.stat_result) -> bool:
                 shutil.copyfileobj(original, copy)
             if contents_identity(os.fstat(original.fileno())) != identity:
                 return False
-        if not complete_safetensors(partial):
+        if not complete_safetensors(partial, require_lora=require_lora):
             return False
         partial.replace(destination)
         return True
@@ -148,43 +177,50 @@ def stage(source: Path, destination: Path, observed: os.stat_result) -> bool:
 
 
 def collect(
-    source: Path,
-    pending: Path,
+    locations: list[CheckpointLocation],
     pattern: re.Pattern[str],
     finished: threading.Event,
-    fresh_after_ns: int,
+    *,
+    require_lora: bool,
 ) -> None:
     """Scan independently of Hub requests so native retention can run while uploads retry."""
     checked: dict[Path, tuple[int, int, int, int]] = {}
     failed: dict[Path, tuple[int, int, int, int]] = {}
     while True:
         closing = finished.is_set()
-        current: dict[Path, tuple[int, int, int, int]] = {}
-        for path in checkpoint_files(source, pattern):
-            try:
-                info = path.stat()
-                if info.st_mtime_ns < fresh_after_ns:
-                    continue
-                identity = contents_identity(info)
-                current[path] = identity
-                destination = pending / path.name
-                if checked.get(path) != identity and not destination.exists():
-                    stage(path, destination, info)
-                    checked[path] = identity
-                    failed.pop(path, None)
-            except OSError as error:
-                if path in current and failed.get(path) != current[path]:
-                    failed[path] = current[path]
-                    say(f"could not stage {path.name} ({error.strerror or str(error)})")
+        for location in locations:
+            for path in checkpoint_files(location.source, pattern):
+                identity = None
+                try:
+                    info = path.stat()
+                    if info.st_mtime_ns < location.fresh_after_ns:
+                        continue
+                    identity = contents_identity(info)
+                    destination = location.pending / path.name
+                    if checked.get(path) != identity and not destination.exists():
+                        stage(path, destination, info, require_lora=require_lora)
+                        checked[path] = identity
+                        failed.pop(path, None)
+                except OSError as error:
+                    if identity is not None and failed.get(path) != identity:
+                        failed[path] = identity
+                        say(f"could not stage {path.name} ({error.strerror or str(error)})")
         if closing:
             return
         finished.wait(SCAN_SECONDS)
 
 
+def pending_files(
+    locations: list[CheckpointLocation], pattern: re.Pattern[str]
+) -> Iterator[tuple[Path, str]]:
+    for location in locations:
+        for checkpoint in checkpoint_files(location.pending, pattern):
+            yield checkpoint, (location.repo_prefix / checkpoint.name).as_posix()
+
+
 def drain(
-    pending: Path,
+    locations: list[CheckpointLocation],
     pattern: re.Pattern[str],
-    repo_prefix: Path,
     repo: str,
     private: bool,
     hub: CheckpointHub,
@@ -195,18 +231,18 @@ def drain(
     retry = RETRY_SECONDS
     final_failures = 0
     while True:
-        checkpoint = next(checkpoint_files(pending, pattern), None)
-        if checkpoint is None:
+        item = next(pending_files(locations, pattern), None)
+        if item is None:
             # The last snapshot can have appeared between the scan and the liveness check.
-            if not scanner.is_alive() and next(checkpoint_files(pending, pattern), None) is None:
+            if not scanner.is_alive() and next(pending_files(locations, pattern), None) is None:
                 return
             time.sleep(SCAN_SECONDS / 4)
             continue
+        checkpoint, repo_path = item
         try:
             if not repo_ready:
                 hub.create_repo(repo, private=private)
                 repo_ready = True
-            repo_path = (repo_prefix / checkpoint.name).as_posix()
             if hub.checkpoint_matches(repo, repo_path, checkpoint):
                 say(f"{repo_path} already on {repo}")
             else:
@@ -228,7 +264,7 @@ def drain(
                 final_failures += 1
                 if final_failures >= FINAL_FAILURE_LIMIT:
                     scanner.join()
-                    remaining = sum(1 for _ in checkpoint_files(pending, pattern))
+                    remaining = sum(1 for _ in pending_files(locations, pattern))
                     say(f"{failure}; {remaining} checkpoint(s) pending on the run disk")
                     return
                 say(f"{failure}; retrying in {FINAL_RETRY_SECONDS:g} s")
@@ -241,8 +277,10 @@ def drain(
 
 def watch(
     run_dir: Path,
+    run_id: str,
+    workspace: Path,
     trainer: str,
-    source: Path,
+    sources: list[Path],
     name: str,
     repo: str,
     private: bool,
@@ -251,25 +289,40 @@ def watch(
     started_at_ns: int = 0,
 ) -> None:
     pattern = checkpoint_pattern(trainer, name)
-    # Use the same repo paths as push_lora for files stored inside the run.
-    # A native config may choose an external checkpoint directory under the workspace.
-    owned = source.is_relative_to(run_dir)
-    repo_prefix = source.relative_to(run_dir) if owned else Path("output", source.name)
-    fresh_after_ns = 0 if owned else started_at_ns
     dest_key = hashlib.sha256(repo.encode()).hexdigest()
-    pending = run_dir / ".checkpoint-uploads" / dest_key / repo_prefix
+    locations = []
+    for source in sources:
+        owned = source.is_relative_to(run_dir)
+        relative = (
+            source.relative_to(run_dir)
+            if owned
+            else Path("external") / source.relative_to(workspace)
+        )
+        locations.append(
+            CheckpointLocation(
+                source,
+                run_dir / ".checkpoint-uploads" / dest_key / relative,
+                Path("checkpoints", run_id) / relative,
+                0 if owned else started_at_ns,
+            )
+        )
     scanner = threading.Thread(
-        target=collect, args=(source, pending, pattern, finished, fresh_after_ns), daemon=True
+        target=collect,
+        args=(locations, pattern, finished),
+        kwargs={"require_lora": trainer == "aitoolkit"},
+        daemon=True,
     )
     scanner.start()
-    drain(pending, pattern, repo_prefix, repo, private, hub, scanner, finished)
+    drain(locations, pattern, repo, private, hub, scanner, finished)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", required=True, type=Path)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--trainer", required=True, choices=TRAINERS)
-    parser.add_argument("--checkpoint-dir", required=True, type=Path)
+    parser.add_argument("--checkpoint-dir", action="append", required=True, type=Path)
     parser.add_argument("--name", required=True)
     parser.add_argument("--started-at-ns", required=True, type=int)
     parser.add_argument("--repo", required=True)
@@ -283,25 +336,38 @@ def main() -> int:
 
     threading.Thread(target=finish_on_eof, daemon=True).start()
     publisher = runpy.run_path(str(Path(__file__).with_name("push_lora.py")))
-    source = args.checkpoint_dir.resolve()
-    if publisher["_skipped"](
-        args.run_dir.resolve().parent.parent, source / "checkpoint.safetensors"
-    ):
-        say("configured save directory is an input or cache directory")
+    run_dir, workspace = args.run_dir.resolve(), args.workspace.resolve()
+    sources = []
+    for source in dict.fromkeys(path.resolve() for path in args.checkpoint_dir):
+        root = run_dir if source.is_relative_to(run_dir) else workspace
+        # Use the same excluded inputs as the normal final exporter.
+        if source.is_relative_to(root) and not publisher["_skipped"](
+            root, source / "checkpoint.safetensors"
+        ):
+            sources.append(source)
+        else:
+            say("a configured save directory is outside the workspace or under an input cache")
+    if not sources:
         return 0
+
     from httpx import Timeout
     from huggingface_hub.utils import get_session
 
     # Bound individual I/O stalls; a progressing transfer can run past this interval.
     get_session().timeout = Timeout(60.0, connect=10.0)
+    token_file = os.environ.get("PODAGENT_CHECKPOINT_TOKEN_FILE")
     watch(
-        args.run_dir.resolve(),
+        run_dir,
+        args.run_id,
+        workspace,
         args.trainer,
-        source,
+        sources,
         args.name,
         args.repo,
         args.private,
-        publisher["Hub"](publisher["token_from_env"]()),
+        publisher["Hub"](
+            publisher["token_from_env"](), token_file=Path(token_file) if token_file else None
+        ),
         finished,
         args.started_at_ns,
     )

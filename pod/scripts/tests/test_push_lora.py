@@ -402,3 +402,38 @@ def test_incremental_checkpoint_checks_remote_bytes(tmp_path: Path) -> None:
     assert hub.checkpoint_matches("owner/model", path, source)
     source.write_bytes(b"updated")
     assert not hub.checkpoint_matches("owner/model", path, source)
+
+
+def test_checkpoint_hub_uses_the_replaced_token_file_at_the_next_request(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import huggingface_hub
+
+    requested_tokens = []
+
+    class API:
+        def __init__(self, *, token):
+            self.token = token
+
+        def create_repo(self, *_args, **_kwargs):
+            requested_tokens.append(self.token)
+            return "https://huggingface.co/owner/model"
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", API)
+    token_file = tmp_path / "token"
+    hub = push.Hub("test-initial", token_file=token_file)
+    hub.create_repo("owner/model", private=True)
+    original_api = hub.api
+
+    refreshed = tmp_path / "refresh"
+    refreshed.write_text("test-refresh\n")
+    refreshed.replace(token_file)
+    hub.create_repo("owner/model", private=True)
+    refreshed_api = hub.api
+    assert refreshed_api is not original_api
+    hub.create_repo("owner/model", private=True)
+    assert hub.api is refreshed_api
+
+    token_file.unlink()
+    hub.create_repo("owner/model", private=True)
+    assert requested_tokens == ["test-initial", "test-refresh", "test-refresh", "test-initial"]

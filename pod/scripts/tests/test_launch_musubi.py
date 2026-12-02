@@ -258,9 +258,10 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
     checkpoints: list[Path] = []
 
     @contextlib.contextmanager
-    def track(run_dir, cfg, trainer, checkpoint_dir, name):
+    def track(run_dir, cfg, trainer, checkpoint_dirs, name):
         assert cfg["hub"]["repo_id"] == "demo/model"
         assert trainer == "musubi" and name == RUN_ID
+        (checkpoint_dir,) = checkpoint_dirs
         checkpoints.append(checkpoint_dir.relative_to(run_dir))
         checkpoint = checkpoint_dir / f"{RUN_ID}-step00000100.safetensors"
         assert not checkpoint.exists()

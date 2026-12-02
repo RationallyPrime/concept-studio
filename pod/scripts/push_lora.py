@@ -426,12 +426,29 @@ def token_from_env() -> str | None:
 class Hub:
     """Every call this script makes to the Hub, behind one object so tests can substitute a fake."""
 
-    def __init__(self, token: str | None) -> None:
+    def __init__(self, token: str | None, *, token_file: Path | None = None) -> None:
         from huggingface_hub import HfApi
 
         self.api = HfApi(token=token)
+        self._initial_token = token
+        self._token_file = token_file
+
+    def _refresh_checkpoint_token(self) -> None:
+        if self._token_file is None:
+            return
+        try:
+            lines = self._token_file.read_text(encoding="utf-8").splitlines()
+            fresh = lines[0].strip() if len(lines) == 1 else ""
+        except (OSError, UnicodeError):
+            fresh = ""
+        token = fresh or self._initial_token
+        if token != self.api.token:
+            from huggingface_hub import HfApi
+
+            self.api = HfApi(token=token)
 
     def create_repo(self, repo_id: str, *, private: bool) -> str:
+        self._refresh_checkpoint_token()
         return str(self.api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True))
 
     def checkpoint_matches(self, repo_id: str, path: str, source: Path) -> bool:
@@ -439,6 +456,7 @@ class Hub:
         from huggingface_hub.errors import RevisionNotFoundError
         from huggingface_hub.hf_api import RepoFile
 
+        self._refresh_checkpoint_token()
         try:
             entries = self.api.get_paths_info(repo_id, paths=[path], repo_type="model")
         except RevisionNotFoundError:
@@ -464,6 +482,7 @@ class Hub:
     ) -> str | None:
         from huggingface_hub import CommitOperationAdd
 
+        self._refresh_checkpoint_token()
         operations = [
             CommitOperationAdd(
                 path_in_repo=path,

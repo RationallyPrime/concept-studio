@@ -1473,12 +1473,26 @@ def test_checkpoint_uploads_do_not_change_final_push_setting(
     events = []
     checkpoints: list[Path] = []
     run_trainer = wrapper.run_trainer
+    if wrapper is aitoolkit:
+        build_native = wrapper.build_native_config
+
+        def multi_process_config(cfg, run_dir):
+            native = build_native(cfg, run_dir)
+            (first,) = native["config"]["process"]
+            native["config"]["process"] += [
+                {**first, "name": "second"},
+                {**first, "name": "fine-tune", "network": None},
+                {**first, "name": "merged", "train": {"merge_network_on_save": True}},
+            ]
+            return native
+
+        monkeypatch.setattr(wrapper, "build_native_config", multi_process_config)
 
     @contextlib.contextmanager
-    def track(run_dir, cfg, trainer, checkpoint_dir, name):
+    def track(run_dir, cfg, trainer, checkpoint_dirs, name):
         assert cfg["hub"]["repo_id"] == "you/nora7-h3-lora"
         assert trainer == ("aitoolkit" if wrapper is aitoolkit else "ltx") and name == RUN_ID
-        checkpoints.append(checkpoint_dir.relative_to(run_dir))
+        checkpoints.extend(directory.relative_to(run_dir) for directory in checkpoint_dirs)
         events.append("start uploads")
         yield
         events.append("finish uploads")
@@ -1491,7 +1505,12 @@ def test_checkpoint_uploads_do_not_change_final_push_setting(
     monkeypatch.setattr(wrapper, "run_trainer", train)
     run_json = write_run_json(workspace, run_config_for(wrapper, workspace))  # push_on_finish false
     assert wrapper.main(["--config", str(run_json)]) == 0
-    assert checkpoints == [Path("output", RUN_ID if wrapper is aitoolkit else "checkpoints")]
+    expected = (
+        [Path("output", RUN_ID), Path("output", "second")]
+        if wrapper is aitoolkit
+        else [Path("output", "checkpoints")]
+    )
+    assert checkpoints == expected
     assert events == ["start uploads", "train", "finish uploads"]
     assert push_calls == []
     assert "pushed\n" not in capsys.readouterr().out
