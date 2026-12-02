@@ -89,6 +89,24 @@ struct GPUHubCredentialTests {
         #expect(await agent.checkpointCredentials.map(\.token) == ["oauth-fixture-access-1", "oauth-fixture-access-2"])
     }
 
+    @Test func checkpointSpoolCanBeTheOnlyRecoverableTrainingOutput() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let agent = HistoryAgent()
+        await agent.reportPendingCheckpoints(true)
+        let gpu = connected(preferences.defaults, agent: agent)
+        gpu.result = TrainingResult(
+            runID: "native-run", outputRepo: "fixture/model", destination: .hub,
+            volumeID: "storage", state: .training
+        )
+        gpu.lastAutomaticRetrieval = Date()
+        try await gpu.settleResult(agent, services: [AgentService(
+            name: "trainer-aitoolkit", state: "failed", groupAlive: false, runID: "native-run"
+        )])
+        #expect(gpu.result?.state == .pending)
+        #expect(gpu.resultNeedsSaving)
+    }
+
     @Test(arguments: [false, true])
     func unsupportedAgentFailsBeforeReadingCredential(explicitFalse: Bool) async throws {
         let defaults = IsolatedDefaults()

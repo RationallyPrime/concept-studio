@@ -436,6 +436,9 @@ restarted) it calls the handshake again.
 
 ### 2.10 `GET /runs/{id}/files`
 
+The output listing reports `has_pending_checkpoints` when the training run has staged Hub
+checkpoints awaiting publication. The ordinary file list and download paths cover native outputs.
+
 The run's output directory, `/workspace/runs/<id>/output/`: both trainers write checkpoints,
 final weights and samples there (4.1). This is how a user without a Hub account gets the
 trained LoRA. `id` as in 2.7 (`422 validation` otherwise, `404` when the run directory does

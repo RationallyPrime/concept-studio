@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 from podagent import __version__
 from podagent.__main__ import main as podagent_main
 from podagent.app import MAX_BODY_BYTES, MAX_STOP_TIMEOUT_S, create_app
+from podagent.artifacts import checkpoint_queue
 from podagent.catalog import CATALOG, SERVICE_NAMES
 from podagent.gpus import FakeBackend, InventoryUnavailable
 from podagent.settings import Settings
@@ -802,6 +803,21 @@ def test_checkpoint_credential_refresh_is_run_bound_and_ephemeral(
     expect_error(
         client.put(route, json={"run_id": run_id, "hf_token": HF_SECRET}), 409, "not_running"
     )
+
+
+def test_run_files_report_hidden_checkpoint_custody_without_serving_the_spool(
+    client: TestClient, settings: Settings
+) -> None:
+    run = settings.paths.run_dir("native-run")
+    pending = checkpoint_queue(run, "org/model") / "external" / "lora.safetensors"
+    pending.parent.mkdir(parents=True)
+    pending.with_suffix(".partial").write_bytes(b"unfinished")
+    url = "/runs/native-run/files"
+    assert client.get(url).json()["has_pending_checkpoints"] is False
+    pending.write_bytes(b"complete snapshot filename")
+    response = client.get(url).json()
+    assert response["files"] == [] and response["has_pending_checkpoints"] is True
+    assert client.get(f"{url}/{pending.relative_to(run).as_posix()}").status_code == 404
 
 
 def test_transfers_run_to_completion(client: TestClient) -> None:

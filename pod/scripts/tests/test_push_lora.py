@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCRIPT = SCRIPTS / "push_lora.py"
 
@@ -287,11 +289,17 @@ def test_main_pushes_newest_weight_card_and_samples(tmp_path: Path, capsys):
     assert "9 files" in out
 
 
-def test_final_push_replays_pending_checkpoints_with_its_current_hub_client(tmp_path: Path) -> None:
+@pytest.mark.parametrize("ordinary_weights", [True, False])
+def test_final_push_recovers_pending_checkpoints_in_its_final_commit(
+    tmp_path: Path, ordinary_weights: bool
+) -> None:
     from numpy import zeros
     from safetensors.numpy import save_file
 
     run_dir = make_run(tmp_path, samples=False)
+    if not ordinary_weights:
+        for path in (run_dir / "output").rglob("*.safetensors"):
+            path.unlink()
     uploader = _load("checkpoint_uploads_replay", SCRIPTS / "checkpoint_uploads.py")
     repo = RUN["hub"]["repo_id"]
     queue = uploader.checkpoint_queue(run_dir, repo)
@@ -301,22 +309,39 @@ def test_final_push_replays_pending_checkpoints_with_its_current_hub_client(tmp_
     save_file({"adapter": zeros(1)}, str(earlier))
     already = output / "checkpoint-20.safetensors"
     save_file({"adapter": zeros(1)}, str(already))
-    malformed = output / "checkpoint-30.safetensors"
-    malformed.write_bytes(b"incomplete")
 
     class ReplayHub(FakeHub):
         def checkpoint_matches(self, repo_id, path, source):
             assert repo_id == repo
-            return source == already
+            if source == earlier:
+                raise OSError("temporary metadata failure")
+            return True
 
+    args = ["--run-dir", str(run_dir), "--repo", repo]
     hub = ReplayHub()
-    assert push.main(["--run-dir", str(run_dir), "--repo", repo], hub=hub) == 0
-    assert hub.calls[1][2] == [
-        "checkpoints/nora7-h3-001/output/nora7-h3-001/checkpoint-10.safetensors"
-    ]
-    assert not earlier.exists() and not already.exists() and malformed.exists()
+    original_commit = hub.commit
+
+    def failed_commit(*_, **__):
+        raise OSError("temporary commit failure")
+
+    hub.commit = failed_commit
+    with pytest.raises(OSError, match="commit failure"):
+        push.main(args, hub=hub)
+    assert earlier.exists() and already.exists()
+    assert not (run_dir / "push.json").exists()
+
+    hub.commit = original_commit
+    assert push.main(args, hub=hub) == 0
+    assert not earlier.exists() and not already.exists()
     receipt = json.loads((run_dir / "push.json").read_text())
-    assert receipt["files"] == hub.calls[2][2]
+    assert receipt["files"] == hub.calls[-1][2]
+    assert (
+        "checkpoints/nora7-h3-001/output/nora7-h3-001/checkpoint-10.safetensors" in receipt["files"]
+    )
+    assert (
+        "checkpoints/nora7-h3-001/output/nora7-h3-001/checkpoint-20.safetensors"
+        not in receipt["files"]
+    )
     assert "README.md" in receipt["files"] and "logs/trainer.log" in receipt["files"]
 
 

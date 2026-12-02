@@ -522,17 +522,30 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
         print(f"push_lora: {run_dir} is not a directory", file=sys.stderr)
         return 1
     weights = select_weights(run_dir, all_checkpoints=args.all_checkpoints)
-    if not weights:
+    run = load_run(run_dir)
+    run_id = str(run.get("run_id") or run_dir.name)
+    checkpoint_uploads = runpy.run_path(str(Path(__file__).with_name("checkpoint_uploads.py")))
+    pending = checkpoint_uploads["pending_checkpoint_exports"](run_dir, run_id, args.repo)
+    if not weights and not pending:
         print(f"push_lora: no .safetensors under {run_dir}; nothing to push", file=sys.stderr)
         return 1
 
-    run = load_run(run_dir)
-    run_id = str(run.get("run_id") or run_dir.name)
     samples = [] if args.no_samples else sample_files(run_dir)
-    weight_names = [relative(run_dir, w) for w in weights]
+    weight_names = [relative(run_dir, w) for w in weights] or [path for path, _ in pending]
     version = concept_captioner_version()
     with tempfile.TemporaryDirectory(prefix="push-lora-logs-") as snapshots:
+        if hub is None:
+            hub = Hub(token_from_env())
+        url = hub.create_repo(args.repo, private=args.private)
         plan = upload_plan(run_dir, weights=weights, samples=samples, snapshot_dir=Path(snapshots))
+        for path, checkpoint in pending:
+            try:
+                uploaded = hub.checkpoint_matches(args.repo, path, checkpoint)
+            except Exception:
+                # The final commit can recover even when a preliminary metadata lookup fails.
+                uploaded = False
+            if not uploaded:
+                plan.append((path, checkpoint))
         files = [path for path, _ in plan]
         card = model_card(
             run,
@@ -549,19 +562,19 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
             flush=True,
         )
 
-        if hub is None:
-            hub = Hub(token_from_env())
-        url = hub.create_repo(args.repo, private=args.private)
-        if (run_dir / ".checkpoint-uploads").is_dir():
-            checkpoint_uploads = runpy.run_path(
-                str(Path(__file__).with_name("checkpoint_uploads.py"))
-            )
-            checkpoint_uploads["replay_pending"](run_dir, run_id, args.repo, hub)
         commit = hub.commit(
             args.repo,
             plan,
             commit_message=args.commit_message or f"Upload LoRA {run_id} (push_lora.py)",
         )
+    for _, checkpoint in pending:
+        try:
+            checkpoint.unlink(missing_ok=True)
+        except OSError:
+            print(
+                f"push_lora: published {checkpoint.name}; its local snapshot could not be removed",
+                file=sys.stderr,
+            )
     receipt = {
         "repo_id": args.repo,
         "url": url,

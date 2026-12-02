@@ -43,7 +43,14 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, telemetry
-from .artifacts import RunFiles, list_run_files, list_run_logs, resolve_log_file, resolve_run_file
+from .artifacts import (
+    RunFiles,
+    RunOutputs,
+    list_run_files,
+    list_run_logs,
+    resolve_log_file,
+    resolve_run_file,
+)
 from .auth import (
     TENSORBOARD_COOKIE,
     TENSORBOARD_PREFIX,
@@ -548,8 +555,8 @@ def create_app(
         run_dir_or_404(run_id)
         return supervisor().run_log(run_id, tail).model_dump(mode="json")
 
-    @app.get("/runs/{run_id}/files", response_model=RunFiles)
-    def run_files(run_id: str) -> RunFiles:
+    @app.get("/runs/{run_id}/files", response_model=RunOutputs)
+    def run_files(run_id: str) -> RunOutputs:
         # Sync route: hashing runs in the threadpool, off the event loop.
         return list_run_files(run_id, run_dir_or_404(run_id))
 

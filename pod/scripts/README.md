@@ -95,8 +95,10 @@ Creates the model repo when missing (`create_repo(exist_ok=True)`; `--private` a
 creation), then one commit (`create_commit`) of these files:
 
 - the newest `*.safetensors` under the run dir by mtime (`preprocessed/` and dot-folders are not
-  searched, so LTX latents and caches never count), or every one with `--all-checkpoints`. None
-  found → exit `1` before anything touches the Hub;
+  searched, so LTX latents and caches never count), or every one with `--all-checkpoints`;
+- any complete checkpoint snapshots still pending for this destination. The final publisher
+  includes outstanding snapshots in the same commit. It can publish staged checkpoints even if
+  native weights are missing. With neither type of weight, it exits `1` before touching the Hub;
 - `run.json` and `config.yaml` when present;
 - every file under the run's `samples/` and ai-toolkit's `output/<name>/samples/` unless
   `--no-samples`;

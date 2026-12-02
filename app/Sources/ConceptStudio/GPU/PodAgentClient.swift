@@ -79,6 +79,16 @@ struct RunFile: Codable, Equatable {
     }
 }
 
+private struct RunInventory: Decodable {
+    let files: [RunFile]
+    let hasPendingCheckpoints: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case files
+        case hasPendingCheckpoints = "has_pending_checkpoints"
+    }
+}
+
 struct AgentStorageUsage: Codable, Equatable {
     let totalBytes: Int64
     let usedBytes: Int64
@@ -125,6 +135,7 @@ protocol PodAgent: Sendable {
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
+    func hasPendingCheckpoints(runID: String) async throws -> Bool
     func download(runID: String, path: String, to destination: URL) async throws
     func runLogFiles(runID: String) async throws -> [RunFile]
     func downloadLogFile(runID: String, path: String, to destination: URL) async throws
@@ -178,6 +189,10 @@ extension PodAgent {
 
     func runConfiguration(runID: String) async throws -> AgentRunConfiguration {
         throw StudioError.message("This agent does not expose saved run configuration.")
+    }
+
+    func hasPendingCheckpoints(runID _: String) async throws -> Bool {
+        false
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
@@ -386,9 +401,16 @@ struct PodAgentClient: PodAgent {
         return []
     }
 
+    private func runInventory(runID: String) async throws -> RunInventory {
+        try await JSONDecoder().decode(RunInventory.self, from: call("runs/\(runID)/files"))
+    }
+
     func runFiles(runID: String) async throws -> [RunFile] {
-        struct Result: Decodable { let files: [RunFile] }
-        return try await JSONDecoder().decode(Result.self, from: call("runs/\(runID)/files")).files
+        try await runInventory(runID: runID).files
+    }
+
+    func hasPendingCheckpoints(runID: String) async throws -> Bool {
+        try await runInventory(runID: runID).hasPendingCheckpoints == true
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {

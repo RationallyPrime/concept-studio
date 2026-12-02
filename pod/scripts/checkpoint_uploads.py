@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import os
 import re
 import runpy
@@ -17,6 +16,8 @@ import time
 from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple, Protocol
+
+from podagent.artifacts import checkpoint_queue, staged_checkpoints
 
 SCAN_SECONDS = 0.25
 FINAL_RETRY_SECONDS = 2.0
@@ -218,10 +219,6 @@ def pending_files(
             yield checkpoint, (location.repo_prefix / checkpoint.name).as_posix()
 
 
-def checkpoint_queue(run_dir: Path, repo: str) -> Path:
-    return run_dir / ".checkpoint-uploads" / hashlib.sha256(repo.encode()).hexdigest()
-
-
 def checkpoint_repo_root(run_id: str) -> Path:
     return Path("checkpoints", run_id)
 
@@ -239,30 +236,18 @@ def publish_checkpoint(checkpoint: Path, repo_path: str, repo: str, hub: Checkpo
     checkpoint.unlink(missing_ok=True)
 
 
-def replay_pending(run_dir: Path, run_id: str, repo: str, hub: CheckpointHub) -> None:
-    """The ordinary final publisher can retry stored checkpoints with its current access token."""
+def pending_checkpoint_exports(run_dir: Path, run_id: str, repo: str) -> list[tuple[str, Path]]:
+    """Recover every remaining complete snapshot for an atomic final Hub commit."""
     queue = checkpoint_queue(run_dir, repo)
-    if not queue.is_dir() or queue.resolve() != queue:
-        return
-    pending = [
-        file
-        for file in sorted(queue.rglob("*.safetensors"))
-        if file.is_file() and file.resolve() == file
-    ]
-    for checkpoint in pending:
-        if not complete_safetensors(checkpoint):
-            say(f"{checkpoint.name} is invalid and remains on the run disk")
-            continue
-        relative = checkpoint.relative_to(queue)
-        try:
-            publish_checkpoint(
-                checkpoint, (checkpoint_repo_root(run_id) / relative).as_posix(), repo, hub
+    exports = []
+    for file in staged_checkpoints(queue):
+        if not complete_safetensors(file):
+            raise ValueError(
+                f"the saved checkpoint {file.name} is incomplete and remains on the run disk"
             )
-        except Exception as error:
-            say(
-                f"final checkpoint upload failed ({type(error).__name__}); pending copies remain on the run disk"
-            )
-            break
+        relative = file.relative_to(queue)
+        exports.append(((checkpoint_repo_root(run_id) / relative).as_posix(), file))
+    return exports
 
 
 def drain(

@@ -260,7 +260,11 @@ extension GPUWorkspace {
                 message = "Training finished and the LoRA was published to \(result.outputRepo)."
                 return
             }
-            guard try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty else {
+            let hasWeights = try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty
+            let hasPendingCheckpoints = if !hasWeights, result.destination == .hub {
+                try await agent.hasPendingCheckpoints(runID: result.runID)
+            } else { false }
+            guard hasWeights || hasPendingCheckpoints else {
                 updateResult(.failed)
                 message = "The training run ended without a trained model. Read its log for the cause."
                 return

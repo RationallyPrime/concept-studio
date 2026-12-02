@@ -15,6 +15,7 @@ actor HistoryAgent: PodAgent {
     var bodies: [String: Data] = [:]
     var logBodies: [String: Data] = [:]
     var damageDownloads = false
+    private var pendingCheckpoints = false
     var loseStartReply = false
     private var unavailableServices: Set<String> = []
     private var hubTokenSupport: Bool? = true
@@ -146,6 +147,14 @@ actor HistoryAgent: PodAgent {
         self.bodies = bodies
         damageDownloads = damaged
         files = bodies.map { RunFile(path: $0.key, size: $0.value.count, sha256: sha256($0.value)) }
+    }
+
+    func reportPendingCheckpoints(_ pending: Bool) {
+        pendingCheckpoints = pending
+    }
+
+    func hasPendingCheckpoints(runID _: String) -> Bool {
+        pendingCheckpoints
     }
 
     func download(runID: String, path: String, to destination: URL) throws {
