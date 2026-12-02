@@ -316,14 +316,16 @@ clears the flag once the group is empty. A start of the same service while `grou
   exists.
 
 Child processes: `Popen(argv, cwd=<service cwd>, env=<agent env − control-plane secrets +
-CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + per-service additions>, stdout=<log file>,
+CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + MODELS_PATH + per-service additions>, stdout=<log file>,
 stderr=STDOUT, start_new_session=True)`. The log file is truncated at every start so `tail`
 always shows the current run. `CUDA_VISIBLE_DEVICES` is the comma-joined requested indices; for
 `gpus: 0` services it is set to the empty string so they see no GPU at all.
 `CUDA_DEVICE_ORDER=PCI_BUS_ID` is pinned for every child: nvidia-smi numbers GPUs in PCI bus
 order and the agent books by that index; the CUDA runtime's default (`FASTEST_FIRST`) may
 enumerate differently, which would put two services on one board despite the double-booking
-check. `HF_HOME=/workspace/models/hf-cache` is set for every child.
+check. `HF_HOME=/workspace/models/hf-cache` is set for every child, and so is
+`MODELS_PATH=/workspace/models/ai-toolkit`, the folder AI Toolkit's comfy-layout resolver
+downloads into (by default it is inside the image, on the container disk).
 
 `PODAGENT_TOKEN` and any `VLLM_API_KEY` in the agent's environment are removed from every
 child's environment (vLLM gets its key from its own params, default the agent token, via the

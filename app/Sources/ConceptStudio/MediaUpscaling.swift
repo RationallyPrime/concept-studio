@@ -53,8 +53,9 @@ enum UpscaleModel: String, CaseIterable, Codable, Identifiable {
         + "Compare each result with its original, especially faces: a LoRA learns whatever detail it is shown."
 }
 
-/// The size results are made at: the short side of the largest training resolution the model offers, so a
-/// later change of resolution bucket does not need a second upscale. The longer side is capped at twice that.
+/// The size results are made at: the short side of the largest resolution chosen for training, so nothing is
+/// enlarged past the size the trainer uses. Choices the model does not offer are ignored; with none left, the
+/// model's own default resolutions decide. The longer side is capped at twice the short side.
 struct UpscaleTarget: Equatable {
     let shortSide: Int
 
@@ -62,8 +63,9 @@ struct UpscaleTarget: Equatable {
         shortSide * 2
     }
 
-    init(row: ModelRow) {
-        shortSide = row.resolution.choices.max() ?? 1024
+    init(row: ModelRow, chosen: [Int]) {
+        let offered = chosen.filter(row.resolution.choices.contains)
+        shortSide = offered.max() ?? row.resolution.defaults.max() ?? 1024
     }
 
     init(shortSide: Int) {

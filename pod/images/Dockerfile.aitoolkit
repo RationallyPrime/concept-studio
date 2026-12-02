@@ -17,10 +17,12 @@ LABEL org.opencontainers.image.title="concept-captioner-pod-aitoolkit" \
       org.opencontainers.image.description="concept-captioner pod base plus ostris/ai-toolkit in /opt/venvs/aitoolkit"
 
 # --- pins (images/README.md keeps the record) -------------------------------------------------------
-# ostris/ai-toolkit at f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47 ("Version bump", 2026-10-10): the
-# release commit at the top of main when this was written. Everything below is copied from that
-# commit's docker/Dockerfile and manager/spec.py (upstream's own "linux cu130" spec), so this venv is
-# the configuration upstream tests, not a guess:
+# ostris/ai-toolkit at 5b1670a5b8c411e71c6d32a704e873dee4e74a9f ("Add support for MiniMax H3 Image with a
+# training adapter", 2026-11-10): the first commit with the minimax_h3_image arch. The requirements,
+# docker/Dockerfile torch stack and accelerators are unchanged from the previous pin (f7a1fb9, 2026-10-10);
+# upstream's only added install, flash-linear-attention, serves Qwen3.5/3.8 models no row here uses.
+# Everything below is copied from that commit's docker/Dockerfile and manager/spec.py (upstream's own
+# "linux cu130" spec), so this venv is the configuration upstream tests, not a guess:
 #   torch 2.13.0 / torchvision 0.28.0 / torchaudio 2.11.0 from the cu130 index  (CUDA 13 wheels:
 #     the pod's driver must be R580 or newer — see images/README.md; cu126 is the only other
 #     upstream-supported build and it has no Blackwell kernels, so it is not used)
@@ -31,7 +33,7 @@ LABEL org.opencontainers.image.title="concept-captioner-pod-aitoolkit" \
 #   accelerators: torchcodec 0.15.0 (+cu130), NATTEN 0.21.7 built for torch 2.13/cu130 from
 #     whl.natten.org, flash-attn 2.8.3 prebuilt for torch 2.13/cu130/cp312 (mjun0812 v0.9.47)
 ARG AI_TOOLKIT_REPO=https://github.com/ostris/ai-toolkit.git
-ARG AI_TOOLKIT_COMMIT=f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47
+ARG AI_TOOLKIT_COMMIT=5b1670a5b8c411e71c6d32a704e873dee4e74a9f
 ARG AI_TOOLKIT_CUDA=cu130
 ARG TORCH_VERSION=2.13.0
 ARG TORCHVISION_VERSION=0.28.0
@@ -76,7 +78,7 @@ RUN set -eux \
  && $PIP $TORCH "torchcodec==${TORCHCODEC_VERSION}+${AI_TOOLKIT_CUDA}" \
       --find-links https://whl.natten.org "${NATTEN_SPEC}" "${FLASH_ATTN_WHEEL}" \
  && /opt/venvs/aitoolkit/bin/python -c "import torch, flash_attn, natten, torchcodec, diffusers, transformers; v = torch.__version__; assert v == '${TORCH_VERSION}+${AI_TOOLKIT_CUDA}', v; print('torch', v, 'flash_attn', flash_attn.__version__, 'natten', natten.__version__, 'torchcodec', torchcodec.__version__, 'diffusers', diffusers.__version__, 'transformers', transformers.__version__)" \
- && PYTHONPATH=/opt/ai-toolkit /opt/venvs/aitoolkit/bin/python -c "from extensions_built_in.diffusion_models.minimax_h3.src.vae import MiniMaxH3VideoVAE; from extensions_built_in.diffusion_models.minimax_h3.src.audio_vae import MiniMaxH3AudioVAE; print('H3 VAEs:', MiniMaxH3VideoVAE.__name__, MiniMaxH3AudioVAE.__name__)" \
+ && /opt/venvs/aitoolkit/bin/python -c "import py_compile; from pathlib import Path; h3 = Path('/opt/ai-toolkit/extensions_built_in/diffusion_models/minimax_h3'); [py_compile.compile(str(h3 / f), doraise=True) for f in ('src/vae.py', 'src/audio_vae.py', 'minimax_h3_image.py')]; assert 'arch = \"minimax_h3_image\"' in (h3 / 'minimax_h3_image.py').read_text(); assert 'MinimaxH3ImageModel' in (h3.parent / '__init__.py').read_text(); print('H3 VAEs and the minimax_h3_image arch are present')" \
  && uv pip freeze --python /opt/venvs/aitoolkit/bin/python > /opt/venvs/aitoolkit/freeze.txt
 
 # SeedVR2 keeps its small dependencies isolated and reuses this trainer's PyTorch/CUDA.

@@ -396,7 +396,7 @@ Every pin was read from its source on 2026-10-10. `date` is when upstream publis
 | vLLM | `0.31.0` **`+cu129`** wheel from the GitHub release | 2026-10-05 | the newest release; see "CUDA and drivers" for why cu129 and not cu128 |
 | torch for vLLM | `torch==2.13.0+cu129`, `torchvision==0.28.0+cu129`, `torchaudio==2.11.0+cu129`, `torchcodec==0.15.0+cu129` | 2026-07-08 | exactly what the vllm wheel requires (`torch==2.13.0`, `torchvision==0.28.0`, `torchaudio==2.11.0`, `torchcodec>=0.14`), from the cu129 index |
 | FlashInfer kernel cache | `flashinfer-jit-cache==0.7.0.post1` from `https://flashinfer.ai/whl/cu129` | — | the FlashInfer version vllm 0.31.0 pins (`flashinfer-python==0.7.0.post1`, and `FLASHINFER_VERSION` in its `docker/Dockerfile`) and the install vLLM's own image performs so FlashInfer needs no `nvcc` for its shipped kernels; optional (`FLASHINFER_JIT_CACHE_VERSION=""` skips it) |
-| ai-toolkit | `ostris/ai-toolkit@f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47` ("Version bump") | 2026-10-10 | the release commit at the top of `main` at pin time |
+| ai-toolkit | `ostris/ai-toolkit@5b1670a5b8c411e71c6d32a704e873dee4e74a9f` ("Add support for MiniMax H3 Image with a training adapter") | 2026-11-10 | the first commit with the `minimax_h3_image` arch; requirements and the torch stack are unchanged from the previous pin `f7a1fb9` (2026-10-10) |
 | ai-toolkit patches | the series in `pod/images/patches/ai-toolkit/` (REPA and Krea 2 Turbo sampling, four patches), applied with `git am --3way` | — | The pin above is the **base**: `AI_TOOLKIT_COMMIT` and `generate_results.AI_PIN` keep naming it. |
 | ai-toolkit torch | `torch==2.13.0+cu130`, `torchvision==0.28.0+cu130`, `torchaudio==2.11.0+cu130`, `torchcodec==0.15.0+cu130` | 2026-07-08 (torch) | copied from that commit's `docker/Dockerfile` and `manager/spec.py` (upstream's "linux cu130" spec). cu126 is upstream's only other prebuilt stack and has no Blackwell kernels |
 | ai-toolkit extras | `requirements.txt` at the commit (diffusers at `c9438378…`, transformers 5.5.3, peft 0.18.1, …), then `setuptools==69.5.1`, `natten==0.21.7+torch2130cu130` (whl.natten.org), `flash_attn 2.8.3+cu130torch2.13` cp312 (mjun0812/flash-attention-prebuild-wheels v0.9.47) | — | the same files and the same order as upstream's Dockerfile |
@@ -528,7 +528,7 @@ measurements identify the GPU, workload, output checks and resource cleanup for 
 ### H3 runtime assets
 
 The published AI Toolkit image includes the H3 helpers and the shared recipe/asset JSON from
-the native resource. AI Toolkit remains pinned to `f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47`.
+the native resource. AI Toolkit is pinned to `5b1670a5b8c411e71c6d32a704e873dee4e74a9f`.
 H3 model binaries download at runtime from `Comfy-Org/MiniMax-H3` revision
 `e5eb578a89295337b8ff433a035929ce0279e0b6`; the image training adapter comes from
 `circlestone-labs/MiniMax-H3-Image-Training-Adapter` revision
