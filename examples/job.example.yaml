@@ -1,7 +1,7 @@
 # Example job. Every value here is fictional. A real job lives next to your dataset, not in this repo.
 
 # skill: ./my-captioning-skill   # an Agent Skills directory; omit for the bundled default
-profile: h3-still                 # a profile in the skill (h3-still | flux-image | ltx-image | plain) or a path to a .md
+profile: h3-still                 # a profile in the skill (h3-image | h3-still | flux-image | ltx-image | plain) or a path to a .md
 
 concepts:
   - trigger: NORA7

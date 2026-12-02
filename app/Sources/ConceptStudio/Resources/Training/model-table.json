@@ -638,11 +638,11 @@
       },
       "video": null,
       "captions": {
-        "image_profile": "h3-still",
+        "image_profile": "h3-image",
         "video_profile": null,
         "profile_prefix": null,
         "titles": {
-          "h3-still": "H3 · still-image captions"
+          "h3-image": "H3 Image · image captions"
         }
       },
       "selection": {
