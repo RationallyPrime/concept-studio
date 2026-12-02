@@ -41,6 +41,19 @@ extension GPUWorkspace {
     nonisolated static let refusedPodImageMessage = "This cloud GPU runs a pod image ConceptStudio did not "
         + "build, so the app sends it no credentials or work. Stop it or remove it here."
 
+    /// Drops the agent and revokes work already holding it: operations captured the agent before
+    /// awaiting, so clearing `agent` alone would let their uploads and credentials still go out.
+    /// The revision bump makes every outstanding agent reply fail its start-revision check.
+    func refusePodImage() {
+        message = Self.refusedPodImageMessage
+        guard agent != nil else { return }
+        agent = nil
+        agentStartRevision += 1
+        agentReadyAt = nil
+        for task in [operationTask, reportTask, retrievalTask, watchdogSyncTask] { task?.cancel() }
+        watchdogSyncTask = nil
+    }
+
     var podTrustsRunPodKey: Bool {
         guard !demoMode, hasRunningPod, !podCloudConflict,
               verifiedPodKeyFingerprint == runpodKeyFingerprint, !runpodKeyFingerprint.isEmpty,
@@ -148,10 +161,7 @@ extension GPUWorkspace {
         verifiedPodKeyFingerprint = keyFingerprint
         verifiedPodCloud = status.resolvedCloud
         verifiedPodImage = status.image
-        if !demoMode, Self.refusesPodImage(status.image) {
-            agent = nil
-            message = Self.refusedPodImageMessage
-        }
+        if !demoMode, Self.refusesPodImage(status.image) { refusePodImage() }
         if saved?.cloud == nil, let resolved = status.resolvedCloud { saved?.cloud = resolved }
         if saved?.runpodKey != keyFingerprint { saved?.runpodKey = keyFingerprint }
     }

@@ -30,6 +30,33 @@ struct PodImageAndTensorBoardTests {
         if !connects { #expect(workspace.message == GPUWorkspace.refusedPodImageMessage) }
     }
 
+    @MainActor @Test
+    func aForeignImageReportedLaterRevokesWorkAlreadyHoldingTheAgent() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let pod = RentedPod(id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1), image: Self.ownImage)
+        let saved = SavedPod(
+            pod: pod, started: Date(), hourlyRate: 2.69, budget: 20, trainer: "aitoolkit", runID: "",
+            runpodKey: SavedPod.fingerprint("test")
+        )
+        try preferences.set(JSONEncoder().encode(saved), forKey: GPUWorkspace.activePodKey)
+        let workspace = makeWorkspace(
+            UnreachableAgentTransport(agentAvailable: true), preferences, readAgentToken: { _ in "token" }
+        )
+        try workspace.configure(runpodKey: "test", hubToken: "", imageName: "test")
+        #expect(workspace.agent != nil)
+        let revision = workspace.agentStartRevision
+        let inFlight = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
+        workspace.operationTask = inFlight
+        var foreign = pod
+        foreign.image = "docker.io/someone/pytorch:latest"
+        workspace.recordVerifiedProviderPod(foreign, keyFingerprint: SavedPod.fingerprint("test"))
+        #expect(workspace.agent == nil)
+        #expect(inFlight.isCancelled)
+        #expect(workspace.agentStartRevision != revision)
+        #expect(throws: CancellationError.self) { try workspace.requireCurrentAgentStart(revision) }
+    }
+
     @Test
     func anUnreportedImageIsNotRefused() {
         #expect(!GPUWorkspace.refusesPodImage(nil))
