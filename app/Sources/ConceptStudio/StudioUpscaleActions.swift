@@ -3,9 +3,9 @@ import Foundation
 
 @MainActor
 extension StudioSession {
-    /// The size upscaled results are made at, from the project's training model.
+    /// The size upscaled results are made at, from the project's training model and its chosen resolutions.
     var upscaleTarget: UpscaleTarget {
-        UpscaleTarget(row: gpu.effectiveModelRow)
+        UpscaleTarget(row: gpu.effectiveModelRow, chosen: gpu.trainingResolutions)
     }
 
     /// Included samples below the target size, the ones the upscale sheet selects first.
