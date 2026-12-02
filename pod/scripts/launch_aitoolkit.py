@@ -737,6 +737,25 @@ def push_lora_argv(run_dir: Path, cfg: dict[str, Any]) -> list[str]:
     return argv
 
 
+def checkpoint_uploads(
+    run_dir: Path, cfg: dict[str, Any], trainer: str, checkpoint_dir: Path, name: str
+) -> contextlib.AbstractContextManager[None]:
+    hub = cfg["hub"]
+    if hub is None:
+        return contextlib.nullcontext()
+    track = runpy.run_path(str(Path(__file__).with_name("checkpoint_uploads.py")))["track"]
+    return track(
+        agent_python(),
+        child_env(cfg),
+        run_dir,
+        trainer,
+        checkpoint_dir,
+        name,
+        hub["repo_id"],
+        hub["private"],
+    )
+
+
 def run_trainer(cmd: list[str], run_dir: Path, cfg: dict[str, Any], out: TextIO) -> int:
     """Spawn the trainer with tee + scraper into ``<run>/tensorboard``; return its exit code."""
     (run_dir / "output").mkdir(exist_ok=True)
@@ -1352,7 +1371,10 @@ def main(argv: list[str] | None = None) -> int:
     hook = table["hook"](row, "trainer_config") if row is not None else None
     if hook is not None:
         TRAINER_CONFIG_HOOKS[hook].prelaunch(native)
-    code = run_trainer(cmd, run_dir, cfg, sys.stdout)
+    name = native["config"]["name"]
+    checkpoints = Path(native["config"]["process"][0]["training_folder"]) / name
+    with checkpoint_uploads(run_dir, cfg, "aitoolkit", checkpoints, name):
+        code = run_trainer(cmd, run_dir, cfg, sys.stdout)
     return finish(run_dir, cfg, code, sys.stdout)
 
 

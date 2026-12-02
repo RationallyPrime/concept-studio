@@ -114,6 +114,20 @@ Files other than the logs keep their run-relative paths in the repo
 (`output/<name>/<name>.safetensors`); the card lists them. On success the repo URL is printed last and `<run>/push.json` records `repo_id`,
 `url`, `commit`, `run_id`, `files`, `pushed_at`. Token from `HF_TOKEN`.
 
+## Incremental LoRA checkpoints
+
+When a training run names a Hub destination, the AI Toolkit, LTX and musubi-tuner wrappers
+start a supervised uploader alongside the trainer. It snapshots complete native step or epoch
+safetensors, checks the destination for identical content, and retries Hub errors in the
+background. The trainer can keep saving and pruning files while requests run. Pending
+snapshots stay hidden under the run directory and can be retried on a subsequent start.
+The wrapper gives the uploader up to 15 seconds to drain after training. The pod watchdog
+treats this as active work and still enforces the hard cap.
+
+Incremental commits contain checkpoint weights. Final publication keeps its existing
+README, logs and `push.json` receipt and still follows `hub.push_on_finish` or the app's
+separately authorized push. The uploader uses the trainer's existing Hub credential.
+
 ## `regularization.py` and REPA (POD-SPEC §4.3, §7.5)
 
 ```

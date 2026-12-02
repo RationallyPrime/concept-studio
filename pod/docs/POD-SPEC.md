@@ -1058,7 +1058,7 @@ exceeded; 1 = runtime failure.
 | `lr_warmup_steps` | no | null | Trainer setting. `train.lr_scheduler_params.num_warmup_steps`, an integer ≥ 0. Only with the warmup schedule (the run's `lr_scheduler`, else the row's): otherwise refused with `lr_warmup_steps: needs lr_scheduler constant_with_warmup`. Null: the row's `recipe.lr_warmup_steps` |
 | `save_every` / `sample_every` | no | 250 / 250 | 0 disables samples |
 | `sample_prompts` | no | `[]` | each should contain a trigger; the wrapper does not enforce it |
-| `hub` | no | null | `repo_id`, `private` (true), `push_on_finish` (false → push is a separate `push-lora` start) |
+| `hub` | no | null | `repo_id` enables incremental native LoRA checkpoints, `private` defaults to true, `push_on_finish` controls automatic final publication (false → final publication is a separate `push-lora` start) |
 | `hf_token` | no | null | secret; env only |
 | `extra` | no | `{}` | deep-merged into the native config last; the escape hatch for trainer options not modelled here. It cannot move the trainer out of the workspace: output/data paths (`training_folder`, `log_dir`, `folder_path`, `output_dir`, `preprocessed_data_root`) must resolve under `/workspace`. Model references follow the rule below. The agent refuses invalid values (`422`) and the wrapper re-checks the merged config |
 

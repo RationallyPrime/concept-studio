@@ -374,3 +374,31 @@ def test_help_runs_isolated_without_heavy_imports():
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "[]"
+
+
+def test_incremental_checkpoint_checks_remote_bytes(tmp_path: Path) -> None:
+    import hashlib
+
+    from huggingface_hub.hf_api import RepoFile
+
+    path = "output/checkpoints/lora_weights_step_00025.safetensors"
+    source = tmp_path / "snapshot.safetensors"
+    source.write_bytes(b"adapter")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    entry = RepoFile(
+        path=path,
+        size=source.stat().st_size,
+        oid="git-oid",
+        lfs={"size": source.stat().st_size, "oid": digest, "pointerSize": 128},
+    )
+
+    class API:
+        def get_paths_info(self, repo_id, *, paths, repo_type):
+            assert (repo_id, paths, repo_type) == ("owner/model", [path], "model")
+            return [entry]
+
+    hub = push.Hub(token=None)
+    hub.api = API()
+    assert hub.checkpoint_matches("owner/model", path, source)
+    source.write_bytes(b"updated")
+    assert not hub.checkpoint_matches("owner/model", path, source)

@@ -7,6 +7,7 @@ is tested in test_launch_wrappers.py.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -254,10 +255,24 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
         f"(o / '{RUN_ID}-step00000100.safetensors').write_bytes(b'x');"
         "print('steps:  5%| | 100/2000 [00:30<09:00, 3.3it/s, avr_loss=0.25]')"
     )
+    checkpoints: list[Path] = []
+
+    @contextlib.contextmanager
+    def track(run_dir, cfg, trainer, checkpoint_dir, name):
+        assert cfg["hub"]["repo_id"] == "demo/model"
+        assert trainer == "musubi" and name == RUN_ID
+        checkpoints.append(checkpoint_dir.relative_to(run_dir))
+        checkpoint = checkpoint_dir / f"{RUN_ID}-step00000100.safetensors"
+        assert not checkpoint.exists()
+        yield
+        assert checkpoint.is_file()
+
+    monkeypatch.setattr(musubi, "checkpoint_uploads", track)
     monkeypatch.setattr(musubi, "trainer_argv", lambda *_: [sys.executable, "-c", trainer])
     monkeypatch.setattr(sys, "stdout", io.StringIO())
-    path = write_run_json(workspace, run_config(workspace))
+    path = write_run_json(workspace, run_config(workspace, hub={"repo_id": "demo/model"}))
     assert musubi.main(["--config", str(path)]) == 0
+    assert checkpoints == [Path("output")]
     output = path.parent / "output"
     assert sorted(p.name for p in output.iterdir()) == [
         f"{RUN_ID}-step00000100.safetensors",

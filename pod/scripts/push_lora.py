@@ -33,6 +33,7 @@ needs nothing beyond the standard library.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -432,6 +433,31 @@ class Hub:
 
     def create_repo(self, repo_id: str, *, private: bool) -> str:
         return str(self.api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True))
+
+    def checkpoint_matches(self, repo_id: str, path: str, source: Path) -> bool:
+        """Compare the Hub's current safetensors hash before resending a checkpoint."""
+        from huggingface_hub.errors import RevisionNotFoundError
+        from huggingface_hub.hf_api import RepoFile
+
+        try:
+            entries = self.api.get_paths_info(repo_id, paths=[path], repo_type="model")
+        except RevisionNotFoundError:
+            return False  # a newly created destination may have no branch yet
+        for entry in entries:
+            if not isinstance(entry, RepoFile) or entry.path != path:
+                continue
+            size = source.stat().st_size
+            if size != entry.size:
+                return False
+            with source.open("rb") as content:
+                if entry.lfs is not None:
+                    return hashlib.file_digest(content, "sha256").hexdigest() == entry.lfs.sha256
+                git_blob = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+                return (
+                    hashlib.file_digest(content, lambda git_blob=git_blob: git_blob).hexdigest()
+                    == entry.blob_id
+                )
+        return False
 
     def commit(
         self, repo_id: str, files: list[tuple[str, Path | bytes]], *, commit_message: str
