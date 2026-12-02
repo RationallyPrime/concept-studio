@@ -31,7 +31,7 @@ struct PodImageAndTensorBoardTests {
     }
 
     @MainActor @Test
-    func aForeignImageReportedLaterRevokesWorkAlreadyHoldingTheAgent() async throws {
+    func aForeignImageReportedLaterRevokesWorkAlreadyHoldingTheAgent() throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let pod = RentedPod(id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1), image: Self.ownImage)

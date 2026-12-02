@@ -50,7 +50,9 @@ extension GPUWorkspace {
         agent = nil
         agentStartRevision += 1
         agentReadyAt = nil
-        for task in [operationTask, reportTask, retrievalTask, watchdogSyncTask] { task?.cancel() }
+        for task in [operationTask, reportTask, retrievalTask, watchdogSyncTask] {
+            task?.cancel()
+        }
         watchdogSyncTask = nil
     }
 
