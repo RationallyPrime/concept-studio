@@ -348,21 +348,6 @@ struct H3TrainingTests {
         #expect(ids.count == Set(ids).count && ids.contains("ltx-video"))
     }
 
-    @MainActor @Test func aRunningGPUListedWithEnoughMemoryAcceptsALargerModel() throws {
-        let session = makeTestSession(preferences: IsolatedDefaults().defaults)
-        let gpu = session.gpu
-        gpu.chooseTrainingModel("black-forest-labs/FLUX.1-dev")
-        let h3Image = try #require(gpu.modelTable.models.first { $0.id == "minimax-h3-image" })
-        #expect(h3Image.gpu.minVRAMGB > gpu.requiredGPUMemoryGB)
-        let card = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
-        gpu.pod = RentedPod(id: "listed", status: "RUNNING", cost: 1, gpu: .init(count: 1, id: card))
-        gpu.chooseTrainingModel(h3Image.modelRef)
-        #expect(gpu.baseModel != h3Image.modelRef) // unlisted: only the floor it was rented for is known
-        gpu.offers = [GPUOffer(gpuID: card, name: card, memory: 96, price: 1, maxCount: 1, dataCenters: [])]
-        gpu.chooseTrainingModel(h3Image.modelRef)
-        #expect(gpu.baseModel == h3Image.modelRef)
-    }
-
     @MainActor @Test func h3ProjectDefaultsMatchTheModelPickersH3Defaults() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -527,5 +512,23 @@ struct H3TrainingTests {
         workspace.runHistory = [run]
         workspace.repeatSettings(from: run)
         #expect(workspace.h3TrainingAdapter == .named("ostris") && workspace.guidanceLoss)
+    }
+}
+
+@Suite("rented GPU memory")
+struct RentedGPUMemoryTests {
+    @MainActor @Test func aRunningGPUListedWithEnoughMemoryAcceptsALargerModel() throws {
+        let session = makeTestSession(preferences: IsolatedDefaults().defaults)
+        let gpu = session.gpu
+        gpu.chooseTrainingModel("black-forest-labs/FLUX.1-dev")
+        let h3Image = try #require(gpu.modelTable.models.first { $0.id == "minimax-h3-image" })
+        #expect(h3Image.gpu.minVRAMGB > gpu.requiredGPUMemoryGB)
+        let card = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+        gpu.pod = RentedPod(id: "listed", status: "RUNNING", cost: 1, gpu: .init(count: 1, id: card))
+        gpu.chooseTrainingModel(h3Image.modelRef)
+        #expect(gpu.baseModel != h3Image.modelRef) // unlisted: only the floor it was rented for is known
+        gpu.offers = [GPUOffer(gpuID: card, name: card, memory: 96, price: 1, maxCount: 1, dataCenters: [])]
+        gpu.chooseTrainingModel(h3Image.modelRef)
+        #expect(gpu.baseModel == h3Image.modelRef)
     }
 }
