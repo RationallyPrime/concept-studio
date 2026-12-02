@@ -275,6 +275,12 @@ native entrypoints. Shared wrapper files alone do not establish that a trainer o
 installed. Trainer path overrides follow the same resolution as execution. Model weights are
 not required: installed services download them on first use.
 
+A running trainer with a Hub destination and a service-start access token may also report
+`refreshes_checkpoint_hf_token: true`. `PUT /services/{name}/checkpoint-token` accepts
+`{"run_id":"<active run>","hf_token":"<access token>"}` through the existing agent bearer.
+It returns 204 for that run or 409 when the run no longer accepts renewal. The access token
+goes to a private runtime file for this uploader and is removed when the service exits.
+
 The base supplies transfers, publishing, cleanup and TensorBoard. Each trainer image adds its
 own trainer and generator plus SeedVR2; AI Toolkit also adds regularisation generation. The
 `-captioning` variants add vLLM. Missing services refuse a start with `409 unavailable` before

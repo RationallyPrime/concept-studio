@@ -552,6 +552,11 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
         if hub is None:
             hub = Hub(token_from_env())
         url = hub.create_repo(args.repo, private=args.private)
+        if (run_dir / ".checkpoint-uploads").is_dir():
+            checkpoint_uploads = runpy.run_path(
+                str(Path(__file__).with_name("checkpoint_uploads.py"))
+            )
+            checkpoint_uploads["replay_pending"](run_dir, run_id, args.repo, hub)
         commit = hub.commit(
             args.repo,
             plan,

@@ -17,11 +17,13 @@ struct AgentService: Decodable {
     var available: Bool?
     /// Missing on older agents: never assume a transient credential is accepted.
     var supportsHFToken: Bool?
+    var refreshesCheckpointHFToken: Bool?
     enum CodingKeys: String, CodingKey {
         case name, state, available
         case groupAlive = "group_alive"
         case runID = "run_id"
         case supportsHFToken = "supports_hf_token"
+        case refreshesCheckpointHFToken = "refreshes_checkpoint_hf_token"
     }
 
     var active: Bool {
@@ -118,6 +120,7 @@ protocol PodAgent: Sendable {
     func services() async throws -> [AgentService]
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws
     func stop(_ service: String) async throws
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws
     func runLog(runID: String) async throws -> String
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
@@ -139,6 +142,10 @@ struct AgentCannotReportGPUMemory: Error, LocalizedError {
 extension PodAgent {
     func health() async throws -> AgentHealth {
         AgentHealth(watchdog: false)
+    }
+
+    func refreshCheckpointHubToken(_: String, service _: String, runID _: String) async throws {
+        throw StudioError.message("This cloud GPU image cannot renew checkpoint credentials.")
     }
 
     func watchdogStatus() async throws -> PodWatchdogStatus {
@@ -324,6 +331,13 @@ struct PodAgentClient: PodAgent {
 
     func stop(_ service: String) async throws {
         _ = try await call("services/\(service)/stop", method: "POST", body: ["timeout_s": .int(30)])
+    }
+
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws {
+        _ = try await call(
+            "services/\(service)/checkpoint-token", method: "PUT",
+            body: ["run_id": .string(runID), "hf_token": .string(token)]
+        )
     }
 
     func serviceLog(_ name: String) async throws -> String {

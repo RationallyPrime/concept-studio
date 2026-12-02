@@ -37,7 +37,7 @@ from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -61,6 +61,7 @@ from .errors import (
     Unauthorized,
     Validation,
     install_handlers,
+    redact_control_body,
     redact_validation_errors,
 )
 from .events import RUN_ID_RE, summarize_run
@@ -101,6 +102,13 @@ class StartRequest(BaseModel):
 
     gpus: list[int] = []
     params: dict[str, Any] = {}
+
+
+class CheckpointTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    hf_token: SecretStr = Field(min_length=1, max_length=4096)
 
 
 class StopRequest(BaseModel):
@@ -265,7 +273,7 @@ def _install_edge_handlers(app: FastAPI, auth: Authenticator) -> None:
             return denied
         errors = redact_validation_errors(
             error.errors(),
-            strip_raw_input=request.url.path == "/watchdog",
+            strip_raw_input=redact_control_body(request.url.path),
         )
         if any(item.get("type") == JSON_INVALID for item in errors):
             return _envelope(BadRequest("request body is not valid JSON", detail=errors))
@@ -483,6 +491,14 @@ def create_app(
         if name not in PASSIVE_SERVICES:
             watchdog().note_activity()
         return started.model_dump(mode="json")
+
+    @app.put("/services/{name}/checkpoint-token", status_code=204)
+    def refresh_checkpoint_token(name: str, body: CheckpointTokenRequest) -> Response:
+        token = body.hf_token.get_secret_value()
+        if any(character.isspace() for character in token):
+            raise Validation("invalid checkpoint access token")
+        supervisor().refresh_checkpoint_hf_token(name, body.run_id, token)
+        return Response(status_code=204)
 
     @app.post("/services/{name}/stop")
     def stop(name: str, body: StopRequest | None = None) -> dict[str, Any]:

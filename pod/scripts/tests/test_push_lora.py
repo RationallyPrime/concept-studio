@@ -287,6 +287,39 @@ def test_main_pushes_newest_weight_card_and_samples(tmp_path: Path, capsys):
     assert "9 files" in out
 
 
+def test_final_push_replays_pending_checkpoints_with_its_current_hub_client(tmp_path: Path) -> None:
+    from numpy import zeros
+    from safetensors.numpy import save_file
+
+    run_dir = make_run(tmp_path, samples=False)
+    uploader = _load("checkpoint_uploads_replay", SCRIPTS / "checkpoint_uploads.py")
+    repo = RUN["hub"]["repo_id"]
+    queue = uploader.checkpoint_queue(run_dir, repo)
+    output = queue / "output" / "nora7-h3-001"
+    output.mkdir(parents=True)
+    earlier = output / "checkpoint-10.safetensors"
+    save_file({"adapter": zeros(1)}, str(earlier))
+    already = output / "checkpoint-20.safetensors"
+    save_file({"adapter": zeros(1)}, str(already))
+    malformed = output / "checkpoint-30.safetensors"
+    malformed.write_bytes(b"incomplete")
+
+    class ReplayHub(FakeHub):
+        def checkpoint_matches(self, repo_id, path, source):
+            assert repo_id == repo
+            return source == already
+
+    hub = ReplayHub()
+    assert push.main(["--run-dir", str(run_dir), "--repo", repo], hub=hub) == 0
+    assert hub.calls[1][2] == [
+        "checkpoints/nora7-h3-001/output/nora7-h3-001/checkpoint-10.safetensors"
+    ]
+    assert not earlier.exists() and not already.exists() and malformed.exists()
+    receipt = json.loads((run_dir / "push.json").read_text())
+    assert receipt["files"] == hub.calls[2][2]
+    assert "README.md" in receipt["files"] and "logs/trainer.log" in receipt["files"]
+
+
 def test_main_flags_no_samples_all_checkpoints_commit_message(tmp_path: Path):
     run_dir = make_run(tmp_path)
     hub = FakeHub()

@@ -249,6 +249,8 @@ final class GPUWorkspace {
     @ObservationIgnored var monitorTask: Task<Void, Never>?
     @ObservationIgnored var operationTask: Task<Void, Never>?
     @ObservationIgnored var refreshTask: Task<Void, Never>?
+    @ObservationIgnored var checkpointHubRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var checkpointHubRefresh: (runID: String, nextAttempt: Date, fingerprint: String?)?
     @ObservationIgnored var retrievalTask: Task<Void, Never>?
     @ObservationIgnored var lastAutomaticRetrieval = Date.distantPast
     /// Minimum gap between automatic retrieval attempts after one fails.

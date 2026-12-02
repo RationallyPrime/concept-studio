@@ -12,6 +12,10 @@ from fastapi.responses import JSONResponse
 SECRET_FIELDS: frozenset[str] = frozenset({"hf_token", "api_key", "runpod_api_key"})
 
 
+def redact_control_body(path: str) -> bool:
+    return path == "/watchdog" or path.endswith("/checkpoint-token")
+
+
 def _redact_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {
@@ -154,7 +158,7 @@ def install_handlers(app: FastAPI) -> None:
                     "message": "request validation failed",
                     "detail": redact_validation_errors(
                         error.errors(),
-                        strip_raw_input=request.url.path == "/watchdog",
+                        strip_raw_input=redact_control_body(request.url.path),
                     ),
                 }
             },

@@ -7,6 +7,7 @@ import Testing
 actor HistoryAgent: PodAgent {
     struct Start { let service: String; let gpus: [Int]; let params: JSONObject }
     private(set) var starts: [Start] = []
+    private(set) var checkpointCredentials: [(service: String, runID: String, token: String)] = []
     private(set) var listedRunIDs: [String] = []
     private(set) var downloadedRunIDs: [String] = []
     private(set) var uploads: [String: Data] = [:]
@@ -108,6 +109,10 @@ actor HistoryAgent: PodAgent {
     }
 
     func stop(_ service: String) {}
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) {
+        checkpointCredentials.append((service, runID, token))
+    }
+
     func runLog(runID: String) -> String {
         "Synthetic offline log"
     }

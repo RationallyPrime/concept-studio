@@ -122,7 +122,8 @@ safetensors, checks the destination for identical content, and retries Hub error
 background. The trainer can keep saving and pruning files while requests run. The scanner
 pauses a quarter-second between passes and captures each complete file it opens. A
 checkpoint can still be pruned during the poll interval or while an earlier copy is staged.
-Pending snapshots stay hidden under the run directory and can be retried on a subsequent start.
+Pending snapshots stay hidden under the run directory. A subsequent training start or the final
+publisher can retry them against the same Hub destination.
 The supervised worker finishes healthy transfers after the trainer exits. After two
 consecutive failures at that point, it reports pending snapshots in the trainer log and
 returns control to final publication. The pod watchdog treats the drain as active work
@@ -132,7 +133,8 @@ Incremental commits put checkpoint weights under `checkpoints/<run_id>/` so diff
 can share the same destination. Final publication keeps its existing layout, README, logs
 and `push.json` receipt and still follows `hub.push_on_finish` or the app's separately
 authorized push. The uploader uses the trainer's Hub credential and adopts updates supplied
-by the Mac for the active OAuth run.
+by the Mac for the active OAuth run. The Mac’s refresh token stays on the Mac. Pending
+snapshots remain on the run disk when the last access token expires while the Mac is offline.
 
 ## `regularization.py` and REPA (POD-SPEC §4.3, §7.5)
 
