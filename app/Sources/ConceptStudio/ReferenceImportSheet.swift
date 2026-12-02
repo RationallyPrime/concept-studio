@@ -65,14 +65,21 @@ struct ReferenceImportSheet: View {
 
     private func collisionOptions(for asset: ReferenceAssetRecord, existing: ReferenceAssetRecord) -> some View {
         let newer = ProjectReferenceLibrary.canUpdate(existing, from: asset)
+        let canRestore = ProjectReferenceLibrary.sameBuild(existing, as: asset)
+            && ProjectReferenceSources.load(for: existing, in: project) == nil
+            && hasSourceMedia(for: asset)
+        let explanation = if newer {
+            "Updating keeps the slug and uses this newer build in existing Shots bindings."
+        } else if canRestore {
+            "The source project now has media for this build. Import it to enable rebuilding."
+        } else {
+            "This project already has this build or a newer one."
+        }
         return VStack(alignment: .leading, spacing: 8) {
-            Text(newer
-                ? "Updating keeps the slug and uses this newer build in existing Shots bindings."
-                : "This project already has this build or a newer one.")
-                .foregroundStyle(StudioStyle.supportingText)
+            Text(explanation).foregroundStyle(StudioStyle.supportingText)
             HStack {
-                Button("Update Existing") { importBuild(asset, as: existing.slug) }
-                    .disabled(!newer)
+                Button(canRestore ? "Import Source Media" : "Update Existing") { importBuild(asset, as: existing.slug) }
+                    .disabled(!newer && !canRestore)
                 Spacer()
                 TextField("New slug", text: $copyName).textFieldStyle(.roundedBorder)
                 Button("Import as Separate Copy") {
@@ -82,6 +89,13 @@ struct ReferenceImportSheet: View {
                 .disabled(copyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+    }
+
+    private func hasSourceMedia(for asset: ReferenceAssetRecord) -> Bool {
+        guard let sourceProject else { return false }
+        let accessed = sourceProject.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceProject.stopAccessingSecurityScopedResource() } }
+        return ProjectReferenceSources.load(for: asset, in: sourceProject) != nil
     }
 
     private func chooseProject() {

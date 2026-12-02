@@ -38,13 +38,23 @@ enum ProjectReferenceLibrary {
         else { throw StudioError.message("Choose a different reference name.") }
         let root = try writableRoot(in: project)
         let current = records(in: project).first { $0.slug.caseInsensitiveCompare(slug) == .orderedSame }
+        let buildID = source.buildDirectory.lastPathComponent
+        let sources = ProjectReferenceSources.load(for: source, in: sourceProject).map {
+            ReferenceAssetBuildRequest(
+                slug: slug, name: $0.name, trigger: nil, config: $0.config,
+                visualInputs: $0.visualInputs, audioInput: $0.audioInput
+            )
+        }
         if let current {
+            if let sources, sameBuild(current, as: source),
+               ProjectReferenceSources.load(for: current, in: project) == nil {
+                try ProjectReferenceSources.save(sources, buildID: buildID, replacing: true, in: project)
+                return
+            }
             guard current.slug == slug, canUpdate(current, from: source) else {
                 throw StudioError.message("This project already contains this build or a newer one.")
             }
         }
-        let buildID = source.buildDirectory.lastPathComponent
-        let sources = ProjectReferenceSources.load(for: source, in: sourceProject)
         // A build's name participates in the catalog's ordering for builds made in the same second.
         guard let target = ReferenceAssetCatalog.safeRelativeURL("\(slug)/\(buildID)", base: root)
         else { throw StudioError.message("The reference has an invalid build folder.") }
@@ -85,17 +95,18 @@ enum ProjectReferenceLibrary {
         var copiedSources: URL?
         do {
             if let sources {
-                let local = ReferenceAssetBuildRequest(
-                    slug: slug, name: sources.name, trigger: nil, config: sources.config,
-                    visualInputs: sources.visualInputs, audioInput: sources.audioInput
-                )
-                copiedSources = try ProjectReferenceSources.save(local, buildID: buildID, in: project)
+                copiedSources = try ProjectReferenceSources.save(sources, buildID: buildID, in: project)
             }
             try manager.moveItem(at: staging, to: target)
         } catch {
             if let copiedSources { try? manager.removeItem(at: copiedSources) }
             throw error
         }
+    }
+
+    static func sameBuild(_ current: ReferenceAssetRecord, as source: ReferenceAssetRecord) -> Bool {
+        current.receipt == source.receipt
+            && current.buildDirectory.lastPathComponent == source.buildDirectory.lastPathComponent
     }
 
     static func canUpdate(_ current: ReferenceAssetRecord, from source: ReferenceAssetRecord) -> Bool {

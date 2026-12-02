@@ -21,7 +21,9 @@ final class CharacterCutFiles: Sendable {
         }
         let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
         let lifted = CIImage(cvPixelBuffer: buffer)
-        guard let mask = CIContext().createCGImage(lifted, from: lifted.extent, format: .L8, colorSpace: nil) else {
+        guard let mask = CIContext().createCGImage(
+            lifted, from: lifted.extent, format: .L8, colorSpace: CGColorSpaceCreateDeviceGray()
+        ) else {
             throw StudioError.message("The foreground mask could not be read.")
         }
         let result = try Self.whiteBackground(

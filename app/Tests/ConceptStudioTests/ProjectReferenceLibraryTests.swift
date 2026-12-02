@@ -87,6 +87,33 @@ struct ProjectReferenceLibraryTests {
         #expect(ProjectReferenceLibrary.records(in: destination) == records)
     }
 
+    @Test func reimportRestoresMixedSourceMediaForTheSameBuild() throws {
+        let folder = temporaryTestDirectory("reference-source-reimport")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source")
+        let destination = folder.appendingPathComponent("destination")
+        let build = try writeBuild(in: source, id: "build", date: "2026-12-02T00:00:00Z")
+        try ProjectReferenceLibrary.importBuild(build, from: source, as: "violet", into: destination)
+        let copy = try #require(ProjectReferenceLibrary.records(in: destination).first)
+        #expect(ProjectReferenceSources.load(for: copy, in: destination) == nil)
+
+        let still = folder.appendingPathComponent("portrait.png")
+        let audio = folder.appendingPathComponent("voice.wav")
+        try Data("still".utf8).write(to: still)
+        try Data("voice".utf8).write(to: audio)
+        let request = ReferenceAssetBuildRequest(
+            slug: "violet", name: "Violet", trigger: nil, config: ConceptReferenceConfig(role: .character),
+            visualInputs: [.init(sampleID: "portrait", fileURL: still, kind: .image)],
+            audioInput: .init(sampleID: "voice", fileURL: audio, kind: .audio)
+        )
+        try ProjectReferenceSources.save(request, buildID: "build", in: source)
+        try ProjectReferenceLibrary.importBuild(build, from: source, as: "violet", into: destination)
+        let restored = try #require(ProjectReferenceSources.load(for: copy, in: destination))
+        #expect(restored.visualInputs.map(\.kind) == [.image] && restored.audioInput?.kind == .audio)
+        #expect(restored.visualInputs.first?.fileURL.path.hasPrefix(destination.resolvingSymlinksInPath().path) == true)
+        #expect(ProjectReferenceLibrary.records(in: destination) == [copy])
+    }
+
     @Test func importsAFlatLegacyBuildUnderItsExistingSlug() throws {
         let folder = temporaryTestDirectory("flat-reference-import")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -97,6 +124,23 @@ struct ProjectReferenceLibraryTests {
         let copy = try #require(ProjectReferenceLibrary.records(in: destination).first)
         #expect(copy.slug == "violet")
         #expect(copy.receipt == flat.receipt)
+    }
+
+    @Test func subjectLiftProducesAnActualCutout() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let portrait = try #require(project.images.first { $0.id == "studio.jpg" })
+        let storage = CharacterCutFiles()
+        let output = try storage.cut(
+            ReferenceAssetBuildInput(sampleID: portrait.id, fileURL: portrait.url, kind: .image), index: 0
+        )
+        let cutout = try MediaEditor.orientedImage(Data(contentsOf: output))
+        let source = try MediaEditor.orientedImage(Data(contentsOf: portrait.url))
+        #expect(cutout.width == source.width && cutout.height == source.height)
+        let data = try #require(cutout.dataProvider?.data)
+        let bytes = try #require(CFDataGetBytePtr(data))
+        let hasWhiteCorner = (0 ..< 3).allSatisfy { bytes[$0] == 255 }
+        #expect(hasWhiteCorner)
     }
 
     @Test func whiteCutUsesBothMasksAndPreservesWhiteOutsideThem() throws {

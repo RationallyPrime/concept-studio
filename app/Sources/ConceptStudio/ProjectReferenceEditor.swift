@@ -1,4 +1,5 @@
 import AppKit
+import ConceptCore
 import ShotsMedia
 import SwiftUI
 import UniformTypeIdentifiers
@@ -12,6 +13,7 @@ struct ProjectReferenceEditor: View {
     @State private var name: String
     @State private var config: ConceptReferenceConfig
     @State private var media: [URL] = []
+    @State private var companionAudio: URL?
     @State private var masks: [URL: URL] = [:]
     @State private var cutOntoWhite = true
     @State private var reviewingCuts = false
@@ -39,12 +41,19 @@ struct ProjectReferenceEditor: View {
         return productionRoles + [asset.role]
     }
 
-    private var inputs: [ReferenceAssetBuildInput] {
-        media.map {
+    private var visualInputs: [ReferenceAssetBuildInput] {
+        guard config.role != .audio else { return [] }
+        return media.map {
             ReferenceAssetBuildInput(
-                sampleID: $0.lastPathComponent, fileURL: $0, kind: config.role.defaultMediaKind, maskURL: masks[$0]
+                sampleID: $0.lastPathComponent, fileURL: $0,
+                kind: Sources.isVideo(Sources.suffix(of: $0.lastPathComponent)) ? .video : .image, maskURL: masks[$0]
             )
         }
+    }
+
+    private var audioInput: ReferenceAssetBuildInput? {
+        let url = config.role == .audio ? media.first : companionAudio
+        return url.map { ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .audio) }
     }
 
     var body: some View {
@@ -64,7 +73,7 @@ struct ProjectReferenceEditor: View {
         .frame(width: 650, height: 570)
         .interactiveDismissDisabled(building)
         .sheet(isPresented: $reviewingCuts) {
-            CharacterCutReview(inputs: inputs) { submit($0) }
+            CharacterCutReview(inputs: visualInputs) { submit($0) }
         }
     }
 
@@ -77,6 +86,7 @@ struct ProjectReferenceEditor: View {
             .disabled(asset != nil)
             .onChange(of: config.role) { _, _ in
                 media = []
+                companionAudio = nil
                 masks = [:]
             }
             Text(config.role.guidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -101,6 +111,20 @@ struct ProjectReferenceEditor: View {
                 }
             }
             if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
+            if config.role != .audio, let asset, asset.hasRefPackAudio || asset.refModIncludesAudio {
+                HStack {
+                    Button("Choose Companion Audio…", systemImage: "waveform") {
+                        let urls = chooseFiles(
+                            suffixes: Array(ReferenceAssetPaths.supportedAudioExtensions),
+                            multiple: false
+                        )
+                        if let url = urls.first { companionAudio = url }
+                    }
+                    if let companionAudio { Text(companionAudio.lastPathComponent).lineLimit(1) }
+                }
+                Text("This build includes companion audio. Add its source clip to keep audio when rebuilding.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
         }
     }
 
@@ -131,7 +155,8 @@ struct ProjectReferenceEditor: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(building || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || media.isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || media.isEmpty || needsCompanionAudio
+                    || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || config.requestedFormats.isEmpty)
             }
         }
@@ -139,23 +164,28 @@ struct ProjectReferenceEditor: View {
         .background(InstantPrint.ground)
     }
 
+    private var needsCompanionAudio: Bool {
+        guard let asset, config.role != .audio else { return false }
+        return (asset.hasRefPackAudio || asset.refModIncludesAudio) && companionAudio == nil
+    }
+
     private func chooseMedia() {
-        let suffixes: [String] = switch config.role.defaultMediaKind {
-        case .image: ["png", "jpg", "jpeg", "webp"]
-        case .video: ["mp4", "mov", "m4v"]
+        let pictures = ["png", "jpg", "jpeg", "webp"]
+        let videos = ["mp4", "mov", "m4v"]
+        let suffixes = switch config.role.requiredMediaKind {
+        case .image: pictures
+        case .video: videos
         case .audio: Array(ReferenceAssetPaths.supportedAudioExtensions)
+        case nil: pictures + videos
         }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = suffixes.compactMap { UTType(filenameExtension: $0) }
-        panel.allowsMultipleSelection = config.role != .audio
-        panel.message = "Supported files: \(suffixes.sorted().joined(separator: ", "))"
-        guard panel.runModal() == .OK else { return }
+        let urls = chooseFiles(suffixes: suffixes, multiple: config.role != .audio)
+        guard !urls.isEmpty else { return }
         if config.role == .audio {
-            media = panel.urls
+            media = urls
         } else {
-            media += panel.urls.filter { !media.contains($0) }
-            if config.role.defaultMediaKind == .image, let project = session.project {
-                for url in panel.urls {
+            media += urls.filter { !media.contains($0) }
+            if let project = session.project {
+                for url in urls where pictures.contains(url.pathExtension.lowercased()) {
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                     masks[url] = try? TrainingLossMasks.validURL(for: url, in: project.directory)
@@ -164,13 +194,21 @@ struct ProjectReferenceEditor: View {
         }
     }
 
+    private func chooseFiles(suffixes: [String], multiple: Bool) -> [URL] {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = suffixes.compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = multiple
+        panel.message = "Supported files: \(suffixes.sorted().joined(separator: ", "))"
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+
     private func submit(_ cuts: ApprovedCharacterCuts? = nil) {
         guard let project = session.project else { return }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = asset?.slug ?? ProjectReferenceLibrary.uniqueSlug(for: trimmedName, in: project.directory)
         let request = ReferenceAssetBuildRequest(
             slug: slug, name: trimmedName, trigger: nil, config: config,
-            visualInputs: config.role == .audio ? [] : inputs, audioInput: config.role == .audio ? inputs.first : nil
+            visualInputs: visualInputs, audioInput: audioInput
         )
         building = true
         progress = "Preparing source media…"
