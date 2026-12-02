@@ -128,6 +128,11 @@ extension GPUWorkspace {
     }
 
     /// The smallest GPU memory, in decimal GB, the selected model's computer must offer.
+    /// The rented GPU's memory from the price list when it lists that type, else the floor it was rented for.
+    var rentedGPUMemoryGB: Int {
+        pod?.gpu.id.flatMap { id in offers.first { $0.gpuID == id }?.memory } ?? requiredGPUMemoryGB
+    }
+
     var requiredGPUMemoryGB: Int {
         rentsCaptionServer ? captionMemoryGB : effectiveModelRow.gpu.minVRAMGB
     }
@@ -268,7 +273,7 @@ extension GPUWorkspace {
         }
         // The rental filter used the current model's GPU floor; a running computer may not meet a higher one.
         // Rows that verify memory on the pod check the actual GPU before training instead.
-        guard !hasRunningPod || neededRow.gpu.verifyOnPod || neededRow.gpu.minVRAMGB <= requiredGPUMemoryGB else {
+        guard !hasRunningPod || neededRow.gpu.verifyOnPod || neededRow.gpu.minVRAMGB <= rentedGPUMemoryGB else {
             message = "\(neededRow.shortName) needs at least \(neededRow.gpu.minVRAMGB) GB of graphics memory "
                 + "on each GPU, more than the rented GPU has. Stop and remove it before choosing this model."
             return

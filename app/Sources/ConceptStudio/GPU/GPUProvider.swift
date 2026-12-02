@@ -107,7 +107,12 @@ struct GPUVolume: Identifiable, Codable {
 }
 
 struct RentedPod: Identifiable, Codable {
-    struct GPUs: Codable { let count: Int }
+    struct GPUs: Codable {
+        let count: Int
+        /// RunPod's GPU type id, such as "NVIDIA RTX PRO 6000 Blackwell Server Edition".
+        var id: String?
+    }
+
     struct Mounts: Codable { let network: [PodNetworkMount]? }
 
     let id: String
