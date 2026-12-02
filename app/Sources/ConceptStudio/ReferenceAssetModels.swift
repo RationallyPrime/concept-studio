@@ -38,7 +38,7 @@ extension ReferenceAssetRole {
     var guidance: String {
         switch self {
         case .character:
-            "Start with a clean backdrop. One good view was enough in the RefPack test. "
+            "For human characters, start with a clean backdrop. One good view was enough in the RefPack test. "
                 + "More angles can cover views the first picture misses."
         case .subject:
             "Use separate clean views of the creature, dragon or other subject. Avoid multi-panel sheets."

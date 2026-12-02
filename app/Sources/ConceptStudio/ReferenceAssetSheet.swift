@@ -402,7 +402,7 @@ private extension ReferenceAssetSheet {
                 }
                 Spacer()
                 if unavailableReason != nil, !session.demoMode {
-                    Button("Open Cloud GPU") { session.step = .pods; dismiss() }
+                    Button("Open Cloud GPU") { session.showTraining(.pods); dismiss() }
                 }
                 Button("Build on GPU Pod", systemImage: "cpu") {
                     if config.role == .character, cutOntoWhite { reviewingCuts = true } else { startBuild() }

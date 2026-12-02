@@ -46,8 +46,7 @@ enum ProjectReferenceLibrary {
         let buildID = source.buildDirectory.lastPathComponent
         let sources = ProjectReferenceSources.load(for: source, in: sourceProject)
         // A build's name participates in the catalog's ordering for builds made in the same second.
-        guard let target = ReferenceAssetCatalog.safeRelativeURL("\(slug)/\(buildID)", base: root),
-              target.lastPathComponent != slug
+        guard let target = ReferenceAssetCatalog.safeRelativeURL("\(slug)/\(buildID)", base: root)
         else { throw StudioError.message("The reference has an invalid build folder.") }
 
         let manager = FileManager.default

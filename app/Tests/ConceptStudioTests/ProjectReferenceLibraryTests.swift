@@ -87,6 +87,18 @@ struct ProjectReferenceLibraryTests {
         #expect(ProjectReferenceLibrary.records(in: destination) == records)
     }
 
+    @Test func importsAFlatLegacyBuildUnderItsExistingSlug() throws {
+        let folder = temporaryTestDirectory("flat-reference-import")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source")
+        let destination = folder.appendingPathComponent("destination")
+        let flat = try writeBuild(in: source, id: nil, date: "2026-11-29T00:00:00Z")
+        try ProjectReferenceLibrary.importBuild(flat, from: source, as: "violet", into: destination)
+        let copy = try #require(ProjectReferenceLibrary.records(in: destination).first)
+        #expect(copy.slug == "violet")
+        #expect(copy.receipt == flat.receipt)
+    }
+
     @Test func whiteCutUsesBothMasksAndPreservesWhiteOutsideThem() throws {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         let rgb = try #require(CGContext(
@@ -115,8 +127,9 @@ struct ProjectReferenceLibraryTests {
         ))
     }
 
-    private func writeBuild(in project: URL, id: String, date: String) throws -> ReferenceAssetRecord {
-        let directory = ReferenceAssetPaths.buildFolder(slug: "violet", buildID: id, in: project)
+    private func writeBuild(in project: URL, id: String?, date: String) throws -> ReferenceAssetRecord {
+        let slugFolder = ReferenceAssetPaths.rootFolder(in: project).appendingPathComponent("violet", isDirectory: true)
+        let directory = id.map { slugFolder.appendingPathComponent($0, isDirectory: true) } ?? slugFolder
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let artifact = Data("fixture".utf8)
         try artifact.write(to: directory.appendingPathComponent("pack.safetensors"))
