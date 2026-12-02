@@ -119,10 +119,14 @@ Files other than the logs keep their run-relative paths in the repo
 When a training run names a Hub destination, the AI Toolkit, LTX and musubi-tuner wrappers
 start a supervised uploader alongside the trainer. It snapshots complete native step or epoch
 safetensors, checks the destination for identical content, and retries Hub errors in the
-background. The trainer can keep saving and pruning files while requests run. Pending
-snapshots stay hidden under the run directory and can be retried on a subsequent start.
-The wrapper gives the uploader up to 15 seconds to drain after training. The pod watchdog
-treats this as active work and still enforces the hard cap.
+background. The trainer can keep saving and pruning files while requests run. The scanner
+checks every quarter-second and captures each complete file it observes. A checkpoint
+pruned before the scanner reaches and opens it can only be recovered from an existing copy.
+Pending snapshots stay hidden under the run directory and can be retried on a subsequent start.
+The supervised worker finishes healthy transfers after the trainer exits. After two
+consecutive failures at that point, it reports pending snapshots in the trainer log and
+returns control to final publication. The pod watchdog treats the drain as active work
+and still enforces the hard cap.
 
 Incremental commits contain checkpoint weights. Final publication keeps its existing
 README, logs and `push.json` receipt and still follows `hub.push_on_finish` or the app's

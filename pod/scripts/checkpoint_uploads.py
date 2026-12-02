@@ -18,8 +18,9 @@ from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
 from typing import Protocol
 
-SCAN_SECONDS = 1.0
-FINISH_SECONDS = 15.0
+SCAN_SECONDS = 0.25
+FINAL_RETRY_SECONDS = 2.0
+FINAL_FAILURE_LIMIT = 2
 RETRY_SECONDS = 5.0
 TRAINERS = ("aitoolkit", "ltx", "musubi")
 
@@ -81,13 +82,9 @@ def track(
     finally:
         assert worker.stdin is not None
         worker.stdin.close()
-        try:
-            if worker.wait(timeout=FINISH_SECONDS) != 0:
-                say("worker exited early; the final model push still follows its normal path")
-        except subprocess.TimeoutExpired:
-            worker.kill()
-            worker.wait()
-            say("final drain timed out; pending checkpoint copies remain on the run disk")
+        # The supervisor owns the whole process group and can still enforce the hard cap.
+        if worker.wait() != 0:
+            say("worker exited early; the final model push still follows its normal path")
 
 
 def checkpoint_pattern(trainer: str, name: str) -> re.Pattern[str]:
@@ -158,11 +155,10 @@ def collect(
     fresh_after_ns: int,
 ) -> None:
     """Scan independently of Hub requests so native retention can run while uploads retry."""
-    previous: dict[Path, tuple[int, int, int, int]] = {}
     checked: dict[Path, tuple[int, int, int, int]] = {}
     failed: dict[Path, tuple[int, int, int, int]] = {}
-    closing = False
     while True:
+        closing = finished.is_set()
         current: dict[Path, tuple[int, int, int, int]] = {}
         for path in checkpoint_files(source, pattern):
             try:
@@ -172,11 +168,7 @@ def collect(
                 identity = contents_identity(info)
                 current[path] = identity
                 destination = pending / path.name
-                if (
-                    previous.get(path) == identity
-                    and checked.get(path) != identity
-                    and not destination.exists()
-                ):
+                if checked.get(path) != identity and not destination.exists():
                     stage(path, destination, info)
                     checked[path] = identity
                     failed.pop(path, None)
@@ -186,9 +178,7 @@ def collect(
                     say(f"could not stage {path.name} ({error.strerror or str(error)})")
         if closing:
             return
-        previous = current
-        closing = finished.is_set()
-        time.sleep(SCAN_SECONDS)
+        finished.wait(SCAN_SECONDS)
 
 
 def drain(
@@ -199,9 +189,11 @@ def drain(
     private: bool,
     hub: CheckpointHub,
     scanner: threading.Thread,
+    finished: threading.Event,
 ) -> None:
     repo_ready = False
     retry = RETRY_SECONDS
+    final_failures = 0
     while True:
         checkpoint = next(checkpoint_files(pending, pattern), None)
         if checkpoint is None:
@@ -226,15 +218,25 @@ def drain(
                 say(f"{repo_path} uploaded to {repo}" + (f" ({commit})" if commit else ""))
             checkpoint.unlink()
             retry = RETRY_SECONDS
+            final_failures = 0
         except Exception as error:
             # Hub errors can include request metadata. Log the class and status, never credentials.
             status = getattr(getattr(error, "response", None), "status_code", None)
             detail = f", HTTP {status}" if isinstance(status, int) else ""
-            say(
-                f"{checkpoint.name} failed ({type(error).__name__}{detail}); retrying in {retry:g} s"
-            )
-            time.sleep(retry)
-            retry = min(60.0, retry * 2)
+            failure = f"{checkpoint.name} failed ({type(error).__name__}{detail})"
+            if finished.is_set():
+                final_failures += 1
+                if final_failures >= FINAL_FAILURE_LIMIT:
+                    scanner.join()
+                    remaining = sum(1 for _ in checkpoint_files(pending, pattern))
+                    say(f"{failure}; {remaining} checkpoint(s) pending on the run disk")
+                    return
+                say(f"{failure}; retrying in {FINAL_RETRY_SECONDS:g} s")
+                time.sleep(FINAL_RETRY_SECONDS)
+            else:
+                say(f"{failure}; retrying in {retry:g} s or when training finishes")
+                finished.wait(retry)
+                retry = min(60.0, retry * 2)
 
 
 def watch(
@@ -260,7 +262,7 @@ def watch(
         target=collect, args=(source, pending, pattern, finished, fresh_after_ns), daemon=True
     )
     scanner.start()
-    drain(pending, pattern, repo_prefix, repo, private, hub, scanner)
+    drain(pending, pattern, repo_prefix, repo, private, hub, scanner, finished)
 
 
 def main() -> int:
@@ -287,6 +289,11 @@ def main() -> int:
     ):
         say("configured save directory is an input or cache directory")
         return 0
+    from httpx import Timeout
+    from huggingface_hub.utils import get_session
+
+    # Bound individual I/O stalls; a progressing transfer can run past this interval.
+    get_session().timeout = Timeout(60.0, connect=10.0)
     watch(
         args.run_dir.resolve(),
         args.trainer,

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import runpy
 import struct
+import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -168,3 +171,74 @@ def test_external_save_directory_ignores_older_shared_checkpoints(tmp_path, monk
     )
     assert hub.created == [("demo/model", True)]
     assert hub.attempts == []
+
+
+def test_tracker_waits_for_healthy_transfer_after_trainer_exits(tmp_path, monkeypatch):
+    uploader = tmp_path / "uploader.py"
+    receipt = tmp_path / "uploaded.txt"
+    uploader.write_text(
+        "import sys, time\nfrom pathlib import Path\n"
+        "sys.stdin.buffer.read()\n"
+        "time.sleep(0.1)\n"
+        f"Path({str(receipt)!r}).write_text('uploaded')\n"
+    )
+    track = uploads["track"]
+    monkeypatch.setitem(track.__wrapped__.__globals__, "__file__", str(uploader))
+    monkeypatch.setitem(track.__wrapped__.__globals__, "FINISH_SECONDS", 0.01)
+    with track(sys.executable, os.environ, tmp_path, "ltx", tmp_path, "run", "demo/model", True):
+        pass
+    assert receipt.read_text() == "uploaded"
+
+
+def test_outage_drain_returns_with_checkpoint_pending(tmp_path, capsys, monkeypatch):
+    watcher = uploads["watch"]
+    monkeypatch.setitem(watcher.__globals__, "SCAN_SECONDS", 0.02)
+    monkeypatch.setitem(watcher.__globals__, "FINAL_RETRY_SECONDS", 0.01)
+    output = tmp_path / "output" / "checkpoints"
+    output.mkdir(parents=True)
+    checkpoint = output / "lora_weights_step_00250.safetensors"
+    checkpoint.write_bytes(safetensors(1))
+    finished = threading.Event()
+    attempts = []
+
+    class OfflineHub(RecordingHub):
+        def create_repo(self, repo, *, private):
+            attempts.append(repo)
+            # Make a regression terminate the test instead of retrying forever.
+            if len(attempts) > 2:
+                pytest.fail("outage kept retrying after training ended")
+            raise OSError("Hub unavailable")
+
+    finished.set()
+    watcher(tmp_path, "ltx", output, "run", "demo/model", True, OfflineHub(), finished)
+    assert attempts == ["demo/model", "demo/model"]
+    assert "1 checkpoint(s) pending on the run disk" in capsys.readouterr().out
+    staged = list(
+        (tmp_path / ".checkpoint-uploads").glob(f"*/output/checkpoints/{checkpoint.name}")
+    )
+    assert len(staged) == 1 and staged[0].read_bytes() == safetensors(1)
+
+
+def test_collect_captures_a_checkpoint_pruned_before_the_next_scan(tmp_path, monkeypatch):
+    output = tmp_path / "output"
+    output.mkdir()
+    pending = tmp_path / "pending"
+    first = output / "run_000000025.safetensors"
+    second = output / "run_000000050.safetensors"
+    first.write_bytes(safetensors(1))
+
+    class PruneAtNextScan(threading.Event):
+        def wait(self, timeout=None):
+            if not self.is_set():
+                first.unlink()
+                second.write_bytes(safetensors(2))
+                self.set()
+            return True
+
+    finished = PruneAtNextScan()
+    collector = uploads["collect"]
+    monkeypatch.setitem(collector.__globals__, "time", SimpleNamespace(sleep=finished.wait))
+    pattern = uploads["checkpoint_pattern"]("aitoolkit", "run")
+    collector(output, pending, pattern, finished, 0)
+    assert (pending / first.name).read_bytes() == safetensors(1)
+    assert (pending / second.name).read_bytes() == safetensors(2)
