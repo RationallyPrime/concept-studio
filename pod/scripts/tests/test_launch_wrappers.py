@@ -8,6 +8,7 @@ importable; the stdlib YAML emitter always is.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import importlib.util
 import io
@@ -1462,15 +1463,55 @@ def test_failed_push_sets_exit_code(
     assert "push_lora.py exited with 5" in capsys.readouterr().out
 
 
-def test_no_push_without_push_on_finish(
+def test_checkpoint_uploads_do_not_change_final_push_setting(
     wrapper: ModuleType,
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _, _, push_calls = install_fakes(wrapper, monkeypatch, workspace, trainer_exit=0)
+    events = []
+    checkpoints: list[Path] = []
+    run_trainer = wrapper.run_trainer
+    if wrapper is aitoolkit:
+        build_native = wrapper.build_native_config
+
+        def multi_process_config(cfg, run_dir):
+            native = build_native(cfg, run_dir)
+            (first,) = native["config"]["process"]
+            native["config"]["process"] += [
+                {**first, "name": "second"},
+                {**first, "name": "fine-tune", "network": None},
+                {**first, "name": "merged", "train": {"merge_network_on_save": True}},
+            ]
+            return native
+
+        monkeypatch.setattr(wrapper, "build_native_config", multi_process_config)
+
+    @contextlib.contextmanager
+    def track(run_dir, cfg, trainer, checkpoint_dirs, name):
+        assert cfg["hub"]["repo_id"] == "you/nora7-h3-lora"
+        assert trainer == ("aitoolkit" if wrapper is aitoolkit else "ltx") and name == RUN_ID
+        checkpoints.extend(directory.relative_to(run_dir) for directory in checkpoint_dirs)
+        events.append("start uploads")
+        yield
+        events.append("finish uploads")
+
+    def train(*args):
+        events.append("train")
+        return run_trainer(*args)
+
+    monkeypatch.setattr(wrapper, "checkpoint_uploads", track)
+    monkeypatch.setattr(wrapper, "run_trainer", train)
     run_json = write_run_json(workspace, run_config_for(wrapper, workspace))  # push_on_finish false
     assert wrapper.main(["--config", str(run_json)]) == 0
+    expected = (
+        [Path("output", RUN_ID), Path("output", "second")]
+        if wrapper is aitoolkit
+        else [Path("output", "checkpoints")]
+    )
+    assert checkpoints == expected
+    assert events == ["start uploads", "train", "finish uploads"]
     assert push_calls == []
     assert "pushed\n" not in capsys.readouterr().out
 

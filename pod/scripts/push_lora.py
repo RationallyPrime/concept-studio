@@ -33,6 +33,7 @@ needs nothing beyond the standard library.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -429,15 +430,60 @@ class Hub:
         from huggingface_hub import HfApi
 
         self.api = HfApi(token=token)
+        self._initial_token = token
+        token_file = os.environ.get("PODAGENT_CHECKPOINT_TOKEN_FILE")
+        self._token_file = Path(token_file) if token_file else None
+
+    def _refresh_checkpoint_token(self) -> None:
+        if self._token_file is None:
+            return
+        try:
+            lines = self._token_file.read_text(encoding="utf-8").splitlines()
+            fresh = lines[0].strip() if len(lines) == 1 else ""
+        except (OSError, UnicodeError):
+            fresh = ""
+        token = fresh or self._initial_token
+        if token != self.api.token:
+            from huggingface_hub import HfApi
+
+            self.api = HfApi(token=token)
 
     def create_repo(self, repo_id: str, *, private: bool) -> str:
+        self._refresh_checkpoint_token()
         return str(self.api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True))
+
+    def checkpoint_matches(self, repo_id: str, path: str, source: Path) -> bool:
+        """Compare the Hub's current safetensors hash before resending a checkpoint."""
+        from huggingface_hub.errors import RevisionNotFoundError
+        from huggingface_hub.hf_api import RepoFile
+
+        self._refresh_checkpoint_token()
+        try:
+            entries = self.api.get_paths_info(repo_id, paths=[path], repo_type="model")
+        except RevisionNotFoundError:
+            return False  # a newly created destination may have no branch yet
+        for entry in entries:
+            if not isinstance(entry, RepoFile) or entry.path != path:
+                continue
+            size = source.stat().st_size
+            if size != entry.size:
+                return False
+            with source.open("rb") as content:
+                if entry.lfs is not None:
+                    return hashlib.file_digest(content, "sha256").hexdigest() == entry.lfs.sha256
+                git_blob = hashlib.sha1(f"blob {size}\0".encode(), usedforsecurity=False)
+                return (
+                    hashlib.file_digest(content, lambda git_blob=git_blob: git_blob).hexdigest()
+                    == entry.blob_id
+                )
+        return False
 
     def commit(
         self, repo_id: str, files: list[tuple[str, Path | bytes]], *, commit_message: str
     ) -> str | None:
         from huggingface_hub import CommitOperationAdd
 
+        self._refresh_checkpoint_token()
         operations = [
             CommitOperationAdd(
                 path_in_repo=path,
@@ -477,17 +523,30 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
         print(f"push_lora: {run_dir} is not a directory", file=sys.stderr)
         return 1
     weights = select_weights(run_dir, all_checkpoints=args.all_checkpoints)
-    if not weights:
+    run = load_run(run_dir)
+    run_id = str(run.get("run_id") or run_dir.name)
+    checkpoint_uploads = runpy.run_path(str(Path(__file__).with_name("checkpoint_uploads.py")))
+    pending = checkpoint_uploads["pending_checkpoint_exports"](run_dir, run_id, args.repo)
+    if not weights and not pending:
         print(f"push_lora: no .safetensors under {run_dir}; nothing to push", file=sys.stderr)
         return 1
 
-    run = load_run(run_dir)
-    run_id = str(run.get("run_id") or run_dir.name)
     samples = [] if args.no_samples else sample_files(run_dir)
-    weight_names = [relative(run_dir, w) for w in weights]
+    weight_names = [relative(run_dir, w) for w in weights] or [path for path, _ in pending]
     version = concept_captioner_version()
     with tempfile.TemporaryDirectory(prefix="push-lora-logs-") as snapshots:
+        if hub is None:
+            hub = Hub(token_from_env())
+        url = hub.create_repo(args.repo, private=args.private)
         plan = upload_plan(run_dir, weights=weights, samples=samples, snapshot_dir=Path(snapshots))
+        for path, checkpoint in pending:
+            try:
+                uploaded = hub.checkpoint_matches(args.repo, path, checkpoint)
+            except Exception:
+                # The final commit can recover even when a preliminary metadata lookup fails.
+                uploaded = False
+            if not uploaded:
+                plan.append((path, checkpoint))
         files = [path for path, _ in plan]
         card = model_card(
             run,
@@ -504,14 +563,19 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
             flush=True,
         )
 
-        if hub is None:
-            hub = Hub(token_from_env())
-        url = hub.create_repo(args.repo, private=args.private)
         commit = hub.commit(
             args.repo,
             plan,
             commit_message=args.commit_message or f"Upload LoRA {run_id} (push_lora.py)",
         )
+    for _, checkpoint in pending:
+        try:
+            checkpoint.unlink(missing_ok=True)
+        except OSError:
+            print(
+                f"push_lora: published {checkpoint.name}; its local snapshot could not be removed",
+                file=sys.stderr,
+            )
     receipt = {
         "repo_id": args.repo,
         "url": url,

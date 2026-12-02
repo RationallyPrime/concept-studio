@@ -143,6 +143,7 @@ extension GPUWorkspace {
         let active = services.contains { $0.active && !["tensorboard", "vllm"].contains($0.name) }
         if active { lastActivity = Date() }
         updateTrainingService(services)
+        refreshCheckpointHubCredential(services, agent: agent, startRevision: startRevision)
         if !runID.isEmpty { try await updateProgress(agent, services: services) }
         if settlementRevision == operationRevision, !isBusy, result == resultBefore {
             try await settleResult(agent, services: services)

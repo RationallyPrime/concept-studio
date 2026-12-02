@@ -37,13 +37,20 @@ from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import __version__, telemetry
-from .artifacts import RunFiles, list_run_files, list_run_logs, resolve_log_file, resolve_run_file
+from .artifacts import (
+    RunFiles,
+    RunOutputs,
+    list_run_files,
+    list_run_logs,
+    resolve_log_file,
+    resolve_run_file,
+)
 from .auth import (
     TENSORBOARD_COOKIE,
     TENSORBOARD_PREFIX,
@@ -61,6 +68,7 @@ from .errors import (
     Unauthorized,
     Validation,
     install_handlers,
+    redact_control_body,
     redact_validation_errors,
 )
 from .events import RUN_ID_RE, summarize_run
@@ -101,6 +109,13 @@ class StartRequest(BaseModel):
 
     gpus: list[int] = []
     params: dict[str, Any] = {}
+
+
+class CheckpointTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    hf_token: SecretStr = Field(min_length=1, max_length=4096)
 
 
 class StopRequest(BaseModel):
@@ -265,7 +280,7 @@ def _install_edge_handlers(app: FastAPI, auth: Authenticator) -> None:
             return denied
         errors = redact_validation_errors(
             error.errors(),
-            strip_raw_input=request.url.path == "/watchdog",
+            strip_raw_input=redact_control_body(request.url.path),
         )
         if any(item.get("type") == JSON_INVALID for item in errors):
             return _envelope(BadRequest("request body is not valid JSON", detail=errors))
@@ -484,6 +499,14 @@ def create_app(
             watchdog().note_activity()
         return started.model_dump(mode="json")
 
+    @app.put("/services/{name}/checkpoint-token", status_code=204)
+    def refresh_checkpoint_token(name: str, body: CheckpointTokenRequest) -> Response:
+        token = body.hf_token.get_secret_value()
+        if any(character.isspace() for character in token):
+            raise Validation("invalid checkpoint access token")
+        supervisor().refresh_checkpoint_hf_token(name, body.run_id, token)
+        return Response(status_code=204)
+
     @app.post("/services/{name}/stop")
     def stop(name: str, body: StopRequest | None = None) -> dict[str, Any]:
         timeout = body.timeout_s if body is not None else StopRequest().timeout_s
@@ -532,8 +555,8 @@ def create_app(
         run_dir_or_404(run_id)
         return supervisor().run_log(run_id, tail).model_dump(mode="json")
 
-    @app.get("/runs/{run_id}/files", response_model=RunFiles)
-    def run_files(run_id: str) -> RunFiles:
+    @app.get("/runs/{run_id}/files", response_model=RunOutputs)
+    def run_files(run_id: str) -> RunOutputs:
         # Sync route: hashing runs in the threadpool, off the event loop.
         return list_run_files(run_id, run_dir_or_404(run_id))
 
