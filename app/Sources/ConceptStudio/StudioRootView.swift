@@ -44,7 +44,7 @@ struct StudioRootView: View {
                 VStack(spacing: 0) {
                     titleStrip
                     Group {
-                        if session.workspace == .shots || session.step == .review {
+                        if session.workspace != .training || session.step == .review {
                             screen
                         } else {
                             screen.padding(24)
@@ -74,6 +74,16 @@ struct StudioRootView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle()).gesture(WindowDragGesture())
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
+            VStack(alignment: .leading, spacing: 2) {
+                workspaceButton("References", symbol: "square.stack", workspace: .references) {
+                    session.workspace = .references
+                }
+                workspaceButton("Shots", symbol: "film", workspace: .shots) { session.showShots() }
+                    .disabled(session.shots == nil)
+                    .help("Open the Shots workspace (⌘0)")
+            }
+            .padding(.vertical, 8)
+            Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
             // A short window tightens the spacing before any step has to scroll out of sight.
             ViewThatFits(in: .vertical) {
                 stepList(compact: false)
@@ -83,13 +93,6 @@ struct StudioRootView: View {
             .frame(maxHeight: .infinity, alignment: .top)
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Button { session.showShots() } label: {
-                    sidebarAction("Shots", symbol: "film", selected: session.workspace == .shots)
-                        .background(session.workspace == .shots ? InstantPrint.selectedStep : Color.clear)
-                }
-                .buttonStyle(.plain).disabled(session.shots == nil)
-                .accessibilityAddTraits(session.workspace == .shots ? .isSelected : [])
-                .help("Open the Shots workspace (⌘0)")
                 SettingsLink { sidebarAction("Settings", symbol: "gearshape") }
                     .buttonStyle(.plain)
                     .help("Accounts and settings (⌘,)")
@@ -107,6 +110,18 @@ struct StudioRootView: View {
         .frame(width: 220)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(InstantPrint.frame)
+    }
+
+    private func workspaceButton(
+        _ title: String, symbol: String, workspace: StudioWorkspace, action: @escaping () -> Void
+    ) -> some View {
+        let selected = session.workspace == workspace
+        return Button(action: action) {
+            sidebarAction(title, symbol: symbol, selected: selected)
+                .background(selected ? InstantPrint.selectedStep : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func sidebarAction(_ title: String, symbol: String, selected: Bool = false) -> some View {
@@ -184,12 +199,26 @@ struct StudioRootView: View {
 
     private var titleStrip: some View {
         let step = session.step ?? .images
-        let definitionTerms = session.workspace == .shots ? StudioContextHelp.shotsTerms : step.definitionTerms
+        let title: String
+        let explanation: String
+        let definitionTerms: [StudioTerm]
+        switch session.workspace {
+        case .training:
+            (title, explanation, definitionTerms) = (step.title, step.explanation, step.definitionTerms)
+        case .references:
+            (title, explanation, definitionTerms) = ("References", "Build and organize references for Shots.", [])
+        case .shots:
+            (title, explanation, definitionTerms) = (
+                "Shots",
+                "Plan the scene and frame its shot.",
+                StudioContextHelp.shotsTerms
+            )
+        }
         return HStack(spacing: 10) {
-            Text(session.workspace == .shots ? "Shots" : step.title).font(.system(size: 13.5, weight: .semibold))
+            Text(title).font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(InstantPrint.frameText)
                 .accessibilityAddTraits(.isHeader)
-            Text(session.workspace == .shots ? "Plan the scene and frame its shot." : step.explanation)
+            Text(explanation)
                 .font(.system(size: 13.5)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
@@ -216,6 +245,7 @@ struct StudioRootView: View {
             let count = session.shots?.document.scenes.count ?? 0
             return count == 1 ? "1 scene" : "\(count) scenes"
         }
+        guard session.workspace == .training else { return nil }
         let count = project.images.count
         switch session.step ?? .images {
         case .images:
@@ -291,10 +321,10 @@ struct StudioRootView: View {
     }
 
     @ViewBuilder private var screen: some View {
-        if session.workspace == .shots {
-            ShotsWorkspaceView(session: session)
-        } else {
-            trainingScreen
+        switch session.workspace {
+        case .references: ReferencesView(session: session).id(session.project?.directory)
+        case .shots: ShotsWorkspaceView(session: session)
+        case .training: trainingScreen
         }
     }
 

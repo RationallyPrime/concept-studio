@@ -3,6 +3,7 @@ import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
+import ShotsMedia
 import Testing
 
 private struct TestRefPackEntry {
@@ -241,7 +242,7 @@ struct ReferenceAssetTests {
         let escapedAsset = BuiltReferenceAsset(
             buildID: "b1", slug: "violet", trigger: "VIOLET",
             relativeDirectory: ".conceptstudio/reference-assets/violet/b1",
-            receipt: ReferenceAssetReceipt(
+            receipt: ConceptStudio.ReferenceAssetReceipt(
                 slug: "violet", name: "Violet", role: .character, conceptType: "identity",
                 artifacts: [
                     ReferenceAssetArtifact(kind: "refpack_visual", path: "refpack/violet.safetensors"),
@@ -297,7 +298,7 @@ extension ReferenceAssetTests {
            "tokens":1344,"size_bytes":98765,
            "sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
         """.utf8)
-        let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: receiptJSON)
+        let receipt = try JSONDecoder().decode(ConceptStudio.ReferenceAssetReceipt.self, from: receiptJSON)
         #expect(receipt.slug == "violet-sorrengail" && receipt.artifacts.count == 2)
         #expect(receipt.artifacts[0].sizeBytes == 123_456 && receipt.artifacts[1].entryKinds == [.image, .audio])
     }
@@ -419,20 +420,19 @@ extension ReferenceAssetTests {
         )
         #expect(!silentMap.hasAudioRef && silentMap.allowRawPromptWarning?.contains("Allow Raw Prompt") == true)
 
-        let built = BuiltReferenceAsset(
-            buildID: "b1", slug: "violet", trigger: "VIOLET", relativeDirectory: "assets/violet/b1",
-            receipt: ReferenceAssetReceipt(
+        let built = ReferenceAssetRecord(
+            receipt: ShotsMedia.ReferenceAssetReceipt(
                 slug: "violet", name: "Violet", role: .character, conceptType: "identity",
                 artifacts: [
-                    ReferenceAssetArtifact(kind: "refpack_visual", path: "refpack/violet.safetensors"),
-                    ReferenceAssetArtifact(kind: "refpack_audio", path: "refpack/violet-audio.safetensors"),
+                    ShotsMedia.ReferenceAssetArtifact(kind: .refpackVisual, path: "refpack/violet.safetensors"),
+                    ShotsMedia.ReferenceAssetArtifact(kind: .refpackAudio, path: "refpack/violet-audio.safetensors"),
                 ]
             ),
-            createdAt: Date()
+            buildDirectory: refpackDir.deletingLastPathComponent()
         )
-        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built], in: dir).map(\.role) == [.character, .audio])
+        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built]).map(\.role) == [.character, .audio])
         try FileManager.default.removeItem(at: audioPackURL)
-        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built], in: dir).map(\.role) == [.character])
+        #expect(ReferenceAssetSafetensors.bundleInputs(for: [built]).map(\.role) == [.character])
         #expect(throws: Error.self) {
             _ = try ReferenceAssetSafetensors.assembleSceneBundle(
                 entries: [SceneBundleEntryInput(fileURL: videoURL, role: .character)],
@@ -453,7 +453,7 @@ extension ReferenceAssetTests {
         let audioURL = project.directory.appendingPathComponent("voice.wav")
         try Data("mask".utf8).write(to: maskURL)
         try Data("wav".utf8).write(to: audioURL)
-        let receipt = ReferenceAssetReceipt(
+        let receipt = ConceptStudio.ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
             visualTokensRefpack: 289, visualTokensRefmod: 1024, audioTokens: 160,
             artifacts: [ReferenceAssetArtifact(
