@@ -47,8 +47,11 @@ extension StudioSession {
         configureGPU()
     }
 
-    private func refuseWhileComputerBusy(_ reason: String) -> Bool {
-        guard gpu.hasRunningPod || gpu.isBusy else { return false }
+    private func refuseWhileComputerBusy(_ reason: String, opensProject: Bool = false) -> Bool {
+        // With no project open, a running cloud GPU that has never trained holds no project's work, so the first
+        // project after launch may open beside it. A run it knows of could file its results in the wrong project.
+        let idleBeforeAnyProject = opensProject && project == nil && gpu.runID.isEmpty && !gpu.isTraining
+        guard (gpu.hasRunningPod && !idleBeforeAnyProject) || gpu.isBusy else { return false }
         errorMessage = reason
         return true
     }
@@ -76,7 +79,8 @@ extension StudioSession {
 
     func createProject(at url: URL, importing location: HubDatasetLocation? = nil) {
         guard !refuseWhileComputerBusy(
-            "Finish the current cloud GPU action or Stop everything before changing projects."
+            "Finish the current cloud GPU action or Stop everything before changing projects.",
+            opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Creating your project…") {
@@ -125,7 +129,8 @@ extension StudioSession {
             return
         }
         guard !refuseWhileComputerBusy(
-            "Finish the current cloud GPU action or Stop everything before changing projects."
+            "Finish the current cloud GPU action or Stop everything before changing projects.",
+            opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Opening your project…") {
