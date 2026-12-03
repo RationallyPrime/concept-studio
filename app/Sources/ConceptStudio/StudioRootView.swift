@@ -82,8 +82,12 @@ struct StudioRootView: View {
                     .disabled(session.shots == nil)
                     .help("Open the Shots workspace (⌘0)")
                 workspaceButton("Cockpit", symbol: "movieclapper", workspace: .cockpit) {
-                    if session.cockpit == nil, !session.demoMode, let project = session.project {
-                        session.cockpit = H3CockpitRun(project: project.directory, preferences: session.preferences)
+                    if session.cockpit == nil, let project = session.project {
+                        session.cockpit = H3CockpitRun(
+                            project: project.directory,
+                            preferences: session.preferences,
+                            demo: session.demoMode
+                        )
                     }
                     session.workspace = .cockpit
                 }
@@ -331,8 +335,8 @@ struct StudioRootView: View {
     @ViewBuilder private var screen: some View {
         switch session.workspace {
         case .cockpit:
-            if let cockpit = session.cockpit, !session.demoMode {
-                H3CockpitView(run: cockpit)
+            if let cockpit = session.cockpit {
+                H3CockpitView(session: session, run: cockpit)
             } else {
                 ContentUnavailableView(
                     "Cockpit needs a production project",

@@ -1,121 +1,270 @@
 import AVKit
 import SwiftUI
-import UniformTypeIdentifiers
+
+extension H3CockpitGraph.Stage {
+    var title: String {
+        switch self {
+        case .all: "Generate, enhance & assemble"
+        case .generateOnly: "Generate only"
+        case .enhanceOnly: "Enhance only"
+        case .assembleOnly: "Assemble only"
+        case .enhanceAndAssemble: "Enhance & assemble"
+        case .generateAndEnhance: "Generate & enhance"
+        case .generateAndAssemble: "Generate & assemble"
+        case .gptImageOnly: "Generate image plate"
+        }
+    }
+}
 
 struct H3CockpitView: View {
+    let session: StudioSession
     @Bindable var run: H3CockpitRun
+    @State private var connectionShown = false
     @State private var confirmingForget = false
-    @State private var player: AVPlayer?
+    @State private var confirmingPlate = false
+    @State private var confirmingReset = false
+
+    private var station: H3CockpitStation? {
+        run.catalog?.stations.first(where: { $0.id == run.selectedStationID }) ?? run.catalog?.stations.first
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                StudioSection(title: "ComfyUI render pod") {
-                    TextField(
-                        "ComfyUI server URL",
-                        text: $run.server,
-                        prompt: Text("https://your-pod-8188.proxy.runpod.net")
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(run.working)
-                    Text(
-                        "Connect to your H3 ComfyUI pod or its local SSH tunnel."
-                    )
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                }
-                if let inputs = Binding($run.inputs) {
-                    StudioSection(title: "Take") {
-                        Text("Scene").font(.headline)
-                        TextEditor(text: inputs.scene)
-                            .font(.body).padding(5).frame(minHeight: 90)
-                            .background(RoundedRectangle(cornerRadius: 6).stroke(.secondary.opacity(0.4)))
-                            .accessibilityLabel("Scene")
-                        HStack(alignment: .top, spacing: 20) {
-                            VStack(alignment: .leading) {
-                                Text("Seconds per shot")
-                                TextField("Seconds per shot", value: inputs.seconds, format: .number)
-                                    .textFieldStyle(.roundedBorder).frame(width: 110)
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
+                stationRail
+                Divider()
+                if let station {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(station.title).font(InstantPrint.display(size: 27))
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                CockpitHelpButton(session: session, station: station, value: run.value(for:))
+                                CockpitHelpButton(
+                                    session: session,
+                                    station: station,
+                                    directAsk: true,
+                                    value: run.value(for:)
+                                )
                             }
-                            VStack(alignment: .leading) {
-                                Text("Shots")
-                                Stepper(value: inputs.shotCount, in: H3CockpitGraph.shotCountRange) {
-                                    Text(inputs.shotCount.wrappedValue.formatted())
+                            Text(station.summary).font(.callout).foregroundStyle(.secondary)
+                            if station.id == "run" {
+                                Menu("Project defaults", systemImage: "slider.horizontal.3") {
+                                    Button("Load defaults from H3 API export…") {
+                                        let panel = NSOpenPanel()
+                                        panel.allowedContentTypes = [.json]
+                                        panel.prompt = "Use for This Project"
+                                        if panel.runModal() == .OK, let source = panel.url { run.installGraph(source) }
+                                    }.disabled(run.demo)
+                                    Button("Restore built-in workflow defaults…") { confirmingReset = true }
                                 }
+                                .fixedSize().disabled(run.working || run.hasPending)
+                                .help(
+                                    "Replace this project’s controls with a saved preset for the same fixed workflow."
+                                )
                             }
-                            VStack(alignment: .leading) {
-                                Text("Seed")
-                                TextField("Seed", value: inputs.seed, format: .number.grouping(.never))
-                                    .textFieldStyle(.roundedBorder).frame(width: 180)
-                            }
+                            CockpitStationFields(session: session, run: run, station: station)
+                            if station.id == "monitoring" || station.id == "run" { resultPanel }
                         }
+                        .frame(maxWidth: 1000, alignment: .leading)
+                        .padding(22)
                     }
-                    .disabled(run.working || run.hasPending)
+                    .id(station.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    StudioNotice(
-                        "Choose H3-Cockpit-organized-for-the-app.json to load your saved cockpit."
+                    ContentUnavailableView(
+                        "Cockpit could not open",
+                        systemImage: "movieclapper",
+                        description: Text(run.problem)
                     )
-                }
-                HStack {
-                    if run.inputs != nil, !run.hasPending {
-                        Button("Render Take", systemImage: "play.fill") { run.render() }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(run.working || run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    if run.hasPending {
-                        if run.working, run.promptID != nil {
-                            Button("Pause Tracking", systemImage: "pause") { run.pause() }
-                                .help("The take keeps running on ComfyUI.")
-                        } else if !run.working {
-                            Button("Check Take", systemImage: "arrow.clockwise") { run.resume() }
-                                .buttonStyle(.borderedProminent)
-                            Button("Forget Pending Take…") { confirmingForget = true }
-                        }
-                    }
-                    Spacer()
-                    Button("Choose Cockpit Graph…", systemImage: "doc") { chooseGraph() }
-                        .disabled(run.working || run.hasPending)
-                }
-                if !run.status.isEmpty {
-                    HStack {
-                        if run.working { ProgressView().controlSize(.small) }
-                        Text(run.status)
-                    }
-                }
-                if let id = run.promptID, let server = run.pendingServer {
-                    Text("ComfyUI job \(id) · \(server)").font(.caption).textSelection(.enabled)
-                }
-                if !run.problem.isEmpty { StudioNotice(run.problem, symbol: "exclamationmark.triangle") }
-                if let movie = run.movie {
-                    StudioSection(title: "Rendered take") {
-                        VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit)
-                            .task(id: movie) {
-                                player?.pause()
-                                player = AVPlayer(url: movie)
-                            }
-                            .onDisappear { player?.pause(); player = nil }
-                        Button("Reveal Movie in Finder", systemImage: "folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([movie])
-                        }
-                    }
                 }
             }
-            .padding(24)
+            Divider()
+            controls
         }
+        .background(InstantPrint.ground)
         .alert("Forget this pending take?", isPresented: $confirmingForget) {
             Button("Forget", role: .destructive) { run.forget() }
             Button("Cancel", role: .cancel) {}
+        } message: { Text("This clears local tracking. The job can still finish on the pod.") }
+        .alert("Restore the built-in controls for this project?", isPresented: $confirmingReset) {
+            Button("Restore Defaults") { run.restoreBuiltIn() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("This replaces your station settings. Saved renders stay in the project.") }
+        .alert("Send the plate request?", isPresented: $confirmingPlate) {
+            Button("Generate Plate") { run.render() }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This removes the local tracking receipt. ComfyUI can still finish the take on the pod.")
+            Text(
+                "The pod sends your prompt to its image provider. A new plate can incur a generation charge."
+            )
         }
     }
 
-    private func chooseGraph() {
-        let panel = NSOpenPanel()
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        panel.allowedContentTypes = [.json]
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Use Cockpit Graph"
-        if panel.runModal() == .OK, let url = panel.url { run.installGraph(url) }
+    private var stationRail: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(run.catalog?.stations ?? []) { item in
+                    let selected = station?.id == item.id
+                    Button {
+                        run.selectedStationID = item.id
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: Self.symbol(for: item.id)).frame(width: 19)
+                            Text(item.title).font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 10).frame(minHeight: 36)
+                        .foregroundStyle(selected ? Color.white : .primary)
+                        .background(
+                            selected ? InstantPrint.selectedStep : .clear,
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).help(item.summary)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 16)
+        }
+        .frame(width: 167).frame(maxHeight: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private static func symbol(for station: String) -> String {
+        switch station {
+        case "prompts": "rectangle.and.pencil.and.ellipsis"
+        case "run": "slider.horizontal.3"
+        case "engine": "cpu"
+        case "patches": "dial.medium"
+        case "conditioning": "photo.on.rectangle.angled"
+        case "generation": "movieclapper"
+        case "enhancement": "wand.and.stars"
+        case "assembly": "film.stack"
+        case "plates": "photo.artframe"
+        default: "waveform.path.ecg"
+        }
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !run.problem.isEmpty { StudioNotice(run.problem, symbol: "exclamationmark.triangle") }
+            if let original = run.pendingServer, original != run.server {
+                HStack {
+                    Text("Pending job on " + original).font(.caption).textSelection(.enabled)
+                    Button("Use original server") { run.server = original }.disabled(run.working)
+                }
+            }
+            if !run.status.isEmpty {
+                HStack {
+                    if run.working { ProgressView().controlSize(.small) }
+                    Text(run.liveFeed.progress ?? run.status).font(.callout)
+                    if !run.outputs.isEmpty {
+                        Button("View results") { run.selectedStationID = "monitoring" }
+                    }
+                }
+            }
+            HStack {
+                Button {
+                    connectionShown.toggle()
+                } label: {
+                    Label(
+                        run.server.isEmpty ? "Connect render pod…" : "Render pod",
+                        systemImage: run.connectedServer == run.server ? "checkmark.circle" : "server.rack"
+                    )
+                }
+                .disabled(run.demo)
+                .popover(isPresented: $connectionShown) { connection }
+                Spacer()
+                if run.hasPending {
+                    if !run.working {
+                        Button("Forget…") { confirmingForget = true }
+                        Button("Check Take", systemImage: "arrow.clockwise") { run.resume() }
+                    } else if run.promptID != nil {
+                        Button("Pause Tracking") { run.pause() }.help("The job keeps running on the pod.")
+                    }
+                } else {
+                    Menu(run.stage.title) {
+                        ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { stage in
+                            Button(stage.title) { run.selectStage(stage) }
+                        }
+                    }
+                    .fixedSize().disabled(run.working)
+                    Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
+                        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            connectionShown = true
+                        } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
+                            confirmingPlate = true
+                        } else {
+                            run.render()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
+                    .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
+                    .help(run
+                        .demo ? "Open a production project to render on a GPU." :
+                        "Queue the selected stages on the configured ComfyUI pod.")
+                }
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 11)
+        .background(.bar)
+    }
+
+    private var connection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Render pod").font(.headline)
+            Text("Enter the URL of your running H3 ComfyUI server or local SSH tunnel.")
+                .font(.callout).foregroundStyle(.secondary)
+            TextField("ComfyUI URL", text: $run.server, prompt: Text("https://your-pod-8188.proxy.runpod.net"))
+                .textFieldStyle(.roundedBorder).disabled(run.working || run.loadingServer)
+            HStack {
+                if run.loadingServer { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Connect") {
+                    Task { await run.connect(); if run.connectedServer == run.server { connectionShown = false } }
+                }
+                .disabled(run.loadingServer || run.working || run.server.isEmpty)
+            }
+            if !run.problem.isEmpty { Text(run.problem).font(.callout).textSelection(.enabled) }
+        }
+        .padding(16).frame(width: 340)
+    }
+
+    @ViewBuilder private var resultPanel: some View {
+        if run.liveFeed.hasPreview {
+            H3CockpitLivePreview(feed: run.liveFeed).frame(maxHeight: 300)
+        }
+        if let id = run.promptID {
+            Text("Queued job " + id).font(.caption.monospaced()).textSelection(.enabled)
+        }
+        if let report = run.lastReport {
+            DisclosureGroup("Pod report") { Text(report).font(.callout).textSelection(.enabled) }
+        }
+        ForEach(run.outputs, id: \.self) { output in
+            CockpitOutputView(output: output)
+        }
+    }
+}
+
+private struct CockpitOutputView: View {
+    let output: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if CockpitComfyClient.isMovie(output.lastPathComponent) {
+                VideoPlayer(player: player).aspectRatio(16 / 9, contentMode: .fit)
+                    .task(id: output) { player?.pause(); player = AVPlayer(url: output) }
+                    .onDisappear { player?.pause(); player = nil }
+            } else {
+                PhotoView(url: output, fill: false).frame(maxWidth: .infinity).frame(height: 220)
+            }
+            Button("Reveal in Finder", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([output])
+            }
+        }
     }
 }

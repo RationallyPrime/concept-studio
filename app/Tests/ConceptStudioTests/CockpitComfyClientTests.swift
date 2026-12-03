@@ -110,7 +110,9 @@ struct CockpitComfyClientTests {
         defer { session.invalidateAndCancel() }
         let client = try CockpitComfyClient(baseURL: #require(URL(string: proxy)), session: session)
         let graph: JSONObject = ["86": .object(["class_type": .string("MMH3AssembleScene"), "inputs": .object([:])])]
-        let id = try await client.submit(graph: graph)
+        let submission = try await client.submit(graph: graph)
+        let id = submission.id
+        #expect(submission.warning?.contains("Preview is unavailable") == true)
         #expect(id == "job-1")
         #expect(try await client.history(promptID: id) == .pending)
         #expect(try await client.history(promptID: id) == .completed(movie))

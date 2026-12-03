@@ -8,10 +8,24 @@ struct CockpitComfyMovie: Sendable, Equatable {
     let type: String
 }
 
+struct CockpitSubmission: Sendable {
+    let id: String
+    let warning: String?
+}
+
+struct CockpitPromptRejection: LocalizedError {
+    let reason: String
+    var errorDescription: String? {
+        reason
+    }
+}
+
 enum CockpitComfyHistory: Sendable, Equatable {
     case pending
     case failed(String)
     case completed(CockpitComfyMovie)
+    case partial(files: [CockpitComfyMovie], reason: String)
+    case stageOutput(files: [CockpitComfyMovie], message: String, runNumber: Int?)
 }
 
 struct CockpitComfyClient: Sendable {
@@ -34,21 +48,84 @@ struct CockpitComfyClient: Sendable {
         self.session = session
     }
 
-    func submit(graph: JSONObject) async throws -> String {
+    func submit(graph: JSONObject, clientID: UUID? = nil) async throws -> CockpitSubmission {
         var request = request(to: baseURL.appendingPathComponent("prompt"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = JSONValue.object(["prompt": .object(graph)]).pythonDumpsData()
+        var payload: JSONObject = ["prompt": .object(graph)]
+        if let clientID { payload["client_id"] = .string(clientID.uuidString) }
+        request.httpBody = JSONValue.object(payload).pythonDumpsData()
         let response = try await json(request, action: Self.queueAction)
         // ComfyUI can accept a valid output even when its reply lists errors for another output.
-        if let id = response["prompt_id"]?.stringValue, Self.validPromptID(id) { return id }
+        if let id = response["prompt_id"]?.stringValue, Self.validPromptID(id) {
+            return CockpitSubmission(id: id, warning: Self.validationError(response))
+        }
         if let error = Self.validationError(response) {
-            throw StudioError.message("ComfyUI could not \(Self.queueAction). \(error)")
+            throw CockpitPromptRejection(reason: "ComfyUI rejected the job. \(error)")
         }
         throw StudioError.message("ComfyUI did not return a prompt ID. Check its queue before sending this take again.")
     }
 
-    func history(promptID: String) async throws -> CockpitComfyHistory {
+    /// ComfyUI inventories local models and uploaded inputs in its widget definitions.
+    func installedChoices(classes: Set<String>) async throws -> CockpitPodCatalog {
+        let info = try await json(
+            request(to: baseURL.appendingPathComponent("object_info")),
+            action: "read available controls"
+        )
+        var catalog = CockpitPodCatalog(info, classes: classes)
+        // LoraManager's structured widget does not carry the server's file menu.
+        if let (data, response) = try? await session.data(
+               for: request(to: baseURL.appendingPathComponent("models/loras")),
+               delegate: NoRedirect()
+           ),
+           (response as? HTTPURLResponse)?.statusCode == 200 {
+            catalog.loras = (try? JSONValue(parsing: data).arrayValue?.compactMap(\.stringValue)) ?? []
+        }
+        return catalog
+    }
+
+    func uploadInput(_ url: URL) async throws -> String {
+        let boundary = UUID().uuidString
+        let body = FileManager.default.temporaryDirectory.appendingPathComponent(boundary)
+        defer { try? FileManager.default.removeItem(at: body) }
+        // ComfyUI's upload endpoint stores arbitrary input media; use a unique filename to avoid collisions.
+        let name = UUID().uuidString + "." + url.pathExtension.lowercased()
+        let prefix = "--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"\(name)\"\r\n"
+            + "Content-Type: application/octet-stream\r\n\r\n"
+        try Data(prefix.utf8).write(to: body)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: body)
+        do {
+            try output.seekToEnd()
+            while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {
+                try Task.checkCancellation()
+                try output.write(contentsOf: chunk)
+            }
+            try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
+            try output.close()
+        } catch { try? output.close(); throw error }
+        var upload = request(to: baseURL.appendingPathComponent("upload/image"), timeout: 600)
+        upload.httpMethod = "POST"
+        upload.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.upload(for: upload, fromFile: body, delegate: NoRedirect())
+        try Self.check(response, action: "upload the selected input")
+        guard let file = try JSONValue(parsing: data).objectValue,
+              let savedName = file["name"]?.stringValue, !savedName.isEmpty else {
+            throw StudioError.message("ComfyUI did not return a name for the uploaded input.")
+        }
+        let folder = file["subfolder"]?.stringValue ?? ""
+        return folder.isEmpty ? savedName : folder + "/" + savedName
+    }
+
+    func history(
+        promptID: String,
+        outputNode: String = H3CockpitGraph.assemblyNodeID,
+        validating: Bool = false,
+        keepStageOutputs: Bool = false
+    ) async throws -> CockpitComfyHistory {
         guard Self.validPromptID(promptID) else { throw StudioError.message("The ComfyUI prompt ID is invalid.") }
         let url = baseURL.appendingPathComponent("history").appendingPathComponent(promptID)
         let response = try await json(request(to: url), action: "read take history")
@@ -59,24 +136,59 @@ struct CockpitComfyClient: Sendable {
         }
 
         let status = record["status"]?.objectValue
-        if let failure = Self.executionFailure(status) { return .failed(failure) }
-        if status?["completed"]?.boolValue == false { return .pending }
-        let node = H3CockpitGraph.assemblyNodeID
-        let assembly = record["outputs"]?.objectValue?[node]?.objectValue
-        // MMH3AssembleScene returns its primary movie first, followed by any comparison movie.
-        if let file = assembly?["images"]?.arrayValue?.first?.objectValue,
-           let name = file["filename"]?.stringValue,
-           let folder = file["subfolder"]?.stringValue,
-           file["type"]?.stringValue == "output",
-           Self.validMovieName(name) {
-            return .completed(CockpitComfyMovie(filename: name, subfolder: folder, type: "output"))
+        let failure = Self.executionFailure(status)
+        if failure == nil, status?["completed"]?.boolValue == false { return .pending }
+        let outputs = record["outputs"]?.objectValue
+        let result = outputs?[outputNode]?.objectValue
+        func artifacts(at node: String) -> [CockpitComfyMovie] {
+            let images = outputs?[node]?.objectValue?["images"]?.arrayValue ?? []
+            return images.compactMap { item in
+                guard let file = item.objectValue, let name = file["filename"]?.stringValue,
+                      let folder = file["subfolder"]?.stringValue, file["type"]?.stringValue == "output",
+                      Self.validOutputName(name) else { return nil }
+                return CockpitComfyMovie(filename: name, subfolder: folder, type: "output")
+            }
         }
-        return .failed("ComfyUI finished without an assembled movie from Cockpit node \(node). "
-            + "Check the assembly node and its saved outputs.")
+        func incomplete(_ reason: String) -> CockpitComfyHistory {
+            guard keepStageOutputs else { return .failed(reason) }
+            var saved: [CockpitComfyMovie] = []
+            for node in ["86", "81", "71", "111"] {
+                for file in artifacts(at: node) where !saved.contains(file) {
+                    saved.append(file)
+                }
+            }
+            return saved.isEmpty ? .failed(reason) : .partial(files: saved, reason: reason)
+        }
+        if let failure { return incomplete(failure) }
+        let files = artifacts(at: outputNode)
+        let plates = keepStageOutputs && outputNode != "111" ? artifacts(at: "111") : []
+        let notes = result?["text"]?.arrayValue?.compactMap(\.stringValue).joined(separator: "\n") ?? ""
+        let runNumber = outputs?["71"]?.objectValue?["mmh3_run"]?.arrayValue?.first?.objectValue?["number"]?.intValue
+        if validating {
+            let allNotes = outputs?.pairs
+                .flatMap { $0.value.objectValue?["text"]?.arrayValue?.compactMap(\.stringValue) ?? [] } ?? []
+            guard !allNotes.isEmpty else { return .failed("ComfyUI returned no validation report.") }
+            return .stageOutput(files: plates, message: allNotes.joined(separator: "\n"), runNumber: nil)
+        }
+        if outputNode == H3CockpitGraph.assemblyNodeID {
+            guard let first = files.first, Self.isMovie(first.filename) else {
+                return incomplete("ComfyUI finished without an assembled movie from Cockpit node \(outputNode).")
+            }
+            if !keepStageOutputs, runNumber == nil { return .completed(first) }
+            return .stageOutput(
+                files: keepStageOutputs ? files + plates : [first],
+                message: notes,
+                runNumber: runNumber
+            )
+        }
+        guard !files.isEmpty || !notes.isEmpty else {
+            return incomplete("ComfyUI finished without a result for the selected stage (node \(outputNode)).")
+        }
+        return .stageOutput(files: files + plates, message: notes, runNumber: runNumber)
     }
 
     func download(_ movie: CockpitComfyMovie, to destination: URL) async throws {
-        guard destination.isFileURL, movie.type == "output", Self.validMovieName(movie.filename),
+        guard destination.isFileURL, movie.type == "output", Self.validOutputName(movie.filename),
               var components = URLComponents(
                   url: baseURL.appendingPathComponent("view"), resolvingAgainstBaseURL: false
               ) else { throw StudioError.message("The assembled movie or its save location is invalid.") }
@@ -97,7 +209,9 @@ struct CockpitComfyClient: Sendable {
         try Self.check(response, action: "download the assembled movie")
         let mime = response.mimeType
         let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size > 0, mime == nil || mime == "application/octet-stream" || mime?.hasPrefix("video/") == true else {
+        guard size > 0,
+              mime == nil || mime == "application/octet-stream" || mime?.hasPrefix("video/") == true || mime?
+                  .hasPrefix("image/") == true else {
             throw StudioError.message("ComfyUI did not serve the assembled movie. Check its output and proxy URL.")
         }
 
@@ -127,6 +241,10 @@ struct CockpitComfyClient: Sendable {
             try await session.data(for: request, delegate: NoRedirect())
         }
         let object = (try? JSONValue(parsing: data))?.objectValue
+        if action == Self.queueAction, (response as? HTTPURLResponse)?.statusCode == 400,
+           let problem = Self.validationError(object) {
+            throw CockpitPromptRejection(reason: "ComfyUI rejected the job (HTTP 400). " + problem)
+        }
         try Self.check(response, action: action, detail: Self.validationError(object))
         guard let object else {
             let recovery = action == Self.queueAction
@@ -207,9 +325,14 @@ struct CockpitComfyClient: Sendable {
         }
     }
 
-    private static func validMovieName(_ name: String) -> Bool {
+    static func isMovie(_ name: String) -> Bool {
+        ["mp4", "mov"]
+            .contains((name as NSString).pathExtension.lowercased())
+    }
+
+    private static func validOutputName(_ name: String) -> Bool {
         !name.contains("/") && !name.contains("\\") &&
-            ["mp4", "mov"].contains((name as NSString).pathExtension.lowercased())
+            ["mp4", "mov", "png", "webp", "jpg", "jpeg"].contains((name as NSString).pathExtension.lowercased())
     }
 
     /// In particular, following a 307/308 could submit the graph again.

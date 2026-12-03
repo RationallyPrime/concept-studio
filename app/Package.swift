@@ -43,7 +43,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources/Demo"), .process("Resources/OpenAI"), .copy("Resources/Training"),
-                .copy("Resources/Glossary"), .copy("Resources/Fonts"),
+                .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)],
             linkerSettings: [.linkedFramework("AVKit")]
