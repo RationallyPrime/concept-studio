@@ -5,13 +5,15 @@ extension ReferenceAssetSlug {
     static let reservedFolderNames: Set<String> = [
         ReferenceAssetPaths.audioFolderName,
         ReferenceAssetPaths.bundlesFolderName,
+        ReferenceAssetPaths.sourcesFolderName,
     ]
 
     /// The reference-asset slug for a concept trigger. A slug that would land in the audio or
     /// bundles folder gets a `-ref` suffix, so its builds stay visible to the Shots catalog.
     static func forConcept(_ trigger: String) -> String {
         let slug = sanitize(trigger)
-        return reservedFolderNames.contains(slug) ? slug + "-ref" : slug
+        let reserved = reservedFolderNames.contains(slug) && slug != ReferenceAssetPaths.sourcesFolderName
+        return reserved ? slug + "-ref" : slug
     }
 
     /// The concept's slug, refused when another concept in the project would share it: two

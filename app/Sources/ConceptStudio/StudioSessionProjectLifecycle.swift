@@ -96,7 +96,7 @@ extension StudioSession {
                 guard await self.releaseProject() else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                self.gpu = self.makeGPUWorkspace(demoMode: false)
+                if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
                 if !existing {
                     await self.loadConnectedCaptionChoices()
                     try Task.checkCancellation()
@@ -150,7 +150,7 @@ extension StudioSession {
                 guard await self.releaseProject() else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                self.gpu = self.makeGPUWorkspace(demoMode: false)
+                if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
                 self.projectAccess = selected
                 _ = selected.startAccessingSecurityScopedResource()
                 self.project = opened

@@ -57,6 +57,75 @@ struct GPUHubCredentialTests {
         )
     }
 
+    @Test func refreshesCheckpointTokenOnlyForTheCurrentPublishingRun() async {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let agent = HistoryAgent(), tokens = HubAccessFixture()
+        let gpu = connected(preferences.defaults, agent: agent)
+        gpu.hubOAuthToken = { try await tokens.token() }
+        gpu.result = TrainingResult(
+            runID: "my-run", outputRepo: "fixture/model", destination: .hub,
+            volumeID: "storage", state: .training
+        )
+        let revision = gpu.agentStartRevision
+        var service = AgentService(
+            name: "trainer-aitoolkit", state: "running", groupAlive: false,
+            runID: "different-run", refreshesCheckpointHFToken: true
+        )
+        gpu.refreshCheckpointHubCredential([service], agent: agent, startRevision: revision)
+        #expect(gpu.checkpointHubRefreshTask == nil)
+
+        service.runID = "my-run"
+        gpu.refreshCheckpointHubCredential([service], agent: agent, startRevision: revision)
+        await gpu.checkpointHubRefreshTask?.value
+        #expect(await agent.checkpointCredentials.map(\.runID) == ["my-run"])
+        #expect(await agent.checkpointCredentials.map(\.token) == ["oauth-fixture-access-1"])
+
+        gpu.refreshCheckpointHubCredential([service], agent: agent, startRevision: revision)
+        #expect(await tokens.reads == 1)
+        gpu.checkpointHubRefresh?.nextAttempt = .distantPast
+        gpu.refreshCheckpointHubCredential([service], agent: agent, startRevision: revision)
+        await gpu.checkpointHubRefreshTask?.value
+        #expect(await agent.checkpointCredentials.map(\.token) == ["oauth-fixture-access-1", "oauth-fixture-access-2"])
+    }
+
+    @Test func checkpointSpoolCanBeTheOnlyRecoverableTrainingOutput() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let agent = HistoryAgent()
+        await agent.reportPendingCheckpoints(true)
+        let gpu = connected(preferences.defaults, agent: agent)
+        gpu.result = TrainingResult(
+            runID: "native-run", outputRepo: "fixture/model", destination: .hub,
+            volumeID: "storage", state: .training
+        )
+        gpu.lastAutomaticRetrieval = Date()
+        try await gpu.settleResult(agent, services: [AgentService(
+            name: "trainer-aitoolkit", state: "failed", groupAlive: false, runID: "native-run"
+        )])
+        #expect(gpu.result?.state == .pending)
+        #expect(gpu.resultNeedsSaving)
+    }
+
+    @Test(arguments: [false, true])
+    func pendingCheckpointSpoolSurvivesFinalPushFailureOrSignOut(hasCredential: Bool) async {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let agent = HistoryAgent()
+        await agent.reportPendingCheckpoints(true)
+        await agent.unavailable(["push-lora"])
+        let gpu = connected(preferences.defaults, agent: agent)
+        if hasCredential { gpu.hubToken = "fixture-access" }
+        gpu.result = TrainingResult(
+            runID: "native-run", outputRepo: "fixture/model", destination: .hub,
+            volumeID: "storage", state: .pending
+        )
+        await gpu.retrieveResult()
+        #expect(gpu.resultNeedsSaving)
+        #expect(gpu.message.contains("Checkpoint uploads"))
+        #expect(await agent.downloadedRunIDs.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func unsupportedAgentFailsBeforeReadingCredential(explicitFalse: Bool) async throws {
         let defaults = IsolatedDefaults()

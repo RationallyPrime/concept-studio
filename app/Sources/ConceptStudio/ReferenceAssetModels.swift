@@ -38,25 +38,26 @@ extension ReferenceAssetRole {
     var guidance: String {
         switch self {
         case .character:
-            "Use Character for human people: RefPacks prompts assume human facial features, hair and body proportions."
+            "For human characters, start with a clean backdrop. One good view was enough in the RefPack test. "
+                + "More angles can cover views the first picture misses."
         case .subject:
-            "Use Subject for creatures, dragons, animals or stylized designs: avoids human hair and face assumptions."
+            "Use separate clean views of the creature, dragon or other subject. Avoid multi-panel sheets."
         case .outfit:
-            "Supplies clothing worn by a character or subject without adding a second person."
+            "Show the full outfit on a person, including trousers and shoes. Avoid mannequins and dress forms. "
+                + "Check the first take for the stand-in's body showing through."
         case .location:
-            "Defines the environment, architecture and background setting across shots."
+            "Use several separate views of the same place with nothing else in frame. Edit unwanted objects out "
+                + "beforehand. A RefMod mask left a blurred patch and disrupted the cast in our test."
         case .item:
-            "Preserves an object's shape, proportions, colors, materials and distinctive details."
-        case .motion:
-            "Supplies target poses, movement and temporal structure from video clips."
-        case .video:
-            "Supplies source video performance and temporal structure."
+            "Show the item on its own against a clean backdrop."
+        case .motion, .video:
+            "Use a single continuous shot trimmed to the action and duration you want. Avoid internal cuts."
         case .style:
-            "Supplies aesthetic, palette, lighting and rendering style without defining a new subject."
+            "Use plates with a cohesive look and avoid dominant faces or text."
         case .audio:
-            "Supplies a standalone voice or audio reference for H3 Ref2VA."
+            "Trim the clip so it starts straight on the voice."
         case .reference:
-            "Generic reference pictures, clips or audio without a typed role definition."
+            "Use clean, separate pictures or clips with the intended reference easy to see."
         }
     }
 
@@ -180,7 +181,7 @@ struct ConceptReferenceConfig: Equatable, Sendable {
     var voiceClipRelativePath: String?
     var includeRefPack = true
     var includeRefMod = true
-    var useMasksForRefMod = true
+    var useMasksForRefMod = false
     var backgroundRetention = 0.0
     var referenceMegapixels = defaultReferenceMegapixels
     var refModResolution = defaultRefModResolution
@@ -227,7 +228,7 @@ extension ConceptReferenceConfig: Codable {
         voiceClipRelativePath = try box.decodeIfPresent(String.self, forKey: .voiceClipRelativePath)
         includeRefPack = try box.decodeIfPresent(Bool.self, forKey: .includeRefPack) ?? true
         includeRefMod = try box.decodeIfPresent(Bool.self, forKey: .includeRefMod) ?? true
-        useMasksForRefMod = try box.decodeIfPresent(Bool.self, forKey: .useMasksForRefMod) ?? true
+        useMasksForRefMod = try box.decodeIfPresent(Bool.self, forKey: .useMasksForRefMod) ?? false
         backgroundRetention = try box.decodeIfPresent(Double.self, forKey: .backgroundRetention) ?? 0.0
         referenceMegapixels = try box.decodeIfPresent(Double.self, forKey: .referenceMegapixels)
             ?? Self.defaultReferenceMegapixels
@@ -306,17 +307,5 @@ extension ProjectAppState {
             .filter { $0.trigger == trigger }
             .sorted { $0.createdAt > $1.createdAt }
             .first
-    }
-
-    var latestBuiltReferenceAssetsBySlug: [BuiltReferenceAsset] {
-        var latest: [String: BuiltReferenceAsset] = [:]
-        for asset in builtReferenceAssets {
-            if let existing = latest[asset.slug], existing.createdAt >= asset.createdAt { continue }
-            latest[asset.slug] = asset
-        }
-        return latest.values.sorted {
-            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
-            return $0.slug < $1.slug
-        }
     }
 }

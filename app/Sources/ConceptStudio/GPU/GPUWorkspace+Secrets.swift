@@ -131,6 +131,38 @@ extension GPUWorkspace {
         return request
     }
 
+    /// Uses the existing OAuth session on the Mac, keeping its refresh token off the pod.
+    /// Credential renewal runs independently of watchdog polling and the training process.
+    func refreshCheckpointHubCredential(_ services: [AgentService], agent: any PodAgent, startRevision: Int) {
+        guard usesHubOAuth, cloudGPUHoldsHubToken, let result, result.destination == .hub,
+              let service = services.first(where: {
+                  $0.active && $0.refreshesCheckpointHFToken == true && $0.runID == result.runID
+              }),
+              checkpointHubRefreshTask == nil else { return }
+        let id = result.runID
+        let previous = checkpointHubRefresh?.runID == id ? checkpointHubRefresh : nil
+        let now = Date()
+        guard previous.map({ $0.nextAttempt <= now }) ?? true else { return }
+        checkpointHubRefresh = (id, now.addingTimeInterval(30), previous?.fingerprint)
+        checkpointHubRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { checkpointHubRefreshTask = nil }
+            do {
+                let token = try await freshHubToken()
+                try requireCurrentAgentStart(startRevision)
+                guard usesHubOAuth, cloudGPUHoldsHubToken, self.result?.runID == id else { return }
+                let fingerprint = SavedPod.fingerprint(token)
+                guard fingerprint != previous?.fingerprint else { return }
+                try await agent.refreshCheckpointHubToken(token, service: service.name, runID: id)
+                try requireCurrentAgentStart(startRevision)
+                if checkpointHubRefresh?.runID == id { checkpointHubRefresh?.fingerprint = fingerprint }
+            } catch {
+                // The uploader keeps pending files and retries. A failed credential refresh
+                // must not interrupt training or the cloud GPU's spend monitor.
+            }
+        }
+    }
+
     /// Whether the cloud GPU holds the Hub token: the rented one as it was created, else the one selected
     /// to rent. Without it the cloud GPU works as for a person with no Hugging Face account: training media
     /// are uploaded from this Mac, and the trained model is saved to this Mac rather than published from it.

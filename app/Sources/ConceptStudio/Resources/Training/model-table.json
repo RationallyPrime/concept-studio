@@ -640,7 +640,7 @@
       "captions": {
         "image_profile": "h3-image",
         "video_profile": null,
-        "profile_prefix": null,
+        "profile_prefix": "h3-image",
         "titles": {
           "h3-image": "H3 Image · image captions"
         }

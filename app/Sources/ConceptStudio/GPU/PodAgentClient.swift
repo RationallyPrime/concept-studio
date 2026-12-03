@@ -17,11 +17,13 @@ struct AgentService: Decodable {
     var available: Bool?
     /// Missing on older agents: never assume a transient credential is accepted.
     var supportsHFToken: Bool?
+    var refreshesCheckpointHFToken: Bool?
     enum CodingKeys: String, CodingKey {
         case name, state, available
         case groupAlive = "group_alive"
         case runID = "run_id"
         case supportsHFToken = "supports_hf_token"
+        case refreshesCheckpointHFToken = "refreshes_checkpoint_hf_token"
     }
 
     var active: Bool {
@@ -77,6 +79,16 @@ struct RunFile: Codable, Equatable {
     }
 }
 
+private struct RunInventory: Decodable {
+    let files: [RunFile]
+    let hasPendingCheckpoints: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case files
+        case hasPendingCheckpoints = "has_pending_checkpoints"
+    }
+}
+
 struct AgentStorageUsage: Codable, Equatable {
     let totalBytes: Int64
     let usedBytes: Int64
@@ -118,10 +130,12 @@ protocol PodAgent: Sendable {
     func services() async throws -> [AgentService]
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws
     func stop(_ service: String) async throws
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws
     func runLog(runID: String) async throws -> String
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
+    func hasPendingCheckpoints(runID: String) async throws -> Bool
     func download(runID: String, path: String, to destination: URL) async throws
     func runLogFiles(runID: String) async throws -> [RunFile]
     func downloadLogFile(runID: String, path: String, to destination: URL) async throws
@@ -139,6 +153,10 @@ struct AgentCannotReportGPUMemory: Error, LocalizedError {
 extension PodAgent {
     func health() async throws -> AgentHealth {
         AgentHealth(watchdog: false)
+    }
+
+    func refreshCheckpointHubToken(_: String, service _: String, runID _: String) async throws {
+        throw StudioError.message("This cloud GPU image cannot renew checkpoint credentials.")
     }
 
     func watchdogStatus() async throws -> PodWatchdogStatus {
@@ -171,6 +189,10 @@ extension PodAgent {
 
     func runConfiguration(runID: String) async throws -> AgentRunConfiguration {
         throw StudioError.message("This agent does not expose saved run configuration.")
+    }
+
+    func hasPendingCheckpoints(runID _: String) async throws -> Bool {
+        false
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
@@ -326,6 +348,13 @@ struct PodAgentClient: PodAgent {
         _ = try await call("services/\(service)/stop", method: "POST", body: ["timeout_s": .int(30)])
     }
 
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws {
+        _ = try await call(
+            "services/\(service)/checkpoint-token", method: "PUT",
+            body: ["run_id": .string(runID), "hf_token": .string(token)]
+        )
+    }
+
     func serviceLog(_ name: String) async throws -> String {
         let json = try await JSONValue(parsing: call("services/\(name)/logs", query: [
             URLQueryItem(name: "tail", value: "12"),
@@ -372,9 +401,16 @@ struct PodAgentClient: PodAgent {
         return []
     }
 
+    private func runInventory(runID: String) async throws -> RunInventory {
+        try await JSONDecoder().decode(RunInventory.self, from: call("runs/\(runID)/files"))
+    }
+
     func runFiles(runID: String) async throws -> [RunFile] {
-        struct Result: Decodable { let files: [RunFile] }
-        return try await JSONDecoder().decode(Result.self, from: call("runs/\(runID)/files")).files
+        try await runInventory(runID: runID).files
+    }
+
+    func hasPendingCheckpoints(runID: String) async throws -> Bool {
+        try await runInventory(runID: runID).hasPendingCheckpoints == true
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {

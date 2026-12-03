@@ -35,7 +35,7 @@ struct ShotsEntityReferencePicker: View {
                 Label("Reference \"\(missing)\" is not built in this project.", systemImage: "exclamationmark.triangle")
                     .shotsAttention()
             } else if assets.isEmpty {
-                Text("Build reference assets from Concepts to bind them here.")
+                Text("Build or import an asset in References to bind it here.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -129,7 +129,7 @@ struct ShotsShotReferenceSection: View {
                 }
                 .controlSize(.small)
             } else if assets.isEmpty {
-                Text("Build reference assets from Concepts to attach them to this shot.")
+                Text("Build or import an asset in References to attach it to this shot.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

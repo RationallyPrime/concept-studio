@@ -7,6 +7,7 @@ import Testing
 actor HistoryAgent: PodAgent {
     struct Start { let service: String; let gpus: [Int]; let params: JSONObject }
     private(set) var starts: [Start] = []
+    private(set) var checkpointCredentials: [(service: String, runID: String, token: String)] = []
     private(set) var listedRunIDs: [String] = []
     private(set) var downloadedRunIDs: [String] = []
     private(set) var uploads: [String: Data] = [:]
@@ -14,6 +15,7 @@ actor HistoryAgent: PodAgent {
     var bodies: [String: Data] = [:]
     var logBodies: [String: Data] = [:]
     var damageDownloads = false
+    private var pendingCheckpoints = false
     var loseStartReply = false
     private var unavailableServices: Set<String> = []
     private var hubTokenSupport: Bool? = true
@@ -108,6 +110,10 @@ actor HistoryAgent: PodAgent {
     }
 
     func stop(_ service: String) {}
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) {
+        checkpointCredentials.append((service, runID, token))
+    }
+
     func runLog(runID: String) -> String {
         "Synthetic offline log"
     }
@@ -141,6 +147,14 @@ actor HistoryAgent: PodAgent {
         self.bodies = bodies
         damageDownloads = damaged
         files = bodies.map { RunFile(path: $0.key, size: $0.value.count, sha256: sha256($0.value)) }
+    }
+
+    func reportPendingCheckpoints(_ pending: Bool) {
+        pendingCheckpoints = pending
+    }
+
+    func hasPendingCheckpoints(runID _: String) -> Bool {
+        pendingCheckpoints
     }
 
     func download(runID: String, path: String, to destination: URL) throws {

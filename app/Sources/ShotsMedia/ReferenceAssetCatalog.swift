@@ -77,6 +77,15 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
         self.buildDirectory = buildDirectory
     }
 
+    package var previewURL: URL? {
+        guard let url = ReferenceAssetCatalog.safeRelativeURL(
+                  receipt.previewPath ?? "preview.png",
+                  base: buildDirectory
+              ),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+        return url
+    }
+
     public func artifact(for kind: ReferenceAssetArtifact.Kind) -> ReferenceAssetArtifact? {
         receipt.artifacts.first { $0.kind == kind }
     }
@@ -126,8 +135,16 @@ public enum ReferenceAssetCatalog {
         ReferenceAssetPaths.rootFolder(in: project)
     }
 
-    /// Scans `folder` for the latest valid `receipt.json` per `<slug>`, sorted by display name then slug.
+    /// Scans `folder` for the latest valid `receipt.json` per slug, sorted by display name then slug.
     public static func scan(in folder: URL) -> [ReferenceAssetRecord] {
+        Dictionary(grouping: builds(in: folder), by: \.slug).values.compactMap(\.first).sorted { lhs, rhs in
+            let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
+        }
+    }
+
+    /// All valid builds, newest first. The library uses this to remove the entire history of a slug.
+    package static func builds(in folder: URL) -> [ReferenceAssetRecord] {
         let canonicalRoot = folder.resolvingSymlinksInPath().standardizedFileURL
         guard let topEntries = try? FileManager.default.contentsOfDirectory(
             at: canonicalRoot,
@@ -135,25 +152,21 @@ public enum ReferenceAssetCatalog {
             options: [.skipsHiddenFiles]
         ) else { return [] }
 
-        var candidates: [String: [(record: ReferenceAssetRecord, sortKey: String, modified: Date)]] = [:]
+        let reserved = [ReferenceAssetPaths.audioFolderName, ReferenceAssetPaths.bundlesFolderName]
+        var candidates: [(record: ReferenceAssetRecord, sortKey: String, modified: Date)] = []
         for entry in topEntries where isConfinedDirectory(entry, within: canonicalRoot) {
-            let folderName = entry.lastPathComponent
-            if folderName == ReferenceAssetPaths.audioFolderName || folderName == ReferenceAssetPaths
-                .bundlesFolderName { continue }
-            for buildDir in receiptDirectories(under: entry, within: canonicalRoot) {
-                if let loaded = loadReceiptRecord(in: buildDir, within: canonicalRoot) {
-                    candidates[loaded.record.slug, default: []].append(loaded)
-                }
-            }
+            let name = entry.lastPathComponent
+            guard !reserved.contains(name) else { continue }
+            let records = receiptDirectories(under: entry, within: canonicalRoot)
+                .compactMap { loadReceiptRecord(in: $0, within: canonicalRoot) }
+            // `sources` is reserved for media. Keep legacy builds made under the former "sources" asset slug.
+            candidates += name == ReferenceAssetPaths.sourcesFolderName
+                ? records.filter { $0.record.slug == name }
+                : records
         }
-        return candidates.values.compactMap { list in
-            list.max { lhs, rhs in
-                lhs.sortKey != rhs.sortKey ? lhs.sortKey < rhs.sortKey : lhs.modified < rhs.modified
-            }?.record
-        }.sorted { lhs, rhs in
-            let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
-            return order == .orderedSame ? lhs.slug < rhs.slug : order == .orderedAscending
-        }
+        return candidates.sorted { lhs, rhs in
+            lhs.sortKey != rhs.sortKey ? lhs.sortKey > rhs.sortKey : lhs.modified > rhs.modified
+        }.map(\.record)
     }
 
     /// Scans `folder` (and `folder/bundles/`) for `.references.safetensors` bundles with valid metadata.

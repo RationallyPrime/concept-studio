@@ -275,6 +275,12 @@ native entrypoints. Shared wrapper files alone do not establish that a trainer o
 installed. Trainer path overrides follow the same resolution as execution. Model weights are
 not required: installed services download them on first use.
 
+A running trainer with a Hub destination and a service-start access token may also report
+`refreshes_checkpoint_hf_token: true`. `PUT /services/{name}/checkpoint-token` accepts
+`{"run_id":"<active run>","hf_token":"<access token>"}` through the existing agent bearer.
+It returns 204 for that run or 409 when the run no longer accepts renewal. The access token
+goes to a private runtime file for this uploader and is removed when the service exits.
+
 The base supplies transfers, publishing, cleanup and TensorBoard. Each trainer image adds its
 own trainer and generator plus SeedVR2; AI Toolkit also adds regularisation generation. The
 `-captioning` variants add vLLM. Missing services refuse a start with `409 unavailable` before
@@ -429,6 +435,9 @@ lets the `Set-Cookie` do it), then navigates to `url`; on a `401` (expired, or t
 restarted) it calls the handshake again.
 
 ### 2.10 `GET /runs/{id}/files`
+
+The output listing reports `has_pending_checkpoints` when the training run has staged Hub
+checkpoints awaiting publication. The ordinary file list and download paths cover native outputs.
 
 The run's output directory, `/workspace/runs/<id>/output/`: both trainers write checkpoints,
 final weights and samples there (4.1). This is how a user without a Hub account gets the
@@ -1058,7 +1067,7 @@ exceeded; 1 = runtime failure.
 | `lr_warmup_steps` | no | null | Trainer setting. `train.lr_scheduler_params.num_warmup_steps`, an integer ≥ 0. Only with the warmup schedule (the run's `lr_scheduler`, else the row's): otherwise refused with `lr_warmup_steps: needs lr_scheduler constant_with_warmup`. Null: the row's `recipe.lr_warmup_steps` |
 | `save_every` / `sample_every` | no | 250 / 250 | 0 disables samples |
 | `sample_prompts` | no | `[]` | each should contain a trigger; the wrapper does not enforce it |
-| `hub` | no | null | `repo_id`, `private` (true), `push_on_finish` (false → push is a separate `push-lora` start) |
+| `hub` | no | null | `repo_id` enables incremental native LoRA checkpoints, `private` defaults to true, `push_on_finish` controls automatic final publication (false → final publication is a separate `push-lora` start) |
 | `hf_token` | no | null | secret; env only |
 | `extra` | no | `{}` | deep-merged into the native config last; the escape hatch for trainer options not modelled here. It cannot move the trainer out of the workspace: output/data paths (`training_folder`, `log_dir`, `folder_path`, `output_dir`, `preprocessed_data_root`) must resolve under `/workspace`. Model references follow the rule below. The agent refuses invalid values (`422`) and the wrapper re-checks the merged config |
 

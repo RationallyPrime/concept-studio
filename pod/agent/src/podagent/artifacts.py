@@ -23,6 +23,7 @@ import hashlib
 import os
 import stat
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from .errors import NotFound, Validation
 OUTPUT_DIR = "output"
 LOG_FILE = "trainer.log"
 EVENTS_DIR = "tensorboard"
+CHECKPOINT_UPLOADS_DIR = ".checkpoint-uploads"
 RUN_CONFIG_FILES = frozenset({"native-config.json"})
 _CHUNK = 1 << 20
 
@@ -48,6 +50,23 @@ class RunFiles(BaseModel):
     run_id: str
     root: str
     files: list[RunFile]
+
+
+class RunOutputs(RunFiles):
+    has_pending_checkpoints: bool
+
+
+def checkpoint_queue(run_dir: Path, repo: str) -> Path:
+    return run_dir / CHECKPOINT_UPLOADS_DIR / hashlib.sha256(repo.encode()).hexdigest()
+
+
+def staged_checkpoints(queue: Path) -> Iterator[Path]:
+    if queue.is_dir() and queue.resolve() == queue:
+        yield from (
+            path
+            for path in sorted(queue.rglob("*.safetensors"))
+            if path.is_file() and path.resolve() == path
+        )
 
 
 class _DigestCache:
@@ -117,7 +136,7 @@ def _walk(directory: Path, root: Path) -> list[RunFile]:
     return files
 
 
-def list_run_files(run_id: str, run_dir: Path) -> RunFiles:
+def list_run_files(run_id: str, run_dir: Path) -> RunOutputs:
     root = output_root(run_dir)
     files = _walk(root, root) if root is not None else []
     for name in RUN_CONFIG_FILES:
@@ -125,7 +144,10 @@ def list_run_files(run_id: str, run_dir: Path) -> RunFiles:
         if path.is_file() and not path.is_symlink():
             files.append(_run_file(path, path.stat(), run_dir))
     files.sort(key=lambda item: item.path)
-    return RunFiles(run_id=run_id, root=str(run_dir / OUTPUT_DIR), files=files)
+    pending = next(staged_checkpoints(run_dir.resolve() / CHECKPOINT_UPLOADS_DIR), None) is not None
+    return RunOutputs(
+        run_id=run_id, root=str(run_dir / OUTPUT_DIR), files=files, has_pending_checkpoints=pending
+    )
 
 
 def list_run_logs(run_id: str, run_dir: Path) -> RunFiles:

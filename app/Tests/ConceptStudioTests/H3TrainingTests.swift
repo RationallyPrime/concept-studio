@@ -353,7 +353,7 @@ struct H3TrainingTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
-        project.job.profile = "h3-image"
+        project.job.profile = "h3-still"
         let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
         session.project = project
         session.updateTrainingProjectDefaults()
