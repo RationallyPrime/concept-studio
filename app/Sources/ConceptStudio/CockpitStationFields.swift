@@ -155,7 +155,7 @@ private struct CockpitFieldEditor: View {
         case .integer, .decimal:
             CockpitNumberEditor(field: field, value: value, run: run)
         case .stage:
-            Picker(field.label, selection: Binding(get: { run.stage }, set: run.selectStage)) {
+            Picker(field.label, selection: Binding(get: { run.stage }, set: { run.selectStage($0) })) {
                 ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden()
         case .choice:
