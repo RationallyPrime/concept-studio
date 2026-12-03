@@ -60,7 +60,9 @@ extension RunPodProvider {
                 "minCudaVersion": .string(CockpitPodInventory.minimumCUDA),
             ]),
         ]
-        for (key, value) in try protection.bootArguments(for: template) { payload[key] = value }
+        for (key, value) in try protection.bootArguments(for: template).pairs {
+            payload[key] = value
+        }
         let rejected: Set = [400, 401, 402, 403, 404, 409, 422, 429]
         let result = try await response("pods", method: "POST", body: payload, accepting: rejected)
         if rejected.contains(result.status) { throw CockpitPodRejection(status: result.status) }
