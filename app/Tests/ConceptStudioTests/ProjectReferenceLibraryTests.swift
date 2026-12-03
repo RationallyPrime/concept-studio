@@ -136,16 +136,7 @@ struct ProjectReferenceLibraryTests {
             onFailure: { Issue.record("Rebuild failed: \($0)") }
         )
         try await #require(task).value
-        let uploads = await agent.uploads
-        let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
-        let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.trigger == concept.trigger && manifest.slug == "violet")
-        #expect(manifest.referenceMegapixels == config.referenceMegapixels)
-        #expect(manifest.refModResolution == config.refModResolution)
-        #expect(manifest.refModMaxTokens == config.refModMaxTokens)
-        #expect(manifest.videoFramePolicy == RefPackVideoFramePolicy.trimTail && manifest
-            .refModBackgroundRetention == 0.4)
-        #expect(manifest.sources.first?.maskFilename == "m0001.png")
+        try await expectUploadedManifest(from: agent, matching: request)
         #expect(session.projectState.latestBuiltReferenceAsset(forTrigger: concept.trigger)?.buildID != owned.buildID)
     }
 
@@ -322,6 +313,21 @@ struct ProjectReferenceLibraryTests {
         #expect(Array(UnsafeBufferPointer(start: pixels, count: 3)) == [255, 0, 0])
         #expect(Array(UnsafeBufferPointer(start: pixels + 4, count: 3)) == [255, 255, 255])
         #expect(Array(UnsafeBufferPointer(start: pixels + 8, count: 3)) == [255, 255, 255])
+    }
+
+    private func expectUploadedManifest(
+        from agent: FakeReferenceAssetAgent, matching request: ReferenceAssetBuildRequest
+    ) async throws {
+        let uploads = await agent.uploads
+        let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
+        let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
+        #expect(manifest.trigger == request.trigger && manifest.slug == request.slug)
+        #expect(manifest.referenceMegapixels == request.config.referenceMegapixels)
+        #expect(manifest.refModResolution == request.config.refModResolution)
+        #expect(manifest.refModMaxTokens == request.config.refModMaxTokens)
+        #expect(manifest.videoFramePolicy == request.config.videoFramePolicy)
+        #expect(manifest.refModBackgroundRetention == request.config.backgroundRetention)
+        #expect(manifest.sources.first?.maskFilename == "m0001.png")
     }
 
     private func writeOwnedBuild(
