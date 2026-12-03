@@ -22,7 +22,7 @@ extension CockpitComfyClientTests {
         run.inputs?.scene = "A departing train."
         run.render()
         run.render()
-        try await waitForCockpit(run)
+        await run.task?.value
         #expect(run.promptID == "take-1")
         #expect(run.problem.contains("502"))
         let sent = CockpitComfyTestProtocol.script.withLock { $0.requests }
@@ -47,7 +47,7 @@ extension CockpitComfyClientTests {
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
         reopened.server = run.server
         reopened.resume()
-        try await waitForCockpit(reopened)
+        await reopened.task?.value
         #expect(!reopened.hasPending && reopened.problem.isEmpty)
         let movie = try #require(reopened.movie)
         #expect(movie.deletingLastPathComponent() == folder.appending(
@@ -76,19 +76,10 @@ extension CockpitComfyClientTests {
         let reopened = H3CockpitRun(project: project, preferences: prefs, session: session, graphURL: graphURL)
         #expect(reopened.hasPending && reopened.promptID == nil)
         reopened.render()
-        try await waitForCockpit(original)
+        await original.task?.value
         reopened.resume()
-        try await waitForCockpit(reopened)
+        await reopened.task?.value
         #expect(reopened.promptID == "take-2")
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["POST", "GET"])
-    }
-
-    private func waitForCockpit(_ run: H3CockpitRun) async throws {
-        let clock = ContinuousClock()
-        let timeout = clock.now + .seconds(5)
-        while run.working, clock.now < timeout {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(!run.working)
     }
 }

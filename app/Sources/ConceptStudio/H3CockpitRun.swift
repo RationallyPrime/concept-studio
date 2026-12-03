@@ -19,7 +19,7 @@ final class H3CockpitRun {
     private(set) var working = false
     private var graph: H3CockpitGraph?
     private var receipt: CockpitReceipt?
-    private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) var task: Task<Void, Never>?
     private var detached = false
     private let preferences: UserDefaults
     private let graphURL: URL
