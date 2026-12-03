@@ -204,7 +204,8 @@ struct H3CockpitView: View {
                     }
                     .fixedSize().disabled(run.working)
                     Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
-                        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
                             showsRental = true
                         } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
                             confirmingPlate = true

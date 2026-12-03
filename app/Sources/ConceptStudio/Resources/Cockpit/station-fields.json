@@ -10,7 +10,7 @@
           "section": "Scene",
           "kind": "branch",
           "key": "manualPrompts",
-          "help": "Use the manual Shot Prompts station in this deck instead of the Prompt Writer. The saved Writer settings are retained when you switch."
+          "help": "Choose My shot prompts to write each shot yourself. Choose Scene writer to turn a scene brief into shots. You can switch back to your saved writer settings."
         },
         {
           "label": "Prompt format",
