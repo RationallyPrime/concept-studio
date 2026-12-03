@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from podagent.artifacts import checkpoint_queue
+from podagent.checkpoint_spool import checkpoint_queue
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCRIPT = SCRIPTS / "push_lora.py"
@@ -383,6 +383,43 @@ def test_main_exits_1_without_weights_and_touches_nothing(tmp_path: Path, capsys
     assert hub.calls == []
     assert not (run_dir / "README.md").exists()
     assert not (run_dir / "push.json").exists()
+
+
+def test_final_push_with_an_empty_spool_needs_no_agent_packages(tmp_path: Path):
+    run_dir = make_run(tmp_path, samples=False)
+    repo = "someone/x"
+    checkpoint_queue(run_dir, repo).mkdir(parents=True)
+    command = """
+import importlib.util
+import runpy
+import sys
+from types import SimpleNamespace
+
+assert importlib.util.find_spec('podagent') is None
+hub = SimpleNamespace(
+    create_repo=lambda repo, *, private: f'https://huggingface.co/{repo}',
+    commit=lambda repo, files, *, commit_message: 'final-commit',
+)
+raise SystemExit(runpy.run_path(sys.argv[1])['main'](sys.argv[2:], hub=hub))
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            command,
+            str(SCRIPT),
+            "--run-dir",
+            str(run_dir),
+            "--repo",
+            repo,
+        ],
+        check=True,
+    )
+    receipt = json.loads((run_dir / "push.json").read_text(encoding="utf-8"))
+    assert receipt["commit"] == "final-commit"
+    assert "README.md" in receipt["files"]
 
 
 def test_main_without_run_json_uses_the_folder_name(tmp_path: Path):

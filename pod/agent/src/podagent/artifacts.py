@@ -23,18 +23,17 @@ import hashlib
 import os
 import stat
 import threading
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel
 
+from .checkpoint_spool import CHECKPOINT_UPLOADS_DIR, staged_checkpoints
 from .errors import NotFound, Validation
 
 OUTPUT_DIR = "output"
 LOG_FILE = "trainer.log"
 EVENTS_DIR = "tensorboard"
-CHECKPOINT_UPLOADS_DIR = ".checkpoint-uploads"
 RUN_CONFIG_FILES = frozenset({"native-config.json"})
 _CHUNK = 1 << 20
 
@@ -54,19 +53,6 @@ class RunFiles(BaseModel):
 
 class RunOutputs(RunFiles):
     has_pending_checkpoints: bool
-
-
-def checkpoint_queue(run_dir: Path, repo: str) -> Path:
-    return run_dir / CHECKPOINT_UPLOADS_DIR / hashlib.sha256(repo.encode()).hexdigest()
-
-
-def staged_checkpoints(queue: Path) -> Iterator[Path]:
-    if queue.is_dir() and queue.resolve() == queue:
-        yield from (
-            path
-            for path in sorted(queue.rglob("*.safetensors"))
-            if path.is_file() and path.resolve() == path
-        )
 
 
 class _DigestCache:
