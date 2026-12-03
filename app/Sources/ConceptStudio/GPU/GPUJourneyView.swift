@@ -477,11 +477,11 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
-            await stopAllCloudWork(discardingPendingResult: discardingPendingResult)
+            await stopEverything(discardingPendingResult: discardingPendingResult)
         }
     }
 
-    func stopAllCloudWork(discardingPendingResult: Bool) async {
+    func stopEverything(discardingPendingResult: Bool = false) async {
         async let h3Failure = stopRetainedH3()
         await stopTrainingWork(discardingPendingResult: discardingPendingResult)
         if let failure = await h3Failure {

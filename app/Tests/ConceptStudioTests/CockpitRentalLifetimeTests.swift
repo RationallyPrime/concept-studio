@@ -67,7 +67,7 @@ struct CockpitRentalLifetimeTests {
         session.cockpitPodRental = rental
         await h3.setStopStatus(acceptsH3Stop ? 200 : 503)
         #expect(session.hasStoppableCloudWork)
-        await session.stopAllCloudWork(discardingPendingResult: false)
+        await session.stopEverything()
         #expect(await training.stopCalls == 1)
         #expect(!session.gpu.hasRunningPod)
         #expect(rental.mayBeBilling == !acceptsH3Stop)
