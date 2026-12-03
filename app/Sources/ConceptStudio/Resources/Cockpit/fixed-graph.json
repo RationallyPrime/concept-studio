@@ -1017,6 +1017,32 @@
         }
       }
     },
+    "50": {
+      "profile": {
+        "32 GB · RTX 5090": {
+          "feedforward_chunks": 2,
+          "attention_head_chunks": 4,
+          "tiled_vae": true,
+          "tile_size": 512,
+          "tile_overlap": 64,
+          "temporal_size": 64,
+          "temporal_overlap": 8,
+          "offload_text_encoder": true,
+          "clear_allocator": true
+        },
+        "96 GB · RTX PRO 6000": {
+          "feedforward_chunks": 1,
+          "attention_head_chunks": 1,
+          "tiled_vae": true,
+          "tile_size": 1024,
+          "tile_overlap": 64,
+          "temporal_size": 64,
+          "temporal_overlap": 8,
+          "offload_text_encoder": false,
+          "clear_allocator": true
+        }
+      }
+    },
     "140": {
       "latent_upscale": {
         "off": {},

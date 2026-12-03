@@ -47,6 +47,46 @@ extension CockpitComfyClientTests {
         #expect(body?["client_id"]?.stringValue != nil)
     }
 
+    @MainActor @Test func offlineMemoryProfileUpdatesControlsAndQueuedGraph() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"prompt_id":"job"}"#),
+            .init(#"{"job":{"status":{"completed":true},"outputs":{"71":{"text":["Done."]}}}}"#),
+        ])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: folder,
+            preferences: prefs,
+            session: session,
+            graphURL: folder.appending(path: "absent")
+        )
+        #expect(run.value(forID: "50.profile.feedforward_chunks") == .int(4))
+        #expect(run.value(forID: "50.profile.tiled_vae") == .bool(false))
+        try run.setValue(.string("32 GB · RTX 5090"), for: #require(run.field("50.profile")))
+        let expected: [String: JSONValue] = [
+            "profile.feedforward_chunks": .int(2), "profile.attention_head_chunks": .int(4),
+            "profile.tile_size": .int(512), "profile.tiled_vae": .bool(true),
+            "profile.offload_text_encoder": .bool(true),
+        ]
+        for (input, value) in expected {
+            #expect(run.value(forID: "50." + input) == value)
+        }
+        run.selectStage(.generateOnly)
+        run.server = "https://render.invalid"
+        run.render()
+        await run.task?.value
+        #expect(run.problem.isEmpty && run.lastReport == "Done.")
+        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
+        let body = try JSONValue(parsing: #require(requests.first?.httpBody)).objectValue
+        let inputs = try #require(body?["prompt"]?.objectValue?["50"]?.objectValue?["inputs"]?.objectValue)
+        for (input, value) in expected {
+            #expect(inputs[input] == value)
+        }
+    }
+
     @MainActor @Test func offlineDemoOpensAllStationsWithoutRequests() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
