@@ -201,16 +201,16 @@ final class H3CockpitRun {
                     try self.requireCurrent(attempt)
                     try self.removeReceipt()
                     throw rejection
+                } catch {
+                    guard !self.detached, !Task.isCancelled else { throw error }
+                    self.status = "Looking for the submitted take…"
+                    guard let id = try? await client.recoverPromptID(clientID: attempt.takeID) else {
+                        throw StudioError.message(error.localizedDescription + " Use Check Take to look for it again.")
+                    }
+                    submission = CockpitSubmission(id: id, warning: nil)
                 }
-                let id = submission.id
-                try self.requireCurrent(attempt)
-                var job = attempt
-                job.promptID = id
-                job.submissionWarning = submission.warning
-                self.receipt = job
-                try self.save(job)
-                if stage != .gptImageOnly { self.advanceCounters(for: prompt) }
-                if !self.detached { try await self.follow(job, promptID: id, client: client) }
+                let job = try self.rememberSubmission(submission, for: attempt)
+                if !self.detached { try await self.follow(job, client: client) }
             }
         } catch { problem = error.localizedDescription }
     }
@@ -218,24 +218,43 @@ final class H3CockpitRun {
     func resume() {
         guard !demo, !working, hasPending else { return }
         do {
-            if receipt?.promptID == nil { receipt = try readReceipt() }
+            receipt = try readReceipt()
             guard let job = receipt, hasPending else { status = ""; return }
-            guard let id = job.promptID else {
-                throw StudioError
-                    .message(
-                        "No prompt ID yet. Check the ComfyUI queue before starting another take."
-                    )
-            }
             let (url, client) = try connection()
             guard url == job.server else {
                 throw StudioError.message("Enter the ComfyUI URL used for this take to check its result.")
             }
             start("Checking take…") {
                 try self.requireCurrent(job)
-                try self.save(job)
-                try await self.follow(job, promptID: id, client: client)
+                if job.promptID != nil {
+                    try await self.follow(job, client: client)
+                    return
+                }
+                guard let id = try await client.recoverPromptID(clientID: job.takeID) else {
+                    throw StudioError.message(
+                        "ComfyUI has no matching take in its queue or history yet. "
+                            + "Check again before starting another render."
+                    )
+                }
+                let recovered = try self.rememberSubmission(CockpitSubmission(id: id, warning: nil), for: job)
+                try await self.follow(recovered, client: client)
             }
         } catch { problem = error.localizedDescription }
+    }
+
+    private func rememberSubmission(
+        _ submission: CockpitSubmission,
+        for attempt: CockpitReceipt
+    ) throws -> CockpitReceipt {
+        guard var job = try readReceipt(), job.takeID == attempt.takeID else { throw CancellationError() }
+        if job.promptID == nil {
+            job.promptID = submission.id
+            job.submissionWarning = submission.warning
+            try save(job)
+            if let stage = job.stage { advanceCounters(for: stage) }
+        }
+        receipt = job
+        return job
     }
 
     private func connection() throws -> (URL, CockpitComfyClient) {
@@ -263,7 +282,8 @@ final class H3CockpitRun {
         }
     }
 
-    private func follow(_ job: CockpitReceipt, promptID: String, client: CockpitComfyClient) async throws {
+    private func follow(_ job: CockpitReceipt, client: CockpitComfyClient) async throws {
+        guard let promptID = job.promptID else { return }
         status = "Waiting for ComfyUI to finish the take…"
         if session === URLSession.shared, job.stage != nil { liveFeed.start(
             server: job.server,
@@ -473,10 +493,11 @@ extension H3CockpitRun {
         }
     }
 
-    private func advanceCounters(for submittedGraph: JSONObject) {
+    private func advanceCounters(for stage: H3CockpitGraph.Stage) {
+        guard stage != .gptImageOnly else { return }
         let keys = [("seedBehavior", "29.value"), ("crfBehavior", "31.value"), ("runNumberBehavior", "15.run_number")]
         for (behavior, id) in keys {
-            guard let nodeID = fieldsByID[id]?.address?.node, submittedGraph[nodeID] != nil,
+            guard behavior != "seedBehavior" || stage.generates,
                   let policy = value(forID: behavior)?.stringValue, policy != "fixed",
                   let field = catalog?.fields.first(where: { $0.id == id }),
                   let current = value(for: field)?.intValue else { continue }

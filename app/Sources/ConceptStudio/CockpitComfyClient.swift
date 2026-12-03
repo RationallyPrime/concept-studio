@@ -66,6 +66,41 @@ struct CockpitComfyClient: Sendable {
         throw StudioError.message("ComfyUI did not return a prompt ID. Check its queue before sending this take again.")
     }
 
+    func recoverPromptID(clientID: UUID) async throws -> String? {
+        let client = clientID.uuidString
+        var queueError: (any Error)?
+        do {
+            if let job = try await queuedPrompts().first(where: { $0.clientID == client }) { return job.id }
+        } catch {
+            queueError = error
+        }
+        // A take that was running can have moved to history by the time the queue is read.
+        let url = baseURL.appendingPathComponent("history")
+        let history = try await json(request(to: url), action: "find the original take in history")
+        if let match = history.pairs.first(where: { id, record in
+            guard let entry = record.objectValue?["prompt"], let job = Self.queueEntry(entry) else { return false }
+            return job.id == id && job.clientID == client
+        }) { return match.key }
+        if let queueError { throw queueError }
+        return nil
+    }
+
+    private func queuedPrompts() async throws -> [(id: String, clientID: String?)] {
+        let url = baseURL.appendingPathComponent("queue")
+        let queue = try await json(request(to: url), action: "read the render queue")
+        guard let running = queue["queue_running"]?.arrayValue, let pending = queue["queue_pending"]?.arrayValue else {
+            throw StudioError.message("ComfyUI returned an unreadable render queue.")
+        }
+        return (running + pending).compactMap(Self.queueEntry)
+    }
+
+    private static func queueEntry(_ entry: JSONValue) -> (id: String, clientID: String?)? {
+        // ComfyUI uses [number, prompt_id, graph, extra_data, outputs_to_execute] in queue and history.
+        guard let values = entry.arrayValue, values.count >= 4, let id = values[1].stringValue, validPromptID(id)
+        else { return nil }
+        return (id, values[3].objectValue?["client_id"]?.stringValue)
+    }
+
     /// ComfyUI inventories local models and uploaded inputs in its widget definitions.
     func installedChoices(classes: Set<String>) async throws -> CockpitPodCatalog {
         let info = try await json(
@@ -128,9 +163,24 @@ struct CockpitComfyClient: Sendable {
     ) async throws -> CockpitComfyHistory {
         guard Self.validPromptID(promptID) else { throw StudioError.message("The ComfyUI prompt ID is invalid.") }
         let url = baseURL.appendingPathComponent("history").appendingPathComponent(promptID)
-        let response = try await json(request(to: url), action: "read take history")
-        if let error = Self.validationError(response) { throw StudioError.message("ComfyUI history failed. \(error)") }
-        guard let entry = response[promptID] else { return .pending }
+        func readEntry() async throws -> JSONValue? {
+            let response = try await json(request(to: url), action: "read take history")
+            if let error = Self.validationError(response) {
+                throw StudioError.message("ComfyUI history failed. \(error)")
+            }
+            return response[promptID]
+        }
+        var entry = try await readEntry()
+        if entry == nil {
+            if try await queuedPrompts().contains(where: { $0.id == promptID }) { return .pending }
+            // Check history again so a take that just finished is not mistaken for a lost one.
+            entry = try await readEntry()
+        }
+        guard let entry else {
+            return .failed(
+                "ComfyUI no longer has this take in its queue or history. The render pod may have restarted."
+            )
+        }
         guard let record = entry.objectValue else {
             throw StudioError.message("ComfyUI returned an unreadable take history entry.")
         }
@@ -245,9 +295,9 @@ struct CockpitComfyClient: Sendable {
             try await session.data(for: request, delegate: NoRedirect())
         }
         let object = (try? JSONValue(parsing: data))?.objectValue
-        if action == Self.queueAction, (response as? HTTPURLResponse)?.statusCode == 400,
-           let problem = Self.validationError(object) {
-            throw CockpitPromptRejection(reason: "ComfyUI rejected the job (HTTP 400). " + problem)
+        if action == Self.queueAction, (response as? HTTPURLResponse)?.statusCode == 400 {
+            let details = Self.validationError(object) ?? "Check the render settings and ComfyUI's server log."
+            throw CockpitPromptRejection(reason: "ComfyUI rejected the job (HTTP 400). " + details)
         }
         try Self.check(response, action: action, detail: Self.validationError(object))
         guard let object else {
