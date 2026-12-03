@@ -1,0 +1,6295 @@
+{
+  "stations": [
+    {
+      "id": "prompts",
+      "title": "Cockpit Deck",
+      "summary": "Set the scene, write prompts, and choose shot timing and continuity.",
+      "fields": [
+        {
+          "label": "Use manual shot prompts",
+          "section": "Scene",
+          "kind": "branch",
+          "key": "manualPrompts",
+          "help": "Use the manual Shot Prompts station in this deck instead of the Prompt Writer. The saved Writer settings are retained when you switch."
+        },
+        {
+          "label": "Prompt format",
+          "section": "Scene",
+          "kind": "choice",
+          "address": {
+            "node": "127",
+            "input": "mode",
+            "widget": 18
+          },
+          "help": "Write sequenced H3 Video prompts or alternative H3 Image prompts.",
+          "options": [
+            "video shots",
+            "H3 Image"
+          ],
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Scene brief",
+          "section": "Scene",
+          "kind": "multiline",
+          "address": {
+            "node": "127",
+            "input": "scene",
+            "widget": 0
+          },
+          "help": "Start with what changes in the picture and sound, and who is present. The writer uses quoted dialogue as supplied.",
+          "tip": "Set the shot duration below. Name pictured subjects consistently when you add visual references.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Canvas shape",
+          "section": "Shot Settings",
+          "kind": "choice",
+          "address": {
+            "node": "18",
+            "input": "aspect_ratio",
+            "widget": 0
+          },
+          "help": "Exact shapes preserve the source aspect ratio. Approximate shapes use the nearest 32-pixel grid size.",
+          "options": [
+            "9:16",
+            "≈9:16",
+            "16:9",
+            "≈16:9",
+            "1:1",
+            "4:3",
+            "3:4",
+            "21:9",
+            "≈720p",
+            "custom"
+          ]
+        },
+        {
+          "label": "Megapixels",
+          "section": "Shot Settings",
+          "kind": "decimal",
+          "address": {
+            "node": "18",
+            "input": "aspect_ratio.megapixels",
+            "widget": 1
+          },
+          "help": "Canvas area for the selected shape. The node snaps to a valid grid size.",
+          "minimum": 0.1,
+          "maximum": 4,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "18.aspect_ratio",
+              "values": [
+                "9:16",
+                "≈9:16",
+                "16:9",
+                "≈16:9",
+                "1:1",
+                "4:3",
+                "3:4",
+                "21:9",
+                "≈720p"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Width",
+          "section": "Shot Settings",
+          "kind": "integer",
+          "address": {
+            "node": "18",
+            "input": "aspect_ratio.width"
+          },
+          "help": "Custom canvas width in pixels.",
+          "minimum": 256,
+          "maximum": 4096,
+          "step": 32,
+          "conditions": [
+            {
+              "field": "18.aspect_ratio",
+              "values": [
+                "custom"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Height",
+          "section": "Shot Settings",
+          "kind": "integer",
+          "address": {
+            "node": "18",
+            "input": "aspect_ratio.height"
+          },
+          "help": "Custom canvas height in pixels.",
+          "minimum": 256,
+          "maximum": 4096,
+          "step": 32,
+          "conditions": [
+            {
+              "field": "18.aspect_ratio",
+              "values": [
+                "custom"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Seconds per shot",
+          "section": "Shot Settings",
+          "kind": "decimal",
+          "address": {
+            "node": "18",
+            "input": "seconds",
+            "widget": 2
+          },
+          "help": "Shot length at 24 fps, snapped to the H3 frame grid. The linked video Writer accepts 2–33 seconds.",
+          "tip": "Try 5–15 seconds for a first take. A continuous scene can be split into Long Take windows.",
+          "minimum": 0.2,
+          "maximum": 150,
+          "step": 0.1
+        },
+        {
+          "label": "Continuity",
+          "section": "Long Take",
+          "kind": "choice",
+          "address": {
+            "node": "27",
+            "input": "continuity",
+            "widget": 0
+          },
+          "help": "Relay hands a frame from each shot to the next. One take uses overlapping windows for a continuous scene.",
+          "tip": "For one take, write each beat so its ending motion carries into the next beat.",
+          "options": [
+            "relay",
+            "one take"
+          ]
+        },
+        {
+          "label": "Overlap seconds",
+          "section": "Long Take",
+          "kind": "decimal",
+          "address": {
+            "node": "27",
+            "input": "continuity.overlap_seconds",
+            "widget": 1
+          },
+          "help": "How long adjacent generation windows share frames. More overlap gives the model more common context.",
+          "minimum": 0.5,
+          "maximum": 10,
+          "step": 0.1,
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Generation window limit",
+          "section": "Long Take",
+          "kind": "decimal",
+          "address": {
+            "node": "27",
+            "input": "continuity.max_window_seconds",
+            "widget": 2
+          },
+          "help": "Longest window permitted during generation. Larger windows require more memory.",
+          "minimum": 5,
+          "maximum": 60,
+          "step": 0.5,
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Refinement window limit",
+          "section": "Long Take",
+          "kind": "decimal",
+          "address": {
+            "node": "27",
+            "input": "continuity.refine_window_seconds",
+            "widget": 3
+          },
+          "help": "Longest window during the upscaled refine pass. Larger windows and references require more memory.",
+          "minimum": 5,
+          "maximum": 60,
+          "step": 0.5,
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Stagger windows",
+          "section": "Long Take",
+          "kind": "toggle",
+          "address": {
+            "node": "27",
+            "input": "continuity.stagger",
+            "widget": 4
+          },
+          "help": "Move the seam positions slightly between sampling steps.",
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Share overlap noise",
+          "section": "Long Take",
+          "kind": "toggle",
+          "address": {
+            "node": "27",
+            "input": "continuity.freenoise",
+            "widget": 5
+          },
+          "help": "Start overlapping windows from shared noise where their frames overlap.",
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shot or beat count",
+          "section": "Long Take",
+          "kind": "integer",
+          "address": {
+            "node": "27",
+            "input": "shot_count",
+            "widget": 6
+          },
+          "help": "Number of prompt boxes from the first shot. In one-take mode these are beats of one continuous take.",
+          "minimum": 1,
+          "maximum": 999,
+          "step": 1
+        },
+        {
+          "label": "Frozen hand-over steps",
+          "section": "Long Take",
+          "kind": "integer",
+          "address": {
+            "node": "27",
+            "input": "frozen_steps",
+            "widget": 7
+          },
+          "help": "Early steps reused across a take before abrupt joins are redone. Use −1 for automatic or 0 to disable.",
+          "minimum": -1,
+          "maximum": 999,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "27.continuity",
+              "values": [
+                "one take"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Allow added dialogue",
+          "section": "Prompt Writer",
+          "kind": "toggle",
+          "address": {
+            "node": "127",
+            "input": "write_dialogue",
+            "widget": 4
+          },
+          "help": "Let the writer add spoken lines where the scene calls for them.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            },
+            {
+              "field": "127.mode",
+              "values": [
+                "video shots"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Writer backend",
+          "section": "Prompt Writer",
+          "kind": "choice",
+          "address": {
+            "node": "127",
+            "input": "backend",
+            "widget": 16
+          },
+          "help": "OpenRouter sends the scene and linked references to the hosted model and can fall back to the local model. The local option runs on the connected server only.",
+          "options": [
+            "OpenRouter",
+            "local (Lilith on vLLM)"
+          ],
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "OpenRouter model",
+          "section": "Prompt Writer",
+          "kind": "text",
+          "address": {
+            "node": "127",
+            "input": "openrouter_model",
+            "widget": 17
+          },
+          "help": "Model ID used by the hosted OpenRouter writer.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            },
+            {
+              "field": "127.backend",
+              "values": [
+                "OpenRouter"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Local writer model",
+          "section": "Prompt Writer",
+          "kind": "text",
+          "address": {
+            "node": "127",
+            "input": "model",
+            "widget": 5
+          },
+          "help": "Local vision-language model used in local mode or as the hosted fallback.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Local quantization",
+          "section": "Prompt Writer",
+          "kind": "choice",
+          "address": {
+            "node": "127",
+            "input": "quantization",
+            "widget": 6
+          },
+          "help": "Set the local model precision. Quantized FP8 and NVFP4 models use their vLLM format.",
+          "options": [
+            "none (bf16)",
+            "8-bit",
+            "4-bit"
+          ],
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Output token limit",
+          "section": "Prompt Writer",
+          "kind": "integer",
+          "address": {
+            "node": "127",
+            "input": "max_tokens",
+            "widget": 7
+          },
+          "help": "Maximum tokens the writer can produce for the scene.",
+          "minimum": 256,
+          "maximum": 16384,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Temperature",
+          "section": "Prompt Writer",
+          "kind": "decimal",
+          "address": {
+            "node": "127",
+            "input": "temperature",
+            "widget": 8
+          },
+          "help": "Controls variety in wording. Higher values permit more variation.",
+          "minimum": 0.1,
+          "maximum": 1.5,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Writer seed",
+          "section": "Prompt Writer",
+          "kind": "integer",
+          "address": {
+            "node": "127",
+            "input": "text_seed",
+            "widget": 9
+          },
+          "help": "Change to request different wording. ComfyUI can reuse the result for identical inputs and seed.",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Keep local writer loaded",
+          "section": "Prompt Writer",
+          "kind": "toggle",
+          "address": {
+            "node": "127",
+            "input": "keep_model_loaded",
+            "widget": 10
+          },
+          "help": "Keep the local model in memory between runs so its cache can be reused.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Local model Hub repository",
+          "section": "Prompt Writer",
+          "kind": "text",
+          "address": {
+            "node": "127",
+            "input": "download_repo",
+            "widget": 11
+          },
+          "help": "Optional Hugging Face repository ID used in place of the installed local model.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use direct wording",
+          "section": "Prompt Writer",
+          "kind": "toggle",
+          "address": {
+            "node": "127",
+            "input": "explicit",
+            "widget": 12
+          },
+          "help": "Use literal wording while preserving the scene and dialogue.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Reference labels",
+          "section": "Prompt Writer",
+          "kind": "multiline",
+          "address": {
+            "node": "127",
+            "input": "reference_labels",
+            "widget": 13
+          },
+          "help": "One description per linked reference in order. Name references consistently in the scene.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod notes",
+          "section": "Prompt Writer",
+          "kind": "multiline",
+          "address": {
+            "node": "127",
+            "input": "refmods",
+            "widget": 14
+          },
+          "help": "Describe what each loaded RefMod depicts so the writer can name it consistently.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            },
+            {
+              "field": "127.mode",
+              "values": [
+                "video shots"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Reference separator",
+          "section": "Prompt Writer",
+          "kind": "text",
+          "address": {
+            "node": "171",
+            "input": "delimiter",
+            "widget": 2
+          },
+          "help": "Separates the two linked blocks of reference text before they reach the writer-fed prompts.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "First shot",
+          "section": "Manual Shot Prompts",
+          "kind": "integer",
+          "address": {
+            "node": "35",
+            "input": "first_shot",
+            "widget": 0
+          },
+          "help": "First shot number in the run. Zero continues after the last saved shot.",
+          "minimum": 0,
+          "maximum": 10000,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared style",
+          "section": "Manual Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "35",
+            "input": "style",
+            "widget": 1
+          },
+          "help": "Text placed at the start of each shot description.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared soundscape",
+          "section": "Manual Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "35",
+            "input": "soundscape",
+            "widget": 2
+          },
+          "help": "Overall sound heard in the scene. A shot can supply its own soundscape.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared music",
+          "section": "Manual Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "35",
+            "input": "music",
+            "widget": 3
+          },
+          "help": "Non-diegetic music for the scene. A shot can supply its own music.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Reference sections",
+          "section": "Manual Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "35",
+            "input": "reference_sections",
+            "widget": 5
+          },
+          "help": "Subject definitions, summary, and retention notes shared by the beats in one take. Match the Picture labels to linked references.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shot prompt rows",
+          "section": "Manual Shot Prompts",
+          "kind": "shotPrompts",
+          "address": {
+            "node": "35",
+            "input": "shots_json",
+            "widget": 4
+          },
+          "help": "Edit the text, negative, seed offset and duration for each shot. Writer-linked text takes precedence for linked shot rows.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared negative",
+          "section": "Manual Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "35",
+            "input": "negative",
+            "widget": 6
+          },
+          "help": "Used when a shot has an empty negative field. H3 negative guidance requires the NAG branch.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "First shot",
+          "section": "Writer-fed Shot Prompts",
+          "kind": "integer",
+          "address": {
+            "node": "236",
+            "input": "first_shot",
+            "widget": 0
+          },
+          "help": "First shot number in the run. Zero continues after the last saved shot.",
+          "minimum": 0,
+          "maximum": 10000,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared style",
+          "section": "Writer-fed Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "236",
+            "input": "style",
+            "widget": 1
+          },
+          "help": "Text placed at the start of each shot description.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shot prompt rows",
+          "section": "Writer-fed Shot Prompts",
+          "kind": "shotPrompts",
+          "address": {
+            "node": "236",
+            "input": "shots_json",
+            "widget": 4
+          },
+          "help": "Edit the text, negative, seed offset and duration for each shot. Writer-linked text takes precedence for linked shot rows.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Shared negative",
+          "section": "Writer-fed Shot Prompts",
+          "kind": "multiline",
+          "address": {
+            "node": "236",
+            "input": "negative",
+            "widget": 6
+          },
+          "help": "Used when a shot has an empty negative field. H3 negative guidance requires the NAG branch.",
+          "conditions": [
+            {
+              "field": "manualPrompts",
+              "values": [
+                "false"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "title": "Run Controls",
+      "summary": "Choose stages, identify the run, and set shared values for that run.",
+      "fields": [
+        {
+          "label": "Stage action",
+          "section": "Stage Actions",
+          "kind": "stage",
+          "key": "stage",
+          "help": "Generate makes takes, Enhance processes saved takes, and Assemble joins them into the output movie.",
+          "tip": "Use Generate Only for a first look. Enhance and Assemble can reuse takes from the same run folder.",
+          "options": [
+            "generateOnly",
+            "all",
+            "enhanceAndAssemble",
+            "assembleOnly",
+            "generateAndEnhance",
+            "generateAndAssemble",
+            "enhanceOnly",
+            "gptImageOnly"
+          ]
+        },
+        {
+          "label": "Run name",
+          "section": "Run Folder",
+          "kind": "text",
+          "address": {
+            "node": "15",
+            "input": "run_name",
+            "widget": 0
+          },
+          "help": "Names the run folder within the selected project or scratch location."
+        },
+        {
+          "label": "Run number",
+          "section": "Run Folder",
+          "kind": "integer",
+          "address": {
+            "node": "15",
+            "input": "run_number",
+            "widget": 1
+          },
+          "help": "Append a numbered suffix to the run name. Zero leaves the name as entered.",
+          "minimum": 0,
+          "maximum": 9999,
+          "step": 1
+        },
+        {
+          "label": "Run number after queue",
+          "section": "Run Folder",
+          "kind": "choice",
+          "key": "runNumberBehavior",
+          "help": "Set how the run number changes after a successful queue.",
+          "options": [
+            "fixed",
+            "increment",
+            "decrement",
+            "randomize"
+          ]
+        },
+        {
+          "label": "Use next free slot",
+          "section": "Run Folder",
+          "kind": "toggle",
+          "address": {
+            "node": "15",
+            "input": "next_free",
+            "widget": 3
+          },
+          "help": "When generating from shot 1 into an occupied run, move to the next available run number."
+        },
+        {
+          "label": "Draft mode",
+          "section": "Run Folder",
+          "kind": "toggle",
+          "address": {
+            "node": "15",
+            "input": "draft",
+            "widget": 4
+          },
+          "help": "Use half resolution and cap shots at five seconds. Draft takes go to a separate folder."
+        },
+        {
+          "label": "Offset seeds by run number",
+          "section": "Run Folder",
+          "kind": "toggle",
+          "address": {
+            "node": "15",
+            "input": "seed_from_run",
+            "widget": 5
+          },
+          "help": "Add 1,000 times the run number to each seed."
+        },
+        {
+          "label": "Validate only",
+          "section": "Run Folder",
+          "kind": "toggle",
+          "address": {
+            "node": "15",
+            "input": "validate_only",
+            "widget": 6
+          },
+          "help": "Let each enabled stage check inputs and available files without starting sampling."
+        },
+        {
+          "label": "Run notes",
+          "section": "Run Folder",
+          "kind": "multiline",
+          "address": {
+            "node": "15",
+            "input": "notes",
+            "widget": 7
+          },
+          "help": "Save notes with the run for later inspection."
+        },
+        {
+          "label": "Project folder",
+          "section": "Run Folder",
+          "kind": "text",
+          "address": {
+            "node": "15",
+            "input": "project",
+            "widget": 8
+          },
+          "help": "Optional production folder. Set it with Scene and Shot to save in the production tree."
+        },
+        {
+          "label": "Scene folder",
+          "section": "Run Folder",
+          "kind": "text",
+          "address": {
+            "node": "15",
+            "input": "scene",
+            "widget": 9
+          },
+          "help": "Optional production scene folder inside the project."
+        },
+        {
+          "label": "Shot folder",
+          "section": "Run Folder",
+          "kind": "text",
+          "address": {
+            "node": "15",
+            "input": "shot",
+            "widget": 10
+          },
+          "help": "Optional production shot folder inside the scene."
+        },
+        {
+          "label": "Base seed",
+          "section": "Shared Values",
+          "kind": "integer",
+          "address": {
+            "node": "29",
+            "input": "value",
+            "widget": 0
+          },
+          "help": "Sets the starting seed for the generated takes. Shot rows and the run number can offset it.",
+          "tip": "Keep it fixed when comparing one setting across takes. Hardware and kernels can still change the result.",
+          "step": 1
+        },
+        {
+          "label": "Base seed after queue",
+          "section": "Shared Values",
+          "kind": "choice",
+          "key": "seedBehavior",
+          "help": "Set how the shared generation seed changes after a successful queue.",
+          "options": [
+            "fixed",
+            "increment",
+            "decrement",
+            "randomize"
+          ]
+        },
+        {
+          "label": "Shared CRF",
+          "section": "Shared Values",
+          "kind": "integer",
+          "address": {
+            "node": "31",
+            "input": "value",
+            "widget": 0
+          },
+          "help": "Encoder quality used by Generate, Enhance, and Assemble. Smaller values usually produce larger files.",
+          "minimum": 0,
+          "maximum": 51,
+          "step": 1
+        },
+        {
+          "label": "CRF after queue",
+          "section": "Shared Values",
+          "kind": "choice",
+          "key": "crfBehavior",
+          "help": "Set how the shared encoding quality changes after a successful queue.",
+          "options": [
+            "fixed",
+            "increment",
+            "decrement",
+            "randomize"
+          ]
+        },
+        {
+          "label": "Enhancement suffix",
+          "section": "Shared Values",
+          "kind": "text",
+          "address": {
+            "node": "37",
+            "input": "suffix",
+            "widget": 0
+          },
+          "help": "Keeps enhancement variants distinct. Auto names an enhancement from its settings and lets Assemble pick the newest."
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "title": "Engine Room",
+      "summary": "Choose model files, character LoRAs, speed settings, and memory limits.",
+      "fields": [
+        {
+          "label": "Diffusion model",
+          "section": "H3 Model Loaders",
+          "kind": "text",
+          "address": {
+            "node": "41:117",
+            "input": "unet_name",
+            "widget": 0
+          },
+          "help": "MiniMax H3 diffusion model loaded by the model subgraph.",
+          "tip": "Enter a filename available on the connected ComfyUI server."
+        },
+        {
+          "label": "Weight dtype",
+          "section": "H3 Model Loaders",
+          "kind": "choice",
+          "address": {
+            "node": "41:117",
+            "input": "weight_dtype",
+            "widget": 1
+          },
+          "help": "Override the model loader’s dtype if the selected checkpoint requires it.",
+          "options": [
+            "default",
+            "fp8_e4m3fn",
+            "fp8_e4m3fn_fast",
+            "fp8_e5m2"
+          ]
+        },
+        {
+          "label": "Text encoder file",
+          "section": "H3 Model Loaders",
+          "kind": "text",
+          "address": {
+            "node": "41:114",
+            "input": "clip_name",
+            "widget": 0
+          },
+          "help": "Text encoder checkpoint feeding H3 prompt conditioning.",
+          "tip": "Enter a filename available on the connected ComfyUI server."
+        },
+        {
+          "label": "Text encoder type",
+          "section": "H3 Model Loaders",
+          "kind": "choice",
+          "address": {
+            "node": "41:114",
+            "input": "type",
+            "widget": 1
+          },
+          "help": "Select the text-encoder family. MiniMax H3 uses minimax.",
+          "options": [
+            "stable_diffusion",
+            "stable_cascade",
+            "sd3",
+            "stable_audio",
+            "mochi",
+            "ltxv",
+            "pixart",
+            "cosmos",
+            "lumina2",
+            "wan",
+            "hidream",
+            "chroma",
+            "ace",
+            "omnigen2",
+            "qwen_image",
+            "hunyuan_image",
+            "flux2",
+            "ovis",
+            "longcat_image",
+            "cogvideox",
+            "lens",
+            "pixeldit",
+            "ideogram4",
+            "boogu",
+            "krea2",
+            "joyimage",
+            "mage",
+            "minimax",
+            "yue2",
+            "flux3",
+            "moss_image",
+            "fibo2"
+          ]
+        },
+        {
+          "label": "Text encoder device",
+          "section": "H3 Model Loaders",
+          "kind": "choice",
+          "address": {
+            "node": "41:114",
+            "input": "device",
+            "widget": 2
+          },
+          "help": "Control whether the text encoder loads onto its default device or the CPU.",
+          "options": [
+            "default",
+            "cpu"
+          ]
+        },
+        {
+          "label": "Video VAE",
+          "section": "H3 Model Loaders",
+          "kind": "text",
+          "address": {
+            "node": "41:115",
+            "input": "vae_name",
+            "widget": 0
+          },
+          "help": "Checkpoint that encodes and decodes video latents.",
+          "tip": "Enter a filename available on the connected ComfyUI server."
+        },
+        {
+          "label": "Audio VAE",
+          "section": "H3 Model Loaders",
+          "kind": "text",
+          "address": {
+            "node": "41:116",
+            "input": "vae_name",
+            "widget": 0
+          },
+          "help": "Checkpoint that encodes and decodes audio latents.",
+          "tip": "Enter a filename available on the connected ComfyUI server."
+        },
+        {
+          "label": "LoRA rows",
+          "section": "LoRA Stack",
+          "kind": "loras",
+          "address": {
+            "node": "155",
+            "input": "loras",
+            "widget": 2
+          },
+          "help": "Edit each adapter filename, model and text-encoder strength, and enabled state. Enabled rows patch the model in order.",
+          "tip": "Use LoRAs made for the selected H3 checkpoint. Use the Speed Preset for the speed adapter."
+        },
+        {
+          "label": "LoRA tag text",
+          "section": "LoRA Stack",
+          "kind": "multiline",
+          "address": {
+            "node": "155",
+            "input": "text",
+            "widget": 1
+          },
+          "help": "The LoRA Manager tag string used to populate the stack. Keep it in sync when editing rows directly."
+        },
+        {
+          "label": "Speed preset",
+          "section": "Speed Preset",
+          "kind": "choice",
+          "address": {
+            "node": "49",
+            "input": "preset",
+            "widget": 0
+          },
+          "help": "Choose a matching set of H3 sampling settings. Server-saved presets can extend the list.",
+          "tip": "Start with a named preset. Its speed LoRA, sampler, scheduler, steps, and shifts are designed to work together.",
+          "options": [
+            "Turbo 4-step",
+            "Turbo 8-step",
+            "Pika Flex 6-step",
+            "Full 30-step",
+            "Custom"
+          ],
+          "allowsCustomOption": true
+        },
+        {
+          "label": "Speed LoRA file",
+          "section": "Speed Preset",
+          "kind": "text",
+          "address": {
+            "node": "49",
+            "input": "preset.lora"
+          },
+          "help": "Adapter used by a Turbo, Flex, or Custom preset.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "49.preset",
+              "values": [
+                "Full 30-step"
+              ],
+              "exclude": true
+            }
+          ]
+        },
+        {
+          "label": "Speed LoRA strength",
+          "section": "Speed Preset",
+          "kind": "decimal",
+          "address": {
+            "node": "49",
+            "input": "preset.strength"
+          },
+          "help": "Strength of the selected speed adapter.",
+          "minimum": -4,
+          "maximum": 4,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "49.preset",
+              "values": [
+                "Full 30-step"
+              ],
+              "exclude": true
+            }
+          ]
+        },
+        {
+          "label": "Video sigma shift",
+          "section": "Speed Preset",
+          "kind": "decimal",
+          "address": {
+            "node": "49",
+            "input": "preset.shift_video"
+          },
+          "help": "Moves the video noise schedule to match the speed adapter.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 0.1,
+          "conditions": [
+            {
+              "field": "49.preset",
+              "values": [
+                "Full 30-step"
+              ],
+              "exclude": true
+            }
+          ]
+        },
+        {
+          "label": "Audio sigma shift",
+          "section": "Speed Preset",
+          "kind": "decimal",
+          "address": {
+            "node": "49",
+            "input": "preset.shift_audio"
+          },
+          "help": "Moves the associated audio noise schedule.",
+          "minimum": 0,
+          "maximum": 100,
+          "step": 0.1,
+          "conditions": [
+            {
+              "field": "49.preset",
+              "values": [
+                "Full 30-step"
+              ],
+              "exclude": true
+            }
+          ]
+        },
+        {
+          "label": "Generation steps",
+          "section": "Speed Preset",
+          "kind": "integer",
+          "address": {
+            "node": "49",
+            "input": "preset.steps",
+            "widget": 1
+          },
+          "help": "Number of denoising steps for generation. A manual sigma schedule determines its own step count.",
+          "minimum": 1,
+          "maximum": 1000,
+          "step": 1
+        },
+        {
+          "label": "Refinement steps",
+          "section": "Speed Preset",
+          "kind": "integer",
+          "address": {
+            "node": "49",
+            "input": "preset.refine_steps",
+            "widget": 2
+          },
+          "help": "Number of denoising steps for the refine pass.",
+          "minimum": 1,
+          "maximum": 1000,
+          "step": 1
+        },
+        {
+          "label": "Generation sampler",
+          "section": "Speed Preset",
+          "kind": "choice",
+          "address": {
+            "node": "49",
+            "input": "preset.sampler",
+            "widget": 3
+          },
+          "help": "Sampler registered on this ComfyUI server. Custom packs can add choices.",
+          "options": [
+            "euler",
+            "euler_cfg_pp",
+            "euler_ancestral",
+            "euler_ancestral_cfg_pp",
+            "heun",
+            "heunpp2",
+            "exp_heun_2_x0",
+            "exp_heun_2_x0_sde",
+            "dpm_2",
+            "dpm_2_ancestral",
+            "lms",
+            "dpm_fast",
+            "dpm_adaptive",
+            "dpmpp_2s_ancestral",
+            "dpmpp_2s_ancestral_cfg_pp",
+            "dpmpp_sde",
+            "dpmpp_sde_gpu",
+            "dpmpp_2m",
+            "dpmpp_2m_cfg_pp",
+            "dpmpp_2m_sde",
+            "dpmpp_2m_sde_gpu",
+            "dpmpp_2m_sde_heun",
+            "dpmpp_2m_sde_heun_gpu",
+            "dpmpp_3m_sde",
+            "dpmpp_3m_sde_gpu",
+            "ddpm",
+            "lcm",
+            "ipndm",
+            "ipndm_v",
+            "deis",
+            "cfgpp_ud10_ab",
+            "res_multistep",
+            "res_multistep_cfg_pp",
+            "res_multistep_ancestral",
+            "res_multistep_ancestral_cfg_pp",
+            "gradient_estimation",
+            "gradient_estimation_cfg_pp",
+            "er_sde",
+            "seeds_2",
+            "seeds_3",
+            "sa_solver",
+            "sa_solver_pece",
+            "ddim",
+            "uni_pc",
+            "uni_pc_bh2"
+          ],
+          "allowsCustomOption": true
+        },
+        {
+          "label": "Generation scheduler",
+          "section": "Speed Preset",
+          "kind": "choice",
+          "address": {
+            "node": "49",
+            "input": "preset.scheduler",
+            "widget": 4
+          },
+          "help": "Scheduler registered on this ComfyUI server. Manual sigmas take precedence.",
+          "options": [
+            "simple",
+            "sgm_uniform",
+            "karras",
+            "exponential",
+            "ddim_uniform",
+            "beta",
+            "normal",
+            "linear_quadratic",
+            "kl_optimal"
+          ],
+          "allowsCustomOption": true
+        },
+        {
+          "label": "Manual sigmas",
+          "section": "Speed Preset",
+          "kind": "text",
+          "address": {
+            "node": "49",
+            "input": "preset.sigmas"
+          },
+          "help": "Optional decreasing values, highest first. Separate numbers with commas or spaces.",
+          "conditions": [
+            {
+              "field": "49.preset",
+              "values": [
+                "Turbo 4-step",
+                "Turbo 8-step",
+                "Full 30-step"
+              ],
+              "exclude": true
+            }
+          ]
+        },
+        {
+          "label": "Refine sampler",
+          "section": "Speed Preset",
+          "kind": "choice",
+          "address": {
+            "node": "49",
+            "input": "preset.refine_sampler",
+            "widget": 5
+          },
+          "help": "Sampler for refinement, or same as generation.",
+          "options": [
+            "same as generation",
+            "euler",
+            "euler_cfg_pp",
+            "euler_ancestral",
+            "euler_ancestral_cfg_pp",
+            "heun",
+            "heunpp2",
+            "exp_heun_2_x0",
+            "exp_heun_2_x0_sde",
+            "dpm_2",
+            "dpm_2_ancestral",
+            "lms",
+            "dpm_fast",
+            "dpm_adaptive",
+            "dpmpp_2s_ancestral",
+            "dpmpp_2s_ancestral_cfg_pp",
+            "dpmpp_sde",
+            "dpmpp_sde_gpu",
+            "dpmpp_2m",
+            "dpmpp_2m_cfg_pp",
+            "dpmpp_2m_sde",
+            "dpmpp_2m_sde_gpu",
+            "dpmpp_2m_sde_heun",
+            "dpmpp_2m_sde_heun_gpu",
+            "dpmpp_3m_sde",
+            "dpmpp_3m_sde_gpu",
+            "ddpm",
+            "lcm",
+            "ipndm",
+            "ipndm_v",
+            "deis",
+            "cfgpp_ud10_ab",
+            "res_multistep",
+            "res_multistep_cfg_pp",
+            "res_multistep_ancestral",
+            "res_multistep_ancestral_cfg_pp",
+            "gradient_estimation",
+            "gradient_estimation_cfg_pp",
+            "er_sde",
+            "seeds_2",
+            "seeds_3",
+            "sa_solver",
+            "sa_solver_pece",
+            "ddim",
+            "uni_pc",
+            "uni_pc_bh2"
+          ],
+          "allowsCustomOption": true
+        },
+        {
+          "label": "Refine scheduler",
+          "section": "Speed Preset",
+          "kind": "choice",
+          "address": {
+            "node": "49",
+            "input": "preset.refine_scheduler",
+            "widget": 6
+          },
+          "help": "Scheduler for refinement, or same as generation.",
+          "options": [
+            "same as generation",
+            "simple",
+            "sgm_uniform",
+            "karras",
+            "exponential",
+            "ddim_uniform",
+            "beta",
+            "normal",
+            "linear_quadratic",
+            "kl_optimal"
+          ],
+          "allowsCustomOption": true
+        },
+        {
+          "label": "Refine denoise",
+          "section": "Speed Preset",
+          "kind": "decimal",
+          "address": {
+            "node": "49",
+            "input": "preset.refine_denoise",
+            "widget": 7
+          },
+          "help": "Amount of noise introduced in refinement. Re-tune this when changing the scheduler.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01
+        },
+        {
+          "label": "Memory profile",
+          "section": "VRAM Profile",
+          "kind": "choice",
+          "address": {
+            "node": "50",
+            "input": "profile",
+            "widget": 0
+          },
+          "help": "Starting settings for the selected GPU class. The controls below can still be adjusted.",
+          "options": [
+            "32 GB · RTX 5090",
+            "96 GB · RTX PRO 6000"
+          ]
+        },
+        {
+          "label": "Feed-forward chunks",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.feedforward_chunks",
+            "widget": 1
+          },
+          "help": "Split feed-forward work into chunks to reduce peak memory. One disables chunking.",
+          "minimum": 1,
+          "maximum": 64,
+          "step": 1
+        },
+        {
+          "label": "Attention-head chunks",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.attention_head_chunks",
+            "widget": 2
+          },
+          "help": "Split attention heads into chunks to reduce peak memory. One disables chunking.",
+          "minimum": 1,
+          "maximum": 56,
+          "step": 1
+        },
+        {
+          "label": "Tile the video VAE",
+          "section": "VRAM Profile",
+          "kind": "toggle",
+          "address": {
+            "node": "50",
+            "input": "profile.tiled_vae",
+            "widget": 3
+          },
+          "help": "Decode in tiles to reduce peak memory."
+        },
+        {
+          "label": "Spatial tile size",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.tile_size",
+            "widget": 4
+          },
+          "help": "Tile width and height in pixels.",
+          "minimum": 64,
+          "maximum": 4096,
+          "step": 32,
+          "conditions": [
+            {
+              "field": "50.profile.tiled_vae",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Spatial overlap",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.tile_overlap",
+            "widget": 5
+          },
+          "help": "Shared pixels between neighbouring VAE tiles.",
+          "minimum": 0,
+          "maximum": 256,
+          "step": 32,
+          "conditions": [
+            {
+              "field": "50.profile.tiled_vae",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Temporal tile size",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.temporal_size",
+            "widget": 6
+          },
+          "help": "Number of frames per VAE tile.",
+          "minimum": 8,
+          "maximum": 4096,
+          "step": 4,
+          "conditions": [
+            {
+              "field": "50.profile.tiled_vae",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Temporal overlap",
+          "section": "VRAM Profile",
+          "kind": "integer",
+          "address": {
+            "node": "50",
+            "input": "profile.temporal_overlap",
+            "widget": 7
+          },
+          "help": "Shared frames between VAE tiles.",
+          "minimum": 4,
+          "maximum": 256,
+          "step": 4,
+          "conditions": [
+            {
+              "field": "50.profile.tiled_vae",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Offload text encoder",
+          "section": "VRAM Profile",
+          "kind": "toggle",
+          "address": {
+            "node": "50",
+            "input": "profile.offload_text_encoder",
+            "widget": 8
+          },
+          "help": "Move the text encoder out of GPU memory when its work is finished."
+        },
+        {
+          "label": "Clear allocator between tasks",
+          "section": "VRAM Profile",
+          "kind": "toggle",
+          "address": {
+            "node": "50",
+            "input": "profile.clear_allocator",
+            "widget": 9
+          },
+          "help": "Release cached GPU memory at the node’s cleanup points."
+        }
+      ]
+    },
+    {
+      "id": "patches",
+      "title": "Model Patches",
+      "summary": "Choose attention, guidance and reference patches for the H3 model.",
+      "fields": [
+        {
+          "label": "Sol Sparse Attention",
+          "section": "Sol Sparse Attention",
+          "kind": "branch",
+          "key": "sparseAttention",
+          "help": "Enable the model subgraph’s sparse attention patch."
+        },
+        {
+          "label": "Sparse method",
+          "section": "Sol Sparse Attention",
+          "kind": "choice",
+          "address": {
+            "node": "216:51",
+            "input": "selection",
+            "widget": 0
+          },
+          "help": "Sol selects blocks adaptively. SLA and VSA expect weights trained for their respective sparse patterns.",
+          "options": [
+            "sol-attn",
+            "sla",
+            "vsa"
+          ],
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Sol threshold",
+          "section": "Sol Sparse Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "216:51",
+            "input": "selection.tau",
+            "widget": 1
+          },
+          "help": "Higher thresholds retain fewer key blocks at full attention.",
+          "minimum": 0,
+          "maximum": 4,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "216:51.selection",
+              "values": [
+                "sol-attn"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Keep percent",
+          "section": "Sol Sparse Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "216:51",
+            "input": "selection.keep_percent"
+          },
+          "help": "Percentage of key blocks or video cubes to retain at full attention.",
+          "minimum": 0.5,
+          "maximum": 95,
+          "step": 0.5,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "216:51.selection",
+              "values": [
+                "sla",
+                "vsa"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Start fraction",
+          "section": "Sol Sparse Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "216:51",
+            "input": "start_percent",
+            "widget": 2
+          },
+          "help": "Attention stays dense before this point in sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "End fraction",
+          "section": "Sol Sparse Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "216:51",
+            "input": "end_percent",
+            "widget": 3
+          },
+          "help": "Attention returns to dense after this point in sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Always-dense blocks",
+          "section": "Sol Sparse Attention",
+          "kind": "text",
+          "address": {
+            "node": "216:51",
+            "input": "dense_blocks",
+            "widget": 4
+          },
+          "help": "Comma-separated transformer block numbers or ranges that always use dense attention.",
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Minimum tokens",
+          "section": "Sol Sparse Attention",
+          "kind": "integer",
+          "address": {
+            "node": "216:51",
+            "input": "min_tokens",
+            "widget": 5
+          },
+          "help": "Sequences shorter than this stay dense.",
+          "minimum": 0,
+          "maximum": 1048576,
+          "step": 512,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Extra tokens",
+          "section": "Sol Sparse Attention",
+          "kind": "integer",
+          "address": {
+            "node": "216:51",
+            "input": "extra_tokens",
+            "widget": 6
+          },
+          "help": "Additional high-scoring tokens kept outside the selected blocks. VSA ignores this setting.",
+          "minimum": 0,
+          "maximum": 256,
+          "step": 64,
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "216:51.selection",
+              "values": [
+                "sol-attn",
+                "sla"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Conditioning sinks",
+          "section": "Sol Sparse Attention",
+          "kind": "choice",
+          "address": {
+            "node": "216:51",
+            "input": "sink_conditioning",
+            "widget": 7
+          },
+          "help": "Choose whether packed conditioning is attended exactly as keys/values, as keys/values and rows, or is left to sparse selection.",
+          "options": [
+            "exact_kv",
+            "exact_kv_and_rows",
+            "off"
+          ],
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Verbose attention log",
+          "section": "Sol Sparse Attention",
+          "kind": "toggle",
+          "address": {
+            "node": "216:51",
+            "input": "verbose",
+            "widget": 8
+          },
+          "help": "Write sparse attention diagnostics to the server log.",
+          "conditions": [
+            {
+              "field": "sparseAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "H3Forge Flex Attention",
+          "section": "H3Forge Flex Attention",
+          "kind": "branch",
+          "key": "flexAttention",
+          "help": "Enable H3-native sliding/radial attention. Choose it in place of Sol when comparing attention backends."
+        },
+        {
+          "label": "Flex mode",
+          "section": "H3Forge Flex Attention",
+          "kind": "choice",
+          "address": {
+            "node": "52",
+            "input": "mode",
+            "widget": 0
+          },
+          "help": "Use sliding/radial attention or the dense implementation.",
+          "options": [
+            "flex_sliding",
+            "dense"
+          ],
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Temporal window",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "temporal_window",
+            "widget": 1
+          },
+          "help": "Temporal reach for each attention window.",
+          "minimum": 1,
+          "maximum": 256,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.mode",
+              "values": [
+                "flex_sliding"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Spatial radius",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "spatial_radius",
+            "widget": 2
+          },
+          "help": "Spatial neighbourhood attended by each query.",
+          "minimum": 0.25,
+          "maximum": 64,
+          "step": 0.25,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.mode",
+              "values": [
+                "flex_sliding"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Bridge stride",
+          "section": "H3Forge Flex Attention",
+          "kind": "integer",
+          "address": {
+            "node": "52",
+            "input": "bridge_stride",
+            "widget": 3
+          },
+          "help": "Space bridge tokens this far apart. Zero disables periodic bridge tokens.",
+          "minimum": 0,
+          "maximum": 256,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.mode",
+              "values": [
+                "flex_sliding"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "First dense layers",
+          "section": "H3Forge Flex Attention",
+          "kind": "integer",
+          "address": {
+            "node": "52",
+            "input": "first_dense_layers",
+            "widget": 4
+          },
+          "help": "Keep this many initial transformer layers dense.",
+          "minimum": 0,
+          "maximum": 50,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.mode",
+              "values": [
+                "flex_sliding"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Early dense fraction",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "first_dense_fraction",
+            "widget": 5
+          },
+          "help": "Use dense attention for this first fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.mode",
+              "values": [
+                "flex_sliding"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA within Flex",
+          "section": "H3Forge Flex Attention",
+          "kind": "toggle",
+          "address": {
+            "node": "52",
+            "input": "feta_enabled",
+            "widget": 6
+          },
+          "help": "Enable the FETA controls built into the Flex patch.",
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA weight",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "feta_strength",
+            "widget": 7
+          },
+          "help": "Strength of temporal video enrichment within Flex.",
+          "minimum": 0,
+          "maximum": 16,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA gain ceiling",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "feta_max_gain",
+            "widget": 8
+          },
+          "help": "Maximum multiplicative gain from Flex FETA.",
+          "minimum": 1,
+          "maximum": 2,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA first layer",
+          "section": "H3Forge Flex Attention",
+          "kind": "integer",
+          "address": {
+            "node": "52",
+            "input": "feta_first_layer",
+            "widget": 9
+          },
+          "help": "First transformer layer receiving Flex FETA.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA last layer",
+          "section": "H3Forge Flex Attention",
+          "kind": "integer",
+          "address": {
+            "node": "52",
+            "input": "feta_last_layer",
+            "widget": 10
+          },
+          "help": "Last transformer layer receiving Flex FETA.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strict Flex mode",
+          "section": "H3Forge Flex Attention",
+          "kind": "toggle",
+          "address": {
+            "node": "52",
+            "input": "strict",
+            "widget": 11
+          },
+          "help": "Require the selected Flex backend rather than allowing its fallback.",
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA start fraction",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "start_percent",
+            "widget": 12
+          },
+          "help": "Start Flex’s FETA schedule at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA end fraction",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "end_percent",
+            "widget": 13
+          },
+          "help": "End Flex’s FETA schedule at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA per-frame weight",
+          "section": "H3Forge Flex Attention",
+          "kind": "decimal",
+          "address": {
+            "node": "52",
+            "input": "feta_weight_per_frame",
+            "widget": 14
+          },
+          "help": "Weight applied to the per-frame FETA contribution. The supplied canvas leaves this at zero.",
+          "conditions": [
+            {
+              "field": "flexAttention",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "52.feta_enabled",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Patch Sage Attention",
+          "section": "Patch Sage Attention",
+          "kind": "branch",
+          "key": "sageAttention",
+          "help": "Patch model attention with Sage when the selected ComfyUI server has the appropriate kernels."
+        },
+        {
+          "label": "Sage implementation",
+          "section": "Patch Sage Attention",
+          "kind": "choice",
+          "address": {
+            "node": "215:205",
+            "input": "sage_attention",
+            "widget": 0
+          },
+          "help": "Select a Sage kernel. Disabled leaves the attention backend unpatched.",
+          "options": [
+            "disabled",
+            "auto",
+            "sageattn_qk_int8_pv_fp16_cuda",
+            "sageattn_qk_int8_pv_fp16_triton",
+            "sageattn_qk_int8_pv_fp8_cuda",
+            "sageattn_qk_int8_pv_fp8_cuda++",
+            "sageattn3",
+            "sageattn3_per_block_mean"
+          ],
+          "conditions": [
+            {
+              "field": "sageAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Allow Torch compilation",
+          "section": "Patch Sage Attention",
+          "kind": "toggle",
+          "address": {
+            "node": "215:205",
+            "input": "allow_compile",
+            "widget": 1
+          },
+          "help": "Allow the Sage attention function to be compiled when the installed version supports it.",
+          "conditions": [
+            {
+              "field": "sageAttention",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA",
+          "section": "FETA Temporal Enrichment",
+          "kind": "branch",
+          "key": "feta",
+          "help": "Enable the standalone temporal enrichment patch."
+        },
+        {
+          "label": "FETA weight",
+          "section": "FETA Temporal Enrichment",
+          "kind": "decimal",
+          "address": {
+            "node": "217",
+            "input": "feta_weight",
+            "widget": 0
+          },
+          "help": "Strength of video enrichment based on temporal attention similarity.",
+          "minimum": 0,
+          "maximum": 16,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "FETA gain ceiling",
+          "section": "FETA Temporal Enrichment",
+          "kind": "decimal",
+          "address": {
+            "node": "217",
+            "input": "feta_max_gain",
+            "widget": 1
+          },
+          "help": "Maximum multiplicative gain from the standalone patch.",
+          "minimum": 1,
+          "maximum": 2,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "First layer",
+          "section": "FETA Temporal Enrichment",
+          "kind": "integer",
+          "address": {
+            "node": "217",
+            "input": "feta_first_layer",
+            "widget": 2
+          },
+          "help": "First transformer layer to receive enrichment.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Last layer",
+          "section": "FETA Temporal Enrichment",
+          "kind": "integer",
+          "address": {
+            "node": "217",
+            "input": "feta_last_layer",
+            "widget": 3
+          },
+          "help": "Last transformer layer to receive enrichment.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Start fraction",
+          "section": "FETA Temporal Enrichment",
+          "kind": "decimal",
+          "address": {
+            "node": "217",
+            "input": "start_percent",
+            "widget": 4
+          },
+          "help": "Start enrichment at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "End fraction",
+          "section": "FETA Temporal Enrichment",
+          "kind": "decimal",
+          "address": {
+            "node": "217",
+            "input": "end_percent",
+            "widget": 5
+          },
+          "help": "End enrichment at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Per-frame weight",
+          "section": "FETA Temporal Enrichment",
+          "kind": "decimal",
+          "address": {
+            "node": "217",
+            "input": "feta_weight_per_frame",
+            "widget": 6
+          },
+          "help": "Weight applied to the per-frame FETA contribution. The supplied canvas leaves this at zero.",
+          "conditions": [
+            {
+              "field": "feta",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "NAG",
+          "section": "NAG Negative Guidance",
+          "kind": "branch",
+          "key": "nag",
+          "help": "Enable the H3Forge negative-guidance patch. Negative text comes from the active shot prompts."
+        },
+        {
+          "label": "NAG mode",
+          "section": "NAG Negative Guidance",
+          "kind": "choice",
+          "address": {
+            "node": "218",
+            "input": "mode",
+            "widget": 0
+          },
+          "help": "Use lightweight target attention guidance or the selective variant.",
+          "options": [
+            "lite",
+            "faithful_selective"
+          ],
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Guidance scale",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "nag_scale",
+            "widget": 1
+          },
+          "help": "Amplification of negative guidance. One disables the contribution.",
+          "minimum": 1,
+          "maximum": 20,
+          "step": 0.1,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Guidance tau",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "nag_tau",
+            "widget": 2
+          },
+          "help": "Controls normalization of the negative guidance.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 0.1,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Guidance alpha",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "nag_alpha",
+            "widget": 3
+          },
+          "help": "Blend coefficient for the negative contribution.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "End sigma",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "nag_sigma_end",
+            "widget": 4
+          },
+          "help": "Noise level below which NAG stops acting.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "First block",
+          "section": "NAG Negative Guidance",
+          "kind": "integer",
+          "address": {
+            "node": "218",
+            "input": "first_block",
+            "widget": 5
+          },
+          "help": "First transformer block receiving negative guidance.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Last block",
+          "section": "NAG Negative Guidance",
+          "kind": "integer",
+          "address": {
+            "node": "218",
+            "input": "last_block",
+            "widget": 6
+          },
+          "help": "Last transformer block receiving negative guidance.",
+          "minimum": 0,
+          "maximum": 49,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Video strength",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "video_strength",
+            "widget": 7
+          },
+          "help": "Scale the guidance applied to video conditioning.",
+          "minimum": 0,
+          "maximum": 2,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio strength",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "audio_strength",
+            "widget": 8
+          },
+          "help": "Scale the guidance applied to audio conditioning.",
+          "minimum": 0,
+          "maximum": 2,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strict NAG mode",
+          "section": "NAG Negative Guidance",
+          "kind": "toggle",
+          "address": {
+            "node": "218",
+            "input": "strict",
+            "widget": 9
+          },
+          "help": "Require the requested guidance path when it cannot be applied normally.",
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Start fraction",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "start_percent",
+            "widget": 10
+          },
+          "help": "Start the NAG schedule at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "End fraction",
+          "section": "NAG Negative Guidance",
+          "kind": "decimal",
+          "address": {
+            "node": "218",
+            "input": "end_percent",
+            "widget": 11
+          },
+          "help": "End the NAG schedule at this fraction of sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "nag",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "INT8 Backend",
+          "section": "INT8 Backend",
+          "kind": "branch",
+          "key": "int8Backend",
+          "help": "Enable the H3 INT8 backend node from the supplied workflow."
+        },
+        {
+          "label": "INT8 backend mode",
+          "section": "INT8 Backend",
+          "kind": "text",
+          "address": {
+            "node": "206",
+            "input": "mode",
+            "widget": 0
+          },
+          "help": "Backend name accepted by the H3 INT8 backend installed on the server. The canvas uses Native.",
+          "conditions": [
+            {
+              "field": "int8Backend",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMods",
+          "section": "RefMod Continuum Bridge",
+          "kind": "branch",
+          "key": "refMods",
+          "help": "Load RefMods and feed the resulting bundle to the video model’s Continuum bridge."
+        },
+        {
+          "label": "Enable injection",
+          "section": "RefMod Continuum Bridge",
+          "kind": "toggle",
+          "address": {
+            "node": "192",
+            "input": "enable",
+            "widget": 0
+          },
+          "help": "Enable model-scoped injection of references during sampling.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Retention",
+          "section": "RefMod Continuum Bridge",
+          "kind": "decimal",
+          "address": {
+            "node": "192",
+            "input": "retention",
+            "widget": 1
+          },
+          "help": "Master strength for the whole RefMod bundle.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Curve direction",
+          "section": "RefMod Continuum Bridge",
+          "kind": "choice",
+          "address": {
+            "node": "192",
+            "input": "curve_direction",
+            "widget": 2
+          },
+          "help": "Weight frames within each saved RefMod. This curve does not change over the output clip.",
+          "options": [
+            "constant",
+            "concept_at_start",
+            "concept_at_middle",
+            "concept_at_end",
+            "concept_at_ends"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Curve shape",
+          "section": "RefMod Continuum Bridge",
+          "kind": "choice",
+          "address": {
+            "node": "192",
+            "input": "curve_shape",
+            "widget": 3
+          },
+          "help": "Choose how the weighting changes between the curve’s endpoints.",
+          "options": [
+            "linear",
+            "ease",
+            "sigmoid",
+            "tanh",
+            "quadratic",
+            "cubic",
+            "exponential",
+            "stair",
+            "elastic",
+            "bump",
+            "dip"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Curve endpoint",
+          "section": "RefMod Continuum Bridge",
+          "kind": "decimal",
+          "address": {
+            "node": "192",
+            "input": "curve_value",
+            "widget": 4
+          },
+          "help": "Endpoint weight. On a single still, acts as a strength cap.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Scramble seed",
+          "section": "RefMod Continuum Bridge",
+          "kind": "integer",
+          "address": {
+            "node": "192",
+            "input": "scramble_seed",
+            "widget": 5
+          },
+          "help": "Seed for deterministic rearrangement or selection. Use −1 to preserve the saved order.",
+          "minimum": -1,
+          "maximum": 2147483647,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Scramble mode",
+          "section": "RefMod Continuum Bridge",
+          "kind": "choice",
+          "address": {
+            "node": "192",
+            "input": "scramble_mode",
+            "widget": 6
+          },
+          "help": "Reorder the reference bundle or retain a subset.",
+          "options": [
+            "shuffle",
+            "subset",
+            "legacy_subset"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "References to keep",
+          "section": "RefMod Continuum Bridge",
+          "kind": "integer",
+          "address": {
+            "node": "192",
+            "input": "scramble_keep",
+            "widget": 7
+          },
+          "help": "Number retained when the selected scramble mode takes a subset.",
+          "minimum": 1,
+          "maximum": 80,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.scramble_mode",
+              "values": [
+                "subset",
+                "legacy_subset"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Bridge token budget",
+          "section": "RefMod Continuum Bridge",
+          "kind": "integer",
+          "address": {
+            "node": "192",
+            "input": "max_total_tokens",
+            "widget": 8
+          },
+          "help": "Cap the reference tokens injected by the bridge. Zero leaves the budget uncapped.",
+          "minimum": 0,
+          "maximum": 1048576,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "192.enable",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Log information about RefMods",
+          "section": "RefMod Loader",
+          "kind": "toggle",
+          "address": {
+            "node": "201",
+            "input": "show_info",
+            "widget": 0
+          },
+          "help": "Print source and token information for each loaded RefMod in the server log.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Loader token budget",
+          "section": "RefMod Loader",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "max_total_tokens",
+            "widget": 25
+          },
+          "help": "Cap selected tokens after reference copies have been applied. Zero leaves the budget uncapped.",
+          "minimum": 0,
+          "maximum": 1048576,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 1",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_1",
+            "widget": 1
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 1",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_1",
+            "widget": 2
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 1",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_1",
+            "widget": 3
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 1",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_1",
+            "widget": 26
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 1",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_1",
+            "widget": 27
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_1",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 1",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_1",
+            "widget": 28
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_1",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 2",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_2",
+            "widget": 4
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 2",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_2",
+            "widget": 5
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 2",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_2",
+            "widget": 6
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 2",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_2",
+            "widget": 29
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 2",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_2",
+            "widget": 30
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_2",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 2",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_2",
+            "widget": 31
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_2",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 3",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_3",
+            "widget": 7
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 3",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_3",
+            "widget": 8
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 3",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_3",
+            "widget": 9
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 3",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_3",
+            "widget": 32
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 3",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_3",
+            "widget": 33
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_3",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 3",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_3",
+            "widget": 34
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_3",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 4",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_4",
+            "widget": 10
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 4",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_4",
+            "widget": 11
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 4",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_4",
+            "widget": 12
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 4",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_4",
+            "widget": 35
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 4",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_4",
+            "widget": 36
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_4",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 4",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_4",
+            "widget": 37
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_4",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 5",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_5",
+            "widget": 13
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 5",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_5",
+            "widget": 14
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 5",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_5",
+            "widget": 15
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 5",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_5",
+            "widget": 38
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 5",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_5",
+            "widget": 39
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_5",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 5",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_5",
+            "widget": 40
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_5",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 6",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_6",
+            "widget": 16
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 6",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_6",
+            "widget": 17
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 6",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_6",
+            "widget": 18
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 6",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_6",
+            "widget": 41
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 6",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_6",
+            "widget": 42
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_6",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 6",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_6",
+            "widget": 43
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_6",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 7",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_7",
+            "widget": 19
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 7",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_7",
+            "widget": 20
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 7",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_7",
+            "widget": 21
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 7",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_7",
+            "widget": 44
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 7",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_7",
+            "widget": 45
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_7",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 7",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_7",
+            "widget": 46
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_7",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RefMod file",
+          "section": "RefMod Slot 8",
+          "kind": "text",
+          "address": {
+            "node": "201",
+            "input": "mod_8",
+            "widget": 22
+          },
+          "help": "Choose a saved RefMod path or enter (none) to leave this slot empty.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Strength",
+          "section": "RefMod Slot 8",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "strength_8",
+            "widget": 23
+          },
+          "help": "Adjust how strongly this reference is preserved. Zero skips the slot.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Copies",
+          "section": "RefMod Slot 8",
+          "kind": "integer",
+          "address": {
+            "node": "201",
+            "input": "copies_8",
+            "widget": 24
+          },
+          "help": "Repeat the reference tokens to strengthen the effect. Each copy increases token use.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Components",
+          "section": "RefMod Slot 8",
+          "kind": "choice",
+          "address": {
+            "node": "201",
+            "input": "components_8",
+            "widget": 47
+          },
+          "help": "Load visual, audio, or both modalities from this RefMod. Excluded tensors are skipped.",
+          "options": [
+            "All",
+            "Visual",
+            "Audio"
+          ],
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Visual multiplier",
+          "section": "RefMod Slot 8",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "visual_strength_8",
+            "widget": 48
+          },
+          "help": "Multiply the slot strength for visual references. Zero skips the visual tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_8",
+              "values": [
+                "All",
+                "Visual"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Audio multiplier",
+          "section": "RefMod Slot 8",
+          "kind": "decimal",
+          "address": {
+            "node": "201",
+            "input": "audio_strength_8",
+            "widget": 49
+          },
+          "help": "Multiply the slot strength for audio references. Zero skips the audio tensors.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "refMods",
+              "values": [
+                "true"
+              ]
+            },
+            {
+              "field": "201.components_8",
+              "values": [
+                "All",
+                "Audio"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conditioning",
+      "title": "Visual Conditioning",
+      "summary": "Connect start and end frames, visual references, a control film, and replacement audio.",
+      "fields": [
+        {
+          "label": "Use start frame",
+          "section": "First and Last Frames",
+          "kind": "branch",
+          "key": "startFrame",
+          "help": "Pin the first frame for the first shot. The Prompt Writer can also describe what it sees."
+        },
+        {
+          "label": "Start frame",
+          "section": "First and Last Frames",
+          "kind": "image",
+          "address": {
+            "node": "88",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Pin the first frame for the first shot. The Prompt Writer can also describe what it sees.",
+          "conditions": [
+            {
+              "field": "startFrame",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use end frame",
+          "section": "First and Last Frames",
+          "kind": "branch",
+          "key": "endFrame",
+          "help": "Pin the supplied last frame in the graph’s final-frame socket."
+        },
+        {
+          "label": "End frame",
+          "section": "First and Last Frames",
+          "kind": "image",
+          "address": {
+            "node": "90",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Pin the supplied last frame in the graph’s final-frame socket.",
+          "conditions": [
+            {
+              "field": "endFrame",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use reference 1",
+          "section": "Visual References",
+          "kind": "branch",
+          "key": "reference1",
+          "help": "Use the image identified as Picture 1 by the Prompt Writer and in one-take reference conditioning."
+        },
+        {
+          "label": "Reference 1",
+          "section": "Visual References",
+          "kind": "image",
+          "address": {
+            "node": "92",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Use the image identified as Picture 1 by the Prompt Writer and in one-take reference conditioning.",
+          "conditions": [
+            {
+              "field": "reference1",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use reference 2",
+          "section": "Visual References",
+          "kind": "branch",
+          "key": "reference2",
+          "help": "Use the image identified as Picture 2 by the Prompt Writer and in one-take reference conditioning."
+        },
+        {
+          "label": "Reference 2",
+          "section": "Visual References",
+          "kind": "image",
+          "address": {
+            "node": "94",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Use the image identified as Picture 2 by the Prompt Writer and in one-take reference conditioning.",
+          "conditions": [
+            {
+              "field": "reference2",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use reference 3",
+          "section": "Visual References",
+          "kind": "branch",
+          "key": "reference3",
+          "help": "Use the image identified as Picture 3 by the Prompt Writer and in one-take reference conditioning."
+        },
+        {
+          "label": "Reference 3",
+          "section": "Visual References",
+          "kind": "image",
+          "address": {
+            "node": "96",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Use the image identified as Picture 3 by the Prompt Writer and in one-take reference conditioning.",
+          "conditions": [
+            {
+              "field": "reference3",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use reference 4",
+          "section": "Visual References",
+          "kind": "branch",
+          "key": "reference4",
+          "help": "Use the image identified as Picture 4 by the Prompt Writer and in one-take reference conditioning."
+        },
+        {
+          "label": "Reference 4",
+          "section": "Visual References",
+          "kind": "image",
+          "address": {
+            "node": "98",
+            "input": "image",
+            "widget": 0
+          },
+          "help": "Use the image identified as Picture 4 by the Prompt Writer and in one-take reference conditioning.",
+          "conditions": [
+            {
+              "field": "reference4",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use control video",
+          "section": "FunControlNet",
+          "kind": "branch",
+          "key": "controlVideo",
+          "help": "Patch Stage 1 generation from the supplied control video."
+        },
+        {
+          "label": "Control video",
+          "section": "FunControlNet",
+          "kind": "video",
+          "address": {
+            "node": "100",
+            "input": "video"
+          },
+          "help": "Video file used for control conditioning during generation.",
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Force frame rate",
+          "section": "FunControlNet",
+          "kind": "decimal",
+          "address": {
+            "node": "100",
+            "input": "force_rate"
+          },
+          "help": "Convert to this frame rate before selecting frames. Zero uses the source rate.",
+          "minimum": 0,
+          "maximum": 60,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Control width",
+          "section": "FunControlNet",
+          "kind": "integer",
+          "address": {
+            "node": "100",
+            "input": "custom_width"
+          },
+          "help": "Width to resize the control video to. Zero derives or preserves it. The format preset sets the grid.",
+          "minimum": 0,
+          "maximum": 8192,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Control height",
+          "section": "FunControlNet",
+          "kind": "integer",
+          "address": {
+            "node": "100",
+            "input": "custom_height"
+          },
+          "help": "Height to resize the control video to. Zero derives or preserves it. The format preset sets the grid.",
+          "minimum": 0,
+          "maximum": 8192,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Maximum frames",
+          "section": "FunControlNet",
+          "kind": "integer",
+          "address": {
+            "node": "100",
+            "input": "frame_load_cap"
+          },
+          "help": "Stop loading after this many frames. Zero loads every frame selected by the other controls.",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Skip first frames",
+          "section": "FunControlNet",
+          "kind": "integer",
+          "address": {
+            "node": "100",
+            "input": "skip_first_frames"
+          },
+          "help": "Skip source frames before producing control frames.",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Sample every Nth frame",
+          "section": "FunControlNet",
+          "kind": "integer",
+          "address": {
+            "node": "100",
+            "input": "select_every_nth"
+          },
+          "help": "Load every Nth frame from the selected range.",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Video format preset",
+          "section": "FunControlNet",
+          "kind": "choice",
+          "address": {
+            "node": "100",
+            "input": "format"
+          },
+          "help": "VideoHelperSuite preset for frame rate, dimensions and frame count.",
+          "tip": "H3 uses a 24 fps target, a 32-pixel canvas grid and the H3 frame count grid.",
+          "options": [
+            "None",
+            "AnimateDiff",
+            "Mochi",
+            "LTXV",
+            "Hunyuan",
+            "Cosmos",
+            "Wan",
+            "H3"
+          ],
+          "allowsCustomOption": true,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Model patch",
+          "section": "FunControlNet",
+          "kind": "text",
+          "address": {
+            "node": "101",
+            "input": "name",
+            "widget": 0
+          },
+          "help": "FunControlNet patch checkpoint loaded for this branch.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Control strength",
+          "section": "FunControlNet",
+          "kind": "decimal",
+          "address": {
+            "node": "102",
+            "input": "strength",
+            "widget": 0
+          },
+          "help": "Strength of the control influence in Stage 1.",
+          "minimum": 0,
+          "maximum": 10,
+          "step": 0.01,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Control start fraction",
+          "section": "FunControlNet",
+          "kind": "decimal",
+          "address": {
+            "node": "102",
+            "input": "start_percent",
+            "widget": 1
+          },
+          "help": "Start control at this fraction of generation sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.001,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Control end fraction",
+          "section": "FunControlNet",
+          "kind": "decimal",
+          "address": {
+            "node": "102",
+            "input": "end_percent",
+            "widget": 2
+          },
+          "help": "End control at this fraction of generation sampling.",
+          "minimum": 0,
+          "maximum": 1,
+          "step": 0.001,
+          "conditions": [
+            {
+              "field": "controlVideo",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Use replacement audio",
+          "section": "Replacement Audio",
+          "kind": "branch",
+          "key": "externalAudio",
+          "help": "Supply a new audio track at assembly."
+        },
+        {
+          "label": "Replacement audio",
+          "section": "Replacement Audio",
+          "kind": "audio",
+          "address": {
+            "node": "106",
+            "input": "audio",
+            "widget": 0
+          },
+          "help": "Audio file replacing the takes’ generated audio in the final assembly.",
+          "conditions": [
+            {
+              "field": "externalAudio",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "generation",
+      "title": "Generate",
+      "summary": "Control how Stage 1 appends, skips, or replaces generated takes.",
+      "fields": [
+        {
+          "label": "Existing takes",
+          "section": "Generate",
+          "kind": "choice",
+          "address": {
+            "node": "71",
+            "input": "if_exists",
+            "widget": 5
+          },
+          "help": "Choose whether to stop, keep compatible takes, or move the existing take and later takes aside before generating.",
+          "options": [
+            "error",
+            "skip",
+            "replace"
+          ]
+        },
+        {
+          "label": "Generation action",
+          "section": "Generate",
+          "kind": "choice",
+          "address": {
+            "node": "71",
+            "input": "action",
+            "widget": 6
+          },
+          "help": "Generate as requested, or move the last take aside and reroll it with a changed seed.",
+          "options": [
+            "generate",
+            "reroll last"
+          ]
+        },
+        {
+          "label": "Anchor offset",
+          "section": "Generate",
+          "kind": "integer",
+          "address": {
+            "node": "71",
+            "input": "anchor_offset",
+            "widget": 7
+          },
+          "help": "Use a frame this far before the shot end as the next shot’s anchor. Seamless assembly drops the unused tail.",
+          "minimum": 0,
+          "maximum": 48,
+          "step": 1
+        },
+        {
+          "label": "Anchor colour match",
+          "section": "Generate",
+          "kind": "choice",
+          "address": {
+            "node": "71",
+            "input": "color_match",
+            "widget": 8
+          },
+          "help": "Match the anchor against the run’s first frame to reduce colour drift.",
+          "options": [
+            "off",
+            "mkl",
+            "hm",
+            "reinhard",
+            "mvgd",
+            "hm-mvgd-hm",
+            "hm-mkl-hm"
+          ]
+        },
+        {
+          "label": "Colour match strength",
+          "section": "Generate",
+          "kind": "decimal",
+          "address": {
+            "node": "71",
+            "input": "color_match_strength",
+            "widget": 9
+          },
+          "help": "Strength of anchor colour matching.",
+          "minimum": 0,
+          "maximum": 2,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "71.color_match",
+              "values": [
+                "mkl",
+                "hm",
+                "reinhard",
+                "mvgd",
+                "hm-mvgd-hm",
+                "hm-mkl-hm"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "enhancement",
+      "title": "Enhance",
+      "summary": "Configure optional refinement, upscaling, interpolation and HDR, then choose which takes to enhance.",
+      "fields": [
+        {
+          "label": "Refine",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "refine",
+            "widget": 0
+          },
+          "help": "Run a low-denoise H3 pass using the refine settings from Speed Preset."
+        },
+        {
+          "label": "Latent upscale",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "latent_upscale",
+            "widget": 1
+          },
+          "help": "Upscale latents before the refinement pass.",
+          "options": [
+            "off",
+            "H3 latent 3D"
+          ]
+        },
+        {
+          "label": "Latent upscaler file",
+          "section": "Enhance Settings",
+          "kind": "text",
+          "address": {
+            "node": "140",
+            "input": "latent_upscale.model",
+            "widget": 2
+          },
+          "help": "Model used to upscale the video latents.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "140.latent_upscale",
+              "values": [
+                "H3 latent 3D"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Latent scale",
+          "section": "Enhance Settings",
+          "kind": "decimal",
+          "address": {
+            "node": "140",
+            "input": "latent_upscale.scale",
+            "widget": 3
+          },
+          "help": "Target latent scale. The node favours nearby exact aspect ratios.",
+          "minimum": 1,
+          "maximum": 4,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "140.latent_upscale",
+              "values": [
+                "H3 latent 3D"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Offload latent upscaler",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "latent_upscale.offload",
+            "widget": 4
+          },
+          "help": "Move the latent upscaler out of GPU memory when finished.",
+          "conditions": [
+            {
+              "field": "140.latent_upscale",
+              "values": [
+                "H3 latent 3D"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Pixel upscale",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale",
+            "widget": 5
+          },
+          "help": "Upscale decoded frames using SeedVR2 or the RTX Video Super Resolution mode.",
+          "options": [
+            "off",
+            "SeedVR2",
+            "RTX Video Super Resolution",
+            "RTX Video Super Resolution · target size"
+          ]
+        },
+        {
+          "label": "SeedVR2 diffusion model",
+          "section": "Enhance Settings",
+          "kind": "text",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.dit"
+          },
+          "help": "Diffusion model used by SeedVR2 to upscale decoded video.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "SeedVR2 VAE",
+          "section": "Enhance Settings",
+          "kind": "text",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.vae"
+          },
+          "help": "VAE used by SeedVR2 during pixel upscaling.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Pixel scale",
+          "section": "Enhance Settings",
+          "kind": "decimal",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.scale"
+          },
+          "help": "Multiplier for decoded frame dimensions.",
+          "minimum": 1,
+          "maximum": 4,
+          "step": 0.05,
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2",
+                "RTX Video Super Resolution"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "SeedVR2 colour correction",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.color_correction"
+          },
+          "help": "Correct colours against the source after upscaling.",
+          "options": [
+            "lab",
+            "wavelet",
+            "adain",
+            "none"
+          ],
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "SeedVR2 seed",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.seed"
+          },
+          "help": "Non-negative seed used by the SeedVR2 upscaler.",
+          "minimum": 0,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Chunk SeedVR2",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.chunked"
+          },
+          "help": "Split the latent in time to use less memory.",
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "SeedVR2 overlap",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.temporal_overlap"
+          },
+          "help": "Frames shared among SeedVR2 chunks.",
+          "minimum": 0,
+          "maximum": 64,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "SeedVR2"
+              ]
+            },
+            {
+              "field": "140.pixel_upscale.chunked",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Target width",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.width",
+            "widget": 6
+          },
+          "help": "Final frame width. A target with a different shape can stretch the image.",
+          "minimum": 64,
+          "maximum": 8192,
+          "step": 8,
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "RTX Video Super Resolution · target size"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Target height",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.height",
+            "widget": 7
+          },
+          "help": "Final frame height. A target with a different shape can stretch the image.",
+          "minimum": 64,
+          "maximum": 8192,
+          "step": 8,
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "RTX Video Super Resolution · target size"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RTX VSR quality",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "pixel_upscale.quality",
+            "widget": 8
+          },
+          "help": "Higher quality costs more processing. High-bitrate modes require the relevant NVIDIA VFX nodes.",
+          "options": [
+            "LOW",
+            "MEDIUM",
+            "HIGH",
+            "ULTRA",
+            "HIGHBITRATE_LOW",
+            "HIGHBITRATE_MEDIUM",
+            "HIGHBITRATE_HIGH",
+            "HIGHBITRATE_ULTRA"
+          ],
+          "conditions": [
+            {
+              "field": "140.pixel_upscale",
+              "values": [
+                "RTX Video Super Resolution",
+                "RTX Video Super Resolution · target size"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Frame interpolation",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "interpolation",
+            "widget": 9
+          },
+          "help": "Create in-between frames to increase playback frame rate.",
+          "options": [
+            "off",
+            "RIFE / FILM",
+            "RTX Frame Generation"
+          ]
+        },
+        {
+          "label": "Interpolation model",
+          "section": "Enhance Settings",
+          "kind": "text",
+          "address": {
+            "node": "140",
+            "input": "interpolation.model",
+            "widget": 10
+          },
+          "help": "Model filename used by RIFE or FILM.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "140.interpolation",
+              "values": [
+                "RIFE / FILM"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Frame rate multiplier",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "interpolation.multiplier",
+            "widget": 11
+          },
+          "help": "Multiply the output frame rate by this factor.",
+          "minimum": 2,
+          "maximum": 16,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.interpolation",
+              "values": [
+                "RIFE / FILM",
+                "RTX Frame Generation"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "RTX interpolation quality",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "interpolation.mode"
+          },
+          "help": "RTX frame generation quality mode.",
+          "options": [
+            "LOW",
+            "MEDIUM",
+            "HIGH"
+          ],
+          "conditions": [
+            {
+              "field": "140.interpolation",
+              "values": [
+                "RTX Frame Generation"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Detect hard cuts",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "interpolation.shot_change_detection"
+          },
+          "help": "Avoid blending frames from opposite sides of a hard cut during RTX frame generation.",
+          "conditions": [
+            {
+              "field": "140.interpolation",
+              "values": [
+                "RTX Frame Generation"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Trim interpolation padding",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "trim_interpolation_pad",
+            "widget": 12
+          },
+          "help": "Keep the natural interpolation length without repeating the last frame.",
+          "conditions": [
+            {
+              "field": "140.interpolation",
+              "values": [
+                "RIFE / FILM",
+                "RTX Frame Generation"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "HDR transfer",
+          "section": "Enhance Settings",
+          "kind": "choice",
+          "address": {
+            "node": "140",
+            "input": "hdr",
+            "widget": 13
+          },
+          "help": "Apply RTX Video HDR and encode 10-bit HEVC.",
+          "options": [
+            "off",
+            "HLG",
+            "PQ"
+          ]
+        },
+        {
+          "label": "HDR contrast",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "hdr.contrast"
+          },
+          "help": "Contrast adjustment for HDR conversion.",
+          "minimum": 0,
+          "maximum": 200,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.hdr",
+              "values": [
+                "HLG",
+                "PQ"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "HDR saturation",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "hdr.saturation"
+          },
+          "help": "Saturation adjustment for HDR conversion.",
+          "minimum": 0,
+          "maximum": 200,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.hdr",
+              "values": [
+                "HLG",
+                "PQ"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "HDR middle grey",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "hdr.middle_gray"
+          },
+          "help": "Middle-grey adjustment for HDR conversion.",
+          "minimum": 10,
+          "maximum": 100,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.hdr",
+              "values": [
+                "HLG",
+                "PQ"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "HDR peak nits",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "hdr.luminance"
+          },
+          "help": "Target peak luminance in nits.",
+          "minimum": 400,
+          "maximum": 2000,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "140.hdr",
+              "values": [
+                "HLG",
+                "PQ"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "HDR debanding",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "hdr.debanding"
+          },
+          "help": "Use the HDR conversion’s gradient debanding.",
+          "conditions": [
+            {
+              "field": "140.hdr",
+              "values": [
+                "HLG",
+                "PQ"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Frames per chunk",
+          "section": "Enhance Settings",
+          "kind": "integer",
+          "address": {
+            "node": "140",
+            "input": "chunk_frames",
+            "widget": 14
+          },
+          "help": "Decoded frames processed at a time by post-processing and the encoder.",
+          "tip": "Use smaller chunks to reduce container RAM pressure.",
+          "minimum": 8,
+          "maximum": 512,
+          "step": 1
+        },
+        {
+          "label": "Interpolate before RTX VSR",
+          "section": "Enhance Settings",
+          "kind": "toggle",
+          "address": {
+            "node": "140",
+            "input": "interpolate_first",
+            "widget": 15
+          },
+          "help": "Generate in-between frames at the smaller size before RTX upscaling. SeedVR2 still runs first."
+        },
+        {
+          "label": "Selection",
+          "section": "Enhance",
+          "kind": "text",
+          "address": {
+            "node": "81",
+            "input": "selection",
+            "widget": 0
+          },
+          "help": "Use all, or a comma-separated set of shot numbers and ranges."
+        },
+        {
+          "label": "Existing enhancements",
+          "section": "Enhance",
+          "kind": "choice",
+          "address": {
+            "node": "81",
+            "input": "if_exists",
+            "widget": 3
+          },
+          "help": "Choose whether to stop, keep an existing enhancement, or move it aside to replace it.",
+          "options": [
+            "error",
+            "skip",
+            "replace"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "assembly",
+      "title": "Assemble",
+      "summary": "Select takes, join their pictures and sound, and export the scene.",
+      "fields": [
+        {
+          "label": "Source takes",
+          "section": "Assemble",
+          "kind": "choice",
+          "address": {
+            "node": "86",
+            "input": "source",
+            "widget": 0
+          },
+          "help": "Auto uses enhanced takes when every selected take has one. Original and enhanced select an explicit source.",
+          "options": [
+            "auto",
+            "original",
+            "enhanced"
+          ]
+        },
+        {
+          "label": "Selection",
+          "section": "Assemble",
+          "kind": "text",
+          "address": {
+            "node": "86",
+            "input": "selection",
+            "widget": 1
+          },
+          "help": "Use all, or a comma-separated set of shot numbers and ranges."
+        },
+        {
+          "label": "Movie filename prefix",
+          "section": "Assemble",
+          "kind": "text",
+          "address": {
+            "node": "86",
+            "input": "filename_prefix",
+            "widget": 3
+          },
+          "help": "Name the assembled movie within the run folder."
+        },
+        {
+          "label": "Seamless joins",
+          "section": "Assemble",
+          "kind": "toggle",
+          "address": {
+            "node": "86",
+            "input": "seamless",
+            "widget": 4
+          },
+          "help": "Trim unused overlap frames at relay seams when assembling takes."
+        },
+        {
+          "label": "Embed workflow metadata",
+          "section": "Assemble",
+          "kind": "toggle",
+          "address": {
+            "node": "86",
+            "input": "embed_metadata",
+            "widget": 5
+          },
+          "help": "Attach workflow and prompt metadata to the movie."
+        },
+        {
+          "label": "Codec",
+          "section": "Assemble",
+          "kind": "choice",
+          "address": {
+            "node": "86",
+            "input": "codec",
+            "widget": 6
+          },
+          "help": "ProRes writes MOV. H.264 and H.265 write MP4; HDR requires 10-bit HEVC.",
+          "options": [
+            "h264",
+            "h265",
+            "prores"
+          ]
+        },
+        {
+          "label": "Normalise loudness",
+          "section": "Assemble",
+          "kind": "toggle",
+          "address": {
+            "node": "86",
+            "input": "loudnorm",
+            "widget": 8
+          },
+          "help": "Normalise each take to −16 LUFS before joining."
+        },
+        {
+          "label": "Write comparison movie",
+          "section": "Assemble",
+          "kind": "toggle",
+          "address": {
+            "node": "86",
+            "input": "compare",
+            "widget": 9
+          },
+          "help": "Also make a side-by-side original and enhanced version when assembly can compare them."
+        },
+        {
+          "label": "Delete latents after assembly",
+          "section": "Assemble",
+          "kind": "toggle",
+          "address": {
+            "node": "86",
+            "input": "delete_latents",
+            "widget": 10
+          },
+          "help": "Delete the selected intermediate latents only after a successful assembly. Further enhancement then requires regenerating them."
+        },
+        {
+          "label": "Production slate frames",
+          "section": "Assemble",
+          "kind": "integer",
+          "address": {
+            "node": "86",
+            "input": "slate_frames",
+            "widget": 11
+          },
+          "help": "Prepend the workflow slate with silent audio for this number of frames.",
+          "tip": "Use 0 for a clean export or 24 frames for a one-second slate at 24 fps.",
+          "minimum": 0,
+          "maximum": 600,
+          "step": 1
+        }
+      ]
+    },
+    {
+      "id": "plates",
+      "title": "GPT Image",
+      "summary": "Generate still plates or keyframes as a separate output or use GPT Image Only. The connected server handles its own API credentials and billing. The edit-image, mask, and markup sockets are unconnected.",
+      "fields": [
+        {
+          "label": "Include GPT Image output",
+          "section": "GPT Image",
+          "kind": "branch",
+          "key": "gptImage",
+          "help": "Run the independent still-image branch with the take. The GPT Image Only action runs just this branch."
+        },
+        {
+          "label": "Image prompt",
+          "section": "GPT Image",
+          "kind": "multiline",
+          "address": {
+            "node": "111",
+            "input": "prompt",
+            "widget": 0
+          },
+          "help": "Describe the plate or keyframe to make. With no image connected, this node generates from text.",
+          "tip": "In ComfyUI, the first attached image is the one edited and later images serve as references. A mask or transparent markup must match the first image.",
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Image model",
+          "section": "GPT Image",
+          "kind": "choice",
+          "address": {
+            "node": "111",
+            "input": "model",
+            "widget": 1
+          },
+          "help": "Sunburst is for detailed work; Flare is for fast iteration.",
+          "options": [
+            "gpt-image-2.6-sunburst",
+            "gpt-image-2.6-flare"
+          ],
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Width",
+          "section": "GPT Image",
+          "kind": "integer",
+          "address": {
+            "node": "111",
+            "input": "width",
+            "widget": 2
+          },
+          "help": "Width in pixels, in multiples of 16. A 1440 × 2560 canvas is exactly 9:16. Set both dimensions to zero to use automatic size.",
+          "minimum": 0,
+          "maximum": 3840,
+          "step": 16,
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Height",
+          "section": "GPT Image",
+          "kind": "integer",
+          "address": {
+            "node": "111",
+            "input": "height",
+            "widget": 3
+          },
+          "help": "Height in pixels, in multiples of 16. A 1440 × 2560 canvas is exactly 9:16. Set both dimensions to zero to use automatic size.",
+          "minimum": 0,
+          "maximum": 3840,
+          "step": 16,
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Image quality",
+          "section": "GPT Image",
+          "kind": "choice",
+          "address": {
+            "node": "111",
+            "input": "quality",
+            "widget": 4
+          },
+          "help": "Choose visual quality for the requested still. Higher quality can use more output tokens.",
+          "options": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "auto"
+          ],
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Planning effort",
+          "section": "GPT Image",
+          "kind": "choice",
+          "address": {
+            "node": "111",
+            "input": "complexity",
+            "widget": 5
+          },
+          "help": "Choose how much the image model plans before generating. Lower effort suits a narrow edit.",
+          "options": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Background",
+          "section": "GPT Image",
+          "kind": "choice",
+          "address": {
+            "node": "111",
+            "input": "background",
+            "widget": 6
+          },
+          "help": "Choose automatic, opaque, or transparent output. The transparent result has an alpha channel.",
+          "options": [
+            "auto",
+            "opaque",
+            "transparent"
+          ],
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Moderation setting",
+          "section": "GPT Image",
+          "kind": "choice",
+          "address": {
+            "node": "111",
+            "input": "moderation",
+            "widget": 7
+          },
+          "help": "Provider moderation preference for the existing image workflow. The image service applies its own rules.",
+          "options": [
+            "low",
+            "auto"
+          ],
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Image count",
+          "section": "GPT Image",
+          "kind": "integer",
+          "address": {
+            "node": "111",
+            "input": "count",
+            "widget": 8
+          },
+          "help": "Number of images requested. Each newly generated image can be billed by the connected service.",
+          "minimum": 1,
+          "maximum": 10,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Take number",
+          "section": "GPT Image",
+          "kind": "integer",
+          "address": {
+            "node": "111",
+            "input": "take",
+            "widget": 9
+          },
+          "help": "Change this to request a new attempt. An identical request reuses its saved image when the server still has it.",
+          "tip": "Keep the same take number to reopen the existing plate. Increase it when you want a new variation.",
+          "minimum": 1,
+          "maximum": 9999,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Image filename prefix",
+          "section": "GPT Image",
+          "kind": "text",
+          "address": {
+            "node": "111",
+            "input": "filename_prefix",
+            "widget": 10
+          },
+          "help": "Folder and filename prefix under the server’s output area.",
+          "conditions": [
+            {
+              "field": "gptImage",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "monitoring",
+      "title": "Previews & Completion",
+      "summary": "Choose what you see while the server renders and how you’re alerted when a run finishes.",
+      "fields": [
+        {
+          "label": "Enable live generation preview",
+          "section": "Live Generation Preview",
+          "kind": "branch",
+          "key": "generationPreview",
+          "help": "Show the generation preview in ConceptStudio while the connected server samples. The Mac can display stills and play MP4 or animated WebP previews silently."
+        },
+        {
+          "label": "Preview resolution",
+          "section": "Live Generation Preview",
+          "kind": "integer",
+          "address": {
+            "node": "190",
+            "input": "max_resolution",
+            "widget": 0
+          },
+          "help": "Maximum side length of a preview frame in pixels. Zero uses full sampler resolution.",
+          "minimum": 0,
+          "maximum": 8192,
+          "step": 8,
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview JPEG quality",
+          "section": "Live Generation Preview",
+          "kind": "integer",
+          "address": {
+            "node": "190",
+            "input": "jpeg_quality",
+            "widget": 1
+          },
+          "help": "Image quality used by the live preview transport.",
+          "minimum": 30,
+          "maximum": 100,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Suppress default preview",
+          "section": "Live Generation Preview",
+          "kind": "toggle",
+          "address": {
+            "node": "190",
+            "input": "suppress_default_preview",
+            "widget": 2
+          },
+          "help": "Suppress the default sampler overlay when this node’s preview is active.",
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview frames",
+          "section": "Live Generation Preview",
+          "kind": "integer",
+          "address": {
+            "node": "190",
+            "input": "preview_frames",
+            "widget": 3
+          },
+          "help": "Number of preview frames taken from each sampling step. More than one enables a moving preview.",
+          "tip": "Use one frame for a quick look. This setting only affects the live preview.",
+          "minimum": 1,
+          "maximum": 1024,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview frame rate",
+          "section": "Live Generation Preview",
+          "kind": "integer",
+          "address": {
+            "node": "190",
+            "input": "preview_fps",
+            "widget": 4
+          },
+          "help": "Playback frame rate for animated previews. Ignored when the preview uses real-time decoded audio.",
+          "minimum": 1,
+          "maximum": 60,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Tiny preview VAE",
+          "section": "Live Generation Preview",
+          "kind": "text",
+          "address": {
+            "node": "190",
+            "input": "tiny_vae",
+            "widget": 5
+          },
+          "help": "Optional approximate VAE for true-colour live previews. Enter none to leave the override off.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "generationPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Enable live enhancement preview",
+          "section": "Live Enhancement Preview",
+          "kind": "branch",
+          "key": "enhancementPreview",
+          "help": "Show the enhancement preview in ConceptStudio while the connected server samples. The Mac can display stills and play MP4 or animated WebP previews silently."
+        },
+        {
+          "label": "Preview resolution",
+          "section": "Live Enhancement Preview",
+          "kind": "integer",
+          "address": {
+            "node": "191",
+            "input": "max_resolution",
+            "widget": 0
+          },
+          "help": "Maximum side length of a preview frame in pixels. Zero uses full sampler resolution.",
+          "minimum": 0,
+          "maximum": 8192,
+          "step": 8,
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview JPEG quality",
+          "section": "Live Enhancement Preview",
+          "kind": "integer",
+          "address": {
+            "node": "191",
+            "input": "jpeg_quality",
+            "widget": 1
+          },
+          "help": "Image quality used by the live preview transport.",
+          "minimum": 30,
+          "maximum": 100,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Suppress default preview",
+          "section": "Live Enhancement Preview",
+          "kind": "toggle",
+          "address": {
+            "node": "191",
+            "input": "suppress_default_preview",
+            "widget": 2
+          },
+          "help": "Suppress the default sampler overlay when this node’s preview is active.",
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview frames",
+          "section": "Live Enhancement Preview",
+          "kind": "integer",
+          "address": {
+            "node": "191",
+            "input": "preview_frames",
+            "widget": 3
+          },
+          "help": "Number of preview frames taken from each sampling step. More than one enables a moving preview.",
+          "tip": "Use one frame for a quick look. This setting only affects the live preview.",
+          "minimum": 1,
+          "maximum": 1024,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Preview frame rate",
+          "section": "Live Enhancement Preview",
+          "kind": "integer",
+          "address": {
+            "node": "191",
+            "input": "preview_fps",
+            "widget": 4
+          },
+          "help": "Playback frame rate for animated previews. Ignored when the preview uses real-time decoded audio.",
+          "minimum": 1,
+          "maximum": 60,
+          "step": 1,
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Tiny preview VAE",
+          "section": "Live Enhancement Preview",
+          "kind": "text",
+          "address": {
+            "node": "191",
+            "input": "tiny_vae",
+            "widget": 5
+          },
+          "help": "Optional approximate VAE for true-colour live previews. Enter none to leave the override off.",
+          "tip": "Enter a filename available on the connected ComfyUI server.",
+          "conditions": [
+            {
+              "field": "enhancementPreview",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Enable completion notification",
+          "section": "Completion",
+          "kind": "branch",
+          "key": "notifications",
+          "help": "Enable completion alerts for this run. Choose which alerts you want below."
+        },
+        {
+          "label": "Completion notification",
+          "section": "Completion",
+          "kind": "toggle",
+          "address": {
+            "node": "87",
+            "input": "browser_notification",
+            "widget": 0
+          },
+          "help": "Show a macOS notification when the run finishes if you’ve allowed ConceptStudio notifications. Also sets the ComfyUI browser notification option.",
+          "conditions": [
+            {
+              "field": "notifications",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "Completion chime",
+          "section": "Completion",
+          "kind": "toggle",
+          "address": {
+            "node": "87",
+            "input": "sound",
+            "widget": 1
+          },
+          "help": "Play a chime in ConceptStudio when the run finishes. Also sets the ComfyUI browser chime option.",
+          "conditions": [
+            {
+              "field": "notifications",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "ntfy topic",
+          "section": "Completion",
+          "kind": "text",
+          "address": {
+            "node": "87",
+            "input": "ntfy_topic",
+            "widget": 2
+          },
+          "help": "Optional topic for a push message. Leave empty to skip phone notifications.",
+          "conditions": [
+            {
+              "field": "notifications",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        },
+        {
+          "label": "ntfy server",
+          "section": "Completion",
+          "kind": "text",
+          "address": {
+            "node": "87",
+            "input": "ntfy_server",
+            "widget": 3
+          },
+          "help": "Server that receives the completion push. Used only when a topic is set.",
+          "conditions": [
+            {
+              "field": "notifications",
+              "values": [
+                "true"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

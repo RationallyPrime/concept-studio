@@ -7,17 +7,37 @@ private struct CockpitReceipt: Codable {
     var promptID: String?
     let server: URL
     var movieExtension: String?
+    var outputExtensions: [String]?
+    var stage: H3CockpitGraph.Stage?
+    var validating: Bool?
+    var notify: Bool?
+    var chime: Bool?
+    var summary: String?
+    var submissionWarning: String?
 }
 
 @MainActor @Observable
 final class H3CockpitRun {
     let project: URL
+    let demo: Bool
     var server: String
     var inputs: H3CockpitGraph.Inputs?
+    private(set) var catalog: H3CockpitCatalog?
+    var selectedStationID = "prompts"
+    private var fieldsByID: [String: H3CockpitField] = [:]
+    private(set) var edits: [String: JSONValue] = [:]
+    private(set) var loadingServer = false
+    private(set) var connectedServer: String?
+    private var serverChoices = CockpitPodCatalog()
+    let liveFeed = H3CockpitLiveFeed()
+    var availableLoRAs: [String] {
+        connectedServer == server ? serverChoices.loras : []
+    }
+
     var status = ""
     var problem = ""
     private(set) var working = false
-    private var graph: H3CockpitGraph?
+    var graph: H3CockpitGraph?
     private var receipt: CockpitReceipt?
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     private var detached = false
@@ -30,16 +50,35 @@ final class H3CockpitRun {
         project: URL,
         preferences: UserDefaults,
         session: URLSession = .shared,
-        graphURL: URL = H3CockpitGraph.fileURL
+        graphURL: URL = H3CockpitGraph.fileURL,
+        demo: Bool = false
     ) {
+        self.demo = demo
         self.graphURL = graphURL
         self.project = project
         self.preferences = preferences
         self.session = session
-        server = preferences.string(forKey: Self.serverKey) ?? ""
-        if FileManager.default.fileExists(atPath: graphURL.path) {
-            do { try setGraph(H3CockpitGraph.load(from: graphURL)) } catch { problem = error.localizedDescription }
-        }
+        server = demo ? "" : preferences.string(forKey: Self.serverKey) ?? ""
+        do {
+            let loaded = try H3CockpitCatalog.load()
+            catalog = loaded
+            for field in loaded.fields {
+                fieldsByID[field.id] = field
+            }
+            try setGraph(H3CockpitGraph.bundled())
+            if FileManager.default.fileExists(atPath: settingsURL.path),
+               let stored = try JSONValue(parsing: Data(contentsOf: settingsURL)).objectValue {
+                edits = Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
+            }
+            let source = edits["defaultSource"]?.stringValue
+            let preset = source == "project" ? projectPresetURL : graphURL
+            if !demo, source != "bundled", FileManager.default.fileExists(atPath: preset.path) {
+                try setGraph(H3CockpitGraph.load(from: preset))
+            }
+            for field in loaded.fields {
+                if let value = edits[field.id] { applyCoreValue(value, to: field) }
+            }
+        } catch { problem = error.localizedDescription }
         if FileManager.default.fileExists(atPath: receiptURL.path) {
             do {
                 receipt = try JSONDecoder().decode(CockpitReceipt.self, from: Data(contentsOf: receiptURL))
@@ -49,7 +88,7 @@ final class H3CockpitRun {
     }
 
     var hasPending: Bool {
-        receipt != nil && receipt?.movieExtension == nil
+        receipt != nil && receipt?.movieExtension == nil && receipt?.outputExtensions == nil
     }
 
     var promptID: String? {
@@ -60,18 +99,34 @@ final class H3CockpitRun {
         hasPending ? receipt?.server.absoluteString : nil
     }
 
+    var outputs: [URL] {
+        guard let receipt else { return [] }
+        let extensions = receipt.outputExtensions ?? receipt.movieExtension.map { [$0] } ?? []
+        return extensions.enumerated().compactMap { index, ext in
+            guard ["mp4", "mov", "png", "webp", "jpg", "jpeg"].contains(ext) else { return nil }
+            return movieURL(id: receipt.takeID, ext: ext, index: index)
+        }
+    }
+
     var movie: URL? {
-        guard let receipt, let ext = receipt.movieExtension,
-              ["mp4", "mov"].contains(ext) else { return nil }
-        return movieURL(id: receipt.takeID, ext: ext)
+        outputs.first(where: { CockpitComfyClient.isMovie($0.lastPathComponent) })
+    }
+
+    var lastReport: String? {
+        receipt?.summary
+    }
+
+    private var settingsURL: URL {
+        project.appendingPathComponent(".conceptstudio/cockpit/controls.json")
     }
 
     private var receiptURL: URL {
         project.appendingPathComponent(".conceptstudio/cockpit/latest.json")
     }
 
-    private func movieURL(id: UUID, ext: String) -> URL {
-        project.appendingPathComponent("renders/cockpit").appendingPathComponent(id.uuidString)
+    private func movieURL(id: UUID, ext: String, index: Int = 0) -> URL {
+        let basename = index == 0 ? id.uuidString : "\(id.uuidString)-\(index + 1)"
+        return project.appendingPathComponent("renders/cockpit").appendingPathComponent(basename)
             .appendingPathExtension(ext)
     }
 
@@ -80,44 +135,91 @@ final class H3CockpitRun {
         inputs = graph.defaults
     }
 
+    private var projectPresetURL: URL {
+        project.appendingPathComponent(".conceptstudio/cockpit/preset.json")
+    }
+
     func installGraph(_ source: URL) {
+        guard !working, !hasPending, !demo else { return }
         do {
-            try setGraph(H3CockpitGraph.install(from: source, to: graphURL))
+            try setGraph(H3CockpitGraph.install(from: source, to: projectPresetURL))
+            edits = ["defaultSource": .string("project")]
+            try persistEdits()
+            problem = ""
+        } catch { problem = error.localizedDescription }
+    }
+
+    func restoreBuiltIn() {
+        guard !working, !hasPending else { return }
+        do {
+            try setGraph(H3CockpitGraph.bundled())
+            edits = ["defaultSource": .string("bundled")]
+            try persistEdits()
             problem = ""
         } catch { problem = error.localizedDescription }
     }
 
     func render() {
-        guard !working, !hasPending, let inputs, let graph else { return }
+        guard !demo, !loadingServer, !working, !hasPending, let inputs, let graph else { return }
         do {
             let (url, client) = try connection()
-            let prompt = try graph.prompt(for: inputs)
-            if let existing = try readReceipt(), existing.movieExtension == nil {
+            let stage = stage
+            if stage != .gptImageOnly, branches.contains(.gptImage),
+               value(forID: "15.validate_only")?.boolValue == true {
+                throw StudioError
+                    .message(
+                        "Turn off GPT Image before validating video stages. Generating a plate can incur a charge."
+                    )
+            }
+            let prompt = try graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides)
+            if let existing = try readReceipt(), existing.movieExtension == nil, existing.outputExtensions == nil {
                 receipt = existing
                 throw StudioError.message("Check the existing take before submitting another.")
             }
             // Persist the attempt before the POST. A reopened project can see it while the reply is in flight.
-            let attempt = CockpitReceipt(takeID: UUID(), server: url)
+            let attempt = CockpitReceipt(
+                takeID: UUID(),
+                server: url,
+                stage: stage,
+                validating: prompt["15"]?.objectValue?["inputs"]?
+                    .objectValue?["validate_only"]?.boolValue,
+                notify: prompt["87"]?.objectValue?["inputs"]?
+                    .objectValue?["browser_notification"]?.boolValue,
+                chime: prompt["87"]?.objectValue?["inputs"]?.objectValue?["sound"]?.boolValue
+            )
             try save(attempt)
             receipt = attempt
             preferences.set(url.absoluteString, forKey: Self.serverKey)
             start("Submitting take…") {
-                let id = try await client.submit(graph: prompt)
+                if self.session === URLSession.shared {
+                    await H3CockpitCompletion.prepareNotifications(enabled: attempt.notify == true)
+                }
+                let submission: CockpitSubmission
+                do {
+                    submission = try await client.submit(graph: prompt, clientID: attempt.takeID)
+                } catch let rejection as CockpitPromptRejection {
+                    try self.requireCurrent(attempt)
+                    try self.removeReceipt()
+                    throw rejection
+                }
+                let id = submission.id
                 try self.requireCurrent(attempt)
                 var job = attempt
                 job.promptID = id
+                job.submissionWarning = submission.warning
                 self.receipt = job
                 try self.save(job)
+                if stage != .gptImageOnly { self.advanceCounters(for: prompt) }
                 if !self.detached { try await self.follow(job, promptID: id, client: client) }
             }
         } catch { problem = error.localizedDescription }
     }
 
     func resume() {
-        guard !working, hasPending else { return }
+        guard !demo, !working, hasPending else { return }
         do {
             if receipt?.promptID == nil { receipt = try readReceipt() }
-            guard let job = receipt, job.movieExtension == nil else { status = ""; return }
+            guard let job = receipt, hasPending else { status = ""; return }
             guard let id = job.promptID else {
                 throw StudioError
                     .message(
@@ -163,33 +265,76 @@ final class H3CockpitRun {
 
     private func follow(_ job: CockpitReceipt, promptID: String, client: CockpitComfyClient) async throws {
         status = "Waiting for ComfyUI to finish the take…"
+        if session === URLSession.shared, job.stage != nil { liveFeed.start(
+            server: job.server,
+            clientID: job.takeID,
+            promptID: promptID
+        ) }
+        defer { liveFeed.stop() }
         while !detached {
             try Task.checkCancellation()
-            switch try await client.history(promptID: promptID) {
+            switch try await client.history(
+                promptID: promptID,
+                outputNode: (job.stage ?? .all).outputNodeID,
+                validating: job.validating == true,
+                keepStageOutputs: true
+            ) {
             case .pending: try await Task.sleep(for: .seconds(3))
+            case let .partial(files, reason, runNumber):
+                try await finish(job, files: files, summary: reason, client: client, runNumber: runNumber)
+                problem = [reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n")
+                return
             case let .failed(reason):
                 try requireCurrent(job)
                 try removeReceipt()
-                throw StudioError.message(reason)
+                throw StudioError.message([reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n"))
             case let .completed(output):
-                status = "Saving movie to the project…"
-                let ext = (output.filename as NSString).pathExtension.lowercased()
-                let destination = movieURL(id: job.takeID, ext: ext)
-                try FileManager.default.createDirectory(
-                    at: destination.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                if !FileManager.default.fileExists(atPath: destination.path) {
-                    try await client.download(output, to: destination)
-                }
-                var finished = job
-                finished.movieExtension = ext
-                try requireCurrent(job)
-                try save(finished)
-                receipt = finished
-                status = "Take saved in renders/cockpit."
+                try await finish(job, files: [output], summary: "", client: client)
+                return
+            case let .stageOutput(files, message, runNumber):
+                try await finish(job, files: files, summary: message, client: client, runNumber: runNumber)
                 return
             }
+        }
+    }
+
+    private func finish(
+        _ job: CockpitReceipt,
+        files: [CockpitComfyMovie],
+        summary: String,
+        client: CockpitComfyClient,
+        runNumber: Int? = nil
+    ) async throws {
+        var finished = job
+        var extensions: [String] = []
+        for (index, file) in files.enumerated() {
+            status = "Saving result \(index + 1) of \(files.count)…"
+            let ext = (file.filename as NSString).pathExtension.lowercased()
+            let destination = movieURL(id: job.takeID, ext: ext, index: index)
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            if !FileManager.default.fileExists(atPath: destination.path) { try await client.download(
+                file,
+                to: destination
+            ) }
+            extensions.append(ext)
+        }
+        finished.outputExtensions = extensions
+        let report = [job.submissionWarning, summary.isEmpty ? nil : summary].compactMap(\.self).joined(separator: "\n")
+        finished.summary = report.isEmpty ? nil : report
+        if let warning = job.submissionWarning { problem = warning }
+        try requireCurrent(job)
+        if let runNumber, let field = fieldsByID["15.run_number"],
+           value(forID: "runNumberBehavior")?.stringValue == "fixed" {
+            setValue(.int(runNumber), for: field)
+        }
+        try save(finished)
+        receipt = finished
+        status = extensions.isEmpty ? "Stage finished on the pod." : "Saved in renders/cockpit."
+        if session === URLSession.shared {
+            await H3CockpitCompletion.announce(notifications: job.notify == true, sound: job.chime == true)
         }
     }
 
@@ -230,5 +375,167 @@ final class H3CockpitRun {
     func detach() {
         detached = true
         pause()
+    }
+}
+
+extension H3CockpitRun {
+    var stage: H3CockpitGraph.Stage {
+        edits["stage"]?.stringValue.flatMap(H3CockpitGraph.Stage.init(rawValue:)) ?? .all
+    }
+
+    func selectStage(_ stage: H3CockpitGraph.Stage) {
+        if let field = fieldsByID["stage"] { setValue(.string(stage.rawValue), for: field) }
+    }
+
+    var branches: Set<H3CockpitGraph.Branch> {
+        Set(H3CockpitGraph.Branch.allCases.filter { branch in
+            edits[branch.rawValue]?.boolValue ?? H3CockpitGraph.defaultBranches.contains(branch)
+        })
+    }
+
+    private var overrides: H3CockpitGraph.Overrides {
+        var result: H3CockpitGraph.Overrides = [:]
+        for (id, value) in edits {
+            if let address = fieldsByID[id]?.address { result[address] = value }
+        }
+        return result
+    }
+
+    func value(for field: H3CockpitField) -> JSONValue? {
+        if let address = field.address { return graph?.value(at: address, overrides: overrides) }
+        if field.id == "gptImage", stage == .gptImageOnly { return .bool(true) }
+        if let edited = edits[field.id] { return edited }
+        if field.kind == .stage { return .string(stage.rawValue) }
+        if field.kind == .branch { return .bool(branches.contains { $0.rawValue == field.id }) }
+        if field.id.hasSuffix("Behavior") { return .string("fixed") }
+        return nil
+    }
+
+    func field(_ id: String) -> H3CockpitField? {
+        fieldsByID[id]
+    }
+
+    func isVisible(_ field: H3CockpitField) -> Bool {
+        (field.conditions ?? []).allSatisfy { $0.matches(value(forID: $0.field)) }
+    }
+
+    func value(forID id: String) -> JSONValue? {
+        fieldsByID[id].flatMap(value(for:))
+    }
+
+    func setValue(_ newValue: JSONValue, for field: H3CockpitField) {
+        if field.kind == .choice, value(for: field) != newValue {
+            // Switching presets selects its own dependent values, even before the pod inventory is loaded.
+            for key in Array(edits.keys) where key.hasPrefix(field.id + ".") {
+                edits.removeValue(forKey: key)
+            }
+            if let address = field.address, let choice = newValue.stringValue, connectedServer == server,
+               let saved = serverChoices
+                   .variants[H3CockpitGraph.stationNodeClasses[address.node] ?? ""]?[address.input]?[choice] {
+                for (key, defaultValue) in saved.pairs {
+                    edits[field.id + "." + key] = defaultValue
+                }
+            }
+        }
+        edits[field.id] = newValue
+        if let address = field.address, ["155.loras", "155.text"].contains(field.id), let graph {
+            do {
+                let pair = try graph.coupledLoRAValues(at: address, value: newValue, overrides: overrides)
+                for (key, synced) in pair {
+                    edits[key.node + "." + key.input] = synced
+                }
+                problem = ""
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+        if ["sparseAttention", "flexAttention"].contains(field.id), let enabled = newValue.boolValue {
+            edits[field.id == "sparseAttention" ? "flexAttention" : "sparseAttention"] = .bool(!enabled)
+        }
+        applyCoreValue(newValue, to: field)
+        do { try persistEdits() } catch { problem = error.localizedDescription }
+    }
+
+    private func persistEdits() throws {
+        try AtomicFile.write(
+            JSONValue.object(JSONObject(edits.map { ($0.key, $0.value) })).pythonDumpsData(),
+            to: settingsURL
+        )
+    }
+
+    private func applyCoreValue(_ value: JSONValue, to field: H3CockpitField) {
+        switch field.id {
+        case "127.scene": if let text = value.stringValue { inputs?.scene = text }
+        case "18.seconds": if let seconds = value.doubleValue { inputs?.seconds = seconds }
+        case "27.shot_count": if let count = value.intValue { inputs?.shotCount = count }
+        case "29.value": if let seed = value.intValue { inputs?.seed = seed }
+        default: break
+        }
+    }
+
+    private func advanceCounters(for submittedGraph: JSONObject) {
+        let keys = [("seedBehavior", "29.value"), ("crfBehavior", "31.value"), ("runNumberBehavior", "15.run_number")]
+        for (behavior, id) in keys {
+            guard let nodeID = fieldsByID[id]?.address?.node, submittedGraph[nodeID] != nil,
+                  let policy = value(forID: behavior)?.stringValue, policy != "fixed",
+                  let field = catalog?.fields.first(where: { $0.id == id }),
+                  let current = value(for: field)?.intValue else { continue }
+            let low = Int(exactly: field.minimum ?? 0) ?? 0
+            let high = Int(exactly: field.maximum ?? Double(Int.max)) ?? Int.max
+            let next: Int
+            switch policy {
+            case "increment": next = current >= high ? low : current + 1
+            case "decrement": next = current <= low ? high : current - 1
+            case "randomize": next = Int.random(in: low ... high)
+            default: continue
+            }
+            setValue(.int(next), for: field)
+        }
+    }
+
+    func choices(for field: H3CockpitField) -> [String] {
+        if connectedServer == server, let address = field.address,
+           let name = H3CockpitGraph.stationNodeClasses[address.node] {
+            if let choices = serverChoices.options[name]?[address.input], !choices.isEmpty { return choices }
+            let parts = address.input.split(separator: ".", maxSplits: 1).map(String.init)
+            if parts.count == 2, let selected = value(forID: address.node + "." + parts[0])?.stringValue,
+               let choices = serverChoices.variantOptions[name]?[parts[0]]?[selected]?[parts[1]], !choices.isEmpty {
+                return choices
+            }
+        }
+        return field.options ?? []
+    }
+
+    func connect() async {
+        guard !demo, !loadingServer else { return }
+        loadingServer = true
+        defer { loadingServer = false }
+        do {
+            let address = server
+            let (url, client) = try connection()
+            let inventory = try await client.installedChoices(classes: Set(H3CockpitGraph.stationNodeClasses.values))
+            guard address == server, !detached else { return }
+            guard !inventory.options.isEmpty
+            else { throw StudioError.message("The server did not report any Cockpit nodes. Check the ComfyUI URL.")
+            }
+            serverChoices = inventory
+            connectedServer = address
+            preferences.set(url.absoluteString, forKey: Self.serverKey)
+            problem = ""
+        } catch { connectedServer = nil; problem = error.localizedDescription }
+    }
+
+    func upload(_ file: URL, for field: H3CockpitField) async {
+        guard !demo, !working, !loadingServer else { return }
+        loadingServer = true
+        defer { loadingServer = false }
+        do {
+            let address = server
+            let (_, client) = try connection()
+            let name = try await client.uploadInput(file)
+            guard address == server, !detached else { return }
+            setValue(.string(name), for: field)
+            problem = ""
+        } catch { problem = error.localizedDescription }
     }
 }

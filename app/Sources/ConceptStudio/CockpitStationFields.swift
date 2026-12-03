@@ -1,0 +1,282 @@
+import ConceptCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CockpitStationFields: View {
+    let session: StudioSession
+    @Bindable var run: H3CockpitRun
+    let station: H3CockpitStation
+    @State private var expanded = Set<String>()
+    @State private var filter = ""
+    private let deckFields = ["manualPrompts", "127.scene", "35.shots_json", "18.seconds", "27.shot_count", "29.value"]
+
+    private var sections: [String] {
+        station.fields.map(\.section).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if station.id == "prompts" {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let mode = run.field("manualPrompts") {
+                        HStack {
+                            Picker("Prompt source", selection: Binding(
+                                get: { run.branches.contains(.manualPrompts) },
+                                set: { run.setValue(.bool($0), for: mode) }
+                            )) {
+                                Text("Scene writer").tag(false)
+                                Text("My shot prompts").tag(true)
+                            }
+                            .pickerStyle(.segmented).fixedSize().disabled(run.working || run.hasPending)
+                            .help(mode.help)
+                            CockpitHelpButton(session: session, station: station, field: mode, value: run.value(for:))
+                        }
+                    }
+                    if let brief = run.field(run.branches.contains(.manualPrompts) ? "35.shots_json" : "127.scene") {
+                        control(brief)
+                    }
+                    if !run.branches.contains(.manualPrompts),
+                       let backend = run.value(forID: "127.backend")?.stringValue {
+                        Text(backend == "OpenRouter" ? "The pod sends this scene to its OpenRouter prompt writer."
+                            : "The prompt writer runs on the pod.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Divider()
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(["18.seconds", "27.shot_count", "29.value"], id: \.self) { id in
+                            if let field = run
+                                .field(id) { control(field).frame(maxWidth: .infinity, alignment: .leading) }
+                        }
+                    }
+                }
+                .padding(16).background(.background, in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.22)) }
+            }
+            if station.fields.count > 15 {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Find a control in " + station.title, text: $filter)
+                        .textFieldStyle(.plain)
+                    if !filter.isEmpty {
+                        Button("Clear search", systemImage: "xmark.circle.fill") { filter = "" }.labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(8).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            }
+            ForEach(sections, id: \.self) { section in
+                let fields = station.fields.filter {
+                    $0.section == section && (station.id != "prompts" || !deckFields.contains($0.id)) &&
+                        run.isVisible($0) && (filter.isEmpty || $0.label.localizedCaseInsensitiveContains(filter)
+                            || section.localizedCaseInsensitiveContains(filter))
+                }
+                if !fields.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            if expanded.contains(section) { expanded.remove(section) } else { expanded.insert(section) }
+                        } label: {
+                            HStack {
+                                Text(section).font(.headline)
+                                Spacer()
+                                Image(systemName: expanded.contains(section) || !filter
+                                    .isEmpty ? "chevron.down" : "chevron.right")
+                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                            .padding(12).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if expanded.contains(section) || !filter.isEmpty {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 14) { ForEach(fields) { field in control(field) } }
+                                .padding(14)
+                        }
+                    }
+                    .background(.background, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(.secondary.opacity(0.22)) }
+                }
+            }
+        }
+        .onAppear { if let first = sections.first, station.id != "prompts" { expanded.insert(first) } }
+    }
+
+    private func control(_ field: H3CockpitField) -> some View {
+        CockpitFieldEditor(session: session, station: station, field: field, run: run)
+    }
+}
+
+private struct CockpitFieldEditor: View {
+    let session: StudioSession
+    let station: H3CockpitStation
+    let field: H3CockpitField
+    @Bindable var run: H3CockpitRun
+    @State private var choosing = false
+
+    private var value: JSONValue? {
+        run.value(for: field)
+    }
+
+    private var locked: Bool {
+        run.working || run.hasPending || run.loadingServer
+    }
+
+    private var text: Binding<String> {
+        Binding(
+            get: { value?.stringValue ?? "" },
+            set: { run.setValue(.string($0), for: field) }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(field.label).font(.callout.weight(.medium))
+                CockpitHelpButton(session: session, station: station, field: field, value: run.value(for:))
+                Spacer(minLength: 4)
+                if field.kind == .branch || field.kind == .toggle {
+                    Toggle(field.label, isOn: Binding(
+                        get: { value?.boolValue ?? false },
+                        set: { run.setValue(.bool($0), for: field) }
+                    ))
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(locked)
+                }
+            }
+            editor.disabled(locked)
+        }
+        .help(field.help)
+    }
+
+    @ViewBuilder private var editor: some View {
+        switch field.kind {
+        case .toggle, .branch: EmptyView()
+        case .multiline:
+            TextEditor(text: text).font(.body).frame(minHeight: field.id == "127.scene" ? 80 : 55)
+                .padding(4).overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary.opacity(0.35)) }
+                .accessibilityLabel(field.label)
+        case .integer, .decimal:
+            CockpitNumberEditor(field: field, value: value, run: run)
+        case .stage:
+            Picker(field.label, selection: Binding(get: { run.stage }, set: { run.selectStage($0) })) {
+                ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { Text($0.title).tag($0) }
+            }.labelsHidden()
+        case .choice:
+            let choices = run.choices(for: field)
+            let list = text.wrappedValue.isEmpty || choices
+                .contains(text.wrappedValue) ? choices : [text.wrappedValue] + choices
+            if list.count > 35 || choices.isEmpty || field.allowsCustomOption == true {
+                namePicker
+            } else {
+                Picker(field.label, selection: text) {
+                    ForEach(list, id: \.self) { Text($0).tag($0) }
+                }.labelsHidden()
+            }
+        case .text: namePicker
+        case .image, .video, .audio:
+            HStack {
+                namePicker
+                Button("Upload…", systemImage: "arrow.up.doc") { upload() }
+                    .help("Choose a file on this Mac and upload it to the configured render pod.")
+                    .disabled(run.demo || run.server.isEmpty)
+            }
+        case .loras, .shotPrompts:
+            CockpitRowEditor(run: run, field: field)
+        }
+    }
+
+    private var namePicker: some View {
+        HStack {
+            TextField(field.label, text: text).textFieldStyle(.roundedBorder)
+            if !run.choices(for: field).isEmpty {
+                Button("Browse available values", systemImage: "list.bullet") { choosing.toggle() }
+                    .labelStyle(.iconOnly)
+                    .popover(isPresented: $choosing) {
+                        CockpitChoiceList(title: field.label, options: run.choices(for: field)) {
+                            text.wrappedValue = $0
+                            choosing = false
+                        }
+                    }
+            }
+        }
+    }
+
+    private func upload() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = field.kind == .image ? [.image] : field.kind == .video ? [.movie] : [.audio]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Upload to Pod"
+        if panel.runModal() == .OK, let url = panel.url { Task { await run.upload(url, for: field) } }
+    }
+}
+
+struct CockpitChoiceList: View {
+    let title: String
+    let options: [String]
+    let select: (String) -> Void
+    @State private var search = ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text(title).font(.headline)
+            TextField("Filter available values", text: $search).textFieldStyle(.roundedBorder)
+            List(
+                options.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) },
+                id: \.self
+            ) { choice in
+                Button(choice) { select(choice) }.buttonStyle(.plain)
+            }
+        }
+        .padding(12).frame(width: 330, height: 300)
+    }
+}
+
+private struct CockpitNumberEditor: View {
+    let field: H3CockpitField
+    let value: JSONValue?
+    let run: H3CockpitRun
+
+    private var minimum: Double {
+        if field.id == "18.seconds",
+           !run.branches.contains(.manualPrompts) { return H3CockpitGraph.secondsRange.lowerBound }
+        if field.id == "29.value" { return 0 }
+        return field.minimum ?? -Double.greatestFiniteMagnitude
+    }
+
+    private var maximum: Double {
+        if !run.branches.contains(.manualPrompts) {
+            if field.id == "18.seconds" { return H3CockpitGraph.secondsRange.upperBound }
+            if field.id == "27.shot_count" { return Double(H3CockpitGraph.shotCountRange.upperBound) }
+        }
+        return field.maximum ?? Double.greatestFiniteMagnitude
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if field.kind == .integer {
+                let range = (Int(exactly: minimum) ?? Int.min) ... (Int(exactly: maximum) ?? Int.max)
+                let number = Binding<Int>(
+                    get: { value?.intValue ?? 0 },
+                    set: { run.setValue(.int(min(max($0, range.lowerBound), range.upperBound)), for: field) }
+                )
+                TextField(field.label, value: number, format: .number.grouping(.never))
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 170)
+                Stepper(field.label, onIncrement: {
+                    if number.wrappedValue < range.upperBound { number.wrappedValue += 1 }
+                }, onDecrement: {
+                    if number.wrappedValue > range.lowerBound { number.wrappedValue -= 1 }
+                }).labelsHidden()
+            } else {
+                let number = Binding<Double>(
+                    get: { value?.doubleValue ?? 0 },
+                    set: { run.setValue(.double(min(max($0, minimum), maximum)), for: field) }
+                )
+                TextField(field.label, value: number, format: .number.precision(.fractionLength(0 ... 8)))
+                    .textFieldStyle(.roundedBorder).frame(maxWidth: 170)
+                Stepper(
+                    field.label,
+                    onIncrement: { number.wrappedValue += field.step ?? 0.1 },
+                    onDecrement: { number.wrappedValue -= field.step ?? 0.1 }
+                ).labelsHidden()
+            }
+        }
+    }
+}
