@@ -129,11 +129,20 @@ final class CockpitPodRental {
     }
 
     func connectWhenReady(_ run: H3CockpitRun, retryAfter: Duration = .seconds(5)) async {
-        guard let endpoint = readyURL?.absoluteString else { return }
-        while !Task.isCancelled, readyURL?.absoluteString == endpoint, !stopRequested,
+        guard let endpoint = readyURL?.absoluteString, let initialName = receipt?.name else { return }
+        var priorSelection = run.server
+        while !Task.isCancelled, readyURL?.absoluteString == endpoint, receipt?.name == initialName, !stopRequested,
               receipt?.connectOnReady == true || ((run.server.isEmpty || run.server == endpoint)
                   && run.connectedServer != endpoint) {
+            if run.server != priorSelection, run.server != endpoint {
+                if var pending = receipt, pending.connectOnReady {
+                    pending.connectOnReady = false
+                    do { try save(pending) } catch { problem = error.localizedDescription }
+                }
+                return
+            }
             await connect(run)
+            if run.server == endpoint { priorSelection = endpoint }
             if run.connectedServer == endpoint, receipt?.connectOnReady == false { return }
             do {
                 try await Task.sleep(for: retryAfter)
