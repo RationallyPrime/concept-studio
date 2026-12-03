@@ -3,6 +3,7 @@ import SwiftUI
 struct ReferenceBuildOptions: View {
     @Binding var config: ConceptReferenceConfig
     var maskCount = 0
+    var canRestoreMasks = false
 
     var body: some View {
         StudioSection(title: "Export formats") {
@@ -14,9 +15,9 @@ struct ReferenceBuildOptions: View {
                 "Build v5 RefMod bundle (.safetensors)",
                 isOn: $config.includeRefMod
             )
-            if config.includeRefMod, maskCount > 0 {
+            if config.includeRefMod, maskCount > 0 || canRestoreMasks {
                 Toggle(
-                    "Apply saved training loss masks to v5 RefMod (\(maskCount) valid masks)",
+                    "Apply masks to v5 RefMod (\(maskCount) available)",
                     isOn: $config.useMasksForRefMod
                 )
                 Text("RefMod masks blur the background. Cutting onto white performed better in our test.")
@@ -29,16 +30,25 @@ struct ReferenceBuildOptions: View {
                         Text("0.3 MP (RefPacks default)").tag(0.3)
                         Text("0.5 MP (detailed)").tag(0.5)
                         Text("1.0 MP (high)").tag(1.0)
+                        if ![0.2, 0.3, 0.5, 1.0].contains(config.referenceMegapixels) {
+                            Text("\(config.referenceMegapixels.formatted()) MP").tag(config.referenceMegapixels)
+                        }
                     }
                     Picker("RefMod short-edge cap", selection: $config.refModResolution) {
                         Text("512 px").tag(512)
                         Text("768 px").tag(768)
                         Text("1024 px (default)").tag(1024)
+                        if ![512, 768, 1024].contains(config.refModResolution) {
+                            Text("\(config.refModResolution) px").tag(config.refModResolution)
+                        }
                     }
                     Picker("RefMod max tokens", selection: $config.refModMaxTokens) {
                         Text("5,120 tokens (default)").tag(5120)
                         Text("8,192 tokens").tag(8192)
                         Text("Unlimited (0)").tag(0)
+                        if ![0, 5120, 8192].contains(config.refModMaxTokens) {
+                            Text("\(config.refModMaxTokens) tokens").tag(config.refModMaxTokens)
+                        }
                     }
                     if config.includeRefMod, config.useMasksForRefMod {
                         HStack {

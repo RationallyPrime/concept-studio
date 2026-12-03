@@ -4,18 +4,21 @@ import SwiftUI
 
 struct ReferenceImportSheet: View {
     let project: URL
+    let destination: [ReferenceLibraryEntry]
     let onImport: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var sourceProject: URL?
-    @State private var assets: [ReferenceAssetRecord] = []
+    @State private var assets: [ReferenceLibraryEntry] = []
+    @State private var loading = false
+    @State private var sourceRevision = 0
     @State private var selectedSlug: String?
     @State private var copyName = ""
     @State private var importing = false
     @State private var errorText = ""
 
-    private var selected: ReferenceAssetRecord? {
-        assets.first { $0.slug == selectedSlug }
+    private var selected: ReferenceLibraryEntry? {
+        assets.first { $0.id == selectedSlug }
     }
 
     var body: some View {
@@ -25,12 +28,15 @@ struct ReferenceImportSheet: View {
                 Button("Choose Project Folder…", systemImage: "folder") { chooseProject() }
                 if let sourceProject { Text(sourceProject.lastPathComponent) }
             }
-            if assets.isEmpty, sourceProject != nil {
+            if loading {
+                ProgressView("Loading references…").controlSize(.small)
+            } else if assets.isEmpty, sourceProject != nil {
                 StudioNotice("This folder contains no built references.")
             } else if !assets.isEmpty {
-                List(assets, selection: $selectedSlug) { asset in
+                List(assets, selection: $selectedSlug) { entry in
+                    let asset = entry.asset
                     HStack {
-                        if let preview = asset.previewURL {
+                        if let preview = entry.previewURL {
                             PhotoView(url: preview, fill: true).frame(width: 42, height: 42).clipped()
                         }
                         Text(asset.name)
@@ -40,12 +46,12 @@ struct ReferenceImportSheet: View {
                     }.tag(asset.slug)
                 }
             }
-            if let selected, let existing = ProjectReferenceLibrary.records(in: project).first(where: {
-                $0.slug.caseInsensitiveCompare(selected.slug) == .orderedSame
+            if let selected, let existing = destination.first(where: {
+                $0.id.caseInsensitiveCompare(selected.id) == .orderedSame
             }) {
                 collisionOptions(for: selected, existing: existing)
             } else if let selected {
-                Button("Import Reference") { importBuild(selected, as: selected.slug) }
+                Button("Import Reference") { importBuild(selected.asset, as: selected.id) }
                     .buttonStyle(.borderedProminent)
             }
             if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
@@ -55,19 +61,20 @@ struct ReferenceImportSheet: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).disabled(importing)
             }
         }
+        .task(id: sourceRevision) { await loadSourceProject() }
         .onChange(of: selectedSlug) { _, _ in
-            copyName = selected.map { ProjectReferenceLibrary.uniqueSlug(for: $0.name, in: project) } ?? ""
+            copyName = selected.map { availableSlug(for: $0.asset.name) } ?? ""
             errorText = ""
         }
         .padding(24).frame(width: 600, height: 420).disabled(importing)
         .interactiveDismissDisabled(importing)
     }
 
-    private func collisionOptions(for asset: ReferenceAssetRecord, existing: ReferenceAssetRecord) -> some View {
-        let newer = ProjectReferenceLibrary.canUpdate(existing, from: asset)
-        let canRestore = ProjectReferenceLibrary.sameBuild(existing, as: asset)
-            && ProjectReferenceSources.load(for: existing, in: project) == nil
-            && hasSourceMedia(for: asset)
+    private func collisionOptions(for source: ReferenceLibraryEntry, existing: ReferenceLibraryEntry) -> some View {
+        let asset = source.asset
+        let newer = ProjectReferenceLibrary.canUpdate(existing.asset, from: asset)
+        let canRestore = ProjectReferenceLibrary.sameBuild(existing.asset, as: asset)
+            && existing.rebuildRequest == nil && source.rebuildRequest != nil
         let explanation = if newer {
             "Updating keeps the slug and uses this newer build in existing Shots bindings."
         } else if canRestore {
@@ -78,12 +85,12 @@ struct ReferenceImportSheet: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text(explanation).foregroundStyle(StudioStyle.supportingText)
             HStack {
-                Button(canRestore ? "Import Source Media" : "Update Existing") { importBuild(asset, as: existing.slug) }
+                Button(canRestore ? "Import Source Media" : "Update Existing") { importBuild(asset, as: existing.id) }
                     .disabled(!newer && !canRestore)
                 Spacer()
                 TextField("New slug", text: $copyName).textFieldStyle(.roundedBorder)
                 Button("Import as Separate Copy") {
-                    let slug = ProjectReferenceLibrary.uniqueSlug(for: copyName, in: project)
+                    let slug = availableSlug(for: copyName)
                     importBuild(asset, as: slug)
                 }
                 .disabled(copyName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -91,11 +98,23 @@ struct ReferenceImportSheet: View {
         }
     }
 
-    private func hasSourceMedia(for asset: ReferenceAssetRecord) -> Bool {
-        guard let sourceProject else { return false }
-        let accessed = sourceProject.startAccessingSecurityScopedResource()
-        defer { if accessed { sourceProject.stopAccessingSecurityScopedResource() } }
-        return ProjectReferenceSources.load(for: asset, in: sourceProject) != nil
+    private func availableSlug(for name: String) -> String {
+        ProjectReferenceLibrary.uniqueSlug(for: name, in: project, occupiedSlugs: destination.map(\.id))
+    }
+
+    private func loadSourceProject() async {
+        guard let sourceProject else { return }
+        let entries = await Task.detached(priority: .userInitiated) {
+            let accessed = sourceProject.startAccessingSecurityScopedResource()
+            defer { if accessed { sourceProject.stopAccessingSecurityScopedResource() } }
+            return ProjectReferenceLibrary.records(in: sourceProject).map {
+                ReferenceLibraryEntry(asset: $0, in: sourceProject)
+            }
+        }.value
+        guard !Task.isCancelled else { return }
+        assets = entries
+        selectedSlug = entries.first?.id
+        loading = false
     }
 
     private func chooseProject() {
@@ -108,11 +127,11 @@ struct ReferenceImportSheet: View {
             errorText = "Choose a different project folder."
             return
         }
-        let accessed = folder.startAccessingSecurityScopedResource()
-        defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
         sourceProject = folder
-        assets = ProjectReferenceLibrary.records(in: folder)
-        selectedSlug = assets.first?.slug
+        assets = []
+        selectedSlug = nil
+        loading = true
+        sourceRevision += 1
     }
 
     private func importBuild(_ asset: ReferenceAssetRecord, as slug: String) {

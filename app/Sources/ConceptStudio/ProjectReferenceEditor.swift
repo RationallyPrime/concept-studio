@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 struct ProjectReferenceEditor: View {
     @Bindable var session: StudioSession
-    let asset: ReferenceAssetRecord?
+    let entry: ReferenceLibraryEntry?
+    let restoration: ReferenceSourceRestoration?
     let onBuild: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -15,24 +16,29 @@ struct ProjectReferenceEditor: View {
     @State private var media: [URL] = []
     @State private var companionAudio: URL?
     @State private var masks: [URL: URL] = [:]
-    @State private var cutOntoWhite = true
+    @State private var cutOntoWhite: Bool
     @State private var reviewingCuts = false
     @State private var building = false
     @State private var progress = ""
     @State private var errorText = ""
 
-    init(session: StudioSession, asset: ReferenceAssetRecord? = nil, onBuild: @escaping () -> Void) {
+    init(
+        session: StudioSession,
+        entry: ReferenceLibraryEntry? = nil,
+        restoration: ReferenceSourceRestoration? = nil,
+        onBuild: @escaping () -> Void
+    ) {
         self.session = session
-        self.asset = asset
+        self.entry = entry
+        self.restoration = restoration
         self.onBuild = onBuild
-        _name = State(initialValue: asset?.name ?? "")
-        var initial = ConceptReferenceConfig(role: asset?.role ?? .character)
-        if let asset {
-            initial.referenceDescription = asset.description
-            initial.includeRefPack = asset.artifactURL(for: .refpackVisual) != nil || asset.hasRefPackAudio
-            initial.includeRefMod = asset.hasRefMod
-        }
-        _config = State(initialValue: initial)
+        _name = State(initialValue: entry?.asset.name ?? "")
+        _config = State(initialValue: restoration?.config ?? ConceptReferenceConfig(role: .character))
+        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? true)
+    }
+
+    private var asset: ReferenceAssetRecord? {
+        entry?.asset
     }
 
     private var roles: [RefPackRole] {
@@ -63,7 +69,11 @@ struct ProjectReferenceEditor: View {
                     .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 form
                 mediaSection
-                ReferenceBuildOptions(config: $config, maskCount: masks.count)
+                ReferenceBuildOptions(
+                    config: $config, maskCount: masks.count,
+                    canRestoreMasks: asset != nil && config.role != .audio
+                )
+                if let notice = restoration?.settingsNotice { StudioNotice(notice) }
                 if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
             }
             .disabled(building)
@@ -103,6 +113,17 @@ struct ProjectReferenceEditor: View {
                 HStack {
                     Text(url.lastPathComponent).lineLimit(1)
                     Spacer()
+                    if asset != nil, config.includeRefMod, config.useMasksForRefMod,
+                       !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)), config.role != .audio {
+                        Button(masks[url] == nil ? "Choose Mask…" : "Change Mask…") {
+                            if let mask = chooseFiles(suffixes: ["png"], multiple: false).first { masks[url] = mask }
+                        }
+                        .accessibilityLabel("Choose mask for \(url.lastPathComponent)")
+                        if masks[url] != nil {
+                            Button("Clear Mask") { masks[url] = nil }
+                                .accessibilityLabel("Clear mask for \(url.lastPathComponent)")
+                        }
+                    }
                     Button("Remove") {
                         media.removeAll { $0 == url }
                         masks[url] = nil
@@ -111,7 +132,11 @@ struct ProjectReferenceEditor: View {
                 }
             }
             if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
-            if config.role != .audio, let asset, asset.hasRefPackAudio || asset.refModIncludesAudio {
+            if let restoration, missingMasks {
+                Text("Add \(restoration.maskCount) original RefMod mask(s), or turn masks off in Export formats.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
+            if entry?.hasCompanionAudio == true {
                 HStack {
                     Button("Choose Companion Audio…", systemImage: "waveform") {
                         let urls = chooseFiles(
@@ -155,7 +180,7 @@ struct ProjectReferenceEditor: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(building || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || media.isEmpty || needsCompanionAudio
+                    || media.isEmpty || needsCompanionAudio || missingMasks
                     || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || config.requestedFormats.isEmpty)
             }
@@ -165,8 +190,11 @@ struct ProjectReferenceEditor: View {
     }
 
     private var needsCompanionAudio: Bool {
-        guard let asset, config.role != .audio else { return false }
-        return (asset.hasRefPackAudio || asset.refModIncludesAudio) && companionAudio == nil
+        entry?.hasCompanionAudio == true && companionAudio == nil
+    }
+
+    private var missingMasks: Bool {
+        config.includeRefMod && config.useMasksForRefMod && masks.count < (restoration?.maskCount ?? 0)
     }
 
     private func chooseMedia() {
@@ -204,10 +232,15 @@ struct ProjectReferenceEditor: View {
 
     private func submit(_ cuts: ApprovedCharacterCuts? = nil) {
         guard let project = session.project else { return }
+        if config.includeRefMod, config.useMasksForRefMod, let restoration,
+           visualInputs.count(where: { $0.maskURL != nil && cuts?.files[$0.fileURL] == nil }) < restoration.maskCount {
+            errorText = "Keep the original for masked images, or turn RefMod masks off in Export formats."
+            return
+        }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = asset?.slug ?? ProjectReferenceLibrary.uniqueSlug(for: trimmedName, in: project.directory)
         let request = ReferenceAssetBuildRequest(
-            slug: slug, name: trimmedName, trigger: nil, config: config,
+            slug: slug, name: trimmedName, trigger: restoration?.trigger, config: config,
             visualInputs: visualInputs, audioInput: audioInput
         )
         building = true

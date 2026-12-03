@@ -75,6 +75,7 @@ struct StudioRootView: View {
                 .contentShape(Rectangle()).gesture(WindowDragGesture())
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
             VStack(alignment: .leading, spacing: 2) {
+                sidebarHeading("Production", bottom: 3)
                 workspaceButton("References", symbol: "square.stack", workspace: .references) {
                     session.workspace = .references
                 }
@@ -174,12 +175,16 @@ struct StudioRootView: View {
 
     private func stepGroup(_ title: String, _ steps: [StudioStep], top: CGFloat, compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: compact ? 1 : 2) {
-            Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(InstantPrint.frameMuted)
-                .padding(.leading, 23).padding(.bottom, compact ? 3 : 10)
-                .accessibilityAddTraits(.isHeader)
+            sidebarHeading(title, bottom: compact ? 3 : 10)
             ForEach(steps) { step in stepRow(step, height: compact ? 33 : 44) }
         }
         .padding(.top, top)
+    }
+
+    private func sidebarHeading(_ title: String, bottom: CGFloat) -> some View {
+        Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(InstantPrint.frameMuted)
+            .padding(.leading, 23).padding(.bottom, bottom)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func stepRow(_ step: StudioStep, height: CGFloat) -> some View {

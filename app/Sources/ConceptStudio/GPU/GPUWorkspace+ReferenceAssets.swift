@@ -85,7 +85,7 @@ struct ReferenceAssetBuildInput: Equatable, Sendable {
 struct ReferenceAssetBuildRequest: Equatable, Sendable {
     let slug: String
     let name: String
-    let trigger: String?
+    var trigger: String?
     let config: ConceptReferenceConfig
     let visualInputs: [ReferenceAssetBuildInput]
     let audioInput: ReferenceAssetBuildInput?
@@ -415,20 +415,26 @@ extension StudioSession {
     nonisolated static func makeReferenceAssetBuildRequest(
         for concept: Concept,
         config: ConceptReferenceConfig,
-        in project: StudioProject
+        in project: StudioProject,
+        built: [BuiltReferenceAsset] = [],
+        records: [ReferenceAssetRecord]? = nil
     ) throws -> ReferenceAssetBuildRequest {
         let slug = try ReferenceAssetSlug.forConcept(concept.trigger, among: project.job.concepts)
-        guard !ProjectReferenceLibrary.records(in: project.directory).contains(where: {
-            $0.slug.caseInsensitiveCompare(slug) == .orderedSame && $0.receipt.trigger != concept.trigger
+        let existing = records ?? ProjectReferenceLibrary.records(in: project.directory)
+        guard !existing.contains(where: { asset in
+            asset.slug.caseInsensitiveCompare(slug) == .orderedSame
+                && asset.receipt.trigger != concept.trigger
+                && ProjectReferenceLibrary.owner(of: asset, in: project.directory, built: built)?.trigger
+                != concept.trigger
         }) else { throw StudioError.message("A project reference already uses the slug ‘\(slug)’.") }
         let visualInputs: [ReferenceAssetBuildInput]
         if config.role == .audio {
             visualInputs = []
         } else {
-            let masks = ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
             let compatible = ConceptReferenceConfig.compatibleMediaNames(config.selectedMediaNames, for: config.role)
-            visualInputs = compatible.compactMap { name in
-                guard let image = project.images.first(where: { $0.id == name }) else { return nil }
+            let selected = compatible.compactMap { name in project.images.first { $0.id == name } }
+            let masks = ReferenceMaskAudit.validMasks(for: selected, in: project.directory)
+            visualInputs = selected.map { image in
                 let kind: RefPackMediaKind = Sources.isVideo(Sources.suffix(of: image.id)) ? .video : .image
                 return ReferenceAssetBuildInput(
                     sampleID: image.id, fileURL: image.url, kind: kind, maskURL: masks[image.id]
@@ -505,7 +511,9 @@ extension StudioSession {
         }
         let request: ReferenceAssetBuildRequest
         do {
-            request = try Self.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
+            request = try Self.makeReferenceAssetBuildRequest(
+                for: concept, config: config, in: project, built: projectState.builtReferenceAssets
+            )
         } catch {
             onFailure(Self.describe(error))
             return nil

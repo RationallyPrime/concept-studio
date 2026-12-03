@@ -188,7 +188,12 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     if not helpers.is_file():
         helpers = Path(__file__).resolve().parents[3] / "scripts/reference_containers.py"
     containers = SimpleNamespace(**runpy.run_path(str(helpers)))
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    validate_manifest = runpy.run_path(str(helpers.with_name("reference_manifest.py")))[
+        "validate_manifest"
+    ]
+    manifest = validate_manifest(
+        json.loads(manifest_path.read_text(encoding="utf-8")), input_dir=manifest_path.parent
+    )
     slug = str(manifest["slug"])
     formats = set(manifest.get("formats") or ["refpack", "refmod"])
     sources = list(manifest.get("sources") or [])
@@ -397,6 +402,8 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         "audio_vae_file": "vae/minimax_h3_audio_vae_fp32.safetensors" if has_audio else None,
         "reference_megapixels": float(manifest.get("reference_megapixels", 0.3)),
         "refmod_resolution": int(manifest.get("refmod_resolution", 1024)),
+        "refmod_max_tokens": manifest["refmod_max_tokens"],
+        "video_frame_policy": frame_policy,
         "refmod_masked": any_masked,
         "refmod_background_retention": bg_retention,
         "visual_tokens_refpack": visual_tokens_rp,

@@ -273,6 +273,8 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
         slug="nora-masked",
         reference_megapixels=0.3,
         refmod_resolution=512,
+        refmod_max_tokens=8192,
+        video_frame_policy="trim tail",
         refmod_background_retention=0.0,
         sources=[
             {"filename": "portrait.png", "kind": "image", "mask_filename": "portrait_mask.png"},
@@ -291,6 +293,8 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
 
     assert receipt["schema_version"] == 1
     assert receipt["refmod_masked"] is True
+    assert receipt["refmod_max_tokens"] == 8192
+    assert receipt["video_frame_policy"] == "trim tail"
     assert receipt["video_vae_file"] == "vae/minimax_h3_video_vae_fp16.safetensors"
     assert receipt["audio_vae_file"] is None
     assert (run_dir / "output/preview.png").is_file()

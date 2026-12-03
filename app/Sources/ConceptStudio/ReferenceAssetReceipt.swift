@@ -165,6 +165,8 @@ struct ReferenceAssetReceipt: Equatable, Sendable {
     var audioVAEFile: String?
     var referenceMegapixels = ConceptReferenceConfig.defaultReferenceMegapixels
     var refModResolution = ConceptReferenceConfig.defaultRefModResolution
+    var refModMaxTokens: Int?
+    var videoFramePolicy: RefPackVideoFramePolicy?
     var refModMasked = false
     var refModBackgroundRetention = 0.0
     var visualTokensRefpack = 0
@@ -187,6 +189,8 @@ struct ReferenceAssetReceipt: Equatable, Sendable {
         case audioVAEFile = "audio_vae_file"
         case referenceMegapixels = "reference_megapixels"
         case refModResolution = "refmod_resolution"
+        case refModMaxTokens = "refmod_max_tokens"
+        case videoFramePolicy = "video_frame_policy"
         case refModMasked = "refmod_masked"
         case refModBackgroundRetention = "refmod_background_retention"
         case visualTokensRefpack = "visual_tokens_refpack"
@@ -216,6 +220,8 @@ extension ReferenceAssetReceipt: Codable {
             ?? ConceptReferenceConfig.defaultReferenceMegapixels
         refModResolution = try box.decodeIfPresent(Int.self, forKey: .refModResolution)
             ?? ConceptReferenceConfig.defaultRefModResolution
+        refModMaxTokens = try box.decodeIfPresent(Int.self, forKey: .refModMaxTokens)
+        videoFramePolicy = try box.decodeIfPresent(RefPackVideoFramePolicy.self, forKey: .videoFramePolicy)
         refModMasked = try box.decodeIfPresent(Bool.self, forKey: .refModMasked) ?? false
         refModBackgroundRetention = try box.decodeIfPresent(Double.self, forKey: .refModBackgroundRetention) ?? 0
         visualTokensRefpack = try box.decodeIfPresent(Int.self, forKey: .visualTokensRefpack) ?? 0
