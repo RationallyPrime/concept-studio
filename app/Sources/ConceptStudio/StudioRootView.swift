@@ -81,6 +81,12 @@ struct StudioRootView: View {
                 workspaceButton("Shots", symbol: "film", workspace: .shots) { session.showShots() }
                     .disabled(session.shots == nil)
                     .help("Open the Shots workspace (⌘0)")
+                workspaceButton("Cockpit", symbol: "movieclapper", workspace: .cockpit) {
+                    if session.cockpit == nil, !session.demoMode, let project = session.project {
+                        session.cockpit = H3CockpitRun(project: project.directory, preferences: session.preferences)
+                    }
+                    session.workspace = .cockpit
+                }
             }
             .padding(.vertical, 8)
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
@@ -205,6 +211,8 @@ struct StudioRootView: View {
         switch session.workspace {
         case .training:
             (title, explanation, definitionTerms) = (step.title, step.explanation, step.definitionTerms)
+        case .cockpit:
+            (title, explanation, definitionTerms) = ("Cockpit", "Render an H3 take on your ComfyUI pod.", [])
         case .references:
             (title, explanation, definitionTerms) = ("References", "Build and organize references for Shots.", [])
         case .shots:
@@ -322,6 +330,16 @@ struct StudioRootView: View {
 
     @ViewBuilder private var screen: some View {
         switch session.workspace {
+        case .cockpit:
+            if let cockpit = session.cockpit, !session.demoMode {
+                H3CockpitView(run: cockpit)
+            } else {
+                ContentUnavailableView(
+                    "Cockpit needs a production project",
+                    systemImage: "movieclapper",
+                    description: Text("Open or create a project to render on a ComfyUI pod.")
+                )
+            }
         case .references: ReferencesView(session: session).id(session.project?.directory)
         case .shots: ShotsWorkspaceView(session: session)
         case .training: trainingScreen
