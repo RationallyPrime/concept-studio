@@ -1,0 +1,179 @@
+import SwiftUI
+
+struct CockpitPodRentalButton: View {
+    let session: StudioSession
+    let run: H3CockpitRun
+    @Binding var showsRental: Bool
+
+    var body: some View {
+        Button(session.cockpitPodRental?.receipt == nil ? "Rent H3 Cloud GPU…" : "H3 Cloud GPU…") {
+            showsRental = true
+        }
+        .disabled(run.demo)
+        .sheet(isPresented: $showsRental) {
+            CockpitPodRentalSheet(rental: session.h3Rental(), run: run) {
+                showsRental = false
+                Task { await session.h3Rental().connect(run) }
+            }
+        }
+        .onChange(of: session.cockpitPodRental?.removedEndpoint, initial: true) { _, endpoint in
+            if let endpoint { run.disconnectRemovedEndpoint(endpoint) }
+        }
+        .task(id: run.project) {
+            guard !run.demo else { return }
+            let rental = session.h3Rental()
+            while !Task.isCancelled {
+                if rental.receipt != nil {
+                    await rental.refresh()
+                    if let endpoint = rental.readyURL?.absoluteString,
+                       rental.receipt?.connectOnReady == true
+                       || ((run.server.isEmpty || run.server == endpoint) && run.connectedServer != endpoint) {
+                        await rental.connect(run)
+                    }
+                }
+                let booting = rental.mayBeBilling && rental.readyURL == nil
+                do { try await Task.sleep(for: booting ? .seconds(5) : .seconds(15)) }
+                catch { return }
+            }
+        }
+    }
+}
+
+private struct CockpitPodRentalSheet: View {
+    let rental: CockpitPodRental
+    let run: H3CockpitRun
+    let finish: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var approval: GPUOffer?
+    @State private var confirmingStop = false
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(rental.inventory?.template.name ?? "H3 Lab on RunPod").font(.title2.weight(.semibold))
+                Spacer()
+                Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
+            }
+            if let receipt = rental.receipt {
+                rentalStatus(receipt)
+            } else {
+                offerList
+            }
+            if let action = rental.action { ProgressView(action).controlSize(.small) }
+            if let problem = rental.problem {
+                Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            }
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22)
+        .frame(minWidth: 500, idealWidth: 560, maxWidth: 610)
+        .task {
+            if rental.receipt == nil || rental.receipt?.stopped == true { await rental.refreshOffers() }
+            else { await rental.refresh() }
+        }
+        .alert("Approve H3 GPU rate?", isPresented: Binding(
+            get: { approval != nil }, set: { if !$0 { approval = nil } }
+        ), presenting: approval) { quoted in
+            Button(rental.receipt == nil ? "Rent GPU" : "Resume pod") {
+                let isNew = rental.receipt == nil
+                Task {
+                    if isNew { await rental.rent(quoted) }
+                    else { await rental.resume(quoted) }
+                    if rental.problem == nil, rental.mayBeBilling { finish() }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { quoted in
+            Text(
+                "\(quoted.name) · \(StudioMoney.perHour(quoted.price)) in Secure Cloud. GPU billing starts during boot and continues until you stop the pod. RunPod bills storage separately, including while stopped."
+            )
+        }
+        .alert("Stop the H3 pod?", isPresented: $confirmingStop) {
+            Button("Stop pod") { Task { await rental.stop() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Stopping ends GPU billing and keeps the pod’s output disk. Any take still in progress on this pod will be interrupted."
+            )
+        }
+        .alert("Remove the stopped H3 pod?", isPresented: $confirmingRemoval) {
+            Button("Remove pod and disk", role: .destructive) { Task { await rental.remove() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "RunPod will permanently delete the pod and its output disk. Download everything you need before continuing. Files already saved on your Mac stay in your project."
+            )
+        }
+    }
+
+    private var offerList: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Rent one Secure Cloud GPU to boot the H3 Lab ComfyUI kit. Stop the pod when you’re done.")
+            if let inventory = rental.inventory {
+                if let disk = inventory.template.mounts?.persistent {
+                    Text("\(disk.size) GB persistent output disk · \(inventory.template.disk) GB temporary disk")
+                        .foregroundStyle(.secondary)
+                }
+                if inventory.offers.isEmpty {
+                    Text("No compatible CUDA 13.0 Secure Cloud GPUs are currently in stock.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(inventory.offers) { offer in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(offer.name).fontWeight(.medium)
+                            Text("\(offer.memory) GB VRAM").foregroundStyle(.secondary)
+                            if offer.gpuID == CockpitPodInventory.compactGPU {
+                                Text("Uses the 32 GB profile. Large or BF16 takes can exceed its memory.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Button(StudioMoney.perHour(offer.price)) { approval = offer }
+                            .accessibilityLabel("Review \(offer.name) at \(StudioMoney.perHour(offer.price))")
+                            .disabled(rental.action != nil || run.hasPending)
+                    }
+                }
+            }
+            if run.hasPending {
+                Text("Collect the pending take on its original ComfyUI server before renting another pod.")
+                    .foregroundStyle(.secondary)
+            }
+            Button("Refresh GPU offers") { Task { await rental.refreshOffers() } }
+                .disabled(rental.action != nil)
+        }
+    }
+
+    private func rentalStatus(_ receipt: CockpitPodRental.Receipt) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(rental.status).fontWeight(.medium)
+            Text(receipt.gpuID + (rental.hourlyRate.map { " · \(StudioMoney.perHour($0))" } ?? ""))
+                .foregroundStyle(.secondary)
+            if let id = receipt.id { Text("Pod ID \(id)").textSelection(.enabled).foregroundStyle(.secondary) }
+            HStack {
+                Button("Check status") { Task { await rental.refresh() } }.disabled(rental.action != nil)
+                if receipt.stopped {
+                    if let offer = rental.resumeOffer {
+                        Button("Review resume price…") { approval = offer }.disabled(rental.action != nil)
+                    } else {
+                        Button("Check resume price") { Task { await rental.refreshOffers() } }
+                            .disabled(rental.action != nil)
+                    }
+                    Button("Remove pod…") { confirmingRemoval = true }.disabled(rental.action != nil)
+                } else {
+                    if rental.readyURL != nil {
+                        Button("Connect Cockpit") { finish() }
+                            .disabled(run
+                                .working ||
+                                (run.pendingServer != nil && run.pendingServer != rental.readyURL?.absoluteString))
+                    }
+                    Button("Stop pod…") { confirmingStop = true }.disabled(rental.action != nil)
+                }
+            }
+        }
+    }
+}

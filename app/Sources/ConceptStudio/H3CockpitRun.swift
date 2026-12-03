@@ -46,6 +46,12 @@ final class H3CockpitRun {
     private let session: URLSession
     private static let serverKey = "ConceptStudio.cockpitServer"
 
+    static func removeSavedEndpoint(_ endpoint: URL, from preferences: UserDefaults) {
+        if preferences.string(forKey: serverKey) == endpoint.absoluteString {
+            preferences.removeObject(forKey: serverKey)
+        }
+    }
+
     init(
         project: URL,
         preferences: UserDefaults,
@@ -544,6 +550,12 @@ extension H3CockpitRun {
             preferences.set(url.absoluteString, forKey: Self.serverKey)
             problem = ""
         } catch { connectedServer = nil; problem = error.localizedDescription }
+    }
+
+    func disconnectRemovedEndpoint(_ endpoint: URL) {
+        let address = endpoint.absoluteString
+        if connectedServer == address { connectedServer = nil }
+        if server == address, pendingServer != address { server = "" }
     }
 
     func upload(_ file: URL, for field: H3CockpitField) async {

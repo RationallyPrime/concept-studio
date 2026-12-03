@@ -95,6 +95,7 @@ final class StudioSession {
     var demoMode = false
     var workspace = StudioWorkspace.training
     var cockpit: H3CockpitRun?
+    var cockpitPodRental: CockpitPodRental?
     var shots: ShotsStore?
     var step: StudioStep? = .images {
         didSet {
@@ -283,7 +284,7 @@ final class StudioSession {
 
     var needsCloseConfirmation: Bool {
         unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
-            || gpu.hasRunningPod || gpu.isBusy
+            || gpu.hasRunningPod || gpu.isBusy || cockpitPodRental?.mayBeBilling == true
     }
 
     func clearSavedCaptionDraft(_ draft: CaptionDraft, for id: String) {

@@ -101,6 +101,14 @@ struct CockpitComfyClient: Sendable {
         return (id, values[3].objectValue?["client_id"]?.stringValue)
     }
 
+    func isH3Ready() async throws -> Bool {
+        guard let className = H3CockpitGraph.stationNodeClasses[H3CockpitGraph.Stage.generateOnly.outputNodeID]
+        else { return false }
+        let url = baseURL.appendingPathComponent("object_info").appendingPathComponent(className)
+        let info = try await json(request(to: url, timeout: 5), action: "check H3 Lab startup")
+        return info[className]?.objectValue != nil
+    }
+
     /// ComfyUI inventories local models and uploaded inputs in its widget definitions.
     func installedChoices(classes: Set<String>) async throws -> CockpitPodCatalog {
         let info = try await json(

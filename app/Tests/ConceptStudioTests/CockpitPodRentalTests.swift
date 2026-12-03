@@ -1,0 +1,258 @@
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import Testing
+
+@MainActor
+struct CockpitPodRentalTests {
+    @Test func rendersUsingTheLiveTemplateContractAndStopsWithOutputCustody() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        await rental.refreshOffers()
+        let inventory = try #require(rental.inventory)
+        #expect(inventory.offers.map(\.gpuID) == [CockpitPodInventory.compactGPU, CockpitRentalWire.proGPU])
+        #expect(inventory.template.mounts?.persistent?.size == 20)
+        let quote = try #require(inventory.offers.first)
+        await rental.rent(quote)
+        let create = try #require(await wire.requests.first { $0.httpMethod == "POST" })
+        let body = try #require(try JSONValue(parsing: #require(create.httpBody)).objectValue)
+        let name = try #require(body["name"]?.stringValue)
+        #expect(!PodNaming.isFromThisApp(name))
+        #expect(body["templateId"]?.stringValue == CockpitPodInventory.templateID)
+        #expect(body["cloud"]?.stringValue == "SECURE")
+        #expect(body["gpu"]?.objectValue?["id"]?.stringValue == CockpitPodInventory.compactGPU)
+        #expect(body["gpu"]?.objectValue?["count"]?.intValue == 1)
+        #expect(body["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")
+        #expect(body["env"] == nil)
+        #expect(body["mounts"] == nil)
+        #expect(body["ports"] == nil)
+        #expect(rental.mayBeBilling)
+        #expect(rental.readyURL?.absoluteString == "https://exact123-8188.proxy.runpod.net")
+
+        #expect(await rental.stop())
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.readyURL == nil)
+        #expect(rental.pod?.status == "EXITED")
+        #expect(!rental.mayBeBilling)
+        #expect(rental.waitsForPod(at: "https://exact123-8188.proxy.runpod.net"))
+        #expect(!rental.waitsForPod(at: "https://different.invalid"))
+        #expect(Self.model(preferences, wire: wire).receipt?.id == "exact123")
+        #expect(await !(wire.requests).contains { $0.httpMethod == "DELETE" })
+
+        await rental.resume(quote)
+        #expect(rental.mayBeBilling)
+        #expect(rental.receipt?.id == "exact123")
+        #expect(rental.readyURL != nil)
+        #expect(!rental.waitsForPod(at: "https://exact123-8188.proxy.runpod.net"))
+        #expect(await (wire.requests).filter { $0.url?.path == "/v2/pods" && $0.httpMethod == "POST" }.count == 1)
+
+        #expect(await rental.stop())
+        await rental.remove()
+        #expect(rental.receipt == nil)
+        #expect(rental.removedEndpoint?.host() == "exact123-8188.proxy.runpod.net")
+        #expect(Self.model(preferences, wire: wire).receipt == nil)
+        let requests = await wire.requests
+        #expect(requests.filter { $0.url?.path == "/v2/pods/exact123" && $0.httpMethod == "DELETE" }.count == 1)
+    }
+
+    @Test func aHigherQuoteRequiresNewApprovalBeforeCreation() async throws {
+        let wire = CockpitRentalWire()
+        let rental = Self.model(Self.preferences(), wire: wire)
+        await rental.refreshOffers()
+        let approved = try #require(rental.inventory?.offers.first)
+        await wire.updatePrice(1.85)
+        await rental.rent(approved)
+        #expect(rental.inventory?.offers.first?.price == 1.85)
+        #expect(rental.problem?.contains("hourly rate changed") == true)
+        #expect(rental.receipt == nil)
+        #expect(await !(wire.requests).contains { $0.httpMethod == "POST" })
+    }
+
+    @Test func anUnacknowledgedCreateRecoversTheOriginalPodAcrossRelaunch() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        await rental.refreshOffers()
+        let quoted = try #require(rental.inventory?.offers.first)
+        await wire.loseCreateResponse()
+        await rental.rent(quoted)
+        #expect(rental.receipt?.id == nil)
+        #expect(rental.mayBeBilling)
+
+        let reopened = Self.model(preferences, wire: wire)
+        await reopened.rent(quoted)
+        #expect(reopened.receipt?.name == rental.receipt?.name)
+        await reopened.refresh()
+        #expect(reopened.receipt?.id == "exact123")
+        #expect(reopened.readyURL != nil)
+        #expect(await (wire.requests).filter { $0.url?.path == "/v2/pods" && $0.httpMethod == "POST" }.count == 1)
+
+        let replacedKey = Self.model(preferences, wire: wire, key: "other-account")
+        #expect(await !(replacedKey.stop()))
+        #expect(replacedKey.problem?.contains("different RunPod key") == true)
+        #expect(await !(wire.requests).contains { $0.url?.path.hasSuffix("/action") == true })
+    }
+
+    @Test func assigningAQuotedGPUAtAHigherRateStopsBeforeCockpitCanAttach() async throws {
+        let wire = CockpitRentalWire()
+        await wire.updateActualRate(1.95)
+        let rental = Self.model(Self.preferences(), wire: wire)
+        await rental.refreshOffers()
+        let approved = try #require(rental.inventory?.offers.first)
+        await rental.rent(approved)
+        #expect(rental.readyURL == nil)
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.problem?.contains("higher rate than approved") == true)
+    }
+
+    @Test func aReady5090ConnectsTheProjectAndPreservesChangesToItsMatchingMemoryProfile() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        await rental.refreshOffers()
+        try await rental.rent(#require(rental.inventory?.offers.first))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CockpitRentalReadyProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let project = temporaryTestDirectory("cockpit-rental-profile")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let run = H3CockpitRun(
+            project: project, preferences: preferences, session: session, graphURL: project.appending(path: "absent")
+        )
+        run.server = "https://previous.invalid"
+        let memory = try #require(run.field("50.profile"))
+        run.setValue(.string("96 GB · RTX PRO 6000"), for: memory)
+        await rental.connect(run)
+        #expect(rental.readyURL?.absoluteString == run.connectedServer)
+        #expect(run.value(for: memory)?.stringValue == "32 GB · RTX 5090")
+        #expect(rental.receipt?.connectOnReady == false)
+
+        let chunks = try #require(run.field("50.profile.attention_head_chunks"))
+        run.setValue(.int(8), for: chunks)
+        let reopened = H3CockpitRun(
+            project: project, preferences: preferences, session: session, graphURL: project.appending(path: "absent")
+        )
+        await rental.connect(reopened)
+        #expect(reopened.value(for: memory)?.stringValue == "32 GB · RTX 5090")
+        #expect(reopened.value(for: chunks)?.intValue == 8)
+    }
+
+    private static func model(
+        _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key"
+    ) -> CockpitPodRental {
+        CockpitPodRental(preferences: preferences, credentials: { key }, transport: wire) { url in
+            url.host() == "exact123-8188.proxy.runpod.net"
+        }
+    }
+
+    private static func preferences() -> UserDefaults {
+        UserDefaults(suiteName: "CockpitPodRentalTests.\(UUID().uuidString)")!
+    }
+}
+
+private final class CockpitRentalReadyProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let url = request.url, url.host() == "exact123-8188.proxy.runpod.net" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        let body = url.path() == "/object_info" ? #"{"MMH3GenerateTakes":{"input":{}}}"# : "[]"
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private actor CockpitRentalWire: HTTPTransport {
+    static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+    private(set) var requests: [URLRequest] = []
+    private var name: String?
+    private var status = "RUNNING"
+    private var lostCreateResponse = false
+    private var removed = false
+    private var price = 1.39
+    private var actualRate = 1.39
+
+    func loseCreateResponse() {
+        lostCreateResponse = true
+    }
+
+    func updatePrice(_ updated: Double) {
+        price = updated
+    }
+
+    func updateActualRate(_ updated: Double) {
+        actualRate = updated
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        requests.append(request)
+        let path = request.url?.path
+        switch (request.httpMethod, path) {
+        case ("GET", "/v2/templates/\(CockpitPodInventory.templateID)"):
+            return json("""
+            {"name":"H3 Lab (boot-v2)","disk":500,"ports":["8188/http"],
+             "mounts":{"persistent":{"size":20,"path":"/outputs"}}}
+            """)
+        case ("GET", "/v2/catalog/gpus"):
+            let offers = [
+                gpu(CockpitPodInventory.compactGPU, memory: 32, rate: price),
+                gpu(Self.proGPU, memory: 96, rate: 2.69),
+                gpu("NVIDIA H100 80GB HBM3", memory: 80, rate: 2.25),
+                gpu("NVIDIA RTX PRO 6000 Blackwell Workstation Edition", memory: 96, rate: 2.29, stock: "NONE"),
+            ]
+            return json("{\"gpus\":[\(offers.joined(separator: ","))]}")
+        case ("POST", "/v2/pods"):
+            let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+            name = body?["name"]?.stringValue
+            if lostCreateResponse { throw URLError(.networkConnectionLost) }
+            return json(pod, status: 201)
+        case ("GET", "/v2/pods"):
+            return json("{\"pods\":[{\"name\":\"unrelated-cpu\"},\(pod)]}")
+        case ("GET", "/v2/pods/exact123"):
+            return removed ? HTTPResponse(status: 404) : json(pod)
+        case ("DELETE", "/v2/pods/exact123"):
+            removed = true
+            return HTTPResponse(status: 204)
+        case ("POST", "/v2/pods/exact123/action"):
+            let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+            status = body?["action"]?.stringValue == "stop" ? "EXITED" : "RUNNING"
+            return json(pod)
+        default:
+            Issue.record("Unexpected \(request.httpMethod ?? "") \(path ?? "")")
+            return HTTPResponse(status: 500)
+        }
+    }
+
+    private var pod: String {
+        """
+        {"id":"exact123", "name":"\(name ?? "")", "status":"\(status)",
+         "cloud":"SECURE", "gpu":{"count":1,"id":"\(CockpitPodInventory.compactGPU)"}, "cost":\(actualRate)}
+        """
+    }
+
+    private func gpu(_ id: String, memory: Int, rate: Double, stock: String = "LOW") -> String {
+        """
+        {"id":"\(id)","name":"\(id)","memory":\(memory),"secure":true,"price":{"secure":\(rate)},
+         "maxCount":{"secure":1},"dataCenters":[{"id":"US-TX-3","availability":"\(stock)"}]}
+        """
+    }
+
+    private func json(_ text: String, status: Int = 200) -> HTTPResponse {
+        HTTPResponse(status: status, body: Data(text.utf8))
+    }
+}
