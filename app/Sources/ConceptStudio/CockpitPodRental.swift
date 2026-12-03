@@ -576,27 +576,3 @@ extension CockpitPodRental {
             + "Resuming from Cockpit installs offline protection."
     }
 }
-
-@MainActor
-extension StudioSession {
-    func restoreCockpitRental() {
-        guard !demoMode, cockpitPodRental == nil,
-              CockpitPodRental.hasSavedRental(preferences) else { return }
-        let rental = h3Rental()
-        Task { await rental.refresh() }
-    }
-
-    func h3Rental() -> CockpitPodRental {
-        if let cockpitPodRental { return cockpitPodRental }
-        let rental = CockpitPodRental(preferences: preferences, credentials: { [weak self] in
-            try self?.keyStore.read("runpod") ?? ""
-        }, transport: gpu.transport)
-        if rental.receipt?.protection == nil {
-            rental.spendingLimit = gpu.budget.isFinite && gpu.budget > 0 ? gpu.budget : GPUWorkspace.defaultRentalBudget
-            rental.idleMinutes = GPUWorkspace.normalizedIdleMinutes(gpu.idleMinutes)
-        }
-        cockpitPodRental = rental
-        rental.startMonitoring()
-        return rental
-    }
-}
