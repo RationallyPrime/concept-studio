@@ -223,8 +223,12 @@ extension CockpitComfyClientTests {
         while run.problem.isEmpty {
             await Task.yield()
         }
-        run.server = "https://other.invalid"
+        rental.selectExistingServer("https://other.invalid", for: run)
+        attaching.cancel()
         await attaching.value
+        let reopened = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        await reopened.refresh()
+        await reopened.connectWhenReady(run, retryAfter: .milliseconds(1))
         #expect(run.server == "https://other.invalid" && rental.receipt?.connectOnReady == false)
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.count } == 1)
     }

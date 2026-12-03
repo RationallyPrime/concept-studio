@@ -161,7 +161,8 @@ struct H3CockpitView: View {
             if let original = run.pendingServer, original != run.server {
                 HStack {
                     Text("Pending job on " + original).font(.caption).textSelection(.enabled)
-                    Button("Use original server") { run.server = original }.disabled(run.working)
+                    Button("Use original server") { session.h3Rental().selectExistingServer(original, for: run) }
+                        .disabled(run.working)
                 }
             }
             if !run.status.isEmpty {
@@ -239,7 +240,9 @@ struct H3CockpitView: View {
             Text("Render pod").font(.headline)
             Text("Enter the URL of your running H3 ComfyUI server or local SSH tunnel.")
                 .font(.callout).foregroundStyle(.secondary)
-            TextField("ComfyUI URL", text: $run.server, prompt: Text("https://your-pod-8188.proxy.runpod.net"))
+            TextField("ComfyUI URL", text: Binding(
+                get: { run.server }, set: { session.h3Rental().selectExistingServer($0, for: run) }
+            ), prompt: Text("https://your-pod-8188.proxy.runpod.net"))
                 .textFieldStyle(.roundedBorder).disabled(run.working || run.loadingServer)
             HStack {
                 if run.loadingServer { ProgressView().controlSize(.small) }
