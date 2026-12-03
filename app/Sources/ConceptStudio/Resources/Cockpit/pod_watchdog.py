@@ -19,6 +19,8 @@ CHECK_SECONDS = 5
 BOOT_GRACE_SECONDS = 15 * 60
 LEDGER = Path("/outputs/.conceptstudio-h3-ledger.json")
 HEARTBEAT = Path("/outputs/output/.conceptstudio-h3-guard.json")
+BOOT_LOG = Path("/workspace/boot.log")
+WORKLOAD_FAILURES = (b"ComfyUI exited unexpectedly (exit code ", b"!! boot failed at line ")
 
 
 class StayLocal(urllib.request.HTTPRedirectHandler):
@@ -161,8 +163,14 @@ def stop_command(pod_id):
             return None
         if isinstance(pod, dict) and pod.get("id") == pod_id:
             actions = pod.get("actions")
-            if isinstance(actions, list) and "stop" in actions:
-                return [cli, "pod", "stop", pod_id]
+            if "actions" in pod:
+                authorized = isinstance(actions, list) and "stop" in actions
+            else:
+                # Current runpodctl projects a Pod with desiredStatus but omits actions.
+                authorized = pod.get("desiredStatus") == "RUNNING"
+            command = [cli, "pod", "stop", pod_id]
+            if authorized and cli_output([*command, "--help"]) is not None:
+                return command
         return None
 
     # v1.14.5 uses an authenticated, tab-separated ID/Name/GPU/Image/Status
@@ -202,7 +210,31 @@ def has_output_mount():
         return False
 
 
-def run(policy, boot, *, ledger=LEDGER, heartbeat=HEARTBEAT, supervise_signals=False):
+def boot_log_boundary(path):
+    try:
+        entry = path.stat()
+        return entry.st_ino, entry.st_size
+    except OSError:
+        return None
+
+
+def logged_boot_failure(path, boundary):
+    try:
+        with path.open("rb") as file:
+            entry = os.fstat(file.fileno())
+            previous_size = boundary[1] if boundary and boundary[0] == entry.st_ino else 0
+            if entry.st_size < previous_size:
+                previous_size = 0
+            file.seek(max(previous_size, entry.st_size - 4096))
+            added = file.read(4096)
+            return any(marker in added for marker in WORKLOAD_FAILURES)
+    except OSError:
+        return False
+
+
+def run(
+    policy, boot, *, ledger=LEDGER, heartbeat=HEARTBEAT, boot_log=BOOT_LOG, supervise_signals=False
+):
     pod_id = os.environ.get("RUNPOD_POD_ID", "")
     command = stop_command(pod_id)
     policy["pod_id"] = pod_id
@@ -217,6 +249,7 @@ def run(policy, boot, *, ledger=LEDGER, heartbeat=HEARTBEAT, supervise_signals=F
     if ledger_failed:
         guard.reason = "guard_error"
     guard.observe(time.monotonic(), None)
+    last_healthy_log = boot_log_boundary(boot_log)
     workload = None
     if not guard.reason or command is None:
         try:
@@ -239,7 +272,19 @@ def run(policy, boot, *, ledger=LEDGER, heartbeat=HEARTBEAT, supervise_signals=F
             guard.reason = guard.reason or "workload_ended"
         uptime = time.monotonic()
         # Check the hard ceiling before the bounded Comfy HTTP probe.
-        activity = queue_busy() if not guard.reason and guard.spent(uptime) < guard.limit else None
+        activity = None
+        if not guard.reason and guard.spent(uptime) < guard.limit:
+            before_probe = boot_log_boundary(boot_log)
+            activity = queue_busy()
+            # The stock boot shell stays alive for diagnosis after Comfy crashes.
+            # Allow a recovered queue to clear the message before acting on it.
+            if activity is None and logged_boot_failure(boot_log, last_healthy_log):
+                before_probe = boot_log_boundary(boot_log)
+                activity = queue_busy()
+                if activity is None:
+                    guard.reason = "workload_ended"
+            if activity is not None:
+                last_healthy_log = before_probe
         uptime = time.monotonic()
         guard.observe(uptime, activity)
         try:

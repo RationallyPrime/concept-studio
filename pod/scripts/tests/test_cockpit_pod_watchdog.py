@@ -147,14 +147,33 @@ def test_boot_over_cap_skips_comfy_and_calls_only_local_pod_stop(monkeypatch, tm
         None,
         b"",
         b'{"id":"wrong123","actions":["stop"]}',
-        b'{"id":"only123","actions":["restart"]}',
-        b'{"id":"only123","actions":null}',
+        b'{"id":"only123","desiredStatus":"RUNNING","actions":["restart"]}',
+        b'{"id":"only123","desiredStatus":"RUNNING","actions":null}',
+        b'{"id":"only123","desiredStatus":"EXITED"}',
+        b'{"id":"only123"}',
     ],
 )
 def test_unverified_native_account_never_arms(monkeypatch, reply):
     monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
     monkeypatch.setattr(watchdog, "cli_output", lambda *_args, **_opts: reply)
     assert watchdog.stop_command("only123") is None
+
+
+@pytest.mark.parametrize("stop_verb_available", [True, False])
+def test_current_native_cli_uses_its_exact_self_lookup_without_actions(
+    monkeypatch, stop_verb_available
+):
+    command = ["/usr/bin/runpodctl", "pod", "stop", "only123"]
+
+    def query(args, *, capture=False):
+        if args == [*command, "--help"]:
+            return b"" if stop_verb_available else None
+        assert args[1:] == ["pod", "get", "only123", "--output", "json"] and capture
+        return b'{"id":"only123","desiredStatus":"RUNNING","runtimeStatus":"initializing"}'
+
+    monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
+    monkeypatch.setattr(watchdog, "cli_output", query)
+    assert watchdog.stop_command("only123") == (command if stop_verb_available else None)
 
 
 def test_legacy_native_cli_uses_its_authenticated_exact_running_row(monkeypatch):
@@ -200,6 +219,55 @@ def test_stop_retries_legacy_rejection_even_when_cli_exits_zero(monkeypatch):
     with pytest.raises(StopRequested):
         watchdog.request_stop(["/usr/bin/runpodctl", "stop", "pod", "only123"], guard)
     assert delays == [2, 30]
+
+
+def test_stale_or_recovered_boot_failure_does_not_stop_a_healthy_comfy(monkeypatch, tmp_path):
+    class StopRequested(Exception):
+        pass
+
+    class DebugShell:
+        def poll(self):
+            return None  # Stock /start.sh stays alive after its ComfyUI child crashes.
+
+    boot_log = tmp_path / "boot.log"
+    marker = b"12:00:00 ComfyUI exited unexpectedly (exit code 1).\n"
+    boot_log.write_bytes(marker)
+    probes = iter(["stale", "recovering", "recovered", "waiting", "crashed", "still_down"])
+    seen = []
+
+    def queue_status():
+        step = next(probes)
+        seen.append(step)
+        if step in {"recovering", "crashed"}:
+            with boot_log.open("ab") as file:
+                file.write(marker)
+        return True if step == "recovered" else None
+
+    def record_stop(command, guard):
+        assert command[-1] == "exact123"
+        assert guard.reason == "workload_ended"
+        raise StopRequested
+
+    monkeypatch.setenv("RUNPOD_POD_ID", "exact123")
+    monkeypatch.setattr(watchdog.subprocess, "Popen", lambda *_args, **_kwargs: DebugShell())
+    monkeypatch.setattr(watchdog.time, "sleep", lambda _: None)
+    monkeypatch.setattr(watchdog.time, "time", lambda: 1001)
+    monkeypatch.setattr(watchdog.time, "monotonic", lambda: 1)
+    monkeypatch.setattr(watchdog, "queue_busy", queue_status)
+    monkeypatch.setattr(
+        watchdog, "stop_command", lambda _: ["runpodctl", "pod", "stop", "exact123"]
+    )
+    monkeypatch.setattr(watchdog, "request_stop", record_stop)
+
+    with pytest.raises(StopRequested):
+        watchdog.run(
+            policy(),
+            "exec /start.sh",
+            boot_log=boot_log,
+            ledger=tmp_path / "ledger.json",
+            heartbeat=tmp_path / "output" / "guard.json",
+        )
+    assert seen == ["stale", "recovering", "recovered", "waiting", "crashed", "still_down"]
 
 
 def test_workload_can_boot_before_native_scope_and_its_exit_stops_exact_pod(monkeypatch, tmp_path):
