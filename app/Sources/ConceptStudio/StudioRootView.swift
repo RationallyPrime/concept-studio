@@ -311,15 +311,19 @@ struct StudioRootView: View {
                 .padding(.leading, 28)
             }
             Spacer(minLength: 16)
-            if session.gpu.hasRunningPod || session.gpu.isStopping {
-                Text("GPU spend · \(session.gpu.estimatedSpendText)")
-                    .font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(InstantPrint.frameItem)
-                    .padding(.trailing, 14)
-                Button(session.gpu.isStopping ? "Stopping…" : "Stop everything") { session.requestStopEverything() }
-                    .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 150)
-                    .disabled(session.gpu.isStopping)
-                    .help("Cancel work and stop the cloud GPU.")
-                    .padding(.trailing, 12)
+            if session.hasStoppableCloudWork {
+                if session.gpu.hasRunningPod || session.gpu.isStopping {
+                    Text("GPU spend · \(session.gpu.estimatedSpendText)")
+                        .font(.system(size: 14, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(InstantPrint.frameItem)
+                        .padding(.trailing, 14)
+                }
+                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything") { session.requestStopEverything()
+                }
+                .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 150)
+                .disabled(session.isStoppingCloudWork)
+                .help("Cancel work and stop the cloud GPUs.")
+                .padding(.trailing, 12)
             }
             if session.workspace == .training, session.step != .concepts, let following = session.nextStep {
                 Button { session.goForward() } label: {

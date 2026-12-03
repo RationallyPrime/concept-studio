@@ -31,14 +31,20 @@ struct CockpitPodRentalButton: View {
     }
 }
 
-private struct CockpitPodRentalSheet: View {
+struct CockpitPodRentalSheet: View {
     @Bindable var rental: CockpitPodRental
-    let run: H3CockpitRun
+    let run: H3CockpitRun?
     let finish: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var approval: CockpitRentalApproval?
     @State private var confirmingStop = false
     @State private var confirmingRemoval = false
+
+    init(rental: CockpitPodRental, run: H3CockpitRun? = nil, finish: @escaping () -> Void = {}) {
+        self.rental = rental
+        self.run = run
+        self.finish = finish
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -47,7 +53,7 @@ private struct CockpitPodRentalSheet: View {
                 Spacer()
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
             }
-            if rental.receipt == nil || rental.receipt?.stopped == true {
+            if run != nil, rental.receipt == nil || rental.receipt?.stopped == true {
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
                         TextField("USD", value: $rental.spendingLimit, format: .number)
@@ -64,7 +70,7 @@ private struct CockpitPodRentalSheet: View {
                 if let spent = receipt.observedSpendUSD { Text("Estimated GPU spend " + StudioMoney.format(spent)) }
                 Text(rental.protectionSummary).font(.callout).foregroundStyle(.secondary)
                 rentalStatus(receipt)
-            } else {
+            } else if run != nil {
                 offerList
             }
             if let action = rental.stopRequested ? "Stopping H3 Lab…" : rental.action {
@@ -85,7 +91,7 @@ private struct CockpitPodRentalSheet: View {
         .padding(22)
         .frame(minWidth: 500, idealWidth: 560, maxWidth: 610)
         .task {
-            if rental.receipt == nil || rental.receipt?.stopped == true {
+            if run != nil, rental.receipt == nil || rental.receipt?.stopped == true {
                 await rental.refreshOffers()
             } else {
                 await rental.refresh(userInitiated: true)
@@ -160,11 +166,11 @@ private struct CockpitPodRentalSheet: View {
                         Spacer()
                         Button(StudioMoney.perHour(offer.price)) { approval = rental.quote(offer) }
                             .accessibilityLabel("Review \(offer.name) at \(StudioMoney.perHour(offer.price))")
-                            .disabled(rental.action != nil || run.hasPending)
+                            .disabled(rental.action != nil || run?.hasPending == true)
                     }
                 }
             }
-            if run.hasPending {
+            if run?.hasPending == true {
                 Text("Collect the pending take on its original ComfyUI server before renting another pod.")
                     .foregroundStyle(.secondary)
             }
@@ -191,19 +197,22 @@ private struct CockpitPodRentalSheet: View {
                 if receipt.id == nil {
                     Button("Recover rental") { Task {
                         await rental.recoverUnconfirmedRental()
-                        if rental.receipt == nil { await rental.refreshOffers() }
+                        if run != nil, rental.receipt == nil { await rental.refreshOffers() }
                     } }.disabled(rental.action != nil)
                 }
                 if receipt.stopped {
-                    if let offer = rental.resumeOffer {
-                        Button("Review resume price…") { approval = rental.quote(offer) }.disabled(rental.action != nil)
-                    } else {
-                        Button("Check resume price") { Task { await rental.refreshOffers() } }
-                            .disabled(rental.action != nil)
+                    if run != nil {
+                        if let offer = rental.resumeOffer {
+                            Button("Review resume price…") { approval = rental.quote(offer) }
+                                .disabled(rental.action != nil)
+                        } else {
+                            Button("Check resume price") { Task { await rental.refreshOffers() } }
+                                .disabled(rental.action != nil)
+                        }
                     }
                     Button("Remove pod…") { confirmingRemoval = true }.disabled(rental.action != nil)
                 } else {
-                    if rental.readyURL != nil {
+                    if let run, rental.readyURL != nil {
                         Button("Connect Cockpit") { finish() }
                             .disabled(run
                                 .working ||

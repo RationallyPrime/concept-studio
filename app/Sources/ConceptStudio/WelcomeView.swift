@@ -3,6 +3,7 @@ import SwiftUI
 struct WelcomeView: View {
     @Bindable var session: StudioSession
     @State private var showRetainedComputer = false
+    @State private var showRetainedH3 = false
     @State private var showNewHub = false
     @Environment(\.openWindow) private var openWindow
 
@@ -12,6 +13,7 @@ struct WelcomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if session.gpu.hasRunningPod { retainedComputer }
+                    if let rental = session.cockpitPodRental, rental.mayBeBilling { retainedH3(rental) }
                     if !session.gpu.strayPods.isEmpty { reconciledComputers }
                     workflow
                     Divider()
@@ -33,6 +35,9 @@ struct WelcomeView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
+        .sheet(isPresented: $showRetainedH3) {
+            if let rental = session.cockpitPodRental { CockpitPodRentalSheet(rental: rental) }
+        }
         .sheet(isPresented: $showRetainedComputer) {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Cloud GPU").font(.title2.bold())
@@ -208,13 +213,32 @@ struct WelcomeView: View {
                 Spacer()
                 Button("Open cloud GPU controls") { showRetainedComputer = true }
                     .help("Shows the provider status, hourly cost and stop controls for this running cloud GPU.")
-                Button(session.gpu.isStopping ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
+                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
                     session.requestStopEverything()
-                }.disabled(session.gpu.isStopping)
+                }.disabled(session.isStoppingCloudWork)
             }
             Text(session.gpu.message).font(.callout)
             Text("Stop this cloud GPU before starting a different project or demo.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        }
+    }
+
+    private func retainedH3(_ rental: CockpitPodRental) -> some View {
+        StudioSection(title: "Retained H3 rental") {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !rental.status.isEmpty { Text(rental.status).font(.headline) }
+                    if let rate = rental.hourlyRate { Text(StudioMoney.perHour(rate)).monospacedDigit() }
+                }
+                Spacer()
+                Button("Manage H3 rental…") { showRetainedH3 = true }
+                if !session.gpu.hasRunningPod {
+                    Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
+                        session.requestStopEverything()
+                    }.disabled(session.isStoppingCloudWork)
+                }
+            }
+            if let problem = rental.problem { StudioNotice(problem, symbol: "exclamationmark.triangle") }
         }
     }
 

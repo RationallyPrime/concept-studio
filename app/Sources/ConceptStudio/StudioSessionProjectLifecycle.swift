@@ -222,22 +222,14 @@ extension StudioSession {
             }
             return
         }
-        await stopEverything()
+        await stopTrainingWork()
         guard !gpu.hasRunningPod else { errorMessage = gpu.message; return }
         await releaseProject()
     }
 
-    func stopEverything() async {
-        chatGPTWorkGeneration += 1
-        await chatGPT.cancelAndWait()
-        await openRouter.cancelAndWait()
-        await huggingFace.cancelAndWait()
-        task?.cancel()
-        editTask?.cancel()
-        stopImageAnalysis()
-        await task?.value
-        await editTask?.value
-        await gpu.stopEverything()
+    func stopTrainingWork(discardingPendingResult: Bool = false) async {
+        await leaveComputerRunning()
+        await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
     }
 
     func saveProject() {

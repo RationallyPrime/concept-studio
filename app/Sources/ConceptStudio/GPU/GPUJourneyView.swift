@@ -457,6 +457,14 @@ struct TrainingResultSection: View {
 }
 
 extension StudioSession {
+    var hasStoppableCloudWork: Bool {
+        gpu.hasRunningPod || gpu.isStopping || cockpitPodRental?.mayBeBilling == true
+    }
+
+    var isStoppingCloudWork: Bool {
+        gpu.isStopping || cockpitPodRental?.stopRequested == true
+    }
+
     func requestStopEverything() {
         Task {
             var discardingPendingResult = false
@@ -469,9 +477,22 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
-            await leaveComputerRunning()
-            await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
+            await stopAllCloudWork(discardingPendingResult: discardingPendingResult)
         }
+    }
+
+    func stopAllCloudWork(discardingPendingResult: Bool) async {
+        async let h3Failure = stopRetainedH3()
+        await stopTrainingWork(discardingPendingResult: discardingPendingResult)
+        if let failure = await h3Failure {
+            errorMessage = [errorMessage, failure].compactMap(\.self).joined(separator: "\n\n")
+        }
+    }
+
+    private func stopRetainedH3() async -> String? {
+        guard let cockpitPodRental, cockpitPodRental.mayBeBilling else { return nil }
+        if await cockpitPodRental.stop() { return nil }
+        return cockpitPodRental.problem ?? "RunPod did not confirm that H3 Lab stopped."
     }
 }
 
@@ -490,9 +511,9 @@ extension GPUJourneyView {
             if showsSpendControls, workspace.hasRunningPod {
                 Text("GPU spend · \(workspace.estimatedSpendText)")
                     .font(.headline).monospacedDigit()
-                Button(workspace.isStopping ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
+                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
                     session.requestStopEverything()
-                }.disabled(workspace.isStopping)
+                }.disabled(session.isStoppingCloudWork)
             }
         }
     }
