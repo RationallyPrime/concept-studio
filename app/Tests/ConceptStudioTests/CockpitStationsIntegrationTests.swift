@@ -91,8 +91,14 @@ extension CockpitComfyClientTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let info = #"{"UNETLoader":{"input":{"required":{"unet_name":[["pod-only.safetensors"]]}}}}"#
-        let session = CockpitComfyTestProtocol.session(replies: [.init(info), .init(#"["one.safetensors"]"#)])
+        let info = """
+        {"UNETLoader":{"input":{"required":{"unet_name":[["pod-only.safetensors"]]}}},
+         "LoadImage":{"input":{"required":{"image":[["original.png"]]}}}}
+        """
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(info), .init(#"["one.safetensors"]"#),
+            .init(#"{"name":"uploaded.png","subfolder":"","type":"input"}"#),
+        ])
         defer { session.invalidateAndCancel() }
         let run = H3CockpitRun(
             project: folder,
@@ -119,6 +125,14 @@ extension CockpitComfyClientTests {
         try run.setValue(.string("studio/local-writer"), for: #require(run.field("127.download_repo")))
         try run.setValue(.bool(true), for: #require(run.field("127.explicit")))
         #expect(run.writerSummary == "Local writer · studio/local-writer · Explicit mode on")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let local = folder.appending(path: "local.png")
+        try Data([137, 80, 78, 71]).write(to: local)
+        let firstFrame = try #require(run.field("88.image"))
+        await run.upload(local, for: firstFrame)
+        #expect(run.value(for: firstFrame) == .string("uploaded.png"))
+        let anotherFrame = try #require(run.field("90.image"))
+        #expect(run.choices(for: anotherFrame) == ["original.png", "uploaded.png"])
         run.server = "https://elsewhere.invalid"
         #expect(run.choices(for: diffusion).isEmpty && run.availableLoRAs.isEmpty)
     }

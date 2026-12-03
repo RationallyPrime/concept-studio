@@ -567,6 +567,11 @@ extension H3CockpitRun {
             let (_, client) = try connection()
             let name = try await client.uploadInput(file)
             guard address == server, !detached else { return }
+            if connectedServer == address, let socket = field.address,
+               let node = H3CockpitGraph.stationNodeClasses[socket.node],
+               !choices(for: field).contains(name) {
+                serverChoices.options[node, default: [:]][socket.input, default: []].append(name)
+            }
             setValue(.string(name), for: field)
             problem = ""
         } catch { problem = error.localizedDescription }

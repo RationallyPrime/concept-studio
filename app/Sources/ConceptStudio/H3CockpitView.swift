@@ -22,6 +22,7 @@ struct H3CockpitView: View {
     @AppStorage("ConceptStudio.cockpitAdvanced") private var advanced = false
     @State private var connectionShown = false
     @State private var showsRental = false
+    @State private var compactBar = true
     @State private var confirmingForget = false
     @State private var confirmingPlate = false
     @State private var confirmingReset = false
@@ -173,54 +174,62 @@ struct H3CockpitView: View {
                     }
                 }
             }
-            HStack {
-                CockpitPodRentalButton(session: session, run: run, showsRental: $showsRental)
-                Button {
-                    connectionShown.toggle()
-                } label: {
-                    Label(
-                        run.server.isEmpty ? "Connect existing pod…" : "Connection",
-                        systemImage: run.connectedServer == run.server ? "checkmark.circle" : "server.rack"
-                    )
+            let layout = compactBar
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                HStack {
+                    CockpitPodRentalButton(session: session, run: run, showsRental: $showsRental)
+                    Button {
+                        connectionShown.toggle()
+                    } label: {
+                        Label(
+                            run.server.isEmpty ? "Connect existing pod…" : "Connection",
+                            systemImage: run.connectedServer == run.server ? "checkmark.circle" : "server.rack"
+                        )
+                    }
+                    .disabled(run.demo)
+                    .popover(isPresented: $connectionShown) { connection }
+                    if let station {
+                        CockpitHelpButton(session: session, station: station, directAsk: true, value: run.value(for:))
+                    }
                 }
-                .disabled(run.demo)
-                .popover(isPresented: $connectionShown) { connection }
-                if let station {
-                    CockpitHelpButton(session: session, station: station, directAsk: true, value: run.value(for:))
-                }
-                Spacer()
-                if run.hasPending {
-                    if !run.working {
-                        Button("Forget…") { confirmingForget = true }
-                        Button("Check Take", systemImage: "arrow.clockwise") { run.resume() }
-                    } else if run.promptID != nil {
-                        Button("Pause Tracking") { run.pause() }.help("The job keeps running on the pod.")
-                    }
-                } else {
-                    Menu(run.stage.title) {
-                        ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { stage in
-                            Button(stage.title) { run.selectStage(stage) }
+                HStack {
+                    Spacer(minLength: 0)
+                    if run.hasPending {
+                        if !run.working {
+                            Button("Forget…") { confirmingForget = true }
+                            Button("Check Take", systemImage: "arrow.clockwise") { run.resume() }
+                        } else if run.promptID != nil {
+                            Button("Pause Tracking") { run.pause() }.help("The job keeps running on the pod.")
                         }
-                    }
-                    .fixedSize().disabled(run.working)
-                    Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
-                        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
-                            showsRental = true
-                        } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
-                            confirmingPlate = true
-                        } else {
-                            run.render()
+                    } else {
+                        Menu(run.stage.title) {
+                            ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { stage in
+                                Button(stage.title) { run.selectStage(stage) }
+                            }
                         }
+                        .fixedSize().disabled(run.working)
+                        Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
+                            if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
+                                showsRental = true
+                            } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
+                                confirmingPlate = true
+                            } else {
+                                run.render()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
+                        .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
+                        .help(run
+                            .demo ? "Open a production project to render on a GPU." :
+                            "Queue the selected stages on the configured ComfyUI pod.")
                     }
-                    .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
-                    .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
-                    .help(run
-                        .demo ? "Open a production project to render on a GPU." :
-                        "Queue the selected stages on the configured ComfyUI pod.")
                 }
             }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 810 } action: { compactBar = $0 }
         .padding(.horizontal, 18).padding(.vertical, 11)
         .background(.bar)
     }
