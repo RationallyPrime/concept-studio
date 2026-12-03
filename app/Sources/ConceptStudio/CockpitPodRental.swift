@@ -452,8 +452,11 @@ extension CockpitPodRental {
         receipt.id = current.id
         receipt.stopped = Self.retainsStoppedDisk(current)
         let now = clock()
-        if current.isRunning { accountForRunningPod(current, receipt: &receipt, at: now) }
-        else { receipt.idleSince = nil }
+        if current.isRunning {
+            accountForRunningPod(current, receipt: &receipt, at: now)
+        } else {
+            receipt.idleSince = nil
+        }
         try save(receipt)
         pod = current
         guard current.isRunning else { readyURL = nil; lastGuardStatus = nil; return }
