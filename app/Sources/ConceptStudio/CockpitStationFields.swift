@@ -6,6 +6,7 @@ struct CockpitStationFields: View {
     let session: StudioSession
     @Bindable var run: H3CockpitRun
     let station: H3CockpitStation
+    let advanced: Bool
     @State private var expanded = Set<String>()
     @State private var filter = ""
     private let deckFields = ["manualPrompts", "127.scene", "35.shots_json", "18.seconds", "27.shot_count", "29.value"]
@@ -35,11 +36,8 @@ struct CockpitStationFields: View {
                     if let brief = run.field(run.branches.contains(.manualPrompts) ? "35.shots_json" : "127.scene") {
                         control(brief)
                     }
-                    if !run.branches.contains(.manualPrompts),
-                       let backend = run.value(forID: "127.backend")?.stringValue {
-                        Text(backend == "OpenRouter" ? "The pod sends this scene to its OpenRouter prompt writer."
-                            : "The prompt writer runs on the pod.")
-                            .font(.caption).foregroundStyle(.secondary)
+                    if !run.branches.contains(.manualPrompts) {
+                        Text(run.writerSummary).font(.caption).foregroundStyle(.secondary)
                     }
                     Divider()
                     HStack(alignment: .top, spacing: 12) {
@@ -52,7 +50,7 @@ struct CockpitStationFields: View {
                 .padding(16).background(.background, in: RoundedRectangle(cornerRadius: 10))
                 .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.22)) }
             }
-            if station.fields.count > 15 {
+            if advanced, station.fields.count > 15 {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Find a control in " + station.title, text: $filter)
@@ -64,9 +62,10 @@ struct CockpitStationFields: View {
                 }
                 .padding(8).background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
             }
-            ForEach(sections, id: \.self) { section in
+            ForEach(advanced ? sections : [], id: \.self) { section in
                 let fields = station.fields.filter {
-                    $0.section == section && (station.id != "prompts" || !deckFields.contains($0.id)) &&
+                    $0.section == section && $0.kind != .stage && $0
+                        .id != "155.text" && (station.id != "prompts" || !deckFields.contains($0.id)) &&
                         run.isVisible($0) && (filter.isEmpty || $0.label.localizedCaseInsensitiveContains(filter)
                             || section.localizedCaseInsensitiveContains(filter))
                 }
@@ -109,7 +108,6 @@ private struct CockpitFieldEditor: View {
     let station: H3CockpitStation
     let field: H3CockpitField
     @Bindable var run: H3CockpitRun
-    @State private var choosing = false
 
     private var value: JSONValue? {
         run.value(for: field)
@@ -158,21 +156,13 @@ private struct CockpitFieldEditor: View {
             Picker(field.label, selection: Binding(get: { run.stage }, set: { run.selectStage($0) })) {
                 ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden()
-        case .choice:
-            let choices = run.choices(for: field)
-            let list = text.wrappedValue.isEmpty || choices
-                .contains(text.wrappedValue) ? choices : [text.wrappedValue] + choices
-            if list.count > 35 || choices.isEmpty || field.allowsCustomOption == true {
-                namePicker
-            } else {
-                Picker(field.label, selection: text) {
-                    ForEach(list, id: \.self) { Text($0).tag($0) }
-                }.labelsHidden()
-            }
-        case .text: namePicker
+        case .choice, .modelFile:
+            menu
+        case .text:
+            TextField(field.label, text: text).textFieldStyle(.roundedBorder)
         case .image, .video, .audio:
             HStack {
-                namePicker
+                menu
                 Button("Upload…", systemImage: "arrow.up.doc") { upload() }
                     .help("Choose a file on this Mac and upload it to the configured render pod.")
                     .disabled(run.demo || run.server.isEmpty)
@@ -182,19 +172,22 @@ private struct CockpitFieldEditor: View {
         }
     }
 
-    private var namePicker: some View {
-        HStack {
-            TextField(field.label, text: text).textFieldStyle(.roundedBorder)
-            if !run.choices(for: field).isEmpty {
-                Button("Browse available values", systemImage: "list.bullet") { choosing.toggle() }
-                    .labelStyle(.iconOnly)
-                    .popover(isPresented: $choosing) {
-                        CockpitChoiceList(title: field.label, options: run.choices(for: field)) {
-                            text.wrappedValue = $0
-                            choosing = false
-                        }
-                    }
-            }
+    @ViewBuilder private var menu: some View {
+        let options = run.choices(for: field)
+        let current = text.wrappedValue
+        if field.kind != .choice || options.count > 35 {
+            CockpitFileMenu(
+                title: field.label,
+                options: options,
+                selection: text,
+                connected: run.connectedServer == run.server,
+                label: field.optionTitle
+            )
+        } else {
+            Picker(field.label, selection: text) {
+                if !options.contains(current) { Text(field.optionTitle(current)).tag(current) }
+                ForEach(options, id: \.self) { Text(field.optionTitle($0)).tag($0) }
+            }.labelsHidden()
         }
     }
 
@@ -208,24 +201,52 @@ private struct CockpitFieldEditor: View {
     }
 }
 
-struct CockpitChoiceList: View {
+struct CockpitFileMenu: View {
     let title: String
     let options: [String]
-    let select: (String) -> Void
+    @Binding var selection: String
+    let connected: Bool
+    let label: (String) -> String
+    @State private var showing = false
     @State private var search = ""
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Text(title).font(.headline)
-            TextField("Filter available values", text: $search).textFieldStyle(.roundedBorder)
-            List(
-                options.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) },
-                id: \.self
-            ) { choice in
-                Button(choice) { select(choice) }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 3) {
+            Button {
+                search = ""
+                showing = true
+            } label: {
+                HStack {
+                    Text(selection.isEmpty ? "Choose…" : label(selection)).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                }
+            }
+            .disabled(options.isEmpty)
+            .accessibilityLabel(title)
+            .accessibilityValue(label(selection))
+            .popover(isPresented: $showing) {
+                VStack(alignment: .leading) {
+                    Text(title).font(.headline)
+                    TextField("Filter choices", text: $search)
+                    List(
+                        options.filter { search.isEmpty || label($0).localizedCaseInsensitiveContains(search) },
+                        id: \.self
+                    ) { option in
+                        Button(label(option)) {
+                            selection = option
+                            showing = false
+                        }.buttonStyle(.plain)
+                    }
+                }.padding(12).frame(width: 340, height: 300)
+            }
+            if options.isEmpty {
+                Text(connected ? "The pod lists no choices." : "Connect a render pod to see available choices.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if connected, !selection.isEmpty, !options.contains(selection) {
+                Text("The current selection is unavailable on this pod.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(12).frame(width: 330, height: 300)
     }
 }
 

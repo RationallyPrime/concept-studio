@@ -273,7 +273,7 @@ struct RunPodProvider: GPUProvider {
         }
     }
 
-    private func catalog(_ cloud: GPUCloud, count: Int, minCudaVersion: String) async throws -> [GPUOffer] {
+    func catalog(_ cloud: GPUCloud, count: Int, minCudaVersion: String) async throws -> [GPUOffer] {
         struct Result: Decodable { let gpus: [CatalogGPU] }
         let data = try await call("catalog/gpus", query: [
             URLQueryItem(name: "include", value: "AVAILABILITY"), URLQueryItem(name: "product", value: "POD"),
@@ -382,6 +382,15 @@ struct RunPodProvider: GPUProvider {
         return pods
     }
 
+    func cockpitPod(named name: String) async throws -> RentedPod? {
+        let matches = try await podPages(PodListEntry.self).filter { $0.name == name }
+        guard matches.count <= 1 else {
+            throw StudioError
+                .message("RunPod returned multiple matches for this rental. Check RunPod before renting again.")
+        }
+        return try matches.first?.pod.get()
+    }
+
     /// Every pod on the account, newest first, across the cursor-paginated pages.
     private func podPages<Entry: Decodable>(_: Entry.Type) async throws -> [Entry] {
         var entries: [Entry] = []
@@ -460,7 +469,11 @@ struct RunPodProvider: GPUProvider {
 
     /// RunPod's HTTP proxy: `https://<pod-id>-<port>.proxy.runpod.net` (POD-SPEC §1).
     func url(for pod: RentedPod, port: Int) -> URL {
-        URL(string: "https://\(pod.id)-\(port).proxy.runpod.net")!
+        Self.proxyURL(podID: pod.id, port: port)
+    }
+
+    static func proxyURL(podID: String, port: Int) -> URL {
+        URL(string: "https://\(podID)-\(port).proxy.runpod.net")!
     }
 
     private func call(
@@ -470,7 +483,7 @@ struct RunPodProvider: GPUProvider {
         try await response(path, method: method, body: body, query: query, accepting: accepted).body
     }
 
-    private func response(
+    func response(
         _ path: String, method: String = "GET", body: JSONObject? = nil, query: [URLQueryItem] = [],
         accepting accepted: Set<Int> = []
     ) async throws -> (status: Int, body: Data) {

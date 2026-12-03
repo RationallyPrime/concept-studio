@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SceneBundleSheet: View {
     @Bindable var session: StudioSession
+    let availableEntries: [ReferenceLibraryEntry]
     var onExport: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
 
@@ -14,34 +15,23 @@ struct SceneBundleSheet: View {
     @State private var copiedTagMap = false
     @State private var errorText = ""
 
-    private var availableAssets: [ReferenceAssetRecord] {
-        guard let project = session.project else { return [] }
-        return ProjectReferenceLibrary.records(in: project.directory).filter {
-            $0.artifactURL(for: .refpackVisual) != nil || $0.hasRefPackAudio
-        }
-    }
+    @State private var preview: Result<SceneReferenceMap, Error>?
+    @State private var previewSelection: [String] = []
+    @State private var previewWork: Task<Result<SceneReferenceMap, Error>, Never>?
 
     private var selectedAssets: [ReferenceAssetRecord] {
-        selectedSlugs.compactMap { slug in availableAssets.first { $0.slug == slug } }
+        selectedSlugs.compactMap { slug in availableEntries.first { $0.id == slug }?.asset }
     }
 
     private var sanitizedSlug: String {
         ReferenceAssetSlug.sanitize(sceneName)
     }
 
-    private var previewResult: Result<SceneReferenceMap, Error>? {
-        guard !selectedAssets.isEmpty else { return nil }
-        let inputs = ReferenceAssetSafetensors.bundleInputs(for: selectedAssets)
-        return Result {
-            try ReferenceAssetSafetensors.previewSceneMap(entries: inputs, bundleName: sanitizedSlug)
-        }
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 headerSection
-                if availableAssets.isEmpty {
+                if availableEntries.isEmpty {
                     StudioNotice(
                         "Build or import at least one RefPack before assembling a scene bundle. "
                             + "Scene bundling merges existing RefPacks locally on your Mac with zero GPU cost."
@@ -64,10 +54,9 @@ struct SceneBundleSheet: View {
         .frame(minWidth: 680, idealWidth: 780, minHeight: 520, idealHeight: 620)
         .tint(StudioStyle.accent)
         .onAppear {
-            if selectedSlugs.isEmpty {
-                selectedSlugs = availableAssets.map(\.slug)
-            }
+            selectedSlugs = availableEntries.map(\.id)
         }
+        .task(id: selectedSlugs) { await loadPreview() }
     }
 
     private var headerSection: some View {
@@ -99,19 +88,20 @@ struct SceneBundleSheet: View {
 
     private var assetSelectionSection: some View {
         StudioSection(
-            title: "RefPack assets (\(selectedAssets.count) of \(availableAssets.count) selected)",
+            title: "RefPack assets (\(selectedAssets.count) of \(availableEntries.count) selected)",
             subtitle: "Selection order determines subject numbering; native H3 presentation always orders images, "
                 + "then videos, then audio."
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(availableAssets) { asset in
+                ForEach(availableEntries) { asset in
                     assetRow(asset)
                 }
             }
         }
     }
 
-    private func assetRow(_ asset: ReferenceAssetRecord) -> some View {
+    private func assetRow(_ entry: ReferenceLibraryEntry) -> some View {
+        let asset = entry.asset
         let isSelected = selectedSlugs.contains(asset.slug)
         return Toggle(isOn: Binding(
             get: { isSelected },
@@ -126,7 +116,7 @@ struct SceneBundleSheet: View {
             }
         )) {
             HStack(spacing: 10) {
-                if let preview = asset.previewURL {
+                if let preview = entry.previewURL {
                     PhotoView(url: preview, fill: true)
                         .frame(width: 44, height: 34).clipped()
                         .clipShape(RoundedRectangle(cornerRadius: 3))
@@ -135,11 +125,11 @@ struct SceneBundleSheet: View {
                     HStack(spacing: 6) {
                         Text(asset.receipt.name).fontWeight(.semibold)
                         PrintStateChip(state: .other(asset.receipt.role.displayName))
-                        if asset.hasRefPackAudio {
+                        if entry.hasAudioRefPack {
                             PrintStateChip(state: .other("+ Audio"))
                         }
                     }
-                    Text("\(asset.slug) · \(asset.totalTokensRefPack) tok")
+                    Text("\(asset.slug) · \(entry.refPackTokens) tok")
                         .font(.caption).monospacedDigit()
                         .foregroundStyle(StudioStyle.supportingText)
                 }
@@ -151,7 +141,7 @@ struct SceneBundleSheet: View {
 
     @ViewBuilder
     private var previewSection: some View {
-        switch previewResult {
+        switch previewSelection == selectedSlugs ? preview : nil {
         case nil:
             EmptyView()
         case let .failure(error):
@@ -241,6 +231,35 @@ struct SceneBundleSheet: View {
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
         .background(InstantPrint.ground)
+    }
+
+    private func loadPreview() async {
+        // SwiftUI cancels superseded selections. Finish the current file reads
+        // before starting another preview for the newest selection.
+        let selection = selectedSlugs
+        if let previewWork { _ = await previewWork.value }
+        guard !Task.isCancelled, selection == selectedSlugs else { return }
+        let assets = selectedAssets
+        guard !assets.isEmpty else {
+            preview = nil
+            previewSelection = selection
+            return
+        }
+        let work = Task.detached(priority: .userInitiated) {
+            Result { try ReferenceAssetSafetensors.previewSceneMap(
+                entries: ReferenceAssetSafetensors.bundleInputs(for: assets), bundleName: "preview"
+            ) }
+        }
+        previewWork = work
+        let result = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        guard !Task.isCancelled else { return }
+        previewWork = nil
+        preview = result
+        previewSelection = selection
     }
 
     private func exportBundle() {

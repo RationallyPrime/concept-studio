@@ -23,7 +23,8 @@ struct H3CockpitFieldAddress: Codable, Hashable, Sendable {
 }
 
 enum H3CockpitFieldKind: String, Codable, Sendable {
-    case text, multiline, integer, decimal, toggle, choice, shotPrompts, loras, image, video, audio, branch, stage
+    case text, modelFile, multiline, integer, decimal, toggle, choice, shotPrompts, loras, image, video, audio, branch,
+         stage
 }
 
 struct H3CockpitFieldCondition: Codable, Sendable {
@@ -55,7 +56,6 @@ struct H3CockpitField: Codable, Sendable, Identifiable {
     let maximum: Double?
     let step: Double?
     let options: [String]?
-    let allowsCustomOption: Bool?
     let conditions: [H3CockpitFieldCondition]?
 
     var id: String {

@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct ReferenceAssetSheet: View {
     @Bindable var session: StudioSession
     let concept: Concept
+    let restoration: ReferenceSourceRestoration?
+    let onBuild: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     @State private var config: ConceptReferenceConfig
@@ -26,11 +28,19 @@ struct ReferenceAssetSheet: View {
     @State private var activeBuildTask: Task<Void, Never>?
     @State private var activeDraftTask: Task<Void, Never>?
 
-    init(session: StudioSession, concept: Concept) {
+    init(
+        session: StudioSession,
+        concept: Concept,
+        restoration: ReferenceSourceRestoration? = nil,
+        onBuild: @escaping () -> Void = {}
+    ) {
         self.session = session
         self.concept = concept
+        self.restoration = restoration
+        self.onBuild = onBuild
+        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? true)
         let mediaNames = (session.project?.images ?? []).map(\.id)
-        var initial = session.projectState.referenceConfig(for: concept, mediaNames: mediaNames)
+        var initial = restoration?.config ?? session.projectState.referenceConfig(for: concept, mediaNames: mediaNames)
         initial.selectedMediaNames = ConceptReferenceConfig.compatibleMediaNames(
             initial.selectedMediaNames, for: initial.role
         )
@@ -51,7 +61,11 @@ struct ReferenceAssetSheet: View {
                     if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
                 }
                 Divider()
-                ReferenceBuildOptions(config: $config, maskCount: validMasks.count).disabled(building)
+                ReferenceBuildOptions(
+                    config: $config, maskCount: validMasks.count, canRestoreMasks: (restoration?.maskCount ?? 0) > 0
+                )
+                .disabled(building)
+                if let notice = restoration?.settingsNotice { StudioNotice(notice) }
                 if let latestBuilt {
                     Divider()
                     builtSummarySection(latestBuilt)
@@ -184,7 +198,11 @@ struct ReferenceAssetSheet: View {
     }
 
     private var validationError: String? {
-        Self.validationMessage(
+        if config.includeRefMod, config.useMasksForRefMod, let restoration,
+           selectedImages.count(where: { validMasks[$0.id] != nil }) < restoration.maskCount {
+            return "Select images with the original RefMod masks, or turn masks off in Export formats."
+        }
+        return Self.validationMessage(
             for: config,
             selectedMediaNames: selectedImages.map(\.id),
             budgetSummary: budgetSummary,
@@ -426,7 +444,9 @@ private extension ReferenceAssetSheet {
 
     func loadInitialAuditData() async {
         guard let project = session.project else { return }
-        validMasks = ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
+        validMasks = await Task.detached(priority: .userInitiated) {
+            ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
+        }.value
         refreshAudioAudit()
         for image in project.images where Sources.isVideo(Sources.suffix(of: image.id)) {
             if let info = try? await MediaEditor.videoInfo(url: image.url) { videoInfos[image.id] = info }
@@ -481,6 +501,12 @@ private extension ReferenceAssetSheet {
     }
 
     func startBuild(_ cuts: ApprovedCharacterCuts? = nil) {
+        if config.includeRefMod, config.useMasksForRefMod, let restoration,
+           selectedImages.count(where: { validMasks[$0.id] != nil && cuts?.files[$0.url] == nil }) < restoration
+               .maskCount {
+            buildError = "Keep the original for masked images, or turn RefMod masks off in Export formats."
+            return
+        }
         session.saveReferenceConfig(config, for: concept.trigger)
         building = true
         buildError = ""
@@ -489,7 +515,7 @@ private extension ReferenceAssetSheet {
         activeBuildTask = session.buildReferenceAsset(
             for: concept, config: config, approvedCuts: cuts,
             onProgress: { buildProgress = $0 },
-            onSuccess: { reset(); latestBuilt = $0 },
+            onSuccess: { reset(); latestBuilt = $0; onBuild() },
             onFailure: { reset(); buildError = $0 },
             onCancelled: reset
         )

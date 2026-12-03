@@ -207,7 +207,7 @@ def test_refuses_invalid_reference_asset_requests(
 def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     client: TestClient, settings: Settings
 ) -> None:
-    manifest = sample_manifest()
+    manifest = sample_manifest(refmod_max_tokens=8192, video_frame_policy="trim tail")
     uploads = {
         "manifest.json": json.dumps(manifest).encode("utf-8"),
         "s0001.png": b"synthetic-image-bytes",
@@ -266,6 +266,8 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     assert receipt["slug"] == "nora-portrait"
     assert receipt["model_family"] == "minimax-h3"
     assert receipt["refmod_masked"] is True
+    assert receipt["refmod_max_tokens"] == 8192
+    assert receipt["video_frame_policy"] == "trim tail"
     assert receipt["preview_path"] == "preview.png"
     assert {a["kind"] for a in receipt["artifacts"]} == {
         "refpack_visual",

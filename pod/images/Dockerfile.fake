@@ -23,6 +23,7 @@ COPY app/Sources/ConceptStudio/Resources/Training/model-table.json /opt/pod/scri
 COPY pod/agent/src/podagent/ltx_rules.py /opt/pod/agent/src/podagent/ltx_rules.py
 # One musubi-tuner rule file (what extra.args may set) for the API and the isolated wrapper.
 COPY pod/agent/src/podagent/musubi_rules.py /opt/pod/agent/src/podagent/musubi_rules.py
+COPY pod/agent/src/podagent/checkpoint_spool.py /opt/pod/agent/src/podagent/checkpoint_spool.py
 RUN chmod +x /opt/pod/entrypoint.sh
 # Same public ports as Dockerfile.base; TensorBoard stays internal.
 EXPOSE 8800 8000 22

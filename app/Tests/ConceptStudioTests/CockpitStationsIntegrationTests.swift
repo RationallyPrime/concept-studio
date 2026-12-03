@@ -1,4 +1,3 @@
-import AppKit
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
@@ -85,6 +84,57 @@ extension CockpitComfyClientTests {
         for (input, value) in expected {
             #expect(inputs[input] == value)
         }
+    }
+
+    @MainActor @Test func podChoicesAndWriterSummaryFollowTheSelectedInputs() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let info = """
+        {"UNETLoader":{"input":{"required":{"unet_name":[["pod-only.safetensors"]]}}},
+         "LoadImage":{"input":{"required":{"image":[["original.png"]]}}}}
+        """
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(info), .init(#"["one.safetensors"]"#),
+            .init(#"{"name":"uploaded.png","subfolder":"","type":"input"}"#),
+        ])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: folder,
+            preferences: prefs,
+            session: session,
+            graphURL: folder.appending(path: "absent")
+        )
+        let diffusion = try #require(run.field("41:117.unet_name"))
+        #expect(run.choices(for: diffusion).isEmpty)
+        run.server = "https://render.invalid"
+        await run.connect()
+        #expect(run.choices(for: diffusion) == ["pod-only.safetensors"])
+        #expect(run.availableLoRAs == ["one.safetensors"])
+        run.setValue(.string("pod-only.safetensors"), for: diffusion)
+        #expect(run.value(for: diffusion) == .string("pod-only.safetensors"))
+        let policy = try #require(run.field("71.if_exists"))
+        #expect(policy.optionTitle("skip") == "Keep")
+        run.setValue(.string("skip"), for: policy)
+        #expect(run.value(for: policy) == .string("skip"))
+        try run.setValue(.string("studio/writer"), for: #require(run.field("127.openrouter_model")))
+        try run.setValue(.bool(false), for: #require(run.field("127.explicit")))
+        #expect(run.writerSummary == "OpenRouter writer · studio/writer · Explicit mode off")
+        try run.setValue(.string("local (Lilith on vLLM)"), for: #require(run.field("127.backend")))
+        try run.setValue(.string("studio/local-writer"), for: #require(run.field("127.download_repo")))
+        try run.setValue(.bool(true), for: #require(run.field("127.explicit")))
+        #expect(run.writerSummary == "Local writer · studio/local-writer · Explicit mode on")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let local = folder.appending(path: "local.png")
+        try Data([137, 80, 78, 71]).write(to: local)
+        let firstFrame = try #require(run.field("88.image"))
+        await run.upload(local, for: firstFrame)
+        #expect(run.value(for: firstFrame) == .string("uploaded.png"))
+        let anotherFrame = try #require(run.field("90.image"))
+        #expect(run.choices(for: anotherFrame) == ["original.png", "uploaded.png"])
+        run.server = "https://elsewhere.invalid"
+        #expect(run.choices(for: diffusion).isEmpty && run.availableLoRAs.isEmpty)
     }
 
     @MainActor @Test func offlineDemoOpensAllStationsWithoutRequests() async throws {
@@ -188,38 +238,5 @@ extension CockpitComfyClientTests {
         #expect(try Data(contentsOf: plate) == image)
         #expect(run.problem.contains("without an assembled movie") && run.lastReport?
             .contains("Invalid model selection") == true)
-    }
-}
-
-extension PreviewRenderTests {
-    @Test func renderCockpitStations() async throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        let original = NSApplication.shared.appearance
-        defer { NSApplication.shared.appearance = original }
-        let (prefs, suite) = try temporaryPreferences()
-        defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs)
-        let project = try await makeDemoProject()
-        defer { try? FileManager.default.removeItem(at: project.directory) }
-        session.demoMode = true
-        session.project = project
-        let run = H3CockpitRun(project: project.directory, preferences: prefs, demo: true)
-        session.cockpit = run
-        session.workspace = .cockpit
-        let folder = URL(fileURLWithPath: ProcessInfo.processInfo
-            .environment["CONCEPTSTUDIO_PREVIEW_OUTPUT"] ?? "/tmp/conceptstudio-stations")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var captures: [[String: String]] = []
-        for id in ["prompts", "engine", "patches", "conditioning"] {
-            run.selectedStationID = id
-            try await capture(
-                "cockpit-" + id,
-                view: StudioRootView(session: session),
-                output: folder,
-                filter: [],
-                captures: &captures,
-                renderSizes: [("default", CGSize(width: 1240, height: 820))]
-            )
-        }
     }
 }

@@ -6,8 +6,6 @@ struct CockpitRowEditor: View {
     @Bindable var run: H3CockpitRun
     let field: H3CockpitField
 
-    @State private var choosingAdapter: Int?
-
     private var adapters: Bool {
         field.kind == .loras
     }
@@ -51,22 +49,10 @@ struct CockpitRowEditor: View {
 
     @ViewBuilder private func adapter(_ index: Int) -> some View {
         let name = string(index, "name")
-        HStack {
-            TextField("LoRA name on pod", text: name).textFieldStyle(.roundedBorder)
-            if !run.availableLoRAs.isEmpty {
-                Button("Browse LoRAs", systemImage: "list.bullet") { choosingAdapter = index }
-                    .labelStyle(.iconOnly)
-                    .popover(isPresented: Binding(
-                        get: { choosingAdapter == index },
-                        set: { if !$0 { choosingAdapter = nil } }
-                    )) {
-                        CockpitChoiceList(title: "LoRAs on the pod", options: run.availableLoRAs) {
-                            name.wrappedValue = $0
-                            choosingAdapter = nil
-                        }
-                    }
-            }
-        }
+        CockpitFileMenu(
+            title: "LoRA on the pod", options: run.availableLoRAs, selection: name,
+            connected: run.connectedServer == run.server, label: { $0 }
+        )
         HStack {
             Toggle("Enabled", isOn: Binding(
                 get: { item(index)["active"]?.boolValue ?? true },

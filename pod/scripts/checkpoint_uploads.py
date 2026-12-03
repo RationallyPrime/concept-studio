@@ -22,6 +22,10 @@ FINAL_RETRY_SECONDS = 2.0
 FINAL_FAILURE_LIMIT = 2
 RETRY_SECONDS = 5.0
 TRAINERS = ("aitoolkit", "ltx", "musubi")
+# The image copies this stdlib-only file beside the shared trainer rules under /opt/pod.
+_SPOOL = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "agent" / "src" / "podagent" / "checkpoint_spool.py")
+)
 
 
 class CheckpointLocation(NamedTuple):
@@ -236,11 +240,9 @@ def publish_checkpoint(checkpoint: Path, repo_path: str, repo: str, hub: Checkpo
 
 def pending_checkpoint_exports(run_dir: Path, run_id: str, repo: str) -> list[tuple[str, Path]]:
     """Recover every remaining complete snapshot for an atomic final Hub commit."""
-    from podagent.artifacts import checkpoint_queue, staged_checkpoints
-
-    queue = checkpoint_queue(run_dir, repo)
+    queue = _SPOOL["checkpoint_queue"](run_dir, repo)
     exports = []
-    for file in staged_checkpoints(queue):
+    for file in _SPOOL["staged_checkpoints"](queue):
         if not complete_safetensors(file):
             raise ValueError(
                 f"the saved checkpoint {file.name} is incomplete and remains on the run disk"
@@ -311,11 +313,8 @@ def watch(
     finished: threading.Event,
     started_at_ns: int = 0,
 ) -> None:
-    # The wrapper loads track() in the trainer venv; only the worker reaches this import.
-    from podagent.artifacts import checkpoint_queue
-
     pattern = checkpoint_pattern(trainer, name)
-    queue = checkpoint_queue(run_dir, repo)
+    queue = _SPOOL["checkpoint_queue"](run_dir, repo)
     repo_root = checkpoint_repo_root(run_id)
     locations = []
     for source in sources:

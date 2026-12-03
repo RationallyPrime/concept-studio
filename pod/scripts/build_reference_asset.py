@@ -929,6 +929,8 @@ def build_reference_asset(
         "audio_vae_file": assets["audio_vae_path"] if need_audio else None,
         "reference_megapixels": manifest["reference_megapixels"],
         "refmod_resolution": manifest["refmod_resolution"],
+        "refmod_max_tokens": manifest["refmod_max_tokens"],
+        "video_frame_policy": manifest["video_frame_policy"],
         "refmod_masked": any_refmod_masked,
         "refmod_background_retention": manifest["refmod_background_retention"],
         "visual_tokens_refpack": visual_tokens_refpack,

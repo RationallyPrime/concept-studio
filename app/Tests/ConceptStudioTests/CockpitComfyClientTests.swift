@@ -9,6 +9,7 @@ final class CockpitComfyTestProtocol: URLProtocol {
         let status: Int
         let headers: [String: String]
         let body: Data
+        var failure: URLError.Code?
 
         init(_ json: String, status: Int = 200) {
             self.init(status: status, headers: ["Content-Type": "application/json"], body: Data(json.utf8))
@@ -18,6 +19,11 @@ final class CockpitComfyTestProtocol: URLProtocol {
             self.status = status
             self.headers = headers
             self.body = body
+        }
+
+        init(failure: URLError.Code) {
+            self.init(status: 0, headers: [:])
+            self.failure = failure
         }
     }
 
@@ -60,6 +66,10 @@ final class CockpitComfyTestProtocol: URLProtocol {
         let reply: Reply? = Self.script.withLock {
             $0.requests.append(captured)
             return $0.replies.isEmpty ? nil : $0.replies.removeFirst()
+        }
+        if let failure = reply?.failure {
+            client.urlProtocol(self, didFailWithError: URLError(failure))
+            return
         }
         guard let reply, let response = HTTPURLResponse(
             url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers
@@ -106,7 +116,10 @@ struct CockpitComfyClientTests {
             {"filename":"\(movie.filename)","subfolder":"\(movie.subfolder)","type":"output"},
             {"filename":"compare.mp4","subfolder":"","type":"output"}]}}}}
         """
-        let session = CockpitComfyTestProtocol.session(replies: [.init(accepted), .init("{}"), .init(finished)])
+        let running = #"{"queue_running":[[3,"job-1",{},{},["86"]]],"queue_pending":[]}"#
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(accepted), .init("{}"), .init(running), .init(finished),
+        ])
         defer { session.invalidateAndCancel() }
         let client = try CockpitComfyClient(baseURL: #require(URL(string: proxy)), session: session)
         let graph: JSONObject = ["86": .object(["class_type": .string("MMH3AssembleScene"), "inputs": .object([:])])]
@@ -117,9 +130,14 @@ struct CockpitComfyClientTests {
         #expect(try await client.history(promptID: id) == .pending)
         #expect(try await client.history(promptID: id) == .completed(movie))
         let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
-        #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET"])
+        #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET", "GET"])
         #expect(requests.compactMap { $0.url?.path() }
-            == ["/reverse/comfy/prompt", "/reverse/comfy/history/job-1", "/reverse/comfy/history/job-1"])
+            == [
+                "/reverse/comfy/prompt",
+                "/reverse/comfy/history/job-1",
+                "/reverse/comfy/queue",
+                "/reverse/comfy/history/job-1",
+            ])
         let post = try #require(requests.first)
         let body = try #require(post.httpBody)
         #expect(try JSONValue(parsing: body) == .object(["prompt": .object(graph)]))

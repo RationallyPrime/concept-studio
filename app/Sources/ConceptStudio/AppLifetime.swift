@@ -18,6 +18,7 @@ struct StudioPrompt: Identifiable {
     enum Kind {
         case discardCaptionDrafts(warning: String)
         case stopWork(RunningWork)
+        case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?)
         /// Stop everything while a trained result has been neither pushed nor saved.
         case stopWithPendingResult
         /// Raise the spending limit of a running computer.
@@ -35,6 +36,7 @@ struct StudioPrompt: Identifiable {
             work.hasRunningPod
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
+        case let .stopCockpitPod(purpose, _): "Stop H3 Lab before \(purpose.verb)?"
         case .stopWithPendingResult: "Your trained model has not been collected yet"
         case let .raiseBudget(_, to, _): "Raise the spending limit to \(StudioMoney.format(to))?"
         }
@@ -44,6 +46,10 @@ struct StudioPrompt: Identifiable {
         switch kind {
         case let .discardCaptionDrafts(warning): return warning
         case let .stopWork(work): return Self.stopMessage(work)
+        case let .stopCockpitPod(_, rate):
+            let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
+            return "Stopping interrupts any take still in progress and retains the output disk." + price
+                + " If you keep it running, it continues to bill after ConceptStudio closes."
         case .stopWithPendingResult:
             return "The trained model has not been saved to your Mac or published. Retrieve it first, "
                 + "or stop and keep it on the cloud GPU's storage for later retrieval. "
@@ -61,6 +67,7 @@ struct StudioPrompt: Identifiable {
         case .discardCaptionDrafts: "Discard edits"
         case let .stopWork(work):
             work.hasRunningPod ? "Stop and \(work.purpose.shortVerb)" : "Cancel work and \(work.purpose.shortVerb)"
+        case .stopCockpitPod: "Stop H3 Lab"
         case .stopWithPendingResult: "Retrieve the model first"
         case .raiseBudget: "Raise limit"
         }
@@ -76,7 +83,7 @@ struct StudioPrompt: Identifiable {
     /// leave Return on the cancel button.
     var confirmIsDefault: Bool {
         switch kind {
-        case .stopWork, .stopWithPendingResult: true
+        case .stopWork, .stopCockpitPod, .stopWithPendingResult: true
         case .discardCaptionDrafts, .raiseBudget: false
         }
     }
@@ -84,6 +91,7 @@ struct StudioPrompt: Identifiable {
     var alternateTitle: String? {
         switch kind {
         case let .stopWork(work) where work.offerKeepRunning: "Keep the cloud GPU running"
+        case .stopCockpitPod: "Keep H3 Lab running"
         case .stopWithPendingResult: "Stop anyway"
         default: nil
         }
@@ -92,7 +100,7 @@ struct StudioPrompt: Identifiable {
     var cancelTitle: String {
         switch kind {
         case .discardCaptionDrafts: "Keep editing"
-        case .stopWork, .stopWithPendingResult, .raiseBudget: "Cancel"
+        case .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
         }
     }
 
@@ -235,9 +243,22 @@ extension StudioSession {
             case .cancel: return nil
             }
         }
+        guard await confirmCockpitClose(purpose) else { return nil }
         // Drafts are left alone: `closeProject()` clears them through `releaseProject()` only once the
         // project really closes, so a stop that cannot be confirmed keeps them.
         return decision
+    }
+
+    private func confirmCockpitClose(_ purpose: StudioClosePurpose) async -> Bool {
+        guard purpose != .closeProject, let cockpitPodRental, cockpitPodRental.mayBeBilling else { return true }
+        switch await ask(.stopCockpitPod(purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate)) {
+        case .confirm:
+            if await cockpitPodRental.stop() { return true }
+            errorMessage = cockpitPodRental.problem ?? "Wait for the H3 rental action to finish, then try again."
+            return false
+        case .alternate: return true
+        case .cancel: return false
+        }
     }
 
     /// Carries out a close decision. Returns false when the computer could not be confirmed stopped,
@@ -325,6 +346,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         // A cold file-open event can arrive before the window. Recover billing state before
         // opening its project, so the existing running-GPU guard also applies at launch.
         session.restoreStartupComputer()
+        session.restoreCockpitRental()
         self.session = session
         openPendingProject()
     }

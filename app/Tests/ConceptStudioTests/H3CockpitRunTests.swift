@@ -82,4 +82,138 @@ extension CockpitComfyClientTests {
         #expect(reopened.promptID == "take-2")
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["POST", "GET"])
     }
+
+    @Test func timedOutSubmissionFindsTheQueuedTakeAndChecksHistoryAgainWhenItFinishes() async throws {
+        let project = temporaryTestDirectory("cockpit-recover-queue")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = CockpitComfyTestProtocol.session(replies: [.init(failure: .timedOut)])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appending(path: "absent")
+        )
+        run.server = "https://comfy.invalid"
+        run.selectStage(.generateOnly)
+        try run.setValue(.string("increment"), for: #require(run.field("seedBehavior")))
+        let seed = try #require(run.value(forID: "29.value")?.intValue)
+        run.render()
+        let receipt = project.appending(path: ".conceptstudio/cockpit/latest.json")
+        let take = try #require(JSONValue(parsing: Data(contentsOf: receipt)).objectValue?["takeID"]?.stringValue)
+        let queue = #"""
+        {"queue_running":[],"queue_pending":[
+          [0,"another",{},{"client_id":"different"},[]],
+          [1,"queued",{},{"client_id":"\#(take)"},["71"]]
+        ]}
+        """#
+        let empty = #"{"queue_running":[],"queue_pending":[]}"#
+        let done = #"{"queued":{"outputs":{"71":{"text":["The pod kept the matching take."]}}}}"#
+        CockpitComfyTestProtocol.script.withLock {
+            $0.replies += [.init(queue), .init("{}"), .init(empty), .init(done)]
+        }
+        await run.task?.value
+        #expect(!run.hasPending && run.problem.isEmpty)
+        #expect(run.lastReport == "The pod kept the matching take.")
+        #expect(run.value(forID: "29.value")?.intValue == seed + 1)
+        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
+        #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET", "GET", "GET"])
+        #expect(requests.compactMap { $0.url?.path() } == [
+            "/prompt",
+            "/queue",
+            "/history/queued",
+            "/queue",
+            "/history/queued",
+        ])
+        let body = try JSONValue(parsing: #require(requests.first?.httpBody)).objectValue
+        #expect(body?["client_id"]?.stringValue == take)
+    }
+
+    @Test func checkTakeRecoversAnUnknownPromptIDFromHistoryAfterReopening() async throws {
+        let project = temporaryTestDirectory("cockpit-recover-history")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let disconnected = CockpitComfyTestProtocol.session(replies: [
+            .init(failure: .timedOut), .init("{}", status: 502), .init("{}", status: 502),
+        ])
+        defer { disconnected.invalidateAndCancel() }
+        let graphURL = project.appending(path: "absent")
+        let original = H3CockpitRun(project: project, preferences: prefs, session: disconnected, graphURL: graphURL)
+        original.server = "https://comfy.invalid"
+        original.selectStage(.generateOnly)
+        original.render()
+        await original.task?.value
+        #expect(original.hasPending && original.promptID == nil)
+        #expect(original.problem.contains("Check Take"))
+        let request = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first })
+        let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+        let take = try #require(body?["client_id"]?.stringValue)
+        let result = #"""
+        {"saved":{
+          "prompt":[1,"saved",{},{"client_id":"\#(take)"},["71"]],
+          "outputs":{"71":{"text":["Found it in history."]}}
+        }}
+        """#
+        let reconnected = CockpitComfyTestProtocol.session(replies: [
+            .init("{}", status: 502), .init(result), .init(result),
+        ])
+        defer { reconnected.invalidateAndCancel() }
+        let reopened = H3CockpitRun(project: project, preferences: prefs, session: reconnected, graphURL: graphURL)
+        reopened.resume()
+        await reopened.task?.value
+        #expect(!reopened.hasPending && reopened.problem.isEmpty)
+        #expect(reopened.lastReport == "Found it in history.")
+        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
+        #expect(requests.map(\.httpMethod) == ["GET", "GET", "GET"])
+        #expect(requests.compactMap { $0.url?.path() } == ["/queue", "/history", "/history/saved"])
+    }
+
+    @Test func stoppedPodWithNoMatchingQueueOrHistoryUnlocksRender() async throws {
+        let project = temporaryTestDirectory("cockpit-missing-take")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let queue = #"{"queue_running":[[3,"someone-elses-job",{},{},["86"]]],"queue_pending":[]}"#
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"prompt_id":"missing"}"#), .init("{}"), .init(queue), .init("{}"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appending(path: "absent")
+        )
+        run.server = "https://comfy.invalid"
+        run.render()
+        await run.task?.value
+        #expect(!run.hasPending && !run.working && run.status.isEmpty)
+        #expect(run.problem.contains("no longer has this take") && run.problem.contains("restarted"))
+        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
+        #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET", "GET"])
+        #expect(requests.compactMap { $0.url?.path() } == ["/prompt", "/history/missing", "/queue", "/history/missing"])
+    }
+
+    @Test func unstructuredBadRequestUnlocksRenderWithoutLookups() async throws {
+        let project = temporaryTestDirectory("cockpit-rejected-no-details")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = CockpitComfyTestProtocol.session(replies: [.init(status: 400, headers: [:])])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appending(path: "absent")
+        )
+        run.server = "https://comfy.invalid"
+        run.render()
+        await run.task?.value
+        #expect(!run.hasPending && run.problem.contains("HTTP 400"))
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["POST"])
+    }
 }

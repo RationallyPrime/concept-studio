@@ -6,8 +6,8 @@ import SwiftUI
 struct ReferencesView: View {
     @Bindable var session: StudioSession
 
-    @State private var assets: [ReferenceAssetRecord] = []
-    @State private var bundles: [ReferenceBundleRecord] = []
+    @State private var library: ReferenceScreenLibrary?
+    @State private var revision = 0
     @State private var editor: ReferenceEditorSelection?
     @State private var importing = false
     @State private var assembling = false
@@ -15,23 +15,26 @@ struct ReferencesView: View {
     @State private var errorText = ""
 
     var body: some View {
-        ScrollView {
+        let bundleEntries = library?.entries.map(\.entry).filter(\.hasRefPack) ?? []
+        return ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                actions
+                actions(canAssemble: !bundleEntries.isEmpty)
                 if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
                 StudioSection(title: "Reference assets") {
-                    if assets.isEmpty {
+                    if library == nil {
+                        ProgressView().controlSize(.small)
+                    } else if library?.entries.isEmpty == true {
                         StudioNotice("Add media to build your first reference, or import one from another project.")
                     } else {
-                        ForEach(assets) { assetRow($0) }
+                        ForEach(library?.entries ?? []) { assetRow($0) }
                     }
                 }
                 StudioSection(title: "Scene bundles") {
-                    if bundles.isEmpty {
+                    if library?.bundles.isEmpty == true {
                         Text("Assemble built RefPacks into a scene bundle.")
                             .foregroundStyle(StudioStyle.supportingText)
                     } else {
-                        ForEach(bundles) { bundle in
+                        ForEach(library?.bundles ?? []) { bundle in
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(bundle.slug).font(.headline)
@@ -49,21 +52,29 @@ struct ReferencesView: View {
             }
             .padding(24)
         }
-        .onAppear(perform: refresh)
-        .sheet(item: $editor, onDismiss: refresh) { selection in
+        .task(id: revision) { await loadLibrary() }
+        .sheet(item: $editor) { selection in
             if let concept = selection.concept {
-                ReferenceAssetSheet(session: session, concept: concept)
+                ReferenceAssetSheet(
+                    session: session, concept: concept, restoration: selection.restoration, onBuild: refresh
+                )
             } else {
-                ProjectReferenceEditor(session: session, asset: selection.asset, onBuild: refresh)
+                ProjectReferenceEditor(
+                    session: session, entry: selection.entry, restoration: selection.restoration, onBuild: refresh
+                )
             }
         }
-        .sheet(isPresented: $importing, onDismiss: refresh) {
-            if let project = session.project {
-                ReferenceImportSheet(project: project.directory, onImport: refresh)
+        .sheet(isPresented: $importing) {
+            if let project = session.project, let library {
+                ReferenceImportSheet(
+                    project: project.directory,
+                    destination: library.entries.map(\.entry),
+                    onImport: refresh
+                )
             }
         }
         .sheet(isPresented: $assembling) {
-            SceneBundleSheet(session: session, onExport: refresh)
+            SceneBundleSheet(session: session, availableEntries: bundleEntries, onExport: refresh)
         }
         .alert("Remove reference?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -83,34 +94,41 @@ struct ReferencesView: View {
         }
     }
 
-    private var actions: some View {
-        HStack {
-            Button("Add Reference…", systemImage: "plus") { editor = ReferenceEditorSelection() }
-                .buttonStyle(.borderedProminent)
-                .disabled(session.busy)
-            Button("Import from Project…", systemImage: "square.and.arrow.down") { importing = true }
-                .disabled(session.busy)
-            Button("Assemble Scene Bundle…", systemImage: "shippingbox") { assembling = true }
-                .disabled(!assets.contains { $0.artifactURL(for: .refpackVisual) != nil || $0.hasRefPackAudio })
-            Spacer()
-            Button("Cloud GPU", systemImage: "cpu") { session.showTraining(.pods) }
+    private func actions(canAssemble: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Button("Add Reference…", systemImage: "plus") { editor = ReferenceEditorSelection() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(session.busy)
+                Button("Import from Project…", systemImage: "square.and.arrow.down") { importing = true }
+                    .disabled(session.busy || library == nil)
+                Button("Assemble Scene Bundle…", systemImage: "shippingbox") { assembling = true }
+                    .disabled(!canAssemble)
+                Spacer()
+                Button("Cloud GPU", systemImage: "cpu") { session.showTraining(.pods) }
+            }
+            if library != nil, !canAssemble {
+                Text("Build or import a RefPack to assemble a scene bundle.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
         }
     }
 
-    private func assetRow(_ asset: ReferenceAssetRecord) -> some View {
-        let request = savedRequest(for: asset)
-        let concept = request == nil ? legacyConcept(for: asset) : nil
-        let canRebuild = request != nil || concept != nil
+    private func assetRow(_ row: ReferenceScreenLibrary.Row) -> some View {
+        let entry = row.entry
+        let asset = entry.asset
+        let request = entry.rebuildRequest
+        let canRebuild = request != nil || row.legacyConcept != nil
         return PrintPanel(padding: 12) {
             HStack(alignment: .center, spacing: 12) {
-                if let preview = asset.previewURL {
+                if let preview = entry.previewURL {
                     PhotoView(url: preview, fill: true).frame(width: 64, height: 64).clipped()
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(asset.name) · \(asset.role.displayName)").font(.headline)
                     HStack(spacing: 10) {
                         Text(asset.slug)
-                        Text("RefPack \(asset.totalTokensRefPack) tokens · RefMod \(asset.totalTokensRefMod) tokens")
+                        Text("RefPack \(entry.refPackTokens) tokens · RefMod \(entry.refModTokens) tokens")
                             .monospacedDigit()
                         if let date = asset.receipt.createdAt.flatMap({ try? Date.ISO8601FormatStyle().parse($0) }) {
                             Text(date.formatted(date: .abbreviated, time: .shortened))
@@ -126,13 +144,17 @@ struct ReferencesView: View {
                 Menu("Actions") {
                     Button("Rebuild") {
                         if let request { rebuild(request) }
-                        if let concept { editor = ReferenceEditorSelection(concept: concept) }
+                        if let concept = row.legacyConcept {
+                            editor = ReferenceEditorSelection(concept: concept, restoration: row.restoration)
+                        }
                     }
                     .disabled(session
                         .busy || !canRebuild || (request != nil && session.gpu.referenceAssetUnavailableReason != nil))
                     if !canRebuild {
-                        Button("Add Source Media…") { editor = ReferenceEditorSelection(asset: asset) }
-                            .disabled(session.busy)
+                        Button("Add Source Media…") {
+                            editor = ReferenceEditorSelection(entry: entry, restoration: row.restoration)
+                        }
+                        .disabled(session.busy)
                     }
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([asset.buildDirectory])
@@ -147,28 +169,17 @@ struct ReferencesView: View {
     }
 
     private func refresh() {
+        revision += 1
+    }
+
+    private func loadLibrary() async {
         guard let project = session.project else { return }
-        assets = ProjectReferenceLibrary.records(in: project.directory)
-        bundles = ReferenceAssetCatalog.scanBundles(in: ReferenceAssetPaths.rootFolder(in: project.directory))
-    }
-
-    private func savedRequest(for asset: ReferenceAssetRecord) -> ReferenceAssetBuildRequest? {
-        guard let project = session.project else { return nil }
-        return ProjectReferenceSources.load(for: asset, in: project.directory)
-    }
-
-    private func legacyConcept(for asset: ReferenceAssetRecord) -> Concept? {
-        guard let project = session.project, let trigger = asset.receipt.trigger,
-              let concept = project.job.concepts.first(where: { $0.trigger == trigger }),
-              session.projectState.builtReferenceAssets.contains(where: {
-                  $0.trigger == trigger && $0.directoryURL(in: project.directory) == asset.buildDirectory
-              }),
-              let request = try? StudioSession.makeReferenceAssetBuildRequest(
-                  for: concept, config: session.projectState.referenceConfig(for: concept), in: project
-              ),
-              (try? GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)) != nil
-        else { return nil }
-        return concept
+        let state = session.projectState
+        let refreshed = await Task.detached(priority: .userInitiated) {
+            ReferenceScreenLibrary(project: project, state: state)
+        }.value
+        guard !Task.isCancelled else { return }
+        library = refreshed
     }
 
     private func rebuild(_ request: ReferenceAssetBuildRequest) {
@@ -201,6 +212,7 @@ struct ReferencesView: View {
 
 private struct ReferenceEditorSelection: Identifiable {
     let id = UUID()
-    var asset: ReferenceAssetRecord?
+    var entry: ReferenceLibraryEntry?
     var concept: Concept?
+    var restoration: ReferenceSourceRestoration?
 }

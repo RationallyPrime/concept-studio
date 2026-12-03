@@ -1,3 +1,4 @@
+import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
@@ -23,17 +24,11 @@ struct ProjectReferenceLibraryTests {
                 ),
             ]
         )
-        let session = makeTestSession()
-        session.project = project
-        let agent = try FakeReferenceAssetAgent(
+        let (session, agent) = try buildSession(
+            project: project,
             outputs: ["receipt.json": JSONEncoder().encode(receipt), "refpack/wardrobe.safetensors": artifact],
-            logText: "[refasset] complete wardrobe"
+            slug: "wardrobe"
         )
-        session.gpu.agent = agent
-        session.gpu.pod = RentedPod(id: "test", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
-        session.gpu.updateServiceState([AgentService(
-            name: "build-reference-asset", state: "idle", groupAlive: false, available: true, supportsHFToken: true
-        )])
         let request = ReferenceAssetBuildRequest(
             slug: "wardrobe", name: "Wardrobe", trigger: nil, config: ConceptReferenceConfig(role: .outfit),
             visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
@@ -56,6 +51,164 @@ struct ProjectReferenceLibraryTests {
         let rebuilt = try #require(ProjectReferenceSources.load(for: asset, in: project.directory))
         #expect(rebuilt.visualInputs.first?.fileURL.path.contains("/reference-assets/sources/wardrobe/") == true)
         #expect(rebuilt.config.useMasksForRefMod == false)
+    }
+
+    @MainActor @Test func restoringLegacySourcesKeepsConceptOwnerAndBuildSettings() async throws {
+        let directory = temporaryTestDirectory("legacy-concept-reference")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var project = try StudioProject.create(at: directory)
+        let concept = try Concept(trigger: "VIOLET", targetConcept: .facialIdentity)
+        project.job = try Job(concepts: [concept])
+        let image = try MediaEditor.png(MediaFixtures.image())
+        let picture = project.imagesDirectory.appendingPathComponent("portrait.png")
+        let mask = directory.appendingPathComponent("mask.png")
+        try image.write(to: picture)
+        try image.write(to: mask)
+        project.images = [ProjectImage(url: picture)]
+
+        let config = ConceptReferenceConfig(
+            role: .character, selectedMediaNames: [picture.lastPathComponent],
+            useMasksForRefMod: true, backgroundRetention: 0.4,
+            referenceMegapixels: 0.5, refModResolution: 512, refModMaxTokens: 8192, videoFramePolicy: .trimTail
+        )
+        let artifact = Data("fixture".utf8)
+        let owned = try writeOwnedBuild(in: directory, concept: concept, config: config, picture: picture, image: image)
+        let priorRequest = ReferenceAssetBuildRequest(
+            slug: "violet", name: "Violet", trigger: nil, config: config,
+            visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image, maskURL: mask)],
+            audioInput: nil
+        )
+        try ProjectReferenceSources.save(priorRequest, buildID: owned.buildID, in: directory)
+        // Simulate a rebuild from the earlier app after the editor dropped the trigger.
+        let legacy = try writeBuild(in: directory, id: "detached-build", date: "2026-02-01T00:00:00Z")
+        var detachedReceipt = owned.receipt
+        detachedReceipt.trigger = nil
+        detachedReceipt.createdAt = "2026-02-01T00:00:00Z"
+        try JSONEncoder().encode(detachedReceipt)
+            .write(to: legacy.buildDirectory.appendingPathComponent("receipt.json"))
+        try artifact.write(to: legacy.buildDirectory.appendingPathComponent("mod.safetensors"))
+        let state = ProjectAppState(referenceConfigs: [concept.trigger: config], builtReferenceAssets: [owned])
+        let missing = ReferenceScreenLibrary(project: project, state: state)
+        let row = try #require(missing.entries.first)
+        #expect(row.entry.asset.buildDirectory == legacy.buildDirectory)
+        #expect(row.entry.rebuildRequest == nil)
+        let restoration = try #require(row.restoration)
+        #expect(restoration.trigger == concept.trigger)
+        #expect(restoration.config == config && restoration.maskCount == 1 && !restoration.cutOntoWhite)
+        let saved = ReferenceAssetBuildRequest(
+            slug: "violet", name: "Violet", trigger: restoration.trigger, config: restoration.config,
+            visualInputs: [.init(sampleID: "portrait.png", fileURL: picture, kind: .image, maskURL: mask)],
+            audioInput: nil
+        )
+        // The catalog snapshot retains the absence of media until explicitly refreshed.
+        try ProjectReferenceSources.save(saved, buildID: "detached-build", in: directory)
+        #expect(missing.entries.first?.entry.rebuildRequest == nil)
+        let refreshed = ReferenceScreenLibrary(project: project, state: state)
+        let request = try #require(refreshed.entries.first?.entry.rebuildRequest)
+        #expect(request.trigger == concept.trigger && request.config == config)
+        #expect(try Data(contentsOf: #require(request.visualInputs.first?.maskURL)) == image)
+
+        let conceptRequest = try StudioSession.makeReferenceAssetBuildRequest(
+            for: concept, config: config, in: project, built: [owned]
+        )
+        #expect(conceptRequest.trigger == concept.trigger && conceptRequest.slug == "violet")
+        #expect(throws: Error.self) {
+            try StudioSession.makeReferenceAssetBuildRequest(for: concept, config: config, in: project)
+        }
+
+        let outsideProject = directory.appendingPathComponent("external-project")
+        let external = try writeBuild(in: outsideProject, id: "imported", date: "2026-03-01T00:00:00Z")
+        try ProjectReferenceLibrary.importBuild(external, from: outsideProject, as: "violet", into: directory)
+        let imported = try #require(ProjectReferenceLibrary.records(in: directory).first)
+        #expect(ProjectReferenceLibrary.owner(of: imported, in: directory, built: [owned]) == nil)
+        try FileManager.default.removeItem(at: imported.buildDirectory)
+
+        let (session, agent) = try buildSession(
+            project: project, outputs: [
+                "receipt.json": JSONEncoder().encode(owned.receipt),
+                "pack.safetensors": artifact,
+                "mod.safetensors": artifact,
+            ], slug: "violet"
+        )
+        session.projectState = state
+        let task = session.buildReferenceAsset(
+            request, onProgress: { _ in }, onSuccess: { _ in },
+            onFailure: { Issue.record("Rebuild failed: \($0)") }
+        )
+        try await #require(task).value
+        try await expectUploadedManifest(from: agent, matching: request)
+        #expect(session.projectState.latestBuiltReferenceAsset(forTrigger: concept.trigger)?.buildID != owned.buildID)
+    }
+
+    @Test func restoresRecordedOptionsEvenWhenSavedMediaIsMissing() throws {
+        let directory = temporaryTestDirectory("reference-original-options")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let build = try writeBuild(in: directory, id: "older", date: "2026-02-01T00:00:00Z")
+        let media = directory.appendingPathComponent("portrait.png")
+        let mask = directory.appendingPathComponent("mask.png")
+        try Data("portrait".utf8).write(to: media)
+        try Data("mask".utf8).write(to: mask)
+        let config = ConceptReferenceConfig(
+            role: .character, includeRefPack: false, useMasksForRefMod: true, backgroundRetention: 0.7,
+            referenceMegapixels: 0.5, refModResolution: 768, refModMaxTokens: 8192, videoFramePolicy: .trimTail
+        )
+        let request = ReferenceAssetBuildRequest(
+            slug: build.slug, name: build.name, trigger: nil, config: config,
+            visualInputs: [.init(sampleID: "portrait.png", fileURL: media, kind: .image, maskURL: mask)],
+            audioInput: nil
+        )
+        try ProjectReferenceSources.save(request, buildID: "older", in: directory)
+        let saved = try #require(ProjectReferenceSources.load(for: build, in: directory))
+        try FileManager.default.removeItem(at: #require(saved.visualInputs.first?.fileURL))
+        let row = ReferenceLibraryEntry(asset: build, in: directory)
+        let restoration = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
+        #expect(row.rebuildRequest == nil)
+        #expect(restoration.config == config && restoration.maskCount == 1)
+        #expect(restoration.missingSettings.isEmpty && restoration.trigger == nil && !restoration.cutOntoWhite)
+    }
+
+    @Test func recoversVideoFramePolicyFromLegacyHeaderAndDisclosesAbsentTokenCeiling() throws {
+        let directory = temporaryTestDirectory("reference-legacy-receipt")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let build = try writeBuild(in: directory, id: "older", date: "2026-02-01T00:00:00Z")
+        let rawManifest = #"{"entries":[{"kind":"video","frame_policy":"trim tail"}]}"#
+        let pack = try #require(build.artifactURL(for: .refpackVisual))
+        try SafetensorsFile(
+            metadata: [ReferenceAssetSafetensors.refPackMetaKey: rawManifest],
+            tensors: ["latent": SafetensorsTensor(dtype: "U8", shape: [1], data: Data([0]))]
+        ).write(to: pack)
+        let lowLevel = ReferenceAssetReceipt(
+            slug: build.slug, name: build.name, role: .reference, conceptType: "generic",
+            referenceMegapixels: 0.65, refModResolution: 704, refModMasked: true,
+            refModBackgroundRetention: 0.8,
+            sources: [
+                .init(filename: "portrait.png", kind: .image, masked: true),
+                .init(filename: "clip.mp4", kind: .video),
+            ],
+            artifacts: [
+                .init(kind: "refpack_visual", path: "pack.safetensors", entryKinds: [.video]),
+                .init(kind: "refmod", path: "mod.safetensors"),
+            ]
+        )
+        let receiptURL = build.buildDirectory.appendingPathComponent("receipt.json")
+        try JSONEncoder().encode(lowLevel).write(to: receiptURL)
+        let asset = try #require(ProjectReferenceLibrary.records(in: directory).first)
+        let row = ReferenceLibraryEntry(asset: asset, in: directory)
+        let restoration = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
+        #expect(restoration.config.referenceMegapixels == 0.65)
+        #expect(restoration.config.refModResolution == 704 && restoration.config.backgroundRetention == 0.8)
+        #expect(restoration.config.videoFramePolicy == .trimTail)
+        #expect(restoration.config.useMasksForRefMod && restoration.maskCount == 1)
+        #expect(restoration.missingSettings == ["RefMod max tokens"])
+
+        var portable = lowLevel
+        portable.refModMaxTokens = 8192
+        portable.videoFramePolicy = .padFinalFrame
+        try JSONEncoder().encode(portable).write(to: receiptURL)
+        let recovered = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
+        #expect(recovered.config.refModMaxTokens == 8192)
+        #expect(recovered.config.videoFramePolicy == .padFinalFrame)
+        #expect(recovered.missingSettings.isEmpty)
     }
 
     @Test func importChecksReceiptAndUsesDestinationSlug() throws {
@@ -160,6 +313,70 @@ struct ProjectReferenceLibraryTests {
         #expect(Array(UnsafeBufferPointer(start: pixels, count: 3)) == [255, 0, 0])
         #expect(Array(UnsafeBufferPointer(start: pixels + 4, count: 3)) == [255, 255, 255])
         #expect(Array(UnsafeBufferPointer(start: pixels + 8, count: 3)) == [255, 255, 255])
+    }
+
+    private func expectUploadedManifest(
+        from agent: FakeReferenceAssetAgent, matching request: ReferenceAssetBuildRequest
+    ) async throws {
+        let uploads = await agent.uploads
+        let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
+        let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
+        #expect(manifest.trigger == request.trigger && manifest.slug == request.slug)
+        #expect(manifest.referenceMegapixels == request.config.referenceMegapixels)
+        #expect(manifest.refModResolution == request.config.refModResolution)
+        #expect(manifest.refModMaxTokens == request.config.refModMaxTokens)
+        #expect(manifest.videoFramePolicy == request.config.videoFramePolicy)
+        #expect(manifest.refModBackgroundRetention == request.config.backgroundRetention)
+        #expect(manifest.sources.first?.maskFilename == "m0001.png")
+    }
+
+    private func writeOwnedBuild(
+        in directory: URL, concept: Concept, config: ConceptReferenceConfig, picture: URL, image: Data
+    ) throws -> BuiltReferenceAsset {
+        let initial = try writeBuild(in: directory, id: "concept-build", date: "2026-01-01T00:00:00Z")
+        let artifact = Data("fixture".utf8)
+        let artifacts: [ConceptStudio.ReferenceAssetArtifact] = [
+            .init(
+                kind: "refpack_visual", path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
+                sha256: sha256(artifact)
+            ),
+            .init(
+                kind: "refmod", path: "mod.safetensors", tokens: 1, sizeBytes: artifact.count,
+                sha256: sha256(artifact)
+            ),
+        ]
+        let originalReceipt = ReferenceAssetReceipt(
+            slug: "violet", name: "Violet", trigger: concept.trigger, role: .character, conceptType: "identity",
+            referenceMegapixels: config.referenceMegapixels, refModResolution: config.refModResolution,
+            refModMasked: true, refModBackgroundRetention: config.backgroundRetention,
+            sources: [.init(
+                filename: "s0001.png", originalName: picture.lastPathComponent, kind: .image, masked: true,
+                sha256: sha256(image)
+            )],
+            artifacts: artifacts, createdAt: "2026-01-01T00:00:00Z"
+        )
+        try JSONEncoder().encode(originalReceipt)
+            .write(to: initial.buildDirectory.appendingPathComponent("receipt.json"))
+        try artifact.write(to: initial.buildDirectory.appendingPathComponent("mod.safetensors"))
+        return BuiltReferenceAsset(
+            buildID: "concept-build", slug: "violet", trigger: concept.trigger,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: "violet", buildID: "concept-build"),
+            receipt: originalReceipt, createdAt: Date(timeIntervalSince1970: 0)
+        )
+    }
+
+    @MainActor private func buildSession(
+        project: StudioProject, outputs: [String: Data], slug: String
+    ) -> (StudioSession, FakeReferenceAssetAgent) {
+        let session = makeTestSession()
+        session.project = project
+        let agent = FakeReferenceAssetAgent(outputs: outputs, logText: "[refasset] complete \(slug)")
+        session.gpu.agent = agent
+        session.gpu.pod = RentedPod(id: "test", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
+        session.gpu.updateServiceState([AgentService(
+            name: "build-reference-asset", state: "idle", groupAlive: false, available: true, supportsHFToken: true
+        )])
+        return (session, agent)
     }
 
     private func mask(_ values: [UInt8]) throws -> CGImage {

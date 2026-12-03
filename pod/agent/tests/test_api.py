@@ -30,8 +30,8 @@ from fastapi.testclient import TestClient
 from podagent import __version__
 from podagent.__main__ import main as podagent_main
 from podagent.app import MAX_BODY_BYTES, MAX_STOP_TIMEOUT_S, create_app
-from podagent.artifacts import checkpoint_queue
 from podagent.catalog import CATALOG, SERVICE_NAMES
+from podagent.checkpoint_spool import checkpoint_queue
 from podagent.gpus import FakeBackend, InventoryUnavailable
 from podagent.settings import Settings
 

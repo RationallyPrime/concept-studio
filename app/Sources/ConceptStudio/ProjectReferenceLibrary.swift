@@ -7,6 +7,45 @@ enum ProjectReferenceLibrary {
         ReferenceAssetCatalog.scan(in: ReferenceAssetPaths.rootFolder(in: project))
     }
 
+    static func owner(
+        of asset: ReferenceAssetRecord, in project: URL, built: [BuiltReferenceAsset]
+    ) -> BuiltReferenceAsset? {
+        let candidates = built.filter {
+            $0.slug == asset.slug && !$0.trigger.isEmpty
+        }.sorted { $0.createdAt > $1.createdAt }
+        if let exact = candidates.first(where: {
+            $0.directoryURL(in: project)?.path == asset.buildDirectory.path
+        }) {
+            return exact
+        }
+        guard asset.receipt.trigger == nil, !candidates.isEmpty,
+              let receipt = buildReceipt(for: asset), !receipt.sources.isEmpty,
+              receipt.sources.allSatisfy({ !$0.sha256.isEmpty }) else { return nil }
+        // The former editor recorded a nil-trigger attachment at the owned build ID.
+        // Compare the recorded fingerprints to recover that lineage without reading media payloads.
+        return candidates.first { build in
+            guard build.receipt.trigger == build.trigger, build.directoryURL(in: project) != nil,
+                  let (sources, _) = ProjectReferenceSources.stored(
+                      slug: build.slug, buildID: build.buildID, in: project
+                  ), sources.trigger == nil,
+                  build.receipt.sources.count == receipt.sources.count,
+                  sources.media.count == receipt.sources.count else { return false }
+            return zip(zip(build.receipt.sources, receipt.sources), sources.media).allSatisfy { pair, media in
+                let (prior, detached) = pair
+                return prior.kind == detached.kind && detached.kind == media.kind
+                    && prior.originalName == detached.originalName && detached.originalName == media.name
+                    && prior.sha256 == detached.sha256
+            }
+        }
+    }
+
+    static func buildReceipt(for asset: ReferenceAssetRecord) -> ReferenceAssetReceipt? {
+        guard let url = ReferenceAssetCatalog.safeRelativeURL("receipt.json", base: asset.buildDirectory),
+              let bytes = try? Data(contentsOf: url)
+        else { return nil }
+        return try? JSONDecoder().decode(ReferenceAssetReceipt.self, from: bytes)
+    }
+
     static func writableRoot(in project: URL) throws -> URL {
         guard let folder = ReferenceAssetCatalog.safeRelativeURL(
             "\(ProjectAppState.folderName)/\(ReferenceAssetPaths.rootFolderName)", base: project
@@ -14,10 +53,10 @@ enum ProjectReferenceLibrary {
         return folder
     }
 
-    static func uniqueSlug(for name: String, in project: URL) -> String {
+    static func uniqueSlug(for name: String, in project: URL, occupiedSlugs: [String]? = nil) -> String {
         let base = ReferenceAssetSlug.sanitize(name)
         let root = ReferenceAssetPaths.rootFolder(in: project)
-        let occupied = Set(records(in: project).map { $0.slug.lowercased() })
+        let occupied = Set((occupiedSlugs ?? records(in: project).map(\.slug)).map { $0.lowercased() })
             .union(ReferenceAssetSlug.reservedFolderNames)
         var index = 1
         while true {
@@ -168,6 +207,180 @@ enum ProjectReferenceLibrary {
     }
 }
 
+struct ReferenceScreenLibrary: Sendable {
+    struct Row: Identifiable, Sendable {
+        var id: String {
+            entry.id
+        }
+
+        let entry: ReferenceLibraryEntry
+        let restoration: ReferenceSourceRestoration?
+        let legacyConcept: Concept?
+
+        init(
+            entry originalEntry: ReferenceLibraryEntry,
+            project: StudioProject,
+            state: ProjectAppState,
+            records: [ReferenceAssetRecord]
+        ) {
+            var entry = originalEntry
+            let owner = ProjectReferenceLibrary.owner(
+                of: entry.asset, in: project.directory, built: state.builtReferenceAssets
+            )
+            if let owner {
+                entry.rebuildRequest?.trigger = owner.trigger
+            }
+            self.entry = entry
+            guard entry.rebuildRequest == nil else {
+                restoration = nil
+                legacyConcept = nil
+                return
+            }
+
+            let config = owner.flatMap { state.referenceConfigs[$0.trigger] }
+            let defaults = ReferenceSourceRestoration(entry: entry, owner: owner, conceptConfig: config)
+            restoration = defaults
+            guard entry.savedSources == nil, let owner,
+                  let concept = project.job.concepts.first(where: { $0.trigger == owner.trigger }),
+                  let request = try? StudioSession.makeReferenceAssetBuildRequest(
+                      for: concept, config: defaults.config, in: project,
+                      built: state.builtReferenceAssets, records: records
+                  ),
+                  !entry.hasCompanionAudio || request.audioInput != nil,
+                  !defaults.config.useMasksForRefMod
+                  || request.visualInputs.count(where: { $0.maskURL != nil }) >= defaults.maskCount,
+                  (try? GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)) != nil
+            else {
+                legacyConcept = nil
+                return
+            }
+            legacyConcept = concept
+        }
+    }
+
+    let entries: [Row]
+    let bundles: [ReferenceBundleRecord]
+
+    init(project: StudioProject, state: ProjectAppState) {
+        let records = ProjectReferenceLibrary.records(in: project.directory)
+        entries = records.map { asset in
+            Row(
+                entry: ReferenceLibraryEntry(asset: asset, in: project.directory),
+                project: project, state: state, records: records
+            )
+        }
+        bundles = ReferenceAssetCatalog.scanBundles(in: ReferenceAssetPaths.rootFolder(in: project.directory))
+    }
+}
+
+struct ReferenceLibraryEntry: Identifiable, Sendable {
+    var id: String {
+        asset.slug
+    }
+
+    let asset: ReferenceAssetRecord
+    let previewURL: URL?
+    let refPackTokens: Int
+    let refModTokens: Int
+    let hasRefPack: Bool
+    let hasAudioRefPack: Bool
+    let hasCompanionAudio: Bool
+    let savedSources: ProjectReferenceSources?
+    var rebuildRequest: ReferenceAssetBuildRequest?
+
+    init(asset: ReferenceAssetRecord, in project: URL) {
+        self.asset = asset
+        previewURL = asset.previewURL
+        refPackTokens = asset.totalTokensRefPack
+        refModTokens = asset.totalTokensRefMod
+        hasAudioRefPack = asset.hasRefPackAudio
+        hasRefPack = hasAudioRefPack || asset.artifactURL(for: .refpackVisual) != nil
+        hasCompanionAudio = asset.receipt.role != .audio && (hasAudioRefPack || asset.refModIncludesAudio)
+        if let (sources, folder) = ProjectReferenceSources.stored(for: asset, in: project) {
+            savedSources = sources
+            rebuildRequest = try? sources.request(slug: asset.slug, from: folder)
+        } else {
+            savedSources = nil
+        }
+    }
+}
+
+struct ReferenceSourceRestoration: Sendable {
+    let trigger: String?
+    let config: ConceptReferenceConfig
+    let missingSettings: [String]
+    let maskCount: Int
+    let cutOntoWhite: Bool
+
+    var settingsNotice: String? {
+        guard !missingSettings.isEmpty else { return nil }
+        return "The original build did not record " + missingSettings.joined(separator: " or ")
+            + ". Review the displayed settings before rebuilding."
+    }
+
+    init(entry: ReferenceLibraryEntry, owner: BuiltReferenceAsset?, conceptConfig: ConceptReferenceConfig?) {
+        let asset = entry.asset
+        trigger = owner?.trigger
+        let saved = entry.savedSources
+        cutOntoWhite = saved?.media.contains { $0.original != nil } == true
+        if let saved {
+            config = saved.config
+            missingSettings = []
+            maskCount = saved.media.count(where: { $0.mask != nil })
+            return
+        }
+
+        let receipt = ProjectReferenceLibrary.buildReceipt(for: asset) ?? owner?.receipt
+        var settings = conceptConfig ?? ConceptReferenceConfig(role: asset.role)
+        settings.role = asset.role
+        settings.referenceDescription = asset.description
+        settings.includeRefPack = asset.artifact(for: .refpackVisual) != nil || asset
+            .artifact(for: .refpackAudio) != nil
+        settings.includeRefMod = asset.artifact(for: .refmod) != nil
+        if let receipt {
+            settings.referenceMegapixels = receipt.referenceMegapixels
+            settings.refModResolution = receipt.refModResolution
+            settings.backgroundRetention = receipt.refModBackgroundRetention
+            settings.useMasksForRefMod = receipt.refModMasked
+        }
+        maskCount = max(receipt?.sources.count(where: \.masked) ?? 0, receipt?.refModMasked == true ? 1 : 0)
+
+        var unknown: [String] = []
+        if let ceiling = receipt?.refModMaxTokens {
+            settings.refModMaxTokens = ceiling
+        } else if settings.includeRefMod {
+            unknown.append("RefMod max tokens")
+        }
+        if let policy = receipt?.videoFramePolicy ?? Self.legacyFramePolicy(for: asset) {
+            settings.videoFramePolicy = policy
+        } else if settings.includeRefPack,
+                  receipt?.sources.contains(where: { $0.kind == .video }) == true
+                  || asset.artifact(for: .refpackVisual)?.entryKinds.contains(.video) == true {
+            unknown.append("video frame alignment")
+        }
+        config = settings
+        missingSettings = unknown
+    }
+
+    private static func legacyFramePolicy(for asset: ReferenceAssetRecord) -> RefPackVideoFramePolicy? {
+        struct Entry: Decodable {
+            let framePolicy: RefPackVideoFramePolicy?
+        }
+        struct Manifest: Decodable {
+            let entries: [Entry]
+        }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let url = asset.artifactURL(for: .refpackVisual),
+              let header = try? SafetensorsHeader.read(at: url),
+              let text = header.metadata[ReferenceAssetSafetensors.refPackMetaKey],
+              let manifest = try? decoder.decode(Manifest.self, from: Data(text.utf8))
+        else { return nil }
+        let policies = Set(manifest.entries.compactMap(\.framePolicy))
+        return policies.count == 1 ? policies.first : nil
+    }
+}
+
 struct ProjectReferenceSources: Codable, Sendable {
     struct Source: Codable, Sendable {
         var name: String
@@ -191,11 +404,20 @@ struct ProjectReferenceSources: Codable, Sendable {
     }
 
     static func load(for asset: ReferenceAssetRecord, in project: URL) -> ReferenceAssetBuildRequest? {
-        guard let folder = try? folder(for: asset.slug, buildID: asset.buildDirectory.lastPathComponent, in: project),
+        guard let (sources, folder) = stored(for: asset, in: project) else { return nil }
+        return try? sources.request(slug: asset.slug, from: folder)
+    }
+
+    static func stored(for asset: ReferenceAssetRecord, in project: URL) -> (Self, URL)? {
+        stored(slug: asset.slug, buildID: asset.buildDirectory.lastPathComponent, in: project)
+    }
+
+    static func stored(slug: String, buildID: String, in project: URL) -> (Self, URL)? {
+        guard let folder = try? folder(for: slug, buildID: buildID, in: project),
               let bytes = try? Data(contentsOf: folder.appendingPathComponent("sources.json")),
               let sources = try? JSONDecoder().decode(Self.self, from: bytes)
         else { return nil }
-        return try? sources.request(slug: asset.slug, from: folder)
+        return (sources, folder)
     }
 
     @discardableResult
@@ -249,7 +471,7 @@ struct ProjectReferenceSources: Codable, Sendable {
         return try sources.request(slug: request.slug, from: folder)
     }
 
-    private func request(slug: String, from folder: URL) throws -> ReferenceAssetBuildRequest {
+    func request(slug: String, from folder: URL) throws -> ReferenceAssetBuildRequest {
         let inputs = try media.map { source in
             let url = try Self.sourceURL(source.file, in: folder)
             let mask = try source.mask.map { try Self.sourceURL($0, in: folder) }
