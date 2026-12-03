@@ -14,8 +14,8 @@ struct CockpitPodWatchdogTests {
         #expect(arguments.count == 1)
         #expect(command.contains("pod_watchdog.py"))
         #expect(command.contains(#""minimum_spent_usd": 0.5"#))
-        #expect(command.contains("wait \"$guard_pid\""))
-        #expect(command.hasSuffix(original))
+        #expect(command.contains("exec python3 -u"))
+        #expect(command.hasSuffix("'\(original)'"))
         #expect(boot["env"] == nil)
 
         let bash = Process()

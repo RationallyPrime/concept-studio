@@ -37,12 +37,14 @@ def test_budget_includes_provisioning_and_stops_active_render_at_cap():
     assert guard.observe(950, True) == "budget"
 
 
-def test_queued_or_running_keeps_pod_active_and_idle_failure_is_bounded():
+def test_queued_work_stays_active_and_failed_probe_breaks_idle_continuity():
     guard = watchdog.Guard(policy(), None, 1000, 0)
     assert guard.observe(2, False) is None
     assert guard.observe(61, True) is None
     assert guard.observe(120, None) is None
-    assert guard.observe(121, None) == "idle"
+    assert guard.observe(121, None) is None
+    assert guard.observe(179, False) is None
+    assert guard.observe(181, False) == "idle"
 
 
 @pytest.mark.parametrize(
@@ -122,23 +124,125 @@ def test_boot_over_cap_skips_comfy_and_calls_only_local_pod_stop(monkeypatch, tm
 
     monkeypatch.setenv("RUNPOD_POD_ID", "exact123")
     monkeypatch.setattr(watchdog.shutil, "which", lambda _name: "/usr/bin/runpodctl")
-    monkeypatch.setattr(watchdog, "run_cli", lambda args, timeout: args[-1] == "--help")
+    monkeypatch.setattr(
+        watchdog, "cli_output", lambda *_args, **_opts: b'{"id":"exact123","actions":["stop"]}'
+    )
     monkeypatch.setattr(watchdog, "request_stop", record_stop)
     monkeypatch.setattr(watchdog, "queue_busy", unexpected_probe)
     monkeypatch.setattr(watchdog.time, "time", lambda: 1300)
     monkeypatch.setattr(watchdog.time, "monotonic", lambda: 1)
 
-    start = tmp_path / "started"
     ledger = tmp_path / "ledger.json"
     visible = tmp_path / "output" / "guard.json"
     with pytest.raises(StopRequested):
-        watchdog.run(policy(spending_limit_usd=0.2), start, ledger=ledger, heartbeat=visible)
+        watchdog.run(policy(spending_limit_usd=0.2), "false", ledger=ledger, heartbeat=visible)
     assert commands == [(["/usr/bin/runpodctl", "pod", "stop", "exact123"], "budget")]
-    assert start.read_text() == "stopping"
+    assert watchdog.load_ledger(visible, "exact123")["state"] == "stopping"
     assert watchdog.load_ledger(ledger, "exact123") == watchdog.load_ledger(visible, "exact123")
 
 
-def test_legacy_cli_verbs_still_use_only_exact_stop(monkeypatch):
-    monkeypatch.setattr(watchdog.shutil, "which", lambda _name: "/usr/bin/runpodctl")
-    monkeypatch.setattr(watchdog, "run_cli", lambda args, timeout: args[1:3] == ["stop", "pod"])
+@pytest.mark.parametrize(
+    "reply",
+    [
+        None,
+        b"",
+        b'{"id":"wrong123","actions":["stop"]}',
+        b'{"id":"only123","actions":["restart"]}',
+        b'{"id":"only123","actions":null}',
+    ],
+)
+def test_unverified_native_account_never_arms(monkeypatch, reply):
+    monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
+    monkeypatch.setattr(watchdog, "cli_output", lambda *_args, **_opts: reply)
+    assert watchdog.stop_command("only123") is None
+
+
+def test_legacy_native_cli_uses_its_authenticated_exact_running_row(monkeypatch):
+    commands = []
+
+    def query(args, *, capture):
+        assert capture
+        commands.append(args[1:])
+        if args[1] == "pod":
+            return None
+        return (
+            b"ID\tNAME\tGPU\tIMAGE NAME\tSTATUS\n"
+            b"absent777\tOther Lab\t1 RTX\tcomfyui\tRUNNING\n"
+            b"only123\tH3 Lab\t1 RTX\tcomfyui\tRUNNING\n"
+        )
+
+    monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
+    monkeypatch.setattr(watchdog, "cli_output", query)
     assert watchdog.stop_command("only123") == ["/usr/bin/runpodctl", "stop", "pod", "only123"]
+    assert watchdog.stop_command("other123") is None
+    assert commands[:2] == [
+        ["pod", "get", "only123", "--output", "json"],
+        ["get", "pod", "only123"],
+    ]
+
+
+def test_stop_retries_legacy_rejection_even_when_cli_exits_zero(monkeypatch):
+    class StopRequested(Exception):
+        pass
+
+    delays = []
+    replies = iter([b'pod "only123" stop failed; status is RUNNING', b'pod "only123" stopped'])
+
+    def sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 2:
+            raise StopRequested
+
+    monkeypatch.setattr(watchdog.time, "sleep", sleep)
+    monkeypatch.setattr(watchdog, "cli_output", lambda *_args, **_opts: next(replies))
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    guard.reason = "budget"
+    with pytest.raises(StopRequested):
+        watchdog.request_stop(["/usr/bin/runpodctl", "stop", "pod", "only123"], guard)
+    assert delays == [2, 30]
+
+
+def test_workload_can_boot_before_native_scope_and_its_exit_stops_exact_pod(monkeypatch, tmp_path):
+    class StopRequested(Exception):
+        pass
+
+    class Workload:
+        def poll(self):
+            return next(exit_codes)
+
+    exit_codes = iter([None, None, 7])
+    boot_calls = []
+    states = []
+    commands = iter([None, ["/usr/bin/runpodctl", "pod", "stop", "exact123"]])
+
+    def record_boot(args, *, start_new_session):
+        assert start_new_session
+        boot_calls.append(args)
+        return Workload()
+
+    def record_stop(args, guard):
+        assert args == ["/usr/bin/runpodctl", "pod", "stop", "exact123"]
+        assert guard.reason == "workload_ended"
+        raise StopRequested
+
+    monkeypatch.setenv("RUNPOD_POD_ID", "exact123")
+    monkeypatch.setattr(watchdog.subprocess, "Popen", record_boot)
+    monkeypatch.setattr(watchdog.time, "sleep", lambda _: None)
+    monkeypatch.setattr(watchdog.time, "time", lambda: 1001)
+    monkeypatch.setattr(watchdog.time, "monotonic", lambda: 1)
+    monkeypatch.setattr(watchdog, "queue_busy", lambda: None)
+    monkeypatch.setattr(watchdog, "stop_command", lambda _: next(commands))
+    monkeypatch.setattr(
+        watchdog, "write_status", lambda path, status: states.append(status["state"])
+    )
+    monkeypatch.setattr(watchdog, "request_stop", record_stop)
+
+    with pytest.raises(StopRequested):
+        watchdog.run(
+            policy(),
+            "exec /start.sh",
+            ledger=tmp_path / "ledger.json",
+            heartbeat=tmp_path / "output" / "guard.json",
+        )
+    assert boot_calls == [["/bin/bash", "-lc", "exec /start.sh"]]
+    assert states == ["preparing", "preparing", "armed", "armed", "stopping", "stopping"]

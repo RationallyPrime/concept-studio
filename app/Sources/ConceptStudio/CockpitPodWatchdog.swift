@@ -33,23 +33,11 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "idle_minutes": .int(idleMinutes),
             "minimum_spent_usd": .double(minimumSpentUSD),
         ]).pythonDumps()
+        let escapedBoot = original.replacingOccurrences(of: "'", with: "'\"'\"'")
         let wrapped = """
         guard_dir=$(mktemp -d) || exit 1
         printf '%s' '\(source)' | base64 -d > "$guard_dir/pod_watchdog.py" || exit 1
-        guard_ready="$guard_dir/started"
-        python3 -u "$guard_dir/pod_watchdog.py" '\(policy)' "$guard_ready" &
-        guard_pid=$!
-        for ((attempt=0; attempt<100; attempt++)); do
-          [[ -s "$guard_ready" ]] && break
-          kill -0 "$guard_pid" 2>/dev/null || exit 1
-          sleep 0.1
-        done
-        [[ -s "$guard_ready" ]] || exit 1
-        if [[ "$(<"$guard_ready")" != armed ]]; then
-          wait "$guard_pid"
-          exit 1
-        fi
-        \(original)
+        exec python3 -u "$guard_dir/pod_watchdog.py" '\(policy)' '\(escapedBoot)'
         """
         return ["entrypoint": .array([.string("/bin/bash"), .string("-lc")]), "cmd": .array([.string(wrapped)])]
     }

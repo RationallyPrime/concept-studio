@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -75,7 +77,7 @@ class Guard:
         if activity is not None and not self.comfy_seen:
             self.last_active = uptime
             self.comfy_seen = True
-        if activity is True:
+        if activity is True or (activity is None and self.comfy_seen):
             self.last_active = uptime
         if self.reason is None:
             if self.spent(uptime) >= self.limit:
@@ -84,7 +86,7 @@ class Guard:
                 self.reason = "idle"
         return self.reason
 
-    def snapshot(self, now, uptime):
+    def snapshot(self, now, uptime, *, armed=True):
         return {
             "version": 1,
             "pod_id": self.policy["pod_id"],
@@ -95,7 +97,7 @@ class Guard:
             "hourly_rate_usd": self.rate,
             "spending_limit_usd": self.limit,
             "idle_minutes": self.policy["idle_minutes"],
-            "state": "stopping" if self.reason else "armed",
+            "state": "stopping" if self.reason else ("armed" if armed else "preparing"),
             "reason": self.reason,
         }
 
@@ -123,43 +125,67 @@ def load_ledger(path, pod_id):
         or not math.isfinite(value["spent_usd"])
         or type(value.get("spent_before_start_usd")) not in (float, int)
         or not 0 <= value["spent_before_start_usd"] <= value["spent_usd"]
-        or value.get("reason") not in (None, "budget", "idle", "guard_error")
+        or value.get("reason") not in (None, "budget", "idle", "guard_error", "workload_ended")
     ):
         raise ValueError("invalid spending ledger")
     return value
 
 
-def run_cli(args, timeout=10):
+def cli_output(args, *, timeout=5, capture=False):
     try:
-        return (
-            subprocess.run(
-                args,
-                check=False,
-                timeout=timeout,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            ).returncode
-            == 0
+        response = subprocess.run(
+            args,
+            check=False,
+            timeout=timeout,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "RUNPOD_NO_UPDATE_CHECK": "1"},
         )
+        return (response.stdout or b"") if response.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
 
 
 def stop_command(pod_id):
     cli = shutil.which("runpodctl")
-    if cli:
-        # The bundled CLI can be an older release with the legacy verb order.
-        for verbs in (("pod", "stop"), ("stop", "pod")):
-            if run_cli([cli, *verbs, "--help"], timeout=3):
-                return [cli, *verbs, pod_id]
-    raise ValueError("RunPod's pod-scoped stop command is unavailable")
+    if not cli or not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
+        return None
+    # The platform injects runpodctl plus its pod-scoped identity. Verify an
+    # authenticated read of this pod before making a readiness claim.
+    reply = cli_output([cli, "pod", "get", pod_id, "--output", "json"], capture=True)
+    if reply is not None:
+        try:
+            pod = json.loads(reply)
+        except ValueError:
+            return None
+        if isinstance(pod, dict) and pod.get("id") == pod_id:
+            actions = pod.get("actions")
+            if isinstance(actions, list) and "stop" in actions:
+                return [cli, "pod", "stop", pod_id]
+        return None
+
+    # v1.14.5 uses an authenticated, tab-separated ID/Name/GPU/Image/Status
+    # table, and StopPod accepts the same exact ID in the legacy verb order.
+    table = cli_output([cli, "get", "pod", pod_id], capture=True)
+    if table:
+        for line in table.splitlines():
+            columns = line.split(b"\t")
+            if len(columns) == 5 and columns[0] == pod_id.encode() and columns[-1] == b"RUNNING":
+                return [cli, "stop", "pod", pod_id]
+    return None
 
 
 def request_stop(command, guard):
     print(f"H3 Lab protection requesting stop ({guard.reason}).", flush=True)
     delay = 2
     while True:
-        if run_cli(command):
+        legacy = command[1:3] == ["stop", "pod"]
+        reply = cli_output(command, timeout=10, capture=legacy)
+        accepted = reply is not None and (
+            not legacy or reply.strip() == f'pod "{command[-1]}" stopped'.encode()
+        )
+        if accepted:
             time.sleep(30)
         else:
             time.sleep(delay)
@@ -176,10 +202,8 @@ def has_output_mount():
         return False
 
 
-def run(policy, startup, *, ledger=LEDGER, heartbeat=HEARTBEAT):
+def run(policy, boot, *, ledger=LEDGER, heartbeat=HEARTBEAT, supervise_signals=False):
     pod_id = os.environ.get("RUNPOD_POD_ID", "")
-    if not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
-        raise ValueError("RunPod pod identity is unavailable")
     command = stop_command(pod_id)
     policy["pod_id"] = pod_id
     previous = None
@@ -192,8 +216,27 @@ def run(policy, startup, *, ledger=LEDGER, heartbeat=HEARTBEAT):
     guard = Guard(policy, previous, time.time(), time.monotonic())
     if ledger_failed:
         guard.reason = "guard_error"
-    first = True
+    guard.observe(time.monotonic(), None)
+    workload = None
+    if not guard.reason or command is None:
+        try:
+            workload = subprocess.Popen(["/bin/bash", "-lc", boot], start_new_session=True)
+        except OSError:
+            guard.reason = guard.reason or "workload_ended"
+
+    def shutdown(_signum, _frame):
+        if workload is not None and workload.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(workload.pid, signal.SIGTERM)
+        raise SystemExit(0)
+
+    if supervise_signals:
+        signal.signal(signal.SIGTERM, shutdown)
+        signal.signal(signal.SIGINT, shutdown)
+
     while True:
+        if workload is not None and workload.poll() is not None:
+            guard.reason = guard.reason or "workload_ended"
         uptime = time.monotonic()
         # Check the hard ceiling before the bounded Comfy HTTP probe.
         activity = queue_busy() if not guard.reason and guard.spent(uptime) < guard.limit else None
@@ -201,23 +244,22 @@ def run(policy, startup, *, ledger=LEDGER, heartbeat=HEARTBEAT):
         guard.observe(uptime, activity)
         try:
             heartbeat.parent.mkdir(parents=True, exist_ok=True)
-            status = guard.snapshot(time.time(), uptime)
+            status = guard.snapshot(time.time(), uptime, armed=command is not None)
             if not ledger_failed:
                 write_status(ledger, status)
             write_status(heartbeat, status)
         except (OSError, ValueError):
             guard.reason = guard.reason or "guard_error"
-        if first:
-            startup.write_text("stopping" if guard.reason else "armed", encoding="utf-8")
-            first = False
-        if guard.reason:
+        if guard.reason and command is not None:
             request_stop(command, guard)
         remaining_seconds = (guard.limit - guard.spent(uptime)) * 3600 / guard.rate
-        time.sleep(min(CHECK_SECONDS, max(0, remaining_seconds)))
+        time.sleep(CHECK_SECONDS if guard.reason else min(CHECK_SECONDS, max(0, remaining_seconds)))
+        if command is None:
+            command = stop_command(pod_id)
 
 
 if __name__ == "__main__":
     try:
-        run(json.loads(sys.argv[1]), Path(sys.argv[2]))
+        run(json.loads(sys.argv[1]), sys.argv[2], supervise_signals=True)
     except (ValueError, OSError) as error:
         raise SystemExit(f"H3 Lab protection failed to initialize: {error}") from None
