@@ -72,6 +72,8 @@ final class StudioSession {
     var project: StudioProject? {
         didSet {
             if oldValue?.directory != project?.directory {
+                cockpit?.detach()
+                cockpit = nil
                 recaptionBackups = [:]
             }
             if oldValue?.directory != project?.directory || oldValue?.job.concepts != project?.job.concepts {
@@ -92,6 +94,7 @@ final class StudioSession {
 
     var demoMode = false
     var workspace = StudioWorkspace.training
+    var cockpit: H3CockpitRun?
     var shots: ShotsStore?
     var step: StudioStep? = .images {
         didSet {
