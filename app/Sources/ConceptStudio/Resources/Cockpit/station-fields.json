@@ -2847,7 +2847,7 @@
         {
           "label": "INT8 backend mode",
           "section": "INT8 Backend",
-          "kind": "text",
+          "kind": "choice",
           "address": {
             "node": "206",
             "input": "mode",
@@ -2861,6 +2861,9 @@
                 "true"
               ]
             }
+          ],
+          "options": [
+            "Native"
           ]
         },
         {

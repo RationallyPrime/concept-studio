@@ -3,6 +3,9 @@ import Foundation
 extension H3CockpitField {
     /// Picker tags keep the server's original option while the user sees a readable label.
     func optionTitle(_ option: String) -> String {
+        if kind == .modelFile {
+            return ["(none)", "none", "None"].contains(option) ? "None" : option
+        }
         guard kind == .choice || kind == .stage else { return option }
         if kind == .stage, let stage = H3CockpitGraph.Stage(rawValue: option) { return stage.title }
         if let title = Self.choiceLabels[option] { return title }
