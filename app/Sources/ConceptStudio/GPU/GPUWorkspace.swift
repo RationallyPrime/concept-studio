@@ -24,9 +24,11 @@ final class GPUWorkspace {
     var selectedVolume = ""
     @ObservationIgnored var hasLoadedVolumes = false
     var gpuCount = 1
-    var budget = 10.0
+    static let defaultRentalBudget = 10.0
+    static let defaultIdleMinutes = 15
+    var budget = GPUWorkspace.defaultRentalBudget
     var runBudget = 10.0
-    var idleMinutes = 15 {
+    var idleMinutes = GPUWorkspace.defaultIdleMinutes {
         didSet {
             let normalized = Self.normalizedIdleMinutes(idleMinutes)
             if idleMinutes != normalized {

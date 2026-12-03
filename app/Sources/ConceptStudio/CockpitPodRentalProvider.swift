@@ -1,6 +1,66 @@
 import ConceptCore
 import Foundation
 
+struct CockpitPodInventory {
+    static let templateID = "9c1fsdxfq5"
+    static let minimumCUDA = "13.0"
+    static let port = 8188
+    static let compactGPU = "NVIDIA GeForce RTX 5090"
+
+    static func profile(for gpuID: String) -> String? {
+        switch gpuID {
+        case compactGPU: "32 GB · RTX 5090"
+        case "NVIDIA RTX PRO 6000 Blackwell Server Edition", "NVIDIA RTX PRO 6000 Blackwell Workstation Edition":
+            "96 GB · RTX PRO 6000"
+        default: nil
+        }
+    }
+
+    struct Template: Decodable {
+        let name: String
+        let ports: [String]
+        let disk: Int
+        let mounts: Mounts?
+        let entrypoint: [String]?
+        let cmd: [String]?
+        let env: [String: String]?
+
+        var protectedBootCommand: String? {
+            guard entrypoint == ["/bin/bash", "-lc"], let cmd, cmd.count == 1,
+                  cmd[0].contains("RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"),
+                  env?["RUNPOD_API_KEY"] == nil,
+                  (env?["H3_OUTPUT_VOLUME"] ?? "/outputs") == "/outputs" else { return nil }
+            return cmd[0]
+        }
+    }
+
+    struct Mounts: Decodable {
+        let persistent: PersistentDisk?
+    }
+
+    struct PersistentDisk: Decodable {
+        let size: Int
+        let path: String
+    }
+
+    let template: Template
+    let offers: [GPUOffer]
+}
+
+struct CockpitPodRejection: LocalizedError {
+    let status: Int
+
+    var errorDescription: String? {
+        switch status {
+        case 401, 403: "RunPod could not accept your key. Check it in Settings."
+        case 402: "RunPod reports insufficient account balance. Add funds in RunPod."
+        case 404: "The H3 Lab template is unavailable to this RunPod account."
+        case 409, 429: "This GPU is no longer available. Refresh the GPU list."
+        default: "RunPod declined the H3 rental (HTTP \(status)). Refresh the offers and try again."
+        }
+    }
+}
+
 /// One element of `GET /v2/pods`. Other pods on the account need not match `RentedPod` (a CPU pod
 /// has no `gpu`), so the name is read first and only this app's pods are decoded in full.
 struct PodListEntry: Decodable {

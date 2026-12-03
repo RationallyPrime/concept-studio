@@ -19,35 +19,24 @@ struct CockpitPodRentalButton: View {
         .onChange(of: session.cockpitPodRental?.removedEndpoint, initial: true) { _, endpoint in
             if let endpoint { run.disconnectRemovedEndpoint(endpoint) }
         }
-        .task(id: run.project) {
+        .task(id: session.cockpitPodRental?.readyURL) {
             guard !run.demo else { return }
             let rental = session.h3Rental()
-            while !Task.isCancelled {
-                if rental.receipt != nil {
-                    await rental.refresh()
-                    if let endpoint = rental.readyURL?.absoluteString,
-                       rental.receipt?.connectOnReady == true
-                       || ((run.server.isEmpty || run.server == endpoint) && run.connectedServer != endpoint) {
-                        await rental.connect(run)
-                    }
-                }
-                let booting = rental.mayBeBilling && rental.readyURL == nil
-                do {
-                    try await Task.sleep(for: booting ? .seconds(5) : .seconds(15))
-                } catch {
-                    return
-                }
+            if let endpoint = rental.readyURL?.absoluteString,
+               rental.receipt?.connectOnReady == true
+               || ((run.server.isEmpty || run.server == endpoint) && run.connectedServer != endpoint) {
+                await rental.connect(run)
             }
         }
     }
 }
 
 private struct CockpitPodRentalSheet: View {
-    let rental: CockpitPodRental
+    @Bindable var rental: CockpitPodRental
     let run: H3CockpitRun
     let finish: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var approval: GPUOffer?
+    @State private var approval: CockpitRentalApproval?
     @State private var confirmingStop = false
     @State private var confirmingRemoval = false
 
@@ -58,7 +47,22 @@ private struct CockpitPodRentalSheet: View {
                 Spacer()
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
             }
+            if rental.receipt == nil || rental.receipt?.stopped == true {
+                HStack {
+                    LabeledContent("GPU spending cap (USD)") {
+                        TextField("USD", value: $rental.spendingLimit, format: .number)
+                            .textFieldStyle(.roundedBorder).frame(width: 74)
+                    }
+                    Stepper(
+                        "Idle stop after \(rental.idleMinutes) min",
+                        value: $rental.idleMinutes,
+                        in: 1 ... GPUWorkspace.maxWatchdogIdleMinutes
+                    )
+                }
+            }
             if let receipt = rental.receipt {
+                if let spent = receipt.observedSpendUSD { Text("Estimated GPU spend " + StudioMoney.format(spent)) }
+                Text(rental.protectionSummary).font(.callout).foregroundStyle(.secondary)
                 rentalStatus(receipt)
             } else {
                 offerList
@@ -74,9 +78,10 @@ private struct CockpitPodRentalSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(rental.stopRequested)
             }
         }
+        .interactiveDismissDisabled(rental.stopRequested)
         .padding(22)
         .frame(minWidth: 500, idealWidth: 560, maxWidth: 610)
         .task {
@@ -103,8 +108,10 @@ private struct CockpitPodRentalSheet: View {
             Button("Cancel", role: .cancel) {}
         } message: { quoted in
             Text(
-                "\(quoted.name) · \(StudioMoney.perHour(quoted.price)) in Secure Cloud. "
-                    + "GPU billing starts during boot and continues until you stop the pod. "
+                "\(quoted.offer.name) · \(StudioMoney.perHour(quoted.offer.price)) in Secure Cloud. "
+                    + "GPU cap \(StudioMoney.format(quoted.spendingLimit)). "
+                    + "Idle stop after \(quoted.idleMinutes) minutes. "
+                    + "GPU billing starts during boot. "
                     + "RunPod bills storage separately, including while stopped."
             )
         }
@@ -151,7 +158,7 @@ private struct CockpitPodRentalSheet: View {
                             }
                         }
                         Spacer()
-                        Button(StudioMoney.perHour(offer.price)) { approval = offer }
+                        Button(StudioMoney.perHour(offer.price)) { approval = rental.quote(offer) }
                             .accessibilityLabel("Review \(offer.name) at \(StudioMoney.perHour(offer.price))")
                             .disabled(rental.action != nil || run.hasPending)
                     }
@@ -189,7 +196,7 @@ private struct CockpitPodRentalSheet: View {
                 }
                 if receipt.stopped {
                     if let offer = rental.resumeOffer {
-                        Button("Review resume price…") { approval = offer }.disabled(rental.action != nil)
+                        Button("Review resume price…") { approval = rental.quote(offer) }.disabled(rental.action != nil)
                     } else {
                         Button("Check resume price") { Task { await rental.refreshOffers() } }
                             .disabled(rental.action != nil)

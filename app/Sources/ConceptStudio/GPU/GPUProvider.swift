@@ -123,6 +123,7 @@ struct RentedPod: Identifiable, Codable {
     var mounts: Mounts?
     var cloud: String?
     var image: String?
+    var startedAt: String?
 
     init(
         id: String, status: String, cost: Double, gpu: GPUs,

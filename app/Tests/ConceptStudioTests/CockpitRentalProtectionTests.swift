@@ -1,0 +1,136 @@
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import Synchronization
+import Testing
+
+@MainActor
+struct CockpitRentalProtectionTests {
+    @Test func spendingCapStopsAndRequiresMoreBudgetToResume() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let clock = Mutex(Date())
+        let wire = CockpitRentalWire()
+        let rental = CockpitPodRentalTests.model(prefs, wire: wire, clock: { clock.withLock { $0 } })
+        rental.spendingLimit = 0.5
+        await rental.refreshOffers()
+        let quote = try #require(rental.inventory?.offers.first)
+        await rental.rent(rental.quote(quote))
+        #expect(rental.lastGuardStatus?.state == "armed")
+        clock.withLock { $0.addTimeInterval(3600) }
+        await rental.refresh()
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.problem?.contains("spending cap") == true)
+        let observed = try #require(rental.receipt?.observedSpendUSD)
+        #expect(observed >= 0.5)
+        await rental.resume(rental.quote(quote))
+        #expect(rental.receipt?.stopped == true)
+        #expect(await !(wire.requests).contains { $0.httpMethod == "PATCH" })
+        rental.spendingLimit = observed + 5
+        await rental.resume(rental.quote(quote))
+        #expect(rental.receipt?.protection?.minimumSpentUSD == observed)
+        #expect(rental.receipt?.stopped == false)
+        let mutations = await wire.requests.filter { $0.httpMethod == "PATCH" || $0.httpMethod == "POST" }
+        #expect(mutations.suffix(2).map(\.httpMethod) == ["PATCH", "POST"])
+    }
+
+    @Test func approvalIsFrozenAndStopAccountsForTimeBetweenPolls() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let clock = Mutex(Date())
+        let wire = CockpitRentalWire()
+        let rental = CockpitPodRentalTests.model(prefs, wire: wire, clock: { clock.withLock { $0 } })
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        rental.spendingLimit = 3
+        rental.idleMinutes = 2
+        let approved = rental.quote(offer)
+        rental.spendingLimit = 99
+        rental.idleMinutes = 400
+        await rental.rent(approved)
+        #expect(rental.receipt?.protection?.spendingLimitUSD == 3)
+        #expect(rental.receipt?.protection?.idleMinutes == 2)
+        clock.withLock { $0.addTimeInterval(900) }
+        #expect(await rental.stop())
+        let spent = try #require(rental.receipt?.observedSpendUSD)
+        #expect(abs(spent - offer.price / 4) < 0.0001)
+        clock.withLock { $0.addTimeInterval(86400) }
+        await rental.resume(approved)
+        #expect(rental.receipt?.protection?.minimumSpentUSD == spent)
+    }
+
+    @Test func oldReceiptStaysBusyWhileComfyWorksAndStopsAfterObservedIdle() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let clock = Mutex(Date())
+        let busy = Mutex(true)
+        let old = CockpitPodRental.Receipt(
+            name: "old",
+            account: SavedPod.fingerprint("configured-key"),
+            gpuID: CockpitPodInventory.compactGPU,
+            approvedRate: 1.39,
+            id: "exact123"
+        )
+        try prefs.set(JSONEncoder().encode(old), forKey: "ConceptStudio.cockpitPodRental")
+        let rental = CockpitPodRental(
+            preferences: prefs,
+            credentials: { "configured-key" },
+            transport: CockpitRentalWire(),
+            clock: { clock.withLock { $0 } },
+            queuedWork: { _ in busy.withLock { $0 } },
+            isReady: { _ in true }
+        )
+        rental.idleMinutes = 1
+        await rental.refresh()
+        clock.withLock { $0.addTimeInterval(120) }
+        await rental.refresh()
+        #expect(rental.mayBeBilling && rental.receipt?.idleSince == nil)
+        busy.withLock { $0 = false }
+        await rental.refresh()
+        clock.withLock { $0.addTimeInterval(61) }
+        await rental.refresh()
+        #expect(rental.receipt?.stopped == true && rental.problem?.contains("idle limit") == true)
+    }
+
+    @Test func missingPodGuardStopsBeforeRenderCanAttach() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let wire = CockpitRentalWire()
+        let rental = CockpitPodRental(
+            preferences: prefs,
+            credentials: { "configured-key" },
+            transport: wire,
+            guardStatus: { _, _ in nil },
+            isReady: { _ in true }
+        )
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        #expect(rental.readyURL == nil && !rental.mayBeBilling)
+        #expect(rental.problem?.contains("could not confirm") == true)
+    }
+
+    @Test func projectCloseOffersCancelKeepAndVerifiedStop() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: prefs)
+        let model = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        session.cockpitPodRental = model
+        await model.refreshOffers()
+        try await model.rent(model.quote(#require(model.inventory?.offers.first)))
+        for choice in [StudioPromptChoice.cancel, .alternate, .confirm] {
+            let closing = Task { await session.decideClose(.closeProject) }
+            while session.pendingPrompt == nil {
+                await Task.yield()
+            }
+            let prompt = try #require(session.pendingPrompt)
+            #expect(prompt.title.contains("closing the project") && prompt.message.contains("GPU cap"))
+            session.answer(prompt, choice)
+            if choice == .cancel {
+                #expect(await closing.value == nil)
+            } else {
+                #expect(await closing.value != nil)
+            }
+            #expect(model.mayBeBilling == (choice != .confirm))
+        }
+    }
+}

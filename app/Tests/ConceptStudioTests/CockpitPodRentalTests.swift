@@ -15,7 +15,7 @@ struct CockpitPodRentalTests {
         #expect(inventory.offers.map(\.gpuID) == [CockpitPodInventory.compactGPU, CockpitRentalWire.proGPU])
         #expect(inventory.template.mounts?.persistent?.size == 20)
         let quote = try #require(inventory.offers.first)
-        await rental.rent(quote)
+        await rental.rent(rental.quote(quote))
         let create = try #require(await wire.requests.first { $0.httpMethod == "POST" })
         let encoded = try #require(create.httpBody)
         let json = try JSONValue(parsing: encoded)
@@ -43,7 +43,7 @@ struct CockpitPodRentalTests {
         #expect(Self.model(preferences, wire: wire).receipt?.id == "exact123")
         #expect(await !(wire.requests).contains { $0.httpMethod == "DELETE" })
 
-        await rental.resume(quote)
+        await rental.resume(rental.quote(quote))
         #expect(rental.mayBeBilling)
         #expect(rental.receipt?.id == "exact123")
         #expect(rental.readyURL != nil)
@@ -65,7 +65,7 @@ struct CockpitPodRentalTests {
         await rental.refreshOffers()
         let approved = try #require(rental.inventory?.offers.first)
         await wire.updatePrice(1.85)
-        await rental.rent(approved)
+        await rental.rent(rental.quote(approved))
         #expect(rental.inventory?.offers.first?.price == 1.85)
         #expect(rental.problem?.contains("hourly rate changed") == true)
         #expect(rental.receipt == nil)
@@ -79,12 +79,12 @@ struct CockpitPodRentalTests {
         await rental.refreshOffers()
         let quoted = try #require(rental.inventory?.offers.first)
         await wire.loseCreateResponse()
-        await rental.rent(quoted)
+        await rental.rent(rental.quote(quoted))
         #expect(rental.receipt?.id == nil)
         #expect(rental.mayBeBilling)
 
         let reopened = Self.model(preferences, wire: wire)
-        await reopened.rent(quoted)
+        await reopened.rent(reopened.quote(quoted))
         #expect(reopened.receipt?.name == rental.receipt?.name)
         await wire.setPodPages([CockpitRentalWire.emptyPage])
         await reopened.refresh()
@@ -106,7 +106,7 @@ struct CockpitPodRentalTests {
         let wire = CockpitRentalWire()
         let rental = Self.model(Self.preferences(), wire: wire)
         await rental.refreshOffers()
-        try await rental.rent(#require(rental.inventory?.offers.first))
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
         await wire.setStopStatus(acceptsStop ? 200 : 503)
         await wire.holdNextStatusRead()
         let refreshing = Task { await rental.refresh() }
@@ -229,7 +229,7 @@ struct CockpitPodRentalTests {
         let rental = model(preferences, wire: wire)
         await rental.refreshOffers()
         await wire.loseCreateResponse()
-        try await rental.rent(#require(rental.inventory?.offers.first))
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
         #expect(rental.receipt?.id == nil && rental.mayBeBilling)
         return rental
     }
@@ -240,7 +240,7 @@ struct CockpitPodRentalTests {
         let rental = Self.model(Self.preferences(), wire: wire)
         await rental.refreshOffers()
         let approved = try #require(rental.inventory?.offers.first)
-        await rental.rent(approved)
+        await rental.rent(rental.quote(approved))
         #expect(rental.readyURL == nil)
         #expect(rental.receipt?.stopped == true)
         #expect(rental.problem?.contains("higher rate than approved") == true)
@@ -251,7 +251,7 @@ struct CockpitPodRentalTests {
         let preferences = Self.preferences()
         let rental = Self.model(preferences, wire: wire)
         await rental.refreshOffers()
-        try await rental.rent(#require(rental.inventory?.offers.first))
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CockpitRentalReadyProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -279,11 +279,25 @@ struct CockpitPodRentalTests {
         #expect(reopened.value(for: chunks)?.intValue == 8)
     }
 
-    private static func model(
-        _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key"
+    static func model(
+        _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key",
+        clock: @escaping @Sendable () -> Date = { Date() }
     ) -> CockpitPodRental {
         CockpitPodRental(
-            preferences: preferences, credentials: { key }, transport: wire,
+            preferences: preferences, credentials: { key }, transport: wire, clock: clock,
+            guardStatus: { _, policy in
+                CockpitPodGuardStatus(
+                    podID: "exact123",
+                    startsAtMilliseconds: policy.startsAtMilliseconds,
+                    observedAtMilliseconds: Int64(clock().timeIntervalSince1970 * 1000),
+                    state: "armed",
+                    reason: nil,
+                    spentUSD: policy.minimumSpentUSD,
+                    spendingLimitUSD: policy.spendingLimitUSD,
+                    hourlyRateUSD: policy.hourlyRateUSD,
+                    idleMinutes: policy.idleMinutes
+                )
+            },
             isReady: { $0.host() == "exact123-8188.proxy.runpod.net" }
         )
     }
@@ -318,7 +332,7 @@ private final class CockpitRentalReadyProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
-private actor CockpitRentalWire: HTTPTransport {
+actor CockpitRentalWire: HTTPTransport {
     static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
     static let emptyPage = #"{"pods":[],"pagination":{"hasNextPage":false}}"#
     private(set) var requests: [URLRequest] = []
@@ -390,6 +404,8 @@ private actor CockpitRentalWire: HTTPTransport {
         case ("GET", "/v2/templates/\(CockpitPodInventory.templateID)"):
             return json("""
             {"name":"H3 Lab (boot-v2)","disk":500,"ports":["8188/http"],
+             "entrypoint":["/bin/bash","-lc"],
+             "cmd":["curl -fsSL https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh -o /tmp/boot.sh && exec bash /tmp/boot.sh"],
              "mounts":{"persistent":{"size":20,"path":"/outputs"}}}
             """)
         case ("GET", "/v2/catalog/gpus"):
@@ -420,6 +436,12 @@ private actor CockpitRentalWire: HTTPTransport {
                 }
             }
             return removed ? HTTPResponse(status: 404) : json(pod)
+        case ("PATCH", "/v2/pods/exact123"):
+            let data = try #require(request.httpBody)
+            var document = try #require(JSONValue(parsing: data).objectValue)
+            document["id"] = .string("exact123")
+            document["status"] = .string(status)
+            return json(JSONValue.object(document).pythonDumps())
         case ("DELETE", "/v2/pods/exact123"):
             removed = true
             return HTTPResponse(status: 204)
