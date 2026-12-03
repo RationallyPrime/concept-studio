@@ -61,7 +61,7 @@ extension StudioSession {
         guard !refuseWhileComputerBusy("Stop the cloud GPU before switching to the demo.") else { return }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Opening the offline demo…") {
-                guard await self.releaseProject() else { return }
+                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
                 self.demoMode = true
                 self.showChatGPTPlanNotice = false
                 self.gpu = self.makeGPUWorkspace(demoMode: true)
@@ -88,6 +88,7 @@ extension StudioSession {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let existing = try ProjectAccess.existingProject(at: url)
+                guard await self.confirmCockpitProjectReplacement() else { return }
                 let opened: StudioProject = if existing {
                     try await StudioProject.open(at: url)
                 } else {
@@ -147,7 +148,7 @@ extension StudioSession {
                     )
                 }
                 let opened = try await StudioProject.open(at: selected)
-                guard await self.releaseProject() else { return }
+                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
                 if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }

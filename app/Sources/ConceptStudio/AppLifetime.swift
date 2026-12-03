@@ -262,6 +262,11 @@ extension StudioSession {
         return decision
     }
 
+    func confirmCockpitProjectReplacement() async -> Bool {
+        guard project != nil else { return true }
+        return await confirmCockpitClose(.closeProject, onKeepingH3: nil)
+    }
+
     private func confirmCockpitClose(
         _ purpose: StudioClosePurpose, onKeepingH3: ((H3CloseIdentity) -> Void)?
     ) async -> Bool {
