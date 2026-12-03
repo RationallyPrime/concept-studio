@@ -338,6 +338,11 @@ actor CockpitRentalWire: HTTPTransport {
     private(set) var requests: [URLRequest] = []
     private var name: String?
     private var status = "RUNNING"
+    var startedAt: String?
+    func reportStart(_ date: Date) {
+        startedAt = date.ISO8601Format()
+    }
+
     private var lostCreateResponse = false
     private var removed = false
     private var price = 1.39
@@ -459,7 +464,8 @@ actor CockpitRentalWire: HTTPTransport {
     private var pod: String {
         """
         {"id":"exact123", "name":"\(name ?? "")", "status":"\(status)",
-         "cloud":"SECURE", "gpu":{"count":1,"id":"\(CockpitPodInventory.compactGPU)"}, "cost":\(actualRate)}
+         "cloud":"SECURE", "startedAt":\(startedAt.map { JSONValue.string($0).pythonDumps() } ?? "null"),
+         "gpu":{"count":1,"id":"\(CockpitPodInventory.compactGPU)"}, "cost":\(actualRate)}
         """
     }
 

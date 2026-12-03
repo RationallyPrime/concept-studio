@@ -59,6 +59,26 @@ struct CockpitRentalProtectionTests {
         #expect(rental.receipt?.protection?.minimumSpentUSD == spent)
     }
 
+    @Test func stoppingLegacyPodBeforeFirstRefreshKeepsKnownSpend() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let old = CockpitPodRental.Receipt(
+            name: "old",
+            account: SavedPod.fingerprint("configured-key"),
+            gpuID: CockpitPodInventory.compactGPU,
+            approvedRate: 1.39,
+            id: "exact123"
+        )
+        try prefs.set(JSONEncoder().encode(old), forKey: "ConceptStudio.cockpitPodRental")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let wire = CockpitRentalWire()
+        await wire.reportStart(now.addingTimeInterval(-1800))
+        let rental = CockpitPodRentalTests.model(prefs, wire: wire, clock: { now })
+        #expect(await rental.stop())
+        let spent = try #require(rental.receipt?.observedSpendUSD)
+        #expect(abs(spent - 0.695) < 0.0001)
+    }
+
     @Test func oldReceiptStaysBusyWhileComfyWorksAndStopsAfterObservedIdle() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }

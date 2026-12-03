@@ -329,7 +329,7 @@ final class CockpitPodRental {
         }
         readyURL = nil
         if current.isRunning {
-            matched.accountForRunningTime(until: clock())
+            accountForRunningPod(current, receipt: &matched, at: clock())
             try save(matched)
             try await provider.stop(id: current.id)
         }
@@ -432,13 +432,8 @@ extension CockpitPodRental.Receipt {
 
 extension CockpitPodRental {
     static let guardStartupAllowance: TimeInterval = 15 * 60
-    private func confirm(_ current: RentedPod, provider: RunPodProvider) async throws {
-        var receipt = try match(current)
-        if current.status == "TERMINATED" { try save(nil); return }
-        receipt.id = current.id
-        receipt.stopped = Self.retainsStoppedDisk(current)
-        let now = clock()
-        if receipt.protection == nil, current.isRunning {
+    private func accountForRunningPod(_ current: RentedPod, receipt: inout Receipt, at now: Date) {
+        if receipt.protection == nil {
             let started = current.startedAt.flatMap {
                 (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0))
                     ?? (try? Date.ISO8601FormatStyle().parse($0))
@@ -448,7 +443,17 @@ extension CockpitPodRental {
                 startsAt: min(started ?? now, now)
             )
         }
-        if current.isRunning { receipt.accountForRunningTime(until: now) } else { receipt.idleSince = nil }
+        receipt.accountForRunningTime(until: now)
+    }
+
+    private func confirm(_ current: RentedPod, provider: RunPodProvider) async throws {
+        var receipt = try match(current)
+        if current.status == "TERMINATED" { try save(nil); return }
+        receipt.id = current.id
+        receipt.stopped = Self.retainsStoppedDisk(current)
+        let now = clock()
+        if current.isRunning { accountForRunningPod(current, receipt: &receipt, at: now) }
+        else { receipt.idleSince = nil }
         try save(receipt)
         pod = current
         guard current.isRunning else { readyURL = nil; lastGuardStatus = nil; return }
