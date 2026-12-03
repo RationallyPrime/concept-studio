@@ -135,7 +135,8 @@ protocol PodAgent: Sendable {
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
-    func hasPendingCheckpoints(runID: String) async throws -> Bool
+    /// Nil when this agent does not report checkpoint custody.
+    func hasPendingCheckpoints(runID: String) async throws -> Bool?
     func download(runID: String, path: String, to destination: URL) async throws
     func runLogFiles(runID: String) async throws -> [RunFile]
     func downloadLogFile(runID: String, path: String, to destination: URL) async throws
@@ -191,8 +192,8 @@ extension PodAgent {
         throw StudioError.message("This agent does not expose saved run configuration.")
     }
 
-    func hasPendingCheckpoints(runID _: String) async throws -> Bool {
-        false
+    func hasPendingCheckpoints(runID _: String) async throws -> Bool? {
+        nil
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
@@ -410,8 +411,8 @@ struct PodAgentClient: PodAgent {
         try await runInventory(runID: runID).files
     }
 
-    func hasPendingCheckpoints(runID: String) async throws -> Bool {
-        try await runInventory(runID: runID).hasPendingCheckpoints == true
+    func hasPendingCheckpoints(runID: String) async throws -> Bool? {
+        try await runInventory(runID: runID).hasPendingCheckpoints
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {

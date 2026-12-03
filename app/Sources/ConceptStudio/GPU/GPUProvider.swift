@@ -123,6 +123,7 @@ struct RentedPod: Identifiable, Codable {
     var mounts: Mounts?
     var cloud: String?
     var image: String?
+    var startedAt: String?
 
     init(
         id: String, status: String, cost: Double, gpu: GPUs,
@@ -153,20 +154,6 @@ struct RentedPod: Identifiable, Codable {
 
     var isFromThisApp: Bool {
         name.map(PodNaming.isFromThisApp) ?? false
-    }
-}
-
-/// One element of `GET /v2/pods`. Other pods on the account need not match `RentedPod` (a CPU pod
-/// has no `gpu`), so the name is read first and only this app's pods are decoded in full.
-private struct PodListEntry: Decodable {
-    private struct Named: Decodable { let name: String? }
-
-    let name: String?
-    let pod: Result<RentedPod, any Error>
-
-    init(from decoder: any Decoder) throws {
-        name = try? Named(from: decoder).name
-        pod = Result(catching: { try RentedPod(from: decoder) })
     }
 }
 
@@ -382,26 +369,22 @@ struct RunPodProvider: GPUProvider {
         return pods
     }
 
-    func cockpitPod(named name: String) async throws -> RentedPod? {
-        let matches = try await podPages(PodListEntry.self).filter { $0.name == name }
-        guard matches.count <= 1 else {
-            throw StudioError
-                .message("RunPod returned multiple matches for this rental. Check RunPod before renting again.")
-        }
-        return try matches.first?.pod.get()
-    }
-
     /// Every pod on the account, newest first, across the cursor-paginated pages.
-    private func podPages<Entry: Decodable>(_: Entry.Type) async throws -> [Entry] {
+    func podPages<Entry: Decodable>(_: Entry.Type, requireComplete: Bool = false) async throws -> [Entry] {
         var entries: [Entry] = []
         var cursor: String?
+        var seen = Set<String>()
         for _ in 0 ..< 20 {
             var query = [URLQueryItem(name: "limit", value: "200")]
             if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
             let page = try await JSONDecoder().decode(PodPage<Entry>.self, from: call("pods", query: query))
             entries.append(contentsOf: page.pods)
-            guard page.pagination?.hasNextPage == true, let next = page.pagination?.nextCursor else { break }
+            if page.pagination?.hasNextPage == false { return entries }
+            guard let next = page.pagination?.nextCursor, !next.isEmpty, seen.insert(next).inserted else { break }
             cursor = next
+        }
+        if requireComplete {
+            throw StudioError.message("RunPod did not return the complete pod list. The rental has been kept.")
         }
         return entries
     }

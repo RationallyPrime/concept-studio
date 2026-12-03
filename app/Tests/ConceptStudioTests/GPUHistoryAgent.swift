@@ -153,7 +153,7 @@ actor HistoryAgent: PodAgent {
         pendingCheckpoints = pending
     }
 
-    func hasPendingCheckpoints(runID _: String) -> Bool {
+    func hasPendingCheckpoints(runID _: String) -> Bool? {
         pendingCheckpoints
     }
 

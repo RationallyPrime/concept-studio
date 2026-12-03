@@ -18,7 +18,7 @@ struct StudioPrompt: Identifiable {
     enum Kind {
         case discardCaptionDrafts(warning: String)
         case stopWork(RunningWork)
-        case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?)
+        case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?, protection: String)
         /// Stop everything while a trained result has been neither pushed nor saved.
         case stopWithPendingResult
         /// Raise the spending limit of a running computer.
@@ -36,8 +36,8 @@ struct StudioPrompt: Identifiable {
             work.hasRunningPod
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
-        case let .stopCockpitPod(purpose, _): "Stop H3 Lab before \(purpose.verb)?"
-        case .stopWithPendingResult: "Your trained model has not been collected yet"
+        case let .stopCockpitPod(purpose, _, _): "Stop H3 Lab before \(purpose.verb)?"
+        case .stopWithPendingResult: "Training outputs still need attention"
         case let .raiseBudget(_, to, _): "Raise the spending limit to \(StudioMoney.format(to))?"
         }
     }
@@ -46,13 +46,13 @@ struct StudioPrompt: Identifiable {
         switch kind {
         case let .discardCaptionDrafts(warning): return warning
         case let .stopWork(work): return Self.stopMessage(work)
-        case let .stopCockpitPod(_, rate):
+        case let .stopCockpitPod(_, rate, protection):
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
             return "Stopping interrupts any take still in progress and retains the output disk." + price
-                + " If you keep it running, it continues to bill after ConceptStudio closes."
+                + " " + protection
         case .stopWithPendingResult:
-            return "The trained model has not been saved to your Mac or published. Retrieve it first, "
-                + "or stop and keep it on the cloud GPU's storage for later retrieval. "
+            return "Some training outputs still need to be saved to your Mac or published to the Hub. "
+                + "Collect them now or stop and keep them on the cloud GPU disk for later. "
                 + "Removing a cloud GPU deletes the files on its disk."
         case let .raiseBudget(from, to, rate):
             let hours = rate.map { $0 > 0 ? " That is about \(Self.hours((to - from) / $0)) more at this price." : "" }
@@ -68,7 +68,7 @@ struct StudioPrompt: Identifiable {
         case let .stopWork(work):
             work.hasRunningPod ? "Stop and \(work.purpose.shortVerb)" : "Cancel work and \(work.purpose.shortVerb)"
         case .stopCockpitPod: "Stop H3 Lab"
-        case .stopWithPendingResult: "Retrieve the model first"
+        case .stopWithPendingResult: "Collect pending outputs"
         case .raiseBudget: "Raise limit"
         }
     }
@@ -171,6 +171,17 @@ enum StudioCloseDecision: Equatable {
     case keepRunning
 }
 
+struct H3CloseIdentity: Equatable {
+    let controller: ObjectIdentifier
+    let name: String?
+}
+
+struct StudioWindowQuitApproval {
+    let keptH3: H3CloseIdentity?
+    var keptTrainingPodID: String?
+    var automatic = false
+}
+
 /// Resumes the awaiting `ask(_:)` exactly once.
 @MainActor
 final class StudioPromptReply {
@@ -222,7 +233,9 @@ extension StudioSession {
     }
 
     /// Asks what to do with unsaved edits and running work. `nil` means keep the project open.
-    func decideClose(_ purpose: StudioClosePurpose) async -> StudioCloseDecision? {
+    func decideClose(
+        _ purpose: StudioClosePurpose, onKeepingH3: ((H3CloseIdentity) -> Void)? = nil
+    ) async -> StudioCloseDecision? {
         if let warning = captionDiscardWarning {
             guard await ask(.discardCaptionDrafts(warning: warning)) == .confirm else { return nil }
         }
@@ -243,22 +256,56 @@ extension StudioSession {
             case .cancel: return nil
             }
         }
-        guard await confirmCockpitClose(purpose) else { return nil }
+        guard await confirmCockpitClose(purpose, onKeepingH3: onKeepingH3) else { return nil }
         // Drafts are left alone: `closeProject()` clears them through `releaseProject()` only once the
         // project really closes, so a stop that cannot be confirmed keeps them.
         return decision
     }
 
-    private func confirmCockpitClose(_ purpose: StudioClosePurpose) async -> Bool {
-        guard purpose != .closeProject, let cockpitPodRental, cockpitPodRental.mayBeBilling else { return true }
-        switch await ask(.stopCockpitPod(purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate)) {
+    func confirmCockpitProjectReplacement() async -> Bool {
+        guard project != nil else { return true }
+        return await confirmCockpitClose(.closeProject, onKeepingH3: nil)
+    }
+
+    private func confirmCockpitClose(
+        _ purpose: StudioClosePurpose, onKeepingH3: ((H3CloseIdentity) -> Void)?
+    ) async -> Bool {
+        guard let cockpitPodRental, let identity = h3CloseIdentity else { return true }
+        let choice = await ask(.stopCockpitPod(
+            purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate, protection: cockpitPodRental.protectionSummary
+        ))
+        guard choice != .cancel else { return false }
+        guard let current = h3CloseIdentity else { return true }
+        guard current == identity else {
+            errorMessage = "The H3 rental changed while closing. Review the current rental and try again."
+            return false
+        }
+        switch choice {
         case .confirm:
             if await cockpitPodRental.stop() { return true }
             errorMessage = cockpitPodRental.problem ?? "Wait for the H3 rental action to finish, then try again."
             return false
-        case .alternate: return true
+        case .alternate:
+            onKeepingH3?(identity)
+            return true
         case .cancel: return false
         }
+    }
+
+    var h3CloseIdentity: H3CloseIdentity? {
+        guard let cockpitPodRental, cockpitPodRental.mayBeBilling else { return nil }
+        return H3CloseIdentity(
+            controller: ObjectIdentifier(cockpitPodRental),
+            name: cockpitPodRental.receipt?.name ?? cockpitPodRental.startingName
+        )
+    }
+
+    func consumeAutomaticWindowQuit() -> Bool {
+        let approval = windowQuitApproval
+        windowQuitApproval = nil
+        guard let approval, approval.automatic else { return false }
+        return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
+            && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
     }
 
     /// Carries out a close decision. Returns false when the computer could not be confirmed stopped,
@@ -371,10 +418,12 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     /// replies later, once the provider confirms the computer stopped; if it cannot, the app stays open.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session else { return .terminateNow }
+        let approvedWindowQuit = session.consumeAutomaticWindowQuit()
         guard session.flushShots() else {
             session.quitDecision = nil
             return .terminateCancel
         }
+        if approvedWindowQuit { return .terminateNow }
         switch session.quitDecision {
         case .keepRunning:
             return .terminateNow
@@ -398,7 +447,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        session?.windowQuitApproval?.automatic = true
+        return true
     }
 }
 
@@ -434,6 +484,7 @@ struct WindowCloseGuard: NSViewRepresentable {
     final class Coordinator: NSObject, NSWindowDelegate {
         let session: StudioSession
         private var allowed = false
+        private var closeApproval: StudioWindowQuitApproval?
         /// SwiftUI's delegate; every message this guard does not handle goes to it.
         private nonisolated(unsafe) var original: (any NSWindowDelegate)?
 
@@ -458,17 +509,27 @@ struct WindowCloseGuard: NSViewRepresentable {
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             guard session.flushShots() else { return false }
             if allowed || !session.needsCloseConfirmation {
-                return original?.windowShouldClose?(sender) ?? true
+                let closes = original?.windowShouldClose?(sender) ?? true
+                if !closes { closeApproval = nil; allowed = false }
+                return closes
             }
             Task {
-                guard let decision = await session.decideClose(.closeWindow),
-                      await session.carryOut(decision) else { return }
-                // Closing the last window quits; the quit pass must not ask again.
-                if decision == .keepRunning { session.quitDecision = .keepRunning }
+                var keptH3: H3CloseIdentity?
+                guard let decision = await session.decideClose(.closeWindow, onKeepingH3: { keptH3 = $0 })
+                else { return }
+                let keptTrainingPodID = decision == .keepRunning ? session.gpu.pod?.id : nil
+                guard await session.carryOut(decision) else { return }
+                closeApproval = StudioWindowQuitApproval(keptH3: keptH3, keptTrainingPodID: keptTrainingPodID)
                 allowed = true
                 sender.performClose(nil)
             }
             return false
+        }
+
+        func windowWillClose(_ notification: Notification) {
+            session.windowQuitApproval = closeApproval
+            closeApproval = nil
+            original?.windowWillClose?(notification)
         }
     }
 }

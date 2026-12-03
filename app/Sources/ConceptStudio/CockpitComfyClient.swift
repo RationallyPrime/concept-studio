@@ -85,6 +85,10 @@ struct CockpitComfyClient: Sendable {
         return nil
     }
 
+    func hasQueuedWork() async throws -> Bool {
+        try await !queuedPrompts().isEmpty
+    }
+
     private func queuedPrompts() async throws -> [(id: String, clientID: String?)] {
         let url = baseURL.appendingPathComponent("queue")
         let queue = try await json(request(to: url), action: "read the render queue")
@@ -107,6 +111,28 @@ struct CockpitComfyClient: Sendable {
         let url = baseURL.appendingPathComponent("object_info").appendingPathComponent(className)
         let info = try await json(request(to: url, timeout: 5), action: "check H3 Lab startup")
         return info[className]?.objectValue != nil
+    }
+
+    func podGuardStatus() async throws -> CockpitPodGuardStatus {
+        let endpoint = baseURL.appendingPathComponent("view")
+        guard var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw StudioError.message("The H3 Lab spending and idle guard URL is invalid.")
+        }
+        url.queryItems = [
+            URLQueryItem(name: "filename", value: ".conceptstudio-h3-guard.json"),
+            URLQueryItem(name: "type", value: "output"),
+        ]
+        guard let resolved = url.url else {
+            throw StudioError.message("The H3 Lab spending and idle guard URL is invalid.")
+        }
+        let (data, response) = try await transfer(action: "check H3 Lab spending and idle protection") {
+            try await session.data(for: request(to: resolved, timeout: 5), delegate: NoRedirect())
+        }
+        try Self.check(response, action: "check H3 Lab spending and idle protection")
+        guard data.count <= 4096 else {
+            throw StudioError.message("The H3 Lab guard returned an invalid heartbeat.")
+        }
+        return try JSONDecoder().decode(CockpitPodGuardStatus.self, from: data)
     }
 
     /// ComfyUI inventories local models and uploaded inputs in its widget definitions.

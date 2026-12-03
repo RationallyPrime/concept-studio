@@ -14,7 +14,7 @@ struct TrainingResult: Codable, Equatable {
 
     enum State: Codable, Equatable {
         case training
-        /// Finished with a LoRA on the volume that is neither pushed nor downloaded.
+        /// Finished with output still awaiting delivery, including checkpoint uploads after a Mac copy was saved.
         case pending
         case pushed(repo: String)
         case saved(folder: String)
@@ -30,11 +30,18 @@ struct TrainingResult: Codable, Equatable {
     /// The network volume holding `/workspace/runs/<run-id>`.
     let volumeID: String
     var state: State
+    /// A verified Mac copy saved while the intended Hub publication is still pending.
+    var localFolder: String?
+
+    var savedFolder: String? {
+        if case let .saved(folder) = state { return folder }
+        return localFolder
+    }
 
     var summary: String {
         switch state {
         case .training: "Training"
-        case .pending: "Finished; not yet saved"
+        case .pending: localFolder == nil ? "Finished; not yet saved" : "Saved on this Mac. Hub publication is pending."
         case let .pushed(repo): "Published to \(repo)"
         case let .saved(folder): "Saved to \(folder)"
         case .failed: "Ended without a trained model"
@@ -262,7 +269,7 @@ extension GPUWorkspace {
             }
             let hasWeights = try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty
             let hasPendingCheckpoints = if !hasWeights, result.destination == .hub {
-                try await agent.hasPendingCheckpoints(runID: result.runID)
+                try await agent.hasPendingCheckpoints(runID: result.runID) == true
             } else { false }
             guard hasWeights || hasPendingCheckpoints else {
                 updateResult(.failed)
@@ -279,7 +286,7 @@ extension GPUWorkspace {
         }
     }
 
-    /// True when a finished LoRA sits on this pod's volume and has been neither pushed nor saved.
+    /// True while this pod holds unsaved outputs or checkpoint uploads awaiting publication.
     var resultNeedsSaving: Bool {
         if let generation, generation.state == .pending, hasRunningPod,
            generation.volumeID == currentVolumeID { return true }
@@ -317,58 +324,6 @@ extension GPUWorkspace {
             if self.generation?.state == .pending { try await self.retrieveGeneration() }
             if self.result?.state == .pending { try await self.retrievePendingResult() }
         }
-    }
-
-    private func retrievePendingResult() async throws {
-        guard let result, result.state == .pending else {
-            throw StudioError.message("There is no finished training result waiting to be saved.")
-        }
-        guard projectFolder == nil || projectOwnsRun(result.runID) else {
-            throw StudioError.message("Open this training run's original project before retrieving its outputs.")
-        }
-        guard let agent, hasRunningPod, resultIsOnThisPod(result) else {
-            throw StudioError.message(
-                result.volumeID.hasPrefix("pod:")
-                    ? "Start the original cloud GPU for run \(result.runID), then retrieve its outputs."
-                    : "Rent a cloud GPU on the storage that holds run \(result.runID), then retrieve it."
-            )
-        }
-        if result.destination == .hub, canPushToHub, !result.outputRepo.isEmpty {
-            do {
-                try await requireServices(["push-lora"], from: agent)
-                message = "Publishing the LoRA to \(result.outputRepo)…"
-                try await agent.start("push-lora", gpus: [], params: paramsWithFreshHubToken([
-                    "run_id": .string(result.runID), "repo_id": .string(result.outputRepo),
-                    "private": .bool(result.isPrivate ?? true),
-                ], service: "push-lora", agent: agent))
-                try await waitForService("push-lora")
-                updateResult(.pushed(repo: result.outputRepo))
-                message = "Your LoRA was published to \(result.outputRepo)."
-                return
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                message = "Publishing to \(result.outputRepo) failed; saving the LoRA to this Mac instead."
-            }
-        }
-        if result.destination == .hub, try await agent.hasPendingCheckpoints(runID: result.runID) {
-            message = "Checkpoint uploads to \(result.outputRepo) are pending. "
-                + "The checkpoints remain on the cloud GPU for the next attempt."
-            return
-        }
-        let folder = try resultsFolder(for: result.runID)
-        let files = try await RunArtifacts.selection(agent.runFiles(runID: result.runID))
-        guard !files.isEmpty else {
-            throw StudioError.message("No trained model was found for run \(result.runID).")
-        }
-        for file in files {
-            try Task.checkCancellation()
-            message = "Downloading \(file.path)…"
-            try await download(file, runID: result.runID, into: folder, agent: agent)
-        }
-        let logs = try await saveRunLogs(runID: result.runID, into: folder, agent: agent)
-        updateResult(.saved(folder: folder.path))
-        message = "Your LoRA was saved to \(folder.path)." + Self.logsSentence(logs) + unpublishedSentence(result)
     }
 
     /// Saves the run's training logs under `logs/` in `folder`, as the Hub repo carries them, and returns how many it
@@ -423,8 +378,14 @@ extension GPUWorkspace {
         guard destination.path.hasPrefix(root.path + "/"),
               destination.deletingLastPathComponent().resolvingSymlinksInPath().path.hasPrefix(root.path + "/")
               || destination.deletingLastPathComponent().resolvingSymlinksInPath().path == root.path,
-              destination.resolvingSymlinksInPath().path.hasPrefix(root.path + "/") else {
+              destination.resolvingSymlinksInPath().path.hasPrefix(root.path + "/"),
+              (try? manager.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
             throw StudioError.message("The cloud GPU listed a file outside the run: \(file.path).")
+        }
+        if let values = try? destination.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+           values.isRegularFile == true, values.fileSize == file.size,
+           try RunArtifacts.sha256(of: destination) == file.sha256.lowercased() {
+            return
         }
         try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let partial = destination.appendingPathExtension("part")
@@ -439,8 +400,11 @@ extension GPUWorkspace {
         guard try RunArtifacts.sha256(of: partial) == file.sha256.lowercased() else {
             throw StudioError.message("\(file.path) arrived damaged (checksum mismatch). Retrieve it again.")
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-        try manager.moveItem(at: partial, to: destination)
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: partial)
+        } else {
+            try manager.moveItem(at: partial, to: destination)
+        }
     }
 
     /// Keeps an unfinished or unsaved result under its own key so it outlives Remove: the run stays

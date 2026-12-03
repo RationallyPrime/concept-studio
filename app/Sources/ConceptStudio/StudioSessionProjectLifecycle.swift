@@ -61,7 +61,7 @@ extension StudioSession {
         guard !refuseWhileComputerBusy("Stop the cloud GPU before switching to the demo.") else { return }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Opening the offline demo…") {
-                guard await self.releaseProject() else { return }
+                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
                 self.demoMode = true
                 self.showChatGPTPlanNotice = false
                 self.gpu = self.makeGPUWorkspace(demoMode: true)
@@ -88,6 +88,7 @@ extension StudioSession {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let existing = try ProjectAccess.existingProject(at: url)
+                guard await self.confirmCockpitProjectReplacement() else { return }
                 let opened: StudioProject = if existing {
                     try await StudioProject.open(at: url)
                 } else {
@@ -147,7 +148,7 @@ extension StudioSession {
                     )
                 }
                 let opened = try await StudioProject.open(at: selected)
-                guard await self.releaseProject() else { return }
+                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
                 if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
@@ -222,22 +223,14 @@ extension StudioSession {
             }
             return
         }
-        await stopEverything()
+        await stopTrainingWork()
         guard !gpu.hasRunningPod else { errorMessage = gpu.message; return }
         await releaseProject()
     }
 
-    func stopEverything() async {
-        chatGPTWorkGeneration += 1
-        await chatGPT.cancelAndWait()
-        await openRouter.cancelAndWait()
-        await huggingFace.cancelAndWait()
-        task?.cancel()
-        editTask?.cancel()
-        stopImageAnalysis()
-        await task?.value
-        await editTask?.value
-        await gpu.stopEverything()
+    func stopTrainingWork(discardingPendingResult: Bool = false) async {
+        await leaveComputerRunning()
+        await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
     }
 
     func saveProject() {
@@ -295,5 +288,29 @@ extension StudioSession {
             self.startImageAnalysis()
             self.message = "Imported \(files.count) images and clips, including subfolders."
         }
+    }
+}
+
+@MainActor
+extension StudioSession {
+    func restoreCockpitRental() {
+        guard !demoMode, cockpitPodRental == nil,
+              CockpitPodRental.hasSavedRental(preferences) else { return }
+        let rental = h3Rental()
+        Task { await rental.refresh() }
+    }
+
+    func h3Rental() -> CockpitPodRental {
+        if let cockpitPodRental { return cockpitPodRental }
+        let rental = CockpitPodRental(preferences: preferences, credentials: { [weak self] in
+            try self?.keyStore.read("runpod") ?? ""
+        }, transport: gpu.transport)
+        if rental.receipt?.protection == nil {
+            rental.spendingLimit = gpu.budget.isFinite && gpu.budget > 0 ? gpu.budget : GPUWorkspace.defaultRentalBudget
+            rental.idleMinutes = GPUWorkspace.normalizedIdleMinutes(gpu.idleMinutes)
+        }
+        cockpitPodRental = rental
+        rental.startMonitoring()
+        return rental
     }
 }
