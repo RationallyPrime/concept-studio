@@ -195,6 +195,7 @@ private extension ReferenceAssetSafetensors {
             throw StudioError.message("Select at least one RefPack before creating a scene bundle.")
         }
         let (loaded, dropped) = try loadAndDeduplicate(entries)
+        try Task.checkCancellation()
         let assigned = assignIdentifiers(loaded)
         let family = combinedTargetFamily(for: assigned)
         let file = buildContainer(assigned: assigned, family: family, bundleName: bundleName)
@@ -207,6 +208,7 @@ private extension ReferenceAssetSafetensors {
         var loaded: [LoadedPack] = []
         var dropped = 0
         for input in entries {
+            try Task.checkCancellation()
             let rawData = try Data(contentsOf: input.fileURL, options: .mappedIfSafe)
             let digest = SHA256.hash(data: rawData).map { String(format: "%02x", $0) }.joined()
             if !seenHashes.insert(digest).inserted {

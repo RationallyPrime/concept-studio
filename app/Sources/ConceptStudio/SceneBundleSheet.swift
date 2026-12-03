@@ -17,6 +17,7 @@ struct SceneBundleSheet: View {
 
     @State private var preview: Result<SceneReferenceMap, Error>?
     @State private var previewSelection: [String] = []
+    @State private var previewWork: Task<Result<SceneReferenceMap, Error>, Never>?
 
     private var selectedAssets: [ReferenceAssetRecord] {
         selectedSlugs.compactMap { slug in availableEntries.first { $0.id == slug }?.asset }
@@ -233,19 +234,30 @@ struct SceneBundleSheet: View {
     }
 
     private func loadPreview() async {
-        let assets = selectedAssets
+        // SwiftUI cancels superseded selections. Finish the current file reads
+        // before starting another preview for the newest selection.
         let selection = selectedSlugs
+        if let previewWork { _ = await previewWork.value }
+        guard !Task.isCancelled, selection == selectedSlugs else { return }
+        let assets = selectedAssets
         guard !assets.isEmpty else {
             preview = nil
             previewSelection = selection
             return
         }
-        let result = await Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) {
             Result { try ReferenceAssetSafetensors.previewSceneMap(
                 entries: ReferenceAssetSafetensors.bundleInputs(for: assets), bundleName: "preview"
             ) }
-        }.value
+        }
+        previewWork = work
+        let result = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
         guard !Task.isCancelled else { return }
+        previewWork = nil
         preview = result
         previewSelection = selection
     }
