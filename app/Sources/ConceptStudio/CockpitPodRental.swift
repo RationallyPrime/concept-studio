@@ -461,16 +461,20 @@ extension CockpitPodRental {
             try await stop(current, provider: provider)
             throw StudioError.message("H3 Lab reached its spending cap and was stopped.")
         }
-        guard current.status == "RUNNING" else { readyURL = nil; return }
         let url = provider.url(for: current, port: CockpitPodInventory.port)
-        guard await isReady(url) else {
+        guard current.status == "RUNNING", await isReady(url) else {
             readyURL = nil
             receipt.idleSince = nil
             try save(receipt)
-            if receipt.guardInstalled == true, lastGuardStatus == nil,
-               now.timeIntervalSince(policy.startsAt) >= Self.guardStartupAllowance {
+            let lastVerified = lastGuardStatus
+                .map { Date(timeIntervalSince1970: Double($0.observedAtMilliseconds) / 1000) }
+                ?? policy.startsAt
+            if receipt.guardInstalled == true, now.timeIntervalSince(lastVerified) >= Self.guardStartupAllowance {
                 try await stop(current, provider: provider)
-                throw StudioError.message("H3 Lab did not confirm protection during startup. The pod was stopped.")
+                throw StudioError
+                    .message(
+                        "H3 Lab did not confirm its protection within the startup grace period. The pod was stopped."
+                    )
             }
             return
         }
@@ -481,6 +485,13 @@ extension CockpitPodRental {
                now.timeIntervalSince(policy.startsAt) < Self.guardStartupAllowance {
                 readyURL = nil
                 lastGuardStatus = nil
+                return
+            }
+            if heartbeat == nil, let lastGuardStatus, lastGuardStatus.podID == current.id,
+               lastGuardStatus.startsAtMilliseconds == policy.startsAtMilliseconds,
+               now.timeIntervalSince1970 - Double(lastGuardStatus.observedAtMilliseconds) / 1000 < 60 {
+                // One interrupted health read must not kill a take with recently verified protection.
+                readyURL = nil
                 return
             }
             guard let heartbeat, heartbeat.isArmed(for: current.id, protection: policy, now: clock()) else {

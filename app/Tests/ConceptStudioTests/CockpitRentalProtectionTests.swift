@@ -92,6 +92,25 @@ struct CockpitRentalProtectionTests {
         #expect(rental.receipt?.stopped == true && rental.problem?.contains("idle limit") == true)
     }
 
+    @Test func unverifiedBootIsStoppedAtTheStartupDeadline() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let clock = Mutex(Date())
+        let rental = CockpitPodRental(
+            preferences: prefs,
+            credentials: { "configured-key" },
+            transport: CockpitRentalWire(),
+            clock: { clock.withLock { $0 } },
+            isReady: { _ in false }
+        )
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        #expect(rental.mayBeBilling && rental.readyURL == nil)
+        clock.withLock { $0.addTimeInterval(CockpitPodRental.guardStartupAllowance + 1) }
+        await rental.refresh()
+        #expect(!rental.mayBeBilling && rental.problem?.contains("startup grace period") == true)
+    }
+
     @Test func missingPodGuardStopsBeforeRenderCanAttach() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
