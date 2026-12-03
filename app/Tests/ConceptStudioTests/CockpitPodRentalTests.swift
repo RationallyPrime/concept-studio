@@ -16,7 +16,9 @@ struct CockpitPodRentalTests {
         let quote = try #require(inventory.offers.first)
         await rental.rent(quote)
         let create = try #require(await wire.requests.first { $0.httpMethod == "POST" })
-        let body = try #require(try JSONValue(parsing: #require(create.httpBody)).objectValue)
+        let encoded = try #require(create.httpBody)
+        let json = try JSONValue(parsing: encoded)
+        let body = try #require(json.objectValue)
         let name = try #require(body["name"]?.stringValue)
         #expect(!PodNaming.isFromThisApp(name))
         #expect(body["templateId"]?.stringValue == CockpitPodInventory.templateID)
@@ -152,7 +154,7 @@ struct CockpitPodRentalTests {
     }
 }
 
-private final class CockpitRentalReadyProtocol: URLProtocol, @unchecked Sendable {
+private final class CockpitRentalReadyProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool {
         true
     }
