@@ -21,6 +21,16 @@ struct CockpitPodInventory {
         let ports: [String]
         let disk: Int
         let mounts: Mounts?
+        let entrypoint: [String]?
+        let cmd: [String]?
+        let env: [String: String]?
+
+        var protectedBootCommand: String? {
+            guard entrypoint == ["/bin/bash", "-lc"], let cmd, cmd.count == 1,
+                  cmd[0].contains("RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"),
+                  env?["RUNPOD_API_KEY"] == nil else { return nil }
+            return cmd[0]
+        }
     }
 
     struct Mounts: Decodable {
@@ -80,6 +90,9 @@ final class CockpitPodRental {
     private(set) var removedEndpoint: URL?
     private(set) var action: String?
     private(set) var problem: String?
+    private(set) var recoveryNotice: String?
+    @ObservationIgnored private var statusTask: Task<Void, Never>?
+    private(set) var stopRequested = false
     private var unreadableReceipt = false
 
     init(
@@ -107,6 +120,10 @@ final class CockpitPodRental {
         unreadableReceipt || receipt?.stopped == false
     }
 
+    var canRequestStop: Bool {
+        !stopRequested && (action == nil || statusTask != nil)
+    }
+
     var hourlyRate: Double? {
         pod.flatMap { $0.cost > 0 ? $0.cost : nil } ?? receipt?.approvedRate
     }
@@ -122,7 +139,7 @@ final class CockpitPodRental {
 
     func waitsForPod(at server: String) -> Bool {
         guard let url = URL(string: server.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
-        return (endpoint == url && readyURL == nil) || removedEndpoint == url
+        return (endpoint == url && (readyURL == nil || stopRequested)) || removedEndpoint == url
     }
 
     var status: String {
@@ -135,7 +152,8 @@ final class CockpitPodRental {
     }
 
     func connect(_ run: H3CockpitRun) async {
-        guard let address = readyURL?.absoluteString, let name = receipt?.name, !run.working, !run.loadingServer,
+        guard !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
+              !run.working, !run.loadingServer,
               run.pendingServer == nil || run.pendingServer == address else { return }
         run.server = address
         let alreadyConnected = run.connectedServer == address
@@ -166,6 +184,7 @@ final class CockpitPodRental {
     func rent(_ quoted: GPUOffer) async {
         guard receipt == nil, !unreadableReceipt else { return }
         await perform("Renting H3 Lab…") { provider in
+            recoveryNotice = nil
             let current = try await verifiedOffer(quoted, provider: provider)
             let name = "ConceptStudioCockpit-" + UUID().uuidString.lowercased()
             try save(Receipt(
@@ -182,10 +201,22 @@ final class CockpitPodRental {
         }
     }
 
-    func refresh() async {
-        guard receipt != nil else { return }
-        await perform("Checking H3 Lab…") { provider in
-            try await reconcile(provider)
+    func refresh(userInitiated: Bool = false) async {
+        guard receipt != nil, action == nil, statusTask == nil, !stopRequested else { return }
+        let task = Task<Void, Never> {
+            await perform("Checking H3 Lab…", background: !userInitiated) { provider in
+                try await reconcile(provider, clearMissingRental: false)
+            }
+        }
+        statusTask = task
+        await task.value
+        statusTask = nil
+    }
+
+    func recoverUnconfirmedRental() async {
+        guard receipt != nil, receipt?.id == nil else { return }
+        await perform("Recovering H3 rental…", reportBusy: true) { provider in
+            try await reconcile(provider, clearMissingRental: true)
         }
     }
 
@@ -208,7 +239,14 @@ final class CockpitPodRental {
 
     @discardableResult
     func stop() async -> Bool {
-        await perform("Stopping H3 Lab…") { provider in
+        guard canRequestStop else {
+            problem = "Another H3 action is in progress. Wait for it to finish, then try Stop again."
+            return false
+        }
+        stopRequested = true
+        defer { stopRequested = false }
+        await statusTask?.value
+        let completed = await perform("Stopping H3 Lab…", isStop: true, reportBusy: true) { provider in
             guard let receipt else { return }
             let current: RentedPod? = if let id = receipt.id {
                 try await provider.cockpitPod(id: id)
@@ -216,15 +254,16 @@ final class CockpitPodRental {
                 try await provider.cockpitPod(named: receipt.name)
             }
             guard let current else {
-                guard receipt.id != nil else {
-                    throw StudioError.message("Check RunPod for the unconfirmed rental before closing.")
+                if receipt.id == nil {
+                    try clearMissingRental(named: receipt.name)
+                } else {
+                    try save(nil)
                 }
-                try save(nil)
                 return
             }
             try await stop(current, provider: provider)
         }
-        return !mayBeBilling
+        return completed && !mayBeBilling
     }
 
     func remove() async {
@@ -257,16 +296,23 @@ final class CockpitPodRental {
         return current
     }
 
-    private func reconcile(_ provider: RunPodProvider) async throws {
+    private func reconcile(_ provider: RunPodProvider, clearMissingRental: Bool) async throws {
         guard let receipt else { return }
         if let id = receipt.id {
             guard let current = try await provider.cockpitPod(id: id) else { try save(nil); return }
             try await confirm(current, provider: provider)
         } else if let current = try await provider.cockpitPod(named: receipt.name) {
             try await confirm(current, provider: provider)
+        } else if clearMissingRental {
+            try self.clearMissingRental(named: receipt.name)
         } else {
-            throw StudioError.message("RunPod has not confirmed the rental. Check the console or refresh this rental.")
+            throw StudioError.message("RunPod has no matching pod yet. Use Recover rental to clear the request.")
         }
+    }
+
+    private func clearMissingRental(named name: String) throws {
+        try save(nil)
+        recoveryNotice = "RunPod found no pod named \(name) using the rental’s key. You can rent again."
     }
 
     private func match(_ current: RentedPod) throws -> Receipt {
@@ -302,7 +348,11 @@ final class CockpitPodRental {
     }
 
     private func stop(_ current: RentedPod, provider: RunPodProvider) async throws {
-        _ = try match(current)
+        var matched = try match(current)
+        if matched.id == nil {
+            matched.id = current.id
+            try save(matched)
+        }
         readyURL = nil
         if current.isRunning { try await provider.stop(id: current.id) }
         var last = current
@@ -319,30 +369,48 @@ final class CockpitPodRental {
         throw StudioError.message("RunPod has not confirmed the stop. Check the pod and retry if it is still running.")
     }
 
-    private func perform(_ label: String, _ work: (RunPodProvider) async throws -> Void) async {
-        guard action == nil, !unreadableReceipt else { return }
+    @discardableResult
+    private func perform(
+        _ label: String, background: Bool = false, isStop: Bool = false, reportBusy: Bool = false,
+        _ work: (RunPodProvider) async throws -> Void
+    ) async -> Bool {
+        guard action == nil, !stopRequested || isStop else {
+            if reportBusy { problem = "Another H3 action is in progress. Wait for it to finish, then try again." }
+            return false
+        }
+        guard !unreadableReceipt else { return false }
         let key: String
         do {
             key = try credentials().trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            problem = "Could not read your RunPod key from Keychain. Check it in Settings."
-            return
+            reportProblem("Could not read your RunPod key from Keychain. Check it in Settings.", background: background)
+            return false
         }
-        guard !key.isEmpty else { problem = "Add your RunPod key in Settings."; return }
+        guard !key.isEmpty else {
+            reportProblem("Add your RunPod key in Settings.", background: background)
+            return false
+        }
         guard receipt?.account == nil || receipt?.account == SavedPod.fingerprint(key) else {
-            problem = "The H3 rental uses a different RunPod key. Restore that key or manage the pod in RunPod."
-            return
+            reportProblem("The H3 rental uses a different RunPod key. Restore it in Settings.", background: background)
+            return false
         }
         action = label
-        problem = nil
+        if !background { problem = nil }
         defer { action = nil }
         do {
             try await work(RunPodProvider(key: key, transport: transport))
+            return true
         } catch is CancellationError {
-            return
+            if isStop { problem = "Stopping H3 Lab was interrupted. Check the pod and try Stop again." }
         } catch {
-            problem = error.localizedDescription
+            let detail = error.localizedDescription
+            reportProblem(isStop ? "RunPod did not confirm the stop. \(detail)" : detail, background: background)
         }
+        return false
+    }
+
+    private func reportProblem(_ text: String, background: Bool) {
+        if !background || problem == nil { problem = text }
     }
 
     private func save(_ updated: Receipt?) throws {

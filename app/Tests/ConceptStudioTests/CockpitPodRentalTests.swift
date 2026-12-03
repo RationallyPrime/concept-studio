@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import Observation
 import Testing
 
 @MainActor
@@ -96,6 +97,139 @@ struct CockpitPodRentalTests {
         #expect(await !(wire.requests).contains { $0.url?.path.hasSuffix("/action") == true })
     }
 
+    @Test(arguments: [true, false])
+    func confirmedStopWaitsForStatusAndReportsProviderFailure(acceptsStop: Bool) async throws {
+        let wire = CockpitRentalWire()
+        let rental = Self.model(Self.preferences(), wire: wire)
+        await rental.refreshOffers()
+        try await rental.rent(#require(rental.inventory?.offers.first))
+        await wire.setStopStatus(acceptsStop ? 200 : 503)
+        await wire.holdNextStatusRead()
+        let refreshing = Task { await rental.refresh() }
+        await wire.waitForHeldStatusRead()
+        #expect(rental.canRequestStop)
+
+        let entered = AsyncStream<Void>.makeStream()
+        withObservationTracking {
+            _ = rental.canRequestStop
+        } onChange: {
+            entered.continuation.yield(())
+        }
+        let stopping = Task {
+            let success = await rental.stop()
+            entered.continuation.yield(())
+            return success
+        }
+        var notifications = entered.stream.makeAsyncIterator()
+        await notifications.next()
+        #expect(!rental.canRequestStop)
+        #expect(rental.waitsForPod(at: "https://exact123-8188.proxy.runpod.net"))
+        await wire.releaseStatusRead()
+        await refreshing.value
+        #expect(await stopping.value == acceptsStop)
+        entered.continuation.finish()
+
+        #expect(rental.mayBeBilling == !acceptsStop)
+        let requests = await wire.requests
+        #expect(requests.filter { $0.url?.path == "/v2/pods/exact123/action" }.count == 1)
+        if acceptsStop {
+            #expect(rental.pod?.status == "EXITED")
+        } else {
+            let error = try #require(rental.problem)
+            #expect(error.contains("did not confirm the stop"))
+            await rental.refresh()
+            #expect(rental.problem == error)
+        }
+    }
+
+    @Test func recoveringAbsentRentalRequiresCompleteLookupAndClearsThePersistedBlock() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = try await Self.unconfirmedRental(preferences, wire: wire)
+        let name = try #require(rental.receipt?.name)
+        await wire.setPodPages([CockpitRentalWire.emptyPage])
+        await rental.refresh()
+        #expect(rental.receipt?.name == name)
+
+        await wire.setPodPages([
+            #"{"pods":[{"name":"another-pod"}],"pagination":{"hasNextPage":true,"nextCursor":"p2"}}"#,
+            CockpitRentalWire.emptyPage,
+        ])
+        await rental.recoverUnconfirmedRental()
+        #expect(rental.receipt == nil)
+        #expect(rental.recoveryNotice?.contains(name) == true)
+        #expect(!rental.mayBeBilling)
+        #expect(Self.model(preferences, wire: wire).receipt == nil)
+        let listRequests = await wire.requests.filter { $0.httpMethod == "GET" && $0.url?.path == "/v2/pods" }
+        #expect(listRequests.count == 3)
+        #expect(listRequests.last?.url?.query()?.contains("cursor=p2") == true)
+        #expect(listRequests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer configured-key" })
+    }
+
+    @Test func recoveryKeepsTheRentalAfterProviderFailureIncompleteLookupOrAccountChange() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = try await Self.unconfirmedRental(preferences, wire: wire)
+        let name = try #require(rental.receipt?.name)
+        let otherKey = Self.model(preferences, wire: wire, key: "other-account")
+        let requestCount = await wire.requests.count
+        await otherKey.recoverUnconfirmedRental()
+        #expect(await wire.requests.count == requestCount)
+        #expect(otherKey.problem?.contains("different RunPod key") == true)
+
+        await wire.setPodListStatus(503)
+        await rental.recoverUnconfirmedRental()
+        #expect(rental.problem != nil)
+        #expect(rental.receipt?.name == name)
+
+        await wire.setPodListStatus(200)
+        await wire.setPodListError(.notConnectedToInternet)
+        await rental.recoverUnconfirmedRental()
+        #expect(rental.problem != nil)
+        #expect(rental.receipt?.name == name)
+
+        await wire.setPodListError(nil)
+        await wire.setPodPages([#"{"pods":[],"pagination":{"hasNextPage":true}}"#])
+        await rental.recoverUnconfirmedRental()
+        #expect(rental.problem?.contains("complete pod list") == true)
+        #expect(rental.recoveryNotice == nil)
+        #expect(Self.model(preferences, wire: wire).receipt?.name == name)
+    }
+
+    @Test func recoveryAdoptsAnExactNameFoundOnTheNextPage() async throws {
+        let wire = CockpitRentalWire()
+        let rental = try await Self.unconfirmedRental(Self.preferences(), wire: wire)
+        await wire.setPodPages([
+            #"{"pods":[],"pagination":{"hasNextPage":true,"nextCursor":"p2"}}"#,
+            wire.matchingPodPage(),
+        ])
+        await rental.recoverUnconfirmedRental()
+        #expect(rental.receipt?.id == "exact123")
+        #expect(rental.recoveryNotice == nil)
+        #expect(rental.mayBeBilling)
+    }
+
+    @Test func explicitStopClearsAnUnconfirmedRentalWithNoMatchingPod() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = try await Self.unconfirmedRental(preferences, wire: wire)
+        await wire.setPodPages([CockpitRentalWire.emptyPage])
+        #expect(await rental.stop())
+        #expect(!rental.mayBeBilling)
+        #expect(Self.model(preferences, wire: wire).receipt == nil)
+        #expect(await !wire.requests.contains { $0.url?.path.hasSuffix("/action") == true })
+    }
+
+    private static func unconfirmedRental(_ preferences: UserDefaults, wire: CockpitRentalWire) async throws
+        -> CockpitPodRental {
+        let rental = model(preferences, wire: wire)
+        await rental.refreshOffers()
+        await wire.loseCreateResponse()
+        try await rental.rent(#require(rental.inventory?.offers.first))
+        #expect(rental.receipt?.id == nil && rental.mayBeBilling)
+        return rental
+    }
+
     @Test func assigningAQuotedGPUAtAHigherRateStopsBeforeCockpitCanAttach() async throws {
         let wire = CockpitRentalWire()
         await wire.updateActualRate(1.95)
@@ -182,6 +316,7 @@ private final class CockpitRentalReadyProtocol: URLProtocol {
 
 private actor CockpitRentalWire: HTTPTransport {
     static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+    static let emptyPage = #"{"pods":[],"pagination":{"hasNextPage":false}}"#
     private(set) var requests: [URLRequest] = []
     private var name: String?
     private var status = "RUNNING"
@@ -189,6 +324,13 @@ private actor CockpitRentalWire: HTTPTransport {
     private var removed = false
     private var price = 1.39
     private var actualRate = 1.39
+    private var podPages: [String] = []
+    private var podsStatus = 200
+    private var podListError: URLError.Code?
+    private var stopStatus = 200
+    private var holdStatus = false
+    private var statusStarted: CheckedContinuation<Void, Never>?
+    private var statusRelease: CheckedContinuation<Void, Never>?
 
     func loseCreateResponse() {
         lostCreateResponse = true
@@ -200,6 +342,41 @@ private actor CockpitRentalWire: HTTPTransport {
 
     func updateActualRate(_ updated: Double) {
         actualRate = updated
+    }
+
+    func setPodPages(_ pages: [String]) {
+        podPages = pages
+    }
+
+    func setPodListStatus(_ updated: Int) {
+        podsStatus = updated
+    }
+
+    func setPodListError(_ error: URLError.Code?) {
+        podListError = error
+    }
+
+    func matchingPodPage() -> String {
+        """
+        {"pods":[{"name":"unrelated-cpu"},\(pod)],"pagination":{"hasNextPage":false}}
+        """
+    }
+
+    func setStopStatus(_ updated: Int) {
+        stopStatus = updated
+    }
+
+    func holdNextStatusRead() {
+        holdStatus = true
+    }
+
+    func waitForHeldStatusRead() async {
+        if statusRelease == nil { await withCheckedContinuation { statusStarted = $0 } }
+    }
+
+    func releaseStatusRead() {
+        statusRelease?.resume()
+        statusRelease = nil
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -225,14 +402,26 @@ private actor CockpitRentalWire: HTTPTransport {
             if lostCreateResponse { throw URLError(.networkConnectionLost) }
             return json(pod, status: 201)
         case ("GET", "/v2/pods"):
-            return json("{\"pods\":[{\"name\":\"unrelated-cpu\"},\(pod)]}")
+            if let podListError { throw URLError(podListError) }
+            if podsStatus != 200 { return json("{}", status: podsStatus) }
+            if !podPages.isEmpty { return json(podPages.removeFirst()) }
+            return json(matchingPodPage())
         case ("GET", "/v2/pods/exact123"):
+            if holdStatus {
+                holdStatus = false
+                await withCheckedContinuation {
+                    statusRelease = $0
+                    statusStarted?.resume()
+                    statusStarted = nil
+                }
+            }
             return removed ? HTTPResponse(status: 404) : json(pod)
         case ("DELETE", "/v2/pods/exact123"):
             removed = true
             return HTTPResponse(status: 204)
         case ("POST", "/v2/pods/exact123/action"):
             let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+            if stopStatus != 200, body?["action"]?.stringValue == "stop" { return json("{}", status: stopStatus) }
             status = body?["action"]?.stringValue == "stop" ? "EXITED" : "RUNNING"
             return json(pod)
         default:

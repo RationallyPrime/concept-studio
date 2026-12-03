@@ -63,7 +63,12 @@ private struct CockpitPodRentalSheet: View {
             } else {
                 offerList
             }
-            if let action = rental.action { ProgressView(action).controlSize(.small) }
+            if let action = rental.stopRequested ? "Stopping H3 Lab…" : rental.action {
+                ProgressView(action).controlSize(.small)
+            }
+            if let notice = rental.recoveryNotice {
+                Label(notice, systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            }
             if let problem = rental.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
             }
@@ -78,7 +83,7 @@ private struct CockpitPodRentalSheet: View {
             if rental.receipt == nil || rental.receipt?.stopped == true {
                 await rental.refreshOffers()
             } else {
-                await rental.refresh()
+                await rental.refresh(userInitiated: true)
             }
         }
         .alert("Approve H3 GPU rate?", isPresented: Binding(
@@ -166,9 +171,22 @@ private struct CockpitPodRentalSheet: View {
             Text(rental.status).fontWeight(.medium)
             Text(receipt.gpuID + (rental.hourlyRate.map { " · \(StudioMoney.perHour($0))" } ?? ""))
                 .foregroundStyle(.secondary)
-            if let id = receipt.id { Text("Pod ID \(id)").textSelection(.enabled).foregroundStyle(.secondary) }
+            if let id = receipt.id {
+                Text("Pod ID \(id)").textSelection(.enabled).foregroundStyle(.secondary)
+            } else {
+                Text(receipt.name).textSelection(.enabled).foregroundStyle(.secondary)
+                Text("Recover rental looks up this name using the original RunPod key.")
+                    .foregroundStyle(.secondary)
+            }
             HStack {
-                Button("Check status") { Task { await rental.refresh() } }.disabled(rental.action != nil)
+                Button("Check status") { Task { await rental.refresh(userInitiated: true) } }
+                    .disabled(rental.action != nil)
+                if receipt.id == nil {
+                    Button("Recover rental") { Task {
+                        await rental.recoverUnconfirmedRental()
+                        if rental.receipt == nil { await rental.refreshOffers() }
+                    } }.disabled(rental.action != nil)
+                }
                 if receipt.stopped {
                     if let offer = rental.resumeOffer {
                         Button("Review resume price…") { approval = offer }.disabled(rental.action != nil)
@@ -184,7 +202,7 @@ private struct CockpitPodRentalSheet: View {
                                 .working ||
                                 (run.pendingServer != nil && run.pendingServer != rental.readyURL?.absoluteString))
                     }
-                    Button("Stop pod…") { confirmingStop = true }.disabled(rental.action != nil)
+                    Button("Stop pod…") { confirmingStop = true }.disabled(!rental.canRequestStop)
                 }
             }
         }
