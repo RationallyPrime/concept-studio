@@ -54,13 +54,13 @@ struct CockpitRentalLifetimeTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
         let training = UnreachableAgentTransport(agentAvailable: true)
-        session.gpu = makeWorkspace(training, preferences, downloader: FakeDownloader([:]))
-        try session.gpu.configure(runpodKey: "training-account", hubToken: "", imageName: "test")
+        session.gpu = makeWorkspace(training, preferences)
+        try session.gpu.configure(runpodKey: "training-account", hubToken: "fixture-hub-token", imageName: "test")
         await session.gpu.refreshOffers()
         await session.gpu.rent()
         session.gpu.monitorTask?.cancel()
         await session.gpu.monitorTask?.value
-        #expect(session.gpu.hasRunningPod)
+        try #require(session.gpu.hasRunningPod)
 
         let h3 = CockpitRentalWire()
         let rental = try await Self.rent(preferences, wire: h3)
