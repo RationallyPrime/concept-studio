@@ -24,7 +24,7 @@ enum CockpitComfyHistory: Sendable, Equatable {
     case pending
     case failed(String)
     case completed(CockpitComfyMovie)
-    case partial(files: [CockpitComfyMovie], reason: String)
+    case partial(files: [CockpitComfyMovie], reason: String, runNumber: Int?)
     case stageOutput(files: [CockpitComfyMovie], message: String, runNumber: Int?)
 }
 
@@ -149,6 +149,7 @@ struct CockpitComfyClient: Sendable {
                 return CockpitComfyMovie(filename: name, subfolder: folder, type: "output")
             }
         }
+        let runNumber = outputs?["71"]?.objectValue?["mmh3_run"]?.arrayValue?.first?.objectValue?["number"]?.intValue
         func incomplete(_ reason: String) -> CockpitComfyHistory {
             guard keepStageOutputs else { return .failed(reason) }
             var saved: [CockpitComfyMovie] = []
@@ -157,13 +158,16 @@ struct CockpitComfyClient: Sendable {
                     saved.append(file)
                 }
             }
-            return saved.isEmpty ? .failed(reason) : .partial(files: saved, reason: reason)
+            return saved.isEmpty && runNumber == nil ? .failed(reason) : .partial(
+                files: saved,
+                reason: reason,
+                runNumber: runNumber
+            )
         }
         if let failure { return incomplete(failure) }
         let files = artifacts(at: outputNode)
         let plates = keepStageOutputs && outputNode != "111" ? artifacts(at: "111") : []
         let notes = result?["text"]?.arrayValue?.compactMap(\.stringValue).joined(separator: "\n") ?? ""
-        let runNumber = outputs?["71"]?.objectValue?["mmh3_run"]?.arrayValue?.first?.objectValue?["number"]?.intValue
         if validating {
             let allNotes = outputs?.pairs
                 .flatMap { $0.value.objectValue?["text"]?.arrayValue?.compactMap(\.stringValue) ?? [] } ?? []

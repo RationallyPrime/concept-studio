@@ -535,6 +535,10 @@ private extension H3CockpitGraph {
 
 private extension H3CockpitGraph {
     static func applyLoRAs(_ overrides: Overrides, to draft: inout Draft) throws {
+        if let rows = overrides[CockpitLoRAValues.rows], let text = overrides[CockpitLoRAValues.text] {
+            // Preserve inactive rows while the person is halfway through typing a tag; reject that draft on render.
+            _ = try CockpitLoRAValues.couple(at: CockpitLoRAValues.text, value: text, previous: rows)
+        }
         let address = overrides[CockpitLoRAValues.rows] == nil ? CockpitLoRAValues.text : CockpitLoRAValues.rows
         if let value = overrides[address] {
             let coupled = try CockpitLoRAValues.couple(

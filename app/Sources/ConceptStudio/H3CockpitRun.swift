@@ -280,8 +280,8 @@ final class H3CockpitRun {
                 keepStageOutputs: true
             ) {
             case .pending: try await Task.sleep(for: .seconds(3))
-            case let .partial(files, reason):
-                try await finish(job, files: files, summary: reason, client: client)
+            case let .partial(files, reason, runNumber):
+                try await finish(job, files: files, summary: reason, client: client, runNumber: runNumber)
                 problem = [reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n")
                 return
             case let .failed(reason):
@@ -292,11 +292,7 @@ final class H3CockpitRun {
                 try await finish(job, files: [output], summary: "", client: client)
                 return
             case let .stageOutput(files, message, runNumber):
-                try await finish(job, files: files, summary: message, client: client)
-                if let runNumber, let field = catalog?.fields.first(where: { $0.id == "15.run_number" }),
-                   value(forID: "runNumberBehavior")?.stringValue == "fixed" {
-                    setValue(.int(runNumber), for: field)
-                }
+                try await finish(job, files: files, summary: message, client: client, runNumber: runNumber)
                 return
             }
         }
@@ -306,7 +302,8 @@ final class H3CockpitRun {
         _ job: CockpitReceipt,
         files: [CockpitComfyMovie],
         summary: String,
-        client: CockpitComfyClient
+        client: CockpitComfyClient,
+        runNumber: Int? = nil
     ) async throws {
         var finished = job
         var extensions: [String] = []
@@ -329,6 +326,10 @@ final class H3CockpitRun {
         finished.summary = report.isEmpty ? nil : report
         if let warning = job.submissionWarning { problem = warning }
         try requireCurrent(job)
+        if let runNumber, let field = fieldsByID["15.run_number"],
+           value(forID: "runNumberBehavior")?.stringValue == "fixed" {
+            setValue(.int(runNumber), for: field)
+        }
         try save(finished)
         receipt = finished
         status = extensions.isEmpty ? "Stage finished on the pod." : "Saved in renders/cockpit."
@@ -438,7 +439,6 @@ extension H3CockpitRun {
         }
         edits[field.id] = newValue
         if let address = field.address, ["155.loras", "155.text"].contains(field.id), let graph {
-            let sibling = field.id == "155.text" ? "155.loras" : "155.text"
             do {
                 let pair = try graph.coupledLoRAValues(at: address, value: newValue, overrides: overrides)
                 for (key, synced) in pair {
@@ -446,7 +446,6 @@ extension H3CockpitRun {
                 }
                 problem = ""
             } catch {
-                edits.removeValue(forKey: sibling)
                 problem = error.localizedDescription
             }
         }

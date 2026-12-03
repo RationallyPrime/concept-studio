@@ -97,6 +97,8 @@ extension CockpitComfyClientTests {
             for: rows
         )
         #expect(run.value(for: text)?.stringValue?.contains("old") == true)
+        run.setValue(.string("<lora:new:0.5"), for: text)
+        #expect(!run.problem.isEmpty)
         run.setValue(.string("<lora:new:0.5>"), for: text)
         let entries = try #require(run.value(for: rows)?.objectValue?["__value__"]?.arrayValue)
         #expect(entries
@@ -111,7 +113,12 @@ extension CockpitComfyClientTests {
         let rejection = #"{"error":{"message":"Unknown diffusion model"}}"#
         let accepted = #"{"prompt_id":"job","node_errors":{"71":{"errors":[{"message":"Invalid model selection"}]}}}"#
         let descriptor = #"{"filename":"plate.png","subfolder":"","type":"output"}"#
-        let history = #"{"job":{"status":{"completed":true},"outputs":{"111":{"images":[\#(descriptor)]}}}}"#
+        let history = """
+        {"job":{"status":{"completed":true},"outputs":{
+            "71":{"mmh3_run":[{"number":58}]},
+            "111":{"images":[\(descriptor)]}
+        }}}
+        """
         let image = Data([137, 80, 78, 71])
         let session = CockpitComfyTestProtocol.session(replies: [
             .init(rejection, status: 400), .init(accepted), .init(history), .init(
@@ -137,6 +144,7 @@ extension CockpitComfyClientTests {
         await run.task?.value
         let plate = try #require(run.outputs.first)
         #expect(plate.pathExtension == "png" && !run.hasPending)
+        #expect(run.value(forID: "15.run_number") == .int(58))
         #expect(try Data(contentsOf: plate) == image)
         #expect(run.problem.contains("without an assembled movie") && run.lastReport?
             .contains("Invalid model selection") == true)
