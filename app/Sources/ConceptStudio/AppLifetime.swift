@@ -294,7 +294,10 @@ extension StudioSession {
 
     var h3CloseIdentity: H3CloseIdentity? {
         guard let cockpitPodRental, cockpitPodRental.mayBeBilling else { return nil }
-        return H3CloseIdentity(controller: ObjectIdentifier(cockpitPodRental), name: cockpitPodRental.receipt?.name)
+        return H3CloseIdentity(
+            controller: ObjectIdentifier(cockpitPodRental),
+            name: cockpitPodRental.receipt?.name ?? cockpitPodRental.startingName
+        )
     }
 
     func consumeAutomaticWindowQuit() -> Bool {

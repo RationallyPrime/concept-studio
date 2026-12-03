@@ -1,30 +1,10 @@
 import ConceptCore
 import Foundation
 
-struct CockpitRentalApproval {
-    let offer: GPUOffer
-    let spendingLimit: Double
-    let idleMinutes: Int
-}
-
 /// The account and exact request name are recorded before create, including when its reply is lost.
 /// An uncertain rental is recovered by name before the app can submit another billable request.
 @MainActor @Observable
 final class CockpitPodRental {
-    struct Receipt: Codable {
-        let name: String
-        let account: String
-        let gpuID: String
-        var approvedRate: Double
-        var id: String?
-        var stopped = false
-        var connectOnReady = true
-        var protection: CockpitPodProtection?
-        var guardInstalled: Bool?
-        var observedSpendUSD: Double?
-        var idleSince: Date?
-    }
-
     private static let storageKey = "ConceptStudio.cockpitPodRental"
     static func hasSavedRental(_ preferences: UserDefaults) -> Bool {
         preferences.data(forKey: storageKey) != nil
@@ -51,6 +31,7 @@ final class CockpitPodRental {
     private(set) var problem: String?
     @ObservationIgnored private var keepProblemOnRefresh = false
     private(set) var recoveryNotice: String?
+    private(set) var startingName: String?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     private(set) var stopRequested = false
     private var unreadableReceipt = false
@@ -94,7 +75,7 @@ final class CockpitPodRental {
     deinit { monitor?.cancel() }
 
     var mayBeBilling: Bool {
-        unreadableReceipt || receipt?.stopped == false
+        unreadableReceipt || startingName != nil || receipt?.stopped == false
     }
 
     var canRequestStop: Bool {
@@ -185,8 +166,10 @@ final class CockpitPodRental {
         guard receipt == nil, !unreadableReceipt else { return }
         await perform("Renting H3 Lab…") { provider in
             recoveryNotice = nil
-            let current = try await verifiedOffer(quoted, provider: provider)
             let name = "ConceptStudioCockpit-" + UUID().uuidString.lowercased()
+            startingName = name
+            defer { startingName = nil }
+            let current = try await verifiedOffer(quoted, provider: provider)
             let policy = try approvedProtection(approval)
             guard let template = inventory?.template else { throw StudioError.message("Refresh the H3 GPU offers.") }
             try save(Receipt(
@@ -228,6 +211,8 @@ final class CockpitPodRental {
         let quoted = approval.offer
         guard let receipt, receipt.stopped, let id = receipt.id, receipt.gpuID == quoted.gpuID else { return }
         await perform("Starting H3 Lab…") { provider in
+            startingName = receipt.name
+            defer { startingName = nil }
             guard let stopped = try await provider.cockpitPod(id: id) else { try save(nil); return }
             _ = try match(stopped)
             guard Self.retainsStoppedDisk(stopped) else { try await confirm(stopped, provider: provider); return }
@@ -350,25 +335,23 @@ final class CockpitPodRental {
             try save(matched)
         }
         readyURL = nil
-        if current.isRunning {
-            accountForRunningPod(current, receipt: &matched, at: clock())
-            try save(matched)
-            try await provider.stop(id: current.id)
+        guard current.isRunning else {
+            try await confirm(current, provider: provider)
+            return
         }
-        var last = current
-        for _ in 0 ..< 8 {
-            _ = try match(last)
-            if !last.isRunning {
-                if current.isRunning {
-                    matched.accountForRunningTime(until: clock())
-                    try save(matched)
-                }
-                try await confirm(last, provider: provider)
+        accountForRunningPod(current, receipt: &matched, at: clock())
+        try save(matched)
+        try await provider.stop(id: current.id)
+        for attempt in 0 ..< 8 {
+            guard let updated = try await provider.cockpitPod(id: current.id) else { try save(nil); return }
+            _ = try match(updated)
+            if !updated.isRunning {
+                matched.accountForRunningTime(until: clock())
+                try save(matched)
+                try await confirm(updated, provider: provider)
                 return
             }
-            guard let updated = try await provider.cockpitPod(id: current.id) else { try save(nil); return }
-            last = updated
-            if last.isRunning { try await Task.sleep(for: .seconds(2)) }
+            if attempt < 7 { try await Task.sleep(for: .seconds(2)) }
         }
         throw StudioError.message("RunPod has not confirmed the stop. Check the pod and retry if it is still running.")
     }
@@ -441,14 +424,6 @@ final class CockpitPodRental {
         }
         receipt = updated
         if monitor != nil { fallbackAwake.hold(mayBeBilling) }
-    }
-}
-
-extension CockpitPodRental.Receipt {
-    mutating func accountForRunningTime(until now: Date) {
-        guard let protection else { return }
-        let elapsed = max(0, now.timeIntervalSince(protection.startsAt))
-        observedSpendUSD = max(observedSpendUSD ?? 0, protection.minimumSpentUSD + elapsed * approvedRate / 3600)
     }
 }
 
@@ -582,6 +557,9 @@ extension CockpitPodRental {
     }
 
     var protectionSummary: String {
+        if startingName != nil {
+            return "The approved start is in progress. GPU charges may begin after ConceptStudio closes."
+        }
         guard let receipt, let policy = receipt.protection else {
             return "This earlier rental needs ConceptStudio open for spending and idle protection."
         }

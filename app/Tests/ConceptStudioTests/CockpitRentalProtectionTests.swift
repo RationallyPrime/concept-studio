@@ -148,6 +148,33 @@ struct CockpitRentalProtectionTests {
         #expect(rental.problem?.contains("could not confirm") == true)
     }
 
+    @Test func closeSeesAnApprovedResumeBeforeItsProviderStatusCheckReturns() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: prefs)
+        let wire = CockpitRentalWire()
+        let rental = CockpitPodRentalTests.model(prefs, wire: wire)
+        session.cockpitPodRental = rental
+        await rental.refreshOffers()
+        let quote = try rental.quote(#require(rental.inventory?.offers.first))
+        await rental.rent(quote)
+        #expect(await rental.stop())
+        await wire.holdNextStatusRead()
+        let resuming = Task { await rental.resume(quote) }
+        await wire.waitForHeldStatusRead()
+        #expect(session.needsCloseConfirmation && session.h3CloseIdentity != nil)
+        let closing = Task { await session.decideClose(.closeProject) }
+        while session.pendingPrompt == nil {
+            await Task.yield()
+        }
+        let prompt = try #require(session.pendingPrompt)
+        #expect(prompt.message.contains("approved start"))
+        session.answer(prompt, .cancel)
+        #expect(await closing.value == nil)
+        await wire.releaseStatusRead()
+        await resuming.value
+    }
+
     @Test func projectCloseOffersCancelKeepAndVerifiedStop() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
@@ -176,6 +203,32 @@ struct CockpitRentalProtectionTests {
 
 @MainActor
 extension CockpitComfyClientTests {
+    @Test func manualServerSelectionWinsDuringAnAutomaticRetry() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        let session = CockpitComfyTestProtocol.session(replies: [.init("starting", status: 503)])
+        defer { session.invalidateAndCancel() }
+        let project = temporaryTestDirectory("cockpit-select-server")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appending(path: "absent")
+        )
+        let attaching = Task { await rental.connectWhenReady(run, retryAfter: .milliseconds(200)) }
+        while run.problem.isEmpty {
+            await Task.yield()
+        }
+        run.server = "https://other.invalid"
+        await attaching.value
+        #expect(run.server == "https://other.invalid" && rental.receipt?.connectOnReady == false)
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.count } == 1)
+    }
+
     @Test func automaticallyReconnectsWhenInventoryWasTemporarilyUnavailable() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
