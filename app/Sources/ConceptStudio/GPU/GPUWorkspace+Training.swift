@@ -370,6 +370,7 @@ extension GPUWorkspace {
     func startCaptioning() async -> Bool {
         var ready = false
         await perform {
+            if self.podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU before starting its caption model.")
             }
@@ -472,13 +473,14 @@ extension GPUWorkspace {
 
     /// The models the caption server lists, or nil while it does not answer.
     private func servedCaptionModels() async throws -> [String]? {
+        if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
         guard let endpoint = captionEndpoint else {
             throw StudioError.message("The cloud GPU you caption with is stopped. Rent or start one first.")
         }
         var request = URLRequest(url: endpoint.appendingPathComponent("models"), timeoutInterval: 15)
         request.setValue("Bearer \(agentToken)", forHTTPHeaderField: "Authorization")
         do {
-            let response = try await transport.send(request)
+            let response = try await serviceTransport(transport).send(request)
             if [401, 403].contains(response.status) {
                 throw StudioError.message("This cloud GPU rejected its captioning key. Stop it and rent a new one.")
             }

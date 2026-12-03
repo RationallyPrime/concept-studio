@@ -1,6 +1,17 @@
+import ConceptCore
 import Foundation
 
 extension GPUWorkspace {
+    /// Clients can retain a pod service URL across awaits. Recheck the pod at every request.
+    func serviceTransport(_ transport: any HTTPTransport) -> any HTTPTransport {
+        let revision = agentStartRevision
+        return PodServiceTransport(transport: transport) { [weak self] in
+            guard let self else { throw CancellationError() }
+            if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
+            try requireCurrentAgentStart(revision)
+        }
+    }
+
     /// Waits until the service has exited. `whileWaiting` runs after each check that finds it still running.
     func waitForService(
         _ name: String, allowStopped: Bool = false, runID: String? = nil, whileWaiting: (() async -> Void)? = nil
@@ -49,6 +60,7 @@ extension GPUWorkspace {
     /// The same explanation gates the visible action and its preflight before any inputs are sent.
     func serviceUnavailableReason(_ name: String) -> String? {
         guard hasRunningPod else { return "Rent a cloud GPU for this task first." }
+        if podImageRefused { return Self.refusedPodImageMessage }
         guard let serviceInventory else { return "Waiting for the cloud GPU to report its installed tools." }
         let title = Self.serviceTitles[name] ?? name
         let recovery = name == "vllm"
@@ -127,5 +139,18 @@ extension GPUWorkspace {
 
     func reportUnavailableReason(_ trainer: String) -> String? {
         unavailableServicesReason(["generate-\(trainer)", "vllm"])
+    }
+}
+
+private struct PodServiceTransport: HTTPTransport {
+    let transport: any HTTPTransport
+    let checkPod: @MainActor @Sendable () throws -> Void
+
+    @MainActor
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        try checkPod()
+        let response = try await transport.send(request)
+        try checkPod()
+        return response
     }
 }

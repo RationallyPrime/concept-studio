@@ -105,6 +105,7 @@ extension GPUWorkspace {
             try await enforceLimits()
             guard hasRunningPod else { clearRefreshFailure(); return }
             guard let agent else {
+                if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
                 throw StudioError.message("Open Settings to restore this cloud GPU’s saved connection.")
             }
             try await pollAgentState(
@@ -282,11 +283,17 @@ extension GPUWorkspace {
         historyRunID = nil
         if demoMode {
             agent = DemoPodAgent(count: pod.gpu.count)
+        } else if Self.refusesPodImage(pod.image) || (pod.id == self.pod?.id && podImageRefused) {
+            refusePodImage()
         } else if let provider {
             let startRevision = agentStartRevision
             agent = PodAgentClient(
                 baseURL: provider.url(for: pod, port: PodPort.agent), token: agentToken,
                 transport: transport, downloader: downloader, uploader: uploader,
+                beforeRequest: { @MainActor [weak self] in
+                    guard let self, !podImageRefused else { throw CancellationError() }
+                    try requireCurrentAgentStart(startRevision)
+                },
                 onResponse: { @MainActor [weak self] in
                     guard let self else { throw CancellationError() }
                     try noteAgentReady(for: startRevision)

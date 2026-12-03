@@ -533,8 +533,11 @@ extension CaptioningView {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Start caption server and use this cloud GPU") { session.usePodCaptionServer() }
                     .disabled(session.busy || !session.gpu.hasRunningPod
-                        || !session.gpu.captionServerInstalled)
-                if session.gpu.hasRunningPod, !session.gpu.captionServerInstalled {
+                        || session.gpu.podImageRefused || !session.gpu.captionServerInstalled)
+                if session.gpu.hasRunningPod, session.gpu.podImageRefused {
+                    Text(GPUWorkspace.refusedPodImageMessage)
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if session.gpu.hasRunningPod, !session.gpu.captionServerInstalled {
                     Text(GPUWorkspace.noCaptionServer)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
@@ -543,10 +546,12 @@ extension CaptioningView {
                         .font(.callout)
                 }
                 if session.usingPodCaptioner {
-                    StudioNotice(
-                        "Using your authenticated cloud GPU’s caption server.",
-                        symbol: "server.rack"
-                    )
+                    if !session.gpu.podImageRefused {
+                        StudioNotice(
+                            "Using your authenticated cloud GPU’s caption server.",
+                            symbol: "server.rack"
+                        )
+                    }
                     Button("Use my Settings server instead") {
                         session.usingPodCaptioner = false
                         session.requestBaseURL = ""

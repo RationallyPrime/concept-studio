@@ -303,6 +303,11 @@ struct GPUJourneyView: View {
                 systemImage: "chart.xyaxis.line",
                 description: Text("The offline demo uses the Progress tab. No training server is contacted.")
             )
+        } else if workspace.podImageRefused {
+            ContentUnavailableView(
+                "TensorBoard unavailable", systemImage: "chart.xyaxis.line",
+                description: Text(GPUWorkspace.refusedPodImageMessage)
+            )
         } else if !workspace.hasRunningPod || workspace.tensorBoardURL == nil {
             ContentUnavailableView(
                 "No running cloud GPU",
@@ -312,7 +317,10 @@ struct GPUJourneyView: View {
         } else if let reason = workspace.serviceUnavailableReason("tensorboard") {
             ContentUnavailableView("TensorBoard", systemImage: "chart.xyaxis.line", description: Text(reason))
         } else if let url = workspace.tensorBoardURL {
-            TensorBoardView(url: url, token: workspace.agentToken)
+            TensorBoardView(
+                url: url, token: workspace.agentToken,
+                transport: workspace.serviceTransport(NoRedirectHTTPTransport(timeout: 30))
+            )
         }
     }
 

@@ -42,6 +42,7 @@ extension PodAgentClient {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        try await beforeRequest()
         let response = try await uploader.upload(request, from: file)
         if (200 ..< 300).contains(response.status) { try await onResponse() }
         guard (200 ..< 300).contains(response.status),
