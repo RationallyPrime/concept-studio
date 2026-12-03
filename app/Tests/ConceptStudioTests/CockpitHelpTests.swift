@@ -28,7 +28,7 @@ struct CockpitHelpTests {
         #expect(context.preview.contains("Steps = 8"))
         #expect(context.preview.contains("Guidance = 1.25"))
         #expect(context.preview.contains("Enhance = On"))
-        #expect(context.preview.contains("Preset = preview"))
+        #expect(context.preview.contains("Preset = Preview"))
         #expect(!context.preview.contains("private"))
 
         let overview = CockpitHelpContext(station: station, value: { _ in nil })

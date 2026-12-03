@@ -397,7 +397,7 @@
         {
           "label": "Local writer model",
           "section": "Prompt Writer",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "127",
             "input": "model",
@@ -543,7 +543,7 @@
           ]
         },
         {
-          "label": "Use direct wording",
+          "label": "Explicit mode",
           "section": "Prompt Writer",
           "kind": "toggle",
           "address": {
@@ -1064,7 +1064,7 @@
         {
           "label": "Diffusion model",
           "section": "H3 Model Loaders",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "41:117",
             "input": "unet_name",
@@ -1093,7 +1093,7 @@
         {
           "label": "Text encoder file",
           "section": "H3 Model Loaders",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "41:114",
             "input": "clip_name",
@@ -1165,7 +1165,7 @@
         {
           "label": "Video VAE",
           "section": "H3 Model Loaders",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "41:115",
             "input": "vae_name",
@@ -1177,7 +1177,7 @@
         {
           "label": "Audio VAE",
           "section": "H3 Model Loaders",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "41:116",
             "input": "vae_name",
@@ -1226,13 +1226,12 @@
             "Pika Flex 6-step",
             "Full 30-step",
             "Custom"
-          ],
-          "allowsCustomOption": true
+          ]
         },
         {
           "label": "Speed LoRA file",
           "section": "Speed Preset",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "49",
             "input": "preset.lora"
@@ -1399,8 +1398,7 @@
             "ddim",
             "uni_pc",
             "uni_pc_bh2"
-          ],
-          "allowsCustomOption": true
+          ]
         },
         {
           "label": "Generation scheduler",
@@ -1422,8 +1420,7 @@
             "normal",
             "linear_quadratic",
             "kl_optimal"
-          ],
-          "allowsCustomOption": true
+          ]
         },
         {
           "label": "Manual sigmas",
@@ -1503,8 +1500,7 @@
             "ddim",
             "uni_pc",
             "uni_pc_bh2"
-          ],
-          "allowsCustomOption": true
+          ]
         },
         {
           "label": "Refine scheduler",
@@ -1527,8 +1523,7 @@
             "normal",
             "linear_quadratic",
             "kl_optimal"
-          ],
-          "allowsCustomOption": true
+          ]
         },
         {
           "label": "Refine denoise",
@@ -3185,7 +3180,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 1",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_1",
@@ -3331,7 +3326,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 2",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_2",
@@ -3477,7 +3472,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 3",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_3",
@@ -3623,7 +3618,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 4",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_4",
@@ -3769,7 +3764,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 5",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_5",
@@ -3915,7 +3910,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 6",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_6",
@@ -4061,7 +4056,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 7",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_7",
@@ -4207,7 +4202,7 @@
         {
           "label": "RefMod file",
           "section": "RefMod Slot 8",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "201",
             "input": "mod_8",
@@ -4684,7 +4679,6 @@
             "Wan",
             "H3"
           ],
-          "allowsCustomOption": true,
           "conditions": [
             {
               "field": "controlVideo",
@@ -4697,7 +4691,7 @@
         {
           "label": "Model patch",
           "section": "FunControlNet",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "101",
             "input": "name",
@@ -4941,7 +4935,7 @@
         {
           "label": "Latent upscaler file",
           "section": "Enhance Settings",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "140",
             "input": "latent_upscale.model",
@@ -5019,7 +5013,7 @@
         {
           "label": "SeedVR2 diffusion model",
           "section": "Enhance Settings",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "140",
             "input": "pixel_upscale.dit"
@@ -5038,7 +5032,7 @@
         {
           "label": "SeedVR2 VAE",
           "section": "Enhance Settings",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "140",
             "input": "pixel_upscale.vae"
@@ -5258,7 +5252,7 @@
         {
           "label": "Interpolation model",
           "section": "Enhance Settings",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "140",
             "input": "interpolation.model",
@@ -6054,7 +6048,7 @@
         {
           "label": "Tiny preview VAE",
           "section": "Live Generation Preview",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "190",
             "input": "tiny_vae",
@@ -6189,7 +6183,7 @@
         {
           "label": "Tiny preview VAE",
           "section": "Live Enhancement Preview",
-          "kind": "text",
+          "kind": "modelFile",
           "address": {
             "node": "191",
             "input": "tiny_vae",

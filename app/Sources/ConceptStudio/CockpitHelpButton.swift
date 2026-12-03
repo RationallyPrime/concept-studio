@@ -9,7 +9,6 @@ struct CockpitHelpButton: View {
     let value: (H3CockpitField) -> JSONValue?
 
     @State private var showingHelp = false
-    @State private var asking = false
     @State private var question = ""
     @State private var answer: String?
     @State private var problem: String?
@@ -35,16 +34,14 @@ struct CockpitHelpButton: View {
                         if let tip = information.tip {
                             Text(tip).foregroundStyle(StudioStyle.supportingText)
                         }
-                        if asking {
+                        if directAsk {
                             composer(information)
-                        } else {
-                            Button("Ask app agent", systemImage: "bubble.left") { asking = true }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
                 }
-                .frame(width: 460, height: asking ? 500 : 240)
+                .frame(width: 460, height: directAsk ? 500 : 240)
             }
     }
 
@@ -52,7 +49,6 @@ struct CockpitHelpButton: View {
     private func trigger(_ title: String) -> some View {
         if directAsk {
             Button("Ask app agent", systemImage: "bubble.left") {
-                asking = true
                 showingHelp = true
             }
         } else {
@@ -121,7 +117,6 @@ struct CockpitHelpButton: View {
     private func dismiss() {
         task?.cancel()
         task = nil
-        asking = false
         question = ""
         answer = nil
         problem = nil

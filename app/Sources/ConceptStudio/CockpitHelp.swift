@@ -36,7 +36,7 @@ struct CockpitHelpContext: Sendable {
         case let (.toggle, .bool(isOn)), let (.branch, .bool(isOn)), let (.stage, .bool(isOn)):
             return isOn ? "On" : "Off"
         case let (.choice, .string(option)), let (.branch, .string(option)), let (.stage, .string(option)):
-            return field.options?.contains(option) == true ? option : nil
+            return field.options?.contains(option) == true ? field.optionTitle(option) : nil
         default:
             return nil
         }
