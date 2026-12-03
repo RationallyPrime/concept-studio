@@ -378,7 +378,8 @@ extension GPUJourneyView {
             }
             Divider()
             TrainingResultSection(
-                state: workspace.monitoredResultState, busy: workspace.isBusy, showsRetrieveButton: false
+                state: workspace.monitoredResultState, busy: workspace.isBusy,
+                localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false
             ) {
                 Task { await workspace.retrieveResult() }
             }
@@ -389,6 +390,7 @@ extension GPUJourneyView {
 struct TrainingResultSection: View {
     let state: TrainingResult.State?
     let busy: Bool
+    var localFolder: String?
     var showsRetrieveButton = true
     let retrieve: () -> Void
 
@@ -400,11 +402,16 @@ struct TrainingResultSection: View {
                     + "this project's results folder if Hugging Face is not connected.")
                     .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             case .pending?:
-                StudioNotice(
-                    "The trained model is still only on the cloud GPU's storage. Retrieve it before you "
-                        + "stop the cloud GPU.",
-                    symbol: "exclamationmark.triangle"
-                )
+                if let localFolder {
+                    savedCopy(in: localFolder)
+                    StudioNotice("Hugging Face publication is pending.", symbol: "arrow.up.circle")
+                } else {
+                    StudioNotice(
+                        "The trained model is still only on the cloud GPU's storage. Retrieve it before you "
+                            + "stop the cloud GPU.",
+                        symbol: "exclamationmark.triangle"
+                    )
+                }
                 if showsRetrieveButton {
                     HStack(spacing: 12) {
                         Button("Retrieve now", systemImage: "arrow.down.circle", action: retrieve)
@@ -421,19 +428,7 @@ struct TrainingResultSection: View {
                     Link("Open on Hugging Face", destination: url)
                 }
             case let .saved(folder)?:
-                let url = URL(fileURLWithPath: folder, isDirectory: true)
-                let folderName = FileManager.default.displayName(atPath: folder)
-                let displayName = folderName.isEmpty ? url.lastPathComponent : folderName
-                let parentName = url.deletingLastPathComponent().lastPathComponent
-                Label("Saved to \(displayName)", systemImage: "checkmark.circle").font(.headline)
-                    .help(folder)
-                Text(parentName.isEmpty
-                    ? "Saved on this Mac."
-                    : "Saved in \(parentName) on this Mac.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                Button("Reveal in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
+                savedCopy(in: folder)
             case .failed?:
                 Label(
                     "The run ended without a trained model. Read the training log for the cause.",
@@ -441,6 +436,22 @@ struct TrainingResultSection: View {
                 )
             }
             StudioTermsHelp(terms: [.loss, .tensorBoard, .checkpoint, .safetensors])
+        }
+    }
+
+    @ViewBuilder private func savedCopy(in folder: String) -> some View {
+        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        let folderName = FileManager.default.displayName(atPath: folder)
+        let displayName = folderName.isEmpty ? url.lastPathComponent : folderName
+        let parentName = url.deletingLastPathComponent().lastPathComponent
+        Label("Saved to \(displayName)", systemImage: "checkmark.circle").font(.headline)
+            .help(folder)
+        Text(parentName.isEmpty
+            ? "Saved on this Mac."
+            : "Saved in \(parentName) on this Mac.")
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        Button("Reveal in Finder", systemImage: "folder") {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 }

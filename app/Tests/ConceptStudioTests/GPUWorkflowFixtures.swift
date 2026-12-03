@@ -41,6 +41,8 @@ actor UnreachableAgentTransport: HTTPTransport {
     private var listedPods: [String] = []
     private var podRemovedOutside = false
     private var runFiles: [RunFile] = []
+    private var hasPendingCheckpoints: Bool?
+    private var pushFails = false
     private var filesFail = false
     private var listFails = false
     private var hubAccount: String?
@@ -78,8 +80,13 @@ actor UnreachableAgentTransport: HTTPTransport {
         listedPods = pods
     }
 
-    func files(_ files: [RunFile]) {
+    func files(_ files: [RunFile], hasPendingCheckpoints: Bool? = nil) {
         runFiles = files
+        self.hasPendingCheckpoints = hasPendingCheckpoints
+    }
+
+    func failPush(_ fail: Bool) {
+        pushFails = fail
     }
 
     func failFiles(_ fail: Bool) {
@@ -210,6 +217,7 @@ actor UnreachableAgentTransport: HTTPTransport {
             let service = url.deletingLastPathComponent().lastPathComponent
             let params = try JSONValue(parsing: #require(request.httpBody)).objectValue?["params"]?.objectValue
             services[service] = ["pull-dataset", "push-lora"].contains(service) ? "exited" : "running"
+            if service == "push-lora", pushFails { services[service] = "failed" }
             runIDs[service] = params?["run_id"]?.stringValue
             if service == "vllm" { servedModel = params?["model"]?.stringValue ?? servedModel }
         }
@@ -231,7 +239,9 @@ actor UnreachableAgentTransport: HTTPTransport {
         if path.hasSuffix("/files") {
             if filesFail { throw StudioError.message("listing failed") }
             // The agent's shape (pod/agent artifacts.py): paths relative to the run's output/.
-            return try ["files": JSONValue(parsing: JSONEncoder().encode(runFiles))]
+            var inventory: JSONObject = try ["files": JSONValue(parsing: JSONEncoder().encode(runFiles))]
+            if let hasPendingCheckpoints { inventory["has_pending_checkpoints"] = .bool(hasPendingCheckpoints) }
+            return inventory
         }
         if path.hasSuffix("/log") { return ["lines": .array([.string("step 1 loss 0.5")])] }
         if path.hasSuffix("/events") { return ["scalars": .object([:])] }

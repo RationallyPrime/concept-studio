@@ -46,10 +46,14 @@ extension GPUWorkspace {
         points.isEmpty ? monitoredRun?.points ?? [] : points
     }
 
-    var monitoredResultState: TrainingResult.State? {
+    var monitoredResult: TrainingResult? {
         let target = runID.isEmpty ? monitoredRun?.runID : runID
-        if let result, let target, result.runID == target { return result.state }
-        return monitoredRun?.result?.state
+        if let result, let target, result.runID == target { return result }
+        return monitoredRun?.result
+    }
+
+    var monitoredResultState: TrainingResult.State? {
+        monitoredResult?.state
     }
 
     var computerStatus: String {
@@ -167,7 +171,14 @@ extension TrainingRun {
     var resultExplanation: String {
         switch result?.state {
         case .training?: "Training in progress"
-        case .pending?: "Finished; trained model still needs saving"
+        case .pending?:
+            if localSavedFolder == nil {
+                "Finished; trained model still needs saving"
+            } else if result?.destination == .hub {
+                "Saved on this Mac. Hub publication is pending."
+            } else {
+                "Saved on this Mac"
+            }
         case let .pushed(repo)?: "Published to Hugging Face: \(repo)"
         case let .saved(folder)?: "Saved on this Mac: \(URL(fileURLWithPath: folder).lastPathComponent)"
         case .failed?: "Ended without a trained model"

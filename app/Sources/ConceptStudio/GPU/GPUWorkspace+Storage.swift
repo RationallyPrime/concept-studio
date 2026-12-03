@@ -58,8 +58,11 @@ extension GPUWorkspace {
         let pendingComparison: (GeneratedComparison) -> Bool = {
             $0.volumeID == volume && [.generating, .pending].contains($0.state)
         }
-        let runs = ([result].compactMap(\.self).filter(pending).map(\.runID)
-            + runHistory.filter { $0.localSavedFolder == nil && $0.result.map(pending) == true }.map(\.runID))
+        let pendingHistory = runHistory.filter { run in
+            guard let result = run.result, pending(result) else { return false }
+            return run.localSavedFolder == nil || (result.state == .pending && result.destination == .hub)
+        }
+        let runs = ([result].compactMap(\.self).filter(pending).map(\.runID) + pendingHistory.map(\.runID))
             .map { "training run \($0)" }
         let comparisons = ([generation].compactMap(\.self) + generations).filter(pendingComparison)
             .map { "comparison \($0.runID)" }
@@ -93,7 +96,7 @@ extension GPUWorkspace {
         }
         let lost = undeliveredPodOutputs
         return "Removing it deletes its disk: the uploaded dataset copies, downloaded models and checkpoints"
-            + (lost.isEmpty ? "." : ", including " + lost.joined(separator: ", ") + ", which were never saved.")
+            + (lost.isEmpty ? "." : ", including pending outputs for " + lost.joined(separator: ", ") + ".")
     }
 
     var outputCustodyExplanation: String {

@@ -59,9 +59,7 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     }
 
     var localSavedFolder: String? {
-        if let localFolder { return localFolder }
-        if case let .saved(folder) = result?.state { return folder }
-        return nil
+        localFolder ?? result?.savedFolder
     }
 
     var hasFinishedModel: Bool {

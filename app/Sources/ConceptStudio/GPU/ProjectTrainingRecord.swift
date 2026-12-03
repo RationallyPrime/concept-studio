@@ -51,6 +51,9 @@ struct ProjectTrainingRecord: Codable, Equatable {
             if case let .saved(folder) = result.state, !confined(folder, runID: result.runID) {
                 result.state = .pending
             }
+            if let folder = result.localFolder, !confined(folder, runID: result.runID) {
+                result.localFolder = nil
+            }
             return result
         }
         record.results = record.results.map(checked)

@@ -224,8 +224,13 @@ extension GPUWorkspace {
     func stopEverything(discardingPendingResult: Bool = false) async {
         guard !isStopping else { return }
         if !discardingPendingResult, resultNeedsSaving {
-            message = "Your trained model or generated outputs are not saved yet. Retrieve them first, or stop "
-                + "anyway. " + outputCustodyExplanation
+            if let result, result.state == .pending, result.localFolder != nil, resultIsOnThisPod(result) {
+                message = "Checkpoint uploads are still pending. Retry publishing, or stop anyway. "
+                    + outputCustodyExplanation
+            } else {
+                message = "Your trained model or generated outputs are not saved yet. Retrieve them first, or stop "
+                    + "anyway. " + outputCustodyExplanation
+            }
             return
         }
         isStopping = true
