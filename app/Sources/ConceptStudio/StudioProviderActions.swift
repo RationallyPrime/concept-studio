@@ -52,7 +52,7 @@ extension StudioSession {
             apiKey: key,
             baseURL: targetURL,
             trustedBaseURL: trustedBaseURL,
-            transport: transport
+            transport: usesRunningPod ? gpu.serviceTransport(transport) : transport
         )
         try Task.checkCancellation()
         if usesRunningPod {

@@ -96,7 +96,7 @@ final class GPUWorkspace {
     @ObservationIgnored var watchdogSyncTask: Task<Void, Never>?
     @ObservationIgnored var verifiedPodKeyFingerprint: String?
     @ObservationIgnored var verifiedPodCloud: GPUCloud?
-    @ObservationIgnored var verifiedPodImage: String?
+    var verifiedPodImage: String?
     @ObservationIgnored var acknowledgedWatchdogKeyFingerprint: String?
     /// nil until this computer's service list has been read; never inferred from the GPU count.
     var captionServerActive: Bool?
@@ -513,7 +513,7 @@ extension GPUWorkspace {
 
     /// The pod's control agent, as the provider exposes its port.
     var agentURL: URL? {
-        guard let pod, let provider else { return nil }
+        guard !podImageRefused, let pod, let provider else { return nil }
         return provider.url(for: pod, port: PodPort.agent)
     }
 
@@ -522,7 +522,7 @@ extension GPUWorkspace {
     }
 
     var captionEndpoint: URL? {
-        guard let pod, pod.isRunning, let provider else { return nil }
+        guard !podImageRefused, let pod, pod.isRunning, let provider else { return nil }
         return provider.url(for: pod, port: PodPort.inference).appendingPathComponent("v1")
     }
 

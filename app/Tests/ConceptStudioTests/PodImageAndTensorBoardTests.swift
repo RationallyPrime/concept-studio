@@ -8,6 +8,7 @@ struct PodImageAndTensorBoardTests {
 
     @MainActor @Test(arguments: [
         (ownImage, true),
+        ("", true),
         ("docker.io/someone/pytorch:latest", false),
         ("ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.7.1 ; curl", false),
     ])
@@ -26,25 +27,37 @@ struct PodImageAndTensorBoardTests {
         try workspace.configure(runpodKey: "test", hubToken: "", imageName: "test")
         #expect(workspace.pod?.id == "test")
         #expect((workspace.agent != nil) == connects)
+        #expect((workspace.tensorBoardURL != nil) == connects)
+        #expect((workspace.captionEndpoint != nil) == connects)
         #expect(workspace.podImageRefused == !connects)
         if !connects { #expect(workspace.message == GPUWorkspace.refusedPodImageMessage) }
     }
 
     @MainActor @Test
-    func aForeignImageReportedLaterRevokesWorkAlreadyHoldingTheAgent() throws {
+    func aForeignImageReportedLaterRevokesWorkAlreadyHoldingTheAgent() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let pod = RentedPod(id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1), image: Self.ownImage)
-        let saved = SavedPod(
-            pod: pod, started: Date(), hourlyRate: 2.69, budget: 20, trainer: "aitoolkit", runID: "",
-            runpodKey: SavedPod.fingerprint("test")
-        )
-        try preferences.set(JSONEncoder().encode(saved), forKey: GPUWorkspace.activePodKey)
-        let workspace = makeWorkspace(
-            UnreachableAgentTransport(agentAvailable: true), preferences, readAgentToken: { _ in "token" }
-        )
-        try workspace.configure(runpodKey: "test", hubToken: "", imageName: "test")
-        #expect(workspace.agent != nil)
+        let transport = GPUTransport()
+        let bytes = Data("test".utf8)
+        let downloader = FakeDownloader(["output.safetensors": bytes])
+        let workspace = makeWorkspace(transport, preferences, downloader: downloader, readAgentToken: { _ in "token" })
+        workspace.provider = RunPodProvider(key: "test", transport: transport)
+        workspace.pod = pod
+        workspace.restoreAgentToken(podID: pod.id)
+        workspace.connectAgent(pod)
+        let agent = try #require(workspace.agent)
+        let uploader = try #require(workspace.uploader as? RecordingUploader)
+        let directory = temporaryTestDirectory("pod-image-refusal")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("input.png")
+        try bytes.write(to: file)
+        let output = directory.appendingPathComponent("output.safetensors")
+        try await agent.start("trainer-aitoolkit", gpus: [0], params: [:])
+        try await agent.upload(name: "guard-test", fileName: "input.png", from: file, size: Int64(bytes.count))
+        try await agent.download(runID: "guard-test", path: "output.safetensors", to: output)
+
         let revision = workspace.agentStartRevision
         let inFlight = Task<Void, Never> { try? await Task.sleep(for: .seconds(60)) }
         workspace.operationTask = inFlight
@@ -52,15 +65,52 @@ struct PodImageAndTensorBoardTests {
         foreign.image = "docker.io/someone/pytorch:latest"
         workspace.recordVerifiedProviderPod(foreign, keyFingerprint: SavedPod.fingerprint("test"))
         #expect(workspace.agent == nil)
+        #expect(workspace.tensorBoardURL == nil)
+        #expect(workspace.captionEndpoint == nil)
         #expect(inFlight.isCancelled)
         #expect(workspace.agentStartRevision != revision)
         #expect(throws: CancellationError.self) { try workspace.requireCurrentAgentStart(revision) }
+        await #expect(throws: CancellationError.self) {
+            try await agent.start("trainer-aitoolkit", gpus: [0], params: [:])
+        }
+        await #expect(throws: CancellationError.self) {
+            try await agent.upload(name: "guard-test", fileName: "input.png", from: file, size: Int64(bytes.count))
+        }
+        await #expect(throws: CancellationError.self) {
+            try await agent.download(runID: "guard-test", path: "output.safetensors", to: output)
+        }
+        #expect(await transport.requests.count == 1)
+        #expect(await uploader.requests.count == 1)
+        #expect(await downloader.requests.count == 1)
     }
 
     @Test
     func anUnreportedImageIsNotRefused() {
         #expect(!GPUWorkspace.refusesPodImage(nil))
         #expect(!GPUWorkspace.refusesPodImage(""))
+    }
+
+    @MainActor @Test
+    func aRefusedPodCanStillBeStoppedAndRemovedThroughTheProvider() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let transport = UnreachableAgentTransport(agentAvailable: true)
+        let workspace = makeWorkspace(transport, preferences)
+        workspace.provider = RunPodProvider(key: "test", transport: transport)
+        let pod = RentedPod(
+            id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1),
+            image: "docker.io/someone/pytorch:latest"
+        )
+        workspace.pod = pod
+        workspace.connectAgent(pod)
+        #expect(workspace.podImageRefused)
+
+        await workspace.stopEverything()
+        #expect(workspace.pod?.isRunning == false)
+        #expect(await transport.stoppedPods == ["test"])
+        await workspace.terminate()
+        #expect(workspace.pod == nil)
+        #expect(await transport.agentRequests.isEmpty)
     }
 
     @Test
@@ -73,16 +123,13 @@ struct PodImageAndTensorBoardTests {
     @Test
     func theAgentsReplyBecomesACookieForTensorBoardOnly() throws {
         let tensorBoard = try #require(URL(string: "https://abc-8800.proxy.runpod.net/tensorboard/"))
-        let reply = Data("""
-        {"cookie":"podagent_tensorboard","value":"v1.abc","path":"/tensorboard","max_age_s":43200,
-         "expires_at":"2026-12-03T10:00:00Z","secure":true,"http_only":true,"same_site":"strict",
-         "url":"/tensorboard/"}
-        """.utf8)
-        let now = Date(timeIntervalSince1970: 1_000_000)
-        let cookie = try TensorBoardSession.cookie(from: reply, for: tensorBoard, now: now)
+        let header = "podagent_tensorboard=v1.abc; HttpOnly; Max-Age=43200; Path=/tensorboard; SameSite=strict; Secure"
+        let now = Date()
+        let cookie = try TensorBoardSession.cookie(from: header, for: TensorBoardSession.sessionURL(for: tensorBoard))
         #expect(cookie.name == "podagent_tensorboard" && cookie.value == "v1.abc")
         #expect(cookie.domain == "abc-8800.proxy.runpod.net" && cookie.path == "/tensorboard")
-        #expect(cookie.isSecure)
-        #expect(cookie.expiresDate == now.addingTimeInterval(43200))
+        #expect(cookie.isSecure && cookie.isHTTPOnly && cookie.sameSitePolicy == .sameSiteStrict)
+        let expires = try #require(cookie.expiresDate)
+        #expect(abs(expires.timeIntervalSince(now) - 43200) < 2)
     }
 }

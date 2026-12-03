@@ -273,6 +273,7 @@ struct PodAgentClient: PodAgent {
     let transport: any HTTPTransport
     var downloader: any FileDownloading = URLSessionDownloader()
     var uploader: any FileUploading = URLSessionUploader()
+    var beforeRequest: @MainActor @Sendable () throws -> Void = {}
     var onResponse: @Sendable () async throws -> Void = {}
 
     private var agentTransport: any HTTPTransport {
@@ -441,6 +442,7 @@ struct PodAgentClient: PodAgent {
         }
         var request = URLRequest(url: url, timeoutInterval: 120)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        try await beforeRequest()
         let status = try await downloader.download(request, to: destination)
         guard (200 ..< 300).contains(status) else { throw Self.failure(status) }
         try await onResponse()
@@ -468,6 +470,7 @@ struct PodAgentClient: PodAgent {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
+        try await beforeRequest()
         let response = try await agentTransport.send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             throw Self.failure(response.status, body: response.body)

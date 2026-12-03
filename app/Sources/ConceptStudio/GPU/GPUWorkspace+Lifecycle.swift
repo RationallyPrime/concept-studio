@@ -284,13 +284,16 @@ extension GPUWorkspace {
         if demoMode {
             agent = DemoPodAgent(count: pod.gpu.count)
         } else if Self.refusesPodImage(pod.image) || (pod.id == self.pod?.id && podImageRefused) {
-            agent = nil
-            message = Self.refusedPodImageMessage
+            refusePodImage()
         } else if let provider {
             let startRevision = agentStartRevision
             agent = PodAgentClient(
                 baseURL: provider.url(for: pod, port: PodPort.agent), token: agentToken,
                 transport: transport, downloader: downloader, uploader: uploader,
+                beforeRequest: { @MainActor [weak self] in
+                    guard let self, !podImageRefused else { throw CancellationError() }
+                    try requireCurrentAgentStart(startRevision)
+                },
                 onResponse: { @MainActor [weak self] in
                     guard let self else { throw CancellationError() }
                     try noteAgentReady(for: startRevision)

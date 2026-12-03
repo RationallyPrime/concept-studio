@@ -1,9 +1,11 @@
+import ConceptCore
 import SwiftUI
 import WebKit
 
 struct TensorBoardView: View {
     let url: URL
     let token: String
+    let transport: any HTTPTransport
     @State private var loading = true
     @State private var errorMessage: String?
     @State private var reloadID = UUID()
@@ -30,10 +32,17 @@ struct TensorBoardView: View {
                     symbol: "exclamationmark.triangle"
                 )
             }
-            TensorBoardWebView(url: url, token: token, loading: $loading, errorMessage: $errorMessage)
-                .id(reloadID)
-                .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
-                .accessibilityLabel("TensorBoard training charts")
+            TensorBoardWebView(
+                url: url,
+                token: token,
+                transport: transport,
+                loading: $loading,
+                errorMessage: $errorMessage
+            )
+            .id(reloadID)
+            .id(url)
+            .frame(maxWidth: .infinity, minHeight: 240, maxHeight: .infinity)
+            .accessibilityLabel("TensorBoard training charts")
         }
     }
 }
@@ -41,6 +50,7 @@ struct TensorBoardView: View {
 private struct TensorBoardWebView: NSViewRepresentable {
     let url: URL
     let token: String
+    let transport: any HTTPTransport
     @Binding var loading: Bool
     @Binding var errorMessage: String?
 
@@ -80,9 +90,10 @@ private struct TensorBoardWebView: NSViewRepresentable {
         func load(into view: WKWebView) {
             let url = parent.url
             let token = parent.token
+            let transport = parent.transport
             sessionTask = Task { [weak self, weak view] in
                 do {
-                    let cookie = try await TensorBoardSession.cookie(for: url, token: token)
+                    let cookie = try await TensorBoardSession.cookie(for: url, token: token, transport: transport)
                     guard let view, !Task.isCancelled else { return }
                     await view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
                     guard !Task.isCancelled else { return }
@@ -151,44 +162,34 @@ enum TensorBoardSession {
         tensorBoardURL.deletingLastPathComponent().appendingPathComponent("tensorboard-session")
     }
 
-    static func cookie(for tensorBoardURL: URL, token: String, session: URLSession = .shared) async throws
-        -> HTTPCookie {
-        var request = URLRequest(url: sessionURL(for: tensorBoardURL), timeoutInterval: 30)
+    static func cookie(
+        for tensorBoardURL: URL,
+        token: String,
+        transport: any HTTPTransport
+    ) async throws -> HTTPCookie {
+        let endpoint = sessionURL(for: tensorBoardURL)
+        var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200 ..< 300).contains(http.statusCode) {
-            throw StudioError.message("The cloud GPU refused the TensorBoard sign-in (\(http.statusCode)).")
+        let response = try await transport.send(request)
+        guard (200 ..< 300).contains(response.status) else {
+            throw StudioError.message("The cloud GPU refused the TensorBoard sign-in (\(response.status)).")
         }
-        return try cookie(from: data, for: tensorBoardURL)
+        return try cookie(from: response.headers["set-cookie"], for: endpoint)
     }
 
-    static func cookie(from data: Data, for tensorBoardURL: URL, now: Date = Date()) throws -> HTTPCookie {
-        let reply = try JSONDecoder().decode(TensorBoardSessionReply.self, from: data)
-        var properties: [HTTPCookiePropertyKey: Any] = [
-            .name: reply.cookie,
-            .value: reply.value,
-            .domain: tensorBoardURL.host() ?? "",
-            .path: reply.path,
-            .expires: now.addingTimeInterval(TimeInterval(reply.maxAgeS)),
-        ]
-        if reply.secure { properties[.secure] = "TRUE" }
-        guard let cookie = HTTPCookie(properties: properties) else {
+    static func cookie(from header: String?, for endpoint: URL) throws -> HTTPCookie {
+        guard let header, let cookie = HTTPCookie.cookies(
+            withResponseHeaderFields: ["Set-Cookie": header],
+            for: endpoint
+        )
+        .first(where: {
+            $0.name == "podagent_tensorboard" && $0.domain == endpoint.host() && $0.path == "/tensorboard"
+        })
+        else {
             throw StudioError.message("The cloud GPU sent a TensorBoard sign-in this app could not read.")
         }
         return cookie
-    }
-}
-
-struct TensorBoardSessionReply: Decodable {
-    let cookie: String
-    let value: String
-    let path: String
-    let maxAgeS: Int
-    let secure: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case cookie, value, path, secure
-        case maxAgeS = "max_age_s"
     }
 }
