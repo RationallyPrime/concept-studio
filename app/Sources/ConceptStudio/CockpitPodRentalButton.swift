@@ -32,8 +32,11 @@ struct CockpitPodRentalButton: View {
                     }
                 }
                 let booting = rental.mayBeBilling && rental.readyURL == nil
-                do { try await Task.sleep(for: booting ? .seconds(5) : .seconds(15)) }
-                catch { return }
+                do {
+                    try await Task.sleep(for: booting ? .seconds(5) : .seconds(15))
+                } catch {
+                    return
+                }
             }
         }
     }
@@ -72,8 +75,11 @@ private struct CockpitPodRentalSheet: View {
         .padding(22)
         .frame(minWidth: 500, idealWidth: 560, maxWidth: 610)
         .task {
-            if rental.receipt == nil || rental.receipt?.stopped == true { await rental.refreshOffers() }
-            else { await rental.refresh() }
+            if rental.receipt == nil || rental.receipt?.stopped == true {
+                await rental.refreshOffers()
+            } else {
+                await rental.refresh()
+            }
         }
         .alert("Approve H3 GPU rate?", isPresented: Binding(
             get: { approval != nil }, set: { if !$0 { approval = nil } }
@@ -81,15 +87,20 @@ private struct CockpitPodRentalSheet: View {
             Button(rental.receipt == nil ? "Rent GPU" : "Resume pod") {
                 let isNew = rental.receipt == nil
                 Task {
-                    if isNew { await rental.rent(quoted) }
-                    else { await rental.resume(quoted) }
+                    if isNew {
+                        await rental.rent(quoted)
+                    } else {
+                        await rental.resume(quoted)
+                    }
                     if rental.problem == nil, rental.mayBeBilling { finish() }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { quoted in
             Text(
-                "\(quoted.name) · \(StudioMoney.perHour(quoted.price)) in Secure Cloud. GPU billing starts during boot and continues until you stop the pod. RunPod bills storage separately, including while stopped."
+                "\(quoted.name) · \(StudioMoney.perHour(quoted.price)) in Secure Cloud. "
+                    + "GPU billing starts during boot and continues until you stop the pod. "
+                    + "RunPod bills storage separately, including while stopped."
             )
         }
         .alert("Stop the H3 pod?", isPresented: $confirmingStop) {
@@ -97,7 +108,8 @@ private struct CockpitPodRentalSheet: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "Stopping ends GPU billing and keeps the pod’s output disk. Any take still in progress on this pod will be interrupted."
+                "Stopping ends GPU billing and keeps the pod’s output disk. "
+                    + "Any take still in progress on this pod will be interrupted."
             )
         }
         .alert("Remove the stopped H3 pod?", isPresented: $confirmingRemoval) {
@@ -105,7 +117,8 @@ private struct CockpitPodRentalSheet: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
-                "RunPod will permanently delete the pod and its output disk. Download everything you need before continuing. Files already saved on your Mac stay in your project."
+                "RunPod will permanently delete the pod and its output disk. "
+                    + "Download everything you need before continuing. Files saved on your Mac stay in your project."
             )
         }
     }

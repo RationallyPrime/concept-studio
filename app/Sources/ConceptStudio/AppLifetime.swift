@@ -243,20 +243,22 @@ extension StudioSession {
             case .cancel: return nil
             }
         }
-        if purpose != .closeProject, let cockpitPodRental, cockpitPodRental.mayBeBilling {
-            switch await ask(.stopCockpitPod(purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate)) {
-            case .confirm:
-                guard await cockpitPodRental.stop() else {
-                    errorMessage = cockpitPodRental.problem ?? "Wait for the current H3 rental action, then try closing again."
-                    return nil
-                }
-            case .alternate: break
-            case .cancel: return nil
-            }
-        }
+        guard await confirmCockpitClose(purpose) else { return nil }
         // Drafts are left alone: `closeProject()` clears them through `releaseProject()` only once the
         // project really closes, so a stop that cannot be confirmed keeps them.
         return decision
+    }
+
+    private func confirmCockpitClose(_ purpose: StudioClosePurpose) async -> Bool {
+        guard purpose != .closeProject, let cockpitPodRental, cockpitPodRental.mayBeBilling else { return true }
+        switch await ask(.stopCockpitPod(purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate)) {
+        case .confirm:
+            if await cockpitPodRental.stop() { return true }
+            errorMessage = cockpitPodRental.problem ?? "Wait for the H3 rental action to finish, then try again."
+            return false
+        case .alternate: return true
+        case .cancel: return false
+        }
     }
 
     /// Carries out a close decision. Returns false when the computer could not be confirmed stopped,

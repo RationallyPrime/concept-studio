@@ -17,19 +17,19 @@ struct CockpitPodInventory {
     }
 
     struct Template: Decodable {
-        struct Mounts: Decodable {
-            struct Persistent: Decodable {
-                let size: Int
-                let path: String
-            }
-
-            let persistent: Persistent?
-        }
-
         let name: String
         let ports: [String]
         let disk: Int
         let mounts: Mounts?
+    }
+
+    struct Mounts: Decodable {
+        let persistent: PersistentDisk?
+    }
+
+    struct PersistentDisk: Decodable {
+        let size: Int
+        let path: String
     }
 
     let template: Template
@@ -94,8 +94,9 @@ final class CockpitPodRental {
         self.transport = transport
         self.isReady = isReady
         if let data = preferences.data(forKey: Self.storageKey) {
-            do { receipt = try JSONDecoder().decode(Receipt.self, from: data) }
-            catch {
+            do {
+                receipt = try JSONDecoder().decode(Receipt.self, from: data)
+            } catch {
                 unreadableReceipt = true
                 problem = "The saved H3 rental could not be read. Check your pods in RunPod."
             }
@@ -147,8 +148,11 @@ final class CockpitPodRental {
         }
         if receipt.connectOnReady {
             receipt.connectOnReady = false
-            do { try save(receipt) }
-            catch { problem = error.localizedDescription }
+            do {
+                try save(receipt)
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 
@@ -206,8 +210,11 @@ final class CockpitPodRental {
     func stop() async -> Bool {
         await perform("Stopping H3 Lab…") { provider in
             guard let receipt else { return }
-            let current: RentedPod? = if let id = receipt.id { try await provider.cockpitPod(id: id) }
-            else { try await provider.cockpitPod(named: receipt.name) }
+            let current: RentedPod? = if let id = receipt.id {
+                try await provider.cockpitPod(id: id)
+            } else {
+                try await provider.cockpitPod(named: receipt.name)
+            }
             guard let current else {
                 guard receipt.id != nil else {
                     throw StudioError.message("Check RunPod for the unconfirmed rental before closing.")
@@ -258,10 +265,7 @@ final class CockpitPodRental {
         } else if let current = try await provider.cockpitPod(named: receipt.name) {
             try await confirm(current, provider: provider)
         } else {
-            throw StudioError
-                .message(
-                    "RunPod has not confirmed the rental. Check the RunPod console or refresh this rental before trying again."
-                )
+            throw StudioError.message("RunPod has not confirmed the rental. Check the console or refresh this rental.")
         }
     }
 
@@ -318,24 +322,33 @@ final class CockpitPodRental {
     private func perform(_ label: String, _ work: (RunPodProvider) async throws -> Void) async {
         guard action == nil, !unreadableReceipt else { return }
         let key: String
-        do { key = try credentials().trimmingCharacters(in: .whitespacesAndNewlines) }
-        catch { problem = "Could not read your RunPod key from Keychain. Check it in Settings."; return }
+        do {
+            key = try credentials().trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            problem = "Could not read your RunPod key from Keychain. Check it in Settings."
+            return
+        }
         guard !key.isEmpty else { problem = "Add your RunPod key in Settings."; return }
         guard receipt?.account == nil || receipt?.account == SavedPod.fingerprint(key) else {
-            problem = "The saved H3 rental belongs to a different RunPod key. Restore its key or manage the pod in RunPod."
+            problem = "The H3 rental uses a different RunPod key. Restore that key or manage the pod in RunPod."
             return
         }
         action = label
         problem = nil
         defer { action = nil }
-        do { try await work(RunPodProvider(key: key, transport: transport)) }
-        catch is CancellationError {}
-        catch { problem = error.localizedDescription }
+        do {
+            try await work(RunPodProvider(key: key, transport: transport))
+        } catch is CancellationError {
+            return
+        } catch {
+            problem = error.localizedDescription
+        }
     }
 
     private func save(_ updated: Receipt?) throws {
-        if let updated { try preferences.set(JSONEncoder().encode(updated), forKey: Self.storageKey) }
-        else {
+        if let updated {
+            try preferences.set(JSONEncoder().encode(updated), forKey: Self.storageKey)
+        } else {
             if let endpoint {
                 removedEndpoint = endpoint
                 H3CockpitRun.removeSavedEndpoint(endpoint, from: preferences)

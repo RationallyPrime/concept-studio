@@ -144,9 +144,10 @@ struct CockpitPodRentalTests {
     private static func model(
         _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key"
     ) -> CockpitPodRental {
-        CockpitPodRental(preferences: preferences, credentials: { key }, transport: wire) { url in
-            url.host() == "exact123-8188.proxy.runpod.net"
-        }
+        CockpitPodRental(
+            preferences: preferences, credentials: { key }, transport: wire,
+            isReady: { $0.host() == "exact123-8188.proxy.runpod.net" }
+        )
     }
 
     private static func preferences() -> UserDefaults {
@@ -155,11 +156,11 @@ struct CockpitPodRentalTests {
 }
 
 private final class CockpitRentalReadyProtocol: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool {
+    override static func canInit(with request: URLRequest) -> Bool {
         true
     }
 
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
         request
     }
 
