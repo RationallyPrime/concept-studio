@@ -90,6 +90,7 @@ final class CockpitPodRental {
     private(set) var removedEndpoint: URL?
     private(set) var action: String?
     private(set) var problem: String?
+    @ObservationIgnored private var keepProblemOnRefresh = false
     private(set) var recoveryNotice: String?
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     private(set) var stopRequested = false
@@ -169,7 +170,7 @@ final class CockpitPodRental {
             do {
                 try save(receipt)
             } catch {
-                problem = error.localizedDescription
+                reportProblem(error.localizedDescription, background: false)
             }
         }
     }
@@ -240,7 +241,7 @@ final class CockpitPodRental {
     @discardableResult
     func stop() async -> Bool {
         guard canRequestStop else {
-            problem = "Another H3 action is in progress. Wait for it to finish, then try Stop again."
+            reportProblem("Another H3 action is in progress. Try Stop again when it finishes.", background: false)
             return false
         }
         stopRequested = true
@@ -375,7 +376,9 @@ final class CockpitPodRental {
         _ work: (RunPodProvider) async throws -> Void
     ) async -> Bool {
         guard action == nil, !stopRequested || isStop else {
-            if reportBusy { problem = "Another H3 action is in progress. Wait for it to finish, then try again." }
+            if reportBusy {
+                reportProblem("Another H3 action is in progress. Try again when it finishes.", background: false)
+            }
             return false
         }
         guard !unreadableReceipt else { return false }
@@ -395,13 +398,18 @@ final class CockpitPodRental {
             return false
         }
         action = label
-        if !background { problem = nil }
+        if !background || !keepProblemOnRefresh {
+            problem = nil
+            keepProblemOnRefresh = false
+        }
         defer { action = nil }
         do {
             try await work(RunPodProvider(key: key, transport: transport))
             return true
         } catch is CancellationError {
-            if isStop { problem = "Stopping H3 Lab was interrupted. Check the pod and try Stop again." }
+            if isStop {
+                reportProblem("Stopping H3 Lab was interrupted. Check the pod and try Stop again.", background: false)
+            }
         } catch {
             let detail = error.localizedDescription
             reportProblem(isStop ? "RunPod did not confirm the stop. \(detail)" : detail, background: background)
@@ -410,7 +418,9 @@ final class CockpitPodRental {
     }
 
     private func reportProblem(_ text: String, background: Bool) {
-        if !background || problem == nil { problem = text }
+        guard !background || !keepProblemOnRefresh else { return }
+        problem = text
+        keepProblemOnRefresh = !background
     }
 
     private func save(_ updated: Receipt?) throws {
