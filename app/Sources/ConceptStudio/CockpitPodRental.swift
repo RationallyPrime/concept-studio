@@ -128,6 +128,19 @@ final class CockpitPodRental {
         return pod?.status == "RUNNING" ? "Starting H3 Lab" : "Waiting for the cloud GPU"
     }
 
+    func connectWhenReady(_ run: H3CockpitRun, retryAfter: Duration = .seconds(5)) async {
+        guard let endpoint = readyURL?.absoluteString else { return }
+        while !Task.isCancelled, readyURL?.absoluteString == endpoint, !stopRequested,
+              receipt?.connectOnReady == true || ((run.server.isEmpty || run.server == endpoint)
+                  && run.connectedServer != endpoint) {
+            await connect(run)
+            if run.connectedServer == endpoint, receipt?.connectOnReady == false { return }
+            do {
+                try await Task.sleep(for: retryAfter)
+            } catch { return }
+        }
+    }
+
     func connect(_ run: H3CockpitRun) async {
         guard !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
               !run.working, !run.loadingServer,

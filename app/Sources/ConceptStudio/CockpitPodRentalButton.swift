@@ -21,12 +21,7 @@ struct CockpitPodRentalButton: View {
         }
         .task(id: session.cockpitPodRental?.readyURL) {
             guard !run.demo else { return }
-            let rental = session.h3Rental()
-            if let endpoint = rental.readyURL?.absoluteString,
-               rental.receipt?.connectOnReady == true
-               || ((run.server.isEmpty || run.server == endpoint) && run.connectedServer != endpoint) {
-                await rental.connect(run)
-            }
+            await session.h3Rental().connectWhenReady(run)
         }
     }
 }

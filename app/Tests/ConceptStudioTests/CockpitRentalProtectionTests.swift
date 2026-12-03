@@ -173,3 +173,34 @@ struct CockpitRentalProtectionTests {
         }
     }
 }
+
+@MainActor
+extension CockpitComfyClientTests {
+    @Test func automaticallyReconnectsWhenInventoryWasTemporarilyUnavailable() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        let info = #"{"UNETLoader":{"input":{"required":{"unet_name":[["pod.safetensors"]]}}}}"#
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init("starting", status: 503),
+            .init(info),
+            .init("[]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let project = temporaryTestDirectory("cockpit-auto-connect")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appending(path: "absent")
+        )
+        await rental.connectWhenReady(run, retryAfter: .milliseconds(1))
+        #expect(run.connectedServer == rental.readyURL?.absoluteString)
+        #expect(rental.receipt?.connectOnReady == false)
+        let paths = CockpitComfyTestProtocol.script.withLock { $0.requests.map { $0.url?.lastPathComponent } }
+        #expect(paths == ["object_info", "object_info", "loras"])
+    }
+}
