@@ -269,7 +269,7 @@ extension GPUWorkspace {
             }
             let hasWeights = try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty
             let hasPendingCheckpoints = if !hasWeights, result.destination == .hub {
-                try await agent.hasPendingCheckpoints(runID: result.runID)
+                try await agent.hasPendingCheckpoints(runID: result.runID) == true
             } else { false }
             guard hasWeights || hasPendingCheckpoints else {
                 updateResult(.failed)

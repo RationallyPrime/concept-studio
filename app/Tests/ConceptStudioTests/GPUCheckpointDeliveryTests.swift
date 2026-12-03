@@ -4,8 +4,9 @@ import Testing
 
 @MainActor @Suite("GPU checkpoint and final LoRA delivery")
 struct GPUCheckpointDeliveryTests {
-    @Test
-    func failedHubPushSavesTheFinalModelAndKeepsCheckpointPublicationPending() async throws {
+    @Test(arguments: [true as Bool?, nil])
+    func failedHubPushSavesTheFinalModelAndKeepsCheckpointPublicationPending(hasPendingCheckpoints: Bool?)
+        async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let project = temporaryTestDirectory("gpu-pending-checkpoints")
@@ -31,7 +32,7 @@ struct GPUCheckpointDeliveryTests {
         await transport.files([
             RunFile(path: "trained/final_000000100.safetensors", size: 3, sha256: sha256(Data("old".utf8))),
             RunFile(path: final, size: weights.count, sha256: sha256(weights)),
-        ], hasPendingCheckpoints: true)
+        ], hasPendingCheckpoints: hasPendingCheckpoints)
         // The trainer wrapper returns the final publisher's exit code.
         await transport.finish("trainer-aitoolkit", state: "failed")
         await workspace.refresh()
@@ -41,7 +42,10 @@ struct GPUCheckpointDeliveryTests {
         #expect(try Data(contentsOf: folder.appendingPathComponent(final)) == weights)
         #expect(workspace.result?.state == .pending)
         #expect(workspace.resultNeedsSaving)
-        #expect(workspace.message.contains("Checkpoint uploads to me/lora are still pending."))
+        let expectedStatus = hasPendingCheckpoints == true
+            ? "Checkpoint uploads to me/lora are still pending."
+            : "The checkpoint upload status could not be checked."
+        #expect(workspace.message.contains(expectedStatus))
         let record = ProjectTrainingRecord.load(from: project)
         #expect(record.results.last?.savedFolder == folder.path)
         #expect(record.runs.last?.localSavedFolder == folder.path)
