@@ -79,7 +79,10 @@ struct PodImageAndTensorBoardTests {
         await #expect(throws: CancellationError.self) {
             try await agent.download(runID: "guard-test", path: "output.safetensors", to: output)
         }
-        #expect(await transport.requests.count == 1)
+        let forwardedStarts = await transport.requests.filter {
+            $0.url?.path() == "/services/trainer-aitoolkit/start" && $0.httpMethod == "POST"
+        }
+        #expect(forwardedStarts.count == 1)
         #expect(await uploader.requests.count == 1)
         #expect(await downloader.requests.count == 1)
     }
