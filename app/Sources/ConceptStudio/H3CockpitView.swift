@@ -21,6 +21,7 @@ struct H3CockpitView: View {
     @Bindable var run: H3CockpitRun
     @AppStorage("ConceptStudio.cockpitAdvanced") private var advanced = false
     @State private var connectionShown = false
+    @State private var showsRental = false
     @State private var confirmingForget = false
     @State private var confirmingPlate = false
     @State private var confirmingReset = false
@@ -173,7 +174,7 @@ struct H3CockpitView: View {
                 }
             }
             HStack {
-                CockpitPodRentalButton(session: session, run: run)
+                CockpitPodRentalButton(session: session, run: run, showsRental: $showsRental)
                 Button {
                     connectionShown.toggle()
                 } label: {
@@ -204,7 +205,7 @@ struct H3CockpitView: View {
                     .fixedSize().disabled(run.working)
                     Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
                         if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            connectionShown = true
+                            showsRental = true
                         } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
                             confirmingPlate = true
                         } else {
