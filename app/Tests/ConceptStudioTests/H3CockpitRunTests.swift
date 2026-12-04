@@ -99,7 +99,7 @@ extension CockpitComfyClientTests {
         run.server = "https://comfy.invalid"
         run.selectStage(.generateOnly)
         try run.setValue(.string("increment"), for: #require(run.field("seedBehavior")))
-        let seed = try #require(run.value(forID: "29.value")?.intValue)
+        let seed = try #require(run.value(forID: "15.seed")?.intValue)
         run.render()
         let receipt = project.appending(path: ".conceptstudio/cockpit/latest.json")
         let take = try #require(JSONValue(parsing: Data(contentsOf: receipt)).objectValue?["takeID"]?.stringValue)
@@ -117,7 +117,7 @@ extension CockpitComfyClientTests {
         await run.task?.value
         #expect(!run.hasPending && run.problem.isEmpty)
         #expect(run.lastReport == "The pod kept the matching take.")
-        #expect(run.value(forID: "29.value")?.intValue == seed + 1)
+        #expect(run.value(forID: "15.seed")?.intValue == seed + 1)
         let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
         #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET", "GET", "GET"])
         #expect(requests.compactMap { $0.url?.path() } == [

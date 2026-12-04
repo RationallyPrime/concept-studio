@@ -9,7 +9,7 @@ struct CockpitStationFields: View {
     let advanced: Bool
     @State private var expanded = Set<String>()
     @State private var filter = ""
-    private let deckFields = ["manualPrompts", "127.scene", "35.shots_json", "18.seconds", "27.shot_count", "29.value"]
+    private let deckFields = ["manualPrompts", "127.scene", "35.shots_json", "18.seconds", "27.shot_count", "15.seed"]
 
     private var sections: [String] {
         station.fields.map(\.section).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
@@ -41,7 +41,7 @@ struct CockpitStationFields: View {
                     }
                     Divider()
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(["18.seconds", "27.shot_count", "29.value"], id: \.self) { id in
+                        ForEach(["18.seconds", "27.shot_count", "15.seed"], id: \.self) { id in
                             if let field = run
                                 .field(id) { control(field).frame(maxWidth: .infinity, alignment: .leading) }
                         }
@@ -258,7 +258,7 @@ private struct CockpitNumberEditor: View {
     private var minimum: Double {
         if field.id == "18.seconds",
            !run.branches.contains(.manualPrompts) { return H3CockpitGraph.secondsRange.lowerBound }
-        if field.id == "29.value" { return 0 }
+        if field.id == "15.seed" { return 0 }
         return field.minimum ?? -Double.greatestFiniteMagnitude
     }
 
