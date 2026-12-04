@@ -37,9 +37,9 @@ struct ReferenceBuildOptions: View {
                     }
                     Text(
                         "Set the image area to your shot's base size. ComfyUI's MiniMax H3 reference template and "
-                        + "H3-Turbo match each reference's area to the output canvas and never upscale it. "
-                        + "That template advises 1 to 3 references per subject, primary identity image first; "
-                        + "the model accepts up to 9."
+                            + "H3-Turbo match each reference's area to the output canvas and never upscale it. "
+                            + "That template advises 1 to 3 references per subject, primary identity image first; "
+                            + "the model accepts up to 9."
                     )
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     Picker("RefMod short-edge cap", selection: $config.refModResolution) {
@@ -60,8 +60,8 @@ struct ReferenceBuildOptions: View {
                     }
                     Text(
                         "The RefMod resolution and token defaults are the MiniMaxH3Mod author's "
-                        + "(ref_resolution 1024, max_tokens 5120, 0 disables). "
-                        + "The H3 model itself publishes no ceiling."
+                            + "(ref_resolution 1024, max_tokens 5120, 0 disables). "
+                            + "The H3 model itself publishes no ceiling."
                     )
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if config.includeRefMod, config.useMasksForRefMod {
