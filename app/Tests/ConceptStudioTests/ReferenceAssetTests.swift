@@ -122,6 +122,15 @@ struct ReferenceAssetTests {
         #expect(!summary.exceedsH3Ceiling && summary.exceedsRefModCeiling)
     }
 
+    @Test func buildDefaultsAreTheSourcedValues() {
+        // 0.7 MP matches the studio's base shot size (ComfyUI's H3 reference template matches reference
+        // area to the canvas). 1024 px and 5,120 tokens are MiniMaxH3Mod's own README defaults.
+        let config = ConceptReferenceConfig(role: .subject)
+        #expect(config.referenceMegapixels == 0.7)
+        #expect(config.refModResolution == 1024)
+        #expect(config.refModMaxTokens == 5120)
+    }
+
     @Test func faceAuditAndAudioAuditDetectAnglesSoloMatchesAndLeadingSilence() throws {
         let violet = FaceIdentityScore(trigger: "VIOLET", similarity: 0.55, band: .match)
         let xaden = FaceIdentityScore(trigger: "XADEN", similarity: 0.51, band: .match)

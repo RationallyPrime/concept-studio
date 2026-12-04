@@ -478,7 +478,7 @@
         "refmod_max_audio_seconds": 30,
         "refmod_max_tokens": 5120,
         "h3_attention_token_ceiling": 8192,
-        "reference_megapixels": 0.3,
+        "reference_megapixels": 0.7,
         "refmod_resolution": 1024
       },
       "video": {
