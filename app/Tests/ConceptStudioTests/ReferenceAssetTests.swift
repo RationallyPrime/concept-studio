@@ -110,7 +110,7 @@ struct ReferenceAssetTests {
         #expect(ReferenceAssetSlug.sanitize("tairn.references") == "tairn")
         #expect(ReferenceAssetSlug.isValid("violet-sorrengail") && !ReferenceAssetSlug.isValid("scene.references"))
         let sq = ReferenceTokenCalculator.estimateStill(width: 1024, height: 1024)
-        #expect(sq.refPackWidth == 544 && sq.refPackTokens == 289 && sq.refModWidth == 1024 && sq.refModTokens == 1024)
+        #expect(sq.refPackWidth == 832 && sq.refPackTokens == 676 && sq.refModWidth == 1024 && sq.refModTokens == 1024)
         let tiny = ReferenceTokenCalculator.estimateStill(width: 200, height: 200)
         #expect(tiny.refPackWidth == 320 && tiny.refModWidth == 320 && tiny.refPackTokens == 100)
         #expect(ReferenceTokenCalculator.alignRefPackVideoFrames(frameCount: 25, fps: 24, policy: .padFinalFrame) == 39)
