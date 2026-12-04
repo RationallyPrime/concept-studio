@@ -60,7 +60,8 @@ struct ReferenceBuildOptions: View {
                     }
                     Text(
                         "The RefMod resolution and token defaults are the MiniMaxH3Mod author's "
-                        + "(ref_resolution 1024, max_tokens 5120, 0 disables). The H3 model itself publishes no ceiling."
+                        + "(ref_resolution 1024, max_tokens 5120, 0 disables). "
+                        + "The H3 model itself publishes no ceiling."
                     )
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if config.includeRefMod, config.useMasksForRefMod {
