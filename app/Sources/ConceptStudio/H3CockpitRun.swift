@@ -74,7 +74,9 @@ final class H3CockpitRun {
             try setGraph(H3CockpitGraph.bundled())
             if FileManager.default.fileExists(atPath: settingsURL.path),
                let stored = try JSONValue(parsing: Data(contentsOf: settingsURL)).objectValue {
-                edits = Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
+                edits = H3CockpitControlMigration.migrate(
+                    Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
+                )
             }
             let source = edits["defaultSource"]?.stringValue
             let preset = source == "project" ? projectPresetURL : graphURL

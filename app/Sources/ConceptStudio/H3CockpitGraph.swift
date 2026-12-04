@@ -225,7 +225,8 @@ struct H3CockpitGraph: Sendable {
         ]
         var branches = Set(ran.filter { export[$0.1] != nil }.map(\.0))
         if export["127"] == nil { branches.insert(.manualPrompts) }
-        let settings = guidance?.objectValue?["inputs"]?.objectValue
+        // A bypassed Guidance node ran none of its passes, whatever its saved settings say.
+        let settings = export["300"] == nil ? nil : guidance?.objectValue?["inputs"]?.objectValue
         if settings?["sparse_attention"]?.stringValue == "sol-attn" { branches.insert(.sparseAttention) }
         if settings?["feta"]?.boolValue == true { branches.insert(.feta) }
         if settings?["nag"]?.boolValue == true { branches.insert(.nag) }

@@ -128,6 +128,15 @@ struct H3CockpitGraphTests {
         #expect(input("reference_1", on: "127", in: writing) == link("92"))
     }
 
+    @Test func aBypassedGuidanceNodeRunsNoSolFetaOrNag() throws {
+        var export = graphFixture()
+        let guided = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(guided.savedBranches.isSuperset(of: [.sparseAttention, .feta, .nag]))
+        export["300"] = nil
+        let bypassed = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(bypassed.savedBranches.isDisjoint(with: [.sparseAttention, .feta, .nag]))
+    }
+
     @Test func installsOriginalBytesAndKeepsLastValidGraphWhenReplacementIsRejected() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
