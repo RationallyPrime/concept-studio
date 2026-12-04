@@ -39,6 +39,45 @@ enum H3CockpitControlMigration {
         "218.audio_strength": "300.nag_audio_strength",
     ]
 
+    private static let oldNodes = ["29", "31", "37", "41:114", "41:115", "41:116", "41:117", "216:51", "217", "218"]
+
+    /// Carries the settings of a pre-v4 API export (an installed preset) onto the v4 nodes, creating them from
+    /// `template` where the old export has none. Exports that already hold none of the old nodes are unchanged.
+    static func migrate(export: JSONObject, template: (String) -> JSONValue?) -> JSONObject {
+        guard oldNodes.contains(where: { export[$0] != nil }) else { return export }
+        // v4 reuses some IDs for other nodes (192 was the RefMod bridge); those old nodes carry nothing over.
+        var result = JSONObject(export.pairs.filter { id, node in
+            template(id).map { $0.objectValue?["class_type"] == node.objectValue?["class_type"] } ?? true
+        }.map { ($0.key, $0.value) })
+        func set(_ id: String, _ input: String, _ value: JSONValue) {
+            guard var node = result[id]?.objectValue ?? template(id)?.objectValue.map({ original in
+                ["class_type": original["class_type"] ?? .null, "inputs": .object([:])]
+            }) else { return }
+            var inputs = node["inputs"]?.objectValue ?? [:]
+            inputs[input] = value
+            node["inputs"] = .object(inputs)
+            result[id] = .object(node)
+        }
+        func split(_ id: String) -> (String, String)? {
+            guard let dot = id.firstIndex(of: ".") else { return nil }
+            return (String(id[..<dot]), String(id[id.index(after: dot)...]))
+        }
+        for (old, new) in renamed {
+            guard let (oldNode, oldInput) = split(old), let (newNode, newInput) = split(new),
+                  let value = export[oldNode]?.objectValue?["inputs"]?.objectValue?[oldInput],
+                  H3CockpitGraph.link(value) == nil else { continue }
+            set(newNode, newInput, value)
+        }
+        // The old graph ran Sol, FETA and NAG as separate nodes; any of them present means Guidance ran.
+        if ["216:51", "217", "218"].contains(where: { export[$0] != nil }) {
+            let sol = export["216:51"]?.objectValue?["inputs"]?.objectValue?["selection"]?.stringValue == "sol-attn"
+            set("300", "sparse_attention", .string(sol ? "sol-attn" : "off"))
+            set("300", "feta", .bool(export["217"] != nil))
+            set("300", "nag", .bool(export["218"] != nil))
+        }
+        return result
+    }
+
     /// Moves each saved value to its v4 ID; a value already saved under the v4 ID wins.
     static func migrate(_ edits: [String: JSONValue]) -> [String: JSONValue] {
         var result = edits

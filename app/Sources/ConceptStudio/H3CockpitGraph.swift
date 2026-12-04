@@ -177,7 +177,8 @@ struct H3CockpitGraph: Sendable {
         let template = try Self.resource.get()
         let invalidGraph = StudioError.message("Choose the H3 Cockpit API JSON export (Export (API) in ComfyUI).")
         guard let document = (try? JSONValue(parsing: data))?.objectValue else { throw invalidGraph }
-        let source = document["prompt"]?.objectValue ?? document
+        let source = H3CockpitControlMigration.migrate(export: document["prompt"]?.objectValue ?? document)
+            { template.base[$0] ?? template.optional[$0] }
         let workflow = document["workflow"]?.objectValue.flatMap(H3CockpitWorkflow.init)
         guard ["15", "71"].allSatisfy({ source[$0]?.objectValue?["class_type"] == template.base[$0]?
                 .objectValue?["class_type"] }) else { throw invalidGraph }

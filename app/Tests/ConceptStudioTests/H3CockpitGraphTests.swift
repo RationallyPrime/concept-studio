@@ -137,6 +137,26 @@ struct H3CockpitGraphTests {
         #expect(bypassed.savedBranches.isDisjoint(with: [.sparseAttention, .feta, .nag]))
     }
 
+    @Test func aPresetExportedBeforeV4KeepsItsSettings() throws {
+        var export = graphFixture()
+        for id in ["41", "300"] {
+            export[id] = nil
+        }
+        func node(_ type: String, _ inputs: JSONObject) -> JSONValue {
+            .object(["class_type": .string(type), "inputs": .object(inputs)])
+        }
+        export["29"] = node("PrimitiveInt", ["value": .int(7)])
+        export["41:117"] = node("UNETLoader", ["unet_name": .string("old.safetensors")])
+        export["217"] = node("H3ForgeFETA", ["feta_weight": .double(12)])
+        export["192"] = node("MiniMaxH3RefModContinuumBridge", ["retention": .double(1)])
+        let graph = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(graph.defaults.seed == 7)
+        #expect(graph.value(at: .init(node: "41", input: "unet_name")) == .string("old.safetensors"))
+        #expect(graph.value(at: .init(node: "300", input: "feta_weight")) == .double(12))
+        #expect(graph.savedBranches.contains(.feta))
+        #expect(graph.savedBranches.isDisjoint(with: [.sparseAttention, .nag]))
+    }
+
     @Test func installsOriginalBytesAndKeepsLastValidGraphWhenReplacementIsRejected() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
