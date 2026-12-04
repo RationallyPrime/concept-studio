@@ -26,30 +26,44 @@ struct ReferenceBuildOptions: View {
             DisclosureGroup("Resolution, token ceiling and video settings") {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("RefPack image area", selection: $config.referenceMegapixels) {
-                        Text("0.2 MP (compact)").tag(0.2)
-                        Text("0.3 MP (RefPacks default)").tag(0.3)
-                        Text("0.5 MP (detailed)").tag(0.5)
-                        Text("1.0 MP (high)").tag(1.0)
-                        if ![0.2, 0.3, 0.5, 1.0].contains(config.referenceMegapixels) {
+                        Text("0.2 MP (poses only)").tag(0.2)
+                        Text("0.3 MP").tag(0.3)
+                        Text("0.5 MP (match 0.5 MP shots)").tag(0.5)
+                        Text("0.7 MP (match 0.7 MP shots, default)").tag(0.7)
+                        Text("1.0 MP (match 1.0 MP shots)").tag(1.0)
+                        if ![0.2, 0.3, 0.5, 0.7, 1.0].contains(config.referenceMegapixels) {
                             Text("\(config.referenceMegapixels.formatted()) MP").tag(config.referenceMegapixels)
                         }
                     }
+                    Text(
+                        "Set the image area to your shot's base size. ComfyUI's MiniMax H3 reference template and "
+                            + "H3-Turbo match each reference's area to the output canvas and never upscale it. "
+                            + "That template advises 1 to 3 references per subject, primary identity image first; "
+                            + "the model accepts up to 9."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     Picker("RefMod short-edge cap", selection: $config.refModResolution) {
                         Text("512 px").tag(512)
                         Text("768 px").tag(768)
-                        Text("1024 px (default)").tag(1024)
+                        Text("1024 px (MiniMaxH3Mod default)").tag(1024)
                         if ![512, 768, 1024].contains(config.refModResolution) {
                             Text("\(config.refModResolution) px").tag(config.refModResolution)
                         }
                     }
                     Picker("RefMod max tokens", selection: $config.refModMaxTokens) {
-                        Text("5,120 tokens (default)").tag(5120)
+                        Text("5,120 tokens (MiniMaxH3Mod default)").tag(5120)
                         Text("8,192 tokens").tag(8192)
-                        Text("Unlimited (0)").tag(0)
+                        Text("No ceiling (0)").tag(0)
                         if ![0, 5120, 8192].contains(config.refModMaxTokens) {
                             Text("\(config.refModMaxTokens) tokens").tag(config.refModMaxTokens)
                         }
                     }
+                    Text(
+                        "The RefMod resolution and token defaults are the MiniMaxH3Mod author's "
+                            + "(ref_resolution 1024, max_tokens 5120, 0 disables). "
+                            + "The H3 model itself publishes no ceiling."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     if config.includeRefMod, config.useMasksForRefMod {
                         HStack {
                             Text("Mask background retention: \(String(format: "%.2f", config.backgroundRetention))")
