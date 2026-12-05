@@ -161,14 +161,21 @@ extension GPUWorkspace {
     /// lost to a crash between create and save, reset defaults, another Mac) and puts the newest
     /// under the budget and idle guards; the rest are listed in `strayPods`.
     func reconcile() async {
-        guard let provider else { return }
+        guard let provider, compute?.isStarting != true else { return }
         let requestingKey = runpodKeyFingerprint
+        let initialPodID = pod?.id
         let found: [RentedPod]
         do {
-            found = try await provider.list()
+            if let compute {
+                let owned = try await compute.ownedPods(provider)
+                guard !compute.isStarting, initialPodID == pod?.id,
+                      requestingKey == runpodKeyFingerprint else { return }
+                found = try compute.recover(owned, account: requestingKey)
+            } else { found = try await provider.list() }
             guard requestingKey == runpodKeyFingerprint else { return }
         } catch {
             guard requestingKey == runpodKeyFingerprint else { return }
+            reconciledAccount = nil
             reconciled = false // the next configure (key or settings change) tries again
             let warning = "Could not check your RunPod account for cloud GPUs this app left running "
                 + "(\(error.localizedDescription)). Open the RunPod console to make sure nothing is billing."
@@ -176,29 +183,11 @@ extension GPUWorkspace {
             failure = warning
             return
         }
-        // A saved cloud GPU removed outside the app (RunPod console, another tool) would otherwise sit here as
-        // "stopped", keeping Rent disabled until someone presses Remove for a pod that no longer exists.
-        // Only a pod rented under this same key is known to be gone; under another key it may still run and bill
-        // in another account, so the record (and with it Stop, the budget and the idle stop) is kept.
-        // The record is read before the await: another reconcile may forget it meanwhile.
-        if !demoMode, let current = pod, let record = saved, !found.contains(where: { $0.id == current.id }),
-           await (try? provider.exists(id: current.id)) == false, pod?.id == current.id,
-           requestingKey == runpodKeyFingerprint {
-            if !record.runpodKey.isEmpty, record.runpodKey == requestingKey {
-                await forgetPod(current)
-                message = "RunPod has no cloud GPU \(current.id) any more, so this app no longer tracks it."
-            } else {
-                message = "RunPod has no cloud GPU \(current.id) under the current key. If it was rented with "
-                    + "another RunPod account, switch back to that key to control it; otherwise remove it here."
-            }
-        } else if !demoMode, requestingKey == runpodKeyFingerprint, var record = saved, record.runpodKey.isEmpty,
-                  found.contains(where: { $0.id == record.pod.id }) {
-            record.runpodKey = requestingKey
-            saved = record
-        }
-        guard requestingKey == runpodKeyFingerprint else { return }
-        let running = found.filter(\.isRunning)
-        if pod == nil, let adopted = running.first {
+        reconciledAccount = requestingKey
+        await reconcileTrackedPod(found, provider: provider, requestingKey: requestingKey)
+        guard requestingKey == runpodKeyFingerprint, compute?.isStarting != true else { return }
+        let running = found.filter { compute == nil ? $0.isRunning : $0.mayBeBilling }
+        if pod == nil, let adopted = running.first(where: { $0.name?.hasPrefix(CockpitPodRental.namePrefix) != true }) {
             keepsRunningWhenIdle = false
             rentsCaptionServer = false
             let now = billingDate()
@@ -220,7 +209,13 @@ extension GPUWorkspace {
             message = "Found a running cloud GPU this app created (\(adopted.name ?? adopted.id)) that this Mac "
                 + "had lost track of. Its spending limit and idle stop apply from now; stop it if you do not need it."
         }
+        if let compute {
+            do {
+                try compute.rememberDiscovered(found, account: requestingKey)
+            } catch { failure = error.localizedDescription }
+        }
         strayPods = running.filter { $0.id != pod?.id }
+        compute?.refreshAwake()
         if !strayPods.isEmpty {
             message = "\(strayPods.count) more running cloud GPU(s) from this app are billing on your RunPod "
                 + "account. Stop them below or in RunPod."
@@ -228,11 +223,46 @@ extension GPUWorkspace {
         await pruneAgentSecrets(provider, keyFingerprint: requestingKey)
     }
 
+    private func reconcileTrackedPod(_ found: [RentedPod], provider: any GPUProvider, requestingKey: String) async {
+        // A saved cloud GPU removed outside the app (RunPod console, another tool) would otherwise sit here as
+        // "stopped", keeping Rent disabled until someone presses Remove for a pod that no longer exists.
+        // Only a pod rented under this same key is known to be gone; under another key it may still run and bill
+        // in another account, so the record (and with it Stop, the budget and the idle stop) is kept.
+        // The record is read before the await: another reconcile may forget it meanwhile.
+        if !demoMode, let current = pod, let record = saved, !found.contains(where: { $0.id == current.id }),
+           await (try? provider.exists(id: current.id)) == false, pod?.id == current.id,
+           requestingKey == runpodKeyFingerprint {
+            if !record.runpodKey.isEmpty, record.runpodKey == requestingKey,
+               record.stopAwaitingReadback != true, record.pod.status != "STARTING" {
+                await forgetPod(current)
+                message = "RunPod has no cloud GPU \(current.id) any more, so this app no longer tracks it."
+            } else {
+                message = "RunPod has no cloud GPU \(current.id) under the current key. If it was rented with "
+                    + "another RunPod account, switch back to that key to control it; otherwise remove it here."
+            }
+        } else if !demoMode, requestingKey == runpodKeyFingerprint, var record = saved, record.runpodKey.isEmpty,
+                  found.contains(where: { $0.id == record.pod.id }) {
+            record.runpodKey = requestingKey
+            saved = record
+        }
+        guard requestingKey == runpodKeyFingerprint else { return }
+        if let current = pod, let updated = found.first(where: { $0.id == current.id }),
+           updated.isRunning != current.isRunning, saved?.resumeUnconfirmed != true,
+           saved?.runpodKey == requestingKey {
+            if !updated.mayBeBilling { freezePodCost(stoppedRate: updated.cost) }
+            pod = updated
+            persist()
+            if updated.isRunning { connectAgent(updated); watch() }
+        }
+    }
+
     /// Removes agent secrets that no pod references any more: a removal that failed, or a pod
     /// removed in the RunPod console. The current pod's secret is kept even if the listing lags.
     private func pruneAgentSecrets(_ provider: any GPUProvider, keyFingerprint: String) async {
         guard let orphans = try? await provider.orphanedSecrets(prefix: PodSecrets.agentPrefix) else { return }
-        for name in orphans where name != saved?.agentSecret && !keptPods.contains(where: { $0.agentSecret == name }) {
+        for name in orphans
+            where name != compute?.store.records.pending?.agentSecret && name != saved?.agentSecret && !keptPods
+            .contains(where: { $0.agentSecret == name }) {
             guard keyFingerprint == runpodKeyFingerprint else { return }
             try? await provider.deleteSecret(name: name)
         }
@@ -241,9 +271,24 @@ extension GPUWorkspace {
     func stopStrayPod(id: String) async {
         guard let provider else { return }
         do {
+            let account = runpodKeyFingerprint
+            guard strayPods.contains(where: { $0.id == id }) else { return }
             try await provider.stop(id: id)
+            let readback = try await provider.status(id: id)
+            guard readback.id == id, readback.status == "EXITED", account == runpodKeyFingerprint else {
+                throw StudioError.message("RunPod has not confirmed this GPU stopped.")
+            }
+            if let compute {
+                try compute.rememberDiscovered([readback], account: account)
+                try compute.jobs.confirmStopped(podID: id)
+            }
+            if let index = keptPods.firstIndex(where: { $0.pod.id == id && $0.runpodKey == account }) {
+                keptPods[index].pod = readback
+                persistKeptPods()
+            }
             strayPods.removeAll { $0.id == id }
-            message = "Stop was sent to that cloud GPU. Its saved storage remains."
+            compute?.refreshAwake()
+            message = "RunPod confirmed that cloud GPU stopped. Its saved storage remains."
         } catch { message = error.localizedDescription }
     }
 
@@ -430,9 +475,16 @@ extension GPUWorkspace {
         guard var result else { return }
         result.state = state
         self.result = result
+        do {
+            if let origin = try computeJobs?.origin(ofTrainingRun: result.runID) {
+                let scoped = origin.startAccessingSecurityScopedResource()
+                defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+                try saveDeliveredResult(result, to: origin)
+            } else { saveProjectRecord() }
+        } catch { failure = error.localizedDescription }
+        syncComputeResult(result)
         persist()
         persistResult()
-        saveProjectRecord()
         scheduleWatchdogSync()
     }
 
@@ -443,9 +495,9 @@ extension GPUWorkspace {
         scheduleWatchdogSync()
     }
 
-    func resultsFolder(for runID: String) throws -> URL {
+    func resultsFolder(for runID: String, origin: URL? = nil) throws -> URL {
         guard RunArtifacts.validRunID(runID) else { throw StudioError.message("Invalid saved run identifier.") }
-        let base: URL = if let projectFolder {
+        let base: URL = if let projectFolder = origin ?? projectFolder {
             projectFolder.appendingPathComponent("results")
         } else if demoMode {
             FileManager.default.temporaryDirectory.appendingPathComponent("ConceptStudio-demo-results")
@@ -481,6 +533,14 @@ extension GPUWorkspace {
         let record = ProjectTrainingRecord.load(from: projectFolder)
         trainAudio = record.trainAudio
         runHistory = record.runs
+        do { try computeJobs?.adoptTrainingHistory(
+            runHistory,
+            in: projectFolder,
+            active: result?.runID,
+            podID: hasRunningPod ? pod?.id : nil
+        ) } catch {
+            failure = error.localizedDescription
+        }
         generations = record.comparisons
         reportGroups = record.reportGroups
         trainingReports = record.reports.map { report in

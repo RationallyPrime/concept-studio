@@ -103,7 +103,7 @@ struct H3CockpitView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("This replaces your station settings. Saved renders stay in the project.") }
         .alert("Send the plate request?", isPresented: $confirmingPlate) {
-            Button("Generate Plate") { run.render() }
+            Button("Generate Plate") { submitOrRent() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
@@ -208,6 +208,11 @@ struct H3CockpitView: View {
                             Button("Pause Tracking") { run.pause() }.help("The job keeps running on the pod.")
                         }
                     } else {
+                        if run.server.isEmpty || run.managedRental?.readyURL?.absoluteString == run.server {
+                            Text("Take cap")
+                            TextField("USD", value: $run.renderBudget, format: .currency(code: "USD"))
+                                .frame(width: 70).accessibilityLabel("Maximum GPU cost for this take")
+                        }
                         Menu(run.stage.title) {
                             ForEach(H3CockpitGraph.Stage.allCases, id: \.self) { stage in
                                 Button(stage.title) { run.selectStage(stage) }
@@ -215,14 +220,9 @@ struct H3CockpitView: View {
                         }
                         .fixedSize().disabled(run.working)
                         Button(run.stage == .gptImageOnly ? "Make Plate" : "Render", systemImage: "play.fill") {
-                            if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
-                                showsRental = true
-                            } else if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
+                            if run.stage == .gptImageOnly || run.branches.contains(.gptImage) {
                                 confirmingPlate = true
-                            } else {
-                                run.render()
-                            }
+                            } else { submitOrRent() }
                         }
                         .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
                         .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
@@ -236,6 +236,16 @@ struct H3CockpitView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width < 810 } action: { compactBar = $0 }
         .padding(.horizontal, 18).padding(.vertical, 11)
         .background(.bar)
+    }
+
+    private func submitOrRent() {
+        if run.server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
+            do {
+                try run.queueRender()
+                showsRental = true
+            } catch { run.problem = error.localizedDescription }
+        } else { run.render() }
     }
 
     private var connection: some View {

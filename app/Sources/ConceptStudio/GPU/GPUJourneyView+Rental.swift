@@ -133,11 +133,12 @@ extension GPUJourneyView {
                     Text(workspace.keptContents(kept)).font(.callout)
                     Text(workspace.keptStorageCost(kept)).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     HStack {
-                        Button("Start") {
-                            if workspace.hasRunningPod {
-                                keptToStart = kept.pod.id
-                            } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
-                        }
+                        Button("Start · " + StudioMoney
+                            .perHour(workspace.compute?.resumeRate(for: kept) ?? kept.hourlyRate)) {
+                                if workspace.hasRunningPod {
+                                    keptToStart = kept.pod.id
+                                } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
+                            }
                         Button("Remove…", role: .destructive) {
                             diskToRemove = DiskRemoval(
                                 id: kept.pod.id, kept: true,
@@ -223,10 +224,12 @@ extension GPUJourneyView {
                     if !workspace.hasRunningPod { additionalAllowanceControls(podID: pod.id) }
                 }
                 if !workspace.hasRunningPod {
-                    Button("Start this stopped cloud GPU · last rate "
-                        + StudioMoney.perHour(workspace.saved?.hourlyRate ?? 0)) {
-                            Task { await workspace.startStoppedComputer() }
-                        }.disabled(workspace.isBusy)
+                    Button("Start this stopped cloud GPU · "
+                        + StudioMoney
+                        .perHour(workspace.saved
+                            .map { workspace.compute?.resumeRate(for: $0) ?? $0.hourlyRate } ?? 0)) {
+                        Task { await workspace.startStoppedComputer() }
+                    }.disabled(workspace.isBusy)
                     Text(workspace.outputCustodyExplanation)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }

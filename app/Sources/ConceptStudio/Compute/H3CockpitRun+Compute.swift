@@ -1,0 +1,135 @@
+import ConceptCore
+import Foundation
+
+/// Keep the queue receipt with the project. Losing the Mac connection must not enqueue another take.
+struct CockpitReceipt: Codable {
+    let takeID: UUID
+    var promptID: String?
+    let server: URL
+    var movieExtension: String?
+    var outputExtensions: [String]?
+    var stage: H3CockpitGraph.Stage?
+    var validating: Bool?
+    var notify: Bool?
+    var chime: Bool?
+    var summary: String?
+    var submissionWarning: String?
+}
+
+extension H3CockpitRun {
+    func captureRender(
+        _ queued: ComputeJob?,
+        at server: URL,
+        inputs: H3CockpitGraph.Inputs,
+        graph: H3CockpitGraph
+    ) throws -> (H3CockpitGraph.Stage, JSONObject) {
+        let frozen = queued ?? computeJobs?.records.first {
+            $0.kind == .render && $0.originPath == project.standardizedFileURL.path && $0.state == .waiting
+        }
+        if case let .render(data, capturedStage, external) = frozen?.request {
+            guard (external.map { $0 == server } ?? (managedRental?.readyForManagedRender(server) == true)),
+                  let prompt = try JSONValue(parsing: data).objectValue else {
+                throw StudioError.message("Use this take's original Comfy endpoint and saved graph.")
+            }
+            return (capturedStage, prompt)
+        }
+        if stage != .gptImageOnly, branches.contains(.gptImage), value(forID: "15.validate_only")?.boolValue == true {
+            throw StudioError
+                .message("Turn off GPT Image before validating video stages. Generating a plate can incur a charge.")
+        }
+        return try (stage, graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides))
+    }
+
+    @discardableResult
+    func queueRender() throws -> UUID {
+        let waiting = computeJobs?.records.first {
+            $0.kind == .render && $0.originPath == project.standardizedFileURL.path && $0.state == .waiting
+        }
+        var job = waiting ?? ComputeJob(kind: .render, origin: project)
+        if job.request == nil {
+            guard let graph, let inputs else { throw StudioError.message("Prepare this Cockpit graph first.") }
+            let prompt = try graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides)
+            let external = URL(string: server).flatMap { url in
+                !server.isEmpty && managedRental?.managedPodID(at: url) == nil &&
+                    managedRental?.waitsForPod(at: server) != true ? url : nil
+            }
+            guard renderBudget.isFinite,
+                  renderBudget > 0 else { throw StudioError.message("Enter a positive take budget.") }
+            job.budget = renderBudget
+            job.request = .render(graph: JSONValue.object(prompt).pythonDumpsData(), stage: stage, external: external)
+            job.detail = stage.title
+        }
+        try computeJobs?.enqueue(job, in: project)
+        return job.id
+    }
+
+    func admitRender(_ id: UUID, at server: URL) throws {
+        guard let computeJobs else { return }
+        let isManaged = managedRental?.managedPodID(at: server) != nil
+        if (isManaged && managedRental?.readyForManagedRender(server) != true)
+            || managedRental?.waitsForPod(at: server.absoluteString) == true {
+            throw StudioError.message("Wait for Compute to confirm that the H3 pod is ready.")
+        }
+        let managed = isManaged ? managedRental?.receipt : nil
+        let cap = managed?.protection.map { policy in
+            min(
+                policy.spendingLimitUSD,
+                (managed?.observedSpendUSD ?? 0)
+                    + (computeJobs.records.first(where: { $0.id == id })?.budget ?? renderBudget)
+            )
+        }
+        try computeJobs.dispatch(
+            id,
+            podID: managed?.id,
+            external: managed == nil ? server : nil,
+            ceiling: cap,
+            spend: managed?.observedSpendUSD
+        )
+    }
+
+    func approveRender(_ id: UUID, at server: URL) async throws {
+        guard let job = computeJobs?.records.first(where: { $0.id == id }), let podID = job.podID else { return }
+        guard let managedRental, managedRental.readyForManagedRender(server), managedRental.receipt?.id == podID,
+              let cap = job.ceiling else { throw StudioError.message("The approved H3 pod changed.") }
+        guard try await managedRental.idleForSwap() else {
+            throw StudioError.message("The H3 queue is still working on an earlier prompt.")
+        }
+        try await managedRental.approveJob(id: id, stopAtUSD: cap)
+        guard managedRental.readyForManagedRender(server), managedRental.receipt?.id == podID else {
+            throw StudioError.message("The approved H3 pod changed.")
+        }
+    }
+
+    func updateRender(_ id: UUID, _ state: ComputeJob.State, promptID: String? = nil, detail: String = "") throws {
+        let podID = computeJobs?.records.first(where: { $0.id == id })?.podID
+        let spend = podID != nil && podID == managedRental?.receipt?.id ? managedRental?.receipt?.observedSpendUSD : nil
+        try computeJobs?.update(id, state: state, remoteID: promptID, detail: detail, spend: spend)
+    }
+}
+
+extension CockpitPodRental {
+    /// The port is part of RunPod's proxy hostname. Aliases of the same managed origin
+    /// (case, a final slash, explicit HTTPS port) still require its spending authorization.
+    func managedPodID(at server: URL) -> String? {
+        let records = compute?.store.records
+        let leases = [records?.active].compactMap(\.self) + (records?.retained ?? []) + (records?.recovery ?? [])
+        let ids = leases.compactMap { lease -> String? in
+            switch lease {
+            case let .training(saved), let .parked(saved): saved.pod.id
+            case let .render(receipt): receipt.id
+            case let .discovered(recovered): recovered.pod.id
+            }
+        } + [receipt?.id].compactMap(\.self)
+        let host = server.host()?.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        return ids.first { id in
+            let expected = RunPodProvider.proxyURL(podID: id, port: CockpitPodInventory.port)
+            return expected.host()?.lowercased() == host
+        }
+    }
+
+    func readyForManagedRender(_ server: URL) -> Bool {
+        guard let readyURL, let id = managedPodID(at: server), id == receipt?.id else { return false }
+        return server.scheme?.lowercased() == "https" && (server.port ?? 443) == (readyURL.port ?? 443)
+            && !stopRequested
+    }
+}

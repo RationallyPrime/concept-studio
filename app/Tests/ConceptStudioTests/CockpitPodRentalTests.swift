@@ -29,7 +29,7 @@ struct CockpitPodRentalTests {
         #expect(body["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")
         #expect(body["env"] == nil)
         #expect(body["mounts"] == nil)
-        #expect(body["ports"] == nil)
+        #expect(body["ports"] == .array([.string("8188/http"), .string("8801/http")]))
         #expect(rental.mayBeBilling)
         #expect(rental.readyURL?.absoluteString == "https://exact123-8188.proxy.runpod.net")
 

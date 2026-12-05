@@ -14,7 +14,12 @@ spec = importlib.util.spec_from_file_location("cockpit_pod_watchdog", RESOURCE)
 assert spec and spec.loader
 watchdog = importlib.util.module_from_spec(spec)
 # SwiftPM copies this directory verbatim. Keep test bytecode out of app resources.
-with patch.object(sys, "dont_write_bytecode", True):
+with (
+    patch.object(sys, "dont_write_bytecode", True),
+    patch.object(
+        sys, "path", [str(Path(__file__).resolve().parents[2] / "agent/src/podagent"), *sys.path]
+    ),
+):
     spec.loader.exec_module(watchdog)
 
 
@@ -314,3 +319,153 @@ def test_workload_can_boot_before_native_scope_and_its_exit_stops_exact_pod(monk
         )
     assert boot_calls == [["/bin/bash", "-lc", "exec /start.sh"]]
     assert states == ["preparing", "preparing", "armed", "armed", "stopping", "stopping"]
+
+
+def job_policy(**changes):
+    return {
+        "pod_id": "pod123",
+        "starts_at_ms": 1_000_000,
+        "run_budget_id": "take-a",
+        "expected_run_budget_id": None,
+        "run_stop_at_usd": 0.12,
+        **changes,
+    }
+
+
+def test_lower_job_ceiling_survives_same_start_reboot_and_beats_active_work():
+    guard = watchdog.Guard(policy(keep_running_when_idle=True), None, 1000, 0)
+    guard.approve_job(job_policy(), 10, armed=True, busy=False)
+    acknowledgment = guard.snapshot(1010, 10)
+    assert acknowledgment["watchdog"]["budget_usd"] == 0.12
+    assert acknowledgment["watchdog"]["run_budget_id"] == "take-a"
+    restarted = watchdog.Guard(policy(), acknowledgment, 1119, 200)
+    assert restarted.observe(200, True) is None
+    assert restarted.observe(202, True) == "budget"
+    assert restarted.snapshot(1121, 202)["watchdog"]["stop_confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"pod_id": "other"},
+        {"starts_at_ms": 3},
+        {"run_stop_at_usd": True},
+        {"run_stop_at_usd": float("nan")},
+        {"run_stop_at_usd": 1.01},
+        {"run_stop_at_usd": 0.009},
+        {"expected_run_budget_id": "stale"},
+    ],
+)
+def test_rejects_changed_job_authority_or_unapproved_ceiling(changes):
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    with pytest.raises(ValueError):
+        guard.approve_job(job_policy(**changes), 10, armed=True, busy=False)
+    assert guard.job_id is None and guard.limit == 1
+
+
+@pytest.mark.parametrize("busy", [True, None])
+def test_successor_cannot_replace_cap_while_activity_is_busy_or_unknown(busy):
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    guard.approve_job(job_policy(), 5, armed=True, busy=False)
+    successor = job_policy(
+        run_budget_id="take-b", expected_run_budget_id="take-a", run_stop_at_usd=0.4
+    )
+    with pytest.raises(ValueError):
+        guard.approve_job(successor, 10, armed=True, busy=busy)
+    assert guard.job_id == "take-a" and guard.limit == 0.12
+    guard.approve_job(successor, 10, armed=True, busy=False)
+    assert guard.job_id == "take-b" and guard.limit == 0.4
+
+
+def test_explicit_keep_idle_does_not_disable_boot_deadline_or_spend_ceiling():
+    setup = policy(keep_running_when_idle=True)
+    boot = watchdog.Guard(setup, None, 1000, 0)
+    assert boot.observe(900, None) == "idle"
+    running = watchdog.Guard(setup, None, 1000, 0)
+    assert running.observe(1, False) is None
+    assert running.observe(901, False) is None
+    assert running.observe(1001, False) == "budget"
+
+
+def test_approval_handler_requires_lease_token_before_reading_or_applying_body():
+    from types import SimpleNamespace
+
+    seen = []
+
+    class Handler:
+        path = "/watchdog"
+        headers = {"Authorization": "Bearer wrong"}
+        server = SimpleNamespace(token_digest=watchdog.hashlib.sha256(b"correct").hexdigest())
+
+        def send_error(self, code):
+            seen.append(code)
+
+    watchdog.JobPolicyHandler.do_PUT(Handler())
+    assert seen == [403]
+
+
+@pytest.mark.parametrize(
+    "prior", ["damaged", {"run_stop_at_usd": -3, "run_budget_id": "job"}, {"run_stop_at_usd": 0.6}]
+)
+def test_damaged_job_ledger_is_rejected_before_rebooting_work(tmp_path, prior):
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    receipt = guard.snapshot(now=1010, uptime=10)
+    receipt["watchdog"] = prior
+    path = tmp_path / "ledger.json"
+    watchdog.write_status(path, receipt)
+    with pytest.raises(ValueError, match="invalid spending ledger"):
+        watchdog.load_ledger(path, "pod123")
+
+
+def test_authenticated_job_control_persists_ack_before_offline_cap_stop(monkeypatch, tmp_path):
+    acknowledgment = {}
+    policy_installed = watchdog.threading.Event()
+    ledger = tmp_path / "ledger.json"
+    heartbeat = tmp_path / "output" / "guard.json"
+
+    class Server:
+        def __init__(self, *_):
+            pass
+
+        def serve_forever(self):
+            # Exercise the attached control callback with its real atomic ledger writes.
+            status = self.apply(job_policy(pod_id="exact123"))
+            acknowledgment.update(watchdog.load_ledger(ledger, "exact123"))
+            assert acknowledgment == status
+            policy_installed.set()
+
+    class StopRequested(Exception):
+        pass
+
+    def stop(command, guard):
+        assert command[-1] == "exact123" and guard.reason == "budget"
+        raise StopRequested
+
+    class Workload:
+        def poll(self):
+            # Hold the main probe at boot until the simulated client received its acknowledgment.
+            assert policy_installed.wait(3)
+            return None
+
+    monkeypatch.setattr(watchdog, "JobPolicyServer", Server)
+    monkeypatch.setenv("RUNPOD_POD_ID", "exact123")
+    monkeypatch.setattr(watchdog.subprocess, "Popen", lambda *_, **__: Workload())
+    monkeypatch.setattr(
+        watchdog, "stop_command", lambda _: ["runpodctl", "pod", "stop", "exact123"]
+    )
+    monkeypatch.setattr(watchdog, "request_stop", stop)
+    monkeypatch.setattr(watchdog, "queue_busy", lambda: False)
+    monkeypatch.setattr(watchdog.time, "time", lambda: 1000)
+    monkeypatch.setattr(watchdog.time, "monotonic", lambda: 121 if policy_installed.is_set() else 0)
+
+    with pytest.raises(StopRequested):
+        watchdog.run(
+            policy(control_digest="fixture", control_port=8801),
+            "fixture",
+            ledger=ledger,
+            heartbeat=heartbeat,
+        )
+    assert acknowledgment["watchdog"]["run_budget_id"] == "take-a"
+    assert acknowledgment["watchdog"]["budget_usd"] == 0.12
+    stopped = watchdog.load_ledger(heartbeat, "exact123")
+    assert stopped["reason"] == "budget" and stopped["watchdog"]["stop_confirmed"] is False

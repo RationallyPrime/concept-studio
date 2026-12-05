@@ -37,7 +37,7 @@ extension StudioSession {
     }
 
     func enterProduction(_ opened: ProductionProject) {
-        if demoMode || gpu.demoMode { gpu = makeGPUWorkspace(demoMode: false) }
+        if demoMode || gpu.demoMode { gpu = compute.gpu }
         demoMode = false
         loadSavedChoices()
         if opened.directory.startAccessingSecurityScopedResource() { productionAccess = opened.directory }
@@ -67,9 +67,6 @@ extension StudioSession {
                 let scoped = directory.startAccessingSecurityScopedResource()
                 defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
                 guard self.flushShots() else { return }
-                if !same {
-                    guard await self.confirmCockpitProjectReplacement() else { return }
-                }
                 var opened = try creating ? ProductionProject.create(at: directory) : ProductionProject
                     .open(at: directory)
                 let scene = try sceneName.map { try opened.createScene(named: $0) }

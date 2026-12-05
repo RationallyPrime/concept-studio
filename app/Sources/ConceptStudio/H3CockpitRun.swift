@@ -1,23 +1,11 @@
 import ConceptCore
 import Foundation
 
-/// Keep the queue receipt with the project. Losing the Mac connection must not enqueue another take.
-private struct CockpitReceipt: Codable {
-    let takeID: UUID
-    var promptID: String?
-    let server: URL
-    var movieExtension: String?
-    var outputExtensions: [String]?
-    var stage: H3CockpitGraph.Stage?
-    var validating: Bool?
-    var notify: Bool?
-    var chime: Bool?
-    var summary: String?
-    var submissionWarning: String?
-}
-
 @MainActor @Observable
 final class H3CockpitRun {
+    var renderBudget = GPUWorkspace.defaultRentalBudget
+    @ObservationIgnored var computeJobs: ComputeJobList?
+    @ObservationIgnored weak var managedRental: CockpitPodRental?
     let project: URL
     let demo: Bool
     var server: String
@@ -103,6 +91,14 @@ final class H3CockpitRun {
         hasPending ? receipt?.promptID : nil
     }
 
+    var pendingTakeID: UUID? {
+        hasPending ? receipt?.takeID : nil
+    }
+
+    var completedTakeID: UUID? {
+        hasPending ? nil : receipt?.takeID
+    }
+
     var pendingServer: String? {
         hasPending ? receipt?.server.absoluteString : nil
     }
@@ -167,26 +163,20 @@ final class H3CockpitRun {
         } catch { problem = error.localizedDescription }
     }
 
-    func render() {
+    func render(queued: ComputeJob? = nil) {
         guard !demo, !loadingServer, !working, !hasPending, let inputs, let graph else { return }
         do {
             let (url, client) = try connection()
-            let stage = stage
-            if stage != .gptImageOnly, branches.contains(.gptImage),
-               value(forID: "15.validate_only")?.boolValue == true {
-                throw StudioError
-                    .message(
-                        "Turn off GPT Image before validating video stages. Generating a plate can incur a charge."
-                    )
-            }
-            let prompt = try graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides)
+            let (stage, prompt) = try captureRender(queued, at: url, inputs: inputs, graph: graph)
             if let existing = try readReceipt(), existing.movieExtension == nil, existing.outputExtensions == nil {
                 receipt = existing
                 throw StudioError.message("Check the existing take before submitting another.")
             }
             // Persist the attempt before the POST. A reopened project can see it while the reply is in flight.
+            let id = try queueRender()
+            try admitRender(id, at: url)
             let attempt = CockpitReceipt(
-                takeID: UUID(),
+                takeID: id,
                 server: url,
                 stage: stage,
                 validating: prompt["15"]?.objectValue?["inputs"]?
@@ -195,18 +185,31 @@ final class H3CockpitRun {
                     .objectValue?["browser_notification"]?.boolValue,
                 chime: prompt["87"]?.objectValue?["inputs"]?.objectValue?["sound"]?.boolValue
             )
-            try save(attempt)
+            do { try save(attempt) } catch {
+                try updateRender(id, .failed, detail: error.localizedDescription)
+                throw error
+            }
             receipt = attempt
             preferences.set(url.absoluteString, forKey: Self.serverKey)
             start("Submitting take…") {
                 if self.session === URLSession.shared {
                     await H3CockpitCompletion.prepareNotifications(enabled: attempt.notify == true)
                 }
+                do {
+                    try await self.approveRender(id, at: url)
+                    try Task.checkCancellation()
+                    try self.updateRender(id, .unknown, detail: "Waiting for ComfyUI to confirm.")
+                } catch {
+                    try self.removeReceipt()
+                    try self.updateRender(id, .failed, detail: error.localizedDescription)
+                    throw error
+                }
                 let submission: CockpitSubmission
                 do {
                     submission = try await client.submit(graph: prompt, clientID: attempt.takeID)
                 } catch let rejection as CockpitPromptRejection {
                     try self.requireCurrent(attempt)
+                    try self.updateRender(id, .failed, detail: rejection.localizedDescription)
                     try self.removeReceipt()
                     throw rejection
                 } catch {
@@ -261,6 +264,7 @@ final class H3CockpitRun {
             try save(job)
             if let stage = job.stage { advanceCounters(for: stage) }
         }
+        try updateRender(job.takeID, .submitted, promptID: job.promptID)
         receipt = job
         return job
     }
@@ -314,6 +318,7 @@ final class H3CockpitRun {
                 return
             case let .failed(reason):
                 try requireCurrent(job)
+                try updateRender(job.takeID, .failed, detail: reason)
                 try removeReceipt()
                 throw StudioError.message([reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n"))
             case let .completed(output):
@@ -333,6 +338,7 @@ final class H3CockpitRun {
         client: CockpitComfyClient,
         runNumber: Int? = nil
     ) async throws {
+        try updateRender(job.takeID, .collecting)
         var finished = job
         var extensions: [String] = []
         for (index, file) in files.enumerated() {
@@ -360,6 +366,7 @@ final class H3CockpitRun {
         }
         try save(finished)
         receipt = finished
+        try updateRender(job.takeID, .done, detail: finished.summary ?? "Saved in renders/cockpit.")
         status = extensions.isEmpty ? "Stage finished on the pod." : "Saved in renders/cockpit."
         if session === URLSession.shared {
             await H3CockpitCompletion.announce(notifications: job.notify == true, sound: job.chime == true)
@@ -422,7 +429,7 @@ extension H3CockpitRun {
         })
     }
 
-    private var overrides: H3CockpitGraph.Overrides {
+    var overrides: H3CockpitGraph.Overrides {
         var result: H3CockpitGraph.Overrides = [:]
         for (id, value) in edits {
             if let address = fieldsByID[id]?.address { result[address] = value }

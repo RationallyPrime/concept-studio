@@ -5,6 +5,7 @@ import Testing
 
 private actor ImageChoiceTransport: HTTPTransport {
     private var stopped = false
+    private var podName: String?
     private(set) var createdTemplates: [String] = []
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -21,16 +22,25 @@ private actor ImageChoiceTransport: HTTPTransport {
         } else if url.path().contains("account/secrets") {
             // Credentials are stored as account secrets before the pod is created (POD-SPEC §1).
             body = request.httpMethod == "GET" ? #"{"secrets":[]}"# : #"{"id":"secret","name":"secret"}"#
+        } else if url.path() == "/v2/pods", request.httpMethod == "GET" {
+            let records = podName == nil ? "" : pod
+            body = "{\"pods\":[\(records)],\"pagination\":{\"hasNextPage\":false}}"
         } else {
             if url.path() == "/v2/pods", request.httpMethod == "POST" {
                 let payload = try JSONValue(parsing: #require(request.httpBody)).objectValue
+                podName = payload?["name"]?.stringValue
                 try createdTemplates.append(#require(payload?["templateId"]?.stringValue))
             }
             if url.path().hasSuffix("action") { stopped = true }
-            body = "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
-                + "\"gpu\":{\"count\":1}}"
+            body = pod
         }
         return HTTPResponse(status: 200, body: Data(body.utf8))
+    }
+
+    private var pod: String {
+        let name = podName.map { JSONValue.string($0).pythonDumps() } ?? "null"
+        return "{\"id\":\"test\",\"name\":\(name),\"status\":\"\(stopped ? "EXITED" : "RUNNING")\","
+            + "\"cost\":1,\"cloud\":\"SECURE\",\"gpu\":{\"count\":1,\"id\":\"test\"}}"
     }
 }
 
@@ -107,20 +117,19 @@ struct StudioSessionTests {
         #expect(!StudioSession.isVettedPodImage("ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v1 extra"))
     }
 
-    @Test func startupRecoveryOnlyRoutesKnownRunningMetadata() throws {
-        #expect(!StudioSession.startupNeedsPodRecovery(nil))
-        for status in ["RUNNING", "STARTING", "EXITED", "ERROR", "TERMINATED"] {
-            let saved = SavedPod(
-                pod: RentedPod(id: "test-pod", status: status, cost: 1, gpu: .init(count: 1)),
-                started: Date(),
-                hourlyRate: 1,
-                budget: 10,
-                trainer: "aitoolkit",
-                runID: ""
-            )
-            let data = try JSONEncoder().encode(saved)
-            #expect(StudioSession.startupNeedsPodRecovery(data) == ["RUNNING", "STARTING"].contains(status))
-        }
+    @Test func startupDiscoversTrainingGPUWithoutSavedMetadata() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: prefs, secrets: MemorySecretStore(["runpod": "key"]))
+        let transport = UnreachableAgentTransport(agentAvailable: true)
+        await transport
+            .list([#"{"id":"test","name":"ConceptStudio-training","status":"RUNNING","cost":1,"gpu":{"count":1}}"#])
+        session.gpu = makeWorkspace(transport, prefs)
+        session.restoreStartupComputer()
+        try await waitUntil { session.gpu.hasRunningPod }
+        #expect(session.gpu.pod?.id == "test")
+        #expect(session.compute.store.records.training?.runpodKey == SavedPod.fingerprint("key"))
+        session.gpu.monitorTask?.cancel()
     }
 
     @Test func demoCompletesNineScreensWithoutCredentials() async throws {

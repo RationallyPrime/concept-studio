@@ -68,7 +68,8 @@ extension GPUWorkspace {
             .map { "comparison \($0.runID)" }
         var seen: Set<String> = []
         let recovered = recoveredCustody ? ["unsaved outputs reported by the recovered cloud GPU"] : []
-        return (runs + comparisons + recovered).filter { seen.insert($0).inserted }
+        let jobs = computeJobs?.uncollectedOutputs(on: String(volume.dropFirst("pod:".count))) ?? []
+        return (runs + comparisons + recovered + jobs).filter { seen.insert($0).inserted }
     }
 
     /// RunPod keeps billing a stopped pod's disk. Its API reports no storage price, so this is an
@@ -194,6 +195,66 @@ extension GPUWorkspace {
     }
 
     func startStoppedComputer(additionalAllowance: Double? = nil, forPodID id: String? = nil) async {
+        if let compute, let target = id ?? pod?.id {
+            await compute.trainingStart(resumeID: target, allowance: additionalAllowance)
+        } else { await resumeTrainingPod(additionalAllowance: additionalAllowance, forPodID: id) }
+    }
+
+    private func requestResume(
+        _ provider: any GPUProvider,
+        pod: RentedPod,
+        saved: SavedPod,
+        started: Date,
+        cap: Double
+    ) async throws -> RentedPod? {
+        var receipt: RentedPod?
+        if let compute {
+            var starting = saved
+            starting.started = started
+            starting.budget = cap
+            starting.approvedHourlyRate = saved.hourlyRate
+            starting.resumeUnconfirmed = true
+            starting.pod = RentedPod(
+                id: pod.id,
+                status: "STARTING",
+                cost: saved.hourlyRate,
+                gpu: pod.gpu,
+                name: pod.name,
+                mounts: pod.mounts,
+                cloud: pod.cloud,
+                image: pod.image
+            )
+            try compute.store.update { $0.training = starting }
+            self.saved = starting
+            self.pod = starting.pod
+        }
+        do {
+            receipt = try await provider.start(id: pod.id)
+        } catch {
+            if Self.hostHasNoFreeGPU(error) {
+                if let compute {
+                    try compute.store.update { $0.training = saved }
+                    self.saved = saved
+                    self.pod = pod
+                }
+                restartBlockedByHost = true
+                throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
+                    + "Try again later, or rent another GPU and keep this one’s files.")
+            }
+            guard compute != nil || error is URLError || error is CancellationError else { throw error }
+        }
+        if receipt == nil {
+            let readback = try? await provider.status(id: pod.id)
+            receipt = readback?.id == pod.id ? readback : nil
+        }
+        return compute != nil && receipt?.isRunning != true ? nil : receipt
+    }
+
+    func resumeTrainingPod(
+        additionalAllowance: Double? = nil,
+        forPodID id: String? = nil,
+        approval: ComputeResumeApproval? = nil
+    ) async {
         await perform {
             guard let provider = self.provider, let pod = self.pod, !pod.isRunning,
                   id == nil || id == pod.id else {
@@ -203,33 +264,34 @@ extension GPUWorkspace {
             await self.refreshStoppedGPUCharges()
             guard var saved = self.saved, self.pod?.id == pod.id, !self.hasRunningPod,
                   self.runpodKeyFingerprint == fingerprint else { throw CancellationError() }
+            if let floor = self.compute?.store.records.replacementSpendFloor {
+                saved.accruedGPUCostUSD = max(floor, saved.accruedGPUCostUSD)
+            }
             let cap = try self.restartLimit(for: saved, additionalAllowance: additionalAllowance, confirmedPodID: id)
+            if let approval {
+                guard cap == approval.cap, self.idleMinutes == approval.idle,
+                      self.keepsRunningWhenIdle == approval.keepsRunning, fingerprint == approval.account else {
+                    throw StudioError.message("Review the updated spend and idle limits before starting.")
+                }
+                saved.hourlyRate = approval.rate
+            }
             self.restartBlockedByHost = false
             let started = self.billingDate()
-            var receipt: RentedPod?
-            do {
-                receipt = try await provider.start(id: pod.id)
-            } catch {
-                if Self.hostHasNoFreeGPU(error) {
-                    self.restartBlockedByHost = true
-                    throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
-                        + "Try again later, or rent another GPU and keep this one’s files.")
-                }
-                guard error is URLError || error is CancellationError else { throw error }
-            }
-            if receipt == nil {
-                let readback = try? await provider.status(id: pod.id)
-                receipt = readback?.id == pod.id ? readback : nil
-            }
+            let receipt = try await self.requestResume(provider, pod: pod, saved: saved, started: started, cap: cap)
             guard self.pod?.id == pod.id, let latest = self.saved, latest.pod.id == pod.id else {
                 throw StudioError.message("Check the start request for \(pod.id) in RunPod.")
             }
             saved = latest
+            saved.accruedGPUCostUSD = max(
+                saved.accruedGPUCostUSD,
+                self.compute?.store.records.replacementSpendFloor ?? 0
+            )
             if let receipt, !receipt.isRunning {
                 self.pod = receipt
                 self.persist()
                 throw StudioError.message("RunPod still reports this cloud GPU as \(receipt.status).")
             }
+            if receipt?.isRunning == true { saved.resumeUnconfirmed = nil }
             if !fingerprint.isEmpty { saved.runpodKey = fingerprint }
             saved.started = started
             saved.lastObservedRunningAt = started
@@ -261,16 +323,22 @@ extension GPUWorkspace {
             self.connectAgent(current)
             self.lastActivity = Date()
             self.persist()
+            if let compute = self.compute { try compute.store.update { $0.replacementSpendFloor = nil } }
             self.watch()
+            if let receipt { try await self.stopUnapprovedRate(receipt, provider: provider) }
             self.failure = nil
-            if self.runpodKeyFingerprint != fingerprint {
-                self.message = "Start was requested under the previously selected account. "
-                    + "Switch back to that account to manage this cloud GPU."
-            } else if receipt == nil {
-                self.message = "RunPod has not confirmed Start. ConceptStudio is checking whether this GPU is billing."
-            } else {
-                self.message = "Cloud GPU start requested. GPU billing resumes; its original workspace files are kept."
-            }
+            self.describeResume(fingerprint: fingerprint, confirmed: receipt != nil)
+        }
+    }
+
+    private func describeResume(fingerprint: String, confirmed: Bool) {
+        if runpodKeyFingerprint != fingerprint {
+            message = "Start was requested under the previously selected account. "
+                + "Switch back to that account to manage this cloud GPU."
+        } else if !confirmed {
+            message = "RunPod has not confirmed Start. ConceptStudio is checking whether this GPU is billing."
+        } else {
+            message = "Cloud GPU start requested. GPU billing resumes; its original workspace files are kept."
         }
     }
 }

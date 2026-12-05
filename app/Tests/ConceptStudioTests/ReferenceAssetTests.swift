@@ -452,7 +452,10 @@ extension ReferenceAssetTests {
     }
 
     @MainActor @Test func cloudBuildUploadsDownloadsAndStopsPodOnCancellation() async throws {
-        let session = makeTestSession()
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let session = makeTestSession(preferences: preferences)
+        let (workspace, transport, guardAgent) = try await referenceWorkspace(session, preferences: preferences)
         session.project = try await makeDemoProject()
         let project = try #require(session.project)
         defer { session.stopImageAnalysis(); try? FileManager.default.removeItem(at: project.directory) }
@@ -480,8 +483,7 @@ extension ReferenceAssetTests {
             ],
             logText: "[refasset] encoded 1/2 s0001.png (image)\n[refasset] complete violet"
         )
-        let workspace = session.gpu
-        workspace.pod = RentedPod(id: "pod-1", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
+        await agent.useGuard(guardAgent)
         workspace.agent = agent
         workspace.updateServiceState([AgentService(
             name: "build-reference-asset", state: "idle", groupAlive: false, available: true, supportsHFToken: true
@@ -500,28 +502,18 @@ extension ReferenceAssetTests {
             atPath: outcome.outputDirectory.appendingPathComponent("refpack/violet.safetensors").path
         ))
 
-        // A restarted or reassigned service cannot certify the old build. A cancelled start
-        // response may still have started our run; stop it only while it is still ours.
-        let replaced = FakeReferenceAssetAgent(outputs: [:], logText: "", reportedRun: "different-run")
-        workspace.agent = replaced
-        do {
-            _ = try await workspace.buildReferenceAsset(request, in: project.directory) { _ in }
-            Issue.record("A different run completed this build")
-        } catch {
-            #expect(error.localizedDescription.contains("no longer reports"))
-        }
-        for reportedRun in [nil, "different-run"] as [String?] {
-            let lostReply = FakeReferenceAssetAgent(
-                outputs: [:], logText: "", stayRunning: true, reportedRun: reportedRun, cancelStartReply: true
-            )
-            workspace.agent = lostReply
-            await #expect(throws: CancellationError.self) {
-                _ = try await workspace.buildReferenceAsset(request, in: project.directory) { _ in }
-            }
-            #expect(await lostReply.stops == (reportedRun == nil ? ["build-reference-asset"] : []))
-        }
+        #expect(session.compute.jobs.records.last?.state == .done)
+        #expect(session.compute.jobs.records.last?.remoteID == outcome.buildID)
 
+        try await checkReassignedReferenceAgent(
+            request,
+            in: project.directory,
+            matching: workspace,
+            transport: transport,
+            preferences: preferences
+        )
         let slowAgent = FakeReferenceAssetAgent(outputs: [:], logText: "[refasset] starting violet", stayRunning: true)
+        await slowAgent.useGuard(guardAgent)
         workspace.agent = slowAgent
         let concept = try Concept(trigger: "VIOLET", targetConcept: .facialIdentity)
         var cancelledFlag = false
@@ -533,10 +525,54 @@ extension ReferenceAssetTests {
             onCancelled: { cancelledFlag = true }
         )
         let task = try #require(maybeTask)
-        await slowAgent.waitUntilStarted()
+        try await waitUntil {
+            [.submitted, .running].contains(session.compute.jobs.records.last?.state) || !session.busy
+        }
+        try #require(await slowAgent.starts.contains { $0.service == "build-reference-asset" })
         task.cancel()
         await task.value
         #expect(await slowAgent.stops == ["build-reference-asset"] && cancelledFlag && !workspace.isBusy)
+    }
+
+    @MainActor private func referenceWorkspace(_ session: StudioSession, preferences: UserDefaults) async throws
+        -> (GPUWorkspace, any HTTPTransport, any PodAgent) {
+        let simulated = try await rentWatchdogPod(.secure, watchdogPodKey: true, preferences: preferences)
+        let workspace = simulated.0
+        let guardAgent = try #require(workspace.agent)
+        session.gpu = workspace
+        let grants = ComputeJobTests.withGrants()
+        session.compute.jobs.makeBookmark = grants.makeBookmark
+        session.compute.jobs.resolveBookmark = grants.resolveBookmark
+        return (workspace, simulated.1, guardAgent)
+    }
+
+    @MainActor private func checkReassignedReferenceAgent(
+        _ request: ReferenceAssetBuildRequest, in folder: URL, matching workspace: GPUWorkspace,
+        transport: any HTTPTransport, preferences: UserDefaults
+    ) async throws {
+        // A restarted or reassigned service cannot certify the old build. A cancelled start
+        // response may still have started our run; stop it only while it is still ours.
+        // These independent service-level failures intentionally have no rental owner.
+        let isolated = makeWorkspace(transport, preferences)
+        isolated.pod = workspace.pod
+        let replaced = FakeReferenceAssetAgent(outputs: [:], logText: "", reportedRun: "different-run")
+        isolated.agent = replaced
+        do {
+            _ = try await isolated.buildReferenceAsset(request, in: folder) { _ in }
+            Issue.record("A different run completed this build")
+        } catch {
+            #expect(error.localizedDescription.contains("no longer reports"))
+        }
+        for reportedRun in [nil, "different-run"] as [String?] {
+            let lostReply = FakeReferenceAssetAgent(
+                outputs: [:], logText: "", stayRunning: true, reportedRun: reportedRun, cancelStartReply: true
+            )
+            isolated.agent = lostReply
+            await #expect(throws: CancellationError.self) {
+                _ = try await isolated.buildReferenceAsset(request, in: folder) { _ in }
+            }
+            #expect(await lostReply.stops == (reportedRun == nil ? ["build-reference-asset"] : []))
+        }
     }
 
     @Test func podAgentClientSurfacesWatchdog409OnBuildReferenceAsset() async throws {

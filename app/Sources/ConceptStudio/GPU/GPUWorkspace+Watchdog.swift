@@ -126,14 +126,23 @@ extension GPUWorkspace {
         return max(0.0001, run.podSpendAtStart + max(0, cap - run.previousGPUCostUSD))
     }
 
+    var activeComputeServiceJob: ComputeJob? {
+        guard let pod else { return nil }
+        return computeJobs?.records.first {
+            $0.podID == pod.id && ($0.kind == .referenceBuild || $0.kind == .upscale) && $0.state.occupiesGPU
+        }
+    }
+
     var desiredWatchdogPolicy: PodWatchdogPolicy? {
         guard let pod, hasRunningPod, let saved, saved.budget.isFinite, saved.budget > 0 else { return nil }
         let hourlyRate = saved.hourlyRate.isFinite && saved.hourlyRate >= 0 ? saved.hourlyRate : 0
         let normalizedIdle = Self.normalizedIdleMinutes(idleMinutes)
         let previousObservation = (saved.lastObservedGPUCostUSD ?? 0)
             - hourlyRate * Double(Self.monitorIntervalSeconds) / 3600
-        let runCeiling = runStopAtPodSpend
-        let managedRunID = runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID
+        let serviceJob = activeComputeServiceJob
+        let runCeiling = serviceJob?.ceiling ?? runStopAtPodSpend
+        let managedRunID = serviceJob?
+            .remoteID ?? (runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID)
         return PodWatchdogPolicy(
             rentalBudgetUSD: saved.budget,
             runStopAtUSD: runCeiling ?? (managedRunID == nil ? saved.adoptedRunStopAtUSD : nil),

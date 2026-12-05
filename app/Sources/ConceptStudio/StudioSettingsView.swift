@@ -87,11 +87,14 @@ struct StudioSettingsView: View {
                             openWindow(id: "studio")
                             session.useDemo()
                         }
-                        .disabled(session.busy || session.gpu.hasRunningPod || session.gpu.isBusy)
+                        .disabled(session.busy || session.hasStoppableCloudWork || session.gpu.isBusy)
                         .help("Opens the example project with simulated services; no credentials or network are used.")
                     }
                 }.padding(24)
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComputeWindowFooter(session: session, context: "Settings") { openWindow(id: "studio") }
         }
         .tint(StudioStyle.accent)
         .frame(minWidth: 640, idealWidth: 720, minHeight: 560, idealHeight: 660)

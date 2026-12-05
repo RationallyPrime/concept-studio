@@ -310,6 +310,11 @@ actor UnreachableAgentTransport: HTTPTransport {
     }
 
     private func provider(_ request: URLRequest, url: URL) -> String {
+        if request.httpMethod == "GET", url.path().hasPrefix("/v2/pods/"), url.lastPathComponent != "test",
+           stoppedPods.contains(url.lastPathComponent) {
+            let id = JSONValue.string(url.lastPathComponent).pythonDumps()
+            return "{\"id\":\(id),\"status\":\"EXITED\",\"cost\":1,\"gpu\":{\"count\":1}}"
+        }
         if url.path().contains("catalog/gpus") {
             let community = communityOffered
                 ? #""community":true,"price":{"secure":1,"community":0.5},"maxCount":{"secure":4,"community":4},"#

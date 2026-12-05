@@ -152,6 +152,10 @@ struct RentedPod: Identifiable, Codable {
         !["EXITED", "ERROR", "TERMINATED"].contains(status)
     }
 
+    var mayBeBilling: Bool {
+        status != "EXITED" && status != "TERMINATED"
+    }
+
     var isFromThisApp: Bool {
         name.map(PodNaming.isFromThisApp) ?? false
     }

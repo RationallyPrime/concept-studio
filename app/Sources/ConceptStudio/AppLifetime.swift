@@ -13,6 +13,7 @@ struct StudioPrompt: Identifiable {
         var podWatchdogProtects = false
         var keepsRunningWhenIdle = false
         var spendIncludesReserve = false
+        var retainedStorage: String?
     }
 
     enum Kind {
@@ -132,6 +133,7 @@ struct StudioPrompt: Identifiable {
                     + "Reopen ConceptStudio to stop it."
             }
         }
+        if let storage = work.retainedStorage { text += "\n\n" + storage }
         return text
     }
 
@@ -221,14 +223,15 @@ extension StudioSession {
 
     func runningWork(for purpose: StudioClosePurpose) -> StudioPrompt.RunningWork {
         StudioPrompt.RunningWork(
-            hasRunningPod: gpu.hasRunningPod,
-            hourlyRate: gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
+            hasRunningPod: gpu.hasRunningPod || compute.hasRecoveryWork,
+            hourlyRate: compute.recoveryHourlyRate ?? gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
             spent: gpu.elapsedCost,
-            offerKeepRunning: purpose != .closeProject && gpu.hasRunningPod && !gpu.isBusy && !gpu.isStopping,
+            offerKeepRunning: purpose != .closeProject && (gpu.hasRunningPod || compute.hasRecoveryWork) && !compute
+                .isStarting && !gpu.isBusy && !gpu.isStopping,
             purpose: purpose,
             podWatchdogProtects: gpu.podWatchdogProtectsOffline,
             keepsRunningWhenIdle: gpu.keepsRunningWhenIdle,
-            spendIncludesReserve: gpu.unconfirmedSpendReserve > 0
+            spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
         )
     }
 
@@ -240,7 +243,9 @@ extension StudioSession {
             guard await ask(.discardCaptionDrafts(warning: warning)) == .confirm else { return nil }
         }
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
-        if gpu.hasRunningPod || busy || editing || chatGPT.isBusy || openRouter.isBusy || gpu.isBusy {
+        if gpu.hasRunningPod || compute
+            .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT
+            .isBusy || openRouter.isBusy || gpu.isBusy {
             switch await ask(.stopWork(runningWork(for: purpose))) {
             case .confirm: break
             case .alternate: decision = .keepRunning
@@ -262,17 +267,15 @@ extension StudioSession {
         return decision
     }
 
-    func confirmCockpitProjectReplacement() async -> Bool {
-        guard hasOpenFolder else { return true }
-        return await confirmCockpitClose(.closeProject, onKeepingH3: nil)
-    }
-
     private func confirmCockpitClose(
         _ purpose: StudioClosePurpose, onKeepingH3: ((H3CloseIdentity) -> Void)?
     ) async -> Bool {
         guard let cockpitPodRental, let identity = h3CloseIdentity else { return true }
+        let spend = cockpitPodRental.receipt?.observedSpendUSD
+            .map { " Estimated GPU spend: " + StudioMoney.format($0) + "." } ?? ""
+        let protection = cockpitPodRental.protectionSummary + spend + " " + compute.renderStorageCost + "."
         let choice = await ask(.stopCockpitPod(
-            purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate, protection: cockpitPodRental.protectionSummary
+            purpose: purpose, hourlyRate: cockpitPodRental.hourlyRate, protection: protection
         ))
         guard choice != .cancel else { return false }
         guard let current = h3CloseIdentity else { return true }
@@ -303,7 +306,7 @@ extension StudioSession {
     func consumeAutomaticWindowQuit() -> Bool {
         let approval = windowQuitApproval
         windowQuitApproval = nil
-        guard let approval, approval.automatic else { return false }
+        guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic else { return false }
         return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
             && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
     }
@@ -314,6 +317,12 @@ extension StudioSession {
         guard flushShots() else { return false }
         switch decision {
         case let .stop(discardingPendingResult):
+            guard !compute.isStarting else {
+                errorMessage = "Wait for the rental request to finish, then stop it in Compute."
+                return false
+            }
+            await compute.stopRecoveryPods()
+            guard !compute.hasRecoveryWork else { errorMessage = compute.problem ?? gpu.message; return false }
             if discardingPendingResult {
                 await leaveComputerRunning()
                 await gpu.stopEverything(discardingPendingResult: true)

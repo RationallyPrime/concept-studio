@@ -43,6 +43,7 @@ let package = Package(
             ],
             resources: [
                 .copy("Resources/Demo"), .process("Resources/OpenAI"), .copy("Resources/Training"),
+                .copy("Resources/compute_policy.py"),
                 .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)],
