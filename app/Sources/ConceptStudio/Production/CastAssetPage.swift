@@ -23,6 +23,13 @@ struct CastAssetPage: View {
     @State private var destination = ""
     @State private var progress = ""
     @State private var buildEntry: ReferenceLibraryEntry?
+    /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
+    /// from without changing the build record.
+    @State private var buildSheetClosings = 0
+    private struct BuildEntryKey: Equatable {
+        let build: ReferenceAssetRecord?
+        let closings: Int
+    }
 
     var body: some View {
         ScrollView {
@@ -48,20 +55,22 @@ struct CastAssetPage: View {
                 ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
             }) { cuts in savePictures(cuts: cuts.files) }
         }
-        .sheet(item: $buildAction) { action in
-            let restoring = action == .restore ? buildEntry : nil
-            ProjectReferenceEditor(
-                session: session, directory: project.directory, productionAsset: asset, entry: restoring,
-                restoration: restoring.map { ReferenceSourceRestoration(entry: $0, owner: nil, conceptConfig: nil) },
-                onBuild: refresh
-            )
-        }
-        .task(id: build) {
+        .sheet(item: $buildAction, onDismiss: { buildSheetClosings += 1 }, content: buildSheet)
+        .task(id: BuildEntryKey(build: build, closings: buildSheetClosings)) {
             buildEntry = await Task.detached(priority: .userInitiated) { [build, directory = project.directory] in
                 build.map { ReferenceLibraryEntry(asset: $0, in: directory) }
             }.value
         }
         .task(id: asset.adapterID) { loadDestination() }
+    }
+
+    private func buildSheet(_ action: BuildAction) -> some View {
+        let restoring = action == .restore ? buildEntry : nil
+        return ProjectReferenceEditor(
+            session: session, directory: project.directory, productionAsset: asset, entry: restoring,
+            restoration: restoring.map { ReferenceSourceRestoration(entry: $0, owner: nil, conceptConfig: nil) },
+            onBuild: refresh
+        )
     }
 
     private var adapterSection: some View {
