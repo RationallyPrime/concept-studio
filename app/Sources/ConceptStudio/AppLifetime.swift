@@ -322,7 +322,13 @@ extension StudioSession {
                 return false
             }
             await compute.stopRecoveryPods()
-            guard !compute.hasRecoveryWork else { errorMessage = compute.problem ?? gpu.message; return false }
+            guard !compute.hasRecoveryWork else {
+                // Unresolved recovery work, such as a failed compute.json write, keeps the project open, but the
+                // identified training GPU still gets its stop request.
+                await stopTrainingWork(discardingPendingResult: discardingPendingResult)
+                errorMessage = compute.problem ?? gpu.message
+                return false
+            }
             if discardingPendingResult {
                 await leaveComputerRunning()
                 await gpu.stopEverything(discardingPendingResult: true)
