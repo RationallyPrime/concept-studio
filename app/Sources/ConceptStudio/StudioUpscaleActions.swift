@@ -32,15 +32,14 @@ extension StudioSession {
         perform("Upscaling \(inputs.count) on the cloud GPU…") {
             let runFolder = project.upscaledDirectory.appendingPathComponent(UUID().uuidString.lowercased())
             do {
-                let outcome = try await self.gpu.upscale(inputs, model: model, target: target, into: runFolder) {
-                    self.message = $0
-                }
-                try self.recordUpscale(
-                    outcome,
-                    in: project.directory,
-                    runFolder: runFolder,
-                    model: model,
-                    target: target
+                _ = try await self.gpu.upscale(
+                    inputs, model: model, target: target, into: runFolder,
+                    record: { outcome in
+                        try self.recordUpscale(
+                            outcome, in: project.directory, runFolder: runFolder, model: model, target: target
+                        )
+                    },
+                    progress: { self.message = $0 }
                 )
             } catch is ComputeJobWaiting { self.message = "Upscale queued in Compute." }
         }
@@ -56,12 +55,15 @@ extension StudioSession {
         var state = ProjectMediaState.load(in: origin)
         let created = Date()
         for (sampleID, url) in outcome.results.sorted(by: { $0.key < $1.key }) {
-            if let previous = state.pendingUpscales.first(where: { $0.sourceID == sampleID }) {
+            let resultPath = "upscaled/\(runFolder.lastPathComponent)/\(url.lastPathComponent)"
+            // Collecting the same job again records the same file; only a different earlier result is replaced.
+            if let previous = state.pendingUpscales.first(where: { $0.sourceID == sampleID }),
+               previous.resultPath != resultPath {
                 try? FileManager.default.removeItem(at: previous.resultURL(in: origin))
             }
             state.pendingUpscales.removeAll { $0.sourceID == sampleID }
             state.pendingUpscales.append(PendingUpscale(
-                sourceID: sampleID, resultPath: "upscaled/\(runFolder.lastPathComponent)/\(url.lastPathComponent)",
+                sourceID: sampleID, resultPath: resultPath,
                 model: model, shortSide: target.shortSide, created: created
             ))
         }

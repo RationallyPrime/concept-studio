@@ -60,15 +60,20 @@ extension StudioSession {
             )
         case let .reference(request):
             guard let runID = job.remoteID else { throw StudioError.message("The build has no run ID.") }
-            let outcome = try await gpu.buildReferenceAsset(request, in: origin, runID: runID) { self.message = $0 }
-            try recordReferenceBuild(outcome, request: request, in: origin)
+            _ = try await gpu.buildReferenceAsset(
+                request, in: origin, runID: runID,
+                record: { try self.recordReferenceBuild($0, request: request, in: origin) },
+                progress: { self.message = $0 }
+            )
         case let .upscale(inputs, model, target, folder):
             guard project?.directory.standardizedFileURL == origin.standardizedFileURL else {
                 throw StudioError.message("Open this dataset to attach the restored versions to its originals.")
             }
-            let outcome = try await gpu
-                .upscale(inputs, model: model, target: target, into: folder) { self.message = $0 }
-            try recordUpscale(outcome, in: origin, runFolder: folder, model: model, target: target)
+            _ = try await gpu.upscale(
+                inputs, model: model, target: target, into: folder,
+                record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
+                progress: { self.message = $0 }
+            )
         case let .render(_, _, external, _):
             let rental = compute.rental
             guard let endpoint = external ?? rental.readyURL else {

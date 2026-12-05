@@ -67,8 +67,11 @@ extension GPUWorkspace {
     /// Uploads `inputs` under neutral names, runs `upscale-media` on one GPU and downloads each result into
     /// `folder`, checked against the SHA-256 the agent lists. The cloud GPU counts as busy throughout, so the
     /// idle stop waits and the Cloud GPU screen starts nothing else.
+    /// `record` saves the outcome into its project; the job is marked done only after it succeeds, so an
+    /// interrupted or failed save leaves the job collecting and recoverable from Compute.
     func upscale(
         _ inputs: [UpscaleInput], model: UpscaleModel, target: UpscaleTarget, into folder: URL,
+        record: @MainActor (UpscaleOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> UpscaleOutcome {
         guard !inputs.isEmpty else { return UpscaleOutcome() }
@@ -122,6 +125,7 @@ extension GPUWorkspace {
         try updateComputeJob(job, .collecting)
         let outcome = try await collectUpscale(inputs, runID: runID, into: folder, agent: agent, progress: progress)
         try requireCurrentAgentStart(revision)
+        try record(outcome)
         try updateComputeJob(
             job,
             outcome.results.isEmpty ? .failed : .done,

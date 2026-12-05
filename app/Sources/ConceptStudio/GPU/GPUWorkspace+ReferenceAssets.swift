@@ -155,6 +155,7 @@ extension GPUWorkspace {
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
         runID: String = GPUWorkspace.referenceBuildID(),
+        record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
@@ -191,6 +192,7 @@ extension GPUWorkspace {
             runID: runID, slug: request.slug, projectDirectory: projectDirectory, agent: agent, progress: progress
         )
         try requireCurrentAgentStart(revision)
+        try record(outcome) // the job stays collecting, and recoverable, until the project knows the build
         try updateComputeJob(job, .done, detail: outcome.relativeDirectory)
         return outcome
     }
@@ -535,23 +537,32 @@ extension StudioSession {
                     copying.cancel()
                 }
                 try Task.checkCancellation()
+                var recorded: BuiltReferenceAsset?
                 let outcome = try await self.gpu.buildReferenceAsset(
-                    staged, in: destination, runID: buildID
-                ) { line in
-                    self.message = line
-                    onProgress(line)
-                }
+                    staged, in: destination, runID: buildID,
+                    record: { outcome in
+                        let built = BuiltReferenceAsset(
+                            buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
+                            relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
+                        )
+                        recorded = built
+                        if let trigger = request.trigger, self.project?.directory == destination {
+                            self.updateProjectState { state in
+                                state.referenceConfigs[trigger] = request.config
+                                state.builtReferenceAssets.append(built)
+                            }
+                        }
+                    },
+                    progress: { line in
+                        self.message = line
+                        onProgress(line)
+                    }
+                )
                 completed = true
-                let built = BuiltReferenceAsset(
+                let built = recorded ?? BuiltReferenceAsset(
                     buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
                     relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
                 )
-                if let trigger = request.trigger, self.project?.directory == destination {
-                    self.updateProjectState { state in
-                        state.referenceConfigs[trigger] = request.config
-                        state.builtReferenceAssets.append(built)
-                    }
-                }
                 settled = true
                 self.message = "Built reference asset \(built.slug)."
                 onSuccess(built)
