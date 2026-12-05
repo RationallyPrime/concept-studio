@@ -60,7 +60,9 @@ extension StudioSession {
         guard same || !refuseWhileComputerBusy(
             "Finish the current cloud GPU action or Stop everything before changing projects.", opensProject: true
         ) else { return }
+        let startedFromSheet = showingNewScene && sceneName != nil
         whenConfirmed(same ? nil : discardDraftsConfirmation) {
+            guard !startedFromSheet || self.showingNewScene else { return }
             self.perform(sceneName == nil ? "Creating your production…" : "Starting your scene…") {
                 let scoped = directory.startAccessingSecurityScopedResource()
                 defer { if scoped { directory.stopAccessingSecurityScopedResource() } }

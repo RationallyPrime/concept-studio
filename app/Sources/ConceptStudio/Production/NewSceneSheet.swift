@@ -68,7 +68,8 @@ struct NewSceneSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { session.showingNewScene = false }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { session.showingNewScene = false }
+                    .keyboardShortcut(.cancelAction).disabled(session.busy)
                 Button("Start scene") {
                     if let selection {
                         session.startScene(named: name, in: selection.url, creatingProduction: selection.project == nil)
@@ -80,6 +81,7 @@ struct NewSceneSheet: View {
             }
         }
         .padding(24).frame(width: 500)
+        .interactiveDismissDisabled(session.busy)
         .onAppear { loadChoices() }
     }
 
