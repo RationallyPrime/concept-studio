@@ -11,7 +11,14 @@ struct CastAssetPage: View {
 
     @State private var editing = false
     @State private var reviewing = false
-    @State private var addingSources = false
+    private enum BuildAction: String, Identifiable {
+        case prepare, restore
+        var id: Self {
+            self
+        }
+    }
+
+    @State private var buildAction: BuildAction?
     @State private var pictureFiles: [URL] = []
     @State private var destination = ""
     @State private var progress = ""
@@ -41,10 +48,11 @@ struct CastAssetPage: View {
                 ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
             }) { cuts in savePictures(cuts: cuts.files) }
         }
-        .sheet(isPresented: $addingSources) {
+        .sheet(item: $buildAction) { action in
+            let restoring = action == .restore ? buildEntry : nil
             ProjectReferenceEditor(
-                session: session, directory: project.directory, productionAsset: asset, entry: buildEntry,
-                restoration: buildEntry.map { ReferenceSourceRestoration(entry: $0, owner: nil, conceptConfig: nil) },
+                session: session, directory: project.directory, productionAsset: asset, entry: restoring,
+                restoration: restoring.map { ReferenceSourceRestoration(entry: $0, owner: nil, conceptConfig: nil) },
                 onBuild: refresh
             )
         }
@@ -110,7 +118,7 @@ struct CastAssetPage: View {
                 Text("RefPack \(buildEntry.refPackTokens) tokens · RefMod \(buildEntry.refModTokens) tokens")
                     .monospacedDigit()
                 if let request = buildEntry.rebuildRequest {
-                    Button("Rebuild on GPU pod") {
+                    Button("Rebuild with saved source media") {
                         session.buildReferenceAsset(
                             request, in: project.directory, onProgress: { progress = $0 },
                             onSuccess: { _ in progress = ""; refresh() },
@@ -120,12 +128,12 @@ struct CastAssetPage: View {
                     }.disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
                 } else {
                     Text("The build is missing source media. Add its original files to rebuild.")
-                    Button("Add source media…") { addingSources = true }
+                    Button("Restore missing source media…") { buildAction = .restore }
                 }
-            } else {
-                Button("Prepare reference build…") { addingSources = true }
-                    .disabled(session.busy)
             }
+            Button(buildEntry == nil ? "Prepare reference build…" : "Prepare new reference build…") {
+                buildAction = .prepare
+            }.disabled(session.busy)
             if !progress.isEmpty { ProgressView(progress) }
             if let rate = session.gpu.referenceAssetHourlyRate {
                 Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).").font(.caption)

@@ -7,7 +7,8 @@ struct CastAssetCopySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var source: URL?
     @State private var assets: [ProductionAsset] = []
-    @State private var builds: [ReferenceAssetRecord] = []
+    @State private var builds: [ReferenceLibraryEntry] = []
+    @State private var destinationBuilds: [ReferenceLibraryEntry] = []
     @State private var selection: UUID?
     @State private var working = false
     @State private var errorText = ""
@@ -47,13 +48,17 @@ struct CastAssetCopySheet: View {
                 if slug != selected.slug {
                     StudioNotice("“\(selected.slug)” is in use. The separate copy will use “\(slug)”.")
                 }
-                if let imported = builds.first(where: { $0.slug == selected.slug }),
-                   let local = ProjectReferenceLibrary.records(in: project.directory).first(where: {
-                       $0.slug == selected.slug && $0.role == imported.role
-                   }), let existing = project.assets.first(where: { $0.slug == local.slug }),
-                   ProjectReferenceLibrary.canUpdate(local, from: imported) {
-                    Text("Updating the existing build keeps its asset and shot bindings.")
-                    Button("Update existing build") { update(imported, for: existing) }
+                if let imported = builds.first(where: { $0.id == selected.slug }),
+                   let local = destinationBuilds.first(where: {
+                       $0.id == selected.slug && $0.asset.role == imported.asset.role
+                   }), let existing = project.assets.first(where: { $0.slug == local.id }) {
+                    if local.canRestoreSources(from: imported) {
+                        Text("The source has the original media for this build.")
+                        Button("Import source media") { update(imported.asset, for: existing) }
+                    } else if ProjectReferenceLibrary.canUpdate(local.asset, from: imported.asset) {
+                        Text("Updating the existing build keeps its asset and shot bindings.")
+                        Button("Update existing build") { update(imported.asset, for: existing) }
+                    }
                 }
             }
             if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
@@ -70,7 +75,8 @@ struct CastAssetCopySheet: View {
     }
 
     private func chooseFolder() {
-        guard let url = ProjectAccess.chooseFolder(prompt: "Choose source") else { return }
+        guard let destination = session.production?.directory,
+              let url = ProjectAccess.chooseFolder(prompt: "Choose source") else { return }
         source = url
         selection = nil
         assets = []
@@ -86,8 +92,11 @@ struct CastAssetCopySheet: View {
             let kind = try ProjectFolderKind.identify(at: url)
             if kind == .production { assets = try ProductionProject.open(at: url).assets }
             guard kind != nil else { throw StudioError.message("Choose a production or adapter folder.") }
-            builds = ProjectReferenceLibrary.records(in: url)
-            for build in builds where !assets.contains(where: { $0.slug == build.slug }) {
+            builds = ProjectReferenceLibrary.records(in: url).map { ReferenceLibraryEntry(asset: $0, in: url) }
+            destinationBuilds = ProjectReferenceLibrary.records(in: destination).map {
+                ReferenceLibraryEntry(asset: $0, in: destination)
+            }
+            for build in builds.map(\.asset) where !assets.contains(where: { $0.slug == build.slug }) {
                 assets.append(ProductionAsset(
                     assetID: UUID(),
                     slug: build.slug,
@@ -102,7 +111,7 @@ struct CastAssetCopySheet: View {
 
     private func copy() {
         guard let project = session.production, let selected, let source else { return }
-        let build = builds.first { $0.slug == selected.slug }
+        let build = builds.first { $0.id == selected.slug }?.asset
         working = true
         Task {
             defer { working = false }

@@ -73,8 +73,7 @@ struct ReferenceImportSheet: View {
     private func collisionOptions(for source: ReferenceLibraryEntry, existing: ReferenceLibraryEntry) -> some View {
         let asset = source.asset
         let newer = ProjectReferenceLibrary.canUpdate(existing.asset, from: asset)
-        let canRestore = ProjectReferenceLibrary.sameBuild(existing.asset, as: asset)
-            && existing.rebuildRequest == nil && source.rebuildRequest != nil
+        let canRestore = existing.canRestoreSources(from: source)
         let explanation = if newer {
             "Updating keeps the slug and uses this newer build in existing Shots bindings."
         } else if canRestore {
