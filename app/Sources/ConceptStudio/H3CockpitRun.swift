@@ -74,7 +74,9 @@ final class H3CockpitRun {
             try setGraph(H3CockpitGraph.bundled())
             if FileManager.default.fileExists(atPath: settingsURL.path),
                let stored = try JSONValue(parsing: Data(contentsOf: settingsURL)).objectValue {
-                edits = Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
+                edits = H3CockpitControlMigration.migrate(
+                    Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
+                )
             }
             let source = edits["defaultSource"]?.stringValue
             let preset = source == "project" ? projectPresetURL : graphURL
@@ -145,10 +147,10 @@ final class H3CockpitRun {
         project.appendingPathComponent(".conceptstudio/cockpit/preset.json")
     }
 
-    func installGraph(_ source: URL) {
+    func installGraph(_ sources: [URL]) {
         guard !working, !hasPending, !demo else { return }
         do {
-            try setGraph(H3CockpitGraph.install(from: source, to: projectPresetURL))
+            try setGraph(H3CockpitGraph.install(from: sources, to: projectPresetURL))
             edits = ["defaultSource": .string("project")]
             try persistEdits()
             problem = ""
@@ -415,7 +417,8 @@ extension H3CockpitRun {
 
     var branches: Set<H3CockpitGraph.Branch> {
         Set(H3CockpitGraph.Branch.allCases.filter { branch in
-            edits[branch.rawValue]?.boolValue ?? H3CockpitGraph.defaultBranches.contains(branch)
+            edits[branch.rawValue]?.boolValue ?? (graph?.savedBranches ?? H3CockpitGraph.defaultBranches)
+                .contains(branch)
         })
     }
 
@@ -494,14 +497,14 @@ extension H3CockpitRun {
         case "127.scene": if let text = value.stringValue { inputs?.scene = text }
         case "18.seconds": if let seconds = value.doubleValue { inputs?.seconds = seconds }
         case "27.shot_count": if let count = value.intValue { inputs?.shotCount = count }
-        case "29.value": if let seed = value.intValue { inputs?.seed = seed }
+        case "15.seed": if let seed = value.intValue { inputs?.seed = seed }
         default: break
         }
     }
 
     private func advanceCounters(for stage: H3CockpitGraph.Stage) {
         guard stage != .gptImageOnly else { return }
-        let keys = [("seedBehavior", "29.value"), ("crfBehavior", "31.value"), ("runNumberBehavior", "15.run_number")]
+        let keys = [("seedBehavior", "15.seed"), ("crfBehavior", "15.crf"), ("runNumberBehavior", "15.run_number")]
         for (behavior, id) in keys {
             guard behavior != "seedBehavior" || stage.generates,
                   let policy = value(forID: behavior)?.stringValue, policy != "fixed",

@@ -65,13 +65,13 @@ struct H3CockpitGraph: Sendable {
     }
 
     enum Branch: String, CaseIterable, Codable, Sendable {
-        case manualPrompts, flexAttention, sageAttention, sparseAttention, feta, nag, refMods, int8Backend
+        case manualPrompts, flexAttention, sageAttention, sparseAttention, feta, nag, int8Backend
         case startFrame, endFrame, reference1, reference2, reference3, reference4, controlVideo, externalAudio
         case notifications, generationPreview, enhancementPreview, gptImage
     }
 
     static let defaultBranches: Set<Branch> = [
-        .sparseAttention, .feta, .notifications, .generationPreview, .enhancementPreview,
+        .sparseAttention, .feta, .nag, .notifications, .generationPreview, .enhancementPreview,
     ]
     static let secondsRange = 2.0 ... 33.0
     static let shotCountRange = 1 ... 3
@@ -86,7 +86,7 @@ struct H3CockpitGraph: Sendable {
     private static let sceneInput = H3CockpitFieldAddress(node: "127", input: "scene")
     private static let secondsInput = H3CockpitFieldAddress(node: "18", input: "seconds")
     private static let shotCountInput = H3CockpitFieldAddress(node: "27", input: "shot_count")
-    private static let seedInput = H3CockpitFieldAddress(node: "29", input: "value")
+    private static let seedInput = H3CockpitFieldAddress(node: "15", input: "seed")
 
     private struct Template: Sendable {
         let base: JSONObject
@@ -112,54 +112,160 @@ struct H3CockpitGraph: Sendable {
         })
     }
 
+    static func link(_ value: JSONValue) -> String? {
+        guard let parts = value.arrayValue, parts.count == 2,
+              let socket = parts[1].intValue, socket >= 0 else { return nil }
+        return parts[0].stringValue
+    }
+
     let defaults: Inputs
+    /// The switches the graph was saved with: what its export ran. Project edits override them.
+    let savedBranches: Set<Branch>
     private let graph: JSONObject
+    private let optional: JSONObject
     private let template: Template
 
     static func bundled() throws -> Self {
         let template = try resource.get()
-        return try Self(graph: template.base, template: template)
+        return try Self(
+            graph: template.base,
+            optional: template.optional,
+            branches: defaultBranches,
+            template: template
+        )
     }
 
     static func load(from url: URL = fileURL) throws -> Self {
         try Self(data: Data(contentsOf: url))
     }
 
-    static func install(from source: URL, to destination: URL = fileURL) throws -> Self {
-        let hasAccess = source.startAccessingSecurityScopedResource()
-        defer {
-            if hasAccess { source.stopAccessingSecurityScopedResource() }
+    /// Installs an API export, optionally with the workflow saved beside it for the settings of bypassed nodes.
+    static func install(from sources: [URL], to destination: URL = fileURL) throws -> Self {
+        var documents: [JSONObject] = []
+        var raw = Data()
+        for source in sources {
+            let hasAccess = source.startAccessingSecurityScopedResource()
+            defer {
+                if hasAccess { source.stopAccessingSecurityScopedResource() }
+            }
+            raw = try Data(contentsOf: source)
+            guard let document = (try? JSONValue(parsing: raw))?.objectValue else {
+                throw StudioError.message("\(source.lastPathComponent) is not a ComfyUI JSON file.")
+            }
+            documents.append(document)
         }
-        let data = try Data(contentsOf: source)
+        let workflows = documents.filter { H3CockpitWorkflow($0) != nil }
+        let exports = documents.filter { H3CockpitWorkflow($0) == nil }
+        guard exports.count == 1, workflows.count <= 1 else {
+            throw StudioError.message("Choose one H3 Cockpit API export, and optionally the workflow saved with it.")
+        }
+        let data = workflows.isEmpty ? raw : JSONValue.object([
+            "prompt": .object(exports[0]), "workflow": .object(workflows[0]),
+        ]).pythonDumpsData()
         let graph = try Self(data: data)
         try AtomicFile.write(data, to: destination)
         return graph
     }
 
-    init(data: Data) throws {
-        let template = try Self.resource.get()
-        let invalidGraph = StudioError.message("Choose the 31-node H3 Cockpit API JSON export.")
-        guard let graph = (try? JSONValue(parsing: data))?.objectValue,
-              graph.count == template.base.count else { throw invalidGraph }
-        for (id, original) in template.base.pairs {
-            guard original.objectValue?["class_type"] == graph[id]?.objectValue?["class_type"],
-                  let source = graph[id]?.objectValue?["inputs"]?.objectValue,
-                  let baseline = original.objectValue?["inputs"]?.objectValue,
-                  source.pairs.filter({ Self.link($0.value) != nil }).map(\.key).sorted() ==
-                  baseline.pairs.filter({ Self.link($0.value) != nil }).map(\.key).sorted(),
-                  baseline.pairs.allSatisfy({ Self.link($0.value) == nil || source[$0.key] == $0.value })
-            else { throw invalidGraph }
-        }
-        try self.init(graph: graph, template: template)
+    static func install(from source: URL, to destination: URL = fileURL) throws -> Self {
+        try install(from: [source], to: destination)
     }
 
-    private init(graph: JSONObject, template: Template) throws {
+    /// Reads the settings of an H3 Cockpit API export. The app keeps its own wiring and stage switches, so nodes the
+    /// export bypassed keep the built-in values and links in the export are ignored.
+    init(data: Data) throws {
+        let template = try Self.resource.get()
+        let invalidGraph = StudioError.message("Choose the H3 Cockpit API JSON export (Export (API) in ComfyUI).")
+        guard let document = (try? JSONValue(parsing: data))?.objectValue else { throw invalidGraph }
+        let source = H3CockpitControlMigration.migrate(export: document["prompt"]?.objectValue ?? document)
+            { template.base[$0] ?? template.optional[$0] }
+        let workflow = document["workflow"]?.objectValue.flatMap(H3CockpitWorkflow.init)
+        guard ["15", "71"].allSatisfy({ source[$0]?.objectValue?["class_type"] == template.base[$0]?
+                .objectValue?["class_type"] }) else { throw invalidGraph }
+        var base = template.base
+        var optional = template.optional
+        for (id, node) in source.pairs {
+            guard let inputs = node.objectValue?["inputs"]?.objectValue else { throw invalidGraph }
+            let className = node.objectValue?["class_type"]
+            if let original = base[id]?.objectValue {
+                guard original["class_type"] == className else { throw Self.mismatch(id, original) }
+                base[id] = .object(Self.merge(inputs, into: original))
+            } else if let original = optional[id]?.objectValue {
+                guard original["class_type"] == className else { throw Self.mismatch(id, original) }
+                optional[id] = .object(Self.merge(inputs, into: original))
+            }
+        }
+        // The API export leaves out bypassed nodes; their settings come from the workflow saved with it.
+        if let workflow {
+            for (id, node) in template.base.pairs where source[id] == nil {
+                if let original = node.objectValue, let inputs = workflow.inputs(for: id, matching: original) {
+                    base[id] = .object(Self.merge(inputs, into: original))
+                }
+            }
+            for (id, node) in template.optional.pairs where source[id] == nil {
+                if let original = node.objectValue, let inputs = workflow.inputs(for: id, matching: original) {
+                    optional[id] = .object(Self.merge(inputs, into: original))
+                }
+            }
+        }
+        try self.init(
+            graph: base,
+            optional: optional,
+            branches: Self.branches(in: source, guidance: base["300"]),
+            template: template
+        )
+    }
+
+    /// What an API export ran: it holds only the nodes that were not bypassed.
+    private static func branches(in export: JSONObject, guidance: JSONValue?) -> Set<Branch> {
+        let ran: [(Branch, String)] = [
+            (.flexAttention, "52"), (.sageAttention, "215:205"), (.int8Backend, "206"), (.startFrame, "88"),
+            (.endFrame, "90"), (.reference1, "92"), (.reference2, "94"), (.reference3, "96"), (.reference4, "98"),
+            (.controlVideo, "102"), (.externalAudio, "106"), (.notifications, "87"), (.generationPreview, "190"),
+            (.enhancementPreview, "191"), (.gptImage, "111"),
+        ]
+        var branches = Set(ran.filter { export[$0.1] != nil }.map(\.0))
+        if export["127"] == nil { branches.insert(.manualPrompts) }
+        // A bypassed Guidance node ran none of its passes, whatever its saved settings say.
+        let settings = export["300"] == nil ? nil : guidance?.objectValue?["inputs"]?.objectValue
+        if settings?["sparse_attention"]?.stringValue == "sol-attn" { branches.insert(.sparseAttention) }
+        if settings?["feta"]?.boolValue == true { branches.insert(.feta) }
+        if settings?["nag"]?.boolValue == true { branches.insert(.nag) }
+        return branches
+    }
+
+    private init(graph: JSONObject, optional: JSONObject, branches: Set<Branch>, template: Template) throws {
         guard let defaults = Self.form(in: graph) else {
             throw StudioError.message("The Cockpit workflow needs usable scene, duration, shot count and seed values.")
         }
         self.defaults = defaults
         self.graph = graph
+        self.optional = optional
+        savedBranches = branches
         self.template = template
+    }
+
+    private static func mismatch(_ id: String, _ original: JSONObject) -> StudioError {
+        let expected = original["class_type"]?.stringValue ?? "node"
+        return StudioError.message("Node \(id) in this export is not the \(expected) the Cockpit expects.")
+    }
+
+    /// Widget values from the export replace the built-in ones; the built-in links stay. A dynamic choice from the
+    /// export brings its own dependent values.
+    private static func merge(_ inputs: JSONObject, into original: JSONObject) -> JSONObject {
+        var merged = original["inputs"]?.objectValue ?? [:]
+        let values = inputs.pairs.filter { link($0.value) == nil && merged[$0.key].flatMap(link) == nil }
+        for (key, _) in values where !key.contains(".") {
+            for existing in merged.keys where existing.hasPrefix(key + ".") {
+                merged[existing] = nil
+            }
+        }
+        for (key, value) in values {
+            merged[key] = value
+        }
+        var node = original
+        node["inputs"] = .object(merged)
+        return node
     }
 
     private static func form(in graph: JSONObject) -> Inputs? {
@@ -170,7 +276,7 @@ struct H3CockpitGraph: Sendable {
         return Inputs(scene: scene, seconds: seconds, shotCount: shotCount, seed: seed)
     }
 
-    private static func value(at address: H3CockpitFieldAddress, in graph: JSONObject) -> JSONValue? {
+    static func value(at address: H3CockpitFieldAddress, in graph: JSONObject) -> JSONValue? {
         graph[address.node]?.objectValue?["inputs"]?.objectValue?[address.input]
     }
 
@@ -199,7 +305,7 @@ struct H3CockpitGraph: Sendable {
     }
 
     private func initialValue(at address: H3CockpitFieldAddress) -> JSONValue? {
-        Self.value(at: address, in: graph) ?? Self.value(at: address, in: template.optional)
+        Self.value(at: address, in: graph) ?? Self.value(at: address, in: optional)
     }
 
     private func dynamicField(at address: H3CockpitFieldAddress) -> (H3CockpitFieldAddress, String)? {
@@ -220,11 +326,7 @@ struct H3CockpitGraph: Sendable {
         overrides: Overrides = [:]
     ) throws -> JSONObject {
         var prompt = patchForm(inputs)
-        if stage == .all, branches == Self.defaultBranches, overrides.isEmpty {
-            try inputs.validate()
-            return prompt.nodes
-        }
-        for (id, node) in template.optional.pairs {
+        for (id, node) in optional.pairs {
             prompt.nodes[id] = node
         }
         let outputs = configureWiring(in: &prompt, stage: stage, branches: branches, overrides: overrides)
@@ -249,8 +351,7 @@ struct H3CockpitGraph: Sendable {
         in prompt: inout Draft, stage: Stage, branches: Set<Branch>, overrides: Overrides
     ) -> [String] {
         if stage == .gptImageOnly { return [stage.outputNodeID, "112"] }
-        let continuity = value(at: .init(node: "27", input: "continuity"), overrides: overrides)?.stringValue
-        configureMedia(in: &prompt, stage: stage, branches: branches, oneTake: continuity == "one take")
+        configureMedia(in: &prompt, stage: stage, branches: branches)
         if stage.generates || stage.enhances { configureEngine(in: &prompt, stage: stage, branches: branches) }
         if stage.enhances { prompt.connect("81", "run", from: stage.generates ? "71" : "15") }
         if stage.assembles {
@@ -341,26 +442,26 @@ struct H3CockpitGraph: Sendable {
 
 private extension H3CockpitGraph {
     func configureEngine(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
-        var beforeSpeed = "155"
         if branches.contains(.int8Backend) {
-            prompt.connect("206", "model", from: beforeSpeed)
-            beforeSpeed = "206"
+            prompt.connect("206", "model", from: "155")
+            prompt.connect("192", "model", from: "206")
+        } else {
+            prompt.connect("192", "model", from: "155")
         }
-        if branches.contains(.refMods) {
-            prompt.connect("192", "model", from: beforeSpeed)
-            beforeSpeed = "192"
-        }
-        prompt.connect("49", "model", from: beforeSpeed)
+        prompt.connect("49", "model", from: "192")
         var engine = "50"
-        for (branch, node) in [
-            (Branch.sageAttention, "215:205"),
-            (.sparseAttention, "216:51"),
-            (.flexAttention, "52"),
-            (.nag, "218"),
-            (.feta, "217"),
-        ] where branches.contains(branch) {
-            prompt.connect(node, "model", from: engine)
-            engine = node
+        if branches.contains(.sageAttention) {
+            prompt.connect("215:205", "model", from: engine)
+            engine = "215:205"
+        }
+        prompt.connect("300", "model", from: engine)
+        prompt.set("300", "sparse_attention", .string(branches.contains(.sparseAttention) ? "sol-attn" : "off"))
+        prompt.set("300", "feta", .bool(branches.contains(.feta)))
+        prompt.set("300", "nag", .bool(branches.contains(.nag)))
+        engine = "300"
+        if branches.contains(.flexAttention) {
+            prompt.connect("52", "model", from: engine)
+            engine = "52"
         }
         if stage.enhances {
             prompt.connect("191", "model", from: engine)
@@ -380,21 +481,23 @@ private extension H3CockpitGraph {
         (.reference1, "92"), (.reference2, "94"), (.reference3, "96"), (.reference4, "98"),
     ]
 
-    func configureMedia(in prompt: inout Draft, stage: Stage, branches: Set<Branch>, oneTake: Bool) {
+    func configureMedia(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
         if stage.generates {
+            // MMH3 • References carries the scene's frames and pictures to Generate and the prompt writer.
+            // As in the v4 workflow, the writer and Generate also take them on their own sockets.
             if branches.contains(.startFrame) {
-                prompt.connect("71", "first_frame", from: "88")
-                prompt.connect("127", "start_frame", from: "88")
+                for (node, socket) in [("192", "start_frame"), ("127", "start_frame"), ("71", "first_frame")] {
+                    prompt.connect(node, socket, from: "88")
+                }
             }
             if branches.contains(.endFrame) {
-                prompt.connect("71", "last_frame_1", from: "90")
+                prompt.connect("192", "end_frame", from: "90")
                 prompt.connect("127", "end_frame", from: "90")
             }
-        }
-        for (index, reference) in Self.references.enumerated() where branches.contains(reference.0) {
-            let socket = "reference_\(index + 1)"
-            if oneTake { prompt.connect("27", socket, from: reference.1) }
-            if stage.generates { prompt.connect("127", socket, from: reference.1) }
+            for (index, reference) in Self.references.enumerated() where branches.contains(reference.0) {
+                prompt.connect("192", "picture_\(index + 1)", from: reference.1)
+                prompt.connect("127", "reference_\(index + 1)", from: reference.1)
+            }
         }
         if branches.contains(.externalAudio) { prompt.connect(Self.assemblyNodeID, "external_audio", from: "106") }
     }
@@ -433,25 +536,29 @@ private extension H3CockpitGraph {
             return
         }
         let continuity = H3CockpitFieldAddress(node: "27", input: "continuity")
-        if branches.contains(.reference1) || branches.contains(.refMods) || overrides[continuity] != nil {
+        let refMods = Self.activeRefModNames(in: prompt)
+        if branches.contains(.reference1) || !refMods.isEmpty || overrides[continuity] != nil {
             let mode = prompt.value(continuity)?.stringValue ?? "relay"
+            // Pictures now reach the writer through MMH3 • References, not the Long take.
             let context: JSONObject = [
                 "continuity": .string(mode),
-                "take_references": .bool(mode == "one take" && branches.contains(.reference1)),
-                "refmods": .array(branches.contains(.refMods) ? Self.activeRefModNames(in: prompt) : []),
+                "take_references": .bool(false),
+                "refmods": .array(refMods),
             ]
             prompt.set("127", "graph_context", .string(JSONValue.object(context).pythonDumps()))
         }
     }
 
     static func activeRefModNames(in prompt: Draft) -> [JSONValue] {
-        guard prompt.input("192", "enable")?.boolValue != false else { return [] }
+        let prefix = "refmod: "
+        guard prompt.input("192", "refmod_strength")?.doubleValue != 0 else { return [] }
         var names = Set<String>()
-        return (1 ... 8).compactMap { slot in
-            guard let name = prompt.input("201", "mod_\(slot)")?.stringValue,
-                  !name.isEmpty, name != "(none)", prompt.input("201", "strength_\(slot)")?.doubleValue != 0,
-                  names.insert(name).inserted else { return nil }
-            return .string(name)
+        return (1 ... 6).compactMap { slot in
+            guard let choice = prompt.input("192", "item_\(slot)")?.stringValue, choice.hasPrefix(prefix) else {
+                return nil
+            }
+            let name = String(choice.dropFirst(prefix.count))
+            return names.insert(name).inserted ? .string(name) : nil
         }
     }
 
@@ -468,68 +575,6 @@ private extension H3CockpitGraph {
                   let text = shot.objectValue?["text"]?.stringValue ?? ""
                   return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else { throw StudioError.message("Enter a manual prompt for each selected shot.") }
-    }
-
-    static func link(_ value: JSONValue) -> String? {
-        guard let parts = value.arrayValue, parts.count == 2,
-              let socket = parts[1].intValue, socket >= 0 else { return nil }
-        return parts[0].stringValue
-    }
-
-    struct Draft {
-        var nodes: JSONObject
-
-        init(_ nodes: JSONObject) {
-            self.nodes = nodes
-        }
-
-        func value(_ address: H3CockpitFieldAddress) -> JSONValue? {
-            H3CockpitGraph.value(at: address, in: nodes)
-        }
-
-        func input(_ id: String, _ input: String) -> JSONValue? {
-            value(.init(node: id, input: input))
-        }
-
-        mutating func set(_ address: H3CockpitFieldAddress, _ value: JSONValue?) {
-            set(address.node, address.input, value)
-        }
-
-        mutating func set(_ id: String, _ input: String, _ value: JSONValue?) {
-            guard var node = nodes[id]?.objectValue, var inputs = node["inputs"]?.objectValue else { return }
-            inputs[input] = value
-            node["inputs"] = .object(inputs)
-            nodes[id] = .object(node)
-        }
-
-        mutating func connect(_ id: String, _ input: String, from source: String, output: Int = 0) {
-            set(id, input, .array([.string(source), .int(output)]))
-        }
-
-        mutating func removeInputs(on id: String, prefix: String) {
-            for key in nodes[id]?.objectValue?["inputs"]?.objectValue?.keys ?? [] where key.hasPrefix(prefix) {
-                set(id, key, nil)
-            }
-        }
-
-        func requireText(_ id: String, _ key: String, message: String) throws {
-            guard let value = input(id, key)?.stringValue,
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { throw StudioError.message(message) }
-        }
-
-        func reachable(from outputs: [String]) throws -> JSONObject {
-            var checked = Set<String>()
-            var pending = outputs
-            while let id = pending.popLast() {
-                guard checked.insert(id).inserted else { continue }
-                guard let inputs = nodes[id]?.objectValue?["inputs"]?.objectValue else {
-                    throw StudioError.message("The fixed Cockpit workflow has a missing node.")
-                }
-                pending += inputs.pairs.compactMap { H3CockpitGraph.link($0.value) }
-            }
-            return JSONObject(nodes.pairs.filter { checked.contains($0.key) }.map { ($0.key, $0.value) })
-        }
     }
 }
 

@@ -18,7 +18,7 @@ struct H3CockpitCatalogTests {
         #expect(condition.matches(.string("Server preset")))
         #expect(!condition.matches(.string("Full 30-step")))
         #expect(!condition.matches(nil))
-        let enabled = try #require(fields.first { $0.id == "218.nag_alpha" }?.conditions?.first)
+        let enabled = try #require(fields.first { $0.id == "300.nag_alpha" }?.conditions?.first)
         #expect(enabled.matches(.bool(true)))
         #expect(!enabled.matches(.bool(false)))
     }

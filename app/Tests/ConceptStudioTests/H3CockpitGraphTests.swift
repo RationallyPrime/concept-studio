@@ -18,7 +18,7 @@ struct H3CockpitGraphTests {
         setInput("scene", on: "127", to: .string(inputs.scene), in: &expected)
         setInput("seconds", on: "18", to: .double(12.5), in: &expected)
         setInput("shot_count", on: "27", to: .int(3), in: &expected)
-        setInput("value", on: "29", to: .int(.max), in: &expected)
+        setInput("seed", on: "15", to: .int(.max), in: &expected)
         #expect(edited == expected)
         #expect(edited.keys == original.keys)
         #expect(try JSONValue(parsing: JSONValue.object(edited).pythonDumpsData()) == .object(expected))
@@ -42,18 +42,119 @@ struct H3CockpitGraphTests {
         }
     }
 
-    @Test func rejectsWrongNodeClassesAndDisconnectedFormInputs() throws {
+    @Test func rejectsWrongNodeClassesAndExportsWithoutTheCockpit() throws {
         var wrongClass = graphFixture()
-        wrongClass["217"] = .object(["inputs": .object([:]), "class_type": .string("PreviewAny")])
+        wrongClass["300"] = .object(["inputs": .object([:]), "class_type": .string("PreviewAny")])
         #expect(throws: StudioError.self) {
             try H3CockpitGraph(data: JSONValue.object(wrongClass).pythonDumpsData())
         }
 
-        var disconnected = graphFixture()
-        setInput("base_seed", on: "71", to: .array([.string("31"), .int(0)]), in: &disconnected)
+        var withoutGenerate = graphFixture()
+        withoutGenerate["71"] = nil
         #expect(throws: StudioError.self) {
-            try H3CockpitGraph(data: JSONValue.object(disconnected).pythonDumpsData())
+            try H3CockpitGraph(data: JSONValue.object(withoutGenerate).pythonDumpsData())
         }
+    }
+
+    @Test func takesSettingsFromAnExportThatBypassedNodesAndKeepsTheAppsWiring() throws {
+        var export = graphFixture()
+        for id in ["127", "236", "171"] {
+            export[id] = nil
+        }
+        setInput("unet_name", on: "41", to: .string("custom_h3.safetensors"), in: &export)
+        setInput("shots", on: "71", to: .array([.string("35"), .int(0)]), in: &export)
+        setInput("any_01", on: "162", to: nil, in: &export)
+        export["88"] = .object(["class_type": .string("LoadImage"), "inputs": .object(["image": .string("key.png")])])
+        export["unknown"] = .object(["class_type": .string("PreviewAny"), "inputs": .object([:])])
+        let graph = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+
+        let prompt = try graph.prompt(for: graph.defaults, stage: .generateOnly, branches: [.startFrame])
+        #expect(input("unet_name", on: "41", in: prompt) == .string("custom_h3.safetensors"))
+        #expect(input("shots", on: "71", in: prompt) == link("162"))
+        #expect(input("any_01", on: "162", in: prompt) == link("236"))
+        #expect(input("draft", on: "236", in: prompt) == link("127", 13))
+        #expect(input("image", on: "88", in: prompt) == .string("key.png"))
+        #expect(input("start_frame", on: "192", in: prompt) == link("88"))
+        #expect(prompt["unknown"] == nil)
+    }
+
+    @Test func readsBypassedNodesAndSwitchesFromTheWorkflowSavedWithTheExport() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var export = graphFixture()
+        for id in ["127", "236", "171"] {
+            export[id] = nil
+        }
+        export["88"] = .object(["class_type": .string("LoadImage"), "inputs": .object(["image": .string("key.png")])])
+        let writer: [JSONValue] = [
+            .string("A dragon lands."), .int(3), .int(10), .string("relay"), .bool(true), .string("Qwen-VL/local"),
+            .string("none (bf16)"), .int(4096), .double(0.5), .int(7), .bool(false), .string(""), .bool(true),
+            .string(""), .string(""), .string(""), .string("local"), .string("x-ai/model"), .string("video shots"),
+        ]
+        func saved(_ id: Int, _ type: String, _ values: JSONValue) -> JSONValue {
+            .object(["id": .int(id), "type": .string(type), "mode": .int(4), "widgets_values": values])
+        }
+        let sage: JSONObject = [
+            "id": .string("sage-subgraph"),
+            "nodes": .array([saved(205, "PathchSageAttentionKJ", .array([.string("sageattn3"), .bool(true)]))]),
+        ]
+        let workflow: JSONObject = [
+            "nodes": .array([
+                saved(127, "MMH3ShotPromptWriter", .array(writer)),
+                saved(92, "LoadImage", .array([.string("plate.png"), .string("image")])),
+                saved(215, "sage-subgraph", .null),
+            ]),
+            "links": .array([]),
+            "definitions": .object(["subgraphs": .array([.object(sage)])]),
+        ]
+        let api = directory.appending(path: "cockpit-api.json")
+        let saved = directory.appending(path: "cockpit.json")
+        try JSONValue.object(export).pythonDumpsData().write(to: api)
+        try JSONValue.object(workflow).pythonDumpsData().write(to: saved)
+        let graph = try H3CockpitGraph.install(from: [saved, api], to: directory.appending(path: "preset.json"))
+
+        #expect(graph.savedBranches.contains(.manualPrompts) && graph.savedBranches.contains(.startFrame))
+        #expect(!graph.savedBranches.contains(.reference1) && !graph.savedBranches.contains(.sageAttention))
+        let writing = try graph.prompt(for: graph.defaults, stage: .generateOnly, branches: [
+            .startFrame, .reference1, .sageAttention,
+        ], overrides: [.init(node: "127", input: "scene"): .string("A dragon lands.")])
+        #expect(input("backend", on: "127", in: writing) == .string("local"))
+        #expect(input("text_seed", on: "127", in: writing) == .int(7))
+        #expect(input("image", on: "92", in: writing) == .string("plate.png"))
+        #expect(input("allow_compile", on: "215:205", in: writing) == .bool(true))
+        #expect(input("start_frame", on: "127", in: writing) == link("88"))
+        #expect(input("first_frame", on: "71", in: writing) == link("88"))
+        #expect(input("reference_1", on: "127", in: writing) == link("92"))
+    }
+
+    @Test func aBypassedGuidanceNodeRunsNoSolFetaOrNag() throws {
+        var export = graphFixture()
+        let guided = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(guided.savedBranches.isSuperset(of: [.sparseAttention, .feta, .nag]))
+        export["300"] = nil
+        let bypassed = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(bypassed.savedBranches.isDisjoint(with: [.sparseAttention, .feta, .nag]))
+    }
+
+    @Test func aPresetExportedBeforeV4KeepsItsSettings() throws {
+        var export = graphFixture()
+        for id in ["41", "300"] {
+            export[id] = nil
+        }
+        func node(_ type: String, _ inputs: JSONObject) -> JSONValue {
+            .object(["class_type": .string(type), "inputs": .object(inputs)])
+        }
+        export["29"] = node("PrimitiveInt", ["value": .int(7)])
+        export["41:117"] = node("UNETLoader", ["unet_name": .string("old.safetensors")])
+        export["217"] = node("H3ForgeFETA", ["feta_weight": .double(12)])
+        export["192"] = node("MiniMaxH3RefModContinuumBridge", ["retention": .double(1)])
+        let graph = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
+        #expect(graph.defaults.seed == 7)
+        #expect(graph.value(at: .init(node: "41", input: "unet_name")) == .string("old.safetensors"))
+        #expect(graph.value(at: .init(node: "300", input: "feta_weight")) == .double(12))
+        #expect(graph.savedBranches.contains(.feta))
+        #expect(graph.savedBranches.isDisjoint(with: [.sparseAttention, .nag]))
     }
 
     @Test func installsOriginalBytesAndKeepsLastValidGraphWhenReplacementIsRejected() throws {
@@ -97,7 +198,7 @@ struct H3CockpitGraphTests {
             #expect((prompt["127"] != nil) == stage.generates)
             if stage == .assembleOnly {
                 #expect(input("options", on: "86", in: prompt) == link("15", 1))
-                #expect(prompt["41:117"] == nil)
+                #expect(prompt["41"] == nil)
                 #expect(prompt["27"] == nil)
             }
         }
@@ -106,7 +207,7 @@ struct H3CockpitGraphTests {
     @Test func enablesTheAuthoredBranchesAndPrunesUnusedNodes() throws {
         let graph = try H3CockpitGraph.bundled()
         let branches: Set<H3CockpitGraph.Branch> = [
-            .sageAttention, .sparseAttention, .flexAttention, .feta, .nag, .refMods, .int8Backend,
+            .sageAttention, .sparseAttention, .flexAttention, .feta, .nag, .int8Backend,
             .startFrame, .endFrame, .reference1, .controlVideo, .externalAudio,
         ]
         let overrides: H3CockpitGraph.Overrides = [
@@ -115,23 +216,23 @@ struct H3CockpitGraphTests {
             .init(node: "92", input: "image"): .string("set.png"),
             .init(node: "100", input: "video"): .string("control.mp4"),
             .init(node: "106", input: "audio"): .string("audio.wav"),
-            .init(node: "201", input: "mod_1"): .string("fixture.safetensors"),
+            .init(node: "192", input: "item_1"): .string("refmod: fixture.safetensors"),
         ]
         let prompt = try graph.prompt(for: graph.defaults, branches: branches, overrides: overrides)
         let expectedModelProviders = [
             "206": "155", "192": "206", "49": "192", "50": "49", "215:205": "50",
-            "216:51": "215:205", "52": "216:51", "218": "52", "217": "218",
-            "102": "217", "71": "102", "81": "217",
+            "300": "215:205", "52": "300", "102": "52", "71": "102", "81": "52",
         ]
         for (node, provider) in expectedModelProviders {
             #expect(input("model", on: node, in: prompt) == link(provider))
         }
-        #expect(input("negative", on: "218", in: prompt) == nil)
-        #expect(input("mods", on: "192", in: prompt) == link("201"))
-        #expect(input("first_frame", on: "71", in: prompt) == link("88"))
-        #expect(input("last_frame_1", on: "71", in: prompt) == link("90"))
-        #expect(input("reference_1", on: "127", in: prompt) == link("92"))
-        #expect(input("reference_1", on: "27", in: prompt) == link("92"))
+        #expect(input("start_frame", on: "192", in: prompt) == link("88"))
+        #expect(input("end_frame", on: "192", in: prompt) == link("90"))
+        #expect(input("picture_1", on: "192", in: prompt) == link("92"))
+        #expect(input("references", on: "71", in: prompt) == link("192", 1))
+        #expect(input("references", on: "127", in: prompt) == link("192", 1))
+        let context = try #require(input("graph_context", on: "127", in: prompt)?.stringValue)
+        #expect(context.contains("fixture.safetensors"))
         #expect(input("external_audio", on: "86", in: prompt) == link("106"))
         #expect(prompt["87"] == nil)
         #expect(prompt["190"] == nil)
@@ -166,7 +267,6 @@ struct H3CockpitGraphTests {
         let overrides: H3CockpitGraph.Overrides = [
             .init(node: "155", input: "loras"): .array(rows),
             .init(node: "49", input: "preset"): .string("Turbo 4-step"),
-            .init(node: "216:51", input: "selection"): .string("vsa"),
             .init(node: "140", input: "hdr"): .string("PQ"),
             .init(node: "140", input: "latent_upscale"): .string("off"),
             .init(node: "140", input: "latent_upscale.scale"): .double(2.0),
@@ -175,8 +275,6 @@ struct H3CockpitGraphTests {
         #expect(input("text", on: "155", in: prompt) == .string("<lora:sample:0.75:0.5>"))
         #expect(input("loras", on: "155", in: prompt) == .object(["__value__": .array(rows)]))
         #expect(input("preset.steps", on: "49", in: prompt) == .int(4))
-        #expect(input("selection.keep_percent", on: "216:51", in: prompt) == .double(10.0))
-        #expect(input("selection.tau", on: "216:51", in: prompt) == nil)
         #expect(input("hdr.luminance", on: "140", in: prompt) == .int(650))
         #expect(input("latent_upscale.scale", on: "140", in: prompt) == nil)
 
@@ -189,7 +287,7 @@ struct H3CockpitGraphTests {
     @Test func disallowsWiringEditsAndRequiresSelectedMedia() throws {
         let graph = try H3CockpitGraph.bundled()
         #expect(throws: StudioError.self) {
-            try graph.prompt(for: graph.defaults, overrides: [.init(node: "71", input: "base_seed"): .int(21)])
+            try graph.prompt(for: graph.defaults, overrides: [.init(node: "71", input: "shots"): .int(21)])
         }
         #expect(throws: StudioError.self) {
             try graph.prompt(for: graph.defaults, stage: .generateOnly, branches: [.startFrame])
@@ -280,11 +378,11 @@ struct H3CockpitGraphTests {
             return [:]
         }
         setInput("scene", on: "127", to: .string("An empty platform."), in: &graph)
-        setInput("value", on: "31", to: .int(16), in: &graph)
+        setInput("crf", on: "15", to: .int(16), in: &graph)
         return graph
     }
 
-    private func setInput(_ key: String, on id: String, to value: JSONValue, in graph: inout JSONObject) {
+    private func setInput(_ key: String, on id: String, to value: JSONValue?, in graph: inout JSONObject) {
         guard var node = graph[id]?.objectValue, var inputs = node["inputs"]?.objectValue else {
             Issue.record("Fixture is missing inputs for node \(id).")
             return

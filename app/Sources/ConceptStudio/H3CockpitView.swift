@@ -58,11 +58,14 @@ struct H3CockpitView: View {
                             }
                             if station.id == "run" {
                                 Menu("Project defaults", systemImage: "slider.horizontal.3") {
-                                    Button("Load defaults from H3 API export…") {
+                                    Button("Load defaults from H3 workflow…") {
                                         let panel = NSOpenPanel()
                                         panel.allowedContentTypes = [.json]
+                                        panel.allowsMultipleSelection = true
+                                        panel.message = "Choose the API export. Also choose the workflow saved with "
+                                            + "it to keep the settings of bypassed nodes."
                                         panel.prompt = "Use for This Project"
-                                        if panel.runModal() == .OK, let source = panel.url { run.installGraph(source) }
+                                        if panel.runModal() == .OK, !panel.urls.isEmpty { run.installGraph(panel.urls) }
                                     }.disabled(run.demo)
                                     Button("Restore built-in workflow defaults…") { confirmingReset = true }
                                 }

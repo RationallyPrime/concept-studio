@@ -239,7 +239,7 @@ extension CockpitComfyClientTests {
         let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
         await rental.refreshOffers()
         try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
-        let info = #"{"UNETLoader":{"input":{"required":{"unet_name":[["pod.safetensors"]]}}}}"#
+        let info = #"{"MMH3Models":{"input":{"required":{"unet_name":[["pod.safetensors"]]}}}}"#
         let session = CockpitComfyTestProtocol.session(replies: [
             .init("starting", status: 503),
             .init(info),

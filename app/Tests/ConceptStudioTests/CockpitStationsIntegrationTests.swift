@@ -18,7 +18,7 @@ extension CockpitComfyClientTests {
         let run = H3CockpitRun(project: directory, preferences: prefs, session: session, graphURL: noImport)
         #expect(run.catalog?.stations.first?.title == "Cockpit Deck")
         #expect(run.inputs != nil)
-        let seed = try #require(run.field("29.value"))
+        let seed = try #require(run.field("15.seed"))
         let scene = try #require(run.field("127.scene"))
         run.setValue(.int(180), for: seed)
         run.setValue(.string("A lighthouse at dusk."), for: scene)
@@ -41,8 +41,9 @@ extension CockpitComfyClientTests {
         let body = try JSONValue(parsing: #require(requests.first?.httpBody)).objectValue
         let graph = try #require(body?["prompt"]?.objectValue)
         #expect(graph["71"] != nil && graph["81"] == nil && graph["86"] == nil)
-        #expect(graph["29"]?.objectValue?["inputs"]?.objectValue?["value"] == .int(180))
-        #expect(graph["52"] != nil && graph["216:51"] == nil)
+        #expect(graph["15"]?.objectValue?["inputs"]?.objectValue?["seed"] == .int(180))
+        #expect(graph["52"] != nil)
+        #expect(graph["300"]?.objectValue?["inputs"]?.objectValue?["sparse_attention"] == .string("off"))
         #expect(body?["client_id"]?.stringValue != nil)
     }
 
@@ -92,7 +93,7 @@ extension CockpitComfyClientTests {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
         let info = """
-        {"UNETLoader":{"input":{"required":{"unet_name":[["pod-only.safetensors"]]}}},
+        {"MMH3Models":{"input":{"required":{"unet_name":[["pod-only.safetensors"]]}}},
          "LoadImage":{"input":{"required":{"image":[["original.png"]]}}}}
         """
         let session = CockpitComfyTestProtocol.session(replies: [
@@ -106,7 +107,7 @@ extension CockpitComfyClientTests {
             session: session,
             graphURL: folder.appending(path: "absent")
         )
-        let diffusion = try #require(run.field("41:117.unet_name"))
+        let diffusion = try #require(run.field("41.unet_name"))
         #expect(run.choices(for: diffusion).isEmpty)
         run.server = "https://render.invalid"
         await run.connect()

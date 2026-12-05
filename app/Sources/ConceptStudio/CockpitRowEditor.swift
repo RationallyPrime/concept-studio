@@ -65,7 +65,7 @@ struct CockpitRowEditor: View {
     }
 
     @ViewBuilder private func shot(_ index: Int) -> some View {
-        if field.address?.node == "236", index < 3 {
+        if field.address?.node == "236" {
             Text("Prompt supplied by the scene writer.").font(.caption).foregroundStyle(.secondary)
         } else {
             TextField("Shot prompt", text: string(index, "text"), axis: .vertical)

@@ -58,6 +58,26 @@ extension CockpitComfyClientTests {
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["GET", "GET"])
     }
 
+    @Test func controlsSavedBeforeV4MoveToTheirNewNodes() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saved: JSONObject = [
+            "29.value": .int(7), "31.value": .int(20), "41:117.unet_name": .string("mine.safetensors"),
+            "218.nag_scale": .double(4.5), "15.crf": .int(18),
+        ]
+        try AtomicFile.write(
+            JSONValue.object(saved).pythonDumpsData(),
+            to: folder.appending(path: ".conceptstudio/cockpit/controls.json")
+        )
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let run = H3CockpitRun(project: folder, preferences: prefs, graphURL: folder.appending(path: "absent"))
+        #expect(run.inputs?.seed == 7)
+        #expect(run.value(forID: "15.crf") == .int(18))
+        #expect(run.value(forID: "41.unet_name") == .string("mine.safetensors"))
+        #expect(run.value(forID: "300.nag_scale") == .double(4.5))
+    }
+
     @Test func reopeningDuringSubmissionTracksTheSameTake() async throws {
         let project = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: project) }
@@ -99,7 +119,7 @@ extension CockpitComfyClientTests {
         run.server = "https://comfy.invalid"
         run.selectStage(.generateOnly)
         try run.setValue(.string("increment"), for: #require(run.field("seedBehavior")))
-        let seed = try #require(run.value(forID: "29.value")?.intValue)
+        let seed = try #require(run.value(forID: "15.seed")?.intValue)
         run.render()
         let receipt = project.appending(path: ".conceptstudio/cockpit/latest.json")
         let take = try #require(JSONValue(parsing: Data(contentsOf: receipt)).objectValue?["takeID"]?.stringValue)
@@ -117,7 +137,7 @@ extension CockpitComfyClientTests {
         await run.task?.value
         #expect(!run.hasPending && run.problem.isEmpty)
         #expect(run.lastReport == "The pod kept the matching take.")
-        #expect(run.value(forID: "29.value")?.intValue == seed + 1)
+        #expect(run.value(forID: "15.seed")?.intValue == seed + 1)
         let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
         #expect(requests.map(\.httpMethod) == ["POST", "GET", "GET", "GET", "GET"])
         #expect(requests.compactMap { $0.url?.path() } == [
