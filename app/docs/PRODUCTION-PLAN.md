@@ -836,7 +836,7 @@ the minimum window and the default size during each slice's screen walkthrough.
 
 ## Open owner decisions
 
-1. **How should existing folders bring production material across?** Keeping the dataset
+1. **How should existing folders bring production material across?** *Not yet ruled on; P1 follows the recommendation below.* Keeping the dataset
    in place and offering a selective copy preserves CLI use, independent editing and the
    original evidence. It costs disk space and asks the user to choose a destination and
    resolve ambiguous footage. Creating a production sibling automatically is faster for
@@ -844,14 +844,14 @@ the minimum window and the default size during each slice's screen walkthrough.
    determine which scene an old render belongs to. I recommend the explicit copy, with
    a preview of its size, collisions and incomplete receipts. Every original folder still
    opens as an adapter journey.
-2. **When should one-pod Compute ship?** Explicitly swapping the currently supported
+2. **When should one-pod Compute ship?** *Decided by the owner, 2026-12-05: the recommendation (explicit swaps in P2, combined image in P6).* Explicitly swapping the currently supported
    images delivers one spending policy and a mixed queue earlier. It costs boot time and
    may add retained-storage charges. Waiting for a combined image avoids intermediate
    swaps, but makes the shell's paid workflows depend on packaging trainers, ComfyUI and
    their dependencies together. I recommend shipping the quoted, provider-confirmed swap
    in P2 and proving the combined image in P6. Both options enforce one billing pod at
    a time.
-3. **Should the pod kit advance its H3Forge pin for masked repairs?** Advancing to a
+3. **Should the pod kit advance its H3Forge pin for masked repairs?** *Decided by the owner, 2026-12-05: the recommendation (qualify a candidate revision, then bring that exact pin change to the owner for approval before it reaches the pod kit).* Advancing to a
    specific tested revision enables masked interval renoise and region repair but can
    change behavior of graphs already used for production. Keeping the current pin preserves
    that known runtime and delays these repairs; independently supported finishing can

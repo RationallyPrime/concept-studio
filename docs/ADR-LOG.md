@@ -259,6 +259,7 @@ remains in force.
 - **Summary with quotations.** On Compute: the owner answered "Recommendation" to the recommendation "keep the journey's steps and have GPU pods and Monitor open the Compute view filtered to that training job". *(Owner decision, 2026-12-05.)*
 - **Summary with owner quotations.** On the name: "If you can think of a better name than Cast & Culture be my guest to change that", then "Cast & World works, go ahead". *(Owner decision, 2026-12-05.)*
 - **Summary with owner quotation.** On projects and scenes: "Sorry, but the design has to be that we organise by reusable assets which means either multiple scenes per project or rethinking how assets interact with a project. I'd honestly recommend projects and scenes being separate and you pick a project for each new scene you start." *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On the two build questions put to him (ship one-pod Compute with explicit pod swaps in P2 before a combined image in P6; qualify an H3Forge revision for masked repairs and bring that exact pin change for approval): "go with recommended on both". *(Owner decision, 2026-12-05.)*
 
 ### Implementation snapshot
 
