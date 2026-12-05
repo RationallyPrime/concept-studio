@@ -66,7 +66,7 @@ struct CastAssetPage: View {
 
     private var adapterSection: some View {
         StudioSection(title: "Adapter") {
-            Picker("Linked adapter", selection: Binding(get: { asset.adapterID }, set: link)) {
+            Picker("Linked adapter", selection: Binding(get: { asset.adapterID }, set: { link($0) })) {
                 Text("None").tag(nil as UUID?)
                 if let id = asset.adapterID, !session.adapterLibrary.entries.contains(where: { $0.id == id }) {
                     Text("Unlinked library folder").tag(Optional(id))
