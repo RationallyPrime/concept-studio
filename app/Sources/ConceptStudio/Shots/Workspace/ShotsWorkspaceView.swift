@@ -6,7 +6,8 @@ struct ShotsWorkspaceView: View {
 
     var body: some View {
         if let store = session.shots {
-            ShotsWorkspaceContent(store: store, projectDirectory: session.project?.directory, session: session)
+            ShotsWorkspaceContent(store: store, projectDirectory: session.planningDirectory, session: session)
+                .id(ObjectIdentifier(store))
         } else {
             ContentUnavailableView(
                 "Shots is unavailable", systemImage: "film",

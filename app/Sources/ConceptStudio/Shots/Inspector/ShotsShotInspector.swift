@@ -13,9 +13,9 @@ struct ShotsShotInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             ShotsShotSettings(store: store)
             Divider()
-            ShotsPlateSection(store: store, shot: shot, projectDirectory: session.project?.directory)
+            ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
-            ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.project?.directory)
+            ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
                 .help("Frames exported as still pictures to steer the video. The first and last frames always are.")
@@ -101,7 +101,7 @@ struct ShotsShotInspector: View {
     }
 
     private func currentReferenceMap(for scene: PrevisScene, shot: Shot) -> ShotReferenceMap? {
-        guard let directory = session.project?.directory else { return nil }
+        guard let directory = session.planningDirectory else { return nil }
         let map = ReferenceAssetCatalog.resolve(
             scene: scene, shot: shot, in: ReferenceAssetCatalog.folder(inProject: directory)
         )

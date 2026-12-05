@@ -47,7 +47,11 @@ struct ShotsSceneBoard: View {
                     }
                     .padding(14)
                 }
-                .task(id: scene.revision) { await draw(scene) }
+                .task(id: scene.revision) {
+                    await StoryboardFrames.draw(scene, catalog: store.catalog, plateFolder: store.plateFolder) {
+                        pictures[$0] = $1
+                    }
+                }
             } else {
                 Text("This scene is no longer in the project.").padding()
                 Button("Done", action: onClose).padding()
@@ -107,30 +111,6 @@ struct ShotsSceneBoard: View {
                     .font(.callout).textSelection(.enabled)
                 }
             }
-        }
-    }
-
-    /// Draws each shot's first frame at a small size, over its plate when it has one.
-    private func draw(_ scene: PrevisScene) async {
-        guard ShotFrameRenderer.isAvailable, let renderer = try? ShotFrameRenderer() else { return }
-        let plates = store.plateFolder.map(PlateImages.init(folder:))
-        let look = PrevisLook(scene: scene)
-        for shot in scene.shots {
-            if Task.isCancelled { return }
-            guard let evaluator = try? ShotEvaluator(scene: scene, shotID: shot.id, catalog: store.catalog) else {
-                continue
-            }
-            let frame = evaluator.frame(0)
-            let height = 480
-            let size = PixelSize(width: max(2, Int((Double(height) * shot.canvas.aspect).rounded())), height: height)
-            var picture: CGImage?
-            if let plate = frame.plate, let image = try? plates?.image(for: plate) {
-                picture = try? await renderer.image(
-                    of: frame, over: image, look: look, options: .labelledGuide, sensor: shot.camera.sensor, size: size
-                )
-            }
-            if picture == nil { picture = try? await renderer.image(of: frame, look: look, size: size) }
-            pictures[shot.id] = picture
         }
     }
 
