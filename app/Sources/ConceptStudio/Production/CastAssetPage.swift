@@ -67,7 +67,15 @@ struct CastAssetPage: View {
             }
             if let id = asset.adapterID {
                 if !destination.isEmpty { Text(destination).font(.callout).foregroundStyle(.secondary) }
-                Button("Open the training journey") { session.openAdapter(id) }
+                if session.adapterLibrary.entries.contains(where: { $0.id == id }) {
+                    Button("Open the training journey") { session.openAdapter(id) }
+                } else {
+                    Button("Reconnect adapter folder…") {
+                        if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") {
+                            session.relinkAdapter(id, to: folder)
+                        }
+                    }
+                }
             }
         }
     }
@@ -160,12 +168,9 @@ struct CastAssetPage: View {
         destination = ""
         guard let id = asset.adapterID else { return }
         do {
-            let directory = try session.adapterLibrary.resolve(id)
-            let access = directory.startAccessingSecurityScopedResource()
-            defer { if access { directory.stopAccessingSecurityScopedResource() } }
-            let record = ProjectTrainingRecord.load(from: directory)
-            destination = record.results.last.map { "\($0.runID) · \($0.summary)" } ?? "No training result yet."
-        } catch { destination = "Open the training journey to reconnect its folder." }
+            let record = try session.adapterLibrary.trainingRecord(for: id)
+            destination = record.latestAdapterResult.map { "\($0.runID) · \($0.summary)" } ?? "No training result yet."
+        } catch { destination = "Reconnect the adapter folder to see its training results." }
     }
 }
 
