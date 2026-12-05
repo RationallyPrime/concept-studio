@@ -35,46 +35,7 @@ extension ReferenceAssetPaths {
     }
 }
 
-struct ReferenceAssetBuildProgress: Equatable, Sendable {
-    let text: String
-
-    static func parse(log: String) -> ReferenceAssetBuildProgress? {
-        for rawLine in log.split(separator: "\n").reversed() {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix("[refasset] ") else { continue }
-            let rest = String(line.dropFirst("[refasset] ".count))
-            if rest.hasPrefix("complete ") {
-                return ReferenceAssetBuildProgress(text: "Finalizing reference asset outputs…")
-            }
-            if rest.hasPrefix("wrote ") {
-                let target = rest.dropFirst("wrote ".count).split(separator: " ").first.map(String.init) ?? "artifact"
-                return ReferenceAssetBuildProgress(text: "Wrote \(target) on the cloud GPU.")
-            }
-            if rest.hasPrefix("encoded ") {
-                let detail = String(rest.dropFirst("encoded ".count))
-                return ReferenceAssetBuildProgress(text: "Encoding on the cloud GPU: \(detail)")
-            }
-            if rest.hasPrefix("starting") {
-                return ReferenceAssetBuildProgress(text: "Loading MiniMax H3 VAE on the cloud GPU…")
-            }
-        }
-        return nil
-    }
-
-    static func errorMessage(log: String) -> String? {
-        let prefix = "[refasset] error:"
-        for rawLine in log.split(separator: "\n").reversed() {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix(prefix) {
-                let detail = line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
-                if !detail.isEmpty { return detail }
-            }
-        }
-        return nil
-    }
-}
-
-struct ReferenceAssetBuildInput: Equatable, Sendable {
+struct ReferenceAssetBuildInput: Codable, Equatable, Sendable {
     let sampleID: String
     let fileURL: URL
     let kind: RefPackMediaKind
@@ -82,7 +43,7 @@ struct ReferenceAssetBuildInput: Equatable, Sendable {
     var originalURL: URL?
 }
 
-struct ReferenceAssetBuildRequest: Equatable, Sendable {
+struct ReferenceAssetBuildRequest: Codable, Equatable, Sendable {
     let slug: String
     let name: String
     var trigger: String?
@@ -106,6 +67,7 @@ extension GPUWorkspace {
         if demoMode {
             return "The demo has no cloud GPU to build reference assets on. Open a project and rent an AI Toolkit GPU."
         }
+        if needsTrainingImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one on the Cloud GPU screen, then come back here."
@@ -193,13 +155,23 @@ extension GPUWorkspace {
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
         runID: String = GPUWorkspace.referenceBuildID(),
+        record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
+        let job = try await beginComputeJob(
+            .referenceBuild,
+            in: projectDirectory,
+            remoteID: runID,
+            detail: request.name,
+            request: .reference(request)
+        )
+        defer { finishComputePreparation(job) }
+        let revision = agentStartRevision
         guard let agent, hasRunningPod else {
             throw StudioError.message(referenceAssetUnavailableReason ?? "Rent a cloud GPU before building.")
         }
-        try await requireServices(referenceAssetServices, from: agent)
+        try await confirmAvailableComputeServices(requireServices(referenceAssetServices, from: agent))
         if let reason = referenceAssetUnavailableReason { throw StudioError.message(reason) }
         isBusy = true
         beginAppWork()
@@ -207,15 +179,22 @@ extension GPUWorkspace {
             isBusy = false
             endAppWork()
         }
+        try await requireJobProtection(job, remoteID: runID)
         let manifest = try await stageReferenceAssetUploads(
             request: request, runID: runID, agent: agent, progress: progress
         )
         try await startAndWaitReferenceAssetService(
-            runID: runID, manifest: manifest, agent: agent, progress: progress
+            runID: runID, manifest: manifest, agent: agent, job: job, revision: revision, progress: progress
         )
-        return try await downloadReferenceAssetOutputs(
+        try requireCurrentAgentStart(revision)
+        try updateComputeJob(job, .collecting)
+        let outcome = try await downloadReferenceAssetOutputs(
             runID: runID, slug: request.slug, projectDirectory: projectDirectory, agent: agent, progress: progress
         )
+        try requireCurrentAgentStart(revision)
+        try record(outcome) // the job stays collecting, and recoverable, until the project knows the build
+        try updateComputeJob(job, .done, detail: outcome.relativeDirectory)
+        return outcome
     }
 
     private func stageReferenceAssetUploads(
@@ -289,6 +268,7 @@ extension GPUWorkspace {
         runID: String,
         manifest: ReferenceAssetManifest,
         agent: any PodAgent,
+        job: UUID?, revision: Int,
         progress: @escaping @MainActor (String) -> Void
     ) async throws {
         let plan = try await agent.plan()
@@ -301,8 +281,12 @@ extension GPUWorkspace {
         let service = Self.referenceAssetServiceName
         var started = false
         do {
+            try requireCurrentAgentStart(revision)
+            try updateComputeJob(job, .unknown, detail: "Waiting for the reference builder to confirm.")
             try await agent.start(service, gpus: [plan.train?.gpus.first ?? 0], params: params)
             started = true
+            try requireCurrentAgentStart(revision)
+            try updateComputeJob(job, .submitted)
             progress(
                 "Encoding \(manifest.name) on the cloud GPU. "
                     + "First run downloads the ~5.2 GB MiniMax H3 Video VAE to pod storage."
@@ -326,13 +310,15 @@ extension GPUWorkspace {
             }
             if started, let log = try? await agent.runLog(runID: runID),
                let detail = ReferenceAssetBuildProgress.errorMessage(log: log) {
+                try requireCurrentAgentStart(revision)
+                try updateComputeJob(job, .failed, detail: detail)
                 throw StudioError.message("Reference asset build failed: \(detail)")
             }
             throw error
         }
     }
 
-    private func downloadReferenceAssetOutputs(
+    func downloadReferenceAssetOutputs(
         runID: String,
         slug: String,
         projectDirectory: URL,
@@ -344,6 +330,11 @@ extension GPUWorkspace {
             throw StudioError.message("The cloud GPU returned no files for reference asset build \(runID).")
         }
         let destination = ReferenceAssetPaths.buildFolder(slug: slug, buildID: runID, in: projectDirectory)
+        // A build is published with one rename, so an existing folder is an earlier complete collection whose
+        // job was not yet marked done (the app quit, or recording it failed). Reuse it when it still matches.
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return try publishedReferenceBuild(at: destination, runID: runID, slug: slug, files: files)
+        }
         // Download into a hidden sibling, which the Shots catalog skips, and publish it with one rename
         // once the receipt and every artifact it lists have arrived. A cancelled or failed download then
         // never replaces the previous complete build with a partial one.
@@ -360,22 +351,7 @@ extension GPUWorkspace {
         guard files.contains(where: { $0.path == "receipt.json" }) else {
             throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
         }
-        let receipt = try JSONDecoder().decode(
-            ReferenceAssetReceipt.self, from: Data(contentsOf: staging.appendingPathComponent("receipt.json"))
-        )
-        guard !receipt.artifacts.isEmpty else {
-            throw StudioError.message("Reference asset build \(runID) listed no artifacts.")
-        }
-        for artifact in receipt.artifacts {
-            guard let file = files.first(where: { $0.path == artifact.path }),
-                  let url = ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: staging),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
-                throw StudioError.message("Reference asset build \(runID) is missing \(artifact.path).")
-            }
-            guard artifact.sizeBytes == 0 || artifact.sizeBytes == file.size,
-                  artifact.sha256.isEmpty || artifact.sha256.lowercased() == file.sha256.lowercased()
-            else { throw StudioError.message("\(artifact.path) differs from the reference build receipt.") }
-        }
+        let receipt = try verifiedReferenceReceipt(in: staging, runID: runID, files: files)
         try Task.checkCancellation()
         try manager.moveItem(at: staging, to: destination)
         return ReferenceAssetBuildOutcome(
@@ -548,7 +524,10 @@ extension StudioSession {
                     for: request.slug, buildID: buildID, in: destination
                 )
                 var completed = false
-                defer { if !completed { try? FileManager.default.removeItem(at: folder) } }
+                defer {
+                    let queued = self.compute.jobs.records.contains { $0.remoteID == buildID && $0.state == .waiting }
+                    if !completed, !queued { try? FileManager.default.removeItem(at: folder) }
+                }
                 let copying = Task.detached(priority: .userInitiated) {
                     try ProjectReferenceSources.store(request, approvedCuts: approvedCuts, in: folder)
                 }
@@ -558,26 +537,39 @@ extension StudioSession {
                     copying.cancel()
                 }
                 try Task.checkCancellation()
+                var recorded: BuiltReferenceAsset?
                 let outcome = try await self.gpu.buildReferenceAsset(
-                    staged, in: destination, runID: buildID
-                ) { line in
-                    self.message = line
-                    onProgress(line)
-                }
+                    staged, in: destination, runID: buildID,
+                    record: { outcome in
+                        let built = BuiltReferenceAsset(
+                            buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
+                            relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
+                        )
+                        recorded = built
+                        if let trigger = request.trigger, self.project?.directory == destination {
+                            self.updateProjectState { state in
+                                state.referenceConfigs[trigger] = request.config
+                                state.builtReferenceAssets.append(built)
+                            }
+                        }
+                    },
+                    progress: { line in
+                        self.message = line
+                        onProgress(line)
+                    }
+                )
                 completed = true
-                let built = BuiltReferenceAsset(
+                let built = recorded ?? BuiltReferenceAsset(
                     buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
                     relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
                 )
-                if let trigger = request.trigger, self.project?.directory == destination {
-                    self.updateProjectState { state in
-                        state.referenceConfigs[trigger] = request.config
-                        state.builtReferenceAssets.append(built)
-                    }
-                }
                 settled = true
                 self.message = "Built reference asset \(built.slug)."
                 onSuccess(built)
+            } catch is ComputeJobWaiting {
+                settled = true
+                onCancelled()
+                self.message = "Reference build queued in Compute."
             } catch where error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
                 throw CancellationError()
             } catch {

@@ -8,23 +8,12 @@ actor DatasetUploadAgent: PodAgent {
     private(set) var uploads: [Upload] = []
     private(set) var starts: [HistoryAgent.Start] = []
     var failUpload = false
-    private var holdFirstUpload = false
-    private var uploadContinuation: CheckedContinuation<Void, Never>?
-    private var pauseOutcome: Bool?
-    private var pauseWaiter: CheckedContinuation<Bool, Never>?
 
     func upload(name: String, fileName: String, from file: URL, size: Int64) async throws {
         if failUpload { throw StudioError.message("Synthetic upload failure") }
         let data = try Data(contentsOf: file)
         #expect(Int64(data.count) == size)
         uploads.append(Upload(stage: name, name: fileName, data: data))
-        if holdFirstUpload {
-            holdFirstUpload = false
-            await withCheckedContinuation {
-                uploadContinuation = $0
-                settlePause(true)
-            }
-        }
     }
 
     func plan() -> TrainingPlan {
@@ -74,6 +63,33 @@ actor DatasetUploadAgent: PodAgent {
     func fail() {
         failUpload = true
     }
+}
+
+actor RecordingUploader: FileUploading {
+    private(set) var requests: [URLRequest] = []
+    private(set) var bytes: [Data] = []
+    private var holdFirstUpload = false
+    private var uploadContinuation: CheckedContinuation<Void, Never>?
+    private var pauseOutcome: Bool?
+    private var pauseWaiter: CheckedContinuation<Bool, Never>?
+
+    func upload(_ request: URLRequest, from file: URL) async throws -> HTTPResponse {
+        requests.append(request)
+        let data = try Data(contentsOf: file)
+        bytes.append(data)
+        if holdFirstUpload {
+            holdFirstUpload = false
+            await withCheckedContinuation {
+                uploadContinuation = $0
+                settlePause(true)
+            }
+        }
+        let url = try #require(request.url)
+        return HTTPResponse(status: 200, body: JSONValue.object([
+            "name": .string(url.deletingLastPathComponent().lastPathComponent),
+            "file_name": .string(url.lastPathComponent), "size": .int(data.count),
+        ]).pythonDumpsData())
+    }
 
     func pauseFirstUpload() {
         holdFirstUpload = true
@@ -100,21 +116,6 @@ actor DatasetUploadAgent: PodAgent {
         holdFirstUpload = false
         uploadContinuation?.resume()
         uploadContinuation = nil
-    }
-}
-
-actor RecordingUploader: FileUploading {
-    private(set) var requests: [URLRequest] = []
-    private(set) var bytes: [Data] = []
-    func upload(_ request: URLRequest, from file: URL) throws -> HTTPResponse {
-        requests.append(request)
-        let data = try Data(contentsOf: file)
-        bytes.append(data)
-        let url = try #require(request.url)
-        return HTTPResponse(status: 200, body: JSONValue.object([
-            "name": .string(url.deletingLastPathComponent().lastPathComponent),
-            "file_name": .string(url.lastPathComponent), "size": .int(data.count),
-        ]).pythonDumpsData())
     }
 }
 
@@ -350,21 +351,22 @@ extension DirectDatasetUploadTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let agent = DatasetUploadAgent()
-        await agent.pauseFirstUpload()
-        let workspace = connected(project: project, agent: agent, preferences: preferences)
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        session.project = project
+        let transport = try await connectComputePod(to: session)
+        let workspace = session.gpu
+        workspace.projectFolder = project.directory
         workspace.profile = "flux-image"
         workspace.triggerWords = "NORA7"
         let selectedModel = workspace.baseModel
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
-        session.project = project
-        session.gpu = workspace
+        let uploader = try #require(workspace.uploader as? RecordingUploader)
+        await uploader.pauseFirstUpload()
         session.gpuKeysLoadedFor = workspace
         let work = Task {
             await workspace.train(datasetRepo: "", captureLocal: session.captureTrainingInputs)
-            await agent.runEnded()
+            await uploader.runEnded()
         }
-        let paused = await agent.firstUploadPaused()
+        let paused = await uploader.firstUploadPaused()
         #expect(!session.busy && !session.editing)
         var concept = project.job.concepts[0]
         concept.trigger = "NEW8"
@@ -373,13 +375,14 @@ extension DirectDatasetUploadTests {
         session.prepareGPUStep()
         workspace.baseModel = "edited after input capture"
         #expect(workspace.triggerWords == "NEW8" && workspace.profile == "ltx-video")
-        await agent.releaseUpload()
+        await uploader.releaseUpload()
         await work.value
         #expect(paused)
-        let start = try #require(await agent.starts.last { $0.service == "trainer-aitoolkit" })
-        #expect(start.params["profile"] == .string("flux-image"))
-        #expect(start.params["triggers"] == .array([.string("NORA7")]))
-        #expect(start.params["base_model"] == .string(selectedModel))
+        #expect(await transport.starts.count { $0.url?.path() == "/services/trainer-aitoolkit/start" } == 1)
+        let params = try await trainerParams(transport, "aitoolkit")
+        #expect(params["profile"] == .string("flux-image"))
+        #expect(params["triggers"] == .array([.string("NORA7")]))
+        #expect(params["base_model"] == .string(selectedModel))
     }
 
     @Test func oversizedInputIsRefusedBeforeSnapshotCopyOrHTTPUpload() async throws {

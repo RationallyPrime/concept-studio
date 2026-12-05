@@ -6,6 +6,28 @@ import Testing
 
 @MainActor
 struct CockpitRentalProtectionTests {
+    @Test func h3JobCeilingStopsOnTheMacEvenBeforeAnotherHeartbeat() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let now = Mutex(Date())
+        let rental = CockpitPodRentalTests.model(preferences, wire: CockpitRentalWire(), clock: { now.withLock { $0 } })
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        await rental.rent(rental.quote(offer))
+        let podID = try #require(rental.receipt?.id)
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        session.cockpitPodRental = rental
+        var job = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/fixture"), state: .running)
+        job.podID = podID
+        job.ceiling = 0.1
+        job.startedAt = now.withLock { $0 }
+        session.compute.jobs.restore([job])
+        now.withLock { $0.addTimeInterval(600) }
+        await rental.refresh()
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.problem?.contains("spending cap") == true)
+    }
+
     @Test func spendingCapStopsAndRequiresMoreBudgetToResume() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }

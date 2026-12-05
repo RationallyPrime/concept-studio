@@ -38,18 +38,40 @@ enum TrainingCurveDisplay: Equatable {
 
 @MainActor
 extension GPUWorkspace {
+    var monitoredRunID: String? {
+        if !selectedHistoryRunID.isEmpty, runHistory.contains(where: { $0.runID == selectedHistoryRunID }) {
+            return selectedHistoryRunID
+        }
+        if let folder = projectFolder, let job = computeJobs?.records.last(where: {
+            $0.kind == .training && $0.remoteID == runID && $0.podID == pod?.id
+        }), folder.standardizedFileURL.path != job.originPath { return runHistory.last?.runID }
+        return runID.isEmpty ? runHistory.last?.runID : runID
+    }
+
+    var monitoringCurrentRun: Bool {
+        !runID.isEmpty && runID == monitoredRunID
+    }
+
     var monitoredRun: TrainingRun? {
-        runID.isEmpty ? runHistory.last : runHistory.first { $0.runID == runID }
+        runHistory.first { $0.runID == monitoredRunID }
     }
 
     var monitoredPoints: [TrainingPoint] {
-        points.isEmpty ? monitoredRun?.points ?? [] : points
+        if monitoringCurrentRun, !points.isEmpty { return points }
+        return monitoredRun?.points ?? []
     }
 
     var monitoredResult: TrainingResult? {
-        let target = runID.isEmpty ? monitoredRun?.runID : runID
-        if let result, let target, result.runID == target { return result }
+        if let result, result.runID == monitoredRunID { return result }
         return monitoredRun?.result
+    }
+
+    func collectMonitoredRun() async {
+        if monitoredResult?.runID == result?.runID {
+            await retrieveResult()
+        } else if let selected = monitoredRun {
+            await downloadRun(selected)
+        }
     }
 
     var monitoredResultState: TrainingResult.State? {
@@ -70,10 +92,10 @@ extension GPUWorkspace {
     var trainingStatus: String {
         if monitoredResultState == .failed { return "Ended without a trained model" }
         switch monitoredResultState {
-        case .pending?, .pushed?, .saved?: return runID.isEmpty ? "Last run finished" : "Finished"
+        case .pending?, .pushed?, .saved?: return monitoringCurrentRun ? "Finished" : "Last run finished"
         default: break
         }
-        guard !runID.isEmpty else { return monitoredRun == nil ? "Not started" : "Last run status unavailable" }
+        guard monitoringCurrentRun else { return monitoredRun == nil ? "Not started" : "Last run status unavailable" }
         if pod?.isRunning == false { return "Stopped" }
         if pod == nil { return "Not connected" }
         switch trainingState.lowercased() {
@@ -94,7 +116,7 @@ extension GPUWorkspace {
         case .pending?, .pushed?, .saved?: return .ended
         default: break
         }
-        guard !runID.isEmpty else { return monitoredRun == nil ? .noRun : .disconnected }
+        guard monitoringCurrentRun else { return monitoredRun == nil ? .noRun : .disconnected }
         if pod?.isRunning == false || trainingState.lowercased() == "stopped" { return .stopped }
         if trainingState.lowercased() == "failed" { return .failed }
         if trainingState.lowercased() == "exited" { return .ended }

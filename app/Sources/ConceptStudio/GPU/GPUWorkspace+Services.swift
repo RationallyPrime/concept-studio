@@ -92,6 +92,16 @@ extension GPUWorkspace {
 
     func updateServiceState(_ services: [AgentService]) {
         serviceInventory = services
+        if let id = pod?.id {
+            do {
+                for service in services where service.active {
+                    if let remoteID = service.runID { try computeJobs?.observeActive(podID: id, remoteID: remoteID) }
+                }
+            } catch { failure = error.localizedDescription }
+        }
+        computeJobs?.ready()
+        lastServiceReportAt = billingDate()
+        saved?.lastServiceReportAt = lastServiceReportAt
         captionServerActive = services.contains { $0.name == "vllm" && $0.active }
         captionServerInstalled = services.first { $0.name == "vllm" }?.available == true
     }

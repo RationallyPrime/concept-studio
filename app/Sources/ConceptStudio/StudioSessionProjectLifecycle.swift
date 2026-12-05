@@ -27,16 +27,10 @@ extension StudioSession {
 
     // MARK: Startup and projects
 
-    static func startupNeedsPodRecovery(_ data: Data?) -> Bool {
-        guard let data, let saved = try? JSONDecoder().decode(SavedPod.self, from: data) else { return false }
-        return saved.pod.isRunning
-    }
-
     func restoreStartupComputer() {
         guard !startupRestored else { return }
         startupRestored = true
-        guard !demoMode, Self.startupNeedsPodRecovery(preferences.data(forKey: "ConceptStudio.activePod"))
-        else { return }
+        guard !demoMode else { return }
         do {
             // Restore the known running state before credentials can fail or Welcome actions can replace it.
             try gpu.configure(runpodKey: "", hubToken: "", imageName: podImageName)
@@ -48,20 +42,23 @@ extension StudioSession {
     }
 
     func refuseWhileComputerBusy(_ reason: String, opensProject: Bool = false) -> Bool {
-        // With no project open, a running cloud GPU that has never trained holds no project's work, so the first
-        // project after launch may open beside it. A run it knows of could file its results in the wrong project.
-        let idleBeforeAnyProject = opensProject && !hasOpenFolder && gpu.runID.isEmpty && !gpu.isTraining
-        guard (gpu.hasRunningPod && !idleBeforeAnyProject) || gpu.isBusy else { return false }
+        // Migrated jobs without a destination grant must keep their original folder through collection.
+        let hasDestination = compute.jobs.records.contains { $0.remoteID == gpu.runID && $0.bookmark != nil }
+        let canNavigate = opensProject && (gpu.runID.isEmpty || hasDestination || !gpu.resultUnsettled)
+        guard compute.isStarting || (gpu.hasRunningPod && !canNavigate) || gpu.isBusy else { return false }
         errorMessage = reason
         return true
     }
 
     func useDemo() {
         restoreStartupComputer()
-        guard !refuseWhileComputerBusy("Stop the cloud GPU before switching to the demo.") else { return }
+        guard !hasStoppableCloudWork, !gpu.isBusy else {
+            errorMessage = "Stop the cloud GPU before switching to the demo."
+            return
+        }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Opening the offline demo…") {
-                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
+                guard await self.releaseProject() else { return }
                 self.demoMode = true
                 self.showChatGPTPlanNotice = false
                 self.gpu = self.makeGPUWorkspace(demoMode: true)
@@ -88,7 +85,6 @@ extension StudioSession {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                 let existing = try ProjectAccess.existingProject(at: url)
-                guard await self.confirmCockpitProjectReplacement() else { return }
                 let opened: StudioProject = if existing {
                     try await StudioProject.open(at: url)
                 } else {
@@ -97,7 +93,7 @@ extension StudioSession {
                 guard await self.releaseProject(keepProduction: keepProduction) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
+                if self.gpu.demoMode { self.gpu = self.compute.gpu }
                 if !existing {
                     await self.loadConnectedCaptionChoices()
                     try Task.checkCancellation()
@@ -142,7 +138,7 @@ extension StudioSession {
                 case .production:
                     guard self.flushShots() else { return }
                     let production = try ProductionProject.open(at: selected)
-                    guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
+                    guard await self.releaseProject() else { return }
                     self.enterProduction(production)
                     return
                 case .adapter: break
@@ -150,11 +146,10 @@ extension StudioSession {
                     throw StudioError.message("Open a project folder containing job.yaml or production.json.")
                 }
                 let opened = try await StudioProject.open(at: selected)
-                guard await self.confirmCockpitProjectReplacement(),
-                      await self.releaseProject(keepProduction: fromLibrary) else { return }
+                guard await self.releaseProject(keepProduction: fromLibrary) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
+                if self.gpu.demoMode { self.gpu = self.compute.gpu }
                 self.projectAccess = selected
                 _ = selected.startAccessingSecurityScopedResource()
                 self.project = opened
@@ -224,7 +219,7 @@ extension StudioSession {
             guard await releaseProject() else { return }
             demoMode = false
             if closingDemoWorkspace {
-                gpu = makeGPUWorkspace(demoMode: false)
+                gpu = compute.gpu
                 configureGPU()
             } else {
                 // A crossed/stale demo flag must never stop or detach a real rented computer.
@@ -307,23 +302,17 @@ extension StudioSession {
 @MainActor
 extension StudioSession {
     func restoreCockpitRental() {
-        guard !demoMode, cockpitPodRental == nil,
-              CockpitPodRental.hasSavedRental(preferences) else { return }
-        let rental = h3Rental()
-        Task { await rental.refresh() }
+        guard !demoMode else { return }
+        compute.rental.startMonitoring()
     }
 
     func h3Rental() -> CockpitPodRental {
-        if let cockpitPodRental { return cockpitPodRental }
-        let rental = CockpitPodRental(preferences: preferences, credentials: { [weak self] in
-            try self?.keyStore.read("runpod") ?? ""
-        }, transport: gpu.transport)
-        if rental.receipt?.protection == nil {
+        let rental = compute.rental
+        if rental.receipt?.protection == nil, rental.inventory == nil {
             rental.spendingLimit = gpu.budget.isFinite && gpu.budget > 0 ? gpu.budget : GPUWorkspace.defaultRentalBudget
             rental.idleMinutes = GPUWorkspace.normalizedIdleMinutes(gpu.idleMinutes)
         }
-        cockpitPodRental = rental
-        rental.startMonitoring()
+        if !demoMode { rental.startMonitoring() }
         return rental
     }
 }

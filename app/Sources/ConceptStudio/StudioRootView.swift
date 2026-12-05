@@ -8,7 +8,7 @@ struct StudioRootView: View {
 
     var body: some View {
         Group {
-            if !session.hasOpenFolder, session.workspace != .adapterLibrary {
+            if !session.hasOpenFolder, ![.adapterLibrary, .compute].contains(session.workspace) {
                 WelcomeView(session: session)
             } else {
                 journey
@@ -19,10 +19,13 @@ struct StudioRootView: View {
         })
         .overlay {
             if let presented = mediaViewer {
-                MediaViewer(session: session, selection: Binding(
-                    get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
-                )) {
-                    mediaViewer = nil
+                VStack(spacing: 0) {
+                    MediaViewer(session: session, selection: Binding(
+                        get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
+                    )) {
+                        mediaViewer = nil
+                    }
+                    ComputeWindowFooter(session: session, context: "Media viewer") { mediaViewer = nil }
                 }
             }
         }
@@ -49,6 +52,7 @@ struct StudioRootView: View {
         .modifier(StudioSessionHooks(session: session))
         .modifier(StudioFailureAlert(session: session))
         .modifier(StudioPromptPresenter(session: session))
+        .modifier(ComputeSwapAlert(compute: session.compute))
     }
 
     private var journey: some View {
@@ -58,7 +62,7 @@ struct StudioRootView: View {
                 VStack(spacing: 0) {
                     titleStrip
                     Group {
-                        if !session.workspace.isTraining || session.step == .review {
+                        if !session.workspace.isTraining || [.review, .pods, .monitor].contains(session.step) {
                             screen
                         } else {
                             screen.padding(24)
@@ -95,6 +99,8 @@ struct StudioRootView: View {
             (title, explanation, definitionTerms) = ("Cast & World", "Shared by every scene in this production.", [])
         case .sceneEdit:
             (title, explanation, definitionTerms) = ("Edit", session.sceneShots?.currentScene?.name ?? "", [])
+        case .compute:
+            (title, explanation, definitionTerms) = ("Compute", "Every project", [])
         case .adapterLibrary:
             (title, explanation, definitionTerms) = ("Adapter library", "Open a training journey.", [])
         case .cockpit:
@@ -123,6 +129,7 @@ struct StudioRootView: View {
                 }
             } label: { Text(projectTitle).lineLimit(1) }
                 .menuStyle(.borderlessButton).frame(maxWidth: 180).foregroundStyle(InstantPrint.frameText)
+                .environment(\.colorScheme, .dark)
                 .accessibilityLabel("Switch project, \(projectTitle)")
             Text(title).font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(InstantPrint.frameText)
@@ -149,6 +156,10 @@ struct StudioRootView: View {
     }
 
     private var progress: String? {
+        if session.workspace == .compute {
+            let waiting = session.compute.jobs.records.count { $0.state == .waiting }
+            return waiting == 1 ? "1 job waiting" : "\(waiting) jobs waiting"
+        }
         if session.workspace.isProduction {
             if let scene = session.sceneShots?.currentScene { return "\(scene.name) · \(scene.shots.count) shots" }
             return session.production.map { "\($0.scenes.count) scenes" }
@@ -182,6 +193,9 @@ struct StudioRootView: View {
     }
 
     private var projectTitle: String {
+        if session.workspace == .compute {
+            return session.production?.name ?? session.project?.directory.lastPathComponent ?? "Projects"
+        }
         if session.workspace.isProduction, let production = session.production { return production.name }
         if session.workspace == .adapterLibrary { return "Adapter library" }
         if session.demoMode, let trigger = session.project?.job.concepts.first?.trigger { return "\(trigger) portrait" }
@@ -190,7 +204,8 @@ struct StudioRootView: View {
 
     private var footer: some View {
         HStack(spacing: 0) {
-            Text(projectTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(InstantPrint.frameText)
+            Text(session.workspace == .compute ? "Compute" : projectTitle).font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(InstantPrint.frameText)
                 .lineLimit(1).help(session.planningDirectory?.path ?? projectTitle)
             if let progress {
                 Rectangle().fill(InstantPrint.frameRule).frame(width: 1, height: 34).padding(.horizontal, 22)
@@ -209,32 +224,8 @@ struct StudioRootView: View {
                 .padding(.leading, 28)
             }
             Spacer(minLength: 12)
-            if let rental = session.cockpitPodRental, rental.mayBeBilling || rental.receipt != nil {
-                VStack(alignment: .leading) {
-                    Text(rental.status.isEmpty ? "H3 rental status unknown" : rental.status)
-                    if let rate = rental.hourlyRate { Text(StudioMoney.perHour(rate)) }
-                    if let spent = rental.receipt?.observedSpendUSD { Text(StudioMoney.format(spent) + " estimated") }
-                }.foregroundStyle(InstantPrint.frameItem).font(.caption)
-            }
-            if !session.hasStoppableCloudWork, session.cockpitPodRental?.receipt == nil {
-                Text(session.gpu.pod?.status == "EXITED" || !session.gpu.keptPods
-                    .isEmpty ? "Stopped · storage retained" : "No GPU")
-                    .foregroundStyle(InstantPrint.frameItem).font(.callout)
-            }
-            if session.hasStoppableCloudWork {
-                if session.gpu.hasRunningPod || session.gpu.isStopping {
-                    Text("Training GPU · \(session.gpu.computerStatus) · \(session.gpu.estimatedSpendText)")
-                        .font(.system(size: 14, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(InstantPrint.frameItem)
-                        .padding(.trailing, 14)
-                }
-                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything") { session.requestStopEverything()
-                }
-                .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 150)
-                .disabled(session.isStoppingCloudWork)
-                .help("Cancel work and stop the cloud GPUs.")
-                .padding(.trailing, 12)
-            }
+            ComputeFooterLine(session: session)
+            ComputeStopButton(session: session)
             if case .production = session.workspace {
                 let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
                 Button(resume == nil ? "Start a scene" : "Resume Shots") {
@@ -255,7 +246,7 @@ struct StudioRootView: View {
             }
         }
         .padding(.leading, 27).padding(.trailing, 17)
-        .frame(height: 72)
+        .frame(height: 64)
         .background(InstantPrint.frame)
     }
 
@@ -278,6 +269,7 @@ struct StudioRootView: View {
             ShotsWorkspaceView(session: session)
                 .environment(\.productionCast, session.production?.assets ?? [])
                 .id(session.selectedSceneID)
+        case .compute: ComputeView(session: session)
         case .adapterLibrary: AdapterLibraryView(session: session)
         case .references: ReferencesView(session: session).id(session.project?.directory)
         case .shots: ShotsWorkspaceView(session: session)
@@ -293,8 +285,10 @@ struct StudioRootView: View {
         case .captioning: CaptioningView(session: session)
         case .review: ReviewView(session: session)
         case .publish: PublishView(session: session)
-        case .pods, .training, .monitor:
-            GPUJourneyView(session: session, step: session.step ?? .pods, showsSpendControls: false)
+        case .pods, .monitor:
+            ComputeView(session: session, trainingStep: session.step)
+        case .training:
+            GPUJourneyView(session: session, step: .training, showsSpendControls: false)
         }
     }
 }
@@ -362,7 +356,6 @@ struct StudioSessionHooks: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: TrainingDestination(session), initial: true) { old, destination in
-                session.gpu.projectFolder = destination.folder
                 // A reopened project may hold photos edited outside the app under the same names.
                 if old.folder != destination.folder { PhotoThumbnails.removeAll() }
             }

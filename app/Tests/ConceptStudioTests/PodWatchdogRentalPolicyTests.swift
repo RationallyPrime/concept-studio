@@ -6,6 +6,26 @@ import Testing
 @MainActor
 @Suite("Pod operator and native spending limits")
 struct PodWatchdogRentalPolicyTests {
+    @Test(arguments: [ComputeJob.Kind.referenceBuild, .upscale])
+    func aServiceJobClaimsItsCeilingAndTheMacStopsAtTheSameLimit(_ kind: ComputeJob.Kind) async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let (gpu, _, _) = try await rentWatchdogPod(.secure, preferences: preferences)
+        let podID = try #require(gpu.pod?.id)
+        var job = ComputeJob(kind: kind, origin: URL(fileURLWithPath: "/fixture"), state: .preparing)
+        job.podID = podID
+        job.remoteID = "reference-or-upscale"
+        job.ceiling = 0.6
+        gpu.computeJobs = ComputeJobList(records: [job])
+        let owner = WatchdogRunClaim(runID: "reference-or-upscale", previousRunID: nil)
+        await gpu.scheduleWatchdogSync(.runAdmitted(owner))?.value
+        #expect(gpu.watchdogStatus?.runBudgetID == "reference-or-upscale")
+        #expect(gpu.watchdogStatus?.runStopAtUSD == 0.6)
+        #expect(gpu.podWatchdogPolicyMatches)
+        try await gpu.enforceLimits(now: watchdogBillingDate.addingTimeInterval(3600))
+        #expect(!gpu.hasRunningPod)
+    }
+
     @Test(arguments: [false, true])
     func operatorCutSurvivesColdReopenAndOnlyAConfirmedRentalRaiseRelaxesIt(
         observedBeforeReopen: Bool

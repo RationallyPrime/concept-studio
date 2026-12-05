@@ -10,11 +10,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .catalog import RUN_ID_PATTERN
+from .compute_policy import TriggerReason as TriggerReason
+from .compute_policy import effective_budget
 
 POD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 MAX_IDLE_MINUTES = 10080
 WatchdogState = Literal["disarmed", "armed", "stopping", "triggered"]
-TriggerReason = Literal["budget_cap_reached", "idle_timeout_reached"]
 CredentialSource = Literal["pod_env", "client", "none"]
 
 
@@ -137,11 +138,7 @@ class WatchdogBudget:
 
     @property
     def effective_usd(self) -> float:
-        return (
-            self.rental_usd
-            if self.run_stop_at_usd is None
-            else min(self.rental_usd, self.run_stop_at_usd)
-        )
+        return effective_budget(self.rental_usd, self.run_stop_at_usd)
 
     @classmethod
     def updated(

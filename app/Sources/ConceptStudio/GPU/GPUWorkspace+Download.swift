@@ -45,7 +45,11 @@ extension GPUWorkspace {
         guard let result, result.state == .pending else {
             throw StudioError.message("There is no finished training result waiting to be saved.")
         }
-        guard projectFolder == nil || projectOwnsRun(result.runID) else {
+        let destination = try computeJobs?.origin(ofTrainingRun: result.runID)
+        let project = destination ?? projectFolder
+        let scoped = destination?.startAccessingSecurityScopedResource() == true
+        defer { if scoped { destination?.stopAccessingSecurityScopedResource() } }
+        guard destination != nil || projectFolder == nil || projectOwnsRun(result.runID) else {
             throw StudioError.message("Open this training run's original project before retrieving its outputs.")
         }
         guard let agent, hasRunningPod, resultIsOnThisPod(result) else {
@@ -55,10 +59,13 @@ extension GPUWorkspace {
                     : "Rent a cloud GPU on the storage that holds run \(result.runID), then retrieve it."
             )
         }
-        let project = projectFolder
+        let revision = agentStartRevision
         if try await publishPendingResult(result, agent: agent) {
+            try requireCurrentAgentStart(revision)
             guard self.result == result else { return }
-            updateResult(.pushed(repo: result.outputRepo))
+            var pushed = result
+            pushed.state = .pushed(repo: result.outputRepo)
+            updateResult(pushed.state)
             message = "Your LoRA was published to \(result.outputRepo)."
             return
         }
@@ -72,13 +79,15 @@ extension GPUWorkspace {
             }
             throw StudioError.message("No trained model was found for run \(result.runID).")
         }
-        guard projectFolder == project else {
+        guard destination != nil || projectFolder == project else {
             throw StudioError.message("Open this run's original project to save its trained model.")
         }
-        let folder = try resultsFolder(for: result.runID)
+        try requireCurrentAgentStart(revision)
+        let folder = try resultsFolder(for: result.runID, origin: project)
         let logs = try await saveTrainedModel(files, runID: result.runID, into: folder, agent: agent)
         try Task.checkCancellation()
-        guard projectFolder == project, self.result == result else {
+        try requireCurrentAgentStart(revision)
+        guard destination != nil || projectFolder == project, self.result == result else {
             throw StudioError.message("Open this run's original project to record its saved model.")
         }
         var retrieved = result
@@ -89,11 +98,12 @@ extension GPUWorkspace {
             retrieved.localFolder = folder.path
         }
         self.result = retrieved
-        if project != nil, !saveProjectRecord() {
+        do { try saveDeliveredResult(retrieved, to: project) } catch {
             self.result = result
             captureRunProgress()
-            throw StudioError.message(message)
+            throw error
         }
+        syncComputeResult(retrieved)
         persist()
         persistResult()
         scheduleWatchdogSync()

@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi.concurrency import run_in_threadpool
 
+from .compute_policy import budget_report, elapsed_spend, stop_reason
 from .errors import PodIdMismatch, Validation, WatchdogStopping, WatchdogTriggered
 from .settings import Settings
 from .supervisor import Supervisor
@@ -335,8 +336,9 @@ class Watchdog:
         if self._frozen_spent_usd is not None:
             return self._frozen_spent_usd
         epoch = self._spend_epoch if self._spend_epoch is not None else now_mono
-        elapsed_s = max(0.0, now_mono - epoch)
-        return self._accrued_spent_usd + (elapsed_s / 3600.0) * (self._hourly_rate_usd or 0.0)
+        return elapsed_spend(
+            self._accrued_spent_usd, now_mono - epoch, self._hourly_rate_usd or 0.0
+        )
 
     def _budget_reached_locked(self, spent: float) -> bool:
         return self._budget is not None and spent >= self._budget.effective_usd
@@ -359,21 +361,20 @@ class Watchdog:
         spent = self._estimated_spent_locked(now_mono)
         idle_s = self._idle_seconds_locked(now_mono, active=active)
         budget = self._budget
-        remaining = max(0.0, budget.effective_usd - spent) if budget else None
         _, source = self._active_credential_locked()
         return WatchdogStatus(
             armed=self._state in ("armed", "stopping"),
             state=self._state,
-            budget_usd=budget.effective_usd if budget else None,
-            rental_budget_usd=budget.rental_usd if budget else None,
-            run_stop_at_usd=budget.run_stop_at_usd if budget else None,
-            run_budget_id=budget.run_budget_id if budget else None,
-            spent_before_arm_usd=self._accrued_spent_usd,
-            hourly_rate_usd=self._hourly_rate_usd,
-            estimated_spent_usd=spent,
-            remaining_usd=remaining,
-            idle_seconds=idle_s,
-            idle_minutes=self._idle_minutes,
+            **budget_report(
+                rental=budget.rental_usd if budget else None,
+                job_ceiling=budget.run_stop_at_usd if budget else None,
+                job_id=budget.run_budget_id if budget else None,
+                floor=self._accrued_spent_usd,
+                rate=self._hourly_rate_usd,
+                spent=spent,
+                idle_seconds=idle_s,
+                idle_minutes=self._idle_minutes,
+            ),
             keep_running_when_idle=self._keep_running_when_idle,
             outputs_unsettled=self._outputs_unsettled,
             renew_output_hold=self._output_hold_until is not None,
@@ -615,18 +616,18 @@ class Watchdog:
             output_hold = self._outputs_unsettled and (
                 self._output_hold_until is None or now_mono < self._output_hold_until
             )
-            reason: TriggerReason | None = None
-            if self._budget_reached_locked(spent):
-                reason = "budget_cap_reached"
-            elif (
-                not self._keep_running_when_idle
-                and not output_hold
-                and not active
-                and self._active_uploads == 0
-                and self._idle_minutes is not None
-                and idle_s >= self._idle_minutes * 60.0
-            ):
-                reason = "idle_timeout_reached"
+            reason = stop_reason(
+                spent=spent,
+                ceiling=self._budget.effective_usd if self._budget else None,
+                idle_seconds=idle_s,
+                idle_limit_seconds=self._idle_minutes * 60.0
+                if self._idle_minutes is not None
+                else None,
+                hold_idle=self._keep_running_when_idle
+                or output_hold
+                or active
+                or self._active_uploads > 0,
+            )
             if reason is None:
                 return None
             generation, first_done = self._begin_stop_locked(

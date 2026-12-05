@@ -1,0 +1,280 @@
+import ConceptCore
+import Foundation
+import Observation
+
+struct ComputeJob: Identifiable, Codable, Equatable {
+    enum Kind: String, Codable {
+        case training, referenceBuild, render, upscale
+
+        var title: String {
+            switch self {
+            case .training: "Train adapter"
+            case .referenceBuild: "Build reference"
+            case .render: "Render take"
+            case .upscale: "Upscale media"
+            }
+        }
+    }
+
+    enum State: String, Codable {
+        case planned, waiting, preparing, submitted, running, unknown, collecting, retained, done, failed
+
+        var label: String {
+            switch self {
+            case .unknown: "Status unknown"
+            case .waiting: "Waiting for your go"
+            default: rawValue.capitalized
+            }
+        }
+
+        var occupiesGPU: Bool {
+            [.preparing, .submitted, .running, .unknown, .collecting].contains(self)
+        }
+    }
+
+    let id: UUID
+    let kind: Kind
+    let enqueuedAt: Date
+    var originPath: String
+    var bookmark: Data?
+    var request: ComputeJobRequest?
+    var inputDigests: [String: String]?
+    var state: State
+    var remoteID: String?
+    var podID: String?
+    var externalEndpoint: URL?
+    var budget: Double?
+    var ceiling: Double?
+    var baseline: Double?
+    var cost: Double?
+    var startedAt: Date?
+    var finishedAt: Date?
+    var detail = ""
+
+    var title: String {
+        kind.title
+    }
+
+    var originName: String {
+        URL(fileURLWithPath: originPath).lastPathComponent
+    }
+
+    init(id: UUID = UUID(), kind: Kind, origin: URL, state: State = .waiting) {
+        self.id = id
+        self.kind = kind
+        originPath = origin.standardizedFileURL.path
+        enqueuedAt = Date()
+        self.state = state
+    }
+}
+
+struct ComputeDispatchGrant: Equatable {
+    let jobID: UUID
+    let podID: String?
+    let external: URL?
+}
+
+/// Commits each admission before a remote POST. An uncertain submission holds the slot until
+/// the matching run or prompt is collected, fails definitively, or its pod is confirmed stopped.
+@MainActor @Observable
+final class ComputeJobList {
+    private(set) var records: [ComputeJob]
+    @ObservationIgnored private var interruptedPreparations: Set<UUID>
+    @ObservationIgnored var ready: () -> Void = {}
+    @ObservationIgnored var scheduledOn: ComputeDispatchGrant?
+    @ObservationIgnored var lastAutomaticAttempt: ComputeDispatchGrant?
+    @ObservationIgnored var permitsDispatch: (String?, URL?) -> Bool = { _, _ in true }
+    @ObservationIgnored var save: ([ComputeJob]) throws -> Void
+    @ObservationIgnored var makeBookmark: (URL) throws -> Data = ProjectBookmark.create
+    @ObservationIgnored var resolveBookmark: (Data) throws -> URL = { try ProjectBookmark.resolve($0).url }
+
+    init(records: [ComputeJob] = [], save: @escaping ([ComputeJob]) throws -> Void = { _ in }) {
+        self.records = records
+        interruptedPreparations = Set(records.filter { $0.state == .preparing }.map(\.id))
+        self.save = save
+    }
+
+    func restore(_ records: [ComputeJob]) {
+        self.records = records
+        interruptedPreparations = Set(records.filter { $0.state == .preparing }.map(\.id))
+    }
+
+    func recoverPreparation(_ job: ComputeJob, ifUnsubmitted: () throws -> Bool = { true }) throws -> Bool {
+        guard interruptedPreparations.contains(job.id), job.state == .preparing,
+              records.first(where: { $0.id == job.id })?.state == .preparing,
+              try ifUnsubmitted() else { return false }
+        try update(job.id, state: .waiting, detail: job.detail)
+        interruptedPreparations.remove(job.id)
+        return true
+    }
+
+    private func store(_ job: ComputeJob) throws {
+        var updated = records
+        if let index = updated.firstIndex(where: { $0.id == job.id }) { updated[index] = job } else {
+            updated.append(job)
+        }
+        try save(updated)
+        records = updated
+    }
+
+    func resolve(_ original: ComputeJob, in folder: URL, forDispatch: Bool) async throws -> ComputeJob {
+        guard var job = records.first(where: { $0.id == original.id }), job.state == original.state else {
+            throw CancellationError()
+        }
+        let old = URL(fileURLWithPath: job.originPath, isDirectory: true)
+        guard let request = job.request else { return job }
+        let rebased = try request.rebased(from: old, into: folder, forDispatch: forDispatch)
+        if forDispatch, !rebased.inputFiles.isEmpty,
+           old.standardizedFileURL.path != folder.standardizedFileURL.path || job.inputDigests != nil {
+            guard let expected = job.inputDigests, try await rebased.inputDigests(in: folder) == expected else {
+                throw StudioError
+                    .message("The saved job inputs have changed. Remove this request and review the source files.")
+            }
+        }
+        guard let current = records.first(where: { $0.id == job.id }), current == job else { throw CancellationError() }
+        if folder.standardizedFileURL.path != job.originPath {
+            job.originPath = folder.standardizedFileURL.path
+            job.request = rebased
+            try store(job)
+        }
+        return job
+    }
+
+    func trainingJobs(in folder: URL, selectedRun: String?) -> [ComputeJob] {
+        let matches = records.filter { $0.kind == .training && $0.originPath == folder.standardizedFileURL.path }
+        if let selectedRun, !selectedRun.isEmpty {
+            return matches.filter { $0.remoteID == selectedRun }
+        }
+        return matches.last.map { [$0] } ?? []
+    }
+
+    @discardableResult
+    func planTraining(in folder: URL) throws -> ComputeJob {
+        if let plan = records.last(where: {
+            $0.kind == .training && $0.originPath == folder.standardizedFileURL.path && $0.state == .planned
+        }) { return plan }
+        let job = ComputeJob(kind: .training, origin: folder, state: .planned)
+        try store(job)
+        return job
+    }
+
+    @discardableResult
+    func enqueue(_ proposed: ComputeJob, in folder: URL) throws -> ComputeJob {
+        var job = proposed
+        guard [.planned, .waiting].contains(records.first { $0.id == job.id }?.state ?? job.state) else {
+            throw StudioError.message("Check the existing Compute job before submitting it again.")
+        }
+        job.bookmark = try makeBookmark(folder)
+        job.state = .waiting
+        try store(job)
+        return job
+    }
+
+    func dispatch(_ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?) throws {
+        guard var job = records.first(where: { $0.id == id }), job.state == .waiting,
+              podID != nil || external != nil, permitsDispatch(podID, external) else {
+            throw StudioError.message("This job is waiting for a compatible GPU in Compute.")
+        }
+        guard !records.contains(where: \.state.occupiesGPU),
+              records.first(where: { $0.state == .waiting })?.id == id else {
+            throw StudioError.message("This job is waiting behind an earlier Compute job.")
+        }
+        guard let destination = job.bookmark else { throw StudioError.message("Open the job’s original folder.") }
+        _ = try resolveBookmark(destination)
+        if let ceiling, let spend, spend >= ceiling {
+            throw StudioError.message("This job needs a new spending approval before it can start.")
+        }
+        job.podID = podID
+        job.externalEndpoint = external
+        job.ceiling = ceiling
+        job.baseline = spend
+        job.startedAt = Date()
+        job.state = .preparing
+        try store(job)
+    }
+
+    func update(
+        _ id: UUID,
+        state: ComputeJob.State,
+        remoteID: String? = nil,
+        detail: String = "",
+        spend: Double? = nil
+    ) throws {
+        guard var job = records.first(where: { $0.id == id }) else { return }
+        if [.done, .failed, .retained].contains(job.state), state.occupiesGPU { return }
+        job.state = state
+        if let remoteID { job.remoteID = remoteID }
+        job.detail = detail
+        if let spend, let baseline = job.baseline { job.cost = max(0, spend - baseline) }
+        if [.done, .failed, .retained].contains(state) { job.finishedAt = Date() }
+        try store(job)
+        if job.finishedAt != nil { ready() }
+    }
+
+    func cancelWaiting(_ id: UUID) throws {
+        guard records.first(where: { $0.id == id })?.state == .waiting else { return }
+        try update(id, state: .failed, detail: "Removed from queue.")
+    }
+
+    func uncollectedOutputs(on podID: String, kinds: [ComputeJob.Kind]? = nil) -> [String] {
+        records.filter { $0.podID == podID && ($0.state.occupiesGPU || $0.state == .retained)
+            && (kinds?.contains($0.kind) ?? true)
+        }
+        .map { $0.title + " · " + ($0.remoteID ?? $0.id.uuidString) }
+    }
+
+    func confirmStopped(podID: String) throws {
+        for job in records where job.podID == podID && job.state.occupiesGPU {
+            try update(job.id, state: .retained, detail: "Pod stopped. Check its retained outputs.")
+        }
+    }
+
+    func observeActive(podID: String, remoteID: String, kind: ComputeJob.Kind? = nil) throws {
+        guard let job = records.last(where: { $0.podID == podID && $0.remoteID == remoteID &&
+                (kind == nil || kind == $0.kind) && [.submitted, .unknown].contains($0.state)
+        }) else { return }
+        try update(job.id, state: .running, detail: job.detail)
+    }
+
+    func origin(ofTrainingRun runID: String) throws -> URL? {
+        guard let job = records.last(where: { $0.kind == .training && $0.remoteID == runID }) else { return nil }
+        guard let grant = job.bookmark
+        else { throw StudioError.message("Restore access to the run's original folder.") }
+        return try resolveBookmark(grant)
+    }
+
+    func adoptTrainingHistory(_ runs: [TrainingRun], in folder: URL, active: String?, podID: String?) throws {
+        for run in runs where !records.contains(where: { $0.kind == .training && $0.remoteID == run.runID }) {
+            var job = ComputeJob(kind: .training, origin: folder)
+            job.remoteID = run.runID
+            job.bookmark = try makeBookmark(folder)
+            job.startedAt = run.startedAt
+            job.cost = run.estimatedGPUCostUSD
+            job.ceiling = run.gpuBudgetUSD
+            job.podID = run.runID == active ? podID : nil
+            job.detail = run.result?.summary ?? "Check this run’s saved storage."
+            switch run.result?.state {
+            case .training: job.state = job.podID == nil ? .retained : .unknown
+            case .pending: job.state = job.podID == nil ? .retained : .collecting
+            case .failed: job.state = .failed
+            case .pushed, .saved: job.state = .done
+            case nil: job.state = .retained
+            }
+            if !job.state.occupiesGPU { job.finishedAt = run.updatedAt }
+            try store(job)
+        }
+    }
+
+    func settleTraining(_ result: TrainingResult, podID: String?, spend: Double?) throws {
+        guard let job = records.last(where: {
+            $0.kind == .training && $0.remoteID == result.runID && $0.podID == podID
+        }) else { return }
+        let state: ComputeJob.State = switch result.state {
+        case .training: .running
+        case .pending: .collecting
+        case .saved, .pushed: .done
+        case .failed: .failed
+        }
+        try update(job.id, state: state, detail: result.summary, spend: spend)
+    }
+}
