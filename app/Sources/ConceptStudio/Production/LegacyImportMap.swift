@@ -43,17 +43,38 @@ struct LegacyImportMap: Codable {
         try copyAuxiliary(from: original, into: prepared, destination: destination.directory, key: key)
         try copyReferences(from: original, into: &staging, destination: destination, history: history)
         if importPlanning, files[LegacyProductionImport.planningPath] != nil {
-            let data = try Data(contentsOf: original.appendingPathComponent(LegacyProductionImport.planningPath))
-            if let document = try? JSONDecoder().decode(ShotsDocument.self, from: data),
-               document.version <= ShotsDocument.currentVersion,
-               Set(document.scenes.map(\.id)).count == document.scenes.count {
-                for scene in document.scenes {
-                    try stageScene(scene, from: original, into: prepared, destination: destination, key: key)
-                }
+            let planningFiles = files.filter { $0.key == LegacyProductionImport.planningPath
+                || $0.key.hasPrefix(LegacyProductionImport.platesPath + "/")
+            }
+            if let prior = history.first(where: { previous in
+                !previous.scenes.isEmpty && previous.slugs == slugs
+                    && planningFiles.allSatisfy { previous.files[$0.key] == $0.value }
+                    && previous.scenes.values.allSatisfy { id in destination.scenes.contains { $0.id == id } }
+            }) {
+                scenes = prior.scenes
+                plates = prior.plates
+            } else {
+                try preparePlanning(from: original, into: prepared, destination: destination, key: key)
             }
         }
         assets = staging.assets
         try FileManager.default.removeItem(at: ProjectFolderKind.production.recordURL(in: prepared))
+    }
+
+    private mutating func preparePlanning(
+        from original: URL,
+        into prepared: URL,
+        destination: ProductionProject,
+        key: String
+    ) throws {
+        let data = try Data(contentsOf: original.appendingPathComponent(LegacyProductionImport.planningPath))
+        if let document = try? JSONDecoder().decode(ShotsDocument.self, from: data),
+           document.version <= ShotsDocument.currentVersion,
+           Set(document.scenes.map(\.id)).count == document.scenes.count {
+            for scene in document.scenes {
+                try stageScene(scene, from: original, into: prepared, destination: destination, key: key)
+            }
+        }
     }
 
     private mutating func copyReferences(
@@ -129,8 +150,9 @@ struct LegacyImportMap: Codable {
 
     private mutating func relinkVoiceClip(build: ReferenceAssetRecord, slug: String, in directory: URL) throws {
         let buildID = build.buildDirectory.lastPathComponent
-        guard var (sources, folder) = ProjectReferenceSources.stored(slug: slug, buildID: buildID, in: directory),
-              let old = sources.config.voiceClipRelativePath else { return }
+        guard let (savedSources, folder) = ProjectReferenceSources.stored(slug: slug, buildID: buildID, in: directory),
+              let old = savedSources.config.voiceClipRelativePath else { return }
+        var sources = savedSources
         let linked = audioFiles[old]
         guard linked != old else { return }
         if linked == nil { problems.append("Missing voice clip for \(slug): \(old). Choose its original again.") }

@@ -204,7 +204,9 @@ struct LegacyProductionImport: Sendable {
         }
         var map = try LegacyImportMap.read(in: target)
         try map.publish(from: target, to: destination)
-        return target
+        // A path resolved before its first creation has no directory hint. Return the same
+        // directory URL on first publication and on subsequent opens.
+        return URL(fileURLWithPath: target.path, isDirectory: true)
     }
 
     static func child(_ path: String, of root: URL) throws -> URL {
