@@ -3,11 +3,51 @@ import ConceptCore
 import Foundation
 import UniformTypeIdentifiers
 
+enum ProjectFolderKind: String {
+    case adapter = "job.yaml"
+    case production = "production.json"
+
+    func recordURL(in folder: URL) -> URL {
+        folder.appendingPathComponent(rawValue)
+    }
+
+    /// Read the directory so a denied grant cannot masquerade as a folder with no project files.
+    static func identify(at folder: URL) throws -> Self? {
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        switch (names.contains(adapter.rawValue), names.contains(production.rawValue)) {
+        case (true, true):
+            throw StudioError.message(
+                "“\(folder.lastPathComponent)” contains both job.yaml and production.json. "
+                    + "Keep the adapter and production in separate folders before opening either."
+            )
+        case (true, false): return .adapter
+        case (false, true): return .production
+        case (false, false): return nil
+        }
+    }
+}
+
+/// Both Open Recent and the adapter library use the folder grant issued by the native panel.
+enum ProjectBookmark {
+    static func create(_ url: URL) throws -> Data {
+        try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    static func resolve(_ data: Data) throws -> (url: URL, stale: Bool) {
+        var stale = false
+        let url = try URL(
+            resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI], relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        )
+        return (url, stale)
+    }
+}
+
 /// Open panels for the view layer. Session methods never present UI: a view runs the panel and
 /// hands the chosen URL to the session (`createProject(at:)`, `openProject(url:)`, ...).
 @MainActor
 enum ProjectAccess {
-    static func chooseNewProject(name: String = "Untitled Project") -> URL? {
+    static func chooseNewProject(name: String = "Untitled Project", kind: ProjectFolderKind = .adapter) -> URL? {
         let panel = NSSavePanel()
         // AppKit remembers this panel's directory, including the sandbox-aware navigation state.
         panel.identifier = NSUserInterfaceItemIdentifier("ConceptStudio.newProject")
@@ -24,9 +64,15 @@ enum ProjectAccess {
             // A cancelled Save panel grants no access. A directory selection grants access to
             // the existing project's contents without presenting an overwrite question.
             let open = NSOpenPanel()
-            open.title = "Open existing project"
-            open.message = "This folder already exists. Open it to continue its project. Existing files are preserved."
-            open.prompt = "Open project"
+            if kind == .production {
+                open.title = "Select an empty production folder"
+                open.message = "This name is already in use. Select an empty folder to create your production in it."
+                open.prompt = "Use folder"
+            } else {
+                open.title = "Open existing adapter"
+                open.message = "This folder already exists. Open it to continue its training journey."
+                open.prompt = "Open adapter"
+            }
             open.canChooseDirectories = true
             open.canChooseFiles = false
             open.directoryURL = existing
@@ -38,9 +84,9 @@ enum ProjectAccess {
     /// New project may open a saved project, but must never adopt an unrelated existing folder.
     static func existingProject(at url: URL) throws -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        guard FileManager.default.fileExists(atPath: url.appendingPathComponent("job.yaml").path) else {
+        guard try ProjectFolderKind.identify(at: url) == .adapter else {
             throw StudioError.message(
-                "A folder named “\(url.lastPathComponent)” already exists and is not a ConceptStudio project. "
+                "A folder named “\(url.lastPathComponent)” already exists and has no adapter job.yaml. "
                     + "Choose another project name or location."
             )
         }
@@ -136,11 +182,7 @@ struct RecentProjects {
 
     /// Put `url` first, dropping its older entry and anything past the limit.
     func remember(_ url: URL) throws {
-        let bookmark = try url.bookmarkData(
-            options: .withSecurityScope,
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        )
+        let bookmark = try ProjectBookmark.create(url)
         let rest = entries.filter { $0.path != url.path }
         write([Entry(path: url.path, bookmark: bookmark)] + rest)
     }
@@ -156,20 +198,18 @@ struct RecentProjects {
             throw StudioError.message("Choose Open project and select this folder again.")
         }
         var target = URL(fileURLWithPath: path)
-        var checkedJob = false
         do {
-            var stale = false
-            let url = try URL(
-                resolvingBookmarkData: entry.bookmark,
-                options: .withSecurityScope,
-                relativeTo: nil,
-                bookmarkDataIsStale: &stale
-            )
+            let (url, stale) = try ProjectBookmark.resolve(entry.bookmark)
             target = url
             let accessed = url.startAccessingSecurityScopedResource()
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            checkedJob = true
-            _ = try FileManager.default.attributesOfItem(atPath: url.appendingPathComponent("job.yaml").path)
+            guard try ProjectFolderKind.identify(at: url) != nil else {
+                throw StudioError.message(
+                    "\(target.lastPathComponent) has no job.yaml project file or production.json. "
+                        + "Restore the file from your backup, open a different project, "
+                        + "or remove this entry from Recent projects."
+                )
+            }
             if stale || url.path != path {
                 // The folder moved or was renamed: keep its place in the list under the new path.
                 try remember(url)
@@ -191,14 +231,7 @@ struct RecentProjects {
                         + "from recent projects. If you moved it, choose Open project and select its new location."
                 )
             }
-            let cause = error as? CocoaError
-            if checkedJob, cause?.code == .fileNoSuchFile || cause?.code == .fileReadNoSuchFile {
-                throw StudioError.message(
-                    "\(target.lastPathComponent) has no job.yaml project file. "
-                        + "Restore that file from your backup, open a different project, "
-                        + "or remove this entry from Recent projects."
-                )
-            }
+            if let cause = error as? StudioError { throw cause }
             throw StudioError.message(
                 "Access to \(target.lastPathComponent) could not be restored. "
                     + "macOS may ask again after the app is rebuilt or signed differently. "
