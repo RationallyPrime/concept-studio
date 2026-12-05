@@ -455,7 +455,9 @@ extension ReferenceAssetTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let session = makeTestSession(preferences: preferences)
-        let (workspace, transport, guardAgent) = try await referenceWorkspace(session, preferences: preferences)
+        let transport = try await connectComputePod(to: session)
+        let workspace = session.gpu
+        let guardAgent = try #require(workspace.agent)
         session.project = try await makeDemoProject()
         let project = try #require(session.project)
         defer { session.stopImageAnalysis(); try? FileManager.default.removeItem(at: project.directory) }
@@ -532,18 +534,6 @@ extension ReferenceAssetTests {
         task.cancel()
         await task.value
         #expect(await slowAgent.stops == ["build-reference-asset"] && cancelledFlag && !workspace.isBusy)
-    }
-
-    @MainActor private func referenceWorkspace(_ session: StudioSession, preferences: UserDefaults) async throws
-        -> (GPUWorkspace, any HTTPTransport, any PodAgent) {
-        let simulated = try await rentWatchdogPod(.secure, watchdogPodKey: true, preferences: preferences)
-        let workspace = simulated.0
-        let guardAgent = try #require(workspace.agent)
-        session.gpu = workspace
-        let grants = ComputeJobTests.withGrants()
-        session.compute.jobs.makeBookmark = grants.makeBookmark
-        session.compute.jobs.resolveBookmark = grants.resolveBookmark
-        return (workspace, simulated.1, guardAgent)
     }
 
     @MainActor private func checkReassignedReferenceAgent(

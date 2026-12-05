@@ -371,6 +371,7 @@ func rentWatchdogPod(
     renewableHoldSupported: Bool = true,
     scopedBudgetsSupported: Bool = true,
     preferences: UserDefaults,
+    hubToken: String = "",
     downloader: any FileDownloading = FakeDownloader([:])
 ) async throws -> (GPUWorkspace, UnreachableAgentTransport, WatchdogAgentTransport) {
     let inner = UnreachableAgentTransport(agentAvailable: true, inferenceReady: true)
@@ -384,7 +385,7 @@ func rentWatchdogPod(
         scopedBudgetsSupported: scopedBudgetsSupported
     )
     let workspace = makeWorkspace(transport, preferences, downloader: downloader, billingDate: { watchdogBillingDate })
-    try workspace.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "")
+    try workspace.configure(runpodKey: "rpa_secret_test_key", hubToken: hubToken, imageName: "")
     workspace.includeCommunityCloud = true
     workspace.chooseTrainingModel(ungatedModel)
     await workspace.refreshOffers()
@@ -396,4 +397,16 @@ func rentWatchdogPod(
     await workspace.refresh()
     await workspace.watchdogSyncTask?.value
     return (workspace, inner, transport)
+}
+
+@MainActor
+func connectComputePod(to session: StudioSession, hubToken: String = "") async throws -> UnreachableAgentTransport {
+    let (workspace, transport, _) = try await rentWatchdogPod(
+        .secure, watchdogPodKey: true, preferences: session.preferences, hubToken: hubToken
+    )
+    session.gpu = workspace
+    let grants = ComputeJobTests.withGrants()
+    session.compute.jobs.makeBookmark = grants.makeBookmark
+    session.compute.jobs.resolveBookmark = grants.resolveBookmark
+    return transport
 }

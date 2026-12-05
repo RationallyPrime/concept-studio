@@ -24,8 +24,10 @@ struct ProjectReferenceLibraryTests {
                 ),
             ]
         )
-        let (session, agent) = try buildSession(
-            project: project,
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let (session, agent) = try await buildSession(
+            project: project, preferences: preferences.defaults,
             outputs: ["receipt.json": JSONEncoder().encode(receipt), "refpack/wardrobe.safetensors": artifact],
             slug: "wardrobe"
         )
@@ -123,8 +125,10 @@ struct ProjectReferenceLibraryTests {
         #expect(ProjectReferenceLibrary.owner(of: imported, in: directory, built: [owned]) == nil)
         try FileManager.default.removeItem(at: imported.buildDirectory)
 
-        let (session, agent) = try buildSession(
-            project: project, outputs: [
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let (session, agent) = try await buildSession(
+            project: project, preferences: preferences.defaults, outputs: [
                 "receipt.json": JSONEncoder().encode(owned.receipt),
                 "pack.safetensors": artifact,
                 "mod.safetensors": artifact,
@@ -366,13 +370,14 @@ struct ProjectReferenceLibraryTests {
     }
 
     @MainActor private func buildSession(
-        project: StudioProject, outputs: [String: Data], slug: String
-    ) -> (StudioSession, FakeReferenceAssetAgent) {
-        let session = makeTestSession()
+        project: StudioProject, preferences: UserDefaults, outputs: [String: Data], slug: String
+    ) async throws -> (StudioSession, FakeReferenceAssetAgent) {
+        let session = makeTestSession(preferences: preferences)
+        _ = try await connectComputePod(to: session)
         session.project = project
         let agent = FakeReferenceAssetAgent(outputs: outputs, logText: "[refasset] complete \(slug)")
+        try await agent.useGuard(#require(session.gpu.agent))
         session.gpu.agent = agent
-        session.gpu.pod = RentedPod(id: "test", status: "RUNNING", cost: 0.89, gpu: .init(count: 1))
         session.gpu.updateServiceState([AgentService(
             name: "build-reference-asset", state: "idle", groupAlive: false, available: true, supportsHFToken: true
         )])

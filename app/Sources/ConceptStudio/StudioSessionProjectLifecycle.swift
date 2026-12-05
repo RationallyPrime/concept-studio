@@ -52,8 +52,10 @@ extension StudioSession {
 
     func useDemo() {
         restoreStartupComputer()
-        guard !hasStoppableCloudWork, !compute.isStarting,
-              !refuseWhileComputerBusy("Stop the cloud GPU before switching to the demo.") else { return }
+        guard !hasStoppableCloudWork, !gpu.isBusy else {
+            errorMessage = "Stop the cloud GPU before switching to the demo."
+            return
+        }
         whenConfirmed(discardDraftsConfirmation) {
             self.perform("Opening the offline demo…") {
                 guard await self.releaseProject() else { return }

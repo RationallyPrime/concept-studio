@@ -423,8 +423,13 @@ func waitUntil(_ condition: () -> Bool) async throws {
 }
 
 func trainerParams(_ transport: UnreachableAgentTransport, _ trainer: String) async throws -> JSONObject {
-    let start = try #require(await transport.starts
-        .first { $0.url?.path() == "/services/trainer-\(trainer)/start" })
-    let body = try #require(start.httpBody)
-    return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    try await transport.startParams("trainer-\(trainer)")
+}
+
+extension UnreachableAgentTransport {
+    func startParams(_ service: String) throws -> JSONObject {
+        let start = try #require(starts.first { $0.url?.path() == "/services/\(service)/start" })
+        let body = try #require(start.httpBody)
+        return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    }
 }
