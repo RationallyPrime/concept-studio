@@ -1,0 +1,178 @@
+import Foundation
+import PrevisCore
+import ShotsMedia
+
+struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
+    let assetID: UUID
+    let slug: String
+    var name: String
+    var role: ReferenceAssetRole
+    var description = ""
+    var adapterID: UUID?
+    var pictures: [ProductionPicture] = []
+
+    var id: UUID {
+        assetID
+    }
+
+    func usedShots(in scene: PrevisScene) -> [Shot] {
+        // The planning exporter merges scene entity bindings with each shot's explicit bindings.
+        if scene.entities.contains(where: { $0.referenceAssetSlug == slug }) { return scene.shots }
+        return scene.shots.filter { $0.referenceAssetSlugs.contains(slug) }
+    }
+}
+
+struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let original: String
+    var approvedCut: String?
+
+    func source(in project: URL, useCut: Bool = true) throws -> URL {
+        let path = useCut ? approvedCut ?? original : original
+        guard let source = ReferenceAssetCatalog.safeRelativeURL(path, base: project),
+              try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw StudioError.message("“\(name)” is missing from this project. Add its picture again.")
+        }
+        return source
+    }
+}
+
+extension ProductionProject {
+    mutating func storeAsset(_ asset: ProductionAsset) throws {
+        var updated = assets
+        if let index = updated.firstIndex(where: { $0.id == asset.id }) {
+            updated[index] = asset
+        } else {
+            guard !updated.contains(where: { $0.slug.caseInsensitiveCompare(asset.slug) == .orderedSame })
+            else { throw StudioError.message("Another asset already uses this reference slug.") }
+            updated.append(asset)
+        }
+        try saveAssets(updated)
+    }
+
+    func newAsset(name: String, role: ReferenceAssetRole) -> ProductionAsset {
+        ProductionAsset(
+            assetID: UUID(), slug: ProjectReferenceLibrary.uniqueSlug(
+                for: name,
+                in: directory,
+                occupiedSlugs: assets.map(\.slug)
+            ),
+            name: name, role: role
+        )
+    }
+
+    mutating func addPictures(_ files: [URL], cuts: [URL: URL], to assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }) else {
+            throw StudioError.message("Choose a cast or world asset for these pictures.")
+        }
+        var written: [URL] = []
+        do {
+            for file in files {
+                try asset.pictures.append(copyPicture(
+                    file,
+                    cut: cuts[file],
+                    name: file.lastPathComponent,
+                    assetID: assetID,
+                    written: &written
+                ))
+            }
+            try storeAsset(asset)
+        } catch {
+            for file in written {
+                try? FileManager.default.removeItem(at: file)
+            }
+            throw error
+        }
+    }
+
+    /// A copy has a fresh asset identity and independent picture/build bytes. The library link stays cross-project.
+    @discardableResult
+    mutating func copyAsset(
+        _ source: ProductionAsset,
+        from sourceDirectory: URL,
+        build: ReferenceAssetRecord?
+    ) throws -> ProductionAsset {
+        let original = sourceDirectory.resolvingSymlinksInPath().standardizedFileURL
+        guard original != directory.resolvingSymlinksInPath().standardizedFileURL else {
+            throw StudioError.message("Choose a different project to copy from.")
+        }
+        let slug = ProjectReferenceLibrary.uniqueSlug(
+            for: source.slug,
+            in: directory,
+            occupiedSlugs: assets.map(\.slug)
+        )
+        var copy = ProductionAsset(
+            assetID: UUID(),
+            slug: slug,
+            name: source.name,
+            role: source.role,
+            description: source.description,
+            adapterID: source.adapterID
+        )
+        let access = sourceDirectory.startAccessingSecurityScopedResource()
+        defer { if access { sourceDirectory.stopAccessingSecurityScopedResource() } }
+        var written: [URL] = []
+        do {
+            for picture in source.pictures {
+                let file = try picture.source(in: original, useCut: false)
+                let cut = try picture.approvedCut.map { _ in try picture.source(in: original) }
+                try copy.pictures.append(copyPicture(
+                    file,
+                    cut: cut,
+                    name: picture.name,
+                    assetID: copy.id,
+                    written: &written
+                ))
+            }
+            if let build {
+                try ProjectReferenceLibrary.importBuild(build, from: original, as: slug, into: directory)
+                let root = try ProjectReferenceLibrary.writableRoot(in: directory)
+                let buildID = build.buildDirectory.lastPathComponent
+                written.append(root.appendingPathComponent(slug).appendingPathComponent(buildID))
+                try written.append(ProjectReferenceSources.folder(for: slug, buildID: buildID, in: directory))
+            }
+            try storeAsset(copy)
+            return copy
+        } catch {
+            for file in written {
+                try? FileManager.default.removeItem(at: file)
+            }
+            throw error
+        }
+    }
+
+    private func copyPicture(
+        _ file: URL,
+        cut: URL?,
+        name: String,
+        assetID: UUID,
+        written: inout [URL]
+    ) throws -> ProductionPicture {
+        let pictureID = UUID()
+        let folder = "Cast & World/\(assetID.uuidString)/pictures"
+        let path = "\(folder)/\(pictureID.uuidString).\(file.pathExtension)"
+        let cutPath = cut.map { _ in "\(folder)/\(pictureID.uuidString)-cut.png" }
+
+        func copy(_ url: URL, to relative: String) throws {
+            guard let destination = ReferenceAssetCatalog.safeRelativeURL(relative, base: directory)
+            else { throw StudioError.message("The picture folder must be inside this production.") }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                throw StudioError.message("Choose a picture file for “\(name)”.")
+            }
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try FileManager.default.copyItem(at: url, to: destination)
+            written.append(destination)
+        }
+
+        try copy(file, to: path)
+        if let cut, let cutPath { try copy(cut, to: cutPath) }
+        return ProductionPicture(id: pictureID, name: name, original: path, approvedCut: cutPath)
+    }
+}
