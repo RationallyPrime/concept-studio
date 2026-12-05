@@ -96,10 +96,41 @@ final class StudioSession {
     var workspace = StudioWorkspace.training
     var cockpit: H3CockpitRun?
     var cockpitPodRental: CockpitPodRental?
-    var shots: ShotsStore?
+    var production: ProductionProject?
+    var productionAccess: URL?
+    let adapterLibrary: AdapterLibrary
+    var adapterID: UUID?
+    var adapterToRelink: AdapterLibrary.Entry?
+    var showingNewScene = false
+    var adapterShots: ShotsStore?
+    var sceneShots: ShotsStore?
+    var selectedSceneID: String? {
+        sceneShots?.currentSceneID
+    }
+
+    var shots: ShotsStore? {
+        get { workspace.isProduction ? sceneShots : adapterShots }
+        set {
+            if workspace.isProduction { sceneShots = newValue } else { adapterShots = newValue }
+        }
+    }
+
+    var planningDirectory: URL? {
+        workspace.isProduction ? production?.directory : project?.directory
+    }
+
+    var hasOpenFolder: Bool {
+        production != nil || project != nil
+    }
+
     var step: StudioStep? = .images {
         didSet {
             if step != oldValue, !busy, !editing { message = "" }
+            if step != oldValue, let step, let adapterID {
+                do {
+                    try adapterLibrary.saveStep(step, for: adapterID)
+                } catch { errorMessage = Self.describe(error) }
+            }
         }
     }
 
@@ -204,16 +235,19 @@ final class StudioSession {
         openRouter: OpenRouterConnection? = nil,
         huggingFace: HuggingFaceConnection? = nil,
         secrets: any SecretStore = KeychainStore(),
-        demoDirectory: URL = DemoProject.defaultDirectory
+        demoDirectory: URL = DemoProject.defaultDirectory,
+        adapterLibrary: AdapterLibrary = AdapterLibrary()
     ) {
         self.preferences = preferences
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         self.secrets = secrets
         self.demoDirectory = demoDirectory
+        self.adapterLibrary = adapterLibrary
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
         gpu = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths
         loadSavedChoices()
     }

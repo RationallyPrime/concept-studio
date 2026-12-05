@@ -47,10 +47,10 @@ extension StudioSession {
         configureGPU()
     }
 
-    private func refuseWhileComputerBusy(_ reason: String, opensProject: Bool = false) -> Bool {
+    func refuseWhileComputerBusy(_ reason: String, opensProject: Bool = false) -> Bool {
         // With no project open, a running cloud GPU that has never trained holds no project's work, so the first
         // project after launch may open beside it. A run it knows of could file its results in the wrong project.
-        let idleBeforeAnyProject = opensProject && project == nil && gpu.runID.isEmpty && !gpu.isTraining
+        let idleBeforeAnyProject = opensProject && !hasOpenFolder && gpu.runID.isEmpty && !gpu.isTraining
         guard (gpu.hasRunningPod && !idleBeforeAnyProject) || gpu.isBusy else { return false }
         errorMessage = reason
         return true
@@ -77,7 +77,7 @@ extension StudioSession {
         }
     }
 
-    func createProject(at url: URL, importing location: HubDatasetLocation? = nil) {
+    func createProject(at url: URL, importing location: HubDatasetLocation? = nil, keepProduction: Bool = false) {
         guard !refuseWhileComputerBusy(
             "Finish the current cloud GPU action or Stop everything before changing projects.",
             opensProject: true
@@ -94,7 +94,7 @@ extension StudioSession {
                 } else {
                     try StudioProject.create(at: url)
                 }
-                guard await self.releaseProject() else { return }
+                guard await self.releaseProject(keepProduction: keepProduction) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
                 if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
@@ -111,7 +111,7 @@ extension StudioSession {
                 self.rememberRecent(url)
                 if existing { self.applyJobChoices(opened.job) }
                 self.selectedImageID = opened.images.first?.id
-                self.step = .images
+                self.enterAdapter(at: url, resume: false)
                 self.message = existing ? "Project opened."
                     : "Project created. Import the images or clips for your concept."
                 if existing {
@@ -124,7 +124,7 @@ extension StudioSession {
         }
     }
 
-    func openProject(url selected: URL) {
+    func openProject(url selected: URL, fromLibrary: Bool = false) {
         guard selected.isFileURL else {
             errorMessage = "Open a ConceptStudio project folder from your Mac."
             return
@@ -138,17 +138,20 @@ extension StudioSession {
                 // Invalid external opens must leave the current project and its work intact.
                 let accessed = selected.startAccessingSecurityScopedResource()
                 defer { if accessed { selected.stopAccessingSecurityScopedResource() } }
-                guard try selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
-                    throw StudioError.message("Open the project folder containing job.yaml, not an individual file.")
-                }
-                guard FileManager.default.fileExists(atPath: selected.appendingPathComponent("job.yaml").path) else {
-                    throw StudioError.message(
-                        "“\(selected.lastPathComponent)” is not a ConceptStudio project folder. "
-                            + "Open a folder containing job.yaml."
-                    )
+                switch try ProjectFolderKind.identify(at: selected) {
+                case .production:
+                    guard self.flushShots() else { return }
+                    let production = try ProductionProject.open(at: selected)
+                    guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
+                    self.enterProduction(production)
+                    return
+                case .adapter: break
+                case nil:
+                    throw StudioError.message("Open a project folder containing job.yaml or production.json.")
                 }
                 let opened = try await StudioProject.open(at: selected)
-                guard await self.confirmCockpitProjectReplacement(), await self.releaseProject() else { return }
+                guard await self.confirmCockpitProjectReplacement(),
+                      await self.releaseProject(keepProduction: fromLibrary) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
                 if !self.gpu.hasRunningPod { self.gpu = self.makeGPUWorkspace(demoMode: false) }
@@ -161,7 +164,7 @@ extension StudioSession {
                 self.rememberRecent(selected)
                 self.applyJobChoices(opened.job)
                 self.selectedImageID = opened.images.first?.id
-                self.step = .images
+                self.enterAdapter(at: selected, resume: fromLibrary)
                 self.message = "Project opened. Your saved choices and final captions are preserved."
                 self.migrateOutsideSkill()
                 self.startImageAnalysis()
@@ -170,7 +173,7 @@ extension StudioSession {
     }
 
     @discardableResult
-    func releaseProject() async -> Bool {
+    func releaseProject(keepProduction: Bool = false) async -> Bool {
         guard flushShots() else { return false }
         activePublishID = nil
         chatGPTWorkGeneration += 1
@@ -187,7 +190,14 @@ extension StudioSession {
         }
         projectAccess?.stopAccessingSecurityScopedResource()
         projectAccess = nil
-        shots = nil
+        adapterID = nil
+        adapterShots = nil
+        if !keepProduction {
+            productionAccess?.stopAccessingSecurityScopedResource()
+            productionAccess = nil
+            sceneShots = nil
+            production = nil
+        }
         workspace = .training
         project = nil
         projectState = ProjectAppState()
@@ -235,7 +245,11 @@ extension StudioSession {
 
     func saveProject() {
         do {
-            try project?.save()
+            if workspace.isProduction {
+                guard flushShots() else { return }
+            } else {
+                try project?.save()
+            }
             message = unsavedCaptionCount > 0
                 ? "Project configuration saved. "
                 + "Save your \(unsavedCaptionCount) caption drafts on Review before closing."

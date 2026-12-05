@@ -74,7 +74,7 @@ final class ShotsUndoCommandState: NSObject, ObservableObject {
     }
 
     func activeStore(for session: StudioSession) -> ShotsStore? {
-        guard session.workspace == .shots,
+        guard session.workspace.isShots,
               let owner = currentWindow()?.delegate as? WindowCloseGuard.Coordinator,
               owner.session === session else { return nil }
         return session.shots
