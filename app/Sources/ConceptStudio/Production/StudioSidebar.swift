@@ -103,7 +103,7 @@ struct StudioSidebar: View {
 
     private var adapterJourney: some View {
         VStack(alignment: .leading, spacing: 2) {
-            stepList(compact: true)
+            stepList
             legacyMaterial
         }.padding(.leading, 8)
     }
@@ -154,37 +154,34 @@ struct StudioSidebar: View {
         .contentShape(Rectangle())
     }
 
-    private func stepList(compact: Bool) -> some View {
+    private var stepList: some View {
         let hasConcepts = session.project?.job.concepts.isEmpty != true
         return VStack(alignment: .leading, spacing: 0) {
             stepGroup(
                 "Prepare training data",
                 session.journeySteps.filter { $0.rawValue < 3 },
-                top: compact ? 10 : 22,
-                compact: compact
+                top: 10
             )
             if hasConcepts {
                 stepGroup(
                     "Write captions",
                     Array(StudioStep.allCases.dropFirst(3).prefix(3)),
-                    top: compact ? 12 : 36,
-                    compact: compact
+                    top: 12
                 )
             }
             stepGroup(
                 "Train your model",
                 hasConcepts ? [.pods, .training, .monitor] : [.pods],
-                top: compact ? 12 : 36,
-                compact: compact
+                top: 12
             )
         }
-        .padding(.bottom, compact ? 4 : 16)
+        .padding(.bottom, 4)
     }
 
-    private func stepGroup(_ title: String, _ steps: [StudioStep], top: CGFloat, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 1 : 2) {
-            sidebarHeading(title, bottom: compact ? 3 : 10)
-            ForEach(steps) { step in stepRow(step, height: compact ? 33 : 44) }
+    private func stepGroup(_ title: String, _ steps: [StudioStep], top: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            sidebarHeading(title, bottom: 3)
+            ForEach(steps) { step in stepRow(step, height: 33) }
         }
         .padding(.top, top)
     }

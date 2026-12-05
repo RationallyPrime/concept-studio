@@ -77,9 +77,13 @@ struct ProductionRoutingTests {
         let id = try #require(store.currentSceneID)
         let shot = try #require(store.currentShotID)
         try store.perform(.renameShot(shot, name: "Door opens"))
-        session.openRecent(directory.path)
+        session.openProject(url: directory)
         await session.task?.value
+        let reopened = try #require(session.production)
+        #expect(session.workspace == .production(reopened.id))
+        #expect(session.selectedSceneID == nil)
         session.openScene(id, shotID: shot)
+        #expect(session.shots !== store)
         #expect(session.shots?.currentShot?.name == "Door opens")
         #expect(await session.releaseProject())
     }

@@ -191,7 +191,7 @@ struct StudioRootView: View {
     private var footer: some View {
         HStack(spacing: 0) {
             Text(projectTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(InstantPrint.frameText)
-                .lineLimit(1).help(session.project?.directory.path ?? "")
+                .lineLimit(1).help(session.planningDirectory?.path ?? projectTitle)
             if let progress {
                 Rectangle().fill(InstantPrint.frameRule).frame(width: 1, height: 34).padding(.horizontal, 22)
                 Text(progress).font(.system(size: 16)).foregroundStyle(InstantPrint.frameItem).monospacedDigit()
@@ -213,15 +213,17 @@ struct StudioRootView: View {
                 VStack(alignment: .leading) {
                     Text(rental.status.isEmpty ? "H3 rental status unknown" : rental.status)
                     if let rate = rental.hourlyRate { Text(StudioMoney.perHour(rate)) }
+                    if let spent = rental.receipt?.observedSpendUSD { Text(StudioMoney.format(spent) + " estimated") }
                 }.foregroundStyle(InstantPrint.frameItem).font(.caption)
             }
             if !session.hasStoppableCloudWork, session.cockpitPodRental?.receipt == nil {
-                Text(session.gpu.keptPods.isEmpty ? "No GPU" : "Stopped · storage retained")
+                Text(session.gpu.pod?.status == "EXITED" || !session.gpu.keptPods
+                    .isEmpty ? "Stopped · storage retained" : "No GPU")
                     .foregroundStyle(InstantPrint.frameItem).font(.callout)
             }
             if session.hasStoppableCloudWork {
                 if session.gpu.hasRunningPod || session.gpu.isStopping {
-                    Text("GPU spend · \(session.gpu.estimatedSpendText)")
+                    Text("Training GPU · \(session.gpu.computerStatus) · \(session.gpu.estimatedSpendText)")
                         .font(.system(size: 14, weight: .medium)).monospacedDigit()
                         .foregroundStyle(InstantPrint.frameItem)
                         .padding(.trailing, 14)
@@ -234,8 +236,9 @@ struct StudioRootView: View {
                 .padding(.trailing, 12)
             }
             if case .production = session.workspace {
-                Button(session.selectedSceneID == nil ? "Start a scene" : "Resume Shots") {
-                    if let id = session.selectedSceneID {
+                let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
+                Button(resume == nil ? "Start a scene" : "Resume Shots") {
+                    if let id = resume {
                         session.openScene(id)
                     } else { session.showingNewScene = true }
                 }.buttonStyle(PrintButtonStyle(kind: .secondary)).keyboardShortcut(.return, modifiers: .command)

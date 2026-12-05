@@ -172,7 +172,7 @@ struct ProductionEditView: View {
                     "Plan the shots in this scene. Choosing takes, trimming and export belong to the editing workspace."
                 )
             } actions: {
-                Button("Open Shots") { session.openScene(scene.id) }
+                Button("Open Shots") { session.openScene(scene.id) }.keyboardShortcut(.return, modifiers: .command)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(InstantPrint.frameItem).background(InstantPrint.frame)
