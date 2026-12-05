@@ -110,6 +110,8 @@ extension ProductionProject {
             description: source.description,
             adapterID: source.adapterID
         )
+        let destinationAccess = directory.startAccessingSecurityScopedResource()
+        defer { if destinationAccess { directory.stopAccessingSecurityScopedResource() } }
         let access = sourceDirectory.startAccessingSecurityScopedResource()
         defer { if access { sourceDirectory.stopAccessingSecurityScopedResource() } }
         var written: [URL] = []

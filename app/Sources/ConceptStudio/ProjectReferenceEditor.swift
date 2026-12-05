@@ -8,6 +8,7 @@ struct ProjectReferenceEditor: View {
     @Bindable var session: StudioSession
     let directory: URL?
     let productionAsset: ProductionAsset?
+    private let productionInputs: [URL: ReferenceAssetBuildInput]
     let entry: ReferenceLibraryEntry?
     let restoration: ReferenceSourceRestoration?
     let onBuild: () -> Void
@@ -40,12 +41,22 @@ struct ProjectReferenceEditor: View {
         self.onBuild = onBuild
         _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
         var initialConfig = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        var pictures: [ReferenceAssetBuildInput] = []
         if let productionAsset {
             initialConfig.referenceDescription = productionAsset.description
             if let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
-                _media = State(initialValue: productionAsset.pictures.compactMap { try? $0.source(in: directory) })
+                pictures = productionAsset.pictures.compactMap { picture in
+                    guard let file = try? picture.source(in: directory) else { return nil }
+                    return ReferenceAssetBuildInput(
+                        sampleID: picture.name, fileURL: file, kind: .image,
+                        originalURL: picture.approvedCut
+                            .flatMap { _ in try? picture.source(in: directory, useCut: false) }
+                    )
+                }
+                _media = State(initialValue: pictures.map(\.fileURL))
             }
         }
+        productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
         _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil))
     }
@@ -63,11 +74,13 @@ struct ProjectReferenceEditor: View {
 
     private var visualInputs: [ReferenceAssetBuildInput] {
         guard config.role != .audio else { return [] }
-        return media.map {
-            ReferenceAssetBuildInput(
-                sampleID: $0.lastPathComponent, fileURL: $0,
-                kind: Sources.isVideo(Sources.suffix(of: $0.lastPathComponent)) ? .video : .image, maskURL: masks[$0]
+        return media.map { url in
+            var input = productionInputs[url] ?? ReferenceAssetBuildInput(
+                sampleID: url.lastPathComponent, fileURL: url,
+                kind: Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) ? .video : .image
             )
+            input.maskURL = masks[url]
+            return input
         }
     }
 
@@ -125,7 +138,7 @@ struct ProjectReferenceEditor: View {
             Button("Choose Media…", systemImage: "folder") { chooseMedia() }
             ForEach(media, id: \.self) { url in
                 HStack {
-                    Text(url.lastPathComponent).lineLimit(1)
+                    Text(productionInputs[url]?.sampleID ?? url.lastPathComponent).lineLimit(1)
                     Spacer()
                     if asset != nil, config.includeRefMod, config.useMasksForRefMod,
                        !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)), config.role != .audio {

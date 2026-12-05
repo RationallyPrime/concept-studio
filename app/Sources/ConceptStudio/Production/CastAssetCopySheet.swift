@@ -125,6 +125,8 @@ struct CastAssetCopySheet: View {
             defer { working = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
+                    let destinationAccess = project.directory.startAccessingSecurityScopedResource()
+                    defer { if destinationAccess { project.directory.stopAccessingSecurityScopedResource() } }
                     let access = source.startAccessingSecurityScopedResource()
                     defer { if access { source.stopAccessingSecurityScopedResource() } }
                     try ProjectReferenceLibrary.importBuild(
