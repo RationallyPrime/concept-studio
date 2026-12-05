@@ -288,6 +288,11 @@ struct ReferenceLibraryEntry: Identifiable, Sendable {
     let savedSources: ProjectReferenceSources?
     var rebuildRequest: ReferenceAssetBuildRequest?
 
+    func canRestoreSources(from source: Self) -> Bool {
+        ProjectReferenceLibrary.sameBuild(asset, as: source.asset)
+            && rebuildRequest == nil && source.rebuildRequest != nil
+    }
+
     init(asset: ReferenceAssetRecord, in project: URL) {
         self.asset = asset
         previewURL = asset.previewURL

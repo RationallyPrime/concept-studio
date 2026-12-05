@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 
 struct ProjectReferenceEditor: View {
     @Bindable var session: StudioSession
+    let directory: URL?
+    let productionAsset: ProductionAsset?
+    private let productionInputs: [URL: ReferenceAssetBuildInput]
     let entry: ReferenceLibraryEntry?
     let restoration: ReferenceSourceRestoration?
     let onBuild: () -> Void
@@ -24,17 +27,38 @@ struct ProjectReferenceEditor: View {
 
     init(
         session: StudioSession,
+        directory: URL? = nil,
+        productionAsset: ProductionAsset? = nil,
         entry: ReferenceLibraryEntry? = nil,
         restoration: ReferenceSourceRestoration? = nil,
         onBuild: @escaping () -> Void
     ) {
         self.session = session
+        self.directory = directory ?? session.project?.directory
+        self.productionAsset = productionAsset
         self.entry = entry
         self.restoration = restoration
         self.onBuild = onBuild
-        _name = State(initialValue: entry?.asset.name ?? "")
-        _config = State(initialValue: restoration?.config ?? ConceptReferenceConfig(role: .character))
-        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? true)
+        _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
+        var initialConfig = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        var pictures: [ReferenceAssetBuildInput] = []
+        if let productionAsset {
+            initialConfig.referenceDescription = productionAsset.description
+            if let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
+                pictures = productionAsset.pictures.compactMap { picture in
+                    guard let file = try? picture.source(in: directory) else { return nil }
+                    return ReferenceAssetBuildInput(
+                        sampleID: picture.name, fileURL: file, kind: .image,
+                        originalURL: picture.approvedCut
+                            .flatMap { _ in try? picture.source(in: directory, useCut: false) }
+                    )
+                }
+                _media = State(initialValue: pictures.map(\.fileURL))
+            }
+        }
+        productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
+        _config = State(initialValue: initialConfig)
+        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil))
     }
 
     private var asset: ReferenceAssetRecord? {
@@ -43,17 +67,20 @@ struct ProjectReferenceEditor: View {
 
     private var roles: [RefPackRole] {
         let productionRoles = RefPackRole.conceptPickerCases.filter { $0 != .reference }
-        guard let asset, !productionRoles.contains(asset.role) else { return productionRoles }
-        return productionRoles + [asset.role]
+        guard let role = productionAsset?.role ?? asset?.role,
+              !productionRoles.contains(role) else { return productionRoles }
+        return productionRoles + [role]
     }
 
     private var visualInputs: [ReferenceAssetBuildInput] {
         guard config.role != .audio else { return [] }
-        return media.map {
-            ReferenceAssetBuildInput(
-                sampleID: $0.lastPathComponent, fileURL: $0,
-                kind: Sources.isVideo(Sources.suffix(of: $0.lastPathComponent)) ? .video : .image, maskURL: masks[$0]
+        return media.map { url in
+            var input = productionInputs[url] ?? ReferenceAssetBuildInput(
+                sampleID: url.lastPathComponent, fileURL: url,
+                kind: Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) ? .video : .image
             )
+            input.maskURL = masks[url]
+            return input
         }
     }
 
@@ -89,11 +116,11 @@ struct ProjectReferenceEditor: View {
 
     private var form: some View {
         StudioSection(title: "Name and role") {
-            TextField("Reference name", text: $name).textFieldStyle(.roundedBorder)
+            TextField("Reference name", text: $name).textFieldStyle(.roundedBorder).disabled(productionAsset != nil)
             Picker("Role", selection: $config.role) {
                 ForEach(roles) { role in Text(role.title).tag(role) }
             }
-            .disabled(asset != nil)
+            .disabled(asset != nil || productionAsset != nil)
             .onChange(of: config.role) { _, _ in
                 media = []
                 companionAudio = nil
@@ -111,7 +138,7 @@ struct ProjectReferenceEditor: View {
             Button("Choose Media…", systemImage: "folder") { chooseMedia() }
             ForEach(media, id: \.self) { url in
                 HStack {
-                    Text(url.lastPathComponent).lineLimit(1)
+                    Text(productionInputs[url]?.sampleID ?? url.lastPathComponent).lineLimit(1)
                     Spacer()
                     if asset != nil, config.includeRefMod, config.useMasksForRefMod,
                        !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)), config.role != .audio {
@@ -212,11 +239,11 @@ struct ProjectReferenceEditor: View {
             media = urls
         } else {
             media += urls.filter { !media.contains($0) }
-            if let project = session.project {
+            if let directory {
                 for url in urls where pictures.contains(url.pathExtension.lowercased()) {
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    masks[url] = try? TrainingLossMasks.validURL(for: url, in: project.directory)
+                    masks[url] = try? TrainingLossMasks.validURL(for: url, in: directory)
                 }
             }
         }
@@ -231,14 +258,17 @@ struct ProjectReferenceEditor: View {
     }
 
     private func submit(_ cuts: ApprovedCharacterCuts? = nil) {
-        guard let project = session.project else { return }
+        guard let directory else { return }
         if config.includeRefMod, config.useMasksForRefMod, let restoration,
            visualInputs.count(where: { $0.maskURL != nil && cuts?.files[$0.fileURL] == nil }) < restoration.maskCount {
             errorText = "Keep the original for masked images, or turn RefMod masks off in Export formats."
             return
         }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let slug = asset?.slug ?? ProjectReferenceLibrary.uniqueSlug(for: trimmedName, in: project.directory)
+        let slug = productionAsset?.slug ?? asset?.slug ?? ProjectReferenceLibrary.uniqueSlug(
+            for: trimmedName,
+            in: directory
+        )
         let request = ReferenceAssetBuildRequest(
             slug: slug, name: trimmedName, trigger: restoration?.trigger, config: config,
             visualInputs: visualInputs, audioInput: audioInput
@@ -247,7 +277,6 @@ struct ProjectReferenceEditor: View {
         progress = "Preparing source media…"
         errorText = ""
         if let asset {
-            let directory = project.directory
             let buildID = asset.buildDirectory.lastPathComponent
             Task {
                 defer { building = false }
@@ -266,7 +295,7 @@ struct ProjectReferenceEditor: View {
             return
         }
         session.buildReferenceAsset(
-            request, approvedCuts: cuts, onProgress: { progress = $0 },
+            request, in: directory, approvedCuts: cuts, onProgress: { progress = $0 },
             onSuccess: { _ in building = false; onBuild(); dismiss() },
             onFailure: { errorText = $0; building = false },
             onCancelled: { building = false }

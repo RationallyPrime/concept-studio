@@ -31,7 +31,7 @@ struct ShotsInspectorView: View {
                         store: store,
                         entity: entity,
                         shot: shot,
-                        projectDirectory: session.project?.directory
+                        projectDirectory: session.planningDirectory
                     )
                 }
             case let .actorMark(entityID, markID):

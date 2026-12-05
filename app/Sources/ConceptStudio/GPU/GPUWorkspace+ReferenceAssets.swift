@@ -527,13 +527,14 @@ extension StudioSession {
     @discardableResult
     func buildReferenceAsset(
         _ request: ReferenceAssetBuildRequest,
+        in directory: URL? = nil,
         approvedCuts: ApprovedCharacterCuts? = nil,
         onProgress: @escaping @MainActor (String) -> Void,
         onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
         onFailure: @escaping @MainActor (String) -> Void,
         onCancelled: @escaping @MainActor () -> Void = {}
     ) -> Task<Void, Never>? {
-        guard let project else {
+        guard let destination = directory ?? project?.directory else {
             onFailure("Open a project before building a reference asset.")
             return nil
         }
@@ -544,7 +545,7 @@ extension StudioSession {
                 try GPUWorkspace.validateReferenceAssetRequest(request)
                 let buildID = GPUWorkspace.referenceBuildID()
                 let folder = try ProjectReferenceSources.folder(
-                    for: request.slug, buildID: buildID, in: project.directory
+                    for: request.slug, buildID: buildID, in: destination
                 )
                 var completed = false
                 defer { if !completed { try? FileManager.default.removeItem(at: folder) } }
@@ -558,7 +559,7 @@ extension StudioSession {
                 }
                 try Task.checkCancellation()
                 let outcome = try await self.gpu.buildReferenceAsset(
-                    staged, in: project.directory, runID: buildID
+                    staged, in: destination, runID: buildID
                 ) { line in
                     self.message = line
                     onProgress(line)
@@ -568,7 +569,7 @@ extension StudioSession {
                     buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
                     relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
                 )
-                if let trigger = request.trigger {
+                if let trigger = request.trigger, self.project?.directory == destination {
                     self.updateProjectState { state in
                         state.referenceConfigs[trigger] = request.config
                         state.builtReferenceAssets.append(built)

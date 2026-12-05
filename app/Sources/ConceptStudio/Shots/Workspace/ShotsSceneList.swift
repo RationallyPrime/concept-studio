@@ -14,18 +14,26 @@ struct ShotsSceneList: View {
     @State private var importNotes: [String] = []
     @State private var importSummary: String?
 
+    private var isProductionScene: Bool {
+        if case .sceneShots = session?.workspace { return true }
+        return false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Scenes and shots").font(.headline).accessibilityAddTraits(.isHeader).padding(12)
+            Text(isProductionScene ? "Shots" : "Scenes and shots")
+                .font(.headline).accessibilityAddTraits(.isHeader).padding(12)
             sceneList
-            HStack {
-                Button("New scene", systemImage: "plus") { attempt { try store.createScene() } }
-                Spacer(minLength: 0)
-                Button("Import Blockout", systemImage: "square.and.arrow.down") { showsImporter = true }
-                    .labelStyle(.iconOnly).help("Import a Blockout project")
-                    .accessibilityLabel("Import a Blockout project")
+            if !isProductionScene {
+                HStack {
+                    Button("New scene", systemImage: "plus") { attempt { try store.createScene() } }
+                    Spacer(minLength: 0)
+                    Button("Import Blockout", systemImage: "square.and.arrow.down") { showsImporter = true }
+                        .labelStyle(.iconOnly).help("Import a Blockout project")
+                        .accessibilityLabel("Import a Blockout project")
+                }
+                .disabled(store.isReadOnly).padding(12)
             }
-            .disabled(store.isReadOnly).padding(12)
             if let importSummary {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(importSummary).font(.callout)
@@ -87,8 +95,10 @@ struct ShotsSceneList: View {
                                 Button("Block shots from a description…") { blockingScene = BoardScene(id: scene.id) }
                             }
                             Button("Rename scene…") { beginRename(.scene(scene.id), name: scene.name) }
-                            Button("Duplicate scene") { attempt { try store.copyScene(scene.id) } }
-                            Button("Delete scene", role: .destructive) { store.run(.deleteScene(scene.id)) }
+                            if !isProductionScene {
+                                Button("Duplicate scene") { attempt { try store.copyScene(scene.id) } }
+                                Button("Delete scene", role: .destructive) { store.run(.deleteScene(scene.id)) }
+                            }
                             // The shot context menu needs a pointer, so the chosen shot's actions are here too.
                             if let shot = scene.shots.first(where: { $0.id == store.currentShotID }) {
                                 Section("Chosen shot: \(shot.name)") { shotActions(shot) }
@@ -102,7 +112,7 @@ struct ShotsSceneList: View {
                 }
             }
         }
-        .listStyle(.sidebar).accessibilityLabel("Scenes and shots")
+        .listStyle(.sidebar).accessibilityLabel(isProductionScene ? "Shots" : "Scenes and shots")
         .overlay {
             if store.document.scenes.isEmpty {
                 Text("Start with a scene, then frame its shot.")

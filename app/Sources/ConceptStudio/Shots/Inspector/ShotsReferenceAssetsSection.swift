@@ -3,12 +3,20 @@ import PrevisCore
 import ShotsMedia
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var productionCast: [ProductionAsset] = []
+}
+
 /// Entity inspector picker binding `entity.referenceAssetSlug` to a built asset in `.conceptstudio/reference-assets/`.
 struct ShotsEntityReferencePicker: View {
     let store: ShotsStore
     let entity: PrevisEntity
     let projectDirectory: URL?
+    @Environment(\.productionCast) private var productionCast
     @State private var assets: [ReferenceAssetRecord] = []
+    private var unbuilt: [ProductionAsset] {
+        productionCast.filter { candidate in !assets.contains { $0.slug == candidate.slug } }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -18,8 +26,11 @@ struct ShotsEntityReferencePicker: View {
             )) {
                 Text("None").tag("")
                 if let current = entity.referenceAssetSlug, !current.isEmpty,
-                   !assets.contains(where: { $0.slug == current }) {
+                   !assets.contains(where: { $0.slug == current }), !unbuilt.contains(where: { $0.slug == current }) {
                     Text("\(current) (not built)").tag(current)
+                }
+                ForEach(unbuilt) { asset in
+                    Text("\(asset.name) (planning only)").tag(asset.slug)
                 }
                 ForEach(assets) { asset in
                     Text("\(asset.name) (\(asset.role.displayName))").tag(asset.slug)
@@ -31,10 +42,13 @@ struct ShotsEntityReferencePicker: View {
                 Text(Self.assetSummary(bound))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if let plan = unbuilt.first(where: { $0.slug == entity.referenceAssetSlug }) {
+                Text("\(plan.name) is linked for planning. Build a reference to include it in an export.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if let missing = entity.referenceAssetSlug, !missing.isEmpty {
                 Label("Reference \"\(missing)\" is not built in this project.", systemImage: "exclamationmark.triangle")
                     .shotsAttention()
-            } else if assets.isEmpty {
+            } else if assets.isEmpty, unbuilt.isEmpty {
                 Text("Build or import an asset in References to bind it here.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -67,6 +81,7 @@ struct ShotsShotReferenceSection: View {
     let store: ShotsStore
     let shot: Shot
     let projectDirectory: URL?
+    @Environment(\.productionCast) private var productionCast
     @State private var assets: [ReferenceAssetRecord] = []
 
     private var entityBindings: [(entityName: String, slug: String)] {
@@ -84,6 +99,11 @@ struct ShotsShotReferenceSection: View {
     private var addableAssets: [ReferenceAssetRecord] {
         let existing = Set(shot.referenceAssetSlugs)
         return assets.filter { !existing.contains($0.slug) }
+    }
+
+    private var addableUnbuilt: [ProductionAsset] {
+        let occupied = Set(assets.map(\.slug) + shot.referenceAssetSlugs)
+        return productionCast.filter { !occupied.contains($0.slug) }
     }
 
     var body: some View {
@@ -119,8 +139,13 @@ struct ShotsShotReferenceSection: View {
                 }
             }
 
-            if !addableAssets.isEmpty {
+            if !addableAssets.isEmpty || !addableUnbuilt.isEmpty {
                 Menu("Add reference asset") {
+                    ForEach(addableUnbuilt) { asset in
+                        Button("\(asset.name) (planning only)") {
+                            store.run(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
+                        }
+                    }
                     ForEach(addableAssets) { asset in
                         Button("\(asset.name) (\(asset.role.displayName))") {
                             store.run(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
@@ -128,7 +153,7 @@ struct ShotsShotReferenceSection: View {
                     }
                 }
                 .controlSize(.small)
-            } else if assets.isEmpty {
+            } else if assets.isEmpty, productionCast.isEmpty {
                 Text("Build or import an asset in References to attach it to this shot.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

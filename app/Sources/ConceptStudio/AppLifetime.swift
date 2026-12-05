@@ -263,7 +263,7 @@ extension StudioSession {
     }
 
     func confirmCockpitProjectReplacement() async -> Bool {
-        guard project != nil else { return true }
+        guard hasOpenFolder else { return true }
         return await confirmCockpitClose(.closeProject, onKeepingH3: nil)
     }
 
@@ -319,7 +319,7 @@ extension StudioSession {
                 await gpu.stopEverything(discardingPendingResult: true)
             }
             await closeProject()
-            return !gpu.hasRunningPod && project == nil
+            return !gpu.hasRunningPod && !hasOpenFolder
         case .keepRunning:
             await leaveComputerRunning()
             return true
