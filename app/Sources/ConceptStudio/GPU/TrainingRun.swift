@@ -450,7 +450,7 @@ extension GPUWorkspace {
             )
             let services = try await self.requireServices(self.resumeServices(run), from: agent)
             try self.confirmAvailableComputeServices(services)
-            let baseline = self.estimatedPodCost
+            let baseline = self.computeJobs?.records.first { $0.id == job }?.baseline ?? self.estimatedPodCost
             let local = try await self.prepareResumeInputs(run, captureLocal: captureLocal)
             defer { local?.remove() }
             guard !services.contains(where: { $0.active && ($0.name.hasPrefix("trainer-")

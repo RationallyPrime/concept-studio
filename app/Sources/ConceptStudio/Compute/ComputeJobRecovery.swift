@@ -20,8 +20,13 @@ extension StudioSession {
     }
 
     private func trackRecordedRender(_ job: ComputeJob, origin: URL) async throws {
-        if try compute.jobs.recoverPreparation(job) { return }
         let run = H3CockpitRun(project: origin, preferences: preferences)
+        if try compute.jobs.recoverPreparation(job, ifUnsubmitted: {
+            if let cockpit, cockpit.project.standardizedFileURL == origin.standardizedFileURL {
+                return try cockpit.clearUnsubmittedReceipt(for: job.id)
+            }
+            return try run.clearUnsubmittedReceipt(for: job.id)
+        }) { return }
         run.computeJobs = compute.jobs
         run.managedRental = compute.rental
         guard let endpoint = run.pendingServer, let receipt = run.pendingTakeID, receipt == job.id else {
@@ -33,8 +38,7 @@ extension StudioSession {
         }
         run.server = endpoint
         run.resume()
-        await run.task?.value
-        if !run.problem.isEmpty { throw StudioError.message(run.problem) }
+        try await run.waitForRender()
     }
 
     private func collectAgentJob(_ job: ComputeJob, origin: URL) async throws {
@@ -64,11 +68,14 @@ extension StudioSession {
         }
         let files = try await agent.runFiles(runID: runID)
         try workspace.requireCurrentAgentStart(revision)
+        if services.contains(where: { $0.runID == runID && $0.state == "failed" }),
+           files.isEmpty || (job.kind == .referenceBuild && !files.contains(where: { $0.path == "receipt.json" })) {
+            let detail = files.isEmpty ? "The pod reported failure with no outputs."
+                : "The reference build failed before producing receipt.json."
+            try workspace.updateComputeJob(job.id, .failed, detail: detail)
+            return
+        }
         guard !files.isEmpty else {
-            if services.contains(where: { $0.runID == runID && $0.state == "failed" }) {
-                try workspace.updateComputeJob(job.id, .failed, detail: "The pod reported failure with no outputs.")
-                return
-            }
             throw StudioError.message("No output reported yet. Check this job again before submitting another.")
         }
         try workspace.updateComputeJob(job.id, .collecting)

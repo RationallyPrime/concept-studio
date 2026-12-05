@@ -95,8 +95,7 @@ extension StudioSession {
             }
             run.server = endpoint.absoluteString
             run.render(queued: job)
-            await run.task?.value
-            if !run.problem.isEmpty { throw StudioError.message(run.problem) }
+            try await run.waitForRender()
         case nil:
             throw StudioError.message("Open the job’s original screen to confirm its settings.")
         }

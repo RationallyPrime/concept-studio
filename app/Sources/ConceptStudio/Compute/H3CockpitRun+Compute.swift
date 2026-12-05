@@ -14,9 +14,30 @@ struct CockpitReceipt: Codable {
     var chime: Bool?
     var summary: String?
     var submissionWarning: String?
+
+    var isPending: Bool {
+        movieExtension == nil && outputExtensions == nil
+    }
 }
 
 extension H3CockpitRun {
+    func clearUnsubmittedReceipt(for id: UUID) throws -> Bool {
+        if let saved = try readReceipt() {
+            guard saved.takeID == id else { return true }
+            guard saved.isPending, saved.promptID == nil else { return false }
+        }
+        try removeReceipt()
+        status = ""
+        return true
+    }
+
+    func waitForRender() async throws {
+        if let task {
+            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        }
+        if !problem.isEmpty { throw StudioError.message(problem) }
+    }
+
     func captureRender(
         _ queued: ComputeJob?,
         at server: URL,

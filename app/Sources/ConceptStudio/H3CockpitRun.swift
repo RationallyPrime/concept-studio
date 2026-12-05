@@ -84,7 +84,7 @@ final class H3CockpitRun {
     }
 
     var hasPending: Bool {
-        receipt != nil && receipt?.movieExtension == nil && receipt?.outputExtensions == nil
+        receipt?.isPending == true
     }
 
     var promptID: String? {
@@ -168,7 +168,7 @@ final class H3CockpitRun {
         do {
             let (url, client) = try connection()
             let (stage, prompt) = try captureRender(queued, at: url, inputs: inputs, graph: graph)
-            if let existing = try readReceipt(), existing.movieExtension == nil, existing.outputExtensions == nil {
+            if let existing = try readReceipt(), existing.isPending {
                 receipt = existing
                 throw StudioError.message("Check the existing take before submitting another.")
             }
@@ -377,7 +377,7 @@ final class H3CockpitRun {
         guard try readReceipt()?.takeID == job.takeID else { throw CancellationError() }
     }
 
-    private func readReceipt() throws -> CockpitReceipt? {
+    func readReceipt() throws -> CockpitReceipt? {
         guard FileManager.default.fileExists(atPath: receiptURL.path) else { return nil }
         return try JSONDecoder().decode(CockpitReceipt.self, from: Data(contentsOf: receiptURL))
     }
@@ -386,7 +386,7 @@ final class H3CockpitRun {
         try AtomicFile.write(JSONEncoder().encode(receipt), to: receiptURL)
     }
 
-    private func removeReceipt() throws {
+    func removeReceipt() throws {
         if FileManager.default.fileExists(atPath: receiptURL.path) {
             try FileManager.default.removeItem(at: receiptURL)
         }

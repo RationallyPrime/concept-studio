@@ -44,12 +44,13 @@ extension GPUWorkspace {
             await compute.trainingStart(confirmSwapOnly: true)
             throw ComputeJobWaiting()
         }
-        let ceiling = min(saved?.budget ?? budget, estimatedPodCost + (job.budget ?? self.runBudget))
+        let baseline = estimatedPodCost
+        let ceiling = min(saved?.budget ?? budget, baseline + (job.budget ?? self.runBudget))
         try computeJobs.dispatch(
             job.id,
             podID: hasRunningPod ? pod?.id : nil,
             ceiling: ceiling,
-            spend: estimatedPodCost
+            spend: baseline
         )
         return job.id
     }

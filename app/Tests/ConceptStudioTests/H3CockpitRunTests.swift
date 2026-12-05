@@ -70,6 +70,45 @@ extension CockpitComfyClientTests {
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["GET", "GET"])
     }
 
+    @Test func recoveredPreparationCanSubmitTheSameTakeFromItsOpenCockpit() async throws {
+        let folder = temporaryTestDirectory("interrupted-render-preparation")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let studio = makeTestSession(preferences: prefs)
+        let jobs = studio.compute.jobs
+        jobs.makeBookmark = { Data($0.path.utf8) }
+        jobs.resolveBookmark = { _ in folder }
+        let endpoint = try #require(URL(string: "https://comfy.invalid"))
+        let wire = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"prompt_id":"requeued"}"#),
+            .init("{}", status: 502),
+        ])
+        defer { wire.invalidateAndCancel() }
+        let run = H3CockpitRun(project: folder, preferences: prefs, session: wire)
+        studio.cockpit = run
+        run.server = endpoint.absoluteString
+        let id = try run.queueRender()
+        try jobs.dispatch(id, podID: nil, external: endpoint, ceiling: nil, spend: nil)
+        let receiptURL = folder.appending(path: ".conceptstudio/cockpit/latest.json")
+        try AtomicFile.write(JSONEncoder().encode(CockpitReceipt(takeID: id, server: endpoint)), to: receiptURL)
+
+        jobs.restore(jobs.records)
+        studio.cockpit = H3CockpitRun(project: folder, preferences: prefs, session: wire)
+        #expect(studio.cockpit?.pendingTakeID == id)
+        try studio.checkComputeJob(#require(jobs.records.first))
+        await studio.task?.value
+        let recovered = try #require(jobs.records.first)
+        #expect(recovered.state == .waiting)
+        #expect(!FileManager.default.fileExists(atPath: receiptURL.path))
+        #expect(studio.cockpit?.hasPending == false)
+
+        studio.runWaitingComputeJob(recovered)
+        await studio.task?.value
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["POST", "GET"])
+        #expect(jobs.records.first?.id == id && jobs.records.first?.remoteID == "requeued")
+    }
+
     @Test func waitingRenderUsesTheApprovedGraphAfterControlsChange() async throws {
         let project = temporaryTestDirectory("compute-render-origin")
         defer { try? FileManager.default.removeItem(at: project) }

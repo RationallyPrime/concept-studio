@@ -99,9 +99,10 @@ final class ComputeJobList {
         interruptedPreparations = Set(records.filter { $0.state == .preparing }.map(\.id))
     }
 
-    func recoverPreparation(_ job: ComputeJob) throws -> Bool {
+    func recoverPreparation(_ job: ComputeJob, ifUnsubmitted: () throws -> Bool = { true }) throws -> Bool {
         guard interruptedPreparations.contains(job.id), job.state == .preparing,
-              records.first(where: { $0.id == job.id })?.state == .preparing else { return false }
+              records.first(where: { $0.id == job.id })?.state == .preparing,
+              try ifUnsubmitted() else { return false }
         try update(job.id, state: .waiting, detail: job.detail)
         interruptedPreparations.remove(job.id)
         return true

@@ -7,6 +7,45 @@ import Testing
 @MainActor struct ComputeCollectionOrderTests {
     private struct RecordFailed: Error {}
 
+    @Test func checkingAFailedReferenceBuildWithPartialOutputsReleasesTheQueue() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let session = makeTestSession(preferences: preferences)
+        let transport = try await connectComputePod(to: session)
+        let origin = temporaryTestDirectory("partial-reference")
+        defer { try? FileManager.default.removeItem(at: origin) }
+        let runID = "reference-1"
+        let podID = try #require(session.gpu.pod?.id)
+        let agent = try #require(session.gpu.agent)
+        try await agent.start("build-reference-asset", gpus: [0], params: ["run_id": .string(runID)])
+        await transport.finish("build-reference-asset", state: "failed")
+        let partial = Data("refpack".utf8)
+        await transport.files([RunFile(
+            path: "refpack/violet.safetensors",
+            size: partial.count,
+            sha256: sha256(partial)
+        )])
+        let downloader = try #require(session.gpu.downloader as? FakeDownloader)
+        await downloader.serve(["violet.safetensors": partial])
+
+        let jobs = session.compute.jobs
+        var build = ComputeJob(kind: .referenceBuild, origin: origin, state: .running)
+        build.bookmark = try jobs.makeBookmark(origin)
+        build.podID = podID
+        build.remoteID = runID
+        build.request = .reference(.init(
+            slug: "violet", name: "VIOLET", trigger: "VIOLET", config: .init(role: .character),
+            visualInputs: [], audioInput: nil
+        ))
+        jobs.restore([build])
+        let next = try jobs.enqueue(ComputeJob(kind: .training, origin: origin), in: origin)
+
+        session.checkComputeJob(build)
+        await session.task?.value
+        #expect(jobs.records.first?.state == .failed)
+        try jobs.dispatch(next.id, podID: podID, ceiling: 3, spend: 0)
+    }
+
     @Test func aFailedProjectRecordLeavesTheReferenceJobCollecting() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
