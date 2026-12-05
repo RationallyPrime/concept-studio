@@ -376,6 +376,7 @@ extension GPUWorkspace {
         guard let provider, let target = pod else { return }
         let requestingKey = runpodKeyFingerprint
         let lost = undeliveredPodOutputs
+        let sharedStorage = !currentVolumeID.hasPrefix("pod:")
         let approvedLoss = discardingUndeliveredOutputs ? Set(lost) : []
         if !demoMode, await (try? provider.exists(id: target.id)) == false {
             guard pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
@@ -411,8 +412,11 @@ extension GPUWorkspace {
             await self.forgetPod(target)
             self.message = lost.isEmpty
                 ? "Cloud GPU removed. Its disk was deleted; separate saved storage remains in RunPod."
-                : "Cloud GPU removed without collecting " + lost.joined(separator: ", ")
+                : sharedStorage
+                ? "Cloud GPU removed without collecting " + lost.joined(separator: ", ")
                 + ". Its disk was deleted; separate saved storage remains in RunPod."
+                : "Cloud GPU removed. Its disk was deleted with "
+                + lost.joined(separator: ", ") + "; separate saved storage remains in RunPod."
         }
     }
 }
