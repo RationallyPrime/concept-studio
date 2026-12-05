@@ -248,3 +248,18 @@ do not prove signed sandbox behavior or an elapsed live timeout. The
 [distribution acceptance limits](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance)
 remain open. Signing work is deferred at the owner's request; the architectural decision
 remains in force.
+
+## ADR-0006 — Production platform: projects, scenes, Cast & World and one Compute
+
+**Status: Accepted. Decision date: 2026-12-05.**
+
+### Decision (verbatim)
+
+- **Summary.** Redesign shape (answers chosen in the design round): sidebar with two groups ("Make a scene", "Train an adapter", nine steps intact and scoped to the adapter, adapters in a cross-project library); combined Shot page (takes lead, inspector, separate full-window Take review); Take review and the Scene viewer on a dark viewing surface, everything else light; grease-pencil chosen mark. *(Owner decision, 2026-12-05.)*
+- **Summary with quotations.** On Compute: the owner answered "Recommendation" to the recommendation "keep the journey's steps and have GPU pods and Monitor open the Compute view filtered to that training job". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotations.** On the name: "If you can think of a better name than Cast & Culture be my guest to change that", then "Cast & World works, go ahead". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On projects and scenes: "Sorry, but the design has to be that we organise by reusable assets which means either multiple scenes per project or rethinking how assets interact with a project. I'd honestly recommend projects and scenes being separate and you pick a project for each new scene you start." *(Owner decision, 2026-12-05.)*
+
+### Implementation snapshot
+
+Not implemented. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
