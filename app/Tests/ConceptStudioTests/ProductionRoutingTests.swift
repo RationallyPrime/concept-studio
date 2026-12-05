@@ -67,6 +67,35 @@ struct ProductionRoutingTests {
         #expect(await session.releaseProject())
     }
 
+    @Test func switchingScenesPreservesUndoAndRedo() async throws {
+        defer { clean() }
+        let session = makeTestSession(preferences: preferences.defaults)
+        let directory = parent.appendingPathComponent("City Lights")
+        session.startScene(named: "Rooftop", in: directory, creatingProduction: true)
+        await session.task?.value
+        let rooftop = try #require(session.selectedSceneID)
+        let shot = try #require(session.shots?.currentShot)
+        try session.shots?.perform(.renameShot(shot.id, name: "City skyline"))
+
+        session.startScene(named: "Market", in: directory, creatingProduction: false)
+        await session.task?.value
+        let market = try #require(session.selectedSceneID)
+        #expect(market != rooftop)
+        #expect(session.shots?.canUndo == false)
+        session.openScene(rooftop)
+        let store = try #require(session.shots)
+        #expect(store.currentShot?.name == "City skyline")
+        store.undo()
+        #expect(store.currentShot?.name == shot.name)
+
+        session.openScene(market)
+        session.openScene(rooftop)
+        let returned = try #require(session.shots)
+        returned.redo()
+        #expect(returned.currentShot?.name == "City skyline")
+        #expect(await session.releaseProject())
+    }
+
     @Test func reopeningTheCurrentProductionLoadsItsJustEditedBlocking() async throws {
         defer { clean() }
         let session = makeTestSession(preferences: preferences.defaults)

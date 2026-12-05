@@ -103,7 +103,7 @@ extension StudioSession {
     func openScene(_ id: String, shotID: String? = nil, edit: Bool = false) {
         guard flushShots(), let production, let scene = production.scenes.first(where: { $0.id == id }) else { return }
         do {
-            if selectedSceneID != id {
+            if sceneStores[id] == nil {
                 let store = try ShotsStore(
                     catalog: .bundled(),
                     document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
@@ -111,8 +111,9 @@ extension StudioSession {
                 )
                 store.onError = { [weak self] in self?.errorMessage = $0 }
                 store.plateFolder = PlateImages.folder(inProject: production.directory)
-                sceneShots = store
+                sceneStores[id] = store
             }
+            sceneShots = sceneStores[id]
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             message = ""

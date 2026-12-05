@@ -195,7 +195,6 @@ extension StudioSession {
         if !keepProduction {
             productionAccess?.stopAccessingSecurityScopedResource()
             productionAccess = nil
-            sceneShots = nil
             production = nil
         }
         workspace = .training

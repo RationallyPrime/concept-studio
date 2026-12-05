@@ -96,13 +96,26 @@ final class StudioSession {
     var workspace = StudioWorkspace.training
     var cockpit: H3CockpitRun?
     var cockpitPodRental: CockpitPodRental?
-    var production: ProductionProject?
+    var production: ProductionProject? {
+        didSet {
+            guard let production, production.id == oldValue?.id else {
+                sceneStores.removeAll()
+                sceneShots = nil
+                return
+            }
+            let sceneIDs = Set(production.scenes.map(\.id))
+            sceneStores = sceneStores.filter { sceneIDs.contains($0.key) }
+            if let selectedSceneID, !sceneIDs.contains(selectedSceneID) { sceneShots = nil }
+        }
+    }
+
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?
     var adapterToRelink: AdapterLibrary.Entry?
     var showingNewScene = false
     var adapterShots: ShotsStore?
+    @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
     var sceneShots: ShotsStore?
     var selectedSceneID: String? {
         sceneShots?.currentSceneID
