@@ -9,7 +9,7 @@ extension StudioSession {
               let job = jobs.records.first(where: { $0.state == .waiting }), let request = job.request else { return }
         let grant: ComputeDispatchGrant
         switch request {
-        case let .render(_, _, external):
+        case let .render(_, _, external, _):
             if let external { grant = ComputeDispatchGrant(jobID: job.id, podID: nil, external: external) } else {
                 guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
@@ -69,7 +69,7 @@ extension StudioSession {
             let outcome = try await gpu
                 .upscale(inputs, model: model, target: target, into: folder) { self.message = $0 }
             try recordUpscale(outcome, in: origin, runFolder: folder, model: model, target: target)
-        case let .render(_, _, external):
+        case let .render(_, _, external, _):
             let rental = compute.rental
             guard let endpoint = external ?? rental.readyURL else {
                 if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }

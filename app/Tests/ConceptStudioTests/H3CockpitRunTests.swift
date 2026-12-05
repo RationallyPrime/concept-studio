@@ -107,6 +107,70 @@ extension CockpitComfyClientTests {
         #expect(jobs.records.last?.id == waiting.id && jobs.records.last?.remoteID == "queued-take")
     }
 
+    @Test func queuedRenderUsesTheRentalMemoryProfileAndKeepsItsScene() async throws {
+        let project = temporaryTestDirectory("compute-render-profile")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let run = H3CockpitRun(project: project, preferences: prefs, graphURL: project.appending(path: "absent"))
+        let jobs = ComputeJobTests.withGrants()
+        run.computeJobs = jobs
+        run.inputs?.scene = "The train leaves the platform."
+        try run.setValue(.bool(false), for: #require(run.field("50.profile.offload_text_encoder")))
+        try run.queueRender()
+        run.inputs?.scene = "A different take."
+
+        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        try rental.save(.init(
+            name: "compact", account: SavedPod.fingerprint("configured-key"), gpuID: CockpitPodInventory.compactGPU,
+            approvedRate: 1.39, id: "exact123", guardInstalled: true
+        ))
+        await rental.refresh()
+        run.managedRental = rental
+        let (_, prompt) = try run.captureRender(
+            #require(jobs.records.first), at: #require(rental.readyURL),
+            inputs: #require(run.inputs), graph: #require(run.graph)
+        )
+        let memory = try #require(prompt["50"]?.objectValue?["inputs"]?.objectValue)
+        #expect(memory["profile"] == .string("32 GB · RTX 5090"))
+        #expect(memory["profile.offload_text_encoder"] == .bool(true))
+        #expect(memory["profile.tile_size"] == .int(512))
+        #expect(prompt["127"]?.objectValue?["inputs"]?
+            .objectValue?["scene"] == .string("The train leaves the platform."))
+
+        let connected = ComputeJobTests.withGrants()
+        run.computeJobs = connected
+        run.server = try #require(rental.readyURL).absoluteString
+        try run.setValue(.string("96 GB · RTX PRO 6000"), for: #require(run.field("50.profile")))
+        try run.queueRender()
+        let (_, custom) = try run.captureRender(
+            #require(connected.records.first), at: #require(rental.readyURL),
+            inputs: #require(run.inputs), graph: #require(run.graph)
+        )
+        #expect(custom["50"]?.objectValue?["inputs"]?.objectValue?["profile"] == .string("96 GB · RTX PRO 6000"))
+    }
+
+    @Test func validationOnlyVideoCannotQueuePaidPlatesBeforeRental() throws {
+        let project = temporaryTestDirectory("compute-validation-only")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let run = H3CockpitRun(project: project, preferences: prefs, graphURL: project.appending(path: "absent"))
+        let jobs = ComputeJobTests.withGrants()
+        run.computeJobs = jobs
+        try run.setValue(.bool(true), for: #require(run.field("gptImage")))
+        try run.setValue(.string("A station platform."), for: #require(run.field("111.prompt")))
+        try run.setValue(.bool(true), for: #require(run.field("15.validate_only")))
+        for stage in H3CockpitGraph.Stage.allCases where stage != .gptImageOnly {
+            run.selectStage(stage)
+            #expect(throws: StudioError.self) { try run.queueRender() }
+            #expect(jobs.records.isEmpty)
+        }
+        run.selectStage(.gptImageOnly)
+        try run.queueRender()
+        #expect(jobs.records.count == 1)
+    }
+
     @Test func controlsSavedBeforeV4MoveToTheirNewNodes() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

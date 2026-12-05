@@ -33,8 +33,9 @@ extension GPUWorkspace {
     }
 
     var undeliveredPodOutputs: [String] {
-        undeliveredOutputs(
-            on: currentVolumeID, result: result, generation: generation,
+        guard let pod else { return [] }
+        return undeliveredOutputs(
+            podID: pod.id, on: currentVolumeID, result: result, generation: generation,
             recoveredCustody: saved?.adoptedOutputsUnsettled == true
         )
     }
@@ -43,15 +44,19 @@ extension GPUWorkspace {
         guard let kept = keptPods.first(where: { $0.pod.id == id }) else { return [] }
         let volume = kept.volumeID.isEmpty ? (kept.pod.volumeID ?? "pod:" + id) : kept.volumeID
         return undeliveredOutputs(
-            on: volume, result: kept.result ?? kept.run?.result, generation: kept.generation,
+            podID: id, on: volume, result: kept.result ?? kept.run?.result, generation: kept.generation,
             recoveredCustody: kept.adoptedOutputsUnsettled
         )
     }
 
     private func undeliveredOutputs(
-        on volume: String, result: TrainingResult?, generation: GeneratedComparison?, recoveredCustody: Bool
+        podID: String, on volume: String, result: TrainingResult?,
+        generation: GeneratedComparison?, recoveredCustody: Bool
     ) -> [String] {
-        guard volume.hasPrefix("pod:") else { return [] }
+        // Reference and upscale collection still needs the original pod even on shared storage.
+        guard volume.hasPrefix("pod:") else {
+            return computeJobs?.uncollectedOutputs(on: podID, kinds: [.referenceBuild, .upscale]) ?? []
+        }
         let pending: (TrainingResult) -> Bool = {
             $0.volumeID == volume && [.training, .pending].contains($0.state)
         }
@@ -68,7 +73,7 @@ extension GPUWorkspace {
             .map { "comparison \($0.runID)" }
         var seen: Set<String> = []
         let recovered = recoveredCustody ? ["unsaved outputs reported by the recovered cloud GPU"] : []
-        let jobs = computeJobs?.uncollectedOutputs(on: String(volume.dropFirst("pod:".count))) ?? []
+        let jobs = computeJobs?.uncollectedOutputs(on: podID) ?? []
         return (runs + comparisons + recovered + jobs).filter { seen.insert($0).inserted }
     }
 
@@ -101,10 +106,14 @@ extension GPUWorkspace {
     }
 
     var outputCustodyExplanation: String {
-        currentVolumeID.hasPrefix("pod:")
-            ? "Your files stay on this cloud GPU's disk while stopped. Start this same cloud GPU to retrieve "
-            + "them; removing it deletes that disk. Storage charges continue while stopped."
-            : "Your files stay on saved storage. Rent a cloud GPU on the same storage to retrieve them."
+        if currentVolumeID.hasPrefix("pod:") {
+            return "Your files stay on this cloud GPU's disk while stopped. Start this same cloud GPU to retrieve "
+                + "them; removing it deletes that disk. Storage charges continue while stopped."
+        }
+        if hasUndeliveredPodOutputs {
+            return "Your files stay on saved storage. Start this same cloud GPU to collect its pending Compute jobs."
+        }
+        return "Your files stay on saved storage. Rent a cloud GPU on the same storage to retrieve them."
     }
 
     var unconfirmedSpendReserve: Double {

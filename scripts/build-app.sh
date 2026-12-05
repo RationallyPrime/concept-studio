@@ -31,7 +31,7 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$bin_dir/ConceptStudio" "$bundle/Contents/MacOS/ConceptStudio"
 for resource in "$bin_dir"/*.bundle; do
     [ -d "$resource" ] || continue
-    cp -R "$resource" "$bundle/Contents/Resources/"
+    ditto "$resource" "$bundle/Contents/Resources/${resource##*/}"
 done
 # The icon is an Icon Composer file (artwork from scripts/make-app-icon.py). actool compiles it into
 # Assets.car, which current macOS shows full size; an old-style .icns alone is shrunk onto a grey

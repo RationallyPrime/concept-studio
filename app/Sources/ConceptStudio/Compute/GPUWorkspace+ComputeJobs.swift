@@ -132,7 +132,11 @@ extension GPUWorkspace {
         guard let id, let job = computeJobs?.records.first(where: { $0.id == id }) else { return }
         await scheduleWatchdogSync(.runAdmitted(.init(runID: remoteID, previousRunID: watchdogStatus?.runBudgetID)))?
             .value
-        guard pod?.id == job.podID, podWatchdogProtectsOffline, watchdogStatus?.runBudgetID == remoteID,
+        let protection = watchdogProtection
+        let macEnforced = protection == .communityCloudMacEnforced && verifiedPodOnCurrentAccount
+            && !podCloudConflict && podWatchdogPolicyMatches
+        guard pod?.id == job.podID, protection == .cloudProtected || macEnforced,
+              watchdogStatus?.runBudgetID == remoteID,
               let ceiling = job.ceiling, let applied = watchdogStatus?.budgetUSD,
               applied <= ceiling + 0.0001 else {
             throw StudioError.message("The pod has not confirmed the spending and idle protection for this job.")

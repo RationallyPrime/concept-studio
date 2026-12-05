@@ -4,6 +4,17 @@ import Foundation
 import Testing
 
 struct CockpitPodWatchdogTests {
+    @Test func bundledComputePolicyIsARegularFileMatchingThePodAgent() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let canonical = try Data(contentsOf: repo.appendingPathComponent("pod/agent/src/podagent/compute_policy.py"))
+        let bundled = try #require(Bundle.module.url(forResource: "compute_policy", withExtension: "py"))
+        for url in [repo.appendingPathComponent("app/Sources/ConceptStudio/Resources/compute_policy.py"), bundled] {
+            #expect(try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
+            #expect(try Data(contentsOf: url) == canonical)
+        }
+    }
+
     @Test func shipsGuardAndStartsItBeforeTheUnmodifiedPrivateKitBoot() throws {
         let original = #"curl -fsSL -H "Authorization: Bearer $HF_TOKEN" -o /boot-v2.sh https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh && exec bash /boot-v2.sh"#
         let template = template(boot: original)

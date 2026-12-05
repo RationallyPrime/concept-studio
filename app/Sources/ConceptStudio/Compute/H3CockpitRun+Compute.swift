@@ -26,16 +26,23 @@ extension H3CockpitRun {
         let frozen = queued ?? computeJobs?.records.first {
             $0.kind == .render && $0.originPath == project.standardizedFileURL.path && $0.state == .waiting
         }
-        if case let .render(data, capturedStage, external) = frozen?.request {
+        if case let .render(data, capturedStage, external, profileGPU) = frozen?.request {
             guard (external.map { $0 == server } ?? (managedRental?.readyForManagedRender(server) == true)),
                   let prompt = try JSONValue(parsing: data).objectValue else {
                 throw StudioError.message("Use this take's original Comfy endpoint and saved graph.")
             }
-            return (capturedStage, prompt)
-        }
-        if stage != .gptImageOnly, branches.contains(.gptImage), value(forID: "15.validate_only")?.boolValue == true {
-            throw StudioError
-                .message("Turn off GPT Image before validating video stages. Generating a plate can incur a charge.")
+            var draft = try H3CockpitGraph.Draft(H3CockpitGraph.validatedRender(prompt))
+            let selector = H3CockpitFieldAddress(node: "50", input: "profile")
+            if external == nil, let gpu = managedRental?.receipt?.gpuID, gpu != profileGPU,
+               let profile = CockpitPodInventory.profile(for: gpu),
+               let savedProfile = draft.value(selector)?.stringValue, savedProfile != profile {
+                var memory: H3CockpitGraph.Overrides = [selector: .string(profile)]
+                for (key, value) in connectedDefaults(at: selector, choice: profile)?.pairs ?? [] {
+                    memory[.init(node: selector.node, input: "\(selector.input).\(key)")] = value
+                }
+                try graph.apply(memory, to: &draft)
+            }
+            return (capturedStage, draft.nodes)
         }
         return try (stage, graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides))
     }
@@ -49,14 +56,21 @@ extension H3CockpitRun {
         if job.request == nil {
             guard let graph, let inputs else { throw StudioError.message("Prepare this Cockpit graph first.") }
             let prompt = try graph.prompt(for: inputs, stage: stage, branches: branches, overrides: overrides)
-            let external = URL(string: server).flatMap { url in
+            let endpoint = URL(string: server)
+            let external = endpoint.flatMap { url in
                 !server.isEmpty && managedRental?.managedPodID(at: url) == nil &&
                     managedRental?.waitsForPod(at: server) != true ? url : nil
             }
             guard renderBudget.isFinite,
                   renderBudget > 0 else { throw StudioError.message("Enter a positive take budget.") }
             job.budget = renderBudget
-            job.request = .render(graph: JSONValue.object(prompt).pythonDumpsData(), stage: stage, external: external)
+            let profileGPU = endpoint.flatMap { url in
+                managedRental?.readyForManagedRender(url) == true ? managedRental?.receipt?.gpuID : nil
+            }
+            job.request = .render(
+                graph: JSONValue.object(prompt).pythonDumpsData(), stage: stage, external: external,
+                profileGPU: profileGPU
+            )
             job.detail = stage.title
         }
         try computeJobs?.enqueue(job, in: project)
@@ -104,6 +118,17 @@ extension H3CockpitRun {
         let podID = computeJobs?.records.first(where: { $0.id == id })?.podID
         let spend = podID != nil && podID == managedRental?.receipt?.id ? managedRental?.receipt?.observedSpendUSD : nil
         try computeJobs?.update(id, state: state, remoteID: promptID, detail: detail, spend: spend)
+    }
+}
+
+extension H3CockpitGraph {
+    static func validatedRender(_ prompt: JSONObject) throws -> JSONObject {
+        if prompt[Stage.gptImageOnly.outputNodeID] != nil,
+           value(at: .init(node: "15", input: "validate_only"), in: prompt)?.boolValue == true {
+            throw StudioError
+                .message("Turn off GPT Image before validating video stages. Generating a plate can incur a charge.")
+        }
+        return prompt
     }
 }
 

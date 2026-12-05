@@ -459,15 +459,19 @@ extension H3CockpitRun {
         fieldsByID[id].flatMap(value(for:))
     }
 
+    func connectedDefaults(at address: H3CockpitFieldAddress, choice: String) -> JSONObject? {
+        guard connectedServer == server, let node = H3CockpitGraph.stationNodeClasses[address.node] else { return nil }
+        return serverChoices.variants[node]?[address.input]?[choice]
+    }
+
     func setValue(_ newValue: JSONValue, for field: H3CockpitField) {
         if field.kind == .choice, value(for: field) != newValue {
             // Switching presets selects its own dependent values, even before the pod inventory is loaded.
             for key in Array(edits.keys) where key.hasPrefix(field.id + ".") {
                 edits.removeValue(forKey: key)
             }
-            if let address = field.address, let choice = newValue.stringValue, connectedServer == server,
-               let saved = serverChoices
-                   .variants[H3CockpitGraph.stationNodeClasses[address.node] ?? ""]?[address.input]?[choice] {
+            if let address = field.address, let choice = newValue.stringValue,
+               let saved = connectedDefaults(at: address, choice: choice) {
                 for (key, defaultValue) in saved.pairs {
                     edits[field.id + "." + key] = defaultValue
                 }

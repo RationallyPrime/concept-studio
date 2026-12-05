@@ -5,7 +5,7 @@ enum ComputeJobRequest: Codable, Equatable {
     case reference(ReferenceAssetBuildRequest)
     case upscale(inputs: [UpscaleInput], model: UpscaleModel, target: UpscaleTarget, output: URL)
     case training(dataset: String, output: HubDestination, settings: Data, inputDigest: String?, budget: Double)
-    case render(graph: Data, stage: H3CockpitGraph.Stage, external: URL?)
+    case render(graph: Data, stage: H3CockpitGraph.Stage, external: URL?, profileGPU: String? = nil)
 }
 
 extension ComputeJobRequest {

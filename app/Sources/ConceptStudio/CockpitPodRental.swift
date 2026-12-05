@@ -205,7 +205,7 @@ final class CockpitPodRental {
             guard var receipt else { return }
             if receipt.id != nil {
                 receipt.stopAwaitingReadback = true
-                try save(receipt)
+                try save(receipt, forStop: true)
             }
             let current: RentedPod? = if let id = receipt.id {
                 try await provider.cockpitPod(id: id)
@@ -307,19 +307,19 @@ final class CockpitPodRental {
         var matched = try match(current)
         if matched.id == nil {
             matched.id = current.id
-            try save(matched)
+            try save(matched, forStop: true)
         }
         readyURL = nil
         guard current.mayBeBilling || matched.resumeUnconfirmed == true else {
             guard current.status == "EXITED" || current.status == "TERMINATED" else {
                 throw StudioError.message("RunPod reports " + current.status + ". Stop is unconfirmed.")
             }
-            try await confirm(current, provider: provider)
+            try await confirm(current, provider: provider, forStop: true)
             return
         }
         accountForRunningPod(current, receipt: &matched, at: clock())
         matched.stopAwaitingReadback = true
-        try save(matched)
+        try save(matched, forStop: true)
         try await provider.stop(id: current.id)
         for attempt in 0 ..< 8 {
             guard let updated = try await provider.cockpitPod(id: current.id)
@@ -328,8 +328,8 @@ final class CockpitPodRental {
             if updated.status == "EXITED" || updated.status == "TERMINATED" {
                 matched.resumeUnconfirmed = nil
                 matched.accountForRunningTime(until: clock())
-                try save(matched)
-                try await confirm(updated, provider: provider)
+                try save(matched, forStop: true)
+                try await confirm(updated, provider: provider, forStop: true)
                 return
             }
             if attempt < 7 { try await Task.sleep(for: .seconds(2)) }
@@ -430,13 +430,13 @@ extension CockpitPodRental {
         ))
     }
 
-    func save(_ updated: Receipt?) throws {
-        if let compute {
-            try compute.store.update {
-                $0.render = updated
-            }
+    func save(_ updated: Receipt?, forStop: Bool = false) throws {
+        do {
+            try compute?.store.update { $0.render = updated }
+            if let id = updated?.id, updated?.stopped == true { try compute?.jobs.confirmStopped(podID: id) }
+        } catch where forStop && compute?.store.failure != nil {
+            // Keep the stop intent and verified readback in memory. The store failure blocks new starts.
         }
-        if let id = updated?.id, updated?.stopped == true, let compute { try compute.jobs.confirmStopped(podID: id) }
         if let updated {
             if compute == nil { try preferences.set(JSONEncoder().encode(updated), forKey: Self.storageKey) }
         } else {
@@ -470,7 +470,7 @@ extension CockpitPodRental {
         receipt.accountForRunningTime(until: now)
     }
 
-    private func confirm(_ current: RentedPod, provider: RunPodProvider) async throws {
+    private func confirm(_ current: RentedPod, provider: RunPodProvider, forStop: Bool = false) async throws {
         guard try SavedPod.fingerprint(currentProvider().key) == SavedPod.fingerprint(provider.key) else {
             throw StudioError.message("Restore the RunPod account that owns this GPU.")
         }
@@ -487,7 +487,7 @@ extension CockpitPodRental {
             }
             receipt.resumeUnconfirmed = nil
         }
-        if current.status == "TERMINATED" { try save(nil); return }
+        if current.status == "TERMINATED" { try save(nil, forStop: forStop); return }
         receipt.id = current.id
         receipt.stopped = compute == nil ? Self.retainsStoppedDisk(current) : !current.mayBeBilling
         if receipt.stopped { receipt.stopAwaitingReadback = nil }
@@ -497,7 +497,7 @@ extension CockpitPodRental {
         } else {
             receipt.idleSince = nil
         }
-        try save(receipt)
+        try save(receipt, forStop: forStop)
         pod = current
         if current.isRunning, compute?.store.records.replacementSpendFloor != nil {
             try compute?.store.update { $0.replacementSpendFloor = nil }

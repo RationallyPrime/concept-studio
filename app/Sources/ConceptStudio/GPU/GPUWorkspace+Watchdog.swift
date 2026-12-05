@@ -56,12 +56,13 @@ extension GPUWorkspace {
         watchdogSyncTask = nil
     }
 
+    var verifiedPodOnCurrentAccount: Bool {
+        verifiedPodKeyFingerprint == runpodKeyFingerprint && !runpodKeyFingerprint.isEmpty
+            && StudioSession.isVettedPodImage(verifiedPodImage)
+    }
+
     var podTrustsRunPodKey: Bool {
-        guard !demoMode, hasRunningPod, !podCloudConflict,
-              verifiedPodKeyFingerprint == runpodKeyFingerprint, !runpodKeyFingerprint.isEmpty,
-              verifiedPodCloud == .secure,
-              StudioSession.isVettedPodImage(verifiedPodImage) else { return false }
-        return true
+        !demoMode && hasRunningPod && !podCloudConflict && verifiedPodCloud == .secure && verifiedPodOnCurrentAccount
     }
 
     var podWatchdogArmed: Bool {
@@ -84,8 +85,7 @@ extension GPUWorkspace {
               !status.outputsUnsettled || status.keepRunningWhenIdle || status.renewOutputHold else { return false }
         switch status.stopCredentialSource {
         case "pod_env":
-            return verifiedPodKeyFingerprint == runpodKeyFingerprint && !runpodKeyFingerprint.isEmpty
-                && StudioSession.isVettedPodImage(verifiedPodImage)
+            return verifiedPodOnCurrentAccount
         case "client":
             return podTrustsRunPodKey && acknowledgedWatchdogKeyFingerprint == runpodKeyFingerprint
         default:

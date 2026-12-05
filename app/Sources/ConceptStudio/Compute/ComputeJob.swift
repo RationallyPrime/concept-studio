@@ -215,9 +215,11 @@ final class ComputeJobList {
         try update(id, state: .failed, detail: "Removed from queue.")
     }
 
-    func uncollectedOutputs(on podID: String) -> [String] {
-        records.filter { $0.podID == podID && ($0.state.occupiesGPU || $0.state == .retained) }
-            .map { $0.title + " · " + ($0.remoteID ?? $0.id.uuidString) }
+    func uncollectedOutputs(on podID: String, kinds: [ComputeJob.Kind]? = nil) -> [String] {
+        records.filter { $0.podID == podID && ($0.state.occupiesGPU || $0.state == .retained)
+            && (kinds?.contains($0.kind) ?? true)
+        }
+        .map { $0.title + " · " + ($0.remoteID ?? $0.id.uuidString) }
     }
 
     func confirmStopped(podID: String) throws {
