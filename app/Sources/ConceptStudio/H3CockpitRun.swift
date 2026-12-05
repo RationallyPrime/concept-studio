@@ -401,6 +401,13 @@ final class H3CockpitRun {
         guard !working, hasPending, let job = receipt else { return }
         do {
             try requireCurrent(job)
+            // Close the take's Compute job first: without the receipt nothing could reconcile it, and an open job
+            // would hold the GPU slot and block the whole queue.
+            if computeJobs?.records.contains(where: { $0.id == job.takeID && $0.state.occupiesGPU }) == true {
+                try computeJobs?.update(
+                    job.takeID, state: .failed, detail: "Tracking ended on this Mac; outputs were not collected."
+                )
+            }
             try removeReceipt()
             problem = ""
             status = "Tracking ended on this Mac."
