@@ -328,6 +328,11 @@ extension GPUWorkspace {
             throw StudioError.message("The cloud GPU returned no files for reference asset build \(runID).")
         }
         let destination = ReferenceAssetPaths.buildFolder(slug: slug, buildID: runID, in: projectDirectory)
+        // A build is published with one rename, so an existing folder is an earlier complete collection whose
+        // job was not yet marked done (the app quit, or recording it failed). Reuse it when it still matches.
+        if FileManager.default.fileExists(atPath: destination.path) {
+            return try publishedReferenceBuild(at: destination, runID: runID, slug: slug, files: files)
+        }
         // Download into a hidden sibling, which the Shots catalog skips, and publish it with one rename
         // once the receipt and every artifact it lists have arrived. A cancelled or failed download then
         // never replaces the previous complete build with a partial one.
@@ -344,22 +349,7 @@ extension GPUWorkspace {
         guard files.contains(where: { $0.path == "receipt.json" }) else {
             throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
         }
-        let receipt = try JSONDecoder().decode(
-            ReferenceAssetReceipt.self, from: Data(contentsOf: staging.appendingPathComponent("receipt.json"))
-        )
-        guard !receipt.artifacts.isEmpty else {
-            throw StudioError.message("Reference asset build \(runID) listed no artifacts.")
-        }
-        for artifact in receipt.artifacts {
-            guard let file = files.first(where: { $0.path == artifact.path }),
-                  let url = ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: staging),
-                  (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
-                throw StudioError.message("Reference asset build \(runID) is missing \(artifact.path).")
-            }
-            guard artifact.sizeBytes == 0 || artifact.sizeBytes == file.size,
-                  artifact.sha256.isEmpty || artifact.sha256.lowercased() == file.sha256.lowercased()
-            else { throw StudioError.message("\(artifact.path) differs from the reference build receipt.") }
-        }
+        let receipt = try verifiedReferenceReceipt(in: staging, runID: runID, files: files)
         try Task.checkCancellation()
         try manager.moveItem(at: staging, to: destination)
         return ReferenceAssetBuildOutcome(
