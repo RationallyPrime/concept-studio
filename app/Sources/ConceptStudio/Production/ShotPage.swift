@@ -139,7 +139,7 @@ struct ShotPage: View {
                             scene: scene,
                             shot: shot,
                             takes: takes,
-                            plan: Binding(get: { self.draft ?? draft }, set: save)
+                            plan: Binding(get: { self.draft ?? draft }, set: { save($0) })
                         )
                         if !playable.isEmpty {
                             Button("Render more takes") { enqueue() }
