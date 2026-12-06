@@ -260,7 +260,8 @@ remains in force.
 - **Summary with owner quotations.** On the name: "If you can think of a better name than Cast & Culture be my guest to change that", then "Cast & World works, go ahead". *(Owner decision, 2026-12-05.)*
 - **Summary with owner quotation.** On projects and scenes: "Sorry, but the design has to be that we organise by reusable assets which means either multiple scenes per project or rethinking how assets interact with a project. I'd honestly recommend projects and scenes being separate and you pick a project for each new scene you start." *(Owner decision, 2026-12-05.)*
 - **Summary with owner quotation.** On the two build questions put to him (ship one-pod Compute with explicit pod swaps in P2 before a combined image in P6; qualify an H3Forge revision for masked repairs and bring that exact pin change for approval): "go with recommended on both". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On bringing material from pre-redesign adapter folders into productions (the plan's open decision 1; a built legacy importer copied reference builds, Shots planning and Cockpit renders into a production): "drop the legacy importer". Production projects start fresh; old folders keep opening as adapter journeys and are not changed. *(Owner decision, 2026-12-06.)*
 
 ### Implementation snapshot
 
-Not implemented. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
+P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac. The legacy importer was removed in the P3 branch per the 2026-12-06 decision. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).

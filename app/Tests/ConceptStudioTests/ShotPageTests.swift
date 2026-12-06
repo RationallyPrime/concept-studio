@@ -113,45 +113,4 @@ import Testing
         take.execution.podID = "different-pod"
         #expect(estimate(take, plan) == nil)
     }
-
-    @Test func unfinishedImportedReceiptNeedsMatchingCompletionAndFootageStaysReadable() throws {
-        let folder = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let project = try ProductionProject.create(at: folder)
-        let id = UUID(), other = UUID()
-        let receiptPath = LegacyProductionImport.cockpitPath + "/latest.json"
-        let clipPath = LegacyProductionImport.rendersPath + "/old.mp4"
-        func archive(_ name: String, attempt: UUID, delivered: Bool, scenes: [String: String]) throws {
-            let directory = folder.appendingPathComponent("imports/" + name)
-            let receipt = try CockpitReceipt(
-                takeID: attempt,
-                server: #require(URL(string: "http://127.0.0.1:8188")),
-                movieExtension: delivered ? "mp4" : nil
-            )
-            var copied = [receiptPath: "digest"]
-            if delivered { copied[clipPath] = "digest" }
-            var map = LegacyImportMap(sourcePath: "/old", files: copied, problems: [])
-            map.scenes = scenes
-            map.complete = true
-            func write(_ data: Data, to path: String) throws {
-                let file = directory.appendingPathComponent("original/" + path)
-                try FileManager.default.createDirectory(
-                    at: file.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try data.write(to: file)
-            }
-            try write(JSONEncoder().encode(receipt), to: receiptPath)
-            if delivered { try write(Data("clip".utf8), to: clipPath) }
-            try map.save(in: directory)
-        }
-        try archive("first", attempt: id, delivered: false, scenes: ["old-shot": "imported-scene"])
-        try archive("different", attempt: other, delivered: true, scenes: [:])
-        #expect(try project.pendingCockpitAttempts(sceneID: "imported-scene") == [id])
-        #expect(try project.pendingCockpitAttempts(sceneID: "other-scene").isEmpty)
-        let files = try LegacyCockpitMedia.copiedFiles(in: project)
-        #expect(files.contains { $0.lastPathComponent == "old.mp4" })
-        try archive("completed", attempt: id, delivered: true, scenes: [:])
-        #expect(try project.pendingCockpitAttempts(sceneID: "imported-scene").isEmpty)
-    }
 }

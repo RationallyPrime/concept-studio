@@ -48,7 +48,6 @@ struct ProductionHome: View {
                             Button("Start a scene", systemImage: "film.stack") { session.showingNewScene = true }
                         }
                     }
-                    LegacyCockpitMedia(project: project)
                 }
                 .padding(28).frame(maxWidth: 920, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

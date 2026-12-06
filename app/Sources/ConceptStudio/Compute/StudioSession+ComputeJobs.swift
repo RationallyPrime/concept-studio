@@ -103,9 +103,7 @@ extension StudioSession {
             try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
             return
         }
-        guard try project.pendingCockpitAttempts(sceneID: sceneID).isEmpty else {
-            throw StudioError.message("Collect the outstanding Cockpit take on its original server first.")
-        }
+        try project.checkPendingCockpitTake()
         if compute.rental.readyURL == nil, !compute.gpu.hasRunningPod {
             guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
             workspace = .compute

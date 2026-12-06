@@ -94,6 +94,12 @@ struct ProductionProject: Identifiable {
         scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("scene.json")
     }
 
+    func checkPendingCockpitTake() throws {
+        if try CockpitReceipt.read(in: directory)?.isPending == true {
+            throw StudioError.message("Collect the outstanding Cockpit take on its original server first.")
+        }
+    }
+
     func edit(for sceneID: SceneID) throws -> SceneEdit {
         let url = editURL(for: sceneID)
         let edit = try JSONDecoder().decode(SceneEdit.self, from: Data(contentsOf: url))

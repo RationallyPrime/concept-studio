@@ -15,6 +15,16 @@ struct CockpitReceipt: Codable {
     var summary: String?
     var submissionWarning: String?
 
+    static func fileURL(in project: URL) -> URL {
+        project.appendingPathComponent(".conceptstudio/cockpit/latest.json")
+    }
+
+    static func read(in project: URL) throws -> Self? {
+        let url = fileURL(in: project)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+
     var isPending: Bool {
         movieExtension == nil && outputExtensions == nil
     }

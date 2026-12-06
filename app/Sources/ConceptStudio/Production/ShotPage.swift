@@ -17,7 +17,7 @@ struct ShotPage: View {
     @State private var selected: UUID?
     @State private var inspectTake = false
     @State private var loadError: String?
-    @State private var pendingLegacy: [UUID] = []
+    @State private var cockpitIssue: String?
     @State private var live = H3CockpitLiveFeed()
     @State private var renderError: String?
 
@@ -42,13 +42,7 @@ struct ShotPage: View {
     }
 
     private var issues: [String] {
-        var reasons = [loadError, renderError].compactMap(\.self)
-        if !pendingLegacy.isEmpty {
-            reasons
-                .append(
-                    "Collect the take in its original Cockpit, then copy its completed receipt here."
-                )
-        }
+        var reasons = [loadError, renderError, cockpitIssue].compactMap(\.self)
         if let prompt = shot.prompt, prompt.sceneRevision != scene.revision {
             reasons.append("Write the prompt again on the stage to include the current blocking.")
         }
@@ -116,7 +110,6 @@ struct ShotPage: View {
                             }
                         }
                     }
-                    legacyResults
                 }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minWidth: 300)
             ScrollView {
@@ -249,18 +242,6 @@ struct ShotPage: View {
         }.buttonStyle(.plain).accessibilityAddTraits(selected == take.takeID ? .isSelected : [])
     }
 
-    private var legacyResults: some View {
-        ForEach(shot.results) { result in
-            if let url = ReferenceAssetCatalog.safeRelativeURL(result.path, base: project.directory),
-               FileManager.default.fileExists(atPath: url.path) {
-                PrintPanel(padding: 8) {
-                    TrainingTargetPreview(url: url).frame(height: 120)
-                    Text("\(url.lastPathComponent) · Settings unavailable").font(.caption)
-                }
-            }
-        }
-    }
-
     private var primary: ShotPrimaryAction.Action {
         switch presentation.state {
         case .planned, .failed:
@@ -306,8 +287,11 @@ struct ShotPage: View {
                 takes = try project.takes(sceneID: scene.id, shotID: shot.id)
             }
             edit = try project.edit(for: scene.id)
-            pendingLegacy = try project.pendingCockpitAttempts(sceneID: scene.id)
         } catch { loadError = StudioSession.describe(error) }
+        do {
+            try project.checkPendingCockpitTake()
+            cockpitIssue = nil
+        } catch { cockpitIssue = StudioSession.describe(error) }
     }
 
     private func openReview() {

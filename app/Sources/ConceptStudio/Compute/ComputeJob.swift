@@ -176,9 +176,7 @@ final class ComputeJobList {
               takes.allSatisfy({ take in !records.contains { $0.id == take.id } }) else {
             throw StudioError.message("Queue fresh attempts with a positive spending ceiling.")
         }
-        guard try project.pendingCockpitAttempts(sceneID: sceneID).isEmpty else {
-            throw StudioError.message("Collect the outstanding Cockpit take on its original server first.")
-        }
+        try project.checkPendingCockpitTake()
         if takes.contains(where: { $0.origin == "replay" }) {
             throw StudioError.message(
                 "Exact replay needs verified image, model and node-pack revisions. This H3 lease does not report them."
