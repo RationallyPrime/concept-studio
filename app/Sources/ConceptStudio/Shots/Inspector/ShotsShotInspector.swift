@@ -100,18 +100,28 @@ struct ShotsShotInspector: View {
         })
     }
 
-    private func currentReferenceMap(for scene: PrevisScene, shot: Shot) -> ShotReferenceMap? {
-        guard let directory = session.planningDirectory else { return nil }
+    private func promptContext(for scene: PrevisScene, shot: Shot) throws
+        -> (scene: PrevisScene, references: ShotReferenceMap?) {
+        if store === session.sceneShots, let project = session.production {
+            return try project.renderContext(
+                scene: scene,
+                shot: shot,
+                plan: project.plan(sceneID: scene.id, shot: shot, scene: scene)
+            )
+        }
+        guard let directory = session.planningDirectory else { return (scene, nil) }
         let map = ReferenceAssetCatalog.resolve(
             scene: scene, shot: shot, in: ReferenceAssetCatalog.folder(inProject: directory)
         )
-        return map.isEmpty ? nil : map
+        return (scene, map.isEmpty ? nil : map)
     }
 
     private func brokenTagWarnings(for prompt: ShotPrompt) -> [String] {
         guard let scene = store.currentScene else { return [] }
-        let map = currentReferenceMap(for: scene, shot: shot)
-        return ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: map)
+        do {
+            let context = try promptContext(for: scene, shot: shot)
+            return ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
+        } catch { return [error.localizedDescription] }
     }
 
     private func writePrompt() {
@@ -122,10 +132,12 @@ struct ShotsShotInspector: View {
                 try await ShotsPromptAction.write(
                     store: store,
                     facts: { scene, shotID, catalog in
-                        let targetShot = scene.shots.first { $0.id == shotID }
-                        let map = targetShot.flatMap { currentReferenceMap(for: scene, shot: $0) }
+                        guard let target = scene.shots.first(where: { $0.id == shotID }) else {
+                            throw ShotsEditingError.missing("shot")
+                        }
+                        let context = try promptContext(for: scene, shot: target)
                         return try ShotPromptCompiler.facts(
-                            scene: scene, shotID: shotID, catalog: catalog, referenceMap: map
+                            scene: context.scene, shotID: shotID, catalog: catalog, referenceMap: context.references
                         )
                     },
                     writer: { facts in

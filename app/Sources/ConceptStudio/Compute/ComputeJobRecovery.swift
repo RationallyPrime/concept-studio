@@ -20,6 +20,33 @@ extension StudioSession {
     }
 
     private func trackRecordedRender(_ job: ComputeJob, origin: URL) async throws {
+        if case let .productionTake(sceneID, shotID) = job.request {
+            let project = try ProductionProject.open(at: origin)
+            var take = try project.take(sceneID: sceneID, shotID: shotID, id: job.id)
+            if [.done, .failed].contains(take.execution.state) {
+                try compute.jobs.update(
+                    job.id,
+                    state: take.execution.state,
+                    detail: take.execution.failure ?? "",
+                    executionCost: take.cost.gpuCost
+                )
+                return
+            }
+            if try compute.jobs.recoverPreparation(job, ifUnsubmitted: {
+                guard take.execution.submittedAt == nil else { return false }
+                take.execution.state = .waiting
+                try project.saveTake(take, sceneID: sceneID)
+                return true
+            }) { return }
+            let approved = job.podID.map { RunPodProvider.proxyURL(podID: $0, port: CockpitPodInventory.port) }
+                ?? job.externalEndpoint
+            guard let endpoint = take.execution.server, approved == endpoint, take.execution.podID == job.podID else {
+                throw StudioError.message("Restore this take’s original render lease before collection.")
+            }
+            let renderer = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
+            try await renderer.resume(take)
+            return
+        }
         let run = H3CockpitRun(project: origin, preferences: preferences)
         if try compute.jobs.recoverPreparation(job, ifUnsubmitted: {
             if let cockpit, cockpit.project.standardizedFileURL == origin.standardizedFileURL {

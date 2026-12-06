@@ -44,8 +44,9 @@ extension H3CockpitRun {
         inputs: H3CockpitGraph.Inputs,
         graph: H3CockpitGraph
     ) throws -> (H3CockpitGraph.Stage, JSONObject) {
-        let frozen = queued ?? computeJobs?.records.first {
-            $0.kind == .render && $0.originPath == project.standardizedFileURL.path && $0.state == .waiting
+        let frozen = queued ?? computeJobs?.records.first { job in
+            guard case .render = job.request else { return false }
+            return job.originPath == project.standardizedFileURL.path && job.state == .waiting
         }
         if case let .render(data, capturedStage, external, profileGPU) = frozen?.request {
             guard (external.map { $0 == server } ?? (managedRental?.readyForManagedRender(server) == true)),
@@ -70,8 +71,9 @@ extension H3CockpitRun {
 
     @discardableResult
     func queueRender() throws -> UUID {
-        let waiting = computeJobs?.records.first {
-            $0.kind == .render && $0.originPath == project.standardizedFileURL.path && $0.state == .waiting
+        let waiting = computeJobs?.records.first { job in
+            guard case .render = job.request else { return false }
+            return job.originPath == project.standardizedFileURL.path && job.state == .waiting
         }
         var job = waiting ?? ComputeJob(kind: .render, origin: project)
         if job.request == nil {

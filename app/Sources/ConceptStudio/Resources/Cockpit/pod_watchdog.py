@@ -226,12 +226,48 @@ class JobPolicyServer(HTTPServer):
         return sock, address
 
 
+def install_take_chunk(headers, chunk, comfy):
+    """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
+    roles = {"adapter": ("loras", ".safetensors"),
+             "refmod": ("refmods", ".safetensors"),
+             "refpack": ("refpacks/references", ".references.safetensors")}
+    role = headers.get("X-Input-Role")
+    digest = headers.get("X-Input-Digest", "")
+    offset = int(headers.get("X-Input-Offset", "-1"))
+    total = int(headers.get("X-Input-Bytes", "-1"))
+    end = offset + len(chunk)
+    if (role not in roles or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or not (0 <= offset < end <= total)):
+        raise ValueError("Invalid frozen model chunk")
+    group, suffix = roles[role]
+    name = "conceptstudio/" + digest + suffix
+    destination = comfy / "models" / group / name
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    stage = destination.with_name("." + digest + ".part")
+    with stage.open("wb" if offset == 0 else "ab") as stream:
+        if stream.tell() != offset:
+            raise ValueError("Unexpected model chunk offset")
+        stream.write(chunk)
+    reply = {"received": end}
+    if end == total:
+        checksum = hashlib.sha256()
+        with stage.open("rb") as stream:
+            while data := stream.read(1024 * 1024):
+                checksum.update(data)
+        if checksum.hexdigest() != digest:
+            stage.unlink()
+            raise ValueError("Frozen model digest mismatch")
+        stage.replace(destination)
+        reply.update(name=name, digest=digest)
+    return reply
+
+
 class JobPolicyHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_PUT(self):
-        if self.path != "/watchdog":
+        if self.path not in ("/watchdog", "/take-input"):
             return self.send_error(404)
         raw = self.headers.get("Authorization", "")
         digest = hashlib.sha256(raw.removeprefix("Bearer ").encode()).hexdigest()
@@ -241,12 +277,21 @@ class JobPolicyHandler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if size <= 0 or size > 2048:
-                return self.send_error(400)
-            body = json.loads(self.rfile.read(size))
-            if not isinstance(body, dict):
-                return self.send_error(400)
-            status = self.server.apply(body)
+            if self.path == "/take-input":
+                if not 0 < size <= 8 * 1024 * 1024:
+                    return self.send_error(400)
+                self.connection.settimeout(15)
+                chunk = self.rfile.read(size)
+                if len(chunk) != size:
+                    return self.send_error(400)
+                status = self.server.install(self.headers, chunk)
+            else:
+                if size <= 0 or size > 2048:
+                    return self.send_error(400)
+                body = json.loads(self.rfile.read(size))
+                if not isinstance(body, dict):
+                    return self.send_error(400)
+                status = self.server.apply(body)
         except ValueError:
             return self.send_error(409)
         except OSError:
@@ -466,6 +511,15 @@ def run(
             control = JobPolicyServer(("", policy["control_port"]), JobPolicyHandler)
             control.token_digest = policy["control_digest"]
             control.apply = apply
+
+            def install(headers, chunk):
+                with state_lock:
+                    if (not guard.job_id or headers.get("X-Take-ID") != guard.job_id or guard.reason
+                            or guard.spent(time.monotonic()) >= guard.limit):
+                        raise ValueError("A different job owns the guard")
+                return install_take_chunk(headers, chunk, Path("/workspace/runpod-slim/ComfyUI"))
+
+            control.install = install
             # Client socket reads and writes never hold up the hard spending deadline.
             threading.Thread(target=control.serve_forever, name="job-policy", daemon=True).start()
         except OSError:

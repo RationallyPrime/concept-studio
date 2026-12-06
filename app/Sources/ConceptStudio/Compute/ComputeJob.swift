@@ -52,7 +52,8 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var detail = ""
 
     var title: String {
-        kind.title
+        if case .productionTake = request { return kind.title + " · " + id.uuidString.prefix(8) }
+        return kind.title
     }
 
     var originName: String {
@@ -170,6 +171,57 @@ final class ComputeJobList {
         return job
     }
 
+    func enqueueTakes(_ takes: [TakeRecord], sceneID: String, in project: ProductionProject, budget: Double) throws {
+        guard budget.isFinite, budget > 0, !takes.isEmpty, Set(takes.map(\.id)).count == takes.count,
+              takes.allSatisfy({ take in !records.contains { $0.id == take.id } }) else {
+            throw StudioError.message("Queue fresh attempts with a positive spending ceiling.")
+        }
+        guard try project.pendingCockpitAttempts(sceneID: sceneID).isEmpty else {
+            throw StudioError.message("Collect the outstanding Cockpit take on its original server first.")
+        }
+        if takes.contains(where: { $0.origin == "replay" }) {
+            throw StudioError.message(
+                "Exact replay needs verified image, model and node-pack revisions. This H3 lease does not report them."
+            )
+        }
+        let grant = try makeBookmark(project.directory)
+        var directories: [URL] = []
+        var added: [ComputeJob] = []
+        do {
+            for var take in takes {
+                var job = ComputeJob(id: take.id, kind: .render, origin: project.directory)
+                job.request = .productionTake(sceneID: sceneID, shotID: take.shotID)
+                job.budget = budget
+                job.bookmark = grant
+                take.cost.appliedJobCap = budget
+                take.execution.queuedAt = job.enqueuedAt
+                try directories.append(project.publishNewTake(take, sceneID: sceneID))
+                added.append(job)
+            }
+            let updated = records + added
+            try save(updated)
+            records = updated
+        } catch {
+            for url in directories {
+                try? FileManager.default.removeItem(at: url)
+            }
+            throw error
+        }
+    }
+
+    func shotTakes(in project: ProductionProject, sceneID: String, shotID: String) throws -> [TakeRecord] {
+        var takes = try project.takes(sceneID: sceneID, shotID: shotID)
+        let admitted = Set(records.map(\.id))
+        for index in takes.indices where takes[index].execution.state == .waiting &&
+            takes[index].execution.submittedAt == nil && !admitted.contains(takes[index].id) {
+            // A crash between publishing project receipts and committing the batch in Compute.
+            takes[index].execution.state = .failed
+            takes[index].execution.failure = "Queueing was interrupted before submission. Retry to queue a new take."
+            try project.saveTake(takes[index], sceneID: sceneID)
+        }
+        return takes
+    }
+
     func dispatch(_ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?) throws {
         guard var job = records.first(where: { $0.id == id }), job.state == .waiting,
               podID != nil || external != nil, permitsDispatch(podID, external) else {
@@ -198,7 +250,8 @@ final class ComputeJobList {
         state: ComputeJob.State,
         remoteID: String? = nil,
         detail: String = "",
-        spend: Double? = nil
+        spend: Double? = nil,
+        executionCost: Double? = nil
     ) throws {
         guard var job = records.first(where: { $0.id == id }) else { return }
         if [.done, .failed, .retained].contains(job.state), state.occupiesGPU { return }
@@ -206,14 +259,29 @@ final class ComputeJobList {
         if let remoteID { job.remoteID = remoteID }
         job.detail = detail
         if let spend, let baseline = job.baseline { job.cost = max(0, spend - baseline) }
+        if let executionCost { job.cost = executionCost }
         if [.done, .failed, .retained].contains(state) { job.finishedAt = Date() }
         try store(job)
         if job.finishedAt != nil { ready() }
     }
 
     func cancelWaiting(_ id: UUID) throws {
-        guard records.first(where: { $0.id == id })?.state == .waiting else { return }
-        try update(id, state: .failed, detail: "Removed from queue.")
+        guard let job = records.first(where: { $0.id == id }), job.state == .waiting else { return }
+        let detail = "Removed from queue."
+        if case let .productionTake(sceneID, shotID) = job.request {
+            guard let bookmark = job.bookmark else { throw StudioError.message("Restore the project folder.") }
+            let folder = try resolveBookmark(bookmark)
+            let access = folder.startAccessingSecurityScopedResource()
+            defer { if access { folder.stopAccessingSecurityScopedResource() } }
+            let project = try ProductionProject.open(at: folder)
+            var take = try project.take(sceneID: sceneID, shotID: shotID, id: id)
+            guard take.execution.submittedAt == nil
+            else { throw StudioError.message("Check this submitted job first.") }
+            take.execution.state = .failed
+            take.execution.failure = detail
+            try project.saveTake(take, sceneID: sceneID)
+        }
+        try update(id, state: .failed, detail: detail)
     }
 
     func uncollectedOutputs(on podID: String, kinds: [ComputeJob.Kind]? = nil) -> [String] {

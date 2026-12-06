@@ -2,8 +2,8 @@ import ConceptCore
 import Foundation
 import PrevisCore
 
-struct SceneEdit: Codable {
-    struct Placement: Codable {
+struct SceneEdit: Codable, Equatable {
+    struct Placement: Codable, Equatable {
         let placementID: UUID
         let shotID: ShotID
         var inFrame: Int?
@@ -90,8 +90,12 @@ struct ProductionProject: Identifiable {
         scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("shots.json")
     }
 
+    func editURL(for sceneID: SceneID) -> URL {
+        scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("scene.json")
+    }
+
     func edit(for sceneID: SceneID) throws -> SceneEdit {
-        let url = scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("scene.json")
+        let url = editURL(for: sceneID)
         let edit = try JSONDecoder().decode(SceneEdit.self, from: Data(contentsOf: url))
         guard edit.version == 1 else { throw StudioError.message("This scene edit needs a newer app.") }
         return edit

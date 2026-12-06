@@ -4,7 +4,7 @@ import SwiftUI
 
 struct CastWorldView: View {
     @Bindable var session: StudioSession
-    @State private var selected: UUID?
+
     @State private var adding = false
     @State private var importing = false
     @State private var records: [ReferenceAssetRecord] = []
@@ -17,7 +17,7 @@ struct CastWorldView: View {
                     Button("Add asset…", systemImage: "plus") { adding = true }
                         .keyboardShortcut(.return, modifiers: .command)
                         .buttonStyle(.borderedProminent)
-                    List(selection: $selected) {
+                    List(selection: $session.castSelection) {
                         ForEach(CastGroup.allCases, id: \.self) { group in
                             let assets = project.assets.filter { CastGroup(role: $0.role) == group }
                             if !assets.isEmpty {
@@ -35,7 +35,7 @@ struct CastWorldView: View {
                     Button("Bring in from another project…") { importing = true }
                 }
                 .padding(12).frame(minWidth: 170, idealWidth: 208, maxWidth: 280)
-                if let asset = project.assets.first(where: { $0.id == selected }) {
+                if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
                     CastAssetPage(
                         session: session,
                         asset: asset,
@@ -58,13 +58,16 @@ struct CastWorldView: View {
                 records = await Task.detached(priority: .userInitiated) {
                     ProjectReferenceLibrary.records(in: folder)
                 }.value
-                if !project.assets.contains(where: { $0.id == selected }) { selected = project.assets.first?.id }
+                if !project.assets
+                    .contains(where: { $0.id == session.castSelection }) {
+                    session.castSelection = project.assets.first?.id
+                }
             }
             .sheet(isPresented: $adding) {
-                CastAssetEditor(session: session) { asset in selected = asset.id }
+                CastAssetEditor(session: session) { asset in session.castSelection = asset.id }
             }
             .sheet(isPresented: $importing) {
-                CastAssetCopySheet(session: session) { asset in selected = asset.id; revision += 1 }
+                CastAssetCopySheet(session: session) { asset in session.castSelection = asset.id; revision += 1 }
             }
         }
     }

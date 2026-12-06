@@ -14,6 +14,9 @@ extension StudioSession {
                 guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
+        case .productionTake:
+            guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
+            grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
             if job.kind != .referenceBuild, job.originPath != project?.directory.standardizedFileURL.path { return }
             guard gpu.hasRunningPod, let id = gpu.pod?.id, gpu.agentReadyAt != nil,
@@ -74,19 +77,11 @@ extension StudioSession {
                 record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
                 progress: { self.message = $0 }
             )
+        case let .productionTake(sceneID, shotID):
+            try await runProductionTake(job, sceneID: sceneID, shotID: shotID, origin: origin)
         case let .render(_, _, external, _):
             let rental = compute.rental
-            guard let endpoint = external ?? rental.readyURL else {
-                if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }
-
-                if rental.inventory == nil { await rental.refreshOffers() }
-                let resume = rental.receipt?.stopped == true
-                guard let offer = resume ? rental.resumeOffer : rental.inventory?.offers.first else {
-                    throw StudioError.message("Choose and approve an H3 render GPU in Compute.")
-                }
-                await compute.renderStart(rental.quote(offer), resume: resume, confirmSwapOnly: true)
-                return
-            }
+            guard let endpoint = try await renderEndpoint(external: external) else { return }
             let run: H3CockpitRun
             if let cockpit, cockpit.project.standardizedFileURL == origin.standardizedFileURL { run = cockpit } else {
                 run = H3CockpitRun(project: origin, preferences: preferences)
@@ -99,6 +94,46 @@ extension StudioSession {
         case nil:
             throw StudioError.message("Open the job’s original screen to confirm its settings.")
         }
+    }
+
+    private func runProductionTake(_ job: ComputeJob, sceneID: String, shotID: String, origin: URL) async throws {
+        let project = try ProductionProject.open(at: origin)
+        let take = try project.take(sceneID: sceneID, shotID: shotID, id: job.id)
+        if take.execution.state == .failed {
+            try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
+            return
+        }
+        guard try project.pendingCockpitAttempts(sceneID: sceneID).isEmpty else {
+            throw StudioError.message("Collect the outstanding Cockpit take on its original server first.")
+        }
+        if compute.rental.readyURL == nil, !compute.gpu.hasRunningPod {
+            guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
+            workspace = .compute
+            showRenderQuote = true
+            return
+        }
+        guard let endpoint = try await renderEndpoint(external: nil) else { return }
+        let guardRun = H3CockpitRun(project: origin, preferences: preferences)
+        guardRun.computeJobs = compute.jobs
+        guardRun.managedRental = compute.rental
+        try guardRun.admitRender(job.id, at: endpoint)
+        let execution = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
+        try await execution.submit(take, rental: compute.rental, approve: {
+            try await guardRun.approveRender(job.id, at: endpoint)
+        })
+    }
+
+    private func renderEndpoint(external: URL?) async throws -> URL? {
+        let rental = compute.rental
+        if let endpoint = external ?? rental.readyURL { return endpoint }
+        if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }
+        if rental.inventory == nil { await rental.refreshOffers() }
+        let resume = rental.receipt?.stopped == true
+        guard let offer = resume ? rental.resumeOffer : rental.inventory?.offers.first else {
+            throw StudioError.message("Choose and approve an H3 render GPU in Compute.")
+        }
+        await compute.renderStart(rental.quote(offer), resume: resume, confirmSwapOnly: true)
+        return nil
     }
 
     func recordReferenceBuild(
