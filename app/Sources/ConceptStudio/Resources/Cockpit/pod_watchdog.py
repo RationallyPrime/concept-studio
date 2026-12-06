@@ -226,6 +226,19 @@ class JobPolicyServer(HTTPServer):
         return sock, address
 
 
+def admit_take_input(guard, headers, uptime):
+    """Accept staging only for the guarded take under its cap, and count it as activity.
+
+    ComfyUI's queue stays empty while a large model uploads; without this the idle
+    timeout could stop the pod before the take is submitted. The spending deadline
+    is unaffected.
+    """
+    if (not guard.job_id or headers.get("X-Take-ID") != guard.job_id or guard.reason
+            or guard.spent(uptime) >= guard.limit):
+        raise ValueError("A different job owns the guard")
+    guard.last_active = max(guard.last_active, uptime)
+
+
 def install_take_chunk(headers, chunk, comfy):
     """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
     roles = {"adapter": ("loras", ".safetensors"),
@@ -514,10 +527,12 @@ def run(
 
             def install(headers, chunk):
                 with state_lock:
-                    if (not guard.job_id or headers.get("X-Take-ID") != guard.job_id or guard.reason
-                            or guard.spent(time.monotonic()) >= guard.limit):
-                        raise ValueError("A different job owns the guard")
-                return install_take_chunk(headers, chunk, Path("/workspace/runpod-slim/ComfyUI"))
+                    admit_take_input(guard, headers, time.monotonic())
+                reply = install_take_chunk(headers, chunk, Path("/workspace/runpod-slim/ComfyUI"))
+                with state_lock:
+                    if headers.get("X-Take-ID") == guard.job_id:
+                        guard.last_active = max(guard.last_active, time.monotonic())
+                return reply
 
             control.install = install
             # Client socket reads and writes never hold up the hard spending deadline.

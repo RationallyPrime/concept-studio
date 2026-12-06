@@ -528,3 +528,24 @@ def test_checkpoint_larger_than_comfy_default_upload_limit_stages_in_proxy_sized
         )
     assert reply["digest"] == digest
     assert (tmp_path / "models/loras" / reply["name"]).stat().st_size == len(chunk) * count
+
+
+def test_staging_a_take_input_counts_as_activity_but_not_past_the_cap():
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    guard.approve_job(job_policy(), 0, armed=True, busy=False)
+    guard.observe(1, False)
+    headers = {"X-Take-ID": "take-a"}
+
+    watchdog.admit_take_input(guard, headers, 50)
+    guard.observe(100, False)
+    assert guard.reason is None
+
+    with pytest.raises(ValueError, match="different job"):
+        watchdog.admit_take_input(guard, {"X-Take-ID": "take-b"}, 105)
+    guard.observe(111, False)
+    assert guard.reason == "idle"
+
+    capped = watchdog.Guard(policy(), None, 1000, 0)
+    capped.approve_job(job_policy(), 0, armed=True, busy=False)
+    with pytest.raises(ValueError, match="different job"):
+        watchdog.admit_take_input(capped, headers, 130)
