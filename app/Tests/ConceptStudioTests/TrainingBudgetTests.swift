@@ -121,6 +121,46 @@ struct TrainingBudgetTests {
         #expect(await agent.uploads.isEmpty)
     }
 
+    @MainActor @Test func resumeUsesAdmittedSpendWhenPreparationAccruesCost() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let (workspace, agent, watchdog) = try await rentWatchdogPod(.secure, preferences: preferences)
+        let folder = temporaryTestDirectory("compute-resume-budget")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        workspace.projectFolder = folder
+        let jobs = ComputeJobTests.withGrants()
+        workspace.computeJobs = jobs
+        let id = "saved-run"
+        let run = TrainingRun(
+            runID: id, trainer: "aitoolkit", datasetRepo: "fixture/data", datasetContainsVideo: false,
+            paramsJSON: JSONValue.object(["run_id": .string(id), "base_model": .string(ungatedModel)])
+                .pythonDumpsData(),
+            volumeID: workspace.currentVolumeID, startedAt: Date(), updatedAt: Date(),
+            result: TrainingResult(
+                runID: id,
+                outputRepo: "",
+                destination: .download,
+                volumeID: workspace.currentVolumeID,
+                state: .saved(folder: folder.path)
+            ),
+            estimatedGPUCostUSD: 0.25, gpuBudgetUSD: 1, podSpendAtStart: 0
+        )
+        workspace.runHistory = [run]
+        let plan = await watchdog.delayNextReply("POST", "/plan")
+        let resume = Task { await workspace.resumeRun(run, totalSteps: 400) }
+        try await plan.awaitArrival(during: resume)
+        workspace.saved?.accruedGPUCostUSD += 0.05
+        await plan.release()
+        await resume.value
+
+        let job = try #require(jobs.records.first)
+        let baseline = try #require(job.baseline)
+        #expect(workspace.runHistory.first?.podSpendAtStart == baseline)
+        #expect(job.ceiling == baseline + 0.75)
+        #expect(workspace.watchdogStatus?.runStopAtUSD == job.ceiling)
+        #expect(await agent.starts.contains { $0.url?.path() == "/services/trainer-aitoolkit/start" })
+    }
+
     @MainActor @Test func restoredGlobalRunCapStopsEvenWithoutProjectOrAgent() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }

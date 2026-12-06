@@ -16,6 +16,7 @@ struct CockpitPodRentalButton: View {
                 Task { await session.h3Rental().connect(run) }
             }
         }
+        .onChange(of: session.compute.swap?.id) { _, id in if id != nil { showsRental = false } }
         .onChange(of: session.cockpitPodRental?.removedEndpoint, initial: true) { _, endpoint in
             if let endpoint { run.disconnectRemovedEndpoint(endpoint) }
         }
@@ -29,15 +30,24 @@ struct CockpitPodRentalButton: View {
 struct CockpitPodRentalSheet: View {
     @Bindable var rental: CockpitPodRental
     let run: H3CockpitRun?
+    let showOffers: Bool
     let finish: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var approval: CockpitRentalApproval?
     @State private var confirmingStop = false
     @State private var confirmingRemoval = false
+    @State private var removalPodID: String?
+    @State private var removalOutputs: [String] = []
 
-    init(rental: CockpitPodRental, run: H3CockpitRun? = nil, finish: @escaping () -> Void = {}) {
+    init(
+        rental: CockpitPodRental,
+        run: H3CockpitRun? = nil,
+        showOffers: Bool = false,
+        finish: @escaping () -> Void = {}
+    ) {
         self.rental = rental
         self.run = run
+        self.showOffers = showOffers || run != nil
         self.finish = finish
     }
 
@@ -48,7 +58,7 @@ struct CockpitPodRentalSheet: View {
                 Spacer()
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
             }
-            if run != nil, rental.receipt == nil || rental.receipt?.stopped == true {
+            if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
                         TextField("USD", value: $rental.spendingLimit, format: .number)
@@ -65,7 +75,7 @@ struct CockpitPodRentalSheet: View {
                 if let spent = receipt.observedSpendUSD { Text("Estimated GPU spend " + StudioMoney.format(spent)) }
                 Text(rental.protectionSummary).font(.callout).foregroundStyle(.secondary)
                 rentalStatus(receipt)
-            } else if run != nil {
+            } else if showOffers {
                 offerList
             }
             if let action = rental.stopRequested ? "Stopping H3 Lab…" : rental.action {
@@ -86,7 +96,7 @@ struct CockpitPodRentalSheet: View {
         .padding(22)
         .frame(minWidth: 500, idealWidth: 560, maxWidth: 610)
         .task {
-            if run != nil, rental.receipt == nil || rental.receipt?.stopped == true {
+            if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
                 await rental.refreshOffers()
             } else {
                 await rental.refresh(userInitiated: true)
@@ -111,7 +121,10 @@ struct CockpitPodRentalSheet: View {
             Text(
                 "\(quoted.offer.name) · \(StudioMoney.perHour(quoted.offer.price)) in Secure Cloud. "
                     + "GPU cap \(StudioMoney.format(quoted.spendingLimit)). "
-                    + "Idle stop after \(quoted.idleMinutes) minutes. "
+                    +
+                    (quoted
+                        .keepsRunningWhenIdle ? "Keep running when idle. " :
+                        "Idle stop after \(quoted.idleMinutes) minutes. ")
                     + "GPU billing starts during boot. "
                     + "RunPod bills storage separately, including while stopped."
             )
@@ -126,12 +139,17 @@ struct CockpitPodRentalSheet: View {
             )
         }
         .alert("Remove the stopped H3 pod?", isPresented: $confirmingRemoval) {
-            Button("Remove pod and disk", role: .destructive) { Task { await rental.remove() } }
+            Button("Remove pod and disk", role: .destructive) {
+                Task { await rental.remove(approvedOutputs: Set(removalOutputs), podID: removalPodID) }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
                 "RunPod will permanently delete the pod and its output disk. "
                     + "Download everything you need before continuing. Files saved on your Mac stay in your project."
+                    +
+                    (removalOutputs.isEmpty ? "" : "\n\nOutstanding outputs: " + removalOutputs
+                        .joined(separator: ", "))
             )
         }
     }
@@ -192,11 +210,11 @@ struct CockpitPodRentalSheet: View {
                 if receipt.id == nil {
                     Button("Recover rental") { Task {
                         await rental.recoverUnconfirmedRental()
-                        if run != nil, rental.receipt == nil { await rental.refreshOffers() }
+                        if showOffers, rental.receipt == nil { await rental.refreshOffers() }
                     } }.disabled(rental.action != nil)
                 }
                 if receipt.stopped {
-                    if run != nil {
+                    if showOffers {
                         if let offer = rental.resumeOffer {
                             Button("Review resume price…") { approval = rental.quote(offer) }
                                 .disabled(rental.action != nil)
@@ -205,7 +223,11 @@ struct CockpitPodRentalSheet: View {
                                 .disabled(rental.action != nil)
                         }
                     }
-                    Button("Remove pod…") { confirmingRemoval = true }.disabled(rental.action != nil)
+                    Button("Remove pod…") {
+                        removalPodID = receipt.id
+                        removalOutputs = rental.uncollectedOutputs
+                        confirmingRemoval = true
+                    }.disabled(rental.action != nil)
                 } else {
                     if let run, rental.readyURL != nil {
                         Button("Connect Cockpit") { finish() }

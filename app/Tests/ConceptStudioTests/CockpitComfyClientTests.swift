@@ -4,7 +4,7 @@ import Foundation
 import Synchronization
 import Testing
 
-final class CockpitComfyTestProtocol: URLProtocol {
+class CockpitComfyTestProtocol: URLProtocol {
     struct Reply {
         let status: Int
         let headers: [String: String]
@@ -41,7 +41,7 @@ final class CockpitComfyTestProtocol: URLProtocol {
         return URLSession(configuration: configuration)
     }
 
-    override static func canInit(with _: URLRequest) -> Bool {
+    override class func canInit(with _: URLRequest) -> Bool {
         true
     }
 

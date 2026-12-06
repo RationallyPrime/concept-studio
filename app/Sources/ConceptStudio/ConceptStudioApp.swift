@@ -61,7 +61,7 @@ struct ConceptStudioApp: App {
                 .disabled(session.recentPaths.isEmpty || session.busy)
                 Divider()
                 Button("Try the demo") { session.useDemo() }
-                    .disabled(session.busy || session.gpu.hasRunningPod || session.gpu.isBusy)
+                    .disabled(session.busy || session.hasStoppableCloudWork || session.gpu.isBusy)
             }
             CommandGroup(replacing: .saveItem) {
                 Button(captionSaveAction == nil ? "Save project" : "Save caption") {
@@ -82,6 +82,9 @@ struct ConceptStudioApp: App {
         Settings { StudioSettingsView(session: session).disclosureGroupStyle(StudioDisclosureStyle()) }
         Window("ConceptStudio Help", id: "help") {
             StudioHelpView().disclosureGroupStyle(StudioDisclosureStyle())
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ComputeWindowFooter(session: session, context: "Help") { openWindow(id: "studio") }
+                }
         }
         .defaultSize(width: 780, height: 720)
     }

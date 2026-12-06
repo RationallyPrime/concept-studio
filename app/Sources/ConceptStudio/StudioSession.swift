@@ -94,8 +94,24 @@ final class StudioSession {
 
     var demoMode = false
     var workspace = StudioWorkspace.training
-    var cockpit: H3CockpitRun?
-    var cockpitPodRental: CockpitPodRental?
+    let compute: ComputeService
+    var cockpit: H3CockpitRun? {
+        didSet {
+            cockpit?.computeJobs = compute.jobs
+            cockpit?.managedRental = compute.rental
+        }
+    }
+
+    var cockpitPodRental: CockpitPodRental? {
+        get { compute.rental }
+        set {
+            if let newValue {
+                compute.replaceRender(newValue)
+                cockpit?.managedRental = newValue
+            }
+        }
+    }
+
     var production: ProductionProject? {
         didSet {
             guard let production, production.id == oldValue?.id else {
@@ -234,7 +250,10 @@ final class StudioSession {
     var volumeID = ""
     var projectAccess: URL?
     var gpu: GPUWorkspace {
-        didSet { followSelfHostedModel() }
+        didSet {
+            if !gpu.demoMode { compute.attachTraining(gpu) }
+            followSelfHostedModel()
+        }
     }
 
     let inspector = VisionInspector()
@@ -249,7 +268,8 @@ final class StudioSession {
         huggingFace: HuggingFaceConnection? = nil,
         secrets: any SecretStore = KeychainStore(),
         demoDirectory: URL = DemoProject.defaultDirectory,
-        adapterLibrary: AdapterLibrary = AdapterLibrary()
+        adapterLibrary: AdapterLibrary = AdapterLibrary(),
+        computeURL: URL? = nil
     ) {
         self.preferences = preferences
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
@@ -259,7 +279,19 @@ final class StudioSession {
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
-        gpu = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        gpu = workspace
+        let store = ComputeStore(
+            preferences: preferences,
+            url: computeURL ?? ComputeStore.location(preferences: preferences)
+        )
+        let rental = CockpitPodRental(
+            preferences: preferences,
+            credentials: { try secrets.read("runpod") ?? "" },
+            transport: workspace.transport
+        )
+        compute = ComputeService(gpu: workspace, rental: rental, store: store)
+        compute.jobs.ready = { [weak self] in Task { @MainActor in self?.dispatchReadyComputeJob() } }
         do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths
         loadSavedChoices()
@@ -331,7 +363,8 @@ final class StudioSession {
 
     var needsCloseConfirmation: Bool {
         unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
-            || gpu.hasRunningPod || gpu.isBusy || cockpitPodRental?.mayBeBilling == true
+            || gpu.hasRunningPod || gpu.isBusy || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
+            .mayBeBilling == true
     }
 
     func clearSavedCaptionDraft(_ draft: CaptionDraft, for id: String) {

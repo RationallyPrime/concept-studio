@@ -29,7 +29,7 @@ struct CockpitPodRentalTests {
         #expect(body["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")
         #expect(body["env"] == nil)
         #expect(body["mounts"] == nil)
-        #expect(body["ports"] == nil)
+        #expect(body["ports"] == .array([.string("8188/http"), .string("8801/http")]))
         #expect(rental.mayBeBilling)
         #expect(rental.readyURL?.absoluteString == "https://exact123-8188.proxy.runpod.net")
 
@@ -70,6 +70,35 @@ struct CockpitPodRentalTests {
         #expect(rental.problem?.contains("hourly rate changed") == true)
         #expect(rental.receipt == nil)
         #expect(await !(wire.requests).contains { $0.httpMethod == "POST" })
+    }
+
+    @Test func failedComputeWriteStillStopsTheIdentifiedPodAndBlocksTheNextStart() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComputeStore(preferences: preferences, url: directory.appending(path: "compute.json"))
+        let compute = ComputeService(gpu: makeWorkspace(wire, preferences), rental: rental, store: store)
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        try rental.save(.init(
+            name: "ConceptStudioCockpit-test", account: SavedPod.fingerprint("configured-key"),
+            gpuID: offer.gpuID, approvedRate: offer.price, id: "exact123"
+        ))
+        // A directory at the file path makes the stop-intent write fail even for a privileged test runner.
+        try FileManager.default.removeItem(at: store.url)
+        try FileManager.default.createDirectory(at: store.url, withIntermediateDirectories: false)
+
+        #expect(await rental.stop())
+        #expect(store.failure != nil)
+        #expect(rental.pod?.status == "EXITED")
+        let actions = await wire.requests.filter { $0.httpMethod == "POST" }
+        #expect(actions.map { $0.url?.path } == ["/v2/pods/exact123/action"])
+        let count = await wire.requests.count
+        await rental.resume(rental.quote(offer))
+        #expect(compute.problem == store.failure)
+        #expect(await wire.requests.count == count)
     }
 
     @Test func anUnacknowledgedCreateRecoversTheOriginalPodAcrossRelaunch() async throws {

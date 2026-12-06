@@ -56,7 +56,7 @@ enum UpscaleModel: String, CaseIterable, Codable, Identifiable {
 /// The size results are made at: the short side of the largest resolution chosen for training, so nothing is
 /// enlarged past the size the trainer uses. Choices the model does not offer are ignored; with none left, the
 /// model's own default resolutions decide. The longer side is capped at twice the short side.
-struct UpscaleTarget: Equatable {
+struct UpscaleTarget: Codable, Equatable {
     let shortSide: Int
 
     var longSideLimit: Int {

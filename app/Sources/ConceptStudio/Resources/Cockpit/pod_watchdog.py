@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -11,9 +13,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from compute_policy import budget_report, effective_budget, elapsed_spend, stop_reason
 
 CHECK_SECONDS = 5
 BOOT_GRACE_SECONDS = 15 * 60
@@ -43,6 +49,31 @@ def queue_busy() -> bool | None:
     return None
 
 
+def prompt_ids():
+    """Identify the front of each queue and the most recent completed prompt."""
+
+    def local_json(path):
+        with LOCAL.open("http://127.0.0.1:8188/" + path, timeout=1) as reply:
+            return json.loads(reply.read(4 * 1024 * 1024))
+
+    try:
+        queue = local_json("queue")
+        running = next((row[1] for row in queue["queue_running"]), None)
+        pending = next((row[1] for row in queue["queue_pending"]), None)
+        history = local_json("history?max_items=1")
+        completed = next(
+            (
+                key
+                for key, item in history.items()
+                if item.get("status", {}).get("completed") is True
+            ),
+            None,
+        )
+        return running, pending, completed
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None, None, None
+
+
 class Guard:
     def __init__(self, policy, previous, now, uptime):
         self.policy = policy
@@ -51,7 +82,10 @@ class Guard:
         self.comfy_seen = False
         self.reason = None
         self.rate = policy["hourly_rate_usd"]
-        self.limit = policy["spending_limit_usd"]
+        self.job_ceiling = None
+        self.job_id = None
+        self.activity = "starting"
+        self.prompt_ids = (None, None, None)
         self.idle_seconds = policy["idle_minutes"] * 60
         self.spent_before_start = max(
             policy["minimum_spent_usd"], previous["spent_usd"] if previous else 0
@@ -61,19 +95,26 @@ class Guard:
             # Keep the original floor when this paid start reboots unexpectedly.
             self.spent_before_start = previous["spent_before_start_usd"]
             self.reason = previous.get("reason")
+            prior = previous.get("watchdog", {})
+            self.job_ceiling = prior.get("run_stop_at_usd")
+            self.job_id = prior.get("run_budget_id")
         age = max(0, now - policy["starts_at_ms"] / 1000)
         self.prior_spend = max(
-            self.spent_before_start + age * self.rate / 3600,
+            elapsed_spend(self.spent_before_start, age, self.rate),
             policy["minimum_spent_usd"],
             previous["spent_usd"] if previous else 0,
         )
+
+    @property
+    def limit(self):
+        return effective_budget(self.policy["spending_limit_usd"], self.job_ceiling)
 
     @property
     def idle_limit(self):
         return self.idle_seconds if self.comfy_seen else max(self.idle_seconds, BOOT_GRACE_SECONDS)
 
     def spent(self, uptime):
-        return self.prior_spend + (uptime - self.started) * self.rate / 3600
+        return elapsed_spend(self.prior_spend, uptime - self.started, self.rate)
 
     def observe(self, uptime, activity):
         if activity is not None and not self.comfy_seen:
@@ -81,27 +122,141 @@ class Guard:
             self.comfy_seen = True
         if activity is True or (activity is None and self.comfy_seen):
             self.last_active = uptime
+        if activity is None:
+            self.activity = "unknown" if self.comfy_seen else "starting"
+        else:
+            self.activity = "running" if activity else "idle"
         if self.reason is None:
-            if self.spent(uptime) >= self.limit:
-                self.reason = "budget"
-            elif uptime - self.last_active >= self.idle_limit:
-                self.reason = "idle"
+            reason = stop_reason(
+                spent=self.spent(uptime),
+                ceiling=self.limit,
+                idle_seconds=max(0, uptime - self.last_active),
+                idle_limit_seconds=self.idle_limit,
+                hold_idle=self.policy.get("keep_running_when_idle", False) and self.comfy_seen,
+            )
+            self.reason = {"budget_cap_reached": "budget", "idle_timeout_reached": "idle"}.get(
+                reason
+            )
         return self.reason
 
     def snapshot(self, now, uptime, *, armed=True):
+        spend = self.spent(uptime)
+        state = "stopping" if self.reason else ("armed" if armed else "preparing")
+        watchdog = budget_report(
+            rental=self.policy["spending_limit_usd"],
+            job_ceiling=self.job_ceiling,
+            job_id=self.job_id,
+            floor=self.prior_spend,
+            rate=self.rate,
+            spent=spend,
+            idle_seconds=max(0, uptime - self.last_active),
+            idle_minutes=self.policy["idle_minutes"],
+        )
+        watchdog.update(
+            armed=armed,
+            state=state if armed or self.reason else "disarmed",
+            pod_id=self.policy["pod_id"],
+            can_self_stop_pod=armed,
+            stop_confirmed=False,
+            keep_running_when_idle=self.policy.get("keep_running_when_idle", False),
+            stop_credential_source="pod_env" if armed else "none",
+            outputs_unsettled=False,
+            triggered_reason={"budget": "budget_cap_reached", "idle": "idle_timeout_reached"}.get(
+                self.reason
+            ),
+            triggered_at=None,
+            stop_attempt_error=None,
+        )
         return {
             "version": 1,
             "pod_id": self.policy["pod_id"],
             "starts_at_ms": self.policy["starts_at_ms"],
             "observed_at_ms": int(now * 1000),
-            "spent_usd": self.spent(uptime),
+            "spent_usd": spend,
             "spent_before_start_usd": self.spent_before_start,
             "hourly_rate_usd": self.rate,
-            "spending_limit_usd": self.limit,
+            "spending_limit_usd": self.policy["spending_limit_usd"],
             "idle_minutes": self.policy["idle_minutes"],
-            "state": "stopping" if self.reason else ("armed" if armed else "preparing"),
+            "state": state,
+            "activity": self.activity,
+            "running_prompt_id": self.prompt_ids[0],
+            "pending_prompt_id": self.prompt_ids[1],
+            "completed_prompt_id": self.prompt_ids[2],
+            "watchdog": watchdog,
             "reason": self.reason,
         }
+
+    def approve_job(self, body, uptime, *, armed, busy):
+        """Compare the old lease and job before binding the job's absolute spend ceiling."""
+        ceiling = body.get("run_stop_at_usd")
+        job_id = body.get("run_budget_id")
+        if (
+            body.get("pod_id") != self.policy["pod_id"]
+            or body.get("starts_at_ms") != self.policy["starts_at_ms"]
+            or not isinstance(job_id, str)
+            or not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", job_id)
+            or type(ceiling) not in (int, float)
+            or not math.isfinite(ceiling)
+            or not self.spent(uptime) < ceiling <= self.policy["spending_limit_usd"]
+            or not armed
+            or self.reason
+            or self.spent(uptime) >= self.limit
+        ):
+            raise ValueError("Unverified pod or job ceiling")
+        if self.job_id == job_id and self.job_ceiling == ceiling:
+            return
+        if (
+            "expected_run_budget_id" not in body
+            or body["expected_run_budget_id"] != self.job_id
+            or busy is not False
+            or self.job_id == job_id
+        ):
+            raise ValueError("Another job owns the guard")
+        self.job_id, self.job_ceiling = job_id, ceiling
+
+
+class JobPolicyServer(HTTPServer):
+    """Bound each connection on the dedicated policy listener."""
+
+    allow_reuse_address = True
+
+    def get_request(self):
+        sock, address = super().get_request()
+        sock.settimeout(1)
+        return sock, address
+
+
+class JobPolicyHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_PUT(self):
+        if self.path != "/watchdog":
+            return self.send_error(404)
+        raw = self.headers.get("Authorization", "")
+        digest = hashlib.sha256(raw.removeprefix("Bearer ").encode()).hexdigest()
+        if not raw.startswith("Bearer ") or not hmac.compare_digest(
+            self.server.token_digest, digest
+        ):
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if size <= 0 or size > 2048:
+                return self.send_error(400)
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                return self.send_error(400)
+            status = self.server.apply(body)
+        except ValueError:
+            return self.send_error(409)
+        except OSError:
+            return self.send_error(503)
+        data = json.dumps(status, allow_nan=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
 
 def write_status(path, status):
@@ -128,6 +283,18 @@ def load_ledger(path, pod_id):
         or type(value.get("spent_before_start_usd")) not in (float, int)
         or not 0 <= value["spent_before_start_usd"] <= value["spent_usd"]
         or value.get("reason") not in (None, "budget", "idle", "guard_error", "workload_ended")
+    ):
+        raise ValueError("invalid spending ledger")
+    prior = value.get("watchdog", {})
+    if not isinstance(prior, dict):
+        raise ValueError("invalid spending ledger")
+    ceiling, owner = prior.get("run_stop_at_usd"), prior.get("run_budget_id")
+    if (ceiling is not None or owner is not None) and (
+        type(ceiling) not in (float, int)
+        or not math.isfinite(ceiling)
+        or ceiling <= 0
+        or not isinstance(owner, str)
+        or not re.fullmatch(r"[a-zA-Z0-9-]{1,64}", owner)
     ):
         raise ValueError("invalid spending ledger")
     return value
@@ -267,6 +434,43 @@ def run(
         signal.signal(signal.SIGTERM, shutdown)
         signal.signal(signal.SIGINT, shutdown)
 
+    control = None
+    state_lock = threading.Lock()
+    changed = threading.Event()
+
+    def publish(uptime):
+        status = guard.snapshot(time.time(), uptime, armed=command is not None)
+        try:
+            heartbeat.parent.mkdir(parents=True, exist_ok=True)
+            if not ledger_failed:
+                write_status(ledger, status)
+            write_status(heartbeat, status)
+        except (OSError, ValueError):
+            guard.reason = guard.reason or "guard_error"
+            raise
+        return status
+
+    if policy.get("control_digest"):
+
+        def apply(body):
+            busy = queue_busy()
+            with state_lock:
+                uptime = time.monotonic()
+                guard.observe(uptime, busy)
+                guard.approve_job(body, uptime, armed=command is not None, busy=busy)
+                status = publish(uptime)
+                changed.set()
+                return status
+
+        try:
+            control = JobPolicyServer(("", policy["control_port"]), JobPolicyHandler)
+            control.token_digest = policy["control_digest"]
+            control.apply = apply
+            # Client socket reads and writes never hold up the hard spending deadline.
+            threading.Thread(target=control.serve_forever, name="job-policy", daemon=True).start()
+        except OSError:
+            guard.reason = "guard_error"
+
     while True:
         if workload is not None and workload.poll() is not None:
             guard.reason = guard.reason or "workload_ended"
@@ -285,20 +489,22 @@ def run(
                     guard.reason = "workload_ended"
             if activity is not None:
                 last_healthy_log = before_probe
-        uptime = time.monotonic()
-        guard.observe(uptime, activity)
-        try:
-            heartbeat.parent.mkdir(parents=True, exist_ok=True)
-            status = guard.snapshot(time.time(), uptime, armed=command is not None)
-            if not ledger_failed:
-                write_status(ledger, status)
-            write_status(heartbeat, status)
-        except (OSError, ValueError):
-            guard.reason = guard.reason or "guard_error"
+                if control:
+                    guard.prompt_ids = prompt_ids()
+        with state_lock:
+            uptime = time.monotonic()
+            guard.observe(uptime, activity)
+            with contextlib.suppress(OSError, ValueError):
+                publish(uptime)
         if guard.reason and command is not None:
             request_stop(command, guard)
         remaining_seconds = (guard.limit - guard.spent(uptime)) * 3600 / guard.rate
-        time.sleep(CHECK_SECONDS if guard.reason else min(CHECK_SECONDS, max(0, remaining_seconds)))
+        delay = CHECK_SECONDS if guard.reason else min(CHECK_SECONDS, max(0, remaining_seconds))
+        if control and not guard.reason:
+            changed.wait(delay)
+            changed.clear()
+        else:
+            time.sleep(delay)
         if command is None:
             command = stop_command(pod_id)
 

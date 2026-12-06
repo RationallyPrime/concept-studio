@@ -335,7 +335,8 @@ struct H3CockpitGraph: Sendable {
         try apply(relevant, to: &prompt)
         try validateMedia(in: prompt, reachable: reachable)
         if stage.generates { try configurePrompts(in: &prompt, branches: branches, overrides: relevant) }
-        return JSONObject(prompt.nodes.pairs.filter { reachable[$0.key] != nil }.map { ($0.key, $0.value) })
+        return try Self.validatedRender(JSONObject(prompt.nodes.pairs.filter { reachable[$0.key] != nil }
+                .map { ($0.key, $0.value) }))
     }
 
     private func patchForm(_ inputs: Inputs) -> Draft {
@@ -376,12 +377,12 @@ struct H3CockpitGraph: Sendable {
         return outputs
     }
 
-    private func apply(_ overrides: Overrides, to draft: inout Draft) throws {
+    func apply(_ overrides: Overrides, to draft: inout Draft) throws {
         for (node, selectors) in template.choices.pairs {
             for (kind, _) in selectors.objectValue?.pairs ?? [] {
                 let selector = H3CockpitFieldAddress(node: node, input: kind)
                 guard let selection = overrides[selector]?.stringValue,
-                      initialValue(at: selector)?.stringValue != selection else { continue }
+                      draft.value(selector)?.stringValue != selection else { continue }
                 guard let selectedDefaults = choiceDefaults(at: selector, choice: selection) else {
                     throw StudioError.message("Choose a supported value for \(kind).")
                 }

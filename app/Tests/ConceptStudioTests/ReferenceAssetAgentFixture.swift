@@ -1,17 +1,18 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import Testing
 
 actor FakeReferenceAssetAgent: PodAgent {
     private(set) var uploads: [(stage: String, name: String, data: Data)] = []
     private(set) var starts: [(service: String, gpus: [Int], params: JSONObject)] = []
     private(set) var stops: [String] = []
+    private var guardAgent: (any PodAgent)?
     private let outputs: [String: Data]
     private let logText: String
     private let stayRunning: Bool
     private let reportedRun: String?
     private let cancelStartReply: Bool
-    private var startedContinuation: CheckedContinuation<Void, Never>?
 
     init(
         outputs: [String: Data], logText: String, stayRunning: Bool = false,
@@ -24,9 +25,20 @@ actor FakeReferenceAssetAgent: PodAgent {
         self.cancelStartReply = cancelStartReply
     }
 
-    func waitUntilStarted() async {
-        if !starts.isEmpty { return }
-        await withCheckedContinuation { startedContinuation = $0 }
+    func useGuard(_ guardAgent: any PodAgent) {
+        self.guardAgent = guardAgent
+    }
+
+    func health() async throws -> AgentHealth {
+        try await guardAgent?.health() ?? AgentHealth(watchdog: false)
+    }
+
+    func watchdogStatus() async throws -> PodWatchdogStatus {
+        try await #require(guardAgent).watchdogStatus()
+    }
+
+    func configureWatchdog(_ request: PodWatchdogRequest) async throws -> PodWatchdogStatus {
+        try await #require(guardAgent).configureWatchdog(request)
     }
 
     func upload(name: String, fileName: String, from file: URL, size: Int64) async throws {
@@ -51,8 +63,6 @@ actor FakeReferenceAssetAgent: PodAgent {
 
     func start(_ service: String, gpus: [Int], params: JSONObject) throws {
         starts.append((service, gpus, params))
-        startedContinuation?.resume()
-        startedContinuation = nil
         if cancelStartReply { throw URLError(.cancelled) }
     }
 

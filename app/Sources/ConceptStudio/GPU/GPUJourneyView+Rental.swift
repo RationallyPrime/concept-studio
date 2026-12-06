@@ -133,15 +133,17 @@ extension GPUJourneyView {
                     Text(workspace.keptContents(kept)).font(.callout)
                     Text(workspace.keptStorageCost(kept)).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     HStack {
-                        Button("Start") {
-                            if workspace.hasRunningPod {
-                                keptToStart = kept.pod.id
-                            } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
-                        }
+                        Button("Start · " + StudioMoney
+                            .perHour(workspace.compute?.resumeRate(for: kept) ?? kept.hourlyRate)) {
+                                if workspace.hasRunningPod {
+                                    keptToStart = kept.pod.id
+                                } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
+                            }
                         Button("Remove…", role: .destructive) {
                             diskToRemove = DiskRemoval(
                                 id: kept.pod.id, kept: true,
-                                outputs: workspace.undeliveredKeptPodOutputs(id: kept.pod.id)
+                                outputs: workspace.undeliveredKeptPodOutputs(id: kept.pod.id),
+                                sharedStorage: !kept.volumeID.isEmpty && !kept.volumeID.hasPrefix("pod:")
                             )
                         }
                     }.disabled(workspace.isBusy || workspace.isStopping)
@@ -223,10 +225,12 @@ extension GPUJourneyView {
                     if !workspace.hasRunningPod { additionalAllowanceControls(podID: pod.id) }
                 }
                 if !workspace.hasRunningPod {
-                    Button("Start this stopped cloud GPU · last rate "
-                        + StudioMoney.perHour(workspace.saved?.hourlyRate ?? 0)) {
-                            Task { await workspace.startStoppedComputer() }
-                        }.disabled(workspace.isBusy)
+                    Button("Start this stopped cloud GPU · "
+                        + StudioMoney
+                        .perHour(workspace.saved
+                            .map { workspace.compute?.resumeRate(for: $0) ?? $0.hourlyRate } ?? 0)) {
+                        Task { await workspace.startStoppedComputer() }
+                    }.disabled(workspace.isBusy)
                     Text(workspace.outputCustodyExplanation)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
@@ -235,11 +239,18 @@ extension GPUJourneyView {
                     Text("Unsaved outputs keep this cloud GPU from being removed. "
                         + workspace.stoppedPodDiskCostExplanation)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    Button("Remove anyway and delete these outputs…", role: .destructive) {
-                        diskToRemove = DiskRemoval(id: pod.id, kept: false, outputs: workspace.undeliveredPodOutputs)
+                    let shared = !workspace.currentVolumeID.hasPrefix("pod:")
+                    Button(
+                        shared ? "Remove without collecting these outputs…" : "Remove anyway and delete these outputs…",
+                        role: .destructive
+                    ) {
+                        diskToRemove = DiskRemoval(
+                            id: pod.id, kept: false, outputs: workspace.undeliveredPodOutputs, sharedStorage: shared
+                        )
                     }
                     .disabled(workspace.isBusy)
-                    .help("Deletes the cloud GPU's disk with the outputs that were never published or saved.")
+                    .help(shared ? "Removing the cloud GPU ends collection of these outputs through Compute."
+                        : "Deletes the cloud GPU's disk with the outputs that were never published or saved.")
                 } else {
                     Button(
                         "Remove cloud GPU…",
@@ -256,6 +267,8 @@ extension GPUJourneyView {
         let id: String
         let kept: Bool
         let outputs: [String]
+        /// The outputs sit on a network volume that outlives the pod; only Compute's collection path ends.
+        var sharedStorage = false
 
         var title: String {
             outputs.isEmpty ? "Remove this cloud GPU and its disk?" : "Remove this cloud GPU and its unsaved outputs?"
@@ -264,7 +277,10 @@ extension GPUJourneyView {
         var message: String {
             let disk = "Removing \(id) deletes its disk, including model caches and datasets. Separate storage remains."
             guard !outputs.isEmpty else { return disk }
-            return disk + " This permanently deletes " + outputs.joined(separator: ", ") + "."
+            let listed = outputs.joined(separator: ", ")
+            return disk + (sharedStorage
+                ? " You will lose access through Compute to " + listed + "."
+                : " This permanently deletes " + listed + ".")
         }
     }
 

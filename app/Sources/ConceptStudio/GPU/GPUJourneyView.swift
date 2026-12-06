@@ -203,7 +203,10 @@ struct GPUJourneyView: View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
             HStack(spacing: 12) {
-                Button("Start training", systemImage: "play.fill") {
+                Button(
+                    workspace.needsTrainingImageSwap ? "Queue training" : "Start training",
+                    systemImage: "play.fill"
+                ) {
                     Task {
                         await session.fillDefaultTrainingOutput()
                         // Class images are captioned with the project's captioner, whose ChatGPT model list is
@@ -220,10 +223,13 @@ struct GPUJourneyView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
                 .disabled(workspace.isBusy || workspace.isTraining || !workspace
-                    .hasRunningPod || session.busy || session
-                    .editing || workspace.trainingUnavailableReason != nil
+                    .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
+                    .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
                     || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
-                if !workspace.hasRunningPod {
+                if workspace.needsTrainingImageSwap {
+                    Text("Compute will show the price to switch from the H3 render pod.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if !workspace.hasRunningPod {
                     Text("Rent a cloud GPU first.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 } else if let reason = workspace.trainingUnavailableReason {
@@ -273,7 +279,7 @@ struct GPUJourneyView: View {
             Divider()
             HStack(spacing: 12) {
                 Button("Retrieve now", systemImage: "arrow.down.circle") {
-                    Task { await workspace.retrieveResult() }
+                    Task { await workspace.collectMonitoredRun() }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
@@ -303,6 +309,12 @@ struct GPUJourneyView: View {
                 systemImage: "chart.xyaxis.line",
                 description: Text("The offline demo uses the Progress tab. No training server is contacted.")
             )
+        } else if !workspace.runID.isEmpty, !workspace.monitoringCurrentRun {
+            ContentUnavailableView(
+                "TensorBoard is on the active run",
+                systemImage: "chart.xyaxis.line",
+                description: Text("Use Progress for the selected run’s saved measurements.")
+            )
         } else if workspace.podImageRefused {
             ContentUnavailableView(
                 "TensorBoard unavailable", systemImage: "chart.xyaxis.line",
@@ -324,9 +336,17 @@ struct GPUJourneyView: View {
         }
     }
 
+    private var logText: String {
+        if !workspace.monitoringCurrentRun {
+            if workspace.monitoredRun == nil { return "There is no training log for this adapter yet." }
+            return "The live log belongs to the active run. Inspect this run’s saved files for its logs."
+        }
+        return workspace.logs.isEmpty ? "Training logs will appear here as the run progresses." : workspace.logs
+    }
+
     private var log: some View {
         ScrollView {
-            Text(workspace.logs.isEmpty ? "Training logs will appear here as the run progresses." : workspace.logs)
+            Text(logText)
                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         }
@@ -344,8 +364,8 @@ extension GPUJourneyView {
     private var progress: some View {
         VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
             StudioSection(title: "Learning curve") {
-                if workspace.runID.isEmpty, let run = workspace.monitoredRun {
-                    Text("Most recent saved run · " + run.startedAt.formatted(date: .abbreviated, time: .shortened))
+                if !workspace.monitoringCurrentRun, let run = workspace.monitoredRun {
+                    Text("Selected saved run · " + run.startedAt.formatted(date: .abbreviated, time: .shortened))
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
                 if workspace.curveDisplay != .available {
@@ -381,7 +401,7 @@ extension GPUJourneyView {
                 state: workspace.monitoredResultState, busy: workspace.isBusy,
                 localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false
             ) {
-                Task { await workspace.retrieveResult() }
+                Task { await workspace.collectMonitoredRun() }
             }
         }
     }
@@ -458,7 +478,8 @@ struct TrainingResultSection: View {
 
 extension StudioSession {
     var hasStoppableCloudWork: Bool {
-        gpu.hasRunningPod || gpu.isStopping || cockpitPodRental?.mayBeBilling == true
+        gpu.hasRunningPod || gpu.isStopping || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
+            .mayBeBilling == true
     }
 
     var isStoppingCloudWork: Bool {
@@ -482,6 +503,14 @@ extension StudioSession {
     }
 
     func stopEverything(discardingPendingResult: Bool = false) async {
+        guard !compute.stoppingAll else { return }
+        compute.stoppingAll = true
+        defer { compute.stoppingAll = false }
+        for job in compute.jobs.records where job.state == .waiting {
+            do { try compute.jobs.cancelWaiting(job.id) } catch { errorMessage = error.localizedDescription }
+        }
+        await compute.cancelAdmission()
+        await compute.stopRecoveryPods()
         async let h3Failure = stopRetainedH3()
         await stopTrainingWork(discardingPendingResult: discardingPendingResult)
         if let failure = await h3Failure {

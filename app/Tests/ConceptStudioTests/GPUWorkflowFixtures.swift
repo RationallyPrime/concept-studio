@@ -310,6 +310,11 @@ actor UnreachableAgentTransport: HTTPTransport {
     }
 
     private func provider(_ request: URLRequest, url: URL) -> String {
+        if request.httpMethod == "GET", url.path().hasPrefix("/v2/pods/"), url.lastPathComponent != "test",
+           stoppedPods.contains(url.lastPathComponent) {
+            let id = JSONValue.string(url.lastPathComponent).pythonDumps()
+            return "{\"id\":\(id),\"status\":\"EXITED\",\"cost\":1,\"gpu\":{\"count\":1}}"
+        }
         if url.path().contains("catalog/gpus") {
             let community = communityOffered
                 ? #""community":true,"price":{"secure":1,"community":0.5},"maxCount":{"secure":4,"community":4},"#
@@ -418,8 +423,13 @@ func waitUntil(_ condition: () -> Bool) async throws {
 }
 
 func trainerParams(_ transport: UnreachableAgentTransport, _ trainer: String) async throws -> JSONObject {
-    let start = try #require(await transport.starts
-        .first { $0.url?.path() == "/services/trainer-\(trainer)/start" })
-    let body = try #require(start.httpBody)
-    return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    try await transport.startParams("trainer-\(trainer)")
+}
+
+extension UnreachableAgentTransport {
+    func startParams(_ service: String) throws -> JSONObject {
+        let start = try #require(starts.first { $0.url?.path() == "/services/\(service)/start" })
+        let body = try #require(start.httpBody)
+        return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    }
 }

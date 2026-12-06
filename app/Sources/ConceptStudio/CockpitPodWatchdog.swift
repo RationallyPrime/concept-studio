@@ -1,4 +1,5 @@
 import ConceptCore
+import CryptoKit
 import Foundation
 
 struct CockpitPodProtection: Codable, Equatable, Sendable {
@@ -7,12 +8,27 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     let idleMinutes: Int
     let startsAt: Date
     var minimumSpentUSD = 0.0
+    var controlNonce: UUID?
+    var keepsRunningWhenIdle: Bool?
+
+    static let jobControlPort = 8801
+
+    func jobToken(accountKey: String) throws -> String {
+        guard let controlNonce, !accountKey.isEmpty else {
+            throw StudioError.message("Stop and resume H3 Lab with an approved quote to install its job guard.")
+        }
+        let context = Data("ConceptStudio/H3/job-policy/v1/\(controlNonce.uuidString)".utf8)
+        let signature = HMAC<SHA256>.authenticationCode(
+            for: context, using: SymmetricKey(data: Data(accountKey.utf8))
+        )
+        return Data(signature).base64EncodedString()
+    }
 
     var startsAtMilliseconds: Int64 {
         Int64((startsAt.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
-    func bootArguments(for template: CockpitPodInventory.Template) throws -> JSONObject {
+    func bootArguments(for template: CockpitPodInventory.Template, accountKey: String) throws -> JSONObject {
         guard spendingLimitUSD.isFinite, spendingLimitUSD > 0,
               hourlyRateUSD.isFinite, hourlyRateUSD > 0,
               minimumSpentUSD.isFinite, minimumSpentUSD >= 0,
@@ -22,11 +38,18 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         guard let original = template.protectedBootCommand,
               let resource = Bundle.module.url(
                   forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
-              ) else {
+              ),
+              let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
             throw StudioError.message("The H3 Lab boot command cannot carry the spending and idle guard.")
         }
         let source = try Data(contentsOf: resource).base64EncodedString()
+        let evaluatorSource = try Data(contentsOf: evaluator).base64EncodedString()
+        let token = try jobToken(accountKey: accountKey)
+        let digest = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
         let policy = JSONValue.object([
+            "control_digest": .string(digest),
+            "control_port": .int(Self.jobControlPort),
+            "keep_running_when_idle": .bool(keepsRunningWhenIdle ?? false),
             "starts_at_ms": .int(Int(startsAtMilliseconds)),
             "spending_limit_usd": .double(spendingLimitUSD),
             "hourly_rate_usd": .double(hourlyRateUSD),
@@ -37,9 +60,15 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         let wrapped = """
         guard_dir=$(mktemp -d) || exit 1
         printf '%s' '\(source)' | base64 -d > "$guard_dir/pod_watchdog.py" || exit 1
+        printf '%s' '\(evaluatorSource)' | base64 -d > "$guard_dir/compute_policy.py" || exit 1
         exec python3 -u "$guard_dir/pod_watchdog.py" '\(policy)' '\(escapedBoot)'
         """
-        return ["entrypoint": .array([.string("/bin/bash"), .string("-lc")]), "cmd": .array([.string(wrapped)])]
+        let guardPort = "\(Self.jobControlPort)/http"
+        let ports = template.ports.contains(guardPort) ? template.ports : template.ports + [guardPort]
+        return [
+            "entrypoint": .array([.string("/bin/bash"), .string("-lc")]), "cmd": .array([.string(wrapped)]),
+            "ports": .array(ports.map(JSONValue.string)),
+        ]
     }
 }
 
@@ -54,7 +83,17 @@ struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
     let hourlyRateUSD: Double
     let idleMinutes: Int
 
+    var watchdog: PodWatchdogStatus?
+    var activity: String?
+    var runningPromptID: String?
+    var pendingPromptID: String?
+    var completedPromptID: String?
+
     private enum CodingKeys: String, CodingKey {
+        case watchdog, activity
+        case runningPromptID = "running_prompt_id"
+        case pendingPromptID = "pending_prompt_id"
+        case completedPromptID = "completed_prompt_id"
         case podID = "pod_id"
         case startsAtMilliseconds = "starts_at_ms"
         case observedAtMilliseconds = "observed_at_ms"
@@ -72,7 +111,8 @@ struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
             && spendingLimitUSD == protection.spendingLimitUSD
             && hourlyRateUSD == protection.hourlyRateUSD
             && idleMinutes == protection.idleMinutes
-            && spentUSD >= protection.minimumSpentUSD && spentUSD < spendingLimitUSD
+            && (watchdog?.keepRunningWhenIdle ?? false) == (protection.keepsRunningWhenIdle ?? false)
+            && spentUSD >= protection.minimumSpentUSD && spentUSD < (watchdog?.budgetUSD ?? spendingLimitUSD)
             && state == "armed" && reason == nil && (-5 ... 20).contains(age)
     }
 }

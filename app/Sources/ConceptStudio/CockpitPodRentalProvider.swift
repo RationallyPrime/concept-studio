@@ -64,13 +64,19 @@ struct CockpitPodRejection: LocalizedError {
 /// One element of `GET /v2/pods`. Other pods on the account need not match `RentedPod` (a CPU pod
 /// has no `gpu`), so the name is read first and only this app's pods are decoded in full.
 struct PodListEntry: Decodable {
-    private struct Named: Decodable { let name: String? }
+    private struct Named: Decodable {
+        let id: String?
+        let name: String?
+    }
 
+    let id: String?
     let name: String?
     let pod: Result<RentedPod, any Error>
 
     init(from decoder: any Decoder) throws {
-        name = try? Named(from: decoder).name
+        let header = try? Named(from: decoder)
+        id = header?.id
+        name = header?.name
         pod = Result(catching: { try RentedPod(from: decoder) })
     }
 }
@@ -120,7 +126,7 @@ extension RunPodProvider {
                 "minCudaVersion": .string(CockpitPodInventory.minimumCUDA),
             ]),
         ]
-        for (key, value) in try protection.bootArguments(for: template).pairs {
+        for (key, value) in try protection.bootArguments(for: template, accountKey: key).pairs {
             payload[key] = value
         }
         let rejected: Set = [400, 401, 402, 403, 404, 409, 422, 429]
@@ -135,13 +141,14 @@ extension RunPodProvider {
         guard id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil else {
             throw StudioError.message("Check the H3 Lab pod ID before resuming.")
         }
-        let boot = try protection.bootArguments(for: template)
+        let boot = try protection.bootArguments(for: template, accountKey: key)
         let result = try await response("pods/\(id)", method: "PATCH", body: boot)
         let updated = try JSONValue(parsing: result.body).objectValue
         let stopped = ["EXITED", "ERROR"]
         guard updated?["id"]?.stringValue == id,
               let status = updated?["status"]?.stringValue, stopped.contains(status),
-              updated?["entrypoint"] == boot["entrypoint"], updated?["cmd"] == boot["cmd"] else {
+              updated?["entrypoint"] == boot["entrypoint"], updated?["cmd"] == boot["cmd"],
+              updated?["ports"] == boot["ports"] else {
             throw StudioError.message("RunPod did not confirm the new H3 Lab guard before resuming.")
         }
     }

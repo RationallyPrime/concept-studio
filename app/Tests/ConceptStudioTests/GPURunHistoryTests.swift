@@ -108,10 +108,8 @@ struct GPURunHistoryTests {
         let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
         session.project = project
         session.projectState.datasetRevision = "current-sha"
-        let agent = HistoryAgent()
-        session.gpu = makeWorkspace(GPUTransport(), preferences)
+        let transport = try await connectComputePod(to: session, hubToken: "fixture-hub")
         session.gpu.projectFolder = project.directory
-        session.gpu.hubToken = "fixture-hub"
         let previous = fixtureRun(trainer: containsVideo ? "aitoolkit" : "ltx")
         session.gpu.runHistory = [previous]
         session.gpu.repeatSettings(from: previous)
@@ -137,28 +135,24 @@ struct GPURunHistoryTests {
         #expect(session.gpu.learningRate == 0.0002)
         #expect(session.gpu.resolution == 768)
         #expect(session.gpu.seed == 314)
-        session.gpu.pod = RentedPod(id: "offline-test", status: "RUNNING", cost: 1, gpu: .init(count: 2))
-        session.gpu.selectedVolume = previous.volumeID
-        session.gpu.agent = agent
         await session.gpu.train(datasetRepo: "me/current-data")
         if containsVideo {
-            #expect(await agent.starts.isEmpty)
+            #expect(await transport.starts.isEmpty)
             #expect(session.gpu.message.contains("FLUX image training does not accept video clips"))
         } else {
-            let starts = await agent.starts
-            let pull = try #require(starts.first { $0.service == "pull-dataset" })
-            #expect(pull.params["repo_id"] == .string("me/current-data"))
-            #expect(pull.params["revision"] == .string("current-sha"))
-            let train = try #require(starts.first { $0.service == "trainer-aitoolkit" })
-            #expect(train.params["profile"] == .string("flux-image"))
-            #expect(train.params["triggers"] == .array([.string("IVAN9")]))
-            #expect(train.params["base_model"] == .string("custom/edited-model"))
-            #expect(train.params["steps"] == .int(400))
-            #expect(train.params["rank"] == .int(8))
-            #expect(train.params["learning_rate"] == .double(0.0002))
-            #expect(train.params["resolution"] == .int(768))
-            #expect(train.params["seed"] == .int(314))
-            #expect(train.params["extra"]?.objectValue?["training_seed"] == .int(314))
+            let pull = try await transport.startParams("pull-dataset")
+            #expect(pull["repo_id"] == .string("me/current-data"))
+            #expect(pull["revision"] == .string("current-sha"))
+            let train = try await trainerParams(transport, "aitoolkit")
+            #expect(train["profile"] == .string("flux-image"))
+            #expect(train["triggers"] == .array([.string("IVAN9")]))
+            #expect(train["base_model"] == .string("custom/edited-model"))
+            #expect(train["steps"] == .int(400))
+            #expect(train["rank"] == .int(8))
+            #expect(train["learning_rate"] == .double(0.0002))
+            #expect(train["resolution"] == .int(768))
+            #expect(train["seed"] == .int(314))
+            #expect(train["extra"]?.objectValue?["training_seed"] == .int(314))
         }
     }
 

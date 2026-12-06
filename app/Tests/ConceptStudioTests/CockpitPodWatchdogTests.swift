@@ -4,15 +4,31 @@ import Foundation
 import Testing
 
 struct CockpitPodWatchdogTests {
+    @Test func bundledComputePolicyIsARegularFileMatchingThePodAgent() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let canonical = try Data(contentsOf: repo.appendingPathComponent("pod/agent/src/podagent/compute_policy.py"))
+        let bundled = try #require(Bundle.module.url(forResource: "compute_policy", withExtension: "py"))
+        for url in [repo.appendingPathComponent("app/Sources/ConceptStudio/Resources/compute_policy.py"), bundled] {
+            #expect(try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
+            #expect(try Data(contentsOf: url) == canonical)
+        }
+    }
+
     @Test func shipsGuardAndStartsItBeforeTheUnmodifiedPrivateKitBoot() throws {
         let original = #"curl -fsSL -H "Authorization: Bearer $HF_TOKEN" -o /boot-v2.sh https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh && exec bash /boot-v2.sh"#
         let template = template(boot: original)
-        let boot = try protection().bootArguments(for: template)
+        let policy = protection()
+        let boot = try policy.bootArguments(for: template, accountKey: "fixture-account-key")
         #expect(boot["entrypoint"] == .array([.string("/bin/bash"), .string("-lc")]))
         let arguments = try #require(boot["cmd"]?.arrayValue)
         let command = try #require(arguments.first?.stringValue)
         #expect(arguments.count == 1)
         #expect(command.contains("pod_watchdog.py"))
+        #expect(command.contains("compute_policy.py"))
+        #expect(!command.contains("fixture-account-key"))
+        let bearer = try policy.jobToken(accountKey: "fixture-account-key")
+        #expect(!command.contains(bearer))
         #expect(command.contains(#""minimum_spent_usd": 0.5"#))
         #expect(command.contains("exec python3 -u"))
         #expect(command.hasSuffix("'\(original)'"))
@@ -29,10 +45,13 @@ struct CockpitPodWatchdogTests {
     @Test func refusesTemplateWithoutItsKnownBootOrWithAnOverriddenAccountKey() throws {
         let original = "https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"
         #expect(throws: StudioError.self) {
-            try protection().bootArguments(for: template(boot: "/unprotected-boot.sh"))
+            try protection().bootArguments(for: template(boot: "/unprotected-boot.sh"), accountKey: "fixture")
         }
         #expect(throws: StudioError.self) {
-            try protection().bootArguments(for: template(boot: original, env: ["RUNPOD_API_KEY": "configured"]))
+            try protection().bootArguments(
+                for: template(boot: original, env: ["RUNPOD_API_KEY": "configured"]),
+                accountKey: "fixture"
+            )
         }
     }
 
@@ -52,10 +71,42 @@ struct CockpitPodWatchdogTests {
         ))
     }
 
+    @Test(arguments: ["approved", "stale", "wrong pod", "wrong job", "expired", "redirect"])
+    func jobRequiresExactAuthenticatedAcknowledgment(mode: String) async throws {
+        let expected = protection()
+        let id = UUID()
+        let key = "test-account-key"
+        let token = try expected.jobToken(accountKey: key)
+        let podID = mode == "wrong pod" ? "different" : "pod123"
+        let replyID = mode == "wrong job" ? UUID() : id
+        let observed = mode == "stale" ? 910_000 : 1_009_000
+        let spend = mode == "expired" ? 1.0 : 0.7
+        let body = """
+        {"pod_id":"\(podID)","starts_at_ms":1000000,"observed_at_ms":\(observed),"state":"armed",
+         "spent_usd":\(spend),"spending_limit_usd":9.5,"hourly_rate_usd":1.8,"idle_minutes":12,
+         "watchdog":{"pod_id":"\(podID)","armed":true,"can_self_stop_pod":true,"state":"armed",
+                     "run_budget_id":"\(replyID.uuidString)","run_stop_at_usd":1,
+                     "budget_usd":1,"rental_budget_usd":9.5}}
+        """
+        let wire = GuardWire(token: token, body: Data(body.utf8), status: mode == "redirect" ? 307 : 200)
+        func request() async throws -> CockpitPodGuardStatus {
+            try await expected.approveJob(
+                id: id, stopAtUSD: 1, podID: "pod123", previousID: nil, accountKey: key,
+                transport: wire, clock: { Date(timeIntervalSince1970: 1010) }
+            )
+        }
+        if mode == "approved" {
+            let status = try await request()
+            #expect(status.watchdog?.runBudgetID == id.uuidString)
+        } else {
+            await #expect(throws: StudioError.self) { try await request() }
+        }
+    }
+
     private func protection(rate: Double = 1.8) -> CockpitPodProtection {
         CockpitPodProtection(
             spendingLimitUSD: 9.5, hourlyRateUSD: rate, idleMinutes: 12,
-            startsAt: Date(timeIntervalSince1970: 1000), minimumSpentUSD: 0.5
+            startsAt: Date(timeIntervalSince1970: 1000), minimumSpentUSD: 0.5, controlNonce: UUID()
         )
     }
 
@@ -64,5 +115,21 @@ struct CockpitPodWatchdogTests {
             name: "H3 Lab", ports: ["8188/http"], disk: 500, mounts: nil,
             entrypoint: ["/bin/bash", "-lc"], cmd: [boot], env: env
         )
+    }
+}
+
+private struct GuardWire: HTTPTransport {
+    let token: String
+    let body: Data
+    let status: Int
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        #expect(request.url?.absoluteString == "https://pod123-8801.proxy.runpod.net/watchdog")
+        #expect(request.httpMethod == "PUT")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + token)
+        let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
+        #expect(body?["expected_run_budget_id"] == .null)
+        #expect(body?["starts_at_ms"] == .int(1_000_000))
+        return HTTPResponse(status: status, body: self.body)
     }
 }

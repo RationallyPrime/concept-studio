@@ -66,6 +66,25 @@ struct PodWatchdogTests {
         }
     }
 
+    @Test func macEnforcedCommunityRentalStartsComputeTrainingWithoutSendingAStopKey() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let folder = temporaryTestDirectory("community-compute-training")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (workspace, _, transport) = try await rentWatchdogPod(.community, preferences: preferences)
+        workspace.projectFolder = try await captionedUploadProject(at: folder).directory
+        let jobs = ComputeJobTests.withGrants()
+        workspace.computeJobs = jobs
+
+        await workspace.train(datasetRepo: "")
+
+        #expect(jobs.records.first?.state == .running)
+        #expect(workspace.watchdogStatus?.runBudgetID == jobs.records.first?.remoteID)
+        #expect(workspace.watchdogProtection == .communityCloudMacEnforced)
+        #expect(await transport.watchdogPutBodies.allSatisfy { $0["runpod_api_key"] == nil })
+        await workspace.stopEverything(discardingPendingResult: true)
+    }
+
     @Test(arguments: [true, false])
     func olderImageFallsBackCleanlyToMacEnforcement(omitField: Bool) async throws {
         let (preferences, suite) = try temporaryPreferences()

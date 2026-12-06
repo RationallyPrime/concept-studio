@@ -5,7 +5,9 @@ import Foundation
 /// An uncertain rental is recovered by name before the app can submit another billable request.
 @MainActor @Observable
 final class CockpitPodRental {
-    private static let storageKey = "ConceptStudio.cockpitPodRental"
+    @ObservationIgnored weak var compute: ComputeService?
+    static let namePrefix = "ConceptStudioCockpit-"
+    static let storageKey = "ConceptStudio.cockpitPodRental"
     static func hasSavedRental(_ preferences: UserDefaults) -> Bool {
         preferences.data(forKey: storageKey) != nil
     }
@@ -15,10 +17,18 @@ final class CockpitPodRental {
     private let transport: any HTTPTransport
     var spendingLimit = GPUWorkspace.defaultRentalBudget
     var idleMinutes = GPUWorkspace.defaultIdleMinutes
-    private(set) var lastGuardStatus: CockpitPodGuardStatus?
+    private(set) var lastGuardStatus: CockpitPodGuardStatus? {
+        didSet {
+            guard let lastGuardStatus, let id = lastGuardStatus.runningPromptID else { return }
+            do { try compute?.jobs.observeActive(podID: lastGuardStatus.podID, remoteID: id, kind: .render) } catch {
+                compute?.problem = error.localizedDescription
+            }
+        }
+    }
+
     @ObservationIgnored private let fallbackAwake = SleepAssertion.system()
     @ObservationIgnored private var monitor: Task<Void, Never>?
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
     private let guardStatus: @Sendable (URL, CockpitPodProtection) async -> CockpitPodGuardStatus?
     private let queuedWork: @Sendable (URL) async -> Bool?
     private let isReady: @Sendable (URL) async -> Bool
@@ -82,77 +92,6 @@ final class CockpitPodRental {
         !stopRequested && (action == nil || statusTask != nil)
     }
 
-    var hourlyRate: Double? {
-        pod.flatMap { $0.cost > 0 ? $0.cost : nil } ?? receipt?.approvedRate
-    }
-
-    var resumeOffer: GPUOffer? {
-        inventory?.offers.first { $0.gpuID == receipt?.gpuID }
-    }
-
-    private var endpoint: URL? {
-        guard let id = receipt?.id, Self.validPodID(id) else { return nil }
-        return RunPodProvider.proxyURL(podID: id, port: CockpitPodInventory.port)
-    }
-
-    func waitsForPod(at server: String) -> Bool {
-        guard let url = URL(string: server.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
-        return (endpoint == url && (readyURL == nil || stopRequested)) || removedEndpoint == url
-    }
-
-    var status: String {
-        guard let receipt else { return "" }
-        if receipt.id == nil { return "Waiting for RunPod to confirm the rental" }
-        if pod?.status == "ERROR" { return "H3 Lab failed to start · Output storage retained" }
-        if receipt.stopped { return "Stopped · Output storage retained" }
-        if readyURL != nil { return "Running · H3 ready" }
-        return pod?.status == "RUNNING" ? "Starting H3 Lab" : "Waiting for the cloud GPU"
-    }
-
-    func selectExistingServer(_ address: String, for run: H3CockpitRun) {
-        if var pending = receipt, pending.connectOnReady {
-            pending.connectOnReady = false
-            do { try save(pending) } catch { reportProblem(error.localizedDescription, background: false) }
-        }
-        run.server = address
-    }
-
-    func connectWhenReady(_ run: H3CockpitRun, retryAfter: Duration = .seconds(5)) async {
-        guard let endpoint = readyURL?.absoluteString, let initialName = receipt?.name else { return }
-        while !Task.isCancelled, readyURL?.absoluteString == endpoint, receipt?.name == initialName, !stopRequested,
-              receipt?.connectOnReady == true || ((run.server.isEmpty || run.server == endpoint)
-                  && run.connectedServer != endpoint) {
-            await connect(run)
-            if run.connectedServer == endpoint, receipt?.connectOnReady == false { return }
-            do {
-                try await Task.sleep(for: retryAfter)
-            } catch { return }
-        }
-    }
-
-    func connect(_ run: H3CockpitRun) async {
-        guard !stopRequested, let address = readyURL?.absoluteString, let name = receipt?.name,
-              !run.working, !run.loadingServer,
-              run.pendingServer == nil || run.pendingServer == address else { return }
-        run.server = address
-        let alreadyConnected = run.connectedServer == address
-        if !alreadyConnected { await run.connect() }
-        guard readyURL?.absoluteString == address, run.connectedServer == address,
-              var receipt, receipt.name == name else { return }
-        if !alreadyConnected, !run.hasPending, let profile = CockpitPodInventory.profile(for: receipt.gpuID),
-           let field = run.field("50.profile"), run.value(for: field)?.stringValue != profile {
-            run.setValue(.string(profile), for: field)
-        }
-        if receipt.connectOnReady {
-            receipt.connectOnReady = false
-            do {
-                try save(receipt)
-            } catch {
-                reportProblem(error.localizedDescription, background: false)
-            }
-        }
-    }
-
     func refreshOffers() async {
         await perform("Checking Secure Cloud GPUs…") { provider in
             inventory = nil
@@ -161,11 +100,19 @@ final class CockpitPodRental {
     }
 
     func rent(_ approval: CockpitRentalApproval) async {
+        if let compute {
+            await compute.renderStart(approval, resume: false)
+        } else {
+            await createRenderPod(approval)
+        }
+    }
+
+    func createRenderPod(_ approval: CockpitRentalApproval) async {
         let quoted = approval.offer
         guard receipt == nil, !unreadableReceipt else { return }
         await perform("Renting H3 Lab…") { provider in
             recoveryNotice = nil
-            let name = "ConceptStudioCockpit-" + UUID().uuidString.lowercased()
+            let name = Self.namePrefix + UUID().uuidString.lowercased()
             startingName = name
             defer { startingName = nil }
             let current = try await verifiedOffer(quoted, provider: provider)
@@ -173,7 +120,8 @@ final class CockpitPodRental {
             guard let template = inventory?.template else { throw StudioError.message("Refresh the H3 GPU offers.") }
             try save(Receipt(
                 name: name, account: SavedPod.fingerprint(provider.key), gpuID: current.gpuID,
-                approvedRate: quoted.price, protection: policy, guardInstalled: true
+                approvedRate: quoted.price, protection: policy, guardInstalled: true,
+                outputDiskGB: template.mounts?.persistent?.size
             ))
             do {
                 let rented = try await provider.createCockpitPod(
@@ -207,6 +155,14 @@ final class CockpitPodRental {
     }
 
     func resume(_ approval: CockpitRentalApproval) async {
+        if let compute {
+            await compute.renderStart(approval, resume: true)
+        } else {
+            await resumeRenderPod(approval)
+        }
+    }
+
+    func resumeRenderPod(_ approval: CockpitRentalApproval) async {
         let quoted = approval.offer
         guard let receipt, receipt.stopped, let id = receipt.id, receipt.gpuID == quoted.gpuID else { return }
         await perform("Starting H3 Lab…") { provider in
@@ -222,9 +178,12 @@ final class CockpitPodRental {
             var starting = receipt
             starting.protection = policy
             starting.guardInstalled = true
+            starting.lastAgentAt = nil
+            starting.lastProviderAt = nil
             starting.idleSince = nil
             lastGuardStatus = nil
             starting.stopped = false
+            starting.resumeUnconfirmed = compute == nil ? nil : true
             starting.approvedRate = quoted.price
             starting.connectOnReady = true
             try save(starting)
@@ -243,7 +202,11 @@ final class CockpitPodRental {
         defer { stopRequested = false }
         await statusTask?.value
         let completed = await perform("Stopping H3 Lab…", isStop: true, reportBusy: true) { provider in
-            guard let receipt else { return }
+            guard var receipt else { return }
+            if receipt.id != nil {
+                receipt.stopAwaitingReadback = true
+                try save(receipt, forStop: true)
+            }
             let current: RentedPod? = if let id = receipt.id {
                 try await provider.cockpitPod(id: id)
             } else {
@@ -253,7 +216,7 @@ final class CockpitPodRental {
                 if receipt.id == nil {
                     try clearMissingRental(named: receipt.name)
                 } else {
-                    try save(nil)
+                    throw StudioError.message("RunPod did not return the tracked pod's stopped status.")
                 }
                 return
             }
@@ -262,14 +225,22 @@ final class CockpitPodRental {
         return completed && !mayBeBilling
     }
 
-    func remove() async {
-        guard let receipt, receipt.stopped, let id = receipt.id else { return }
+    var uncollectedOutputs: [String] {
+        guard let id = receipt?.id else { return [] }
+        return compute?.jobs.uncollectedOutputs(on: id) ?? []
+    }
+
+    func remove(approvedOutputs: Set<String> = [], podID: String? = nil) async {
+        guard let receipt, receipt.stopped, let id = receipt.id, podID == nil || podID == id else { return }
         await perform("Removing the stopped pod…") { provider in
             if let current = try await provider.cockpitPod(id: id) {
                 _ = try match(current)
                 guard Self.retainsStoppedDisk(current) else {
                     try await confirm(current, provider: provider)
                     throw StudioError.message("The pod is running. Stop it before removing it.")
+                }
+                guard Set(uncollectedOutputs).isSubset(of: approvedOutputs), self.receipt?.id == id else {
+                    throw StudioError.message("Review the outstanding outputs before removing this disk.")
                 }
                 try await provider.terminate(id: id)
                 guard try await provider.cockpitPod(id: id) == nil else {
@@ -280,13 +251,13 @@ final class CockpitPodRental {
         }
     }
 
-    private func verifiedOffer(_ quoted: GPUOffer, provider: RunPodProvider) async throws -> GPUOffer {
+    func verifiedOffer(_ quoted: GPUOffer, provider: RunPodProvider) async throws -> GPUOffer {
         let available = try await provider.cockpitInventory()
         inventory = available
         guard let current = available.offers.first(where: { $0.id == quoted.id }) else {
             throw StudioError.message("The selected GPU is no longer in stock. Choose another offer.")
         }
-        guard current.price <= quoted.price else {
+        guard compute == nil ? current.price <= quoted.price : current.price == quoted.price else {
             throw StudioError.message("The hourly rate changed. Review the updated price before continuing.")
         }
         return current
@@ -295,7 +266,12 @@ final class CockpitPodRental {
     private func reconcile(_ provider: RunPodProvider, clearMissingRental: Bool) async throws {
         guard let receipt else { return }
         if let id = receipt.id {
-            guard let current = try await provider.cockpitPod(id: id) else { try save(nil); return }
+            guard let current = try await provider.cockpitPod(id: id) else {
+                if receipt.resumeUnconfirmed == true || receipt
+                    .stopAwaitingReadback == true { throw StudioError.message("Stop is awaiting RunPod readback.") }
+                try save(nil)
+                return
+            }
             try await confirm(current, provider: provider)
         } else if let current = try await provider.cockpitPod(named: receipt.name) {
             try await confirm(current, provider: provider)
@@ -319,7 +295,7 @@ final class CockpitPodRental {
         return receipt
     }
 
-    private static func validPodID(_ id: String) -> Bool {
+    static func validPodID(_ id: String) -> Bool {
         id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil
     }
 
@@ -331,23 +307,29 @@ final class CockpitPodRental {
         var matched = try match(current)
         if matched.id == nil {
             matched.id = current.id
-            try save(matched)
+            try save(matched, forStop: true)
         }
         readyURL = nil
-        guard current.isRunning else {
-            try await confirm(current, provider: provider)
+        guard current.mayBeBilling || matched.resumeUnconfirmed == true else {
+            guard current.status == "EXITED" || current.status == "TERMINATED" else {
+                throw StudioError.message("RunPod reports " + current.status + ". Stop is unconfirmed.")
+            }
+            try await confirm(current, provider: provider, forStop: true)
             return
         }
         accountForRunningPod(current, receipt: &matched, at: clock())
-        try save(matched)
+        matched.stopAwaitingReadback = true
+        try save(matched, forStop: true)
         try await provider.stop(id: current.id)
         for attempt in 0 ..< 8 {
-            guard let updated = try await provider.cockpitPod(id: current.id) else { try save(nil); return }
+            guard let updated = try await provider.cockpitPod(id: current.id)
+            else { throw StudioError.message("RunPod did not return the stopped pod.") }
             _ = try match(updated)
-            if !updated.isRunning {
+            if updated.status == "EXITED" || updated.status == "TERMINATED" {
+                matched.resumeUnconfirmed = nil
                 matched.accountForRunningTime(until: clock())
-                try save(matched)
-                try await confirm(updated, provider: provider)
+                try save(matched, forStop: true)
+                try await confirm(updated, provider: provider, forStop: true)
                 return
             }
             if attempt < 7 { try await Task.sleep(for: .seconds(2)) }
@@ -402,27 +384,73 @@ final class CockpitPodRental {
         return false
     }
 
-    private func reportProblem(_ text: String, background: Bool) {
+    func reportProblem(_ text: String, background: Bool) {
         guard !background || !keepProblemOnRefresh else { return }
         problem = text
         keepProblemOnRefresh = !background
     }
+}
 
-    private func save(_ updated: Receipt?) throws {
+extension CockpitPodRental {
+    func currentProvider() throws -> RunPodProvider {
+        let key = try credentials().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw StudioError.message("Add your RunPod key in Settings.") }
+        return RunPodProvider(key: key, transport: transport)
+    }
+
+    func showComputeProblem(_ message: String) {
+        reportProblem(message, background: false)
+    }
+
+    func idleForSwap() async throws -> Bool {
+        guard let endpoint, await queuedWork(endpoint) == false else {
+            throw StudioError.message("Let the H3 queue finish and verify it is idle before switching.")
+        }
+        return true
+    }
+
+    func restore(_ saved: Receipt?) {
+        receipt = saved
+        receipt?.idleSince = nil
+        if let policy = saved?.protection {
+            spendingLimit = policy.spendingLimitUSD
+            idleMinutes = policy.idleMinutes
+        }
+    }
+
+    func adopt(_ current: RentedPod, account: String) throws {
+        guard receipt == nil, let name = current.name, name.hasPrefix(Self.namePrefix) else { return }
+        try save(Receipt(
+            name: name,
+            account: account,
+            gpuID: current.gpu.id ?? "",
+            approvedRate: current.cost,
+            id: current.id,
+            stopped: !current.mayBeBilling
+        ))
+    }
+
+    func save(_ updated: Receipt?, forStop: Bool = false) throws {
+        do {
+            try compute?.store.update { $0.render = updated }
+            if let id = updated?.id, updated?.stopped == true { try compute?.jobs.confirmStopped(podID: id) }
+        } catch where forStop && compute?.store.failure != nil {
+            // Keep the stop intent and verified readback in memory. The store failure blocks new starts.
+        }
         if let updated {
-            try preferences.set(JSONEncoder().encode(updated), forKey: Self.storageKey)
+            if compute == nil { try preferences.set(JSONEncoder().encode(updated), forKey: Self.storageKey) }
         } else {
             if let endpoint {
                 removedEndpoint = endpoint
                 H3CockpitRun.removeSavedEndpoint(endpoint, from: preferences)
             }
-            preferences.removeObject(forKey: Self.storageKey)
+            if compute == nil { preferences.removeObject(forKey: Self.storageKey) }
             lastGuardStatus = nil
             pod = nil
             readyURL = nil
         }
         receipt = updated
-        if monitor != nil { fallbackAwake.hold(mayBeBilling) }
+        if let compute { compute.refreshAwake() } else if monitor != nil { fallbackAwake.hold(mayBeBilling) }
     }
 }
 
@@ -442,26 +470,51 @@ extension CockpitPodRental {
         receipt.accountForRunningTime(until: now)
     }
 
-    private func confirm(_ current: RentedPod, provider: RunPodProvider) async throws {
+    private func confirm(_ current: RentedPod, provider: RunPodProvider, forStop: Bool = false) async throws {
+        guard try SavedPod.fingerprint(currentProvider().key) == SavedPod.fingerprint(provider.key) else {
+            throw StudioError.message("Restore the RunPod account that owns this GPU.")
+        }
         var receipt = try match(current)
-        if current.status == "TERMINATED" { try save(nil); return }
+        receipt.lastProviderAt = clock()
+        if receipt.resumeUnconfirmed == true {
+            guard current.isRunning else {
+                let elapsed = receipt.protection.map { max(0, clock().timeIntervalSince($0.startsAt)) } ?? 0
+                if let policy = receipt.protection,
+                   policy.minimumSpentUSD + elapsed * receipt.approvedRate / 3600 >= policy.spendingLimitUSD {
+                    try await stop(current, provider: provider)
+                }
+                return
+            }
+            receipt.resumeUnconfirmed = nil
+        }
+        if current.status == "TERMINATED" { try save(nil, forStop: forStop); return }
         receipt.id = current.id
-        receipt.stopped = Self.retainsStoppedDisk(current)
+        receipt.stopped = compute == nil ? Self.retainsStoppedDisk(current) : !current.mayBeBilling
+        if receipt.stopped { receipt.stopAwaitingReadback = nil }
         let now = clock()
         if current.isRunning {
             accountForRunningPod(current, receipt: &receipt, at: now)
         } else {
             receipt.idleSince = nil
         }
-        try save(receipt)
+        try save(receipt, forStop: forStop)
         pod = current
+        if current.isRunning, compute?.store.records.replacementSpendFloor != nil {
+            try compute?.store.update { $0.replacementSpendFloor = nil }
+        }
         guard current.isRunning else { readyURL = nil; lastGuardStatus = nil; return }
         if current.cost > receipt.approvedRate {
             try await stop(current, provider: provider)
             throw StudioError.message("RunPod assigned a higher rate than approved. The pod was stopped.")
         }
         guard let policy = receipt.protection else { return }
-        if receipt.observedSpendUSD ?? 0 >= policy.spendingLimitUSD {
+        try await checkRenderProtection(current, provider: provider, policy: policy, receipt: &receipt, now: now)
+    }
+
+    private func checkRenderProtection(
+        _ current: RentedPod, provider: RunPodProvider, policy: CockpitPodProtection, receipt: inout Receipt, now: Date
+    ) async throws {
+        if receipt.observedSpendUSD ?? 0 >= effectiveSpendingLimit(for: current.id, policy: policy) {
             try await stop(current, provider: provider)
             throw StudioError.message("H3 Lab reached its spending cap and was stopped.")
         }
@@ -504,10 +557,17 @@ extension CockpitPodRental {
                     .message("H3 Lab could not confirm its spending and idle protection. The pod was stopped.")
             }
             lastGuardStatus = heartbeat
+            receipt.lastAgentAt = Date(timeIntervalSince1970: Double(heartbeat.observedAtMilliseconds) / 1000)
             receipt.observedSpendUSD = max(receipt.observedSpendUSD ?? 0, heartbeat.spentUSD)
+            if heartbeat.activity == "idle", policy.keepsRunningWhenIdle != true,
+               let idle = heartbeat.watchdog?.idleSeconds, idle >= Double(policy.idleMinutes * 60) {
+                try await stop(current, provider: provider)
+                throw StudioError.message("H3 Lab reached its idle limit and was stopped.")
+            }
         } else if let busy = await queuedWork(url) {
             receipt.idleSince = busy ? nil : receipt.idleSince ?? now
-            if let idleSince = receipt.idleSince, now.timeIntervalSince(idleSince) >= Double(policy.idleMinutes * 60) {
+            if policy.keepsRunningWhenIdle != true, let idleSince = receipt.idleSince,
+               now.timeIntervalSince(idleSince) >= Double(policy.idleMinutes * 60) {
                 try await stop(current, provider: provider)
                 throw StudioError.message("H3 Lab reached its idle limit and was stopped.")
             }
@@ -517,11 +577,12 @@ extension CockpitPodRental {
         }
         try save(receipt)
         readyURL = url
+        compute?.jobs.ready()
     }
 
     func startMonitoring() {
         guard monitor == nil else { return }
-        fallbackAwake.hold(mayBeBilling)
+        if let compute { compute.refreshAwake() } else { fallbackAwake.hold(mayBeBilling) }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 if self == nil { return }
@@ -533,45 +594,7 @@ extension CockpitPodRental {
         }
     }
 
-    func quote(_ offer: GPUOffer) -> CockpitRentalApproval {
-        CockpitRentalApproval(offer: offer, spendingLimit: spendingLimit, idleMinutes: idleMinutes)
-    }
-
-    private func approvedProtection(_ approval: CockpitRentalApproval) throws -> CockpitPodProtection {
-        let rate = approval.offer.price
-        let spendingLimit = approval.spendingLimit
-        let idleMinutes = approval.idleMinutes
-        let spent = receipt?.observedSpendUSD ?? 0
-        guard spendingLimit.isFinite, spendingLimit > spent, rate.isFinite, rate > 0,
-              (1 ... GPUWorkspace.maxWatchdogIdleMinutes).contains(idleMinutes) else {
-            throw StudioError.message("Choose a spending cap above the amount already used and a valid idle interval.")
-        }
-        return CockpitPodProtection(
-            spendingLimitUSD: spendingLimit,
-            hourlyRateUSD: rate,
-            idleMinutes: idleMinutes,
-            startsAt: clock(),
-            minimumSpentUSD: spent
-        )
-    }
-
-    var protectionSummary: String {
-        if startingName != nil {
-            return "The approved start is in progress. GPU charges may begin after ConceptStudio closes."
-        }
-        guard let receipt, let policy = receipt.protection else {
-            return "This earlier rental needs ConceptStudio open for spending and idle protection."
-        }
-        let limits = "GPU cap " + StudioMoney.format(policy.spendingLimitUSD) + " · Idle stop after "
-            + String(policy.idleMinutes) + " min."
-        if let id = receipt.id, lastGuardStatus?.isArmed(for: id, protection: policy, now: clock()) == true {
-            return limits + " The pod enforces both limits while the Mac is offline."
-        }
-        if receipt.guardInstalled == true {
-            return limits + " Waiting for the pod to confirm protection. "
-                + "If ConceptStudio quits now, GPU charges may continue."
-        }
-        return limits + " Keep ConceptStudio open and the Mac awake for this earlier rental. "
-            + "Resuming from Cockpit installs offline protection."
+    func approveJob(id: UUID, stopAtUSD: Double) async throws {
+        lastGuardStatus = try await acknowledgedJob(id: id, stopAtUSD: stopAtUSD)
     }
 }

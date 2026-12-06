@@ -18,12 +18,17 @@ extension CockpitComfyClientTests {
         ])
         defer { disconnected.invalidateAndCancel() }
         let run = H3CockpitRun(project: folder, preferences: prefs, session: disconnected, graphURL: graphURL)
+        let list = ComputeJobTests.withGrants()
+        run.computeJobs = list
         run.server = "https://comfy.invalid"
         run.inputs?.scene = "A departing train."
         run.render()
         run.render()
         await run.task?.value
         #expect(run.promptID == "take-1")
+        let job = try #require(list.records.first)
+        #expect(job.kind == .render && job.state == .submitted && job.remoteID == "take-1")
+        #expect(job.podID == nil && job.externalEndpoint?.absoluteString == "https://comfy.invalid")
         #expect(run.problem.contains("502"))
         let sent = CockpitComfyTestProtocol.script.withLock { $0.requests }
         #expect(sent.map(\.httpMethod) == ["POST", "GET"])
@@ -41,6 +46,12 @@ extension CockpitComfyClientTests {
         ])
         defer { reconnected.invalidateAndCancel() }
         let reopened = H3CockpitRun(project: folder, preferences: prefs, session: reconnected, graphURL: graphURL)
+        let restoredList = try ComputeJobTests.withGrants(records: JSONDecoder().decode(
+            [ComputeJob].self,
+            from: JSONEncoder()
+                .encode(list.records)
+        ))
+        reopened.computeJobs = restoredList
         reopened.server = "https://different.invalid"
         reopened.resume()
         #expect(!reopened.working && reopened.hasPending)
@@ -49,6 +60,7 @@ extension CockpitComfyClientTests {
         reopened.resume()
         await reopened.task?.value
         #expect(!reopened.hasPending && reopened.problem.isEmpty)
+        #expect(restoredList.records.first?.id == job.id && restoredList.records.first?.state == .done)
         let movie = try #require(reopened.movie)
         #expect(movie.deletingLastPathComponent() == folder.appending(
             path: "renders/cockpit",
@@ -56,6 +68,146 @@ extension CockpitComfyClientTests {
         ))
         #expect(try Data(contentsOf: movie) == bytes)
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["GET", "GET"])
+    }
+
+    @Test func recoveredPreparationCanSubmitTheSameTakeFromItsOpenCockpit() async throws {
+        let folder = temporaryTestDirectory("interrupted-render-preparation")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let studio = makeTestSession(preferences: prefs)
+        let jobs = studio.compute.jobs
+        jobs.makeBookmark = { Data($0.path.utf8) }
+        jobs.resolveBookmark = { _ in folder }
+        let endpoint = try #require(URL(string: "https://comfy.invalid"))
+        let wire = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"prompt_id":"requeued"}"#),
+            .init("{}", status: 502),
+        ])
+        defer { wire.invalidateAndCancel() }
+        let run = H3CockpitRun(project: folder, preferences: prefs, session: wire)
+        studio.cockpit = run
+        run.server = endpoint.absoluteString
+        let id = try run.queueRender()
+        try jobs.dispatch(id, podID: nil, external: endpoint, ceiling: nil, spend: nil)
+        let receiptURL = folder.appending(path: ".conceptstudio/cockpit/latest.json")
+        try AtomicFile.write(JSONEncoder().encode(CockpitReceipt(takeID: id, server: endpoint)), to: receiptURL)
+
+        jobs.restore(jobs.records)
+        studio.cockpit = H3CockpitRun(project: folder, preferences: prefs, session: wire)
+        #expect(studio.cockpit?.pendingTakeID == id)
+        try studio.checkComputeJob(#require(jobs.records.first))
+        await studio.task?.value
+        let recovered = try #require(jobs.records.first)
+        #expect(recovered.state == .waiting)
+        #expect(!FileManager.default.fileExists(atPath: receiptURL.path))
+        #expect(studio.cockpit?.hasPending == false)
+
+        studio.runWaitingComputeJob(recovered)
+        await studio.task?.value
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map(\.httpMethod) } == ["POST", "GET"])
+        #expect(jobs.records.first?.id == id && jobs.records.first?.remoteID == "requeued")
+    }
+
+    @Test func waitingRenderUsesTheApprovedGraphAfterControlsChange() async throws {
+        let project = temporaryTestDirectory("compute-render-origin")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"prompt_id":"queued-take"}"#), .init("{}", status: 502),
+        ])
+        defer { session.invalidateAndCancel() }
+        let run = H3CockpitRun(
+            project: project,
+            preferences: prefs,
+            session: session,
+            graphURL: project.appendingPathComponent("absent")
+        )
+        run.server = "https://comfy.invalid"
+        let jobs = ComputeJobTests.withGrants()
+        run.computeJobs = jobs
+        let reference = try jobs.enqueue(ComputeJob(kind: .referenceBuild, origin: project), in: project)
+        try jobs.dispatch(reference.id, podID: "trainer", ceiling: 1, spend: 0)
+        run.inputs?.scene = "The saved train crossing."
+        run.render()
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
+        let waiting = try #require(jobs.records.last)
+        #expect(waiting.state == .waiting && waiting.kind == .render)
+        run.inputs?.scene = "A different scene."
+        try jobs.update(reference.id, state: .done, detail: "Reference saved.", spend: 0.25)
+        run.render(queued: waiting)
+        await run.task?.value
+        let body = try JSONValue(parsing: #require(CockpitComfyTestProtocol.script.withLock {
+            $0.requests.first?.httpBody
+        })).objectValue
+        #expect(body?["prompt"]?.objectValue?["127"]?.objectValue?["inputs"]?.objectValue?["scene"]?.stringValue
+            == "The saved train crossing.")
+        #expect(jobs.records.last?.id == waiting.id && jobs.records.last?.remoteID == "queued-take")
+    }
+
+    @Test func queuedRenderUsesTheRentalMemoryProfileAndKeepsItsScene() async throws {
+        let project = temporaryTestDirectory("compute-render-profile")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let run = H3CockpitRun(project: project, preferences: prefs, graphURL: project.appending(path: "absent"))
+        let jobs = ComputeJobTests.withGrants()
+        run.computeJobs = jobs
+        run.inputs?.scene = "The train leaves the platform."
+        try run.setValue(.bool(false), for: #require(run.field("50.profile.offload_text_encoder")))
+        try run.queueRender()
+        run.inputs?.scene = "A different take."
+
+        let rental = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
+        try rental.save(.init(
+            name: "compact", account: SavedPod.fingerprint("configured-key"), gpuID: CockpitPodInventory.compactGPU,
+            approvedRate: 1.39, id: "exact123", guardInstalled: true
+        ))
+        await rental.refresh()
+        run.managedRental = rental
+        let (_, prompt) = try run.captureRender(
+            #require(jobs.records.first), at: #require(rental.readyURL),
+            inputs: #require(run.inputs), graph: #require(run.graph)
+        )
+        let memory = try #require(prompt["50"]?.objectValue?["inputs"]?.objectValue)
+        #expect(memory["profile"] == .string("32 GB · RTX 5090"))
+        #expect(memory["profile.offload_text_encoder"] == .bool(true))
+        #expect(memory["profile.tile_size"] == .int(512))
+        #expect(prompt["127"]?.objectValue?["inputs"]?
+            .objectValue?["scene"] == .string("The train leaves the platform."))
+
+        let connected = ComputeJobTests.withGrants()
+        run.computeJobs = connected
+        run.server = try #require(rental.readyURL).absoluteString
+        try run.setValue(.string("96 GB · RTX PRO 6000"), for: #require(run.field("50.profile")))
+        try run.queueRender()
+        let (_, custom) = try run.captureRender(
+            #require(connected.records.first), at: #require(rental.readyURL),
+            inputs: #require(run.inputs), graph: #require(run.graph)
+        )
+        #expect(custom["50"]?.objectValue?["inputs"]?.objectValue?["profile"] == .string("96 GB · RTX PRO 6000"))
+    }
+
+    @Test func validationOnlyVideoCannotQueuePaidPlatesBeforeRental() throws {
+        let project = temporaryTestDirectory("compute-validation-only")
+        defer { try? FileManager.default.removeItem(at: project) }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let run = H3CockpitRun(project: project, preferences: prefs, graphURL: project.appending(path: "absent"))
+        let jobs = ComputeJobTests.withGrants()
+        run.computeJobs = jobs
+        try run.setValue(.bool(true), for: #require(run.field("gptImage")))
+        try run.setValue(.string("A station platform."), for: #require(run.field("111.prompt")))
+        try run.setValue(.bool(true), for: #require(run.field("15.validate_only")))
+        for stage in H3CockpitGraph.Stage.allCases where stage != .gptImageOnly {
+            run.selectStage(stage)
+            #expect(throws: StudioError.self) { try run.queueRender() }
+            #expect(jobs.records.isEmpty)
+        }
+        run.selectStage(.gptImageOnly)
+        try run.queueRender()
+        #expect(jobs.records.count == 1)
     }
 
     @Test func controlsSavedBeforeV4MoveToTheirNewNodes() throws {
