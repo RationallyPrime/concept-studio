@@ -45,7 +45,8 @@ import PrevisCore
         let referenceRecords = Dictionary(uniqueKeysWithValues: refCatalog.map { ($0.slug, $0) })
         let staging = try destination.stagingDirectory()
         do {
-            if renderer == nil, plateImages != nil || passes.contains(where: { $0 == .clean || $0 == .matte }) {
+            if renderer == nil,
+               options.renderKeys || plateImages != nil || passes.contains(where: { $0 == .clean || $0 == .matte }) {
                 renderer = try ShotFrameRenderer()
             }
             let writer = try PackageWriter(
@@ -66,7 +67,7 @@ import PrevisCore
                 referenceRecords: referenceRecords,
                 progress: progress
             )
-            let manifest = try await writer.write(passes: passes)
+            let manifest = try await writer.write(passes: passes, renderKeys: options.renderKeys)
             progress(ExportProgress(step: "Checking the package…", fractionCompleted: 1))
             let problems = await PackageValidator.problems(at: staging)
             // Cancelled while checking, the validator can't read the videos; that is the cancellation, not a fault.

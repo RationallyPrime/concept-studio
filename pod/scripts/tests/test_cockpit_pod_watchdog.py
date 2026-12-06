@@ -469,3 +469,83 @@ def test_authenticated_job_control_persists_ack_before_offline_cap_stop(monkeypa
     assert acknowledgment["watchdog"]["budget_usd"] == 0.12
     stopped = watchdog.load_ledger(heartbeat, "exact123")
     assert stopped["reason"] == "budget" and stopped["watchdog"]["stop_confirmed"] is False
+
+
+@pytest.mark.parametrize(
+    ("role", "location", "suffix"),
+    [
+        ("adapter", "loras", ".safetensors"),
+        ("refmod", "refmods", ".safetensors"),
+        ("refpack", "refpacks/references", ".references.safetensors"),
+    ],
+)
+def test_take_model_install_verifies_promoted_bytes_and_returns_comfy_name(
+    tmp_path, role, location, suffix
+):
+    content = b"frozen input"
+    digest = watchdog.hashlib.sha256(content).hexdigest()
+    headers = {
+        "X-Input-Role": role,
+        "X-Input-Digest": digest,
+        "X-Input-Offset": "0",
+        "X-Input-Bytes": str(len(content)),
+    }
+    first = watchdog.install_take_chunk(headers, content[:3], tmp_path)
+    assert first == {"received": 3}
+    destination = tmp_path / "models" / location / f"conceptstudio/{digest}{suffix}"
+    assert not destination.exists()
+    with pytest.raises(ValueError, match="offset"):
+        watchdog.install_take_chunk({**headers, "X-Input-Offset": "2"}, content[3:], tmp_path)
+    result = watchdog.install_take_chunk({**headers, "X-Input-Offset": "3"}, content[3:], tmp_path)
+    assert result == {
+        "received": len(content),
+        "name": f"conceptstudio/{digest}{suffix}",
+        "digest": digest,
+    }
+    assert destination.read_bytes() == content
+    with pytest.raises(ValueError, match="digest mismatch"):
+        watchdog.install_take_chunk(headers, b"X" * len(content), tmp_path)
+    assert destination.read_bytes() == content
+    with pytest.raises(ValueError):
+        watchdog.install_take_chunk({**headers, "X-Input-Role": "../other"}, content, tmp_path)
+
+
+def test_checkpoint_larger_than_comfy_default_upload_limit_stages_in_proxy_sized_requests(tmp_path):
+    chunk = b"H" * (4 * 1024 * 1024)
+    count = 26
+    checksum = watchdog.hashlib.sha256()
+    for _ in range(count):
+        checksum.update(chunk)
+    digest = checksum.hexdigest()
+    headers = {
+        "X-Input-Role": "adapter",
+        "X-Input-Digest": digest,
+        "X-Input-Bytes": str(len(chunk) * count),
+    }
+    for index in range(count):
+        reply = watchdog.install_take_chunk(
+            {**headers, "X-Input-Offset": str(index * len(chunk))}, chunk, tmp_path
+        )
+    assert reply["digest"] == digest
+    assert (tmp_path / "models/loras" / reply["name"]).stat().st_size == len(chunk) * count
+
+
+def test_staging_a_take_input_counts_as_activity_but_not_past_the_cap():
+    guard = watchdog.Guard(policy(), None, 1000, 0)
+    guard.approve_job(job_policy(), 0, armed=True, busy=False)
+    guard.observe(1, False)
+    headers = {"X-Take-ID": "take-a"}
+
+    watchdog.admit_take_input(guard, headers, 50)
+    guard.observe(100, False)
+    assert guard.reason is None
+
+    with pytest.raises(ValueError, match="different job"):
+        watchdog.admit_take_input(guard, {"X-Take-ID": "take-b"}, 105)
+    guard.observe(111, False)
+    assert guard.reason == "idle"
+
+    capped = watchdog.Guard(policy(), None, 1000, 0)
+    capped.approve_job(job_policy(), 0, armed=True, busy=False)
+    with pytest.raises(ValueError, match="different job"):
+        watchdog.admit_take_input(capped, headers, 130)

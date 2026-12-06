@@ -1,0 +1,68 @@
+import PrevisCore
+import ShotsMedia
+
+extension ProductionProject {
+    /// Planning entity bindings identify participants. The production route decides which of them
+    /// actually own a picture socket, contribute words, or condition the model with a named build.
+    func renderContext(scene: PrevisScene, shot: Shot, plan: ShotPlan) throws
+        -> (scene: PrevisScene, references: ShotReferenceMap?) {
+        guard let index = scene.shots.firstIndex(where: { $0.id == shot.id }) else {
+            throw StudioError.message("Choose a shot in this scene.")
+        }
+        var copy = scene
+        let referenceSlugs = Set(plan.routes.filter { $0.method == .reference }.map(\.slug))
+        for index in copy.entities.indices {
+            if let slug = copy.entities[index].referenceAssetSlug, !referenceSlugs.contains(slug) {
+                copy.entities[index].referenceAssetSlug = nil
+            }
+        }
+        copy.shots[index].referenceAssetSlugs.removeAll { !referenceSlugs.contains($0) }
+        var numbering = ReferenceGroupNumbering()
+        var groups: [ShotReferenceMap.Group] = []
+        var descriptions: [String] = []
+        for route in plan.routes {
+            guard let asset = assets.first(where: { $0.slug == route.slug }) else { continue }
+            switch route.method {
+            case .text: descriptions.append(route.description)
+            case .adapter: break
+            case .reference:
+                if let path = route.setPath {
+                    let set = try referenceSet(at: path)
+                    for member in set.groups {
+                        let number = numbering.next(role: member.role, entries: member.entryKinds)
+                        groups.append(ShotReferenceMap.Group(
+                            slug: asset.slug, name: member.name, role: member.role, roleID: number.roleID,
+                            subjectID: number.subjectID, subjectTag: number.subjectID.map { "<Subject \($0)>" },
+                            tags: number.tags, mediaKinds: member.entryKinds, description: member.name
+                        ))
+                    }
+                } else if let build = route.buildID {
+                    guard let record = referenceBuilds(slug: route.slug).first(where: {
+                        $0.buildDirectory.lastPathComponent == build
+                    }) else { throw StudioError.message("Restore \(asset.name)'s selected RefMod build \(build).") }
+                    // A RefMod patches the model. Only pictures occupy native picture-tag positions.
+                    descriptions.append(record.description)
+                } else if route.pictureID != nil {
+                    let number = numbering.next(role: asset.role, entries: [.image])
+                    groups.append(ShotReferenceMap.Group(
+                        slug: asset.slug, name: asset.name, role: asset.role,
+                        roleID: number.roleID, subjectID: number.subjectID,
+                        subjectTag: number.subjectID.map { "<Subject \($0)>" }, tags: number.tags,
+                        mediaKinds: [.image], description: asset.description,
+                        entityIDs: scene.entities.filter { $0.referenceAssetSlug == asset.slug }.map(\.id)
+                    ))
+                }
+            }
+        }
+        copy.shots[index].notes.description = ([shot.notes.description] + descriptions)
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+        let map = groups.isEmpty ? nil : ShotReferenceMap(
+            groups: groups,
+            pictureCount: numbering.mediaCounts[.image] ?? 0,
+            videoCount: numbering.mediaCounts[.video] ?? 0,
+            audioCount: numbering.mediaCounts[.audio] ?? 0,
+            allowRawPromptRequired: true
+        )
+        return (copy, map)
+    }
+}

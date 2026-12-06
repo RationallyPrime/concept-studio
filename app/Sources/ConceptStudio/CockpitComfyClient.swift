@@ -1,8 +1,9 @@
 import ConceptCore
+import CryptoKit
 import Foundation
 import Network
 
-struct CockpitComfyMovie: Sendable, Equatable {
+struct CockpitComfyMovie: Sendable, Equatable, Codable {
     let filename: String
     let subfolder: String
     let type: String
@@ -49,12 +50,20 @@ struct CockpitComfyClient: Sendable {
     }
 
     func submit(graph: JSONObject, clientID: UUID? = nil) async throws -> CockpitSubmission {
+        try await submit(body: Self.body(graph: graph, clientID: clientID))
+    }
+
+    static func body(graph: JSONObject, clientID: UUID?) -> Data {
+        var payload: JSONObject = ["prompt": .object(graph)]
+        if let clientID { payload["client_id"] = .string(clientID.uuidString) }
+        return JSONValue.object(payload).pythonDumpsData()
+    }
+
+    func submit(body: Data) async throws -> CockpitSubmission {
         var request = request(to: baseURL.appendingPathComponent("prompt"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var payload: JSONObject = ["prompt": .object(graph)]
-        if let clientID { payload["client_id"] = .string(clientID.uuidString) }
-        request.httpBody = JSONValue.object(payload).pythonDumpsData()
+        request.httpBody = body
         let response = try await json(request, action: Self.queueAction)
         // ComfyUI can accept a valid output even when its reply lists errors for another output.
         if let id = response["prompt_id"]?.stringValue, Self.validPromptID(id) {
@@ -153,12 +162,12 @@ struct CockpitComfyClient: Sendable {
         return catalog
     }
 
-    func uploadInput(_ url: URL) async throws -> String {
+    func uploadInput(_ url: URL, digest: String? = nil) async throws -> String {
         let boundary = UUID().uuidString
         let body = FileManager.default.temporaryDirectory.appendingPathComponent(boundary)
         defer { try? FileManager.default.removeItem(at: body) }
         // ComfyUI's upload endpoint stores arbitrary input media; use a unique filename to avoid collisions.
-        let name = UUID().uuidString + "." + url.pathExtension.lowercased()
+        let name = (digest ?? UUID().uuidString) + "." + url.pathExtension.lowercased()
         let prefix = "--\(boundary)\r\nContent-Disposition: form-data; name=\"image\"; filename=\"\(name)\"\r\n"
             + "Content-Type: application/octet-stream\r\n\r\n"
         try Data(prefix.utf8).write(to: body)
@@ -168,10 +177,15 @@ struct CockpitComfyClient: Sendable {
         defer { try? input.close() }
         let output = try FileHandle(forWritingTo: body)
         do {
+            var checksum = SHA256()
             try output.seekToEnd()
             while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {
                 try Task.checkCancellation()
+                if digest != nil { checksum.update(data: chunk) }
                 try output.write(contentsOf: chunk)
+            }
+            if let digest, checksum.finalize().map({ String(format: "%02x", $0) }).joined() != digest {
+                throw StudioError.message("The render input changed while staging. Restore its original bytes.")
             }
             try output.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8))
             try output.close()
@@ -186,15 +200,37 @@ struct CockpitComfyClient: Sendable {
             throw StudioError.message("ComfyUI did not return a name for the uploaded input.")
         }
         let folder = file["subfolder"]?.stringValue ?? ""
+        if digest != nil, savedName != name || !folder.isEmpty {
+            throw StudioError.message("The server could not retain the content-addressed input name.")
+        }
         return folder.isEmpty ? savedName : folder + "/" + savedName
     }
+}
 
+extension CockpitComfyClient {
     func history(
         promptID: String,
         outputNode: String = H3CockpitGraph.assemblyNodeID,
         validating: Bool = false,
         keepStageOutputs: Bool = false
     ) async throws -> CockpitComfyHistory {
+        try await reportedHistory(
+            promptID: promptID,
+            outputNode: outputNode,
+            validating: validating,
+            keepStageOutputs: keepStageOutputs,
+            production: false
+        ).result
+    }
+
+    func reportedHistory(
+        promptID: String,
+        outputNode: String,
+        validating: Bool = false,
+        keepStageOutputs: Bool,
+        production: Bool
+    ) async throws
+        -> (result: CockpitComfyHistory, record: JSONObject?) {
         guard Self.validPromptID(promptID) else { throw StudioError.message("The ComfyUI prompt ID is invalid.") }
         let url = baseURL.appendingPathComponent("history").appendingPathComponent(promptID)
         func readEntry() async throws -> JSONValue? {
@@ -206,30 +242,51 @@ struct CockpitComfyClient: Sendable {
         }
         var entry = try await readEntry()
         if entry == nil {
-            if try await queuedPrompts().contains(where: { $0.id == promptID }) { return .pending }
+            if try await queuedPrompts().contains(where: { $0.id == promptID }) { return (.pending, nil) }
             // Check history again so a take that just finished is not mistaken for a lost one.
             entry = try await readEntry()
         }
         guard let entry else {
-            return .failed(
+            if production {
+                throw StudioError.message("The submitted take is missing from this server. Check its original pod.")
+            }
+            return (.failed(
                 "ComfyUI no longer has this take in its queue or history. The render pod may have restarted."
-            )
+            ), nil)
         }
         guard let record = entry.objectValue else {
             throw StudioError.message("ComfyUI returned an unreadable take history entry.")
         }
 
+        let result = Self.historyResult(
+            record,
+            outputNode: outputNode,
+            validating: validating,
+            keepStageOutputs: keepStageOutputs,
+            production: production
+        )
+        return (result, record)
+    }
+
+    private static func historyResult(
+        _ record: JSONObject,
+        outputNode: String,
+        validating: Bool,
+        keepStageOutputs: Bool,
+        production: Bool
+    ) -> CockpitComfyHistory {
         let status = record["status"]?.objectValue
         let failure = Self.executionFailure(status)
         if failure == nil, status?["completed"]?.boolValue == false { return .pending }
         let outputs = record["outputs"]?.objectValue
         let result = outputs?[outputNode]?.objectValue
         func artifacts(at node: String) -> [CockpitComfyMovie] {
-            let images = outputs?[node]?.objectValue?["images"]?.arrayValue ?? []
+            let channels = production ? ["images", "audio", "gifs", "files"] : ["images"]
+            let images = channels.flatMap { outputs?[node]?.objectValue?[$0]?.arrayValue ?? [] }
             return images.compactMap { item in
                 guard let file = item.objectValue, let name = file["filename"]?.stringValue,
                       let folder = file["subfolder"]?.stringValue, file["type"]?.stringValue == "output",
-                      Self.validOutputName(name) else { return nil }
+                      Self.validOutputName(name, production: production) else { return nil }
                 return CockpitComfyMovie(filename: name, subfolder: folder, type: "output")
             }
         }
@@ -237,7 +294,7 @@ struct CockpitComfyClient: Sendable {
         func incomplete(_ reason: String) -> CockpitComfyHistory {
             guard keepStageOutputs else { return .failed(reason) }
             var saved: [CockpitComfyMovie] = []
-            for node in ["86", "81", "71", "111"] {
+            for node in production ? (outputs?.keys.sorted() ?? []) : ["86", "81", "71", "111"] {
                 for file in artifacts(at: node) where !saved.contains(file) {
                     saved.append(file)
                 }
@@ -250,7 +307,14 @@ struct CockpitComfyClient: Sendable {
         }
         if let failure { return incomplete(failure) }
         let files = artifacts(at: outputNode)
-        let plates = keepStageOutputs && outputNode != "111" ? artifacts(at: "111") : []
+        var plates = keepStageOutputs && outputNode != "111" ? artifacts(at: "111") : []
+        if production {
+            for node in outputs?.keys.sorted() ?? [] where node != outputNode {
+                for file in artifacts(at: node) where !files.contains(file) && !plates.contains(file) {
+                    plates.append(file)
+                }
+            }
+        }
         let notes = result?["text"]?.arrayValue?.compactMap(\.stringValue).joined(separator: "\n") ?? ""
         if validating {
             let allNotes = outputs?.pairs
@@ -276,7 +340,7 @@ struct CockpitComfyClient: Sendable {
     }
 
     func download(_ movie: CockpitComfyMovie, to destination: URL) async throws {
-        guard destination.isFileURL, movie.type == "output", Self.validOutputName(movie.filename),
+        guard destination.isFileURL, movie.type == "output", Self.validOutputName(movie.filename, production: true),
               var components = URLComponents(
                   url: baseURL.appendingPathComponent("view"), resolvingAgainstBaseURL: false
               ) else { throw StudioError.message("The assembled movie or its save location is invalid.") }
@@ -295,11 +359,8 @@ struct CockpitComfyClient: Sendable {
         defer { try? files.removeItem(at: temporary) }
         try Task.checkCancellation()
         try Self.check(response, action: "download the assembled movie")
-        let mime = response.mimeType
         let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        guard size > 0,
-              mime == nil || mime == "application/octet-stream" || mime?.hasPrefix("video/") == true || mime?
-                  .hasPrefix("image/") == true else {
+        guard size > 0, Self.accepts(response.mimeType, for: movie.filename) else {
             throw StudioError.message("ComfyUI did not serve the assembled movie. Check its output and proxy URL.")
         }
 
@@ -418,9 +479,21 @@ struct CockpitComfyClient: Sendable {
             .contains((name as NSString).pathExtension.lowercased())
     }
 
-    private static func validOutputName(_ name: String) -> Bool {
-        !name.contains("/") && !name.contains("\\") &&
-            ["mp4", "mov", "png", "webp", "jpg", "jpeg"].contains((name as NSString).pathExtension.lowercased())
+    private static func validOutputName(_ name: String, production: Bool) -> Bool {
+        let media = ["mp4", "mov", "png", "webp", "jpg", "jpeg"]
+        let extensions = production ? media + ["wav", "mp3", "flac", "json", "txt"] : media
+        return !name.contains("/") && !name.contains("\\") && extensions
+            .contains((name as NSString).pathExtension.lowercased())
+    }
+
+    private static func accepts(_ mime: String?, for name: String) -> Bool {
+        guard let mime, mime != "application/octet-stream" else { return true }
+        switch (name as NSString).pathExtension.lowercased() {
+        case "json": return mime == "application/json" || mime == "text/plain"
+        case "txt": return mime == "text/plain"
+        case "wav", "mp3", "flac": return mime.hasPrefix("audio/")
+        default: return mime.hasPrefix("video/") || mime.hasPrefix("image/")
+        }
     }
 
     /// In particular, following a 307/308 could submit the graph again.

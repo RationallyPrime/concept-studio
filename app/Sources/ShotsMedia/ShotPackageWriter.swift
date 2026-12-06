@@ -56,7 +56,7 @@ import PrevisCore
         guides = [(.first, 0)] + shot.guideFrames.filter { $0 > 0 && $0 < last }.map { (.middle, $0) } + [(.last, last)]
     }
 
-    func write(passes: [PassKind]) async throws -> PackageManifest {
+    func write(passes: [PassKind], renderKeys: Bool) async throws -> PackageManifest {
         guard let first = frames.first else { throw ShotsMediaError("Shot \"\(shot.name)\" has no frames to export.") }
         let actors = first.entities.filter(\.isActor)
         videoCount = passes.reduce(0) { $0 + ($1 == .matte ? actors.count : 1) }
@@ -86,7 +86,16 @@ import PrevisCore
                 }
             }
         }
-        try await writeCompositionGuides()
+        if renderKeys, plate == nil, !passes.contains(.clean), let renderer {
+            for guide in guideFiles(.clean) where guide.position != .middle {
+                guard let index = guide.frame else { continue }
+                try Task.checkCancellation()
+                let image = try await renderer.image(of: frames[index], look: look)
+                try StillWriter.writePNG(image, to: prepare(guide.path))
+                files.append(guide)
+            }
+        }
+        try await writeCompositionGuides(requireEndKey: renderKeys)
         try writeStaging()
         try writeDescription()
         let referenceAssets = try writeReferenceAssets()
@@ -123,7 +132,7 @@ import PrevisCore
 
     /// The plate with neutral stand-ins at the key's size, for the image model to compose from, and the same with
     /// name tags for people. A changed camera or blocking gets its own last guide.
-    private func writeCompositionGuides() async throws {
+    private func writeCompositionGuides(requireEndKey: Bool) async throws {
         guard let plateImages, let plate, let renderer else { return }
         progress(ExportProgress(step: "Drawing the composition guide over the plate…", fractionCompleted: 1))
         var wanted: [(position: PackageFile.Position, frame: Int)] = [(.first, 0)]
@@ -133,8 +142,8 @@ import PrevisCore
             position: first.position, pan: first.pan, tilt: first.tilt, roll: first.roll,
             focalLength: first.focalLength, sensor: shot.camera.sensor
         )
-        if last > 0, plate.match != nil,
-           !startView.agrees(with: frames[last].camera) || Self.blockingDiffers(frames[0], frames[last]) {
+        let changed = !startView.agrees(with: frames[last].camera) || Self.blockingDiffers(frames[0], frames[last])
+        if last > 0, requireEndKey || (plate.match != nil && changed) {
             wanted.append((.last, last))
         }
         for guide in wanted {
@@ -242,14 +251,17 @@ import PrevisCore
         step: String,
         draw: @escaping @MainActor (SceneFrame, CVPixelBuffer) async throws -> Void
     ) async throws {
-        let stills = guides.map { guide in
+        try await video(file, stills: guideFiles(variant), step: step, draw: draw)
+    }
+
+    private func guideFiles(_ variant: PackageFile.Variant) -> [PackageFile] {
+        guides.map { guide in
             PackageFile(
                 role: .guide,
                 path: "guides/\(guide.position.rawValue)-f\(Self.frameTag(guide.frame))-\(variant.rawValue).png",
                 position: guide.position, variant: variant, frame: guide.frame
             )
         }
-        try await video(file, stills: stills, step: step, draw: draw)
     }
 
     /// Writes one video, and each still from the very pixels of its frame. `step` is what Lane C shows meanwhile,

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct StudioSidebar: View {
     let session: StudioSession
-    @State private var showingLegacyImport = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,9 +20,6 @@ struct StudioSidebar: View {
                         workspaceButton("Cast & World", symbol: "person.2", workspace: .castWorld(production.id)) {
                             session.selectCast()
                         }
-                        Button { showingLegacyImport = true } label: {
-                            sidebarAction("Copy from adapter folder…", symbol: "square.and.arrow.down")
-                        }.buttonStyle(.plain)
                         sidebarHeading("Scenes", bottom: 2).padding(.top, 8)
                         ForEach(production.scenes) { scene in
                             Button { session.openScene(scene.id) } label: {
@@ -98,7 +94,6 @@ struct StudioSidebar: View {
         .frame(width: 220)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(InstantPrint.frame)
-        .sheet(isPresented: $showingLegacyImport) { LegacyProductionImportSheet(session: session) }
     }
 
     private var adapterJourney: some View {

@@ -1,10 +1,9 @@
 import SwiftUI
 
 struct ComputeView: View {
-    let session: StudioSession
+    @Bindable var session: StudioSession
     var trainingStep: StudioStep?
     @State private var showTrainingControls = false
-    @State private var showRenderControls = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -65,12 +64,12 @@ struct ComputeView: View {
             }
             if session.gpu.offers.isEmpty { await session.gpu.refreshOffers() }
         }
-        .sheet(isPresented: $showRenderControls) {
+        .sheet(isPresented: $session.showRenderQuote) {
             CockpitPodRentalSheet(rental: session.compute.rental, run: session.cockpit, showOffers: true) {
-                showRenderControls = false
+                session.showRenderQuote = false
                 if let run = session.cockpit { Task { await session.compute.rental.connect(run) } }
             }
-            .onChange(of: session.compute.swap?.id) { _, id in if id != nil { showRenderControls = false } }
+            .onChange(of: session.compute.swap?.id) { _, id in if id != nil { session.showRenderQuote = false } }
         }
     }
 
@@ -132,7 +131,7 @@ struct ComputeView: View {
     private var rentalActions: some View {
         HStack {
             Button("Training GPU and limits…") { showTrainingControls = true }
-            Button("H3 render GPU…") { showRenderControls = true }.disabled(session.demoMode)
+            Button("H3 render GPU…") { session.showRenderQuote = true }.disabled(session.demoMode)
             Button("Check status", systemImage: "arrow.clockwise") {
                 Task {
                     await session.compute.reconcile()

@@ -75,12 +75,10 @@ final class H3CockpitRun {
                 if let value = edits[field.id] { applyCoreValue(value, to: field) }
             }
         } catch { problem = error.localizedDescription }
-        if FileManager.default.fileExists(atPath: receiptURL.path) {
-            do {
-                receipt = try JSONDecoder().decode(CockpitReceipt.self, from: Data(contentsOf: receiptURL))
-                if hasPending { status = "Check the pending take on its original ComfyUI server." }
-            } catch { problem = "The saved Cockpit receipt could not be read. \(error.localizedDescription)" }
-        }
+        do {
+            receipt = try readReceipt()
+            if hasPending { status = "Check the pending take on its original ComfyUI server." }
+        } catch { problem = "The saved Cockpit receipt could not be read. \(error.localizedDescription)" }
     }
 
     var hasPending: Bool {
@@ -125,7 +123,7 @@ final class H3CockpitRun {
     }
 
     private var receiptURL: URL {
-        project.appendingPathComponent(".conceptstudio/cockpit/latest.json")
+        CockpitReceipt.fileURL(in: project)
     }
 
     private func movieURL(id: UUID, ext: String, index: Int = 0) -> URL {
@@ -378,8 +376,7 @@ final class H3CockpitRun {
     }
 
     func readReceipt() throws -> CockpitReceipt? {
-        guard FileManager.default.fileExists(atPath: receiptURL.path) else { return nil }
-        return try JSONDecoder().decode(CockpitReceipt.self, from: Data(contentsOf: receiptURL))
+        try CockpitReceipt.read(in: project)
     }
 
     private func save(_ receipt: CockpitReceipt) throws {

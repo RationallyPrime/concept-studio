@@ -13,7 +13,7 @@ The product decisions are in `app/docs/PRODUCTION-DESIGN.md:32–68` and
 governs spending (`docs/ADR-LOG.md:35–44`, `docs/ADR-LOG.md:111–120`).
 **Proposal** applies throughout to file names, record fields, implementation choices,
 migration, shortcuts beyond the brief, and the order of delivery. Each phase ends with
-something a person can do. The three choices that need the owner are at the end.
+something a person can do. The three owner decisions are recorded at the end.
 
 Source references are relative to `app/Sources/ConceptStudio/` unless they begin with
 `app/`, `pod/`, or `docs/`. References describe checkout `fffbd1a` and the supplied
@@ -58,7 +58,6 @@ A shot owns its render attempts. Each file below has one writer and one purpose.
         submitted.json                     exact ComfyUI POST body
         outputs/                           movies, audio, pictures and reports from this execution
   inputs/<digest>/<filename>               exact render inputs retained for replay
-  imports/<import-id>/                     copied legacy material awaiting assignment, if any
 ```
 
 Only create files when they have content. P1 can create a project with production.json
@@ -166,7 +165,7 @@ recovering the computation and inspecting its settings. Bit-identical GPU output
 separate evidence. The graph exposes dynamic run/seed and writer controls at
 `Resources/Cockpit/fixed-graph.json:7–16`, `Resources/Cockpit/fixed-graph.json:254–269`.
 
-**Choosing.** Publishing a render, importing a movie or completing a repair never writes
+**Choosing.** Publishing a render or completing a repair never writes
 chosenTakeByShot. On Choose, validate that the output belongs to this shot and is locally
 playable. If any placement is trimmed, show its existing span and how the replacement
 affects it. The safe default keeps the current choice. Ask the user to adjust an out-of-range
@@ -185,41 +184,10 @@ contribute time to Edit. The chosen mark, Production strip and Edit resolve the 
    points are `ProjectAccess.swift:38–47`, `ProjectAccess.swift:154–175`,
    `StudioSessionProjectLifecycle.swift:128–159`. The adapter opener already performs its
    ordinary mapping updates (`StudioProject.swift:194–213`).
-2. **Explicit copy into a selected production.** Show the source, destination and what is
-   available: reference builds and sources, planning scenes and their plates, Cockpit media,
-   controls and latest receipt. Hold security scopes on both folders during the copy.
-   Read source files without calling a repair-on-read loader against the source. The legacy
-   Shots loader can move malformed input to a backup (`Shots/Model/ShotsDocumentFile.swift:21–54`).
-3. **References and planning.** Copy builds, receipts, pictures and approved cuts under the
-   destination asset. Use the existing collision choices and staged import. Copy audio sidecars and referenced
-   bundles as well as individual artifacts. Import each
-   PrevisScene separately. Copy its referenced plates, relink entity and shot slugs, and keep
-   internal blocking/camera IDs consistent. If IDs or plate filenames collide, allocate new
-   destination identities and rewrite only imported links. Retain unrecognized bytes as an
-   identified import problem. Preserve a playable source and an editable source whenever both
-   exist. `ReferenceImportSheet.swift:73–105`, `ProjectReferenceLibrary.swift:97–142`,
-   `app/Sources/ShotsMedia/PlateComposite.swift:17–29`, `StudioSessionShots.swift:16–26`.
-4. **Cockpit material.** Preserve controls and any installed preset.json as a candidate
-   draft, and retain latest.json as historical evidence. Copy all available render files, including secondary outputs.
-   Offer assignment to a shot by the user. An imported clip can be chosen and cut with its
-   measured media properties and a distinct “Imported footage” source record. On assignment,
-   write a take.json with origin=imported, a reference to the preserved import, measured
-   outputs and explicitly unavailable generation fields. The edit can then use its take ID. It has no
-   replay action without a complete request. Do not infer a seed, shot ID, cost or graph
-   from the filename, current controls or most recent receipt. Finish an outstanding remote
-   receipt on its original server, then import its delivered outputs. `H3CockpitRun.swift:5–16`,
-   `H3CockpitRun.swift:90–115`, `H3CockpitRun.swift:128–155`, `H3CockpitRun.swift:226–253`.
-5. **Interruption and repeat.** Stage copies under the destination. Validate references and
-   allow the user to resolve collisions before making the imported scene visible. Keep an
-   import map in imports/<import-id>/ for the source IDs/files and destination IDs. A retry
-   completes the same import and treats exact previously copied builds as already present.
-   A failed copy leaves the original usable. A missing external plate, export folder or
-   asset requires an explicit selection or appears as missing. A folder grant for one source
-   never grants its siblings. The existing exporter can target an independently bookmarked
-   folder (`Shots/Workspace/ShotsExportFolders.swift:42–59`).
+2. Folder migration does not copy material from existing adapter folders into productions.
 
-The production copy may be omitted entirely. Training, CLI use and local LoRA retrieval
-continue from the original dataset. Existing live rentals require their own adoption in P2.
+Training, CLI use and local LoRA retrieval continue from the original dataset. Existing
+live rentals require their own adoption in P2.
 
 ## Compute
 
@@ -384,7 +352,7 @@ Cast & World groups people, outfits, items, places and styles. Each asset page s
 linked adapter and training destination, pictures with cut-on-white review, per-format
 token cost, audit reason and fix, and the shots that use it across this project. Allow an
 asset with pictures or words before a LoRA exists. Preserve the underlying roles for
-motion, audio and other existing references on import. Copy across projects using the
+motion, audio and other references when copying an individual asset across projects using the
 existing build copier. A later change to the source build cannot change the copy.
 `app/Sources/ShotsMedia/ReferenceAssetRole.swift:3–21`, `CharacterCutReview.swift:10–51`,
 `ReferenceTokenCalculator.swift:17–20`, `ReferenceTokenCalculator.swift:142–147`,
@@ -417,23 +385,22 @@ existing build copier. A later change to the source build cannot change the copy
    `ReferencesView.swift:55–69`, `ReferencesView.swift:176–179`,
    `ProjectReferenceEditor.swift:215–234`, `ProjectReferenceLibrary.swift:6–18`,
    `ProjectReferenceLibrary.swift:411–430`, `GPU/GPUWorkspace+ReferenceAssets.swift:125–149`.
-5. Keep the old dataset's planning and Cockpit available through its legacy material and
-   outstanding-receipt actions until the production Shot page can replace that entry.
+5. Keep References, Shots and Cockpit available in the adapter journey, including actions
+   for outstanding Cockpit receipts.
    Keep current stop/quit protections during P1. Show the actual existing rental(s) if
    present in the footer. The single-lease guarantee ships in P2.
 
 **Data and migration.** Write the production, scene and library records described above.
-Start plan.json when production-specific routes are edited. Use the explicit copy flow if
-accepted. Imported Cockpit footage remains accessible before P3 review. No bulk conversion
-on launch and no edits to the dataset shared format.
+Production projects start fresh. Start plan.json when production-specific routes are edited.
+Existing job.yaml folders open as adapter journeys and keep their shared dataset format.
 
 **Behavior tests.** Create two scenes in one production with different blocking for the
 same cast member. Reopen each and verify names, poses, shared asset usage and independent
 edits. Open the same adapter from a second production and retrieve the original run.
 Relink a moved bookmark and check a same-named folder cannot replace it implicitly. Copy
-a reference and its plate under a slug collision, then read the copied source after the
-original is unavailable. Verify cancelled New scene and interrupted imports leave no
-selectable half-scene. Use temporary folders and existing contract/copy tests as anchors.
+a Cast & World asset under a slug collision, then read the copied source after the
+original is unavailable. Verify cancelling New scene leaves no selectable half-scene.
+Use temporary folders and existing contract/copy tests as anchors.
 `app/Tests/ConceptStudioTests/TestSupport.swift:29–48`,
 `app/Tests/ConceptStudioTests/ProjectContractTests.swift:376`,
 `app/Tests/ConceptStudioTests/ProjectReferenceLibraryTests.swift:214–243`.
@@ -595,10 +562,9 @@ original settings and seed. Choose writes scene.json. P5's Repair consumes the m
 Use the existing single-item viewer's framing where appropriate but give this page its own
 transport. `MediaViewer.swift:184–232`, `app/PrevisCore/Sources/PrevisCore/Values.swift:353–358`.
 
-**Migration.** Retain readable Cockpit drafts and completed legacy media through the copy
-proposal. Show “Settings unavailable” for unrecorded fields. Complete or explicitly
-resolve outstanding legacy receipts before starting a replacement job. Older productions
-without a plan or takes open directly into the empty/planned Shot state.
+**Migration.** Cockpit drafts, receipts and completed media stay in their adapter folders.
+Production Shot pages read their own plans and take records. Productions without a plan
+or takes open directly into the empty/planned Shot state.
 
 **Behavior tests.** Capture POST bytes with the Comfy stub, compare them to submitted.json
 and check displayed seed and Advanced values after changing the draft and reopening.
@@ -673,8 +639,8 @@ audio, trims and a ProRes path in addition to those precedents.
 `Shots/Workspace/ShotsExportFolders.swift:42–59`.
 
 **Migration.** Read the P1/P3 edit record. A placement with no trim uses the measured full
-playable range. Imported footage is eligible once assigned and chosen. An inaccessible
-file remains a named storyboard/missing-media position until relinked.
+playable range. An inaccessible file remains a named storyboard/missing-media position
+until relinked.
 
 **Behavior tests.** Use short frame-labelled, audible clips. Trim a frame off either side,
 reverse two placements and repeat one. Decode the ProRes and H.264 exports and check
@@ -743,9 +709,7 @@ render results before changing the pin. Until approved, expose the unavailable r
 with its reason. Independently supported finishing and dialogue operations can ship.
 
 **Migration.** Existing takes acquire no synthetic repair metadata. A parent link and
-finish receipt are written only for newly requested work. Imported footage can supply
-source pixels/audio to a supported operation; its child must distinguish the known
-repair recipe from the unknown original generation settings.
+finish receipt are written only for newly requested work.
 
 **Behavior tests.** Repair a known interval and compare decoded frames/audio outside it.
 For a region, compare unmasked pixels inside the span as well. Check coordinate transforms
@@ -836,7 +800,7 @@ the minimum window and the default size during each slice's screen walkthrough.
 
 ## Open owner decisions
 
-1. **How should existing folders bring production material across?** *Not yet ruled on; P1 follows the recommendation below.* Keeping the dataset
+1. **How should existing folders bring production material across?** *Decided by the owner, 2026-12-06: no import: production projects start fresh; old folders keep opening as adapter journeys.* Keeping the dataset
    in place and offering a selective copy preserves CLI use, independent editing and the
    original evidence. It costs disk space and asks the user to choose a destination and
    resolve ambiguous footage. Creating a production sibling automatically is faster for

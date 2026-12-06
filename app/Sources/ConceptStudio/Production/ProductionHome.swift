@@ -6,6 +6,7 @@ import SwiftUI
 struct ProductionHome: View {
     let session: StudioSession
     @State private var newest: ResultPrint?
+    @State private var chosenMovies: [ShotID: URL] = [:]
     @State private var frames: [ShotID: CGImage] = [:]
 
     private struct ResultPrint {
@@ -52,7 +53,8 @@ struct ProductionHome: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(InstantPrint.ground)
-            .task(id: project.scenes) { newest = Self.latestResult(in: project) }
+            .onChange(of: project.scenes, initial: true) { _, _ in loadPrints(project) }
+            .onChange(of: session.compute.jobs.records) { _, _ in loadPrints(project) }
         }
     }
 
@@ -82,7 +84,7 @@ struct ProductionHome: View {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(scene.shots) { shot in
                             Button { session.openScene(scene.id, shotID: shot.id) } label: {
-                                storyboardPrint(shot, picture: frames[shot.id])
+                                storyboardPrint(shot, picture: frames[shot.id], chosen: chosenMovies[shot.id])
                             }
                             .buttonStyle(.plain).accessibilityLabel("Open \(shot.name)")
                         }
@@ -104,11 +106,11 @@ struct ProductionHome: View {
         }
     }
 
-    private func storyboardPrint(_ shot: Shot, picture: CGImage?) -> some View {
+    private func storyboardPrint(_ shot: Shot, picture: CGImage?, chosen: URL?) -> some View {
         PrintPanel(padding: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 Group {
-                    if let picture {
+                    if let chosen { PhotoView(url: chosen) } else if let picture {
                         Image(decorative: picture, scale: 1).resizable().scaledToFit()
                     } else { Image(systemName: "film").foregroundStyle(InstantPrint.inkSecondary) }
                 }
@@ -139,10 +141,32 @@ struct ProductionHome: View {
         }
     }
 
+    private func loadPrints(_ project: ProductionProject) {
+        newest = Self.latestResult(in: project)
+        chosenMovies = [:]
+        guard let scene = currentScene(in: project) else { return }
+        do {
+            let edit = try project.edit(for: scene.id)
+            chosenMovies = try project.chosenMovies(for: scene.id, edit: edit)
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
     private static func latestResult(in project: ProductionProject) -> ResultPrint? {
         var latest: ResultPrint?
         for scene in project.scenes {
             for shot in scene.shots {
+                for take in (try? project.takes(sceneID: scene.id, shotID: shot.id)) ?? [] {
+                    guard take.execution.state == .done, let output = take.playableOutput,
+                          latest.map({ $0.modified < output.downloadedAt }) ?? true,
+                          let url = try? project.reviewMovieURL(
+                              output,
+                              sceneID: scene.id,
+                              shotID: shot.id,
+                              takeID: take.id
+                          )
+                    else { continue }
+                    latest = ResultPrint(scene: scene, shot: shot, url: url, modified: output.downloadedAt)
+                }
                 for result in shot.results {
                     guard let url = ReferenceAssetCatalog.safeRelativeURL(result.path, base: project.directory),
                           Sources.mediaSuffixes.contains(Sources.suffix(of: url.lastPathComponent).lowercased()),
@@ -157,25 +181,5 @@ struct ProductionHome: View {
             }
         }
         return latest
-    }
-}
-
-struct ProductionEditView: View {
-    let session: StudioSession
-
-    var body: some View {
-        if let scene = session.shots?.currentScene {
-            ContentUnavailableView {
-                Label("Edit · \(scene.name)", systemImage: "film")
-            } description: {
-                Text(
-                    "Plan the shots in this scene. Choosing takes, trimming and export belong to the editing workspace."
-                )
-            } actions: {
-                Button("Open Shots") { session.openScene(scene.id) }.keyboardShortcut(.return, modifiers: .command)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(InstantPrint.frameItem).background(InstantPrint.frame)
-        }
     }
 }

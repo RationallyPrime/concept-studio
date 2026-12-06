@@ -1,0 +1,173 @@
+import ConceptCore
+import Foundation
+import PrevisCore
+import ShotsMedia
+
+enum ShotRecipe: String, Codable, CaseIterable {
+    case clip, longTake
+
+    var title: String {
+        self == .clip ? "Clip" : "Long take"
+    }
+
+    static func suggested(seconds: Double) -> Self {
+        seconds <= 15 ? .clip : .longTake
+    }
+
+    func accepts(seconds: Double) -> Bool {
+        seconds.isFinite && (self == .clip ? seconds > 0 && seconds <= 15 : (15 ... 60).contains(seconds))
+    }
+}
+
+struct ShotRoute: Codable, Equatable, Identifiable {
+    enum Method: String, Codable, CaseIterable { case adapter, reference, text }
+    var id: String {
+        slug
+    }
+
+    var slug: String
+    var method: Method = .text
+    var description = ""
+    var strength: Double = 1
+    var pictureID: UUID?
+    var buildID: String?
+    var setPath: String?
+    var runID: String?
+    var checkpoint: String?
+}
+
+struct ShotPlan: Codable, Equatable {
+    var version = 1
+    var recipeID: ShotRecipe
+    var routes: [ShotRoute] = []
+    var takeCount = 1
+    var fixedSeed: Int?
+    // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
+    var requestedSeconds: Double?
+    var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
+    var controls: [String: JSONValue] = [:]
+
+    static let takeCountRange = 1 ... 100
+    static let megapixels = H3CockpitFieldAddress(node: "18", input: "aspect_ratio.megapixels")
+    static let steps = H3CockpitFieldAddress(node: "49", input: "preset.steps")
+    static let sampler = H3CockpitFieldAddress(node: "49", input: "preset.sampler")
+
+    var overrides: H3CockpitGraph.Overrides {
+        get {
+            Dictionary(uniqueKeysWithValues: controls.compactMap { key, value in
+                let parts = key.split(separator: ".", maxSplits: 1)
+                guard parts.count == 2 else { return nil }
+                return (H3CockpitFieldAddress(node: String(parts[0]), input: String(parts[1])), value)
+            })
+        }
+        set { controls = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.fieldID, $0.value) }) }
+    }
+
+    static func graph() throws -> H3CockpitGraph {
+        try .bundled()
+    }
+
+    static func frameCount(seconds: Double) -> Int {
+        guard seconds.isFinite else { return FrameGrid.defaultFrameCount }
+        return FrameGrid.snap(FrameGrid.frame(atTime: min(60, max(0, seconds))) + 1)
+    }
+
+    func duration(for shot: Shot) -> Double {
+        if let requestedSeconds,
+           Self.frameCount(seconds: requestedSeconds) == shot.frameCount { return requestedSeconds }
+        if shot.frameCount == Self.frameCount(seconds: 15) { return 15 }
+        if shot.frameCount == Self.frameCount(seconds: 60) { return 60 }
+        return shot.duration
+    }
+
+    static func suggested(for shot: Shot) -> Self {
+        var plan = Self(recipeID: .clip)
+        plan.recipeID = .suggested(seconds: plan.duration(for: shot))
+        plan.branches.formUnion([.startFrame, .endFrame])
+        if !shot.guideFrames.isEmpty { plan.branches.insert(.controlVideo) }
+        return plan
+    }
+
+    static let catalog = try? H3CockpitCatalog.load()
+    static let advancedFields: [H3CockpitField] = catalog?.fields.filter { field in
+        allowedBranches.contains(where: { $0.rawValue == field.id })
+            || field.address.map(isAdvanced) == true
+    } ?? []
+
+    /// Generate only. Model-owned settings (the run identity, timing, participant bindings and shot
+    /// prompt) come from the plan. A paid prompt writer or image generator cannot enter this recipe.
+    static let allowedBranches: Set<H3CockpitGraph.Branch> = [
+        .sparseAttention, .sageAttention, .flexAttention, .feta, .nag, .int8Backend, .generationPreview,
+        .startFrame, .endFrame, .controlVideo,
+    ]
+
+    private static func isAdvanced(_ address: H3CockpitFieldAddress) -> Bool {
+        switch address.node {
+        case "35": ["style", "music", "soundscape", "negative", "reference_sections"].contains(address.input)
+        case "27": address.input.hasPrefix("continuity.") || address.input == "frozen_steps"
+        case "15": ["notes", "crf"].contains(address.input)
+        case "49": address != steps && address != sampler && !address.input.hasPrefix("preset.refine")
+        case "192": ["refmod_copies", "refmod_retention", "refmods_per_beat", "labels"].contains(address.input)
+        case "71": ["anchor_offset", "color_match", "color_match_strength"].contains(address.input)
+        case "41", "50", "52", "102", "190", "206", "215:205", "300": true
+        default: false
+        }
+    }
+
+    func value(for field: H3CockpitField, graph: H3CockpitGraph) -> JSONValue? {
+        if let address = field.address { return graph.value(at: address, overrides: overrides) }
+        if field.kind == .branch { return .bool(branches.contains { $0.rawValue == field.id }) }
+        if field.kind == .stage { return .string(H3CockpitGraph.Stage.generateOnly.rawValue) }
+        return nil
+    }
+
+    func isVisible(_ field: H3CockpitField, graph: H3CockpitGraph) -> Bool {
+        (field.conditions ?? []).allSatisfy { condition in
+            guard let source = Self.catalog?.fields.first(where: { $0.id == condition.field }) else { return false }
+            return condition.matches(value(for: source, graph: graph))
+        }
+    }
+}
+
+extension H3CockpitFieldAddress {
+    var fieldID: String {
+        "\(node).\(input)"
+    }
+}
+
+extension ProductionProject {
+    func plan(sceneID: String, shot: Shot, scene currentScene: PrevisScene? = nil) throws -> ShotPlan {
+        let url = try planURL(sceneID: sceneID, shotID: shot.id)
+        var plan: ShotPlan
+        do {
+            plan = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: url))
+            guard plan.version == 1 else { throw StudioError.message("This shot plan needs a newer app.") }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            plan = .suggested(for: shot)
+        }
+        if let scene = currentScene ?? scenes.first(where: { $0.id == sceneID }) {
+            let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
+            for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
+                let asset = assets.first { $0.slug == slug }
+                plan.routes.append(ShotRoute(slug: slug, description: asset?.description ?? ""))
+            }
+        }
+        return plan
+    }
+
+    func savePlan(_ plan: ShotPlan, sceneID: String, shotID: String) throws {
+        let url = try planURL(sceneID: sceneID, shotID: shotID)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try AtomicFile.write(JSONEncoder().encode(plan), to: url)
+    }
+
+    private func planURL(sceneID: String, shotID: String) throws -> URL {
+        guard !sceneID.contains("/"), !shotID.contains("/"),
+              let url = ReferenceAssetCatalog.safeRelativeURL(
+                  "scenes/\(sceneID)/shots/\(shotID)/plan.json",
+                  base: directory
+              )
+        else { throw StudioError.message("Choose a shot inside this production.") }
+        return url
+    }
+}

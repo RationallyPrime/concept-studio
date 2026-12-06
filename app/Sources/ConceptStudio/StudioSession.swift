@@ -125,6 +125,8 @@ final class StudioSession {
         }
     }
 
+    var showRenderQuote = false
+    var castSelection: UUID?
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?

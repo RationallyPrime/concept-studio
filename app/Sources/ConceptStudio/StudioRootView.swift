@@ -3,6 +3,7 @@ import SwiftUI
 
 struct StudioRootView: View {
     @Bindable var session: StudioSession
+    @State private var reviewingTake: ShotReviewSelection?
     @State private var showingDefinitions = false
     @State private var mediaViewer: MediaViewerSelection?
 
@@ -12,6 +13,17 @@ struct StudioRootView: View {
                 WelcomeView(session: session)
             } else {
                 journey
+            }
+        }
+        .disabled(reviewingTake != nil)
+        .accessibilityHidden(reviewingTake != nil)
+        .overlay {
+            if let review = reviewingTake {
+                TakeReview(
+                    session: session, project: review.project, scene: review.scene, shot: review.shot,
+                    takes: review.takes, selectedTakeID: review.selected, onClose: { reviewingTake = nil },
+                    onChoose: review.didChoose
+                )
             }
         }
         .environment(\.openMediaViewer, OpenMediaViewer { item, items in
@@ -74,12 +86,18 @@ struct StudioRootView: View {
             }
             footer
         }
+        .overlayPreferenceValue(ShotPrimaryAction.self, alignment: .bottomTrailing) { action in
+            if let action {
+                ShotFooterButton(action: action).padding(.trailing, 17).frame(height: 64)
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: session.step, initial: true) { _, step in
             if session.workspace.isTraining, let step, step.usesRentedComputer { session.prepareGPUStep() }
         }
         .onChange(of: session.workspace) { _, workspace in
             mediaViewer = nil
+            reviewingTake = nil
             showingDefinitions = false
             if workspace.isTraining, session.step?.usesRentedComputer == true { session.prepareGPUStep() }
         }
@@ -226,6 +244,7 @@ struct StudioRootView: View {
             Spacer(minLength: 12)
             ComputeFooterLine(session: session)
             ComputeStopButton(session: session)
+            if case .sceneShots = session.workspace { Color.clear.frame(width: ShotPrimaryAction.width, height: 1) }
             if case .production = session.workspace {
                 let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
                 Button(resume == nil ? "Start a scene" : "Resume Shots") {
@@ -266,8 +285,7 @@ struct StudioRootView: View {
         case .castWorld: CastWorldView(session: session).id(session.production?.id)
         case .sceneEdit: ProductionEditView(session: session)
         case .sceneShots:
-            ShotsWorkspaceView(session: session)
-                .environment(\.productionCast, session.production?.assets ?? [])
+            ProductionShotWorkspace(session: session) { reviewingTake = $0 }
                 .id(session.selectedSceneID)
         case .compute: ComputeView(session: session)
         case .adapterLibrary: AdapterLibraryView(session: session)

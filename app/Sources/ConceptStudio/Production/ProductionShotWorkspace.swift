@@ -1,0 +1,71 @@
+import PrevisCore
+import SwiftUI
+
+struct ShotReviewSelection {
+    let project: ProductionProject
+    let scene: PrevisScene
+    let shot: Shot
+    let takes: [TakeRecord]
+    let selected: UUID
+    let didChoose: (UUID) -> Void
+}
+
+struct ShotPrimaryAction: PreferenceKey {
+    static let width: CGFloat = 146
+
+    struct Action {
+        let title: String
+        var disabled = false
+        let run: @MainActor () -> Void
+    }
+
+    static var defaultValue: Action? {
+        nil
+    }
+
+    static func reduce(value: inout Action?, nextValue: () -> Action?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct ShotFooterButton: View {
+    let action: ShotPrimaryAction.Action
+
+    var body: some View {
+        Button(action.title, action: action.run)
+            .buttonStyle(PrintButtonStyle(kind: .primary)).disabled(action.disabled)
+            .keyboardShortcut(.return, modifiers: .command)
+            .frame(width: ShotPrimaryAction.width)
+    }
+}
+
+struct ProductionShotWorkspace: View {
+    let session: StudioSession
+    let review: (ShotReviewSelection) -> Void
+    @State private var blocking = false
+
+    var body: some View {
+        if let project = session.production, let store = session.sceneShots, let scene = store.currentScene {
+            if blocking || store.currentShot == nil {
+                ShotsWorkspaceView(session: session)
+                    .environment(\.productionCast, project.assets)
+                    .preference(key: ShotPrimaryAction.self, value: .init(
+                        title: "Return to shot", disabled: store.currentShot == nil
+                    ) {
+                        if session.flushShots() { blocking = false }
+                    })
+            } else if let shot = store.currentShot {
+                ShotPage(
+                    session: session,
+                    project: project,
+                    store: store,
+                    scene: scene,
+                    shot: shot,
+                    editBlocking: { blocking = true },
+                    review: review
+                )
+                .id(shot.id)
+            }
+        }
+    }
+}

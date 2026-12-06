@@ -68,6 +68,23 @@ struct PlateExportTests {
         return (image.width, image.height, bytes)
     }
 
+    @Test func productionKeysIncludeBothCompositesWithoutGeneratingAReferenceMovie() async throws {
+        let project = try project()
+        defer { try? FileManager.default.removeItem(at: project) }
+        var scene = scene()
+        scene.plates[0].match = nil
+        let options = ExportOptions(passes: [], plateFolder: PlateImages.folder(inProject: project), renderKeys: true)
+        let package = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
+            scene: scene, shotID: scene.shots[0].id, options: options,
+            to: FolderDestination(parent: project), progress: { _ in }
+        )
+        let keys = package.manifest.files.filter { $0.variant == .composition }
+        #expect(keys.map(\.position) == [.first, .last])
+        #expect(keys.map(\.frame) == [0, scene.shots[0].frameCount - 1])
+        #expect(!package.manifest.files.contains { $0.path.hasSuffix(".mp4") })
+        #expect(await PackageValidator.problems(at: package.url).isEmpty)
+    }
+
     @Test func aShotOverAPlateExportsTheGuideTheWordsAndControlThatAgree() async throws {
         let project = try project()
         defer { try? FileManager.default.removeItem(at: project) }

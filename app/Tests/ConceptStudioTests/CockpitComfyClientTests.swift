@@ -208,7 +208,12 @@ struct CockpitComfyClientTests {
         let bytes = Data([1, 2, 3, 4])
         let reply = CockpitComfyTestProtocol.Reply(status: 200, headers: ["Content-Type": "video/mp4"], body: bytes)
         let html = CockpitComfyTestProtocol.Reply(status: 200, headers: ["Content-Type": "text/html"], body: bytes)
-        let session = CockpitComfyTestProtocol.session(replies: [reply, reply, html])
+        let session = CockpitComfyTestProtocol.session(replies: [
+            reply,
+            reply,
+            html,
+            .init(#"{"error":"missing movie"}"#),
+        ])
         defer { session.invalidateAndCancel() }
         let client = try CockpitComfyClient(baseURL: #require(URL(string: proxy)), session: session)
         let directory = temporaryTestDirectory("comfy-client")
@@ -222,6 +227,9 @@ struct CockpitComfyClientTests {
         #expect(try Data(contentsOf: destination) == bytes)
         await #expect(throws: (any Error).self) {
             try await client.download(movie, to: directory.appendingPathComponent("invalid.mp4"))
+        }
+        await #expect(throws: StudioError.self) {
+            try await client.download(movie, to: directory.appendingPathComponent("error.mp4"))
         }
         #expect(try files.contentsOfDirectory(atPath: directory.path()) == ["saved take.mp4"])
 
