@@ -22,13 +22,18 @@ enum ProductionMovieFixture {
         in project: ProductionProject,
         sceneID: String,
         shotID: String,
-        frames: Int
+        frames: Int,
+        dialogue: Bool = false
     ) async throws -> TakeRecord {
         let id = UUID()
         let folder = try project.takeFolder(sceneID: sceneID, shotID: shotID, id: id).appendingPathComponent("outputs")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("movie.mov")
-        try ProductionMovieFixture.copyNumbered(first: frames == 9 ? 0 : 8, frames: frames, to: url)
+        if dialogue {
+            try copy("dialogue-\(frames)", ext: "mov", to: url)
+        } else {
+            try copyNumbered(first: frames == 9 ? 0 : 8, frames: frames, to: url)
+        }
         let request = TakeRequest(recipeID: .clip, seed: 4211, expectedFrameCount: frames, graph: [:])
         var take = TakeRecord(takeID: id, shotID: shotID, sceneRevision: 1, request: request, inputs: [])
         take.outputs = try await [TakeOutput(

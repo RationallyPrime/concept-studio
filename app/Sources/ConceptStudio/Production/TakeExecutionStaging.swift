@@ -26,7 +26,7 @@ extension TakeRenderer {
             if ["adapter", "refmod", "refpack"].contains(input.role) {
                 guard let rental
                 else { throw StudioError.message("This reference needs a managed H3 staging connection.") }
-                name = try await rental.installTakeModel(input, file: file, takeID: take.id)
+                name = try await rental.installTakeInput(input, file: file, takeID: take.id)
                 let inventory = try await client.installedChoices(classes: ["MMH3References"])
                 if input.role == "adapter" {
                     guard inventory.loras.contains(name)
@@ -52,7 +52,12 @@ extension TakeRenderer {
                     draft.set(socket, .string(choice))
                 }
             } else {
-                name = try await client.uploadInput(file, digest: input.digest)
+                if ["source", "placement", "dialogue"].contains(input.role) {
+                    guard let rental else { throw StudioError.message("Stage this media on the approved render pod.") }
+                    name = try await rental.installTakeInput(input, file: file, takeID: take.id)
+                } else {
+                    name = try await client.uploadInput(file, digest: input.digest)
+                }
                 draft.set(socket, .string(name))
             }
             take.inputs[index].stagedName = name
@@ -90,12 +95,12 @@ extension TakeRequest {
 }
 
 extension CockpitPodRental {
-    /// Model files can exceed the Comfy and reverse proxy limits on a single multipart upload.
-    func installTakeModel(_ input: TakeInput, file: URL, takeID: UUID) async throws -> String {
+    /// Models and placement movies can exceed the Comfy and reverse proxy limits on a single multipart upload.
+    func installTakeInput(_ input: TakeInput, file: URL, takeID: UUID) async throws -> String {
         let provider = try currentProvider()
         guard let receipt, receipt.account == SavedPod.fingerprint(provider.key), let policy = receipt.protection,
               let podID = receipt.id, Self.validPodID(podID), readyURL != nil else {
-            throw StudioError.message("Restore the approved render pod to stage its model files.")
+            throw StudioError.message("Restore the approved render pod to stage its frozen inputs.")
         }
         var request = URLRequest(url: RunPodProvider.proxyURL(podID: podID, port: CockpitPodProtection.jobControlPort)
             .appendingPathComponent("take-input"))
@@ -105,6 +110,7 @@ extension CockpitPodRental {
         try request.setValue("Bearer " + policy.jobToken(accountKey: provider.key), forHTTPHeaderField: "Authorization")
         request.setValue(takeID.uuidString, forHTTPHeaderField: "X-Take-ID")
         request.setValue(input.role, forHTTPHeaderField: "X-Input-Role")
+        request.setValue(file.pathExtension.lowercased(), forHTTPHeaderField: "X-Input-Format")
         request.setValue(input.digest, forHTTPHeaderField: "X-Input-Digest")
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         request.setValue(String(size), forHTTPHeaderField: "X-Input-Bytes")
@@ -116,8 +122,8 @@ extension CockpitPodRental {
         var offset = 0
         while let chunk = try stream.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
             try Task.checkCancellation()
-            guard readyURL != nil, self.receipt?.id == podID else {
-                throw StudioError.message("The render lease changed while uploading the checkpoint.")
+            guard readyURL != nil, !stopRequested, self.receipt?.protection == policy, self.receipt?.id == podID else {
+                throw StudioError.message("The render lease changed while uploading the frozen input.")
             }
             request.setValue(String(offset), forHTTPHeaderField: "X-Input-Offset")
             request.httpBody = chunk
@@ -126,11 +132,11 @@ extension CockpitPodRental {
             guard response.status == 200, response.body.count <= 4096,
                   let reply = try JSONValue(parsing: response.body).objectValue,
                   reply["received"]?.intValue == offset else {
-                throw StudioError.message("The H3 guard could not stage the model. Review the render pod in Compute.")
+                throw StudioError.message("The H3 guard could not stage the input. Review the render pod in Compute.")
             }
             if offset == size, reply["digest"]?.stringValue == input.digest,
                let name = reply["name"]?.stringValue, !name.isEmpty { return name }
         }
-        throw StudioError.message("The H3 guard did not verify the complete model digest.")
+        throw StudioError.message("The H3 guard did not verify the complete input digest.")
     }
 }

@@ -35,6 +35,7 @@ public enum SceneExport {
                         name: placement.name,
                         size: cut.size,
                         frameDuration: cut.frameDuration,
+                        editFrameDuration: cut.editFrameDuration,
                         placements: [placement]
                     )
                     try await SceneMovie.write(clip, codec: codec, gainDB: gainDB, to: url)

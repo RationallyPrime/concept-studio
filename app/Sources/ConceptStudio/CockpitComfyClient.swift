@@ -144,6 +144,13 @@ struct CockpitComfyClient: Sendable {
         return try JSONDecoder().decode(CockpitPodGuardStatus.self, from: data)
     }
 
+    func checkProductionGraph(_ take: TakeRecord) async throws {
+        let info = try await json(
+            request(to: baseURL.appendingPathComponent("object_info")), action: "check the installed render nodes"
+        )
+        try ProductionGraphCapabilities.validate(take, info: info)
+    }
+
     /// ComfyUI inventories local models and uploaded inputs in its widget definitions.
     func installedChoices(classes: Set<String>) async throws -> CockpitPodCatalog {
         let info = try await json(

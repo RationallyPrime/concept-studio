@@ -20,7 +20,13 @@ extension ProductionProject {
         try AtomicFile.write(JSONEncoder().encode(updated), to: editURL(for: sceneID))
     }
 
-    func resolveCut(scene: PrevisScene, edit: SceneEdit) async throws -> SceneCut {
+    func resolveCut(scene: PrevisScene, edit: SceneEdit, finishRecords: [TakeRecord]? = nil) async throws -> SceneCut {
+        let records = try finishRecords ?? finishes(sceneID: scene.id)
+        let byPlacement = Dictionary(grouping: records, by: { $0.finish?.placementID })
+        let canvas = edit.placements.first.flatMap { id in scene.shots.first { $0.id == id.shotID }?.canvas }
+            ?? scene.shots.first?.canvas ?? .portrait
+        var canvasScale = 1.0
+        var cadence = TakeReviewTiming.shotTime(1)
         var sources: [ShotID: EditSource] = [:]
         var placements: [SceneCut.Placement] = []
         let shots = Dictionary(scene.shots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -36,16 +42,111 @@ extension ProductionProject {
                 )
                 sources[placement.shotID] = source
             }
-            placements.append(source.placement(placement, name: shot?.name ?? placement.shotID))
+            var item = source.placement(placement, name: shot?.name ?? placement.shotID)
+            if let attempts = byPlacement[placement.placementID] {
+                var checked = source
+                if checked.digest == nil, let file = checked.source?.url {
+                    checked.digest = try? RunArtifacts.sha256(of: file)
+                    sources[placement.shotID] = checked
+                }
+                item = resolveFinish(
+                    for: item,
+                    placement: placement,
+                    source: checked,
+                    attempts: attempts,
+                    sceneID: scene.id
+                )
+                if item.url != nil, item.url != source.source?.url, let finished = item.source {
+                    cadence = min(cadence, finished.frameDuration)
+                    if placement.finishSettings == .upscale {
+                        canvasScale = max(canvasScale, min(
+                            finished.size.width / Double(canvas.width),
+                            finished.size.height / Double(canvas.height)
+                        ))
+                    }
+                }
+            }
+            placements.append(item)
         }
-        let canvas = edit.placements.first.flatMap { shots[$0.shotID]?.canvas } ?? scene.shots.first?
-            .canvas ?? .portrait
         return SceneCut(
             name: scene.name,
-            size: CGSize(width: canvas.width, height: canvas.height),
-            frameDuration: TakeReviewTiming.shotTime(1),
+            size: CGSize(
+                width: (Double(canvas.width) * canvasScale).rounded(),
+                height: (Double(canvas.height) * canvasScale).rounded()
+            ),
+            frameDuration: cadence,
+            editFrameDuration: TakeReviewTiming.shotTime(1),
             placements: placements
         )
+    }
+
+    private func resolveFinish(
+        for original: SceneCut.Placement,
+        placement: SceneEdit.Placement,
+        source: EditSource,
+        attempts: [TakeRecord],
+        sceneID: String
+    ) -> SceneCut.Placement {
+        var result = original
+        result.finishStatus = "Finish out of date"
+        guard original.source != nil, let settings = placement.finishSettings, let id = source.takeID,
+              let output = source.output, let media = output.media,
+              source.digest == output.digest else { return result }
+        let expected = SceneFinish(
+            placementID: original.id,
+            sourceTakeID: id,
+            sourceDigest: output.digest,
+            trim: original.inFrame ..< original.outFrameExclusive,
+            settings: settings,
+            media: media
+        )
+        let matches = attempts.filter { $0.finish == expected }.sorted { $0.execution.queuedAt > $1.execution.queuedAt }
+        if let latest = matches.first {
+            result
+                .finishStatus = "\(settings.title) · \(latest.execution.failure ?? latest.execution.state.label)" +
+                finishCost(latest)
+        }
+        for attempt in matches where attempt.execution.state == .done {
+            guard let output = attempt.playableOutput, let media = output.media, expected.accepts(media),
+                  let timeline = TakeReviewTiming(media: media)?.timeline, let first = timeline.times.first,
+                  let folder = try? finishFolder(sceneID: sceneID, id: attempt.id),
+                  let url = ReferenceAssetPaths.confinedURL(relativePath: output.relativePath, in: directory),
+                  url.deletingLastPathComponent().standardizedFileURL.path ==
+                  folder.appendingPathComponent("outputs").standardizedFileURL.path,
+                  (try? RunArtifacts.sha256(of: url)) == output.digest else {
+                result.finishStatus = "Restore the collected finish · showing source"
+                continue
+            }
+            let cadence = CMTime(value: 1, timescale: Int32(expected.targetRate))
+            let range = CMTimeRange(start: first, end: timeline.end)
+            let finished = SceneCut.Source(
+                url: url,
+                span: range,
+                size: CGSize(width: media.width, height: media.height),
+                frameDuration: cadence,
+                hasAudio: media.audioTracks > 0
+            )
+            result = SceneCut.Placement(
+                id: original.id,
+                name: original.name,
+                source: finished,
+                range: range,
+                frameCount: original.frameCount,
+                inFrame: original.inFrame,
+                outFrameExclusive: original.outFrameExclusive
+            )
+            result.originalSize = original.originalSize
+            result.finishStatus = "\(settings.title) · Collected · \(url.lastPathComponent)" + finishCost(attempt)
+            return result
+        }
+        return result
+    }
+
+    private func finishCost(_ attempt: TakeRecord) -> String {
+        if let amount = attempt.cost.gpuCost {
+            return " · " + StudioMoney.format(amount) + " · " + attempt.cost.basis
+        }
+        return attempt.cost.quoteBasis.map { " · " + $0 } ?? ""
     }
 
     private func editSource(sceneID: SceneID, shot: Shot?, chosen: String?) async throws -> EditSource {
@@ -65,6 +166,8 @@ extension ProductionProject {
             guard let output = receipt.playableOutput, let media = output.media else {
                 throw StudioError.message("No delivered playable output.")
             }
+            result.takeID = id
+            result.output = output
             label += " · " + (output.relativePath as NSString).lastPathComponent
             result.timeline = TakeReviewTiming(media: media)?.timeline
             let url = try reviewMovieURL(output, sceneID: sceneID, shotID: shot.id, takeID: id)
@@ -93,6 +196,9 @@ private struct EditSource {
     let hasChoice: Bool
     var timeline: VideoTimeline?
     var source: SceneCut.Source?
+    var takeID: UUID?
+    var output: TakeOutput?
+    var digest: String?
     var issue: String?
 
     func placement(_ placement: SceneEdit.Placement, name: String) -> SceneCut.Placement {

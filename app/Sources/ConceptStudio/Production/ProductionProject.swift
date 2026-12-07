@@ -8,6 +8,7 @@ struct SceneEdit: Codable, Equatable {
         let shotID: ShotID
         var inFrame: Int?
         var outFrameExclusive: Int?
+        var finishSettings: SceneFinish.Settings?
     }
 
     var version = 1

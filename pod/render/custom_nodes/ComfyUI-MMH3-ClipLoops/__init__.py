@@ -58,6 +58,13 @@ from .frames import (
 from .frozen import frozen_sample
 from .gpt_image import MMH3GPTImage
 from .models import MMH3Models, models_of, owned
+from .production import (
+    StudioInterpolatePlacement,
+    StudioLoadTake,
+    StudioRepairDialogue,
+    StudioSaveRepair,
+    StudioUpscalePlacement,
+)
 from .references import MMH3References, compile_refpack_prompt, load_sets, refpacks_core
 from .runs import (
     Stopwatch,
@@ -2065,6 +2072,11 @@ NODE_CLASS_MAPPINGS = {
         MMH3ShotSettings,
         MMH3SpeedPreset,
         MMH3VRAMProfile,
+        StudioInterpolatePlacement,
+        StudioLoadTake,
+        StudioRepairDialogue,
+        StudioSaveRepair,
+        StudioUpscalePlacement,
     )
 }
 NODE_DISPLAY_NAME_MAPPINGS = {

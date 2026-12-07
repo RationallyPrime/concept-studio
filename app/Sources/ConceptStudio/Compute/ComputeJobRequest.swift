@@ -6,10 +6,29 @@ enum ComputeJobRequest: Codable, Equatable {
     case upscale(inputs: [UpscaleInput], model: UpscaleModel, target: UpscaleTarget, output: URL)
     case training(dataset: String, output: HubDestination, settings: Data, inputDigest: String?, budget: Double)
     case productionTake(sceneID: String, shotID: String)
+    case productionFinish(sceneID: String, shotID: String)
     case render(graph: Data, stage: H3CockpitGraph.Stage, external: URL?, profileGPU: String? = nil)
 }
 
 extension ComputeJobRequest {
+    var productionScene: String? {
+        switch self {
+        case let .productionTake(sceneID, _), let .productionFinish(sceneID, _): sceneID
+        default: nil
+        }
+    }
+
+    func productionAttempt(_ id: UUID, in project: ProductionProject) throws -> TakeRecord {
+        switch self {
+        case let .productionTake(sceneID, shotID): return try project.take(sceneID: sceneID, shotID: shotID, id: id)
+        case let .productionFinish(sceneID, shotID):
+            let finish = try project.finish(sceneID: sceneID, id: id)
+            guard finish.shotID == shotID else { throw StudioError.message("Restore the original placement receipt.") }
+            return finish
+        default: throw StudioError.message("Restore the production job request.")
+        }
+    }
+
     var inputFiles: [URL] {
         switch self {
         case let .upscale(inputs, _, _, _): inputs.map(\.file)

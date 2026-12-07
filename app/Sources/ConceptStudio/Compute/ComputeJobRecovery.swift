@@ -20,9 +20,9 @@ extension StudioSession {
     }
 
     private func trackRecordedRender(_ job: ComputeJob, origin: URL) async throws {
-        if case let .productionTake(sceneID, shotID) = job.request {
+        if let request = job.request, let sceneID = request.productionScene {
             let project = try ProductionProject.open(at: origin)
-            var take = try project.take(sceneID: sceneID, shotID: shotID, id: job.id)
+            var take = try request.productionAttempt(job.id, in: project)
             if [.done, .failed].contains(take.execution.state) {
                 try compute.jobs.update(
                     job.id,

@@ -46,6 +46,17 @@ and the reason for completing the repaired seven-image set under v0.3.16.
 
 ## Render image (P4.5, unpublished)
 
+P5 adds five production nodes to the in-tree ClipLoops pack. Take review decodes a 24 fps
+source, sends its marked range through the in-tree H3Forge renoise/stitch nodes, and writes
+the stitched frames as ProRes 4444 XQ in QuickTime with the source audio (the Mac cannot decode RGB H.264). Dialogue repair
+accepts a recorded PCM WAV covering the mark and copies the picture stream. The placement
+nodes accept one trimmed movie per request and use ClipLoops' RTX VSR or RIFE implementation.
+RIFE repeats the last frame to preserve duration. RTX VSR needs a supported RTX GPU and the
+registered NVIDIA node. RIFE 4.26 heavy is already pinned in the default `enhance` weight
+group. The image build checks for the FFmpeg encoders these operations use. P5 adds no model
+or upstream revision. CPU tests exercise media fidelity and the placement boundary. A GPU
+render from the built image still needs owner qualification.
+
 Build from the repository root with `docker build --platform linux/amd64 -f pod/images/Dockerfile.render -t concept-studio-render .`.
 The app still rents its existing kit template. The candidate image starts ComfyUI on 8188 and uses
 the app's own watchdog and spending-policy evaluator, including the authenticated `/take-input`

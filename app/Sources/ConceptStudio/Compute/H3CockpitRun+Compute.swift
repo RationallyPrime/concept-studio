@@ -110,7 +110,7 @@ extension H3CockpitRun {
         return job.id
     }
 
-    func admitRender(_ id: UUID, at server: URL) throws {
+    func admitRender(_ id: UUID, at server: URL, totalCeiling: Double? = nil) throws {
         guard let computeJobs else { return }
         let isManaged = managedRental?.managedPodID(at: server) != nil
         if (isManaged && managedRental?.readyForManagedRender(server) != true)
@@ -118,11 +118,11 @@ extension H3CockpitRun {
             throw StudioError.message("Wait for Compute to confirm that the H3 pod is ready.")
         }
         let managed = isManaged ? managedRental?.receipt : nil
+        let job = computeJobs.records.first { $0.id == id }
         let cap = managed?.protection.map { policy in
             min(
-                policy.spendingLimitUSD,
-                (managed?.observedSpendUSD ?? 0)
-                    + (computeJobs.records.first(where: { $0.id == id })?.budget ?? renderBudget)
+                policy.spendingLimitUSD, totalCeiling ?? .infinity,
+                (managed?.observedSpendUSD ?? 0) + (job?.budget ?? renderBudget)
             )
         }
         try computeJobs.dispatch(

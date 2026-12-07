@@ -39,6 +39,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install_args: uv ruff pipx:ty
+      - name: Prepare FFmpeg for production media tests
+        run: command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Prepare Python 3.12 and CPU tensors
         run: |
           uv sync --directory pod/agent --locked --extra pod --python 3.12

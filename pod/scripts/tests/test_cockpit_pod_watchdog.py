@@ -474,25 +474,29 @@ def test_authenticated_job_control_persists_ack_before_offline_cap_stop(monkeypa
 @pytest.mark.parametrize(
     ("role", "location", "suffix"),
     [
-        ("adapter", "loras", ".safetensors"),
-        ("refmod", "refmods", ".safetensors"),
-        ("refpack", "refpacks/references", ".references.safetensors"),
+        ("adapter", "models/loras", ".safetensors"),
+        ("refmod", "models/refmods", ".safetensors"),
+        ("refpack", "models/refpacks/references", ".references.safetensors"),
+        ("placement", "input", ".mov"),
+        ("source", "input", ".mp4"),
+        ("dialogue", "input", ".wav"),
     ],
 )
-def test_take_model_install_verifies_promoted_bytes_and_returns_comfy_name(
+def test_take_input_install_verifies_promoted_bytes_and_returns_comfy_name(
     tmp_path, role, location, suffix
 ):
     content = b"frozen input"
     digest = watchdog.hashlib.sha256(content).hexdigest()
     headers = {
         "X-Input-Role": role,
+        "X-Input-Format": suffix.lstrip("."),
         "X-Input-Digest": digest,
         "X-Input-Offset": "0",
         "X-Input-Bytes": str(len(content)),
     }
     first = watchdog.install_take_chunk(headers, content[:3], tmp_path)
     assert first == {"received": 3}
-    destination = tmp_path / "models" / location / f"conceptstudio/{digest}{suffix}"
+    destination = tmp_path / location / f"conceptstudio/{digest}{suffix}"
     assert not destination.exists()
     with pytest.raises(ValueError, match="offset"):
         watchdog.install_take_chunk({**headers, "X-Input-Offset": "2"}, content[3:], tmp_path)
@@ -510,7 +514,10 @@ def test_take_model_install_verifies_promoted_bytes_and_returns_comfy_name(
         watchdog.install_take_chunk({**headers, "X-Input-Role": "../other"}, content, tmp_path)
 
 
-def test_checkpoint_larger_than_comfy_default_upload_limit_stages_in_proxy_sized_requests(tmp_path):
+@pytest.mark.parametrize(
+    ("role", "location"), [("adapter", "models/loras"), ("placement", "input")]
+)
+def test_large_take_input_stages_in_proxy_sized_requests(tmp_path, role, location):
     chunk = b"H" * (4 * 1024 * 1024)
     count = 26
     checksum = watchdog.hashlib.sha256()
@@ -518,7 +525,8 @@ def test_checkpoint_larger_than_comfy_default_upload_limit_stages_in_proxy_sized
         checksum.update(chunk)
     digest = checksum.hexdigest()
     headers = {
-        "X-Input-Role": "adapter",
+        "X-Input-Role": role,
+        "X-Input-Format": "mov",
         "X-Input-Digest": digest,
         "X-Input-Bytes": str(len(chunk) * count),
     }
@@ -527,7 +535,7 @@ def test_checkpoint_larger_than_comfy_default_upload_limit_stages_in_proxy_sized
             {**headers, "X-Input-Offset": str(index * len(chunk))}, chunk, tmp_path
         )
     assert reply["digest"] == digest
-    assert (tmp_path / "models/loras" / reply["name"]).stat().st_size == len(chunk) * count
+    assert (tmp_path / location / reply["name"]).stat().st_size == len(chunk) * count
 
 
 def test_staging_a_take_input_counts_as_activity_but_not_past_the_cap():

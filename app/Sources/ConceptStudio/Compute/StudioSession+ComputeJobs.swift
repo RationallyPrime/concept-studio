@@ -14,7 +14,7 @@ extension StudioSession {
                 guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
-        case .productionTake:
+        case .productionTake, .productionFinish:
             guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
@@ -77,8 +77,8 @@ extension StudioSession {
                 record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
                 progress: { self.message = $0 }
             )
-        case let .productionTake(sceneID, shotID):
-            try await runProductionTake(job, sceneID: sceneID, shotID: shotID, origin: origin)
+        case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
+            try await runProductionTake(job, sceneID: sceneID, origin: origin)
         case let .render(_, _, external, _):
             let rental = compute.rental
             guard let endpoint = try await renderEndpoint(external: external) else { return }
@@ -96,14 +96,16 @@ extension StudioSession {
         }
     }
 
-    private func runProductionTake(_ job: ComputeJob, sceneID: String, shotID: String, origin: URL) async throws {
+    private func runProductionTake(_ job: ComputeJob, sceneID: String, origin: URL) async throws {
         let project = try ProductionProject.open(at: origin)
-        let take = try project.take(sceneID: sceneID, shotID: shotID, id: job.id)
+        guard let request = job.request else { throw CancellationError() }
+        let take = try request.productionAttempt(job.id, in: project)
         if take.execution.state == .failed {
             try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
             return
         }
         try project.checkPendingCockpitTake()
+        try take.requireQuotedLease(compute.rental)
         if compute.rental.readyURL == nil, !compute.gpu.hasRunningPod {
             guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
             workspace = .compute
@@ -114,7 +116,7 @@ extension StudioSession {
         let guardRun = H3CockpitRun(project: origin, preferences: preferences)
         guardRun.computeJobs = compute.jobs
         guardRun.managedRental = compute.rental
-        try guardRun.admitRender(job.id, at: endpoint)
+        try guardRun.admitRender(job.id, at: endpoint, totalCeiling: take.cost.operationQuote?.budget)
         let execution = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
         try await execution.submit(take, rental: compute.rental, approve: {
             try await guardRun.approveRender(job.id, at: endpoint)

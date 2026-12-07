@@ -106,6 +106,8 @@ final class TakeReviewClock {
 
     func configure(_ pair: [Reel], plannedFrames: Int) {
         pause()
+        // The review pickers publish the same pair again after opening a returned child.
+        let samePair = !reels.isEmpty && reels.map(\.id) == pair.map(\.id)
         reels = pair
         trackObservations = pair.compactMap { reel in
             reel.player.currentItem?.observe(\.tracks, options: [.new]) { [weak self] _, _ in
@@ -119,8 +121,19 @@ final class TakeReviewClock {
         if pair.count == 1 { mode = .one }
         frameCount = max(1, plannedFrames, pair.map(\.timing.endFrameExclusive).max() ?? 0)
         marked = min(marked.lowerBound, frameCount - 1) ..< min(marked.upperBound, frameCount)
-        listen(to: pair.first { $0.audioTracks > 0 }.map { AudioTrack(reel: $0.id, index: 0) })
+        listen(to: samePair ? audible : pair.first { $0.audioTracks > 0 }.map { AudioTrack(reel: $0.id, index: 0) })
         scrub(to: frame)
+    }
+
+    /// A collected repair opens on its first changed frame and plays its own soundtrack.
+    func compareRepair(parent: Reel, child: Reel, frames: Range<Int>, plannedFrames: Int) {
+        configure([parent, child], plannedFrames: plannedFrames)
+        selected = child.id
+        mode = .sideBySide
+        markIn(at: frames.lowerBound)
+        markOut(at: frames.upperBound - 1)
+        scrub(to: frames.lowerBound)
+        listen(to: child.audioTracks > 0 ? .init(reel: child.id, index: 0) : nil)
     }
 
     func listen(to track: AudioTrack?) {

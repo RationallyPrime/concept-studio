@@ -41,6 +41,11 @@ RUN /usr/bin/python3.12 -m venv --system-site-packages /opt/render-venv \
  && python custom_nodes/ComfyUI-Licon-H3-INT8-Backend/install.py \
  && python -c "import torch; assert torch.__version__ == '2.10.0+cu130', torch.__version__"
 
+# P5 writes lossless QuickTime repairs and uses the same ffmpeg encoder as ClipLoops finishes.
+RUN ffmpeg -hide_banner -encoders > /tmp/render-encoders 2>&1 \
+ && for codec in prores_ks pcm_f32le libx264; do grep -Eq "[[:space:]]${codec}[[:space:]]" /tmp/render-encoders || exit 1; done \
+ && ffprobe -version > /dev/null && rm /tmp/render-encoders
+
 COPY pod/render/custom_nodes/ComfyUI-H3Forge/*.py pod/render/custom_nodes/ComfyUI-H3Forge/LICENSE pod/render/custom_nodes/ComfyUI-H3Forge/README.md pod/render/custom_nodes/ComfyUI-H3Forge/VERSION custom_nodes/ComfyUI-H3Forge/
 COPY pod/render/custom_nodes/ComfyUI-H3Forge/h3forge/*.py custom_nodes/ComfyUI-H3Forge/h3forge/
 COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/*.py custom_nodes/ComfyUI-MMH3-ClipLoops/
