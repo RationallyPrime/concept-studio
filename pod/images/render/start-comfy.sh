@@ -2,7 +2,9 @@
 set -euo pipefail
 
 # The app's existing /take-input handler stages models relative to this path.
-mkdir -p /workspace/runpod-slim /outputs/output
+export PATH="/opt/render-venv/bin:$PATH"
+output=${RENDER_OUTPUT_DIRECTORY:-/outputs/output}
+mkdir -p /workspace/runpod-slim "$output"
 ln -sTfn /opt/ComfyUI /workspace/runpod-slim/ComfyUI
 cd /opt/ComfyUI
 
@@ -36,7 +38,7 @@ while IFS='|' read -r group path digest source; do
 done < /opt/render/weights.txt
 
 # As on the kit, a multi-GPU rental leaves the other cards available to the writer.
-args=(--listen 0.0.0.0 --port 8188 --output-directory /outputs/output)
+args=(--listen 0.0.0.0 --port 8188 --output-directory "$output")
 gpu_count=$(nvidia-smi -L | grep -c '^GPU ' || true)
-if (( gpu_count >= 2 )); then args+=(--cuda-device 0); fi
+if (( gpu_count >= 2 )) && [[ -z ${CUDA_VISIBLE_DEVICES:-} ]]; then args+=(--cuda-device 0); fi
 exec /opt/render-venv/bin/python main.py "${args[@]}"

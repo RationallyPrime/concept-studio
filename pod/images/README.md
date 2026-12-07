@@ -44,6 +44,25 @@ The earlier v0.3.15 publication stopped after four tags when review found checkp
 and report-budget defects. Those four tags remain untouched; the receipt records their digests
 and the reason for completing the repaired seven-image set under v0.3.16.
 
+## Combined H3 production image (P6, unpublished)
+
+Build the candidate from the repository root with `docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --load production`. The Bake file connects the existing Dockerfiles as build contexts, so every checked-in pin, patch and build-time import check applies. The only output is the local `concept-studio-production:dev` tag. CI lints the build graph. The assembled image is about 51 GB, more than a hosted runner can build, so the release build host runs `.github/scripts/check-production-image.sh concept-studio-production:dev` before publishing. It queries the authenticated agent for installed services and checks the Comfy node registry on CPU, without credentials.
+
+| Runtime | Location | Dependency boundary |
+| --- | --- | --- |
+| ComfyUI, H3Forge, ClipLoops, finishing | `/opt/ComfyUI`, `/opt/render-venv` | The P4.5 parent supplies system CPython 3.12 and torch 2.10.0+cu130. SageAttention3 is compiled for that torch ABI. The render venv sees the parent's system packages. The kit pins uv 0.12.19 inside this venv. |
+| Agent | `/opt/venvs/agent` | Built with the base image's uv 0.12.21 and managed CPython 3.12.14. It uses the stdlib render staging and queue helpers in `/opt/render`. |
+| AI Toolkit training and H3 reference builder | `/opt/ai-toolkit`, `/opt/venvs/aitoolkit` | Torch 2.13.0+cu130 with matching flash-attn, NATTEN and torchcodec. The reference builder uses the patched trainer's H3 VAEs. SeedVR2 retains its own venv with links to this torch stack. |
+| Training report caption server | `/opt/venvs/vllm` | The captioning Dockerfile supplies vLLM 0.31.0, torch 2.13.0+cu129 and matching FlashInfer. These CUDA wheels differ from both cu130 runtimes. |
+
+The build uses P4.5's pinned render root filesystem as the CUDA parent of the normal agent base. Comfy's system packages, native libraries and FFmpeg therefore stay together. The trainer and report interpreters have private site-packages. Only the Comfy child activates the render venv. The parent Dockerfiles and the render pin table below give the reasons for each existing pin. The production image introduces no new package, source or weight revision.
+
+The single persistent mount is `/workspace`. Comfy's model and input directories point into `/workspace/models/comfy` and `/workspace/inputs/comfy`. Its output directory is `/workspace/outputs/output`. Agent logs, training runs, checkpoints and caches keep their existing locations. Boot initializes these directories and starts the agent on 8800. The agent supervises the on-demand Comfy process on 8188, including the cold downloads before it listens. The agent owns take-input staging and the watchdog. One trained adapter and the collected reference assets are staged by SHA-256 under Comfy's `conceptstudio/` names before submission.
+
+The service report reads `/opt/render/versions.json`, generated from the assembled components. It includes the patched trainer Git commit, ComfyUI and node-pack revisions, the installed in-repo pack content digests, the startup-only pack pin and the package versions for the three native runtimes. The final image digest comes from the rental record.
+
+The production template stays disabled pending an owner-approved training, reference-build, render and collection on one priced pod. GPU memory use, image and volume headroom, paid cold-start duration and retrieval after a confirmed stop/resume are acceptance measurements. The existing training and render templates retain their published IDs.
+
 ## Render image (P4.5, unpublished)
 
 P5 adds five production nodes to the in-tree ClipLoops pack. Take review decodes a 24 fps

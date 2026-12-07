@@ -347,18 +347,8 @@ extension CockpitComfyClient {
     }
 
     func download(_ movie: CockpitComfyMovie, to destination: URL) async throws {
-        guard destination.isFileURL, movie.type == "output", Self.validOutputName(movie.filename, production: true),
-              var components = URLComponents(
-                  url: baseURL.appendingPathComponent("view"), resolvingAgainstBaseURL: false
-              ) else { throw StudioError.message("The assembled movie or its save location is invalid.") }
-        components.queryItems = [
-            URLQueryItem(name: "filename", value: movie.filename),
-            URLQueryItem(name: "subfolder", value: movie.subfolder),
-            URLQueryItem(name: "type", value: movie.type),
-        ]
-        // ComfyUI decodes its query as form data, where an unescaped plus becomes a space.
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { throw StudioError.message("The assembled movie URL is invalid.") }
+        guard destination.isFileURL else { throw StudioError.message("Choose a local output folder.") }
+        let url = try Self.outputURL(for: movie, at: baseURL.appendingPathComponent("view"))
         let (temporary, response) = try await transfer(action: "download the assembled movie") {
             try await session.download(for: request(to: url, timeout: 600), delegate: NoRedirect())
         }
@@ -383,6 +373,22 @@ extension CockpitComfyClient {
         } catch {
             throw StudioError.message("Could not save the assembled movie. \(error.localizedDescription)")
         }
+    }
+
+    static func outputURL(for movie: CockpitComfyMovie, at endpoint: URL) throws -> URL {
+        guard movie.type == "output", validOutputName(movie.filename, production: true),
+              var components = URLComponents(
+                  url: endpoint, resolvingAgainstBaseURL: false
+              ) else { throw StudioError.message("The assembled movie or its save location is invalid.") }
+        components.queryItems = [
+            URLQueryItem(name: "filename", value: movie.filename),
+            URLQueryItem(name: "subfolder", value: movie.subfolder),
+            URLQueryItem(name: "type", value: movie.type),
+        ]
+        // ComfyUI decodes its query as form data, where an unescaped plus becomes a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { throw StudioError.message("The assembled movie URL is invalid.") }
+        return url
     }
 
     private func request(to url: URL, timeout: TimeInterval = 30) -> URLRequest {

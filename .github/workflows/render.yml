@@ -3,11 +3,24 @@ on:
   pull_request:
     paths: &render_paths
       - '.github/workflows/render.yml'
+      - '.github/scripts/check-render-graph.sh'
       - 'mise.toml'
       - 'pyproject.toml'
       - 'pod/agent/**'
       - 'pod/render/**'
       - 'pod/images/Dockerfile.render*'
+      - 'pod/images/Dockerfile.production'
+      - 'pod/images/Dockerfile.base'
+      - 'pod/images/Dockerfile.aitoolkit'
+      - 'pod/images/Dockerfile.captioning'
+      - 'pod/images/production.hcl'
+      - 'pod/images/*.py'
+      - 'pod/images/*.sh'
+      - 'pod/images/*requirements.txt'
+      - 'pod/images/patches/ai-toolkit/**'
+      - 'pod/scripts/*.py'
+      - 'src/**'
+      - 'app/Sources/ConceptStudio/Resources/Training/**'
       - 'pod/images/render/**'
       - 'app/Sources/ConceptStudio/Resources/Cockpit/**'
       - '**/compute_policy.py'
@@ -103,8 +116,23 @@ jobs:
             --entrypoint /opt/render-venv/bin/python render:test /opt/ComfyUI/main.py \
             --cpu --offline --listen 0.0.0.0 --port 8188
           trap 'docker logs render; docker rm -f render' EXIT
-          curl --fail --silent --show-error --retry 40 --retry-delay 3 --retry-all-errors \
-            --max-time 60 --output "$RUNNER_TEMP/object_info.json" http://127.0.0.1:8188/object_info
-          uv sync --directory pod/agent --locked --extra pod --python 3.12
-          COMFY_OBJECT_INFO="$RUNNER_TEMP/object_info.json" \
-            pod/agent/.venv/bin/python -m pytest pod/render/tests/test_graph_contract.py -q
+          bash .github/scripts/check-render-graph.sh
+
+  production-image:
+    name: combined H3 image Dockerfile checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the production build graph
+        run: |
+          # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
+          # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
+          for dockerfile in render base aitoolkit captioning production; do
+            docker build --check --platform linux/amd64 \
+              --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
+              --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \
+              -f "pod/images/Dockerfile.$dockerfile" .
+          done
+      # The assembled image is about 51 GB, more than a hosted runner can build and load.
+      # The release build host runs .github/scripts/check-production-image.sh on it before publishing.

@@ -193,6 +193,7 @@ struct PodCreation {
     let minCudaVersion: String
     let volume: GPUVolume?
     let env: [String: String]
+    var exposesComfy = false
 }
 
 enum PodSecrets {
@@ -286,6 +287,8 @@ struct RunPodProvider: GPUProvider {
         guard request.volume == nil || request.offer.cloud == .secure else {
             throw StudioError.message("Saved storage works only with Secure Cloud GPUs. Choose a Secure Cloud GPU.")
         }
+        var ports = ["\(PodPort.agent)/http", "\(PodPort.inference)/http", PodSSH.port]
+        if request.exposesComfy { ports.append("\(CockpitPodInventory.port)/http") }
         var payload: JSONObject = [
             "name": .string(request.name), "templateId": .string(request.templateID),
             "cloud": .string(request.offer.cloud.rawValue),
@@ -296,7 +299,7 @@ struct RunPodProvider: GPUProvider {
                 "minRamPerGpu": .int(60),
             ]),
             "disk": .int(50),
-            "ports": .array(["\(PodPort.agent)/http", "\(PodPort.inference)/http", PodSSH.port].map(JSONValue.string)),
+            "ports": .array(ports.map(JSONValue.string)),
             "env": .object(JSONObject(
                 request.env.sorted { $0.key < $1.key }.map { ($0.key, JSONValue.string($0.value)) }
             )),

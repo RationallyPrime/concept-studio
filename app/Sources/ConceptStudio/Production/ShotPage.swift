@@ -181,8 +181,8 @@ struct ShotPage: View {
         let rental = session.compute.rental
         return ShotLivePrompt(
             job: jobs.first(where: { $0.state.occupiesGPU }),
-            podID: rental.receipt?.id,
-            server: rental.readyURL
+            podID: rental.renderLease?.id,
+            server: rental.renderLease?.endpoint
         )
     }
 
@@ -351,7 +351,7 @@ struct ShotPage: View {
                     frozen,
                     sceneID: scene.id,
                     in: project,
-                    budget: session.compute.rental.spendingLimit
+                    budget: session.compute.rental.renderLease?.cap ?? session.compute.rental.spendingLimit
                 )
             } catch is CancellationError {
                 throw CancellationError()
@@ -360,7 +360,7 @@ struct ShotPage: View {
                 throw error
             }
             session.message = "Queued \(draft.takeCount) takes for \(shot.name)."
-            if session.compute.rental.readyURL == nil, !session.compute.rental.mayBeBilling {
+            if session.compute.rental.renderLease == nil, !session.compute.rental.mayBeBilling {
                 session.showRenderQuote = true
                 session.workspace = .compute
             } else { session.compute.jobs.ready() }

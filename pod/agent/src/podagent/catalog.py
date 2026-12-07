@@ -1,6 +1,6 @@
 """The service catalog: fixed argv builders over validated params (POD-SPEC §3, §4.1).
 
-Fourteen services, one ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
+One ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
 passes two checks before anything is built:
 
 1. ``spec.params_model.model_validate(raw)``: shape, patterns and ranges, including the rules
@@ -280,6 +280,11 @@ class ServiceParams(BaseModel):
             if data.get(key):
                 data[key] = "***"
         return data
+
+
+class ComfyParams(ServiceParams):
+    run_id: str = Field(pattern=RUN_ID_PATTERN)
+    hf_token: Secret = None
 
 
 class VllmParams(ServiceParams):
@@ -1309,6 +1314,7 @@ class ServiceSpec:
     run_id: Callable[[ServiceParams], str | None]
     # Every service declares the runtime and entrypoints its image must carry.
     available: Callable[[Paths], bool]
+    capabilities: tuple[str, ...] = ()
     # Extra arguments when the pod sends traces to Logfire (telemetry.py); only vLLM exports its own.
     telemetry_args: Callable[[Telemetry], list[str]] = lambda _telemetry: []
     # The 409 message when ``available`` is false: what the person can do about it.
@@ -1774,6 +1780,20 @@ CATALOG: dict[str, ServiceSpec] = {
         missing="This computer's image has no {name}. Rent the computer with captioning "
         "(the image tag ending in -captioning) to caption on its GPU.",
     ),
+    "comfy": ServiceSpec(
+        name="comfy",
+        params_model=ComfyParams,
+        gpus=(1, 1),
+        port=8188,
+        argv=lambda _params, _gpus, paths: [str(paths.prefix / "render/start-comfy.sh")],
+        cwd=_workspace,
+        log_path=_logs("comfy"),
+        env=_hf_env,
+        prepare=_noop_prepare,
+        run_id=_params_run_id,
+        available=availability.comfy,
+        capabilities=("comfy", "finishing"),
+    ),
     "tensorboard": ServiceSpec(
         name="tensorboard",
         params_model=TensorboardParams,
@@ -1799,6 +1819,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="aitoolkit"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "aitoolkit"),
+        capabilities=("trainer-aitoolkit",),
     ),
     "trainer-ltx": ServiceSpec(
         name="trainer-ltx",
@@ -1812,6 +1833,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="ltx"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "ltx"),
+        capabilities=("trainer-ltx",),
     ),
     "trainer-musubi": ServiceSpec(
         name="trainer-musubi",
@@ -1826,6 +1848,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="musubi"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "musubi"),
+        capabilities=("trainer-musubi",),
     ),
     "cleanup-datasets": ServiceSpec(
         name="cleanup-datasets",
@@ -1892,6 +1915,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=_reference_asset_prepare,
         run_id=_params_run_id,
         available=availability.reference_asset,
+        capabilities=("reference-builder",),
         missing="This image has no MiniMax H3 VAE runtime. Rent a GPU with the AI Toolkit image to build reference assets.",
     ),
     "push-lora": ServiceSpec(

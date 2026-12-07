@@ -6,23 +6,22 @@ extension StudioSession {
         let jobs = compute.jobs
         guard !busy, !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil,
               !jobs.records.contains(where: \.state.occupiesGPU),
-              let job = jobs.records.first(where: { $0.state == .waiting }), let request = job.request else { return }
+              let job = jobs.records.first(where: { $0.state == .waiting }), job.preparationFailure == nil,
+              let request = job.request else { return }
         let grant: ComputeDispatchGrant
         switch request {
         case let .render(_, _, external, _):
             if let external { grant = ComputeDispatchGrant(jobID: job.id, podID: nil, external: external) } else {
-                guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
+                guard let id = compute.rental.renderLease?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
         case .productionTake, .productionFinish:
-            guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
+            guard let id = compute.rental.renderLease?.id else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
             if job.kind != .referenceBuild, job.originPath != project?.directory.standardizedFileURL.path { return }
             guard gpu.hasRunningPod, let id = gpu.pod?.id, gpu.agentReadyAt != nil,
-                  let services = gpu.serviceInventory, !services.contains(where: {
-                      $0.active && !["tensorboard", "vllm"].contains($0.name)
-                  }) else { return }
+                  let services = gpu.serviceInventory, !services.contains(where: \.hasGPUWork) else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         }
         guard jobs.lastAutomaticAttempt != grant, jobs.permitsDispatch(grant.podID, grant.external) else { return }
@@ -106,7 +105,7 @@ extension StudioSession {
         }
         try project.checkPendingCockpitTake()
         try take.requireQuotedLease(compute.rental)
-        if compute.rental.readyURL == nil, !compute.gpu.hasRunningPod {
+        if compute.rental.renderLease == nil, !compute.gpu.hasRunningPod {
             guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
             workspace = .compute
             showRenderQuote = true
@@ -117,7 +116,14 @@ extension StudioSession {
         guardRun.computeJobs = compute.jobs
         guardRun.managedRental = compute.rental
         try guardRun.admitRender(job.id, at: endpoint, totalCeiling: take.cost.operationQuote?.budget)
-        let execution = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
+        try await guardRun.prepareRender(job.id, at: endpoint)
+        let execution = try TakeRenderer(
+            project: project,
+            sceneID: sceneID,
+            endpoint: endpoint,
+            jobs: compute.jobs,
+            compute: compute
+        )
         try await execution.submit(take, rental: compute.rental, approve: {
             try await guardRun.approveRender(job.id, at: endpoint)
         })
@@ -125,7 +131,7 @@ extension StudioSession {
 
     private func renderEndpoint(external: URL?) async throws -> URL? {
         let rental = compute.rental
-        if let endpoint = external ?? rental.readyURL { return endpoint }
+        if let endpoint = external ?? rental.renderLease?.endpoint { return endpoint }
         if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }
         if rental.inventory == nil { await rental.refreshOffers() }
         let resume = rental.receipt?.stopped == true

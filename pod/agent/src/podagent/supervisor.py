@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +42,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from . import production
 from .catalog import (
     CATALOG,
     RUN_JSON,
@@ -63,6 +64,7 @@ from .errors import (
     InvalidParams,
     NotFound,
     NotRunning,
+    SpawnFailed,
     Unavailable,
     UnknownGpu,
     WatchdogTriggered,
@@ -126,6 +128,9 @@ class ServiceState(BaseModel):
     # False when this image does not carry the service's program (vLLM on a trainer image
     # rented without captioning); a start is then refused with 409 unavailable.
     available: bool = True
+    capabilities: tuple[str, ...] = ()
+    versions: dict[str, str] = {}
+    activity: Literal["preparing", "unknown", "busy", "idle"] | None = None
     # Derived from the live catalog, never from a persisted run or image tag.
     supports_hf_token: bool = False
     refreshes_checkpoint_hf_token: bool = False
@@ -161,6 +166,7 @@ class _Run:
     proc: subprocess.Popen[bytes] | None = None
     # Protects against a double finalize when stop() and a status poll both see the exit.
     finalized: bool = True
+    comfy_answered: bool = False
     # When (monotonic) the process group was last sent SIGTERM, and whether SIGKILL went out.
     group_term_at: float | None = None
     group_killed: bool = False
@@ -241,7 +247,7 @@ class Supervisor:
         settings: Settings,
         backend: GpuBackend,
         *,
-        before_spawn: Callable[[], None] | None = None,
+        before_spawn: Callable[[str | None], None] | None = None,
     ) -> None:
         self.settings = settings
         self.backend = backend
@@ -252,7 +258,7 @@ class Supervisor:
         }
         self._last_inventory: tuple[list[GpuInfo], datetime] | None = None
 
-    def set_before_spawn(self, hook: Callable[[], None] | None) -> None:
+    def set_before_spawn(self, hook: Callable[[str | None], None] | None) -> None:
         self._before_spawn = hook
 
     def has_active_non_background_work(self, passive: frozenset[str], *, timeout_s: float) -> bool:
@@ -262,9 +268,24 @@ class Supervisor:
             for name in CATALOG:
                 if name in passive:
                     continue
-                if self._poll(name).holds_gpus():
+                if self._poll(name).holds_gpus() and self._activity(name) != "idle":
                     return True
             return False
+        finally:
+            self._lock.release()
+
+    @contextlib.contextmanager
+    def claim_handoff(self) -> Generator[bool]:
+        """Hold service admission through the policy change. Uncertain activity keeps its claim."""
+        if not self._lock.acquire(blocking=False):
+            yield False
+            return
+        try:
+            # Even an empty Comfy or vLLM queue can take another HTTP request until its process
+            # exits. The Mac releases the previous service group before transferring its budget.
+            yield not any(
+                self._poll(name).holds_gpus() for name in CATALOG if name != "tensorboard"
+            )
         finally:
             self._lock.release()
 
@@ -327,12 +348,30 @@ class Supervisor:
         """A copy of the polled state with ``available`` filled in. Call with the lock held."""
         return self._with_capabilities(self._poll(name))
 
+    def _activity(self, name: str) -> Literal["preparing", "unknown", "busy", "idle"] | None:
+        run = self._runs[name]
+        if name != "comfy" or not run.state.holds_gpus():
+            return None
+        if run.state.state != "running":
+            return "unknown"
+        busy = production.queue_busy()
+        if busy is None:
+            return "unknown" if run.comfy_answered else "preparing"
+        run.comfy_answered = True
+        return "busy" if busy else "idle"
+
     def _with_capabilities(self, state: ServiceState) -> ServiceState:
         name = state.name
+        available = self._available(name)
         return state.model_copy(
             deep=True,
             update={
-                "available": self._available(name),
+                "available": available,
+                "capabilities": CATALOG[name].capabilities if available else (),
+                "activity": self._activity(name),
+                "versions": production.versions(self.settings.paths)
+                if name == "comfy" and available
+                else {},
                 "supports_hf_token": "hf_token" in CATALOG[name].params_model.model_fields,
             },
         )
@@ -439,7 +478,7 @@ class Supervisor:
                     detail={"pid": current.pid, "state": current.state, "group_alive": True},
                 )
             if self._before_spawn is not None:
-                self._before_spawn()
+                self._before_spawn(spec.run_id(parsed) if name == "comfy" else None)
             return self._with_capabilities(self._spawn(spec, gpus, parsed))
 
     def refresh_checkpoint_hf_token(self, name: str, run_id: str, token: str) -> None:
@@ -526,8 +565,14 @@ class Supervisor:
         if spec.name.startswith("trainer-") and state.run_id:
             marker = ".export-outcome-" + secrets.token_hex(16)
             env["PODAGENT_EXPORT_MARKER"] = marker
+        # Keep an existing run's log intact until the replacement process has actually started.
+        pending_log: Path | None = None
         try:
-            opened_log = log_path.open("ab")
+            if previous_run_files and log_path.is_file():
+                pending_log = log_path.with_name(f".launch-{secrets.token_hex(16)}.log")
+                opened_log = pending_log.open("xb")
+            else:
+                opened_log = log_path.open("ab")
         except OSError:
             if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                 release_stage(paths, parsed.local_name)
@@ -551,18 +596,33 @@ class Supervisor:
         with opened_log as log_file:
             try:
                 if self._before_spawn is not None:
-                    self._before_spawn()
+                    self._before_spawn(state.run_id if spec.name == "comfy" else None)
                 log_file.truncate(0)
-                proc = subprocess.Popen(
-                    argv,
-                    cwd=str(cwd),
-                    env=env,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-            except WatchdogTriggered:
+                try:
+                    proc = subprocess.Popen(
+                        argv,
+                        cwd=str(cwd),
+                        env=env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log_file,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )
+                except OSError as error:
+                    # Only a refused exec establishes that the job never ran. Errors after
+                    # Popen returns remain uncertain to the client.
+                    message = f"could not spawn {spec.name}: {error}"
+                    log.error("%s (argv[0]=%r)", message, argv[0])
+                    if not state.run_id or spec.name == "comfy":
+                        log_file.write((message + "\n").encode())
+                    if not state.run_id:
+                        state.state = "failed"
+                        state.ended_at = _now()
+                        self._runs[spec.name] = _Run(state=state)
+                    raise SpawnFailed(message, detail={"argv0": argv[0]}) from error
+            except (WatchdogTriggered, SpawnFailed) as refusal:
+                if pending_log is not None:
+                    pending_log.unlink(missing_ok=True)
                 if checkpoint_credentials is not None:
                     checkpoint_credentials.cleanup()
                 for path, old in previous_run_files.items():
@@ -577,25 +637,19 @@ class Supervisor:
                         with STAGING_LOCK:
                             stage = upload_folder(paths, parsed.upload)
                             if stage.exists():
-                                raise WatchdogTriggered(
-                                    "Watchdog blocked the start. Original media remain in this run's "
-                                    "inputs. The newer upload stage is retained.",
+                                error_type = (
+                                    WatchdogTriggered
+                                    if isinstance(refusal, WatchdogTriggered)
+                                    else AgentError
+                                )
+                                raise error_type(
+                                    "Original media remain in this run's inputs. "
+                                    "The newer upload stage is retained.",
                                     detail={"run_id": parsed.run_id},
                                 ) from None
                             (new_run_dir / "inputs").rename(stage)
                     shutil.rmtree(new_run_dir)
                 raise
-            except OSError as error:
-                if checkpoint_credentials is not None:
-                    checkpoint_credentials.cleanup()
-                message = f"could not spawn {spec.name}: {error}"
-                log_file.write((message + "\n").encode())
-                log.error("%s (argv[0]=%r)", message, argv[0])
-                state.state = "failed"
-                state.ended_at = _now()
-                self._record_training_state(state)
-                self._runs[spec.name] = _Run(state=state)
-                raise AgentError(message, detail={"argv0": argv[0]}) from None
         state.state = "running"
         state.pid = proc.pid
         self._record_training_state(state)
@@ -606,6 +660,8 @@ class Supervisor:
             export_marker=marker,
             checkpoint_credentials=checkpoint_credentials,
         )
+        if pending_log is not None:
+            pending_log.replace(log_path)
         log.info(
             "started %s pid=%d gpus=%s",
             spec.name,
@@ -629,6 +685,8 @@ class Supervisor:
         with self._lock:
             run = self._runs[name]
             state = self._reap(run)
+            if name == "comfy" and state.holds_gpus() and self._activity(name) != "idle":
+                raise GpuBusy("Wait for an idle render queue before changing services.")
             proc = run.proc
             pgid = state.pid
             if state.state == "running" and proc is not None and pgid is not None:

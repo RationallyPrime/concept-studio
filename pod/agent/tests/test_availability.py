@@ -265,6 +265,33 @@ def test_fake_mode_still_exposes_all_simulated_services(settings: Settings) -> N
     sup = Supervisor(settings, FakeBackend(2))
     try:
         assert all(state.available for state in sup.states())
-        assert len(sup.states()) == len(CATALOG) == 14
+        assert len(sup.states()) == len(CATALOG) == 15
     finally:
         sup.shutdown()
+
+
+def test_production_services_report_installed_components(image: Paths, settings: Settings) -> None:
+    base(image)
+    install(image, "aitoolkit")
+    for path in ("render/start-comfy.sh", "render-venv/bin/python"):
+        put(image.prefix / path, executable=True)
+    for path in (
+        "render/pod_watchdog.py",
+        "ComfyUI/main.py",
+        "ComfyUI/custom_nodes/ComfyUI-H3Forge/__init__.py",
+        "ComfyUI/custom_nodes/ComfyUI-MMH3-ClipLoops/production.py",
+    ):
+        put(image.prefix / path)
+    (image.prefix / "render/versions.json").write_text('{"ComfyUI":"fixture-revision"}')
+    sup = Supervisor(replace(settings, fake_gpus=None), FakeBackend(1))
+    states = sup.states()
+    assert {cap for state in states for cap in state.capabilities} == {
+        "trainer-aitoolkit",
+        "reference-builder",
+        "comfy",
+        "finishing",
+    }
+    assert sup.state("comfy").versions == {"ComfyUI": "fixture-revision"}
+    (image.prefix / "render/start-comfy.sh").unlink()
+    assert not sup.state("comfy").available
+    assert not sup.state("comfy").capabilities

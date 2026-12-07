@@ -10,18 +10,21 @@ struct TakeRenderer {
     let endpoint: URL
     let jobs: ComputeJobList
     let client: CockpitComfyClient
+    let compute: ComputeService?
 
     init(
         project: ProductionProject,
         sceneID: String,
         endpoint: URL,
         jobs: ComputeJobList,
+        compute: ComputeService? = nil,
         session: URLSession = .shared
     ) throws {
         self.project = project
         self.sceneID = sceneID
         self.endpoint = endpoint
         self.jobs = jobs
+        self.compute = compute
         client = try CockpitComfyClient(baseURL: endpoint, session: session)
     }
 
@@ -35,16 +38,19 @@ struct TakeRenderer {
         do {
             take.execution.state = .preparing
             take.execution.podID = admission.podID
-            take.execution.hardware = rental?.receipt?.gpuID
+            let lease = rental?.renderLease
+            take.execution.hardware = lease?.gpuID
+            take.execution.imageDigest = lease?.imageDigest
+            take.execution.componentVersions = lease?.componentVersions
             take.execution.server = endpoint
-            take.cost.approvedHourlyRate = rental?.receipt?.approvedRate
+            take.cost.approvedHourlyRate = lease?.rate
             take.cost.authorizedCeiling = admission.ceiling
             try project.saveTake(take, sceneID: sceneID)
             try take.requireQuotedLease(rental)
             if take.operationTitle != nil {
                 guard let quote = take.cost.operationQuote, quote.podID == admission.podID,
                       let ceiling = admission.ceiling, ceiling <= quote.budget,
-                      rental?.readyURL == endpoint, admission.externalEndpoint == nil else {
+                      rental?.renderLease?.endpoint == endpoint, admission.externalEndpoint == nil else {
                     throw StudioError.message("Review this job’s pod and ceiling in Compute.")
                 }
                 try await client.checkProductionGraph(take)
@@ -63,7 +69,7 @@ struct TakeRenderer {
             }
             try take.requireQuotedLease(rental)
             if let rental {
-                guard rental.readyForManagedRender(endpoint), rental.receipt?.id == admission.podID else {
+                guard rental.readyForManagedRender(endpoint), rental.renderLease?.id == admission.podID else {
                     throw StudioError.message("The approved render lease changed during staging.")
                 }
             }
@@ -177,8 +183,17 @@ struct TakeRenderer {
         take.execution.failure = failure
         take.execution.state = failure == nil ? .done : .failed
         if take.execution.observedCompletionAt != nil { take.execution.deliveredAt = Date() }
-        if let start = take.execution.remoteStartedAt, let end = take.execution.remoteFinishedAt, end >= start,
-           let rate = take.cost.approvedHourlyRate {
+        if take.execution.imageDigest != nil {
+            if let spend = combinedSpend(for: take),
+               let baseline = jobs.records.first(where: { $0.id == take.id })?.baseline {
+                take.cost.gpuCost = max(0, spend - baseline)
+                take.cost.basis = "Estimated lease spend from preparation through delivery, including service changes."
+            } else {
+                take.cost.gpuCost = nil
+                take.cost.basis = "The full charged interval could not be verified. See the lease spend in Compute."
+            }
+        } else if let start = take.execution.remoteStartedAt, let end = take.execution.remoteFinishedAt, end >= start,
+                  let rate = take.cost.approvedHourlyRate {
             take.cost.gpuCost = end.timeIntervalSince(start) * rate / 3600
             take.cost.basis = "Estimated from ComfyUI execution timestamps and the approved hourly rate."
         }
@@ -189,6 +204,31 @@ struct TakeRenderer {
             detail: failure ?? "Take saved in the project.",
             executionCost: take.cost.gpuCost
         )
+    }
+
+    private func combinedSpend(for take: TakeRecord) -> Double? {
+        compute?.gpu.observedProductionSpend(for: jobs.records.first { $0.id == take.id })
+    }
+
+    private func download(_ file: CockpitComfyMovie, for take: TakeRecord, to destination: URL) async throws {
+        guard let digest = take.execution.imageDigest, let compute else {
+            return try await client.download(file, to: destination)
+        }
+        let gpu = compute.gpu
+        guard let id = take.execution.podID, gpu.pod?.id == id, gpu.hasRunningPod, gpu.verifiedPodOnCurrentAccount,
+              gpu.verifiedPodImage?.components(separatedBy: "@").last == digest,
+              let agent = gpu.agent as? PodAgentClient else {
+            throw StudioError.message("Restore this take’s original GPU and disk to collect its files.")
+        }
+        let part = destination.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).download")
+        defer { try? FileManager.default.removeItem(at: part) }
+        try await agent.downloadComfyOutput(file, to: part)
+        try Task.checkCancellation()
+        guard gpu.pod?.id == id, gpu.verifiedPodOnCurrentAccount,
+              try (part.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) > 0 else {
+            throw StudioError.message("Could not verify the output on this take’s original disk.")
+        }
+        try FileManager.default.moveItem(at: part, to: destination)
     }
 
     private func collect(_ take: inout TakeRecord, files: [CockpitComfyMovie], failure: String?) async throws {
@@ -213,10 +253,10 @@ struct TakeRenderer {
                 // Replace a damaged local download only after the new download succeeds.
                 let replacement = folder.appendingPathComponent(".\(UUID().uuidString).\(ext)")
                 defer { try? FileManager.default.removeItem(at: replacement) }
-                try await client.download(file, to: replacement)
+                try await download(file, for: take, to: replacement)
                 _ = try FileManager.default.replaceItemAt(destination, withItemAt: replacement)
             } else if !FileManager.default.fileExists(atPath: destination.path) {
-                try await client.download(file, to: destination)
+                try await download(file, for: take, to: destination)
             }
             let isMovie = CockpitComfyClient.isMovie(file.filename)
             let media = isMovie ? try? await TakeMedia.measure(destination) : nil

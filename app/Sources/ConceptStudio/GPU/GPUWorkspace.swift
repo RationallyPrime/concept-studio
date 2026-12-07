@@ -84,6 +84,7 @@ final class GPUWorkspace {
     }
 
     var plan: TrainingPlan?
+    var productionTemplate = PodTemplates.acceptedProduction
     var serviceInventory: [AgentService]?
     var lastServiceReportAt: Date?
     var agentReadyAt: Date?
@@ -405,7 +406,7 @@ extension GPUWorkspace {
         captureRunProgress()
         if var saved, let pod {
             saved.pod = pod
-            saved.trainer = trainer
+            if !hasProductionReceipt { saved.trainer = trainer }
             saved.runID = runID
             saved.idleMinutes = idleMinutes
             saved.keepsRunningWhenIdle = keepsRunningWhenIdle

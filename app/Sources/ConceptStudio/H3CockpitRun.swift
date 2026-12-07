@@ -173,6 +173,7 @@ final class H3CockpitRun {
             // Persist the attempt before the POST. A reopened project can see it while the reply is in flight.
             let id = try queueRender()
             try admitRender(id, at: url)
+            let lease = managedRental?.readyForManagedRender(url) == true ? managedRental?.renderLease : nil
             let attempt = CockpitReceipt(
                 takeID: id,
                 server: url,
@@ -181,7 +182,8 @@ final class H3CockpitRun {
                     .objectValue?["validate_only"]?.boolValue,
                 notify: prompt["87"]?.objectValue?["inputs"]?
                     .objectValue?["browser_notification"]?.boolValue,
-                chime: prompt["87"]?.objectValue?["inputs"]?.objectValue?["sound"]?.boolValue
+                chime: prompt["87"]?.objectValue?["inputs"]?.objectValue?["sound"]?.boolValue,
+                imageDigest: lease?.imageDigest, componentVersions: lease?.componentVersions
             )
             do { try save(attempt) } catch {
                 try updateRender(id, .failed, detail: error.localizedDescription)
@@ -194,12 +196,13 @@ final class H3CockpitRun {
                     await H3CockpitCompletion.prepareNotifications(enabled: attempt.notify == true)
                 }
                 do {
+                    try await self.prepareRender(id, at: url)
                     try await self.approveRender(id, at: url)
                     try Task.checkCancellation()
                     try self.updateRender(id, .unknown, detail: "Waiting for ComfyUI to confirm.")
                 } catch {
                     try self.removeReceipt()
-                    try self.updateRender(id, .failed, detail: error.localizedDescription)
+                    try self.failUnsubmittedRender(id, error: error)
                     throw error
                 }
                 let submission: CockpitSubmission

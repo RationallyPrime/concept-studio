@@ -46,6 +46,7 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var budget: Double?
     var ceiling: Double?
     var baseline: Double?
+    var preparationFailure: String?
     var cost: Double?
     var startedAt: Date?
     var finishedAt: Date?
@@ -241,7 +242,9 @@ final class ComputeJobList {
 
     func dispatch(_ id: UUID, podID: String?, external: URL? = nil, ceiling: Double?, spend: Double?) throws {
         guard var job = records.first(where: { $0.id == id }), job.state == .waiting,
-              podID != nil || external != nil, permitsDispatch(podID, external) else {
+              podID != nil || external != nil, permitsDispatch(podID, external),
+              scheduledOn == nil || scheduledOn == ComputeDispatchGrant(jobID: id, podID: podID, external: external)
+        else {
             throw StudioError.message("This job is waiting for a compatible GPU in Compute.")
         }
         guard !records.contains(where: \.state.occupiesGPU),
@@ -250,15 +253,36 @@ final class ComputeJobList {
         }
         guard let destination = job.bookmark else { throw StudioError.message("Open the job’s original folder.") }
         _ = try resolveBookmark(destination)
-        if let ceiling, let spend, spend >= ceiling {
+        let retry = job.podID == podID && podID != nil && job.baseline != nil
+        let applied = retry ? [ceiling, job.ceiling].compactMap(\.self).min() : ceiling
+        if let spend, let applied, spend >= applied {
             throw StudioError.message("This job needs a new spending approval before it can start.")
         }
         job.podID = podID
         job.externalEndpoint = external
-        job.ceiling = ceiling
-        job.baseline = spend
-        job.startedAt = Date()
+        job.ceiling = applied
+        if !retry {
+            job.baseline = spend
+            job.startedAt = Date()
+        }
+        job.preparationFailure = nil
         job.state = .preparing
+        try store(job)
+    }
+
+    /// Only before prompt submission. Retain the absolute ceiling and original spend observation across retries.
+    func waitAfterPreparation(
+        _ id: UUID, podID: String, reason: String, spend: Double?, refusedStartDetail: String? = nil
+    ) throws {
+        guard var job = records.first(where: { $0.id == id }), job.podID == podID,
+              job.state == (refusedStartDetail == nil ? .preparing : .unknown) else {
+            return
+        }
+        lastAutomaticAttempt = ComputeDispatchGrant(jobID: id, podID: podID, external: nil)
+        job.state = .waiting
+        if let refusedStartDetail { job.detail = refusedStartDetail }
+        job.preparationFailure = reason
+        job.cost = spend.flatMap { observation in job.baseline.map { max(0, observation - $0) } }
         try store(job)
     }
 
@@ -272,6 +296,10 @@ final class ComputeJobList {
     ) throws {
         guard var job = records.first(where: { $0.id == id }) else { return }
         if [.done, .failed, .retained].contains(job.state), state.occupiesGPU { return }
+        // An intermediate cost is only a partial observation. Leave an unmeasured final render total unknown.
+        if job.kind == .render, [.done, .failed].contains(state), state != job.state, spend == nil {
+            job.cost = executionCost
+        }
         job.state = state
         if let remoteID { job.remoteID = remoteID }
         job.detail = detail
@@ -353,7 +381,7 @@ final class ComputeJobList {
     func settleTraining(_ result: TrainingResult, podID: String?, spend: Double?) throws {
         guard let job = records.last(where: {
             $0.kind == .training && $0.remoteID == result.runID && $0.podID == podID
-        }) else { return }
+        }), job.state != .waiting else { return }
         let state: ComputeJob.State = switch result.state {
         case .training: .running
         case .pending: .collecting

@@ -155,7 +155,7 @@ extension GPUWorkspace {
             message = "Your cloud GPU is connected and ready. "
                 + "Its cost is visible below; you can stop it at any time."
         }
-        let active = services.contains { $0.active && !["tensorboard", "vllm"].contains($0.name) }
+        let active = services.contains { $0.hasGPUWork }
         if active { lastActivity = Date() }
         updateTrainingService(services)
         refreshCheckpointHubCredential(services, agent: agent, startRevision: startRevision)
@@ -170,6 +170,9 @@ extension GPUWorkspace {
 
     private func stopIfIdle(startRevision: Int) async {
         guard startRevision == agentStartRevision, hasRunningPod, agentReadyAt != nil,
+              !isProductionLease ||
+              (refreshFailureMessage == nil && serviceInventory?.contains(where: \.hasGPUWork) == false
+                  && activeComputeServiceJob?.state.occupiesGPU != true),
               !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !hasPendingOutputsCustody,
               Date().timeIntervalSince(lastActivity) >= Double(Self.normalizedIdleMinutes(idleMinutes) * 60)
         else { return }

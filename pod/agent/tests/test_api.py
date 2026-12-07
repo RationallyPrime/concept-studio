@@ -43,6 +43,9 @@ VLLM_SECRET = "super-secret-key-000"
 HF_SECRET = "hf_secret_value_123"
 
 STATE_KEYS = {
+    "activity",
+    "capabilities",
+    "versions",
     "name",
     "state",
     "pid",

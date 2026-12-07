@@ -267,13 +267,14 @@ extension GPUWorkspace {
     }
 
     private func chooseTrainingPair(_ neededRow: ModelRow) {
-        guard !hasRunningPod || trainer == neededRow.trainer else {
+        guard !hasRunningPod || isProductionLease || trainer == neededRow.trainer else {
             message = "This cloud GPU has a different trainer. Stop and remove it before choosing this model."
             return
         }
         // The rental filter used the current model's GPU floor; a running computer may not meet a higher one.
         // Rows that verify memory on the pod check the actual GPU before training instead.
-        guard !hasRunningPod || neededRow.gpu.verifyOnPod || neededRow.gpu.minVRAMGB <= rentedGPUMemoryGB else {
+        guard !hasRunningPod || isProductionLease || neededRow.gpu.verifyOnPod || neededRow.gpu
+            .minVRAMGB <= rentedGPUMemoryGB else {
             message = "\(neededRow.shortName) needs at least \(neededRow.gpu.minVRAMGB) GB of graphics memory "
                 + "on each GPU, more than the rented GPU has. Stop and remove it before choosing this model."
             return

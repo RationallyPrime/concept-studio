@@ -88,6 +88,7 @@ struct SceneFinish: Codable, Equatable {
                   finish.targetWidth == Int(sourceSize.width) * settings.scale,
                   finish.targetHeight == Int(sourceSize.height) * settings.scale,
                   attempt.execution.podID == quote.podID, attempt.cost.operationQuote?.lease == quote.lease,
+                  attempt.cost.operationQuote?.combinedStart == quote.combinedStart,
                   let start = attempt.execution.remoteStartedAt, let end = attempt.execution.remoteFinishedAt,
                   end > start else { return nil }
             return end.timeIntervalSince(start)

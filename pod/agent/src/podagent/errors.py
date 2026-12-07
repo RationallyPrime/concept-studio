@@ -73,6 +73,12 @@ class AgentError(Exception):
         return {"error": {"code": self.code, "message": self.message, "detail": self.detail}}
 
 
+class SpawnFailed(AgentError):
+    """The supervisor could not launch the executable and rolled back admission."""
+
+    status, code = 500, "spawn_failed"
+
+
 class BadRequest(AgentError):
     status, code = 400, "bad_request"
 

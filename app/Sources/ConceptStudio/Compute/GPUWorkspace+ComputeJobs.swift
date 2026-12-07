@@ -29,15 +29,16 @@ extension GPUWorkspace {
         }
         job.budget = job.budget ?? runBudget ?? self.runBudget
         job.request = request
+        let needsSwap = kind == .training ? needsTrainingImageSwap : needsAgentImageSwap
         if job.inputDigests == nil, let request, !request.inputFiles.isEmpty,
-           needsTrainingImageSwap || computeJobs.records
+           needsSwap || computeJobs.records
                .contains(where: { $0.state.occupiesGPU || $0.state == .waiting }) {
             job.inputDigests = try await request.inputDigests(in: folder)
         }
         job.detail = detail
-        job.remoteID = remoteID
+        job.remoteID = job.remoteID ?? remoteID
         job = try computeJobs.enqueue(job, in: folder)
-        if needsTrainingImageSwap, let compute {
+        if needsSwap, let compute {
             if computeJobs.scheduledOn != nil { throw ComputeJobWaiting() }
 
             if offers.isEmpty { await refreshOffers() }
@@ -52,11 +53,14 @@ extension GPUWorkspace {
             ceiling: ceiling,
             spend: baseline
         )
+        if hasProductionReceipt, let compute, let id = pod?.id {
+            try await compute.prepareProductionService(jobID: job.id, podID: id, render: false)
+        }
         return job.id
     }
 
     var nextTrainingID: String {
-        computeJobs?.records.first { $0.kind == .training && $0.state == .waiting &&
+        computeJobs?.records.first { $0.kind == .training && $0.state == .waiting && $0.detail.isEmpty &&
             $0.originPath == projectFolder?.standardizedFileURL.path
         }?.remoteID
             ?? "concept-" + UUID().uuidString.prefix(12).lowercased()
@@ -118,12 +122,16 @@ extension GPUWorkspace {
     }
 
     var needsTrainingImageSwap: Bool {
+        needsAgentImageSwap || (isProductionLease && !isH3Training)
+    }
+
+    var needsAgentImageSwap: Bool {
         compute?.rental.mayBeBilling == true && !hasRunningPod
     }
 
     func confirmAvailableComputeServices(_ services: [AgentService]) throws {
         if computeJobs != nil,
-           let service = services.first(where: { $0.active && !["tensorboard", "vllm"].contains($0.name) }) {
+           let service = services.first(where: { $0.hasGPUWork }) {
             throw StudioError
                 .message("The pod is running " + service.name + ". Let it finish before starting this job.")
         }
@@ -141,6 +149,41 @@ extension GPUWorkspace {
               let ceiling = job.ceiling, let applied = watchdogStatus?.budgetUSD,
               applied <= ceiling + 0.0001 else {
             throw StudioError.message("The pod has not confirmed the spending and idle protection for this job.")
+        }
+    }
+
+    /// Keep an ambiguous POST in recovery. Only an explicit pre-spawn refusal may reopen this slot.
+    func startComputeService(
+        _ service: String, agent: any PodAgent, gpus: [Int], params: JSONObject, job id: UUID?,
+        previousRun: TrainingRun? = nil
+    ) async throws {
+        let job = computeJobs?.records.first { $0.id == id }
+        let revision = agentStartRevision
+        try updateComputeJob(id, .unknown, detail: "Waiting for " + service + " to confirm.")
+        do {
+            try await agent.start(service, gpus: gpus, params: params)
+        } catch let refusal as AgentStartRefused {
+            try requireCurrentAgentStart(revision)
+            guard isProductionLease, let computeJobs, let job, let podID = job.podID, podID == pod?.id,
+                  computeJobs.records.first(where: { $0.id == id })?.state == .unknown else { throw refusal }
+            try computeJobs.waitAfterPreparation(
+                job.id, podID: podID, reason: refusal.reason, spend: observedProductionSpend(on: podID),
+                refusedStartDetail: job.detail
+            )
+            if job.kind == .training, result?.runID == job.remoteID {
+                // A resumed run keeps its already collected checkpoint and original run record.
+                if let previousRun, let index = runHistory.firstIndex(where: { $0.runID == previousRun.runID }) {
+                    runHistory[index] = previousRun
+                    result = previousRun.result
+                } else {
+                    result?.state = .failed
+                }
+                trainingState = "Waiting to start"
+                saveProjectRecord()
+                persist()
+                persistResult()
+            }
+            throw refusal
         }
     }
 
@@ -164,14 +207,21 @@ extension GPUWorkspace {
 
     /// Completion can arrive while another adapter (or the Launcher) is selected. In that case
     /// update only the originating run/result entries, preserving that folder’s other settings.
-    func saveDeliveredResult(_ delivered: TrainingResult, to origin: URL?) throws {
+    func saveDeliveredResult(_ delivered: TrainingResult, to origin: URL?, checkpoint: RunFile? = nil) throws {
         guard let origin else { return }
         if origin.standardizedFileURL == projectFolder?.standardizedFileURL {
-            guard saveProjectRecord() else { throw StudioError.message(message) }
+            let index = runHistory.firstIndex { $0.runID == delivered.runID }
+            let previous = index.flatMap { runHistory[$0].retrievedCheckpoint }
+            if let index, let checkpoint { runHistory[index].retrievedCheckpoint = checkpoint }
+            guard saveProjectRecord() else {
+                if let index { runHistory[index].retrievedCheckpoint = previous }
+                throw StudioError.message(message)
+            }
         } else {
             var record = ProjectTrainingRecord.load(from: origin)
             guard let index = record.runs.firstIndex(where: { $0.runID == delivered.runID })
             else { throw StudioError.message("The training record is missing from its original project.") }
+            if let checkpoint { record.runs[index].retrievedCheckpoint = checkpoint }
             record.runs[index].result = delivered
             record.runs[index].localFolder = delivered.savedFolder
             if let active = saved?.run, active.runID == delivered.runID {

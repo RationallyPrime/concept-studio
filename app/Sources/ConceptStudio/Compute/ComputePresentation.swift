@@ -111,7 +111,7 @@ extension ComputeService {
             state: .unknown, detail: "billing may continue",
             gpuName: pod?.gpu.id ?? gpu.saved?.trainer, podID: pod?.id,
             rate: gpu.saved?.hourlyRate, spent: gpu.elapsedCost, boundedEstimate: gpu.unconfirmedSpendReserve > 0,
-            cap: gpu.desiredWatchdogPolicy?.budgetUSD ?? gpu.saved?.budget,
+            cap: effectiveTrainingCap(report),
             started: gpu.saved?.started, agentAt: gpu.lastServiceReportAt ?? gpu.saved?.lastServiceReportAt,
             providerAt: gpu.saved?.offlineGPUCharges?.firstStoppedAt ?? gpu.saved?.lastObservedRunningAt,
             idlePolicy: gpu.keepsRunningWhenIdle ? "Keep running when idle" : "After \(idle) min with nothing to do",
@@ -134,7 +134,7 @@ extension ComputeService {
         } else if let contact = gpu.lastServiceReportAt,
                   now.timeIntervalSince(contact) <= Double(GPUWorkspace.monitorIntervalSeconds * 3),
                   gpu.refreshFailureMessage == nil, let services = gpu.serviceInventory {
-            if let active = services.first(where: { $0.active && !["tensorboard", "vllm"].contains($0.name) }) {
+            if let active = services.first(where: { $0.hasGPUWork }) {
                 receipt.state = .running
                 receipt.detail = GPUWorkspace.serviceTitles[active.name] ?? active.name
                 if let job = jobs.records.last(where: { $0.podID == pod?.id && $0.remoteID == active.runID }) {
@@ -148,6 +148,13 @@ extension ComputeService {
             }
         }
         return receipt
+    }
+
+    private func effectiveTrainingCap(_ report: PodWatchdogStatus?) -> Double? {
+        let desired = gpu.desiredWatchdogPolicy?.budgetUSD ?? gpu.saved?.budget
+        guard gpu.isProductionLease, report?.armed == true, report?.podID == gpu.pod?.id,
+              let applied = report?.budgetUSD else { return desired }
+        return min(desired ?? applied, applied)
     }
 
     private func renderPresentation(at now: Date) -> ComputePresentation {

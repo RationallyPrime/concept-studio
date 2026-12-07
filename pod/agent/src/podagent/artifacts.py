@@ -180,6 +180,14 @@ def _real_file(root: Path | None, parts: list[str], missing: NotFound) -> Path:
     return real
 
 
+def resolve_comfy_output(workspace: Path, subfolder: str, filename: str) -> Path:
+    if "/" in filename:
+        raise Validation("Supply the Comfy output filename separately from its subfolder.")
+    parts = _check_relative(f"{subfolder}/{filename}" if subfolder else filename, "Comfy output")
+    missing = NotFound("The named render output is unavailable on this volume.")
+    return _real_file(workspace.resolve(), ["outputs", "output", *parts], missing)
+
+
 def resolve_run_file(run_id: str, run_dir: Path, relative: str) -> Path:
     """The real path of output file ``relative``; ``Validation`` or ``NotFound`` otherwise."""
     parts = _check_relative(relative, "output directory")
