@@ -36,7 +36,7 @@ struct FaceMappingControls: View {
                     }
                     if session.personReferences.count < peopleCount {
                         Button("Choose reference photos in Concepts") { session.step = .concepts }
-                            .buttonStyle(.link)
+                            .buttonStyle(.link).foregroundStyle(StudioStyle.accent)
                     }
                     ForEach(session.faceReferenceWarnings.keys.sorted(), id: \.self) { trigger in
                         if let warnings = session.faceReferenceWarnings[trigger], !warnings.isEmpty {
@@ -51,7 +51,9 @@ struct FaceMappingControls: View {
                             .font(.callout).foregroundStyle(StudioStyle.supportingText)
                         HStack {
                             Link("SFace by OpenCV Zoo", destination: SFaceRecognizer.modelPage)
+                                .foregroundStyle(StudioStyle.accent)
                             Link("Apache 2.0 license", destination: SFaceRecognizer.licenseURL)
+                                .foregroundStyle(StudioStyle.accent)
                         }.font(.caption)
                         if !session.faceReviewIDs.isEmpty {
                             Text("\(session.faceReviewIDs.count) samples need face review").font(.callout)
@@ -63,7 +65,7 @@ struct FaceMappingControls: View {
                                         } label: {
                                             Text(id + " · " + (session.faceRecognitionResults[id]?.mappingBand.title
                                                     ?? "Not checked"))
-                                        }.buttonStyle(.link)
+                                        }.buttonStyle(.link).foregroundStyle(StudioStyle.accent)
                                     }
                                 }
                             }.frame(maxHeight: 100)

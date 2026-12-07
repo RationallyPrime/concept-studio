@@ -68,11 +68,13 @@ struct OpenRouterSettingsSection: View {
                 }
                 HStack(spacing: 16) {
                     Link("OpenRouter credits", destination: URL(string: "https://openrouter.ai/settings/credits")!)
+                        .foregroundStyle(StudioStyle.accent)
                         .help("Opens the OpenRouter credits page; this app buys nothing.")
-                    Link("Key settings", destination: connection.keySettingsURL)
+                    Link("Key settings", destination: connection.keySettingsURL).foregroundStyle(StudioStyle.accent)
                         .help("Opens this key’s settings to change its limit or revoke it.")
                     if connection.keyHash != nil {
                         Link("Key request activity", destination: connection.activityURL)
+                            .foregroundStyle(StudioStyle.accent)
                             .help("Opens the request log for this key in OpenRouter.")
                     }
                 }

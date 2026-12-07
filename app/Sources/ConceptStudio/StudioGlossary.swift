@@ -40,7 +40,7 @@ struct StudioDefinitionContent: View {
                 Divider().padding(.top, 4)
                 Text("Related terms").font(.headline)
                 ForEach(term.related) { related in
-                    Button(related.title) { select(related) }.buttonStyle(.link)
+                    Button(related.title) { select(related) }.buttonStyle(.link).foregroundStyle(StudioStyle.accent)
                         .help("Read the definition of \(related.title).")
                 }
             }
@@ -48,7 +48,7 @@ struct StudioDefinitionContent: View {
                 DisclosureGroup("Sources") {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(term.sources) { source in
-                            Link(source.title, destination: source.url)
+                            Link(source.title, destination: source.url).foregroundStyle(StudioStyle.accent)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }.padding(.top, 6)

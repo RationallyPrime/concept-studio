@@ -58,7 +58,8 @@ struct AdapterLibraryView: View {
                         try session.adapterLibrary.register(directory)
                     } catch { session.errorMessage = StudioSession.describe(error) }
                 }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .keyboardShortcut(.return, modifiers: .command)
                 if session.adapterLibrary.entries.isEmpty {
                     StudioNotice("Add a folder containing job.yaml, or train an adapter to start a new one.")
                 } else {

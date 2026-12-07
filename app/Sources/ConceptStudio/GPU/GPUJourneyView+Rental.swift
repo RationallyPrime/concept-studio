@@ -83,7 +83,7 @@ extension GPUJourneyView {
                 }
                 if workspace.volumes.isEmpty, !workspace.demoMode,
                    let url = URL(string: "https://console.runpod.io/storage") {
-                    Link("Create saved storage in RunPod", destination: url)
+                    Link("Create saved storage in RunPod", destination: url).foregroundStyle(StudioStyle.accent)
                 }
                 if workspace.hasRunningPod {
                     if let storage = workspace.storage {

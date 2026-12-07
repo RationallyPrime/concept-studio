@@ -74,6 +74,7 @@ struct ShotsBlockingSheet: View {
                 .keyboardShortcut(.cancelAction)
                 Button("Block these shots") { block() }
                     .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(task != nil || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .help("Make or re-block the shots named here, as one step you can undo.")
             }

@@ -66,7 +66,7 @@ private struct SceneEditView: View {
                     if let lastExport {
                         Button("Show \(lastExport.lastPathComponent) in Finder") {
                             NSWorkspace.shared.activateFileViewerSelecting([lastExport])
-                        }.buttonStyle(.link)
+                        }.buttonStyle(.link).foregroundStyle(StudioStyle.accent)
                     }
                 }
                 .foregroundStyle(InstantPrint.ink).padding(18)

@@ -75,6 +75,8 @@ struct StudioSidebar: View {
                 }.padding(.vertical, 8)
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            // The sidebar is charcoal in both appearances; a light-appearance scroller would draw a pale track on it.
+            .environment(\.colorScheme, .dark)
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
             VStack(alignment: .leading, spacing: 2) {
                 SettingsLink { sidebarAction("Settings", symbol: "gearshape") }

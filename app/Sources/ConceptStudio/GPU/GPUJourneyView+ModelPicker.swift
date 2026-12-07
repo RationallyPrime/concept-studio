@@ -42,7 +42,7 @@ extension GPUJourneyView {
             Text(disclosure.notice).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             if let link = URL(string: disclosure.licenseURL) {
-                Link(disclosure.licenseName, destination: link).font(.callout)
+                Link(disclosure.licenseName, destination: link).font(.callout).foregroundStyle(StudioStyle.accent)
             }
             Text(disclosure.download).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)

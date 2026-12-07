@@ -157,7 +157,7 @@ struct ChatGPTModelPicker: View {
 
 struct ChatGPTUsageLink: View {
     var body: some View {
-        Link("Manage usage", destination: StudioSession.chatGPTUsageURL)
+        Link("Manage usage", destination: StudioSession.chatGPTUsageURL).foregroundStyle(StudioStyle.accent)
     }
 }
 

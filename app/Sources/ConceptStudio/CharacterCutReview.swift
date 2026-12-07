@@ -95,7 +95,7 @@ struct CharacterCutReview: View {
                 Button("Use original") { advance(input: input, cut: nil) }
                     .disabled(preview == nil && errorText.isEmpty)
                 Button("Approve cutout") { advance(input: input, cut: preview) }
-                    .buttonStyle(.borderedProminent).disabled(preview == nil)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint).disabled(preview == nil)
             }
         }
         .padding(24).frame(width: 720)

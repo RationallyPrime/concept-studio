@@ -184,7 +184,9 @@ struct ShotsTimelineView: View {
                 .gesture(markGesture(mark, mode: .stretch, geometry: geometry))
                 .help("Drag to stretch the hold")
         }
-        .background(store.selection == mark.selection ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.12))
+        .background(
+            store.selection == mark.selection ? InstantPrint.developer.opacity(0.35) : Color.primary.opacity(0.12)
+        )
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.3)))
         .offset(x: start)
@@ -226,7 +228,7 @@ struct ShotsTimelineView: View {
     }
 
     private func playhead(geometry: ShotsTimelineGeometry) -> some View {
-        Rectangle().fill(Color.accentColor).frame(width: 2)
+        Rectangle().fill(StudioStyle.accent).frame(width: 2)
             .offset(x: geometry.position(atTime: FrameGrid.time(ofFrame: store.playhead)))
     }
 

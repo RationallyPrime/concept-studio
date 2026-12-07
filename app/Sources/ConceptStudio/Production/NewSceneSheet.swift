@@ -76,6 +76,7 @@ struct NewSceneSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .disabled(session.busy || selection == nil || name.trimmingCharacters(in: .whitespacesAndNewlines)
                     .isEmpty)
             }

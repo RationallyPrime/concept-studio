@@ -81,7 +81,7 @@ struct ConceptStudioApp: App {
         }
         Settings { StudioSettingsView(session: session).disclosureGroupStyle(StudioDisclosureStyle()) }
         Window("ConceptStudio Help", id: "help") {
-            StudioHelpView().disclosureGroupStyle(StudioDisclosureStyle())
+            StudioHelpView().disclosureGroupStyle(StudioDisclosureStyle()).tint(StudioStyle.accent)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     ComputeWindowFooter(session: session, context: "Help") { openWindow(id: "studio") }
                 }
