@@ -12,11 +12,15 @@ extension ProductionProject {
         edit original: SceneEdit,
         placements: [SceneEdit.Placement]
     ) throws {
+        var updated = original
+        updated.placements = placements
+        try saveEdit(updated, replacing: original, for: sceneID)
+    }
+
+    @MainActor func saveEdit(_ updated: SceneEdit, replacing original: SceneEdit, for sceneID: SceneID) throws {
         guard try edit(for: sceneID) == original else {
             throw StudioError.message("The scene changed. Review the current edit and try again.")
         }
-        var updated = original
-        updated.placements = placements
         try AtomicFile.write(JSONEncoder().encode(updated), to: editURL(for: sceneID))
     }
 
@@ -44,6 +48,7 @@ extension ProductionProject {
             }
             var item = source.placement(placement, name: shot?.name ?? placement.shotID)
             if let attempts = byPlacement[placement.placementID] {
+                let settings = placement.finish(using: edit.sceneFinish)
                 var checked = source
                 if checked.digest == nil, let file = checked.source?.url {
                     checked.digest = try? RunArtifacts.sha256(of: file)
@@ -51,14 +56,14 @@ extension ProductionProject {
                 }
                 item = resolveFinish(
                     for: item,
-                    placement: placement,
+                    settings: settings,
                     source: checked,
                     attempts: attempts,
                     sceneID: scene.id
                 )
                 if item.url != nil, item.url != source.source?.url, let finished = item.source {
                     cadence = min(cadence, finished.frameDuration)
-                    if placement.finishSettings == .upscale {
+                    if settings == .upscale {
                         canvasScale = max(canvasScale, min(
                             finished.size.width / Double(canvas.width),
                             finished.size.height / Double(canvas.height)
@@ -82,14 +87,14 @@ extension ProductionProject {
 
     private func resolveFinish(
         for original: SceneCut.Placement,
-        placement: SceneEdit.Placement,
+        settings: SceneFinish.Settings?,
         source: EditSource,
         attempts: [TakeRecord],
         sceneID: String
     ) -> SceneCut.Placement {
         var result = original
         result.finishStatus = "Finish out of date"
-        guard original.source != nil, let settings = placement.finishSettings, let id = source.takeID,
+        guard original.source != nil, let settings, let id = source.takeID,
               let output = source.output, let media = output.media,
               source.digest == output.digest else { return result }
         let expected = SceneFinish(
@@ -231,5 +236,31 @@ private struct EditSource {
             inFrame: first,
             outFrameExclusive: end
         )
+    }
+}
+
+extension SceneRowSummary {
+    /// Choice receipts contain the measured source PTS. Use the editor's trim and cut grid without opening movies.
+    static func recordedDuration(_ scene: PrevisScene, edit: SceneEdit, media: [ShotID: TakeMedia]) -> Double? {
+        guard !edit.placements.isEmpty else { return nil }
+        let timelines = media.compactMapValues { TakeReviewTiming(media: $0)?.timeline }
+        let shots = Dictionary(scene.shots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var placements: [SceneCut.Placement] = []
+        for placement in edit.placements {
+            guard let shot = shots[placement.shotID] else { return nil }
+            let chosen = edit.chosenTakeByShot[shot.id] != nil
+            let timeline = timelines[shot.id]
+            guard !chosen || timeline != nil else { return nil }
+            let source = EditSource(plannedFrames: shot.frameCount, hasChoice: chosen, timeline: timeline)
+            let item = source.placement(placement, name: shot.name)
+            guard item.issue == nil, item.range.duration.isNumeric, item.range.duration > .zero else { return nil }
+            placements.append(item)
+        }
+        return SceneCut(
+            name: scene.name,
+            size: .zero,
+            frameDuration: TakeReviewTiming.shotTime(1),
+            placements: placements
+        ).duration.seconds
     }
 }

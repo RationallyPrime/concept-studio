@@ -2,8 +2,9 @@ import AVKit
 import SwiftUI
 
 struct TakeChosenMark: View {
+    var labelAtTop = false
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: labelAtTop ? .topTrailing : .bottomTrailing) {
             GeometryReader { geometry in
                 Path { path in
                     let w = geometry.size.width, h = geometry.size.height
@@ -143,9 +144,19 @@ struct TakeReviewMarks: View {
                 let start = CGFloat(clock.marked.lowerBound) / frames * width
                 let end = CGFloat(clock.marked.upperBound) / frames * width
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(.black.opacity(0.4))
-                        .contentShape(Rectangle())
-                        .gesture(drag(width: width, apply: clock.scrub))
+                    if let reel = clock.reels.first(where: { $0.id == clock.selected }) {
+                        let cells = max(1, Int(width / 52))
+                        HStack(spacing: 1) {
+                            ForEach(0 ..< cells, id: \.self) { index in
+                                let frame = min(clock.frameCount - 1, (2 * index + 1) * clock.frameCount / (2 * cells))
+                                if let time = reel.timing.presentationTime(at: frame) {
+                                    PhotoView(url: reel.url, fill: true, time: time).clipped()
+                                } else { Color.black }
+                            }
+                        }.allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    Color.clear.contentShape(Rectangle())
+                        .gesture(drag(width: width) { clock.scrub(to: $0) })
                     Rectangle().fill(InstantPrint.developer.opacity(0.23))
                         .overlay { Rectangle().strokeBorder(InstantPrint.developer) }
                         .frame(width: end - start).offset(x: start)
@@ -153,18 +164,14 @@ struct TakeReviewMarks: View {
                     Rectangle().fill(.white).frame(width: 2)
                         .offset(x: max(0, (CGFloat(clock.frame) + 0.5) / frames * width - 1))
                         .allowsHitTesting(false)
-                    handle("I", x: start, width: width, apply: clock.markIn)
-                    handle("O", x: end - 18, width: width, apply: clock.markOut)
+                    handle("I", x: start, width: width) { clock.markIn(at: $0) }
+                    handle("O", x: end - 18, width: width) { clock.markOut(at: $0) }
                 }.coordinateSpace(name: "reviewSpan")
             }
-            .frame(height: 26)
-            Slider(
-                value: Binding(get: { Double(clock.frame) }, set: { clock.scrub(to: Int($0.rounded())) }),
-                in: 0 ... Double(max(clock.frameCount - 1, 1)),
-                step: 1
-            )
-            .disabled(clock.frameCount == 1)
+            .frame(height: 36)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel("Shot time").accessibilityValue("Frame \(clock.frame)")
+            .accessibilityAdjustableAction { clock.step($0 == .increment ? 1 : -1) }
         }
     }
 

@@ -5,36 +5,56 @@ import SwiftUI
 struct CastWorldView: View {
     @Bindable var session: StudioSession
 
+    @Environment(\.colorScheme) private var scheme
     @State private var adding = false
     @State private var importing = false
     @State private var records: [ReferenceAssetRecord] = []
     @State private var revision = 0
+    @State private var adapterStates: [UUID: String] = [:]
 
     var body: some View {
         if let project = session.production {
             HSplitView {
                 VStack(alignment: .leading, spacing: 12) {
-                    Button("Add asset…", systemImage: "plus") { adding = true }
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                    HStack {
+                        Text("Cast & World").font(.system(size: 17, weight: .bold))
+                        Spacer()
+                        CastLink("Add…") { adding = true }
+                    }
                     List(selection: $session.castSelection) {
                         ForEach(CastGroup.allCases, id: \.self) { group in
                             let assets = project.assets.filter { CastGroup(role: $0.role) == group }
                             if !assets.isEmpty {
                                 Section(group.rawValue) {
                                     ForEach(assets) { asset in
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(asset.name)
-                                            Text(status(of: asset)).font(.caption).foregroundStyle(.secondary)
+                                        HStack(spacing: 9) {
+                                            let preview = asset.pictures.first
+                                                .flatMap { try? $0.source(in: project.directory) }
+                                                ?? records.first { $0.slug == asset.slug }?.previewURL
+                                            if let preview {
+                                                PhotoView(url: preview, fill: true).frame(width: 32, height: 32)
+                                                    .clipped()
+                                            } else {
+                                                Image(systemName: "photo").frame(width: 32, height: 32)
+                                            }
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(asset.name).font(.callout.weight(.semibold))
+                                                Text(status(of: asset)).font(.caption)
+                                                    .foregroundStyle(asset.picturesNeedingCut
+                                                        .isEmpty ? AnyShapeStyle(.secondary) :
+                                                        AnyShapeStyle(scheme == .dark ? InstantPrint
+                                                            .attention : InstantPrint.attentionText))
+                                            }
                                         }.tag(asset.id)
                                     }
                                 }
                             }
                         }
-                    }.listStyle(.sidebar)
-                    Button("Bring in from another project…") { importing = true }
+                    }.listStyle(.plain).scrollContentBackground(.hidden)
+                    Divider()
+                    CastLink("Bring in from another project…") { importing = true }
                 }
-                .padding(12).frame(minWidth: 170, idealWidth: 208, maxWidth: 280, maxHeight: .infinity, alignment: .top)
+                .padding(12).frame(minWidth: 170, idealWidth: 232, maxWidth: 254, maxHeight: .infinity, alignment: .top)
                 if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
                     CastAssetPage(
                         session: session,
@@ -51,6 +71,13 @@ struct CastWorldView: View {
                         description: Text("Add a person, outfit, item, place or style for your scenes.")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .preference(key: ShotPrimaryAction.self, value: .init(
+                        title: "Add asset…",
+                        context: "Cast & World",
+                        detail: "\(project.assets.count) assets"
+                    ) {
+                        adding = true
+                    })
                 }
             }
             .task(id: revision) {
@@ -58,6 +85,19 @@ struct CastWorldView: View {
                 records = await Task.detached(priority: .userInitiated) {
                     ProjectReferenceLibrary.records(in: folder)
                 }.value
+                for id in Set(project.assets.compactMap(\.adapterID)) {
+                    guard let training = try? session.adapterLibrary.trainingRecord(for: id) else {
+                        adapterStates[id] = "Reconnect adapter"
+                        continue
+                    }
+                    switch training.latestAdapterResult?.state {
+                    case .pushed, .saved: adapterStates[id] = "Adapter ready"
+                    case .training: adapterStates[id] = "Adapter training"
+                    case .pending: adapterStates[id] = "Awaiting delivery"
+                    case .failed: adapterStates[id] = "Training failed"
+                    case nil: adapterStates[id] = "Linked adapter"
+                    }
+                }
                 if !project.assets
                     .contains(where: { $0.id == session.castSelection }) {
                     session.castSelection = project.assets.first?.id
@@ -73,9 +113,27 @@ struct CastWorldView: View {
     }
 
     private func status(of asset: ProductionAsset) -> String {
-        if asset.adapterID != nil { return "Linked adapter" }
-        if records.contains(where: { $0.slug == asset.slug }) { return "Reference built" }
-        return asset.pictures.isEmpty ? "Text only" : "\(asset.pictures.count) pictures"
+        let count = asset.picturesNeedingCut.count
+        if count > 0 { return count == 1 ? "1 picture needs work" : "\(count) pictures need work" }
+        if let id = asset.adapterID { return adapterStates[id] ?? "Linked adapter" }
+        if records.contains(where: { $0.slug == asset.slug }) { return "Reference ready" }
+        return asset.pictures.isEmpty ? "Text only" : "Reference ready"
+    }
+}
+
+struct CastLink: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: .semibold)).underline()
+        }.buttonStyle(.plain).foregroundStyle(StudioStyle.accent)
     }
 }
 
@@ -89,12 +147,12 @@ private enum CastGroup: String, CaseIterable {
 
     init(role: ReferenceAssetRole) {
         self = switch role {
-        case .character, .subject: .people
+        case .character: .people
         case .outfit: .outfits
         case .item: .items
         case .location: .places
         case .style: .styles
-        case .reference, .video, .motion, .audio: .other
+        case .subject, .reference, .video, .motion, .audio: .other
         }
     }
 }

@@ -35,12 +35,14 @@ struct ComputeJobsView: View {
                     .foregroundStyle(StudioStyle.supportingText)
                 Spacer()
                 if folder == nil {
-                    Picker("Show jobs", selection: $filter) {
+                    HStack(spacing: 0) {
                         ForEach(Filter.allCases, id: \.self) { group in
-                            Text("\(group.rawValue) \(session.compute.jobs.records.count(where: group.includes))")
-                                .tag(group)
+                            Button("\(group.rawValue) \(session.compute.jobs.records.count(where: group.includes))") {
+                                filter = group
+                            }.buttonStyle(InkSegmentStyle(selected: filter == group))
                         }
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }.padding(2).background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Show jobs")
                 }
             }
             if rows.isEmpty {
@@ -60,11 +62,19 @@ struct ComputeJobsView: View {
                         GridRow {
                             Button(job.title) { selection = selection == job.id ? nil : job.id }
                                 .buttonStyle(.plain).fontWeight(.semibold)
-                                .foregroundStyle(selection == job.id ? InstantPrint.developerButton : .primary)
+                                .underline(selection == job.id)
                                 .accessibilityLabel("Show details for \(job.title), \(job.originName)")
                                 .accessibilityAddTraits(selection == job.id ? .isSelected : [])
                             Text(job.originName).lineLimit(1).help(job.originPath)
-                            PrintStateChip(state: .other(job.state.label))
+                            VStack(alignment: .leading, spacing: 3) {
+                                PrintStateChip(state: .other(job.state.label))
+                                if let reason = job.preparationFailure ?? (job.state == .failed ? job.detail : nil),
+                                   !reason.isEmpty {
+                                    Text(reason).font(.caption).lineLimit(2).help(reason)
+                                        .foregroundStyle(InstantPrint.attentionText).padding(3)
+                                        .background(InstantPrint.attention, in: RoundedRectangle(cornerRadius: 3))
+                                }
+                            }
                             Text(duration(job))
                             Text(job.cost.map(StudioMoney.format) ?? "—")
                         }.font(.callout).monospacedDigit()

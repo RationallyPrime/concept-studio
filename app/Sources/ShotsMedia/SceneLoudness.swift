@@ -1,14 +1,16 @@
 import AVFoundation
 import Foundation
 
-public enum LoudnessTarget: String, CaseIterable, Sendable {
+public enum LoudnessTarget: String, CaseIterable, Codable, Sendable {
     case noChange = "No change"
+    case minus16 = "−16 LUFS"
     case streaming = "Streaming (−14 LUFS)"
     case broadcast = "Broadcast (−23 LUFS)"
 
     var lufs: Double? {
         switch self {
         case .noChange: nil
+        case .minus16: -16
         case .streaming: -14
         case .broadcast: -23
         }

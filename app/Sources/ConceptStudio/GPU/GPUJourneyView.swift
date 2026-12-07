@@ -20,6 +20,7 @@ struct GPUJourneyView: View {
     let step: StudioStep
     /// The journey footer already shows spend and Stop everything; the Welcome sheet does not.
     var showsSpendControls = true
+    var opensLimits = false
     @State var newBudget: Double?
     @State var keptToStart: String?
     @State var diskToRemove: DiskRemoval?
@@ -27,10 +28,11 @@ struct GPUJourneyView: View {
     @State var restartToConfirm: (id: String, amount: Double)?
     @State var recoveredPodToAcknowledge: String?
 
-    init(session: StudioSession, step: StudioStep, showsSpendControls: Bool = true) {
+    init(session: StudioSession, step: StudioStep, showsSpendControls: Bool = true, opensLimits: Bool = false) {
         self.session = session
         workspace = session.gpu
         self.step = step
+        self.opensLimits = opensLimits
         self.showsSpendControls = showsSpendControls
     }
 
@@ -52,8 +54,11 @@ struct GPUJourneyView: View {
             }
             switch step {
             case .pods:
-                ScrollView { pods.padding(.bottom, 12) }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { podsActionBar }
+                ScrollViewReader { scroll in
+                    ScrollView { pods.padding(.bottom, 12) }
+                        .onAppear { if opensLimits { scroll.scrollTo("spending", anchor: .top) } }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { podsActionBar }
             case .training:
                 ScrollView { training.padding(.bottom, 12) }
                     .safeAreaInset(edge: .bottom, spacing: 0) { trainingActionBar }

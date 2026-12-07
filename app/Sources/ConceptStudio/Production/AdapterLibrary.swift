@@ -33,10 +33,18 @@ final class AdapterLibrary {
     static let defaultURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ConceptStudio/adapters.json")
 
+    private let createBookmark: (URL) throws -> Data
+    private let resolveBookmark: (Data) throws -> (url: URL, stale: Bool)
     private let fileURL: URL
     private(set) var entries: [Entry] = []
 
-    init(fileURL: URL = AdapterLibrary.defaultURL) {
+    init(
+        fileURL: URL = AdapterLibrary.defaultURL,
+        createBookmark: @escaping (URL) throws -> Data = { try ProjectBookmark.create($0) },
+        resolveBookmark: @escaping (Data) throws -> (url: URL, stale: Bool) = { try ProjectBookmark.resolve($0) }
+    ) {
+        self.createBookmark = createBookmark
+        self.resolveBookmark = resolveBookmark
         self.fileURL = fileURL
     }
 
@@ -73,18 +81,23 @@ final class AdapterLibrary {
         }
         let id = requestedID ?? registered?.id ?? UUID()
         let entry = try Entry(
-            id: id, bookmark: ProjectBookmark.create(url), folder: folder, name: url.lastPathComponent,
+            id: id, bookmark: createBookmark(url), folder: folder, name: url.lastPathComponent,
             lastStep: entries.first(where: { $0.id == id })?.lastStep ?? .images
         )
         try write(entry)
         return entry
     }
 
+    func entry(for directory: URL) -> Entry? {
+        guard let identity = try? FolderIdentity(directory) else { return nil }
+        return entries.first { $0.folder == identity }
+    }
+
     func resolve(_ id: UUID) throws -> URL {
         guard let entry = entries.first(where: { $0.id == id }) else {
             throw StudioError.message("Choose the folder for this adapter to link it on this Mac.")
         }
-        let (url, stale) = try ProjectBookmark.resolve(entry.bookmark)
+        let (url, stale) = try resolveBookmark(entry.bookmark)
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         guard try FolderIdentity(url) == entry.folder, try ProjectFolderKind.identify(at: url) == .adapter else {
@@ -92,6 +105,13 @@ final class AdapterLibrary {
         }
         if stale || url.lastPathComponent != entry.name { try relink(id, to: url) }
         return url
+    }
+
+    func triggers(for id: UUID) throws -> [String] {
+        let url = try resolve(id)
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        return try Job.load(contentsOf: ProjectFolderKind.adapter.recordURL(in: url)).concepts.map(\.trigger)
     }
 
     func saveStep(_ step: StudioStep, for id: UUID) throws {

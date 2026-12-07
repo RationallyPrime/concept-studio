@@ -93,3 +93,21 @@ var includeUncaptionedForPackagingTest: ProjectAppState {
     state.includeUncaptioned = true
     return state
 }
+
+/// Tests still resolve a real bookmark and check folder identity. The unsigned test process can use ordinary
+/// local bookmarks without asking the security-scoped bookmarks agent for a sandbox extension.
+@MainActor
+func makeLocalAdapterLibrary(in folder: URL) -> AdapterLibrary {
+    AdapterLibrary(fileURL: folder.appendingPathComponent("adapters.json"), createBookmark: {
+        try $0.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }, resolveBookmark: { data in
+        var stale = false
+        let url = try URL(
+            resolvingBookmarkData: data,
+            options: [.withoutUI],
+            relativeTo: nil,
+            bookmarkDataIsStale: &stale
+        )
+        return (url, stale)
+    })
+}

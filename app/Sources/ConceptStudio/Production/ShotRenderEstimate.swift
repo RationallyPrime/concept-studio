@@ -85,6 +85,11 @@ struct ShotRenderEstimate {
             + ". Render duration not measured. Startup and storage are separate."
     }
 
+    var price: String {
+        let low = StudioMoney.format(dollars.lowerBound), high = StudioMoney.format(dollars.upperBound)
+        return low == high ? low : low + "–" + high
+    }
+
     var description: String {
         description(for: "this batch", sample: samples == 1 ? "take" : "takes")
     }
@@ -93,8 +98,7 @@ struct ShotRenderEstimate {
         let time = Int(ceil(seconds.lowerBound / 60)) ... Int(ceil(seconds.upperBound / 60))
         let lower = String(time.lowerBound)
         let minutes = time.lowerBound == time.upperBound ? lower : lower + "–" + String(time.upperBound)
-        let low = StudioMoney.format(dollars.lowerBound), high = StudioMoney.format(dollars.upperBound)
-        return "About \(minutes) min · \(low == high ? low : low + "–" + high) for \(work), based on "
+        return "About \(minutes) min · \(price) for \(work), based on "
             + "\(samples) comparable \(sample) on this lease."
     }
 }

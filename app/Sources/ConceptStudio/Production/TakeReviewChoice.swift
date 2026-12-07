@@ -47,7 +47,7 @@ extension ProductionProject {
         try requireShot(shotID, in: sceneID)
         let receipt = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         guard receipt.takeID == takeID, receipt.shotID == shotID,
-              let output = receipt.playableOutput, let media = output.media
+              let output = receipt.completedMovie, let media = output.media
         else { throw StudioError.message("This take has no delivered movie for this shot.") }
         let url = try reviewMovieURL(output, sceneID: sceneID, shotID: shotID, takeID: takeID)
         let asset = AVURLAsset(url: url)
@@ -65,7 +65,7 @@ extension ProductionProject {
     /// Recheck the snapshot after any alert and publish trims and choice in a single write.
     @MainActor func commitChoice(_ choice: TakeChoice) throws {
         let receipt = try take(sceneID: choice.sceneID, shotID: choice.shotID, id: choice.takeID)
-        guard let output = receipt.playableOutput,
+        guard let output = receipt.completedMovie,
               try reviewMovieURL(output, sceneID: choice.sceneID, shotID: choice.shotID, takeID: choice.takeID) ==
               choice.output else {
             throw StudioError.message("Restore the original output before choosing this take.")

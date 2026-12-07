@@ -63,12 +63,14 @@ enum TakeReviewMode: String, CaseIterable {
 final class TakeReviewClock {
     struct Reel {
         let id: UUID
+        let url: URL
         let timing: TakeReviewTiming
         let player: AVPlayer
         let audioTracks: Int
 
         init(id: UUID, url: URL, timing: TakeReviewTiming, audioTracks: Int = 0) {
             self.id = id
+            self.url = url
             self.timing = timing
             self.audioTracks = audioTracks
             player = AVPlayer(url: url)

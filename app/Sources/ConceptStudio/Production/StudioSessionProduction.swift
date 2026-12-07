@@ -16,23 +16,33 @@ extension StudioSession {
         }
     }
 
-    func openAdapter(_ id: UUID) {
-        if adapterID == id, project != nil { showTraining(); return }
+    func openAdapter(_ id: UUID, comparingCheckpoints: Bool = false) {
+        let selectComparison: @MainActor () -> Void = {
+            if comparingCheckpoints {
+                self.monitorTab = .results
+                self.showTraining(.monitor)
+            }
+        }
+        if adapterID == id, project != nil {
+            showTraining()
+            selectComparison()
+            return
+        }
         do {
-            try openProject(url: adapterLibrary.resolve(id), fromLibrary: true)
+            try openProject(url: adapterLibrary.resolve(id), fromLibrary: true, afterOpeningAdapter: selectComparison)
         } catch {
             if let entry = adapterLibrary.entries.first(where: { $0.id == id }) {
-                adapterToRelink = entry
+                adapterToRelink = (entry, comparingCheckpoints)
             } else { errorMessage = Self.describe(error) }
         }
     }
 
-    func relinkAdapter(_ id: UUID, to directory: URL) {
+    func relinkAdapter(_ id: UUID, to directory: URL, comparingCheckpoints: Bool = false) {
         do {
             let scoped = directory.startAccessingSecurityScopedResource()
             defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
             try adapterLibrary.relink(id, to: directory)
-            openAdapter(id)
+            openAdapter(id, comparingCheckpoints: comparingCheckpoints)
         } catch { errorMessage = Self.describe(error) }
     }
 
@@ -113,6 +123,7 @@ extension StudioSession {
             sceneShots = sceneStores[id]
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
+            recents.rememberScene(id, in: production.directory)
             message = ""
         } catch { errorMessage = Self.describe(error) }
     }

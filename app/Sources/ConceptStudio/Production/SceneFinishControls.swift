@@ -10,7 +10,7 @@ struct SceneFinishControls: View {
     let item: SceneCut.Placement
     let placement: SceneEdit.Placement
     let finishes: [TakeRecord]
-    let select: (SceneFinish.Settings?) -> Void
+    let select: (SceneEdit.FinishOverride) -> Void
     @State private var preparing = false
     @State private var confirming = false
     private struct Price {
@@ -26,16 +26,23 @@ struct SceneFinishControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Picker("Finishing", selection: Binding(get: { placement.finishSettings }, set: { select($0) })) {
-                    Text("Use source").tag(nil as SceneFinish.Settings?)
-                    ForEach(SceneFinish.Settings.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                Picker(
+                    "Placement override",
+                    selection: Binding(get: { placement.finishOverride }, set: { select($0) })
+                ) {
+                    Text("Scene setting · " + (edit.sceneFinish?.title ?? "Use source"))
+                        .tag(SceneEdit.FinishOverride.inherit)
+                    Text("Use source").tag(SceneEdit.FinishOverride.source)
+                    ForEach(SceneFinish.Settings.allCases, id: \.self) { setting in
+                        Text(setting.title).tag(SceneEdit.FinishOverride.operation(setting))
+                    }
                 }.fixedSize()
                 if preparing { ProgressView().controlSize(.small) }
             }
             if let status = item.finishStatus {
                 Text(status).font(.callout).accessibilityLabel("Placement finish: " + status)
             }
-            if placement.finishSettings != nil, item.url != nil {
+            if placement.finish(using: edit.sceneFinish) != nil, item.url != nil {
                 if let quote = price {
                     Text(quote.basis).font(.caption)
                     Button("Queue placement finish…") {
@@ -58,7 +65,7 @@ struct SceneFinishControls: View {
 
     private var price: Price? {
         guard let lease = ProductionOperationQuote(rental: session.compute.rental),
-              let settings = placement.finishSettings,
+              let settings = placement.finish(using: edit.sceneFinish),
               let size = item.originalSize else { return nil }
         let estimate = SceneFinish.estimate(
             attempts: finishes,

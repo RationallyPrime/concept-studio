@@ -1,18 +1,45 @@
 import ConceptCore
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 struct SceneEdit: Codable, Equatable {
+    enum FinishOverride: Hashable {
+        case inherit, source, operation(SceneFinish.Settings)
+    }
+
     struct Placement: Codable, Equatable {
         let placementID: UUID
         let shotID: ShotID
         var inFrame: Int?
         var outFrameExclusive: Int?
         var finishSettings: SceneFinish.Settings?
+        var bypassSceneFinish: Bool?
+
+        var finishOverride: FinishOverride {
+            get {
+                if let finishSettings { return .operation(finishSettings) }
+                return bypassSceneFinish == true ? .source : .inherit
+            }
+            set {
+                if case let .operation(settings) = newValue { finishSettings = settings } else { finishSettings = nil }
+                bypassSceneFinish = newValue == .source ? true : nil
+            }
+        }
+
+        func finish(using scene: SceneFinish.Settings?) -> SceneFinish.Settings? {
+            switch finishOverride {
+            case .inherit: scene
+            case .source: nil
+            case let .operation(settings): settings
+            }
+        }
     }
 
     var version = 1
     var placements: [Placement] = []
+    var sceneFinish: SceneFinish.Settings?
+    var loudness: LoudnessTarget?
     var chosenTakeByShot: [ShotID: String] = [:]
 }
 

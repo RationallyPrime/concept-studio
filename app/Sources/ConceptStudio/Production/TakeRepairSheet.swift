@@ -9,10 +9,11 @@ struct TakeRepairSheet: View {
     let parent: TakeRecord
     let frames: Range<Int>
     let retry: TakeRecord?
+    @Binding var operation: TakeRepair.Operation
+    let attempts: [TakeRecord]
     let queued: (UUID) -> Void
     let openCompute: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var operation = TakeRepair.Operation.span
     @State private var change = ""
     @State private var region: RepairRegion?
     @State private var recording: URL?
@@ -62,8 +63,21 @@ struct TakeRepairSheet: View {
                 }
             }
             Divider()
-            Text(quote?.description ?? "Open Compute to review the hourly rate and approve a render pod.")
-                .font(.callout)
+            if let quote {
+                let estimate = TakeRepair.estimate(
+                    attempts: attempts,
+                    parent: parent,
+                    operation: retry?.repair?.operation ?? operation,
+                    frames: frames,
+                    quote: quote
+                )
+                if let estimate {
+                    Text(estimate.description(for: "this span", sample: estimate.samples == 1 ? "repair" : "repairs"))
+                        .font(.callout)
+                    Text("GPU spending ceiling \(StudioMoney.format(quote.budget)), including spend so far.")
+                        .font(.callout)
+                } else { Text(quote.description).font(.callout) }
+            } else { Text("Open Compute to review the hourly rate and approve a render pod.").font(.callout) }
             if let failure {
                 Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
             }

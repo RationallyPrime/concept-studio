@@ -85,6 +85,28 @@ struct ProductionAssetTests {
         #expect(try Data(contentsOf: #require(imported.artifactURL(for: .refmod))) == Data([5, 6]))
     }
 
+    @Test func approvingAnExistingPictureKeepsItsIDAndOriginalForShotRoutes() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let asset = project.newAsset(name: "Rust coat", role: .outfit)
+        try project.storeAsset(asset)
+        let picture = root.appendingPathComponent("coat.jpg")
+        let cut = root.appendingPathComponent("cut.png")
+        try Data([1]).write(to: picture)
+        try Data([2]).write(to: cut)
+        try project.addPictures([picture], cuts: [:], to: asset.id)
+        let pending = try #require(project.assets.first?.picturesNeedingCut.first)
+        let original = try pending.source(in: root)
+        try project.approveCuts([original: cut], for: asset.id)
+        let reopened = try #require(ProductionProject.open(at: root).assets.first)
+        #expect(reopened.picturesNeedingCut.isEmpty)
+        #expect(reopened.pictures.map(\.id) == [pending.id])
+        let approved = try #require(reopened.pictures.first)
+        #expect(try Data(contentsOf: approved.source(in: root)) == Data([2]))
+        #expect(try Data(contentsOf: approved.source(in: root, useCut: false)) == Data([1]))
+    }
+
     @Test func missingPictureRollsBackEntireAddition() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

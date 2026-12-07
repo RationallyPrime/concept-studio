@@ -20,6 +20,7 @@ struct ReviewView: View {
     @Bindable var session: StudioSession
     @Environment(\.openMediaViewer) private var openMediaViewer
     @FocusState private var openedPreviewFocused: Bool
+    @FocusState private var editingCaption: Bool
     @State private var filter = ReviewFilter.all
     @State private var selectionAnchor: String?
     @State private var comparingImage: ProjectImage?
@@ -95,7 +96,7 @@ struct ReviewView: View {
                 .scrollIndicators(.automatic)
             }
         }
-        .padding(.leading, 12).padding(.trailing, 18).padding(.top, 10)
+        .padding(.horizontal, 18).padding(.top, 14)
         .background(InstantPrint.ground)
         .focusedSceneValue(\.captionSaveAction, saveAction)
         .sheet(item: $comparingImage) { image in comparisonSheet(for: image) }
@@ -120,40 +121,24 @@ struct ReviewView: View {
 
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(ReviewFilter.allCases, id: \.self) { item in
-                    let count = media.count { item.matches(state(of: $0)) }
-                    Button { filter = item } label: {
-                        HStack(spacing: 8) {
-                            Text(item.title).font(.system(size: 14.5))
-                            Text("\(count)").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(
-                                    filter == item ? Color.white.opacity(0.16) : InstantPrint.chip,
-                                    in: RoundedRectangle(cornerRadius: 4)
-                                )
-                        }
-                        .foregroundStyle(filter == item ? InstantPrint.frameText : InstantPrint.ink)
-                        .padding(.horizontal, filter == item ? 18 : 12).frame(height: 32)
-                        .background {
-                            if filter == item {
-                                RoundedRectangle(cornerRadius: 9).fill(InstantPrint.filterSelected)
-                            }
-                        }
-                        .contentShape(Rectangle())
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
+                    ForEach(
+                        ReviewFilter.allCases.filter { $0 != .notFinal || filter == .notFinal },
+                        id: \.self
+                    ) { item in
+                        let count = media.count { item.matches(state(of: $0)) }
+                        Button("\(item.title) \(count)") { filter = item }
+                            .buttonStyle(InkSegmentStyle(selected: filter == item))
+                            .accessibilityLabel("\(item.title), \(count) samples")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(filter == item ? .isSelected : [])
-                    .accessibilityLabel("\(item.title), \(count) samples")
-                    if item != ReviewFilter.allCases.last {
-                        Rectangle()
-                            .fill(InstantPrint.rule.opacity(filter == item ? 0 : 0.7))
-                            .frame(width: 1, height: 20)
-                    }
-                }
+                }.padding(3).background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 9))
+                Menu {
+                    Button("Show not final") { filter = .notFinal }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("More review filters")
             }
-            .padding(2)
-            .background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -161,42 +146,29 @@ struct ReviewView: View {
 
     private func contactSheet(size: CGSize) -> some View {
         let width = size.width
-        let gap: CGFloat = 12
-        let leadWidth = min(425, max(300, width * 0.33))
-        let editorHeight = min(210, max(128, size.height * 0.28))
+        let gap: CGFloat = 14
+        let leadWidth = min(348, max(250, width / 3))
+        let editorHeight = min(118, max(80, size.height * 0.14))
         let besideWidth = width - leadWidth - gap
-        let besideColumns = max(1, Int((besideWidth + gap) / (150 + gap)))
+        let besideColumns = max(1, Int((besideWidth + gap) / (132 + gap)))
         let besideCard = (besideWidth - CGFloat(besideColumns - 1) * gap) / CGFloat(besideColumns)
-        let scale = leadWidth / 425
         let selected = selection
         let leadImage = lead
         let others = selected.count > 1 ? shown : shown.filter { $0.id != leadImage?.id }
-        let beside = Array(others.prefix(besideColumns * 2))
-        let below = Array(others.dropFirst(besideColumns * 2))
-        let belowColumns = max(1, Int((width + 15) / (185 + 15)))
-        let belowCard = (width - CGFloat(belowColumns - 1) * 15) / CGFloat(belowColumns)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: gap) {
-                Group {
-                    if selected.count > 1 {
-                        batch(selected: selected)
-                    } else if let leadImage {
-                        openPrint(leadImage, width: leadWidth, editorHeight: editorHeight)
-                    }
-                }
-                .frame(width: leadWidth)
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.fixed(besideCard), spacing: gap), count: besideColumns),
-                    alignment: .leading, spacing: 9
-                ) {
-                    ForEach(beside) { image in print(image, photoHeight: 141 * scale, selected: selected) }
+        return HStack(alignment: .top, spacing: gap) {
+            Group {
+                if selected.count > 1 {
+                    batch(selected: selected)
+                } else if let leadImage {
+                    openPrint(leadImage, width: leadWidth, editorHeight: editorHeight)
                 }
             }
+            .frame(width: leadWidth)
             LazyVGrid(
-                columns: Array(repeating: GridItem(.fixed(belowCard), spacing: 15), count: belowColumns),
-                alignment: .leading, spacing: 8
+                columns: Array(repeating: GridItem(.fixed(besideCard), spacing: gap), count: besideColumns),
+                alignment: .leading, spacing: 9
             ) {
-                ForEach(below) { image in print(image, photoHeight: (belowCard - 12) / 1.78, selected: selected) }
+                ForEach(others) { image in print(image, photoHeight: (besideCard - 12) * 0.70, selected: selected) }
             }
         }
     }
@@ -248,17 +220,21 @@ struct ReviewView: View {
         let excluded = state == .excluded
         return VStack(alignment: .leading, spacing: 0) {
             TrainingTargetPreview(url: image.url, fill: true)
-                .frame(maxWidth: .infinity).frame(height: width * 0.656).clipped()
+                .frame(maxWidth: .infinity).frame(height: width * 0.69).clipped()
                 .opacity(excluded ? 0.55 : 1)
                 .overlay { if excluded { StrikeLine() } }
                 .mediaViewerPreview(.project(image.id), among: MediaViewerItem.projects(shown))
                 .focused($openedPreviewFocused)
-            Text(triggers.joined(separator: ", "))
-                .font(InstantPrint.display(size: 38 * width / 425)).tracking(3.5 * width / 425)
-                .foregroundStyle(InstantPrint.ink)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .padding(.top, 1).padding(.bottom, 1).padding(.horizontal, 2)
-                .accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(triggers.joined(separator: ", "))
+                    .font(InstantPrint.display(size: 34))
+                    .foregroundStyle(InstantPrint.ink)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .padding(.top, 1).padding(.bottom, 1).padding(.horizontal, 2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                captionActions(image, excluded: excluded)
+            }.padding(.vertical, 4)
             if case let .attention(note?) = state {
                 Text(note).font(.system(size: 12.5)).foregroundStyle(InstantPrint.ink)
                     .padding(.horizontal, 8).padding(.vertical, 5)
@@ -266,15 +242,7 @@ struct ReviewView: View {
                     .background(InstantPrint.attention, in: RoundedRectangle(cornerRadius: 5))
                     .padding(.bottom, 6)
             }
-            TextEditor(text: textBinding(for: image))
-                .font(.system(size: 14)).foregroundStyle(InstantPrint.ink)
-                .scrollContentBackground(.hidden)
-                .padding(.horizontal, 3).padding(.vertical, 2)
-                .frame(height: editorHeight)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 4))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(InstantPrint.rule, lineWidth: 1))
-                .accessibilityLabel("Caption for \(image.id)")
-                .disabled(session.editing || excluded)
+            captionEditor(image, height: editorHeight, excluded: excluded)
             HStack(spacing: 9) {
                 Button("Save caption") { save(image) }
                     .buttonStyle(PrintButtonStyle(kind: .secondary))
@@ -294,21 +262,8 @@ struct ReviewView: View {
                         .disabled(session.editing || session.captionDraft(for: image).text.isBlank)
                         .help("Save this caption as final and move to the next non-final sample (⌘↩)")
                 }
-                Button("Re-caption") { session.recaptionSample(image.id) }
-                    .buttonStyle(PrintButtonStyle(kind: .plain))
-                    .disabled(session.busy || session.editing || excluded || !session.canRecaption(image))
-                    .help("Ask the captioning model for a new caption. Final captions are protected.")
             }
             .padding(.top, 9)
-            if session.canUndoRecaption(for: image.id) {
-                Button("Undo re-caption", systemImage: "arrow.uturn.backward") {
-                    session.undoRecaption(for: image.id)
-                }
-                .buttonStyle(PrintButtonStyle(kind: .plain))
-                .disabled(session.busy || session.editing)
-                .help("Restore the previous saved caption for this sample")
-                .padding(.top, 6)
-            }
         }
         .padding(8)
         .background(InstantPrint.paper, in: RoundedRectangle(cornerRadius: 6))
@@ -320,6 +275,48 @@ struct ReviewView: View {
             Button("Discard edits") { session.discardCaptionDraft(for: image) }
                 .disabled(!session.hasUnsavedCaption(for: image))
         }
+    }
+
+    private func captionEditor(_ image: ProjectImage, height: CGFloat, excluded: Bool) -> some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: textBinding(for: image))
+                .focused($editingCaption)
+                .font(.system(size: 13)).foregroundStyle(InstantPrint.ink)
+                .scrollContentBackground(.hidden)
+                .padding(3)
+            if !editingCaption {
+                let text = session.captionDraft(for: image).text
+                TriggerCaption(
+                    text: text.isEmpty ? "Write a caption…" : text,
+                    triggers: triggers,
+                    size: 13,
+                    lineLimit: 5
+                )
+                .padding(7).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(InstantPrint.paper).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .frame(height: height)
+        .background(InstantPrint.paper)
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(InstantPrint.rule, lineWidth: 1))
+        .accessibilityLabel("Caption for \(image.id)")
+        .disabled(session.editing || excluded)
+    }
+
+    private func captionActions(_ image: ProjectImage, excluded: Bool) -> some View {
+        Menu {
+            Button("Re-caption") { session.recaptionSample(image.id) }
+                .disabled(session.busy || session.editing || excluded || !session.canRecaption(image))
+            if session.canUndoRecaption(for: image.id) {
+                Button("Undo re-caption") { session.undoRecaption(for: image.id) }
+                    .disabled(session.busy || session.editing)
+            }
+            Button("Compare captioning models…") { comparingImage = image }.disabled(excluded)
+            Button("Discard edits") { session.discardCaptionDraft(for: image) }
+                .disabled(!session.hasUnsavedCaption(for: image))
+        } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Caption actions")
     }
 
     // MARK: Several prints

@@ -7,14 +7,15 @@ struct ShotReviewSelection {
     let shot: Shot
     let takes: [TakeRecord]
     let selected: UUID
+    var openingRepair = false
     let didChoose: (UUID) -> Void
 }
 
 struct ShotPrimaryAction: PreferenceKey {
-    static let width: CGFloat = 146
-
     struct Action {
         let title: String
+        var context: String?
+        var detail: String?
         var disabled = false
         let run: @MainActor () -> Void
     }
@@ -35,7 +36,7 @@ struct ShotFooterButton: View {
         Button(action.title, action: action.run)
             .buttonStyle(PrintButtonStyle(kind: .primary)).disabled(action.disabled)
             .keyboardShortcut(.return, modifiers: .command)
-            .frame(width: ShotPrimaryAction.width)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

@@ -49,6 +49,26 @@ struct TakeRepair: Codable {
         self.region = region
     }
 
+    /// Compare uncached repairs on this source, operation, span length and quoted lease.
+    static func estimate(
+        attempts: [TakeRecord], parent: TakeRecord, operation: Operation,
+        frames: Range<Int>, quote: ProductionOperationQuote
+    ) -> ShotRenderEstimate? {
+        guard let source = parent.playableOutput else { return nil }
+        let intervals = attempts.compactMap { attempt -> Double? in
+            guard attempt.execution.state == .done, attempt.execution.outputWasCached == false,
+                  let repair = attempt.repair, repair.operation == operation,
+                  repair.frames.count == frames.count, repair.sourceDigest == source.digest,
+                  attempt.execution.podID == quote.podID,
+                  let lease = attempt.cost.operationQuote, lease.lease == quote.lease,
+                  lease.combinedStart == quote.combinedStart,
+                  let start = attempt.execution.remoteStartedAt, let end = attempt.execution.remoteFinishedAt,
+                  end > start else { return nil }
+            return end.timeIntervalSince(start)
+        }
+        return ShotRenderEstimate.measured(intervals: intervals, count: 1, rate: quote.hourlyRate)
+    }
+
     func accepts(_ media: TakeMedia) -> Bool {
         Self.onShotGrid(media) && media.frameCount == sourceMedia.frameCount && media.width == sourceMedia.width
             && media.height == sourceMedia.height && media.audioTracks == sourceMedia.audioTracks
@@ -66,7 +86,7 @@ extension ProductionProject {
         frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
-        guard parent.execution.state == .done, let output = parent.playableOutput else {
+        guard let output = parent.completedMovie else {
             throw StudioError.message("Choose a delivered take to repair.")
         }
         let repair = try TakeRepair(

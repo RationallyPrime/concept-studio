@@ -516,7 +516,7 @@ extension PreviewRenderTests {
 
     /// The approved Review comp's situation: most captions final, a few edited, one flagged by the critic,
     /// three excluded, and the window photo open.
-    private func reviewCompState(_ session: StudioSession) throws {
+    func reviewCompState(_ session: StudioSession) throws {
         let edited = ["kitchen.jpg", "gym.jpg", "brick-wall.jpg", "bed.jpg"]
         let excluded = ["looking-down.jpg", "eyes-closed.jpg", "smiling.jpg"]
         guard var project = session.project else { return }

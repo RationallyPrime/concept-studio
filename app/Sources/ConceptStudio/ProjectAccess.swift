@@ -150,6 +150,8 @@ struct RecentProjects {
     struct Entry: Codable, Equatable {
         var path: String
         var bookmark: Data
+        var lastOpened: Date?
+        var sceneVisits: [String: Date]?
     }
 
     let preferences: UserDefaults
@@ -183,8 +185,28 @@ struct RecentProjects {
     /// Put `url` first, dropping its older entry and anything past the limit.
     func remember(_ url: URL) throws {
         let bookmark = try ProjectBookmark.create(url)
-        let rest = entries.filter { $0.path != url.path }
-        write([Entry(path: url.path, bookmark: bookmark)] + rest)
+        let current = entries
+        let previous = current.first { $0.path == url.path }
+        let entry = Entry(path: url.path, bookmark: bookmark, lastOpened: .now, sceneVisits: previous?.sceneVisits)
+        write([entry] + current.filter { $0.path != url.path })
+    }
+
+    func rememberScene(_ sceneID: String, in folder: URL, at date: Date = .now) {
+        let current = entries
+        guard var entry = current.first(where: { $0.path == folder.path }) else { return }
+        var visits = entry.sceneVisits ?? [:]
+        visits[sceneID] = date
+        entry.sceneVisits = Dictionary(uniqueKeysWithValues: visits.sorted { $0.value > $1.value }.prefix(Self.limit)
+            .map { ($0.key, $0.value) })
+        entry.lastOpened = date
+        write([entry] + current.filter { $0.path != folder.path })
+    }
+
+    func forgetScene(_ sceneID: String, in path: String) {
+        var current = entries
+        guard let index = current.firstIndex(where: { $0.path == path }) else { return }
+        current[index].sceneVisits?.removeValue(forKey: sceneID)
+        write(current)
     }
 
     func forget(_ path: String) {
@@ -212,8 +234,12 @@ struct RecentProjects {
             }
             if stale || url.path != path {
                 // The folder moved or was renamed: keep its place in the list under the new path.
-                try remember(url)
-                if url.path != path { forget(path) }
+                var updated = entry
+                updated.bookmark = try ProjectBookmark.create(url)
+                updated.path = url.path
+                write(entries.compactMap { item in
+                    item.path == path ? updated : item.path == url.path ? nil : item
+                })
             }
             return url
         } catch {
@@ -266,9 +292,9 @@ extension StudioSession {
         recentPaths = recents.paths
     }
 
-    func openRecent(_ path: String) {
+    func openRecent(_ path: String, sceneID: String? = nil) {
         do {
-            try openProject(url: recents.restore(path))
+            try openProject(url: recents.restore(path), sceneID: sceneID)
         } catch {
             recentPaths = recents.paths
             errorMessage = Self.describe(error)

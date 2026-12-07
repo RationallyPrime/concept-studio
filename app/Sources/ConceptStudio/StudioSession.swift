@@ -130,7 +130,7 @@ final class StudioSession {
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?
-    var adapterToRelink: AdapterLibrary.Entry?
+    var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
     var showingNewScene = false
     var adapterShots: ShotsStore?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]

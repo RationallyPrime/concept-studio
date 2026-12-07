@@ -5,6 +5,8 @@ struct ShotPlanStrip: View {
     let store: ShotsStore
     let scene: PrevisScene
     let shot: Shot
+    let assets: [ProductionAsset]
+    let triggers: [String]
     let edit: () -> Void
     @State private var keys: [Int: CGImage] = [:]
 
@@ -13,45 +15,72 @@ struct ShotPlanStrip: View {
     }
 
     var body: some View {
-        PrintPanel(padding: 12) {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack {
-                    Text("Plan").font(.headline)
-                    Spacer()
-                    Button("Edit on the stage", systemImage: "slider.horizontal.3", action: edit)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Plan").font(.headline)
+                Spacer()
+                Button { edit() } label: { Text("Edit on the stage").underline() }
+                    .buttonStyle(.plain).font(.subheadline.weight(.semibold))
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 10) {
+                    keyStrip
+                    prompt.frame(minWidth: 150, idealWidth: 175, maxWidth: .infinity)
                 }
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 8) {
-                        ForEach(frames, id: \.self) { frame in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Group {
-                                    if let key = keys[frame] {
-                                        Image(decorative: key, scale: 1).resizable().scaledToFit()
-                                    } else { Image(systemName: "viewfinder") }
-                                }
-                                .frame(width: 96, height: 60).background(InstantPrint.chip)
-                                Text(keyTitle(frame)).font(.caption.bold())
-                                Text("Frame \(frame)").font(.caption).monospacedDigit()
-                            }
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    ScrollView(.horizontal) { keyStrip }
+                    prompt
                 }
-                Text("\(shot.duration, specifier: "%.2f") s from first to last key · \(shot.frameCount) frames")
-                    .font(.caption).monospacedDigit()
-                Text(shot.prompt?.text ?? "Write the shot prompt on the stage.")
-                    .font(.callout).lineLimit(4).textSelection(.enabled).help(shot.prompt?.text ?? "")
-            }.foregroundStyle(InstantPrint.ink)
+            }
         }
         .task(id: scene) {
             keys = [:]
             await StoryboardFrames.drawKeys(
-                scene,
-                shot: shot,
-                frames: frames,
-                catalog: store.catalog,
-                plateFolder: store.plateFolder
+                scene, shot: shot, frames: frames, catalog: store.catalog, plateFolder: store.plateFolder
             ) { keys[$0] = $1 }
         }
+    }
+
+    private var keyStrip: some View {
+        HStack(spacing: 8) {
+            ForEach(frames, id: \.self) { frame in
+                VStack(alignment: .leading, spacing: 5) {
+                    Group {
+                        if let key = keys[frame] {
+                            Image(decorative: key, scale: 1).resizable().scaledToFill()
+                        } else { Image(systemName: "viewfinder") }
+                    }
+                    .frame(width: 108, height: 62).background(InstantPrint.chip).clipped()
+                    let time = Duration.seconds(Double(frame) / Double(FrameGrid.fps))
+                    Text("\(keyTitle(frame)) · \(time.formatted(.time(pattern: .minuteSecond)))")
+                        .font(.caption).monospacedDigit()
+                }
+                .foregroundStyle(InstantPrint.ink).padding(5).background(InstantPrint.paper)
+                .overlay { Rectangle().strokeBorder(InstantPrint.rule.opacity(0.6)) }
+                .help("Frame \(frame)")
+            }
+        }
+    }
+
+    private var prompt: some View {
+        Text(markedPrompt)
+            .font(.system(size: 13)).lineSpacing(3).lineLimit(5).textSelection(.enabled)
+            .help(shot.prompt?.text ?? "").foregroundStyle(InstantPrint.ink)
+            .padding(9).frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            .background(InstantPrint.paper).overlay { Rectangle().strokeBorder(InstantPrint.rule.opacity(0.6)) }
+    }
+
+    private var markedPrompt: AttributedString {
+        var text = AttributedString(shot.prompt?.text ?? "Write the shot prompt on the stage.")
+        for word in Set(assets.map(\.name) + triggers) where !word.isEmpty {
+            var start = text.startIndex
+            while let range = text[start...].range(of: word) {
+                text[range].font = .system(size: 13, weight: .bold)
+                if triggers.contains(word) { text[range].backgroundColor = InstantPrint.triggerMark }
+                start = range.upperBound
+            }
+        }
+        return text
     }
 
     private func keyTitle(_ frame: Int) -> String {

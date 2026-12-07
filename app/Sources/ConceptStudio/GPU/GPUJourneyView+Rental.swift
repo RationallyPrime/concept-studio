@@ -114,7 +114,7 @@ extension GPUJourneyView {
                 }
             }
             Divider()
-            spending
+            spending.id("spending")
             if !workspace.keptPods.isEmpty {
                 Divider()
                 keptComputers
