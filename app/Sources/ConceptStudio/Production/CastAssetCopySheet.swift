@@ -67,6 +67,7 @@ struct CastAssetCopySheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Import as separate copy") { copy() }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(selected == nil)
             }
         }

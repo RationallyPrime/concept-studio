@@ -126,7 +126,7 @@ struct UpscaleSheet: View {
             HStack(spacing: 4) {
                 Text(UpscaleModel.licenseNotice).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
-                Link("Model card", destination: model.modelCard).font(.callout)
+                Link("Model card", destination: model.modelCard).font(.callout).foregroundStyle(StudioStyle.accent)
             }
         }
     }

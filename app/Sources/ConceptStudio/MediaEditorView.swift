@@ -205,8 +205,8 @@ struct MediaEditorView: View {
             )
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
             HStack {
-                Link("SFace by OpenCV Zoo", destination: SFaceRecognizer.modelPage)
-                Link("Apache 2.0 license", destination: SFaceRecognizer.licenseURL)
+                Link("SFace by OpenCV Zoo", destination: SFaceRecognizer.modelPage).foregroundStyle(StudioStyle.accent)
+                Link("Apache 2.0 license", destination: SFaceRecognizer.licenseURL).foregroundStyle(StudioStyle.accent)
             }.font(.caption)
             HStack {
                 Button("Exclude this image instead") { session.includeMedia(media.id, included: false); dismiss() }

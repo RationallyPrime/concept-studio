@@ -43,6 +43,7 @@ struct HuggingFaceAccountView: View {
             }
             if showsManualToken {
                 Link("Manage connected apps", destination: HuggingFaceAuthorization.applicationsURL)
+                    .foregroundStyle(StudioStyle.accent)
                 if session.advancedUser {
                     DisclosureGroup("Advanced: paste a Hugging Face token") {
                         manualTokenControls.padding(.top, 12)
@@ -81,6 +82,7 @@ struct HuggingFaceAccountView: View {
                 .disabled(session.demoMode || session.busy || connection.isBusy
                     || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Link("Token settings", destination: URL(string: "https://huggingface.co/settings/tokens")!)
+                    .foregroundStyle(StudioStyle.accent)
             }
             Text("Checks the token and switches this connection to it. Use a write token with access to your "
                 + "publishing destinations and gated models.")

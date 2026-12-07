@@ -203,7 +203,7 @@ struct ProjectReferenceEditor: View {
                 Button(asset == nil ? "Build on GPU Pod" : "Save Source Media") {
                     if config.role == .character, cutOntoWhite { reviewingCuts = true } else { submit() }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
                 .disabled(building || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)

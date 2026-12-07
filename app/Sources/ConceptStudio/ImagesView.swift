@@ -129,14 +129,14 @@ struct ImagesView: View {
         .sheet(isPresented: $showOutliers) { PhotoOutliersSheet(session: session) }
     }
 
+    private func importFolder() {
+        if let folder = ProjectAccess.chooseFolder(prompt: "Import images or clips") { session.importFolder(folder) }
+    }
+
     @ViewBuilder private var importButtons: some View {
-        Button("Import folder…", systemImage: "folder") {
-            if let folder = ProjectAccess
-                .chooseFolder(prompt: "Import images or clips") { session.importFolder(folder) }
-        }
-        .modifier(PrimaryWhenEmpty(empty: images.isEmpty))
-        .keyboardShortcut(.return, modifiers: .command)
-        .help("Import a folder of images or clips (⌘↩)")
+        Button("Import folder…", systemImage: "folder", action: importFolder)
+            .modifier(PrimaryWhenEmpty(empty: images.isEmpty, action: importFolder))
+            .help("Import a folder of images or clips (⌘↩)")
         Button("Choose images or clips…") { session.importImages(ProjectAccess.chooseMedia()) }
         Button("Apple Photos…", systemImage: "photo") { showApplePhotos = true }
             .disabled(session.demoMode)
@@ -369,12 +369,20 @@ private struct UpscaleChoice: Identifiable {
 
 private struct PrimaryWhenEmpty: ViewModifier {
     let empty: Bool
+    let action: () -> Void
 
     func body(content: Content) -> some View {
         if empty {
             content.buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .keyboardShortcut(.return, modifiers: .command)
         } else {
-            content
+            // A system-styled button carrying a Return shortcut becomes the window's default button and AppKit
+            // draws it in the system accent (blue). Once photos are in, the shortcut moves to an invisible twin.
+            content.background {
+                Button("Import folder…", action: action)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
     }
 }

@@ -422,6 +422,7 @@ extension ReviewView {
             HStack {
                 Spacer()
                 Button("Done") { comparingImage = nil }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             }
         }
         .padding(20).frame(minWidth: 620)

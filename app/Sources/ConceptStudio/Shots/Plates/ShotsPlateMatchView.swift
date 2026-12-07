@@ -48,6 +48,7 @@ struct ShotsPlateMatchView: View {
                 Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
                 Button("Save camera match") { onSave(model.result(for: plate)) }
                     .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(model.problem != nil)
                     .help("Keep this camera for the plate. Every shot blocked over the plate starts from it.")
             }

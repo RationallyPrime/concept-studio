@@ -182,7 +182,7 @@ struct StudioSettingsView: View {
             }.formStyle(.columns)
 
             if let url = accountKeyURL {
-                Link("Get a key from \(title(account))", destination: url)
+                Link("Get a key from \(title(account))", destination: url).foregroundStyle(StudioStyle.accent)
                     .help("Opens the service’s key settings; it does not create a key or buy credits.")
             }
 

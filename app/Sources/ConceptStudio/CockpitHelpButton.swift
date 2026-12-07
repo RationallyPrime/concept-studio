@@ -87,7 +87,7 @@ struct CockpitHelpButton: View {
                 .disabled(task != nil)
             HStack {
                 Button("Send") { send(context) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(task != nil || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if task != nil { ProgressView("Waiting for the app agent…").controlSize(.small) }
             }

@@ -264,7 +264,7 @@ struct StudioRootView: View {
                         Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold))
                     }
                 }
-                .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 156, height: 42)
+                .buttonStyle(PrintButtonStyle(kind: .primary)).frame(width: 156, height: 42)
                 .help("⌘]")
             }
         }

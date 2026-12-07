@@ -98,7 +98,7 @@ struct ReferencesView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Button("Add Reference…", systemImage: "plus") { editor = ReferenceEditorSelection() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(session.busy)
                 Button("Import from Project…", systemImage: "square.and.arrow.down") { importing = true }
                     .disabled(session.busy || library == nil)

@@ -16,7 +16,7 @@ struct CastWorldView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Button("Add asset…", systemImage: "plus") { adding = true }
                         .keyboardShortcut(.return, modifiers: .command)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     List(selection: $session.castSelection) {
                         ForEach(CastGroup.allCases, id: \.self) { group in
                             let assets = project.assets.filter { CastGroup(role: $0.role) == group }
@@ -129,6 +129,7 @@ struct CastAssetEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Save") { save() }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).frame(width: 400)

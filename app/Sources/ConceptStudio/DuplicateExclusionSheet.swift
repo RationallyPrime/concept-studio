@@ -60,7 +60,7 @@ struct DuplicateExclusionSheet: View {
                 }
                 .disabled(selection.isEmpty || session.busy || session.editing)
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             }
         }.padding(28).frame(width: 720, height: 560)
     }

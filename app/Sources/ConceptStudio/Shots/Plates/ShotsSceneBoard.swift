@@ -32,6 +32,7 @@ struct ShotsSceneBoard: View {
                         .disabled(projectDirectory == nil)
                         .help("Save the table and each shot's staging in words into this scene's export folder.")
                     Button("Done", action: onClose).keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 }
                 .padding(14)
                 Divider()

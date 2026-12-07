@@ -101,6 +101,7 @@ struct BundledSkillsView: View {
             HStack {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             }
         }
         .padding(20)

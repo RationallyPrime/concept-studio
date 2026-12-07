@@ -52,7 +52,7 @@ struct ReferenceImportSheet: View {
                 collisionOptions(for: selected, existing: existing)
             } else if let selected {
                 Button("Import Reference") { importBuild(selected.asset, as: selected.id) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             }
             if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
             if importing { ProgressView("Copying and checking artifacts…").controlSize(.small) }

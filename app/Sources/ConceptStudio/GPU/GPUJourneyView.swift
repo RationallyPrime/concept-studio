@@ -445,7 +445,7 @@ struct TrainingResultSection: View {
             case let .pushed(repo)?:
                 Label("Published to \(repo)", systemImage: "checkmark.circle").font(.headline)
                 if let url = URL(string: "https://huggingface.co/\(repo)") {
-                    Link("Open on Hugging Face", destination: url)
+                    Link("Open on Hugging Face", destination: url).foregroundStyle(StudioStyle.accent)
                 }
             case let .saved(folder)?:
                 savedCopy(in: folder)

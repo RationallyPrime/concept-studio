@@ -57,6 +57,7 @@ struct CockpitPodRentalSheet: View {
                 Text(rental.inventory?.template.name ?? "H3 Lab on RunPod").font(.title2.weight(.semibold))
                 Spacer()
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
+                    .foregroundStyle(StudioStyle.accent)
             }
             if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
                 HStack {
