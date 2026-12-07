@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# Build from the repository root with docker buildx bake -f pod/images/production.hcl production.
+# production.hcl builds this parent from this checkout's render runtime, agent base,
+# AI Toolkit and captioning Dockerfiles. Each pins and checks its own native stack.
+ARG TRAINER_IMAGE=concept-studio-production-trainer:dev
+FROM --platform=linux/amd64 ${TRAINER_IMAGE}
+LABEL org.opencontainers.image.title="concept-studio-production" \
+      org.opencontainers.image.description="H3 adapter training, references, rendering and finishing on one agent lease"
+
+# A combined rental mounts the trainer's /workspace volume. Preserve the packaged
+# model layouts (including loader configs) when the empty volume first appears.
+ENV RENDER_OUTPUT_DIRECTORY=/workspace/outputs/output
+RUN mv /opt/ComfyUI/models /opt/render/model-layout \
+ && mv /opt/ComfyUI/input /opt/render/input-layout \
+ && ln -s /workspace/models/comfy /opt/ComfyUI/models \
+ && ln -s /workspace/inputs/comfy /opt/ComfyUI/input \
+ && /opt/venvs/agent/bin/python -c "import site; from pathlib import Path; (Path(site.getsitepackages()[0])/'render.pth').write_text('/opt/render\n')" \
+ && /opt/venvs/agent/bin/python -c "from pod_watchdog import install_take_chunk, queue_busy"
+
+# Record what this build contains. The provider reports the final image digest at rental.
+COPY pod/images/render/production-versions.py /opt/render/
+RUN /opt/venvs/agent/bin/python /opt/render/production-versions.py > /opt/render/versions.json
+COPY --chmod=0755 pod/images/render/start-production.sh /opt/render/
+
+# The agent (8800) owns the watchdog and SSH setup. Its supervised Comfy service
+# (8188) performs cold downloads only after dispatch. No render watchdog on 8801.
+EXPOSE 8188
+ENTRYPOINT ["/opt/render/start-production.sh"]

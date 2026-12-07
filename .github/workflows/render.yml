@@ -3,11 +3,24 @@ on:
   pull_request:
     paths: &render_paths
       - '.github/workflows/render.yml'
+      - '.github/scripts/check-render-graph.sh'
       - 'mise.toml'
       - 'pyproject.toml'
       - 'pod/agent/**'
       - 'pod/render/**'
       - 'pod/images/Dockerfile.render*'
+      - 'pod/images/Dockerfile.production'
+      - 'pod/images/Dockerfile.base'
+      - 'pod/images/Dockerfile.aitoolkit'
+      - 'pod/images/Dockerfile.captioning'
+      - 'pod/images/production.hcl'
+      - 'pod/images/*.py'
+      - 'pod/images/*.sh'
+      - 'pod/images/*requirements.txt'
+      - 'pod/images/patches/ai-toolkit/**'
+      - 'pod/scripts/*.py'
+      - 'src/**'
+      - 'app/Sources/ConceptStudio/Resources/Training/**'
       - 'pod/images/render/**'
       - 'app/Sources/ConceptStudio/Resources/Cockpit/**'
       - '**/compute_policy.py'
@@ -103,8 +116,42 @@ jobs:
             --entrypoint /opt/render-venv/bin/python render:test /opt/ComfyUI/main.py \
             --cpu --offline --listen 0.0.0.0 --port 8188
           trap 'docker logs render; docker rm -f render' EXIT
-          curl --fail --silent --show-error --retry 40 --retry-delay 3 --retry-all-errors \
-            --max-time 60 --output "$RUNNER_TEMP/object_info.json" http://127.0.0.1:8188/object_info
-          uv sync --directory pod/agent --locked --extra pod --python 3.12
-          COMFY_OBJECT_INFO="$RUNNER_TEMP/object_info.json" \
-            pod/agent/.venv/bin/python -m pytest pod/render/tests/test_graph_contract.py -q
+          bash .github/scripts/check-render-graph.sh
+
+  production-image:
+    name: combined H3 image and installed services (CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: uv
+      - name: Lint and build the production image locally
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          bake=(docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64')
+          "${bake[@]}" --check \
+            --set '*.args.BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' production
+          "${bake[@]}" --load production
+      - name: Query installed capabilities and graph nodes on the assembled image
+        run: |
+          # Ephemeral local bearer, with no provider credentials or GPU.
+          export PODAGENT_TOKEN="$(openssl rand -hex 32)"
+          docker run --detach --name production --publish 127.0.0.1:8800:8800 \
+            --publish 127.0.0.1:8188:8188 \
+            --env PODAGENT_TOKEN concept-studio-production:dev
+          trap 'docker logs production; docker rm -f production' EXIT
+          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors \
+            --header "Authorization: Bearer $PODAGENT_TOKEN" http://127.0.0.1:8800/services \
+            > "$RUNNER_TEMP/production-services.json"
+          jq -e '
+            ([.services[] | select(.available) | .capabilities[]?]) as $capabilities |
+            ((["trainer-aitoolkit", "reference-builder", "comfy", "finishing"] - $capabilities) == [])
+            and any(.services[]; .name == "comfy" and .state == "idle" and (.versions | has("ComfyUI")))
+            and any(.services[]; .name == "vllm" and .available)
+          ' "$RUNNER_TEMP/production-services.json"
+          # Start only the CPU/offline registration path, without downloading model weights.
+          docker exec --detach --workdir /opt/ComfyUI production \
+            /opt/render-venv/bin/python /opt/ComfyUI/main.py --cpu --offline --listen 0.0.0.0 --port 8188
+          bash .github/scripts/check-render-graph.sh

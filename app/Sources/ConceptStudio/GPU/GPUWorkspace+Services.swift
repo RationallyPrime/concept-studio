@@ -41,6 +41,7 @@ extension GPUWorkspace {
     }
 
     nonisolated static let serviceTitles = [
+        "comfy": "ComfyUI",
         "vllm": "The caption server",
         "tensorboard": "TensorBoard",
         "cleanup-datasets": "Dataset cleanup",

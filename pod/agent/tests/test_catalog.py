@@ -20,6 +20,7 @@ from podagent.catalog import (
     SERVICE_NAMES,
     TRAINER_SETTINGS,
     VLLM_EXTRA_FLAGS,
+    ComfyParams,
     DrawRegularizationParams,
     GenerationParams,
     LtxRunConfig,
@@ -74,6 +75,7 @@ def errors_of(exc: pytest.ExceptionInfo[ValidationError]) -> list[tuple[Any, ...
 def test_catalog_contract() -> None:
     assert SERVICE_NAMES == (
         "vllm",
+        "comfy",
         "tensorboard",
         "trainer-aitoolkit",
         "trainer-ltx",
@@ -90,6 +92,7 @@ def test_catalog_contract() -> None:
     )
     expected = {
         "vllm": ((1, 1), 8000, VllmParams),
+        "comfy": ((1, 1), 8188, ComfyParams),
         "tensorboard": ((0, 0), 6006, TensorboardParams),
         "trainer-aitoolkit": ((1, ANY), None, RunConfig),
         "trainer-ltx": ((1, ANY), None, LtxRunConfig),

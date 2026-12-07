@@ -154,6 +154,7 @@ All errors, including FastAPI validation errors, use one envelope:
 | 422 | `unknown_gpu` | a GPU index not in the inventory |
 | 422 | `validation` | request body/query shape (FastAPI `RequestValidationError`); a malformed run id or run file path |
 | 503 | `gpu_inventory_unavailable` | nvidia-smi could not answer (timeout, nonzero exit, unparseable); the GPUs may be present and in use. `detail`: `{"last_known_count": 2, "last_known_at": "…"}` (nulls before the first good read). Retry; never "no GPUs" |
+| 500 | `spawn_failed` | service process creation failed and the agent rolled back its preparation; the combined job can retry its original admission |
 | 500 | `internal` | anything else; message is generic, traceback goes to the agent log |
 
 ### 2.3 `GET /health`
@@ -274,6 +275,20 @@ Every service reports `available` from its installed executable interpreter/prog
 native entrypoints. Shared wrapper files alone do not establish that a trainer or generator is
 installed. Trainer path overrides follow the same resolution as execution. Model weights are
 not required: installed services download them on first use.
+
+Available services report named `capabilities`. The H3 production image advertises
+`trainer-aitoolkit`, `reference-builder`, `comfy` and `finishing`. The last two belong to the
+same `comfy` process. Its `versions` map identifies the image components. Starting it on one
+booked GPU runs model preparation and ComfyUI in one supervised process group. The agent's
+existing watchdog covers preparation, the render queue and subsequent idle time. The same
+bearer-authenticated agent accepts `PUT /take-input` for the current guarded job and verifies
+the completed input against the submitted digest before returning its Comfy name.
+`GET /comfy-output?filename=…&subfolder=…&type=output` retrieves recorded files under
+`/workspace/outputs/output` through the authenticated agent even after the Comfy service exits.
+The previous job's ceiling remains armed while its GPU process group (including an idle Comfy
+or vLLM server) holds the GPU or an upload is active. Release the old services before changing
+the claim. An already exhausted ceiling cannot be replaced by a hand-off. An empty renderer
+queue still allows the watchdog's idle timer to stop the pod.
 
 A running trainer with a Hub destination and a service-start access token may also report
 `refreshes_checkpoint_hf_token: true`. `PUT /services/{name}/checkpoint-token` accepts
@@ -1590,6 +1605,10 @@ images/Dockerfile.captioning stage vllm: FROM base; /opt/venvs/vllm : vllm (pinn
                              final: FROM a trainer image; COPY --link the vllm venv; build fails unless
                              every VLLM_EXTRA_FLAGS flag is in its source (images/check_vllm_flags.py);
                              EXPOSE 8000. Tagged <trainer tag>-captioning
+images/Dockerfile.production H3 production candidate; production.hcl composes the render runtime,
+                             agent base, AI Toolkit and captioning Dockerfiles. One agent watchdog;
+                             ComfyUI at 8188 on demand. Persistent models, inputs and outputs under
+                             /workspace. See images/README.md for pins, mounts and GPU acceptance.
 images/Dockerfile.fake       python:3.12-slim + podagent only; for compose (no CUDA, no trainers)
 ```
 

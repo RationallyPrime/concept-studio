@@ -97,8 +97,10 @@ struct ShotInspector: View {
 
     private var priceBasis: String {
         let rental = session.compute.rental
-        if rental.mayBeBilling, let record = rental.receipt, let policy = record.protection, let id = record.id {
-            let cap = rental.effectiveSpendingLimit(for: id, policy: policy)
+        if let lease = rental.renderLease {
+            let cap = rental.receipt?.protection.flatMap { policy in
+                rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
+            } ?? lease.cap
             let timing = ShotRenderEstimate.current(
                 takes: takes,
                 plan: plan,
@@ -106,7 +108,7 @@ struct ShotInspector: View {
                 sceneRevision: scene.revision,
                 rental: rental
             )?.description ?? "Render duration not measured."
-            return "\(StudioMoney.perHour(record.approvedRate)) · approved ceiling \(StudioMoney.format(cap)). "
+            return "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap)). "
                 + timing + " Startup, idle time and storage appear in Compute."
         }
         let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)

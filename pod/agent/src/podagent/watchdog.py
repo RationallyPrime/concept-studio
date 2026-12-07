@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi.concurrency import run_in_threadpool
 
+from . import availability
 from .compute_policy import budget_report, elapsed_spend, stop_reason
 from .errors import PodIdMismatch, Validation, WatchdogStopping, WatchdogTriggered
 from .settings import Settings
@@ -155,6 +156,7 @@ class Watchdog:
         opts = options or WatchdogOptions()
         self._settings = settings
         self._supervisor = supervisor
+        self._combined_runtime = availability.comfy(settings.paths)
         self._monotonic = opts.monotonic
         self._now_utc = opts.now_utc
         self._check_interval_s = opts.check_interval_s
@@ -270,7 +272,7 @@ class Watchdog:
                 if self._state == "armed":
                     self._last_activity_monotonic = self._monotonic()
 
-    def require_service_start_allowed(self) -> None:
+    def require_service_start_allowed(self, render_job: str | None = None) -> None:
         wake = False
         with self._lock:
             if self._state == "stopping":
@@ -279,6 +281,13 @@ class Watchdog:
                 raise WatchdogTriggered(
                     "spending cap reached; disarm or raise budget above current spend before starting services"
                 )
+            if render_job is not None and (
+                self._state != "armed"
+                or not self._can_self_stop_locked()
+                or self._budget is None
+                or self._budget.run_budget_id != render_job
+            ):
+                raise WatchdogTriggered("The armed rental must cover this exact render job.")
             if self._state != "disarmed" and not self._stop_confirmed:
                 wake = self._budget_reached_locked(self._estimated_spent_locked(self._monotonic()))
         if wake:
@@ -443,7 +452,12 @@ class Watchdog:
         retry_generation: int | None = None
         wake_retry = False
 
-        with self._lock:
+        changes_claim = self._combined_runtime and "run_stop_at_usd" in req.model_fields_set
+        handoff = (
+            self._supervisor.claim_handoff() if changes_claim else contextlib.nullcontext(True)
+        )
+        # Service starts take these locks in this same order. No queue/network probe under either.
+        with handoff as released, self._lock:
             if self._state == "stopping":
                 raise WatchdogStopping("watchdog is currently stopping the pod")
 
@@ -504,6 +518,20 @@ class Watchdog:
 
             now_mono = self._monotonic()
             spent = max(self._estimated_spent_locked(now_mono), req.spent_before_arm_usd or 0.0)
+            if (
+                changes_claim
+                and self._budget is not None
+                and budget.run_budget_id != self._budget.run_budget_id
+            ):
+                if spent >= self._budget.effective_usd:
+                    # A new claim cannot rescue an expired job between evaluator ticks. Retain
+                    # a newly reported cost floor so the next tick sees the same exhaustion.
+                    self._accrued_spent_usd = spent
+                    self._spend_epoch = now_mono
+                    self._signal_event(self._wake)
+                    return self._status_locked(active=is_active)
+                if not released or self._active_uploads:
+                    return self._status_locked(active=is_active)
             rearming = self._state == "triggered" and budget.effective_usd > spent
             if self._state == "disarmed" or rearming:
                 if rearming:

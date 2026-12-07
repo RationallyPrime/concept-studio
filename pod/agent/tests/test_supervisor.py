@@ -588,7 +588,7 @@ def test_spawn_failure_is_reported_not_swallowed(settings: Settings) -> None:
     assert CATALOG["tensorboard"].argv  # sanity: the real builder is what will be used
     with pytest.raises(AgentError) as excinfo:
         sup.start("tensorboard", [], {})
-    assert excinfo.value.code == "internal"
+    assert excinfo.value.code == "spawn_failed"
     assert "could not spawn tensorboard" in excinfo.value.message
     state = sup.state("tensorboard")
     assert state.state == "failed" and state.pid is None and state.exit_code is None

@@ -243,7 +243,7 @@ struct H3CockpitView: View {
             || session.cockpitPodRental?.waitsForPod(at: run.server) == true {
             do {
                 try run.queueRender()
-                showsRental = true
+                if session.compute.combinedRenderPod != nil { session.compute.jobs.ready() } else { showsRental = true }
             } catch { run.problem = error.localizedDescription }
         } else { run.render() }
     }

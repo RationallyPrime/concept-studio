@@ -3,15 +3,14 @@
 # as the kit. See README.md for how the public source pins were identified.
 # The kit parent and the CUDA extension wheels are amd64-only.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 runpod/comfyui:1.4.7-cuda13.0@sha256:bad26aad809a442a0d2674827d58c03f95686d0ea6d0d0e0cbebacd787488797
+FROM --platform=linux/amd64 runpod/comfyui:1.4.7-cuda13.0@sha256:bad26aad809a442a0d2674827d58c03f95686d0ea6d0d0e0cbebacd787488797 AS render-runtime
 LABEL org.opencontainers.image.title="concept-studio-render" \
       org.opencontainers.image.source="https://github.com/RationallyPrime/concept-studio"
 
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     UV_NO_CACHE=1 \
-    HF_HUB_DISABLE_TELEMETRY=1 \
-    PATH="/opt/render-venv/bin:${PATH}"
+    HF_HUB_DISABLE_TELEMETRY=1
 WORKDIR /opt/ComfyUI
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY pod/images/render/packs.txt /opt/render/packs.txt
@@ -27,7 +26,8 @@ RUN while IFS='|' read -r directory repo rev; do \
 # Keep the parent's CUDA torch stack. pip sees its installed system packages.
 # Upstream requirements are part of the pinned packs; the two overrides below
 # are versions the kit actually installed after restoring its snapshot.
-RUN /usr/bin/python3.12 -m venv --system-site-packages /opt/render-venv \
+RUN export PATH="/opt/render-venv/bin:$PATH" \
+ && /usr/bin/python3.12 -m venv --system-site-packages /opt/render-venv \
  && requirements=(-r requirements.txt) \
  && for req in custom_nodes/*/requirements.txt; do requirements+=(-r "$req"); done \
  && python -m pip install --constraint /opt/comfyui-runtime-constraints.txt \
@@ -55,5 +55,8 @@ COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/ custom_nodes/ComfyUI
 COPY app/Sources/ConceptStudio/Resources/Cockpit/pod_watchdog.py app/Sources/ConceptStudio/Resources/compute_policy.py /opt/render/
 COPY pod/images/render/weights.txt pod/images/render/runtime-packs.txt /opt/render/
 COPY --chmod=0755 pod/images/render/start-render.sh pod/images/render/start-comfy.sh /opt/render/
+# The standalone render image activates Comfy globally. In production only its child service does.
+FROM render-runtime
+ENV PATH="/opt/render-venv/bin:${PATH}"
 EXPOSE 8188 8801
 ENTRYPOINT ["/opt/render/start-render.sh"]

@@ -11,6 +11,7 @@ extension GPUWorkspace {
 
     var hasPendingOutputsCustody: Bool {
         resultNeedsSaving || resultUnsettled || (hasRunningPod && saved?.adoptedOutputsUnsettled == true)
+            || (isProductionLease && activeComputeServiceJob?.state == .collecting)
     }
 
     var podCloudConflict: Bool {
@@ -128,8 +129,17 @@ extension GPUWorkspace {
 
     var activeComputeServiceJob: ComputeJob? {
         guard let pod else { return nil }
-        return computeJobs?.records.first {
-            $0.podID == pod.id && ($0.kind == .referenceBuild || $0.kind == .upscale) && $0.state.occupiesGPU
+        return computeJobs?.records.first { job in
+            guard job.podID == pod.id else { return false }
+            if hasProductionReceipt {
+                if job.state == .waiting { return job.baseline != nil }
+                // Once the trainer has its run record, its original budget (including an explicit raise) governs.
+                if job.kind == .training {
+                    return job.state == .preparing && activeBudgetedRun?.runID != job.remoteID
+                }
+                return job.state.occupiesGPU
+            }
+            return (job.kind == .referenceBuild || job.kind == .upscale) && job.state.occupiesGPU
         }
     }
 
@@ -140,9 +150,14 @@ extension GPUWorkspace {
         let previousObservation = (saved.lastObservedGPUCostUSD ?? 0)
             - hourlyRate * Double(Self.monitorIntervalSeconds) / 3600
         let serviceJob = activeComputeServiceJob
-        let runCeiling = serviceJob?.ceiling ?? runStopAtPodSpend
-        let managedRunID = serviceJob?
-            .remoteID ?? (runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID)
+        let rendererOwnsClaim = isProductionLease && serviceInventory?.contains {
+            $0.name == "comfy" && $0.active && $0.runID == watchdogStatus?.runBudgetID
+        } == true
+        let runCeiling = serviceJob?
+            .ceiling ?? runStopAtPodSpend ?? (rendererOwnsClaim ? watchdogStatus?.runStopAtUSD : nil)
+        let serviceID = serviceJob.flatMap { $0.kind == .render ? $0.id.uuidString : $0.remoteID }
+        let managedRunID = serviceID ?? (rendererOwnsClaim ? watchdogStatus?.runBudgetID : nil) ??
+            (runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID)
         return PodWatchdogPolicy(
             rentalBudgetUSD: saved.budget,
             runStopAtUSD: runCeiling ?? (managedRunID == nil ? saved.adoptedRunStopAtUSD : nil),

@@ -51,6 +51,29 @@ struct ShotInputReplayTests {
         .contains { $0.contains("set numbers its own pictures") })
     }
 
+    @Test func knownOutputOnPersistentDiskUsesOnlyTheOriginalAgentsFileRoute() async throws {
+        let origin = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: origin) }
+        try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
+        let destination = origin.appendingPathComponent("saved.mov")
+        let body = Data("saved movie".utf8)
+        let downloader = FakeDownloader(["comfy-output": body])
+        let agent = try PodAgentClient(
+            baseURL: #require(URL(string: "https://original-agent.invalid")), token: "fixture",
+            transport: GPUTransport(), downloader: downloader
+        )
+        let output = CockpitComfyMovie(filename: "image + audio.mov", subfolder: "shot/one", type: "output")
+        try await agent.downloadComfyOutput(output, to: destination)
+        let requests = await downloader.requests
+        #expect(requests.count == 1)
+        let request = try #require(requests.first)
+        let url = try #require(request.url)
+        #expect(url.host == "original-agent.invalid" && url.path == "/comfy-output")
+        #expect(url.absoluteString.contains("%2B"))
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
+        #expect(try Data(contentsOf: destination) == body)
+    }
+
     @MainActor @Test func replayRestoresPictureAndExactRetrievedRunWeightAfterBothChange() throws {
         let root = temporaryTestDirectory(), adapter = temporaryTestDirectory()
         defer {
@@ -77,11 +100,14 @@ struct ShotInputReplayTests {
         for runID in ["chosen", "newer"] {
             let folder = adapter.appendingPathComponent("results/\(runID)")
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(runID.utf8).write(to: folder.appendingPathComponent(name))
+            let checkpoint = folder.appendingPathComponent(name)
+            try Data(runID.utf8).write(to: checkpoint)
+            let file = try RunFile(path: name, size: runID.utf8.count, sha256: RunArtifacts.sha256(of: checkpoint))
             history.runs.append(TrainingRun(
                 runID: runID, trainer: "aitoolkit", datasetRepo: "fixture", datasetContainsVideo: false,
                 paramsJSON: JSONValue.object(["base_model": .string(GPUWorkspace.h3BaseModel)]).pythonDumpsData(),
-                volumeID: "test", startedAt: Date(), updatedAt: Date(), localFolder: folder.path, podSpendAtStart: 0
+                volumeID: "test", startedAt: Date(), updatedAt: Date(), checkpoints: [file], localFolder: folder.path,
+                podSpendAtStart: 0
             ))
         }
         try history.save(to: adapter)
@@ -94,6 +120,7 @@ struct ShotInputReplayTests {
             return adapter
         })
         #expect(inputs[0].sourceID == "\(adapterID)/chosen/\(name)")
+        #expect(inputs[0].checkpointVerified == true)
         let originalID = UUID()
         let request = try ShotPlan(recipeID: .clip, routes: routes)
             .request(for: shot, id: originalID, seed: 114, inputs: inputs, graph: .bundled())
@@ -107,6 +134,7 @@ struct ShotInputReplayTests {
         original.request.submittedPath = "submitted.json"
         original.inputs[0].stagedName = "original-staged-model"
         try Data("new weight".utf8).write(to: adapter.appendingPathComponent("results/chosen/\(name)"))
+        #expect(throws: StudioError.self) { try project.freezeRoutes(routes, adapterFolder: { _ in adapter }) }
         try Data("new plate".utf8).write(to: source)
         let replay = try project.replay(original)
         #expect(replay.id != original.id)

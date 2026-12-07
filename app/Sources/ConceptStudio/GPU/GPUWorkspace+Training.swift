@@ -77,7 +77,7 @@ extension GPUWorkspace {
             guard cap.isFinite, cap > 0 else {
                 throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
             }
-            let baseline = self.estimatedPodCost
+            let preparationStart = self.estimatedPodCost
             let selectedTrainer = self.trainer, selectedModel = self.baseModel
             let plan = try await self.preflightNewRun(agent)
             let captioning = try self.captioningForRegularization(regularizationCaptioning)
@@ -88,6 +88,8 @@ extension GPUWorkspace {
             try self.verifyPreparedModel(trainer: selectedTrainer, model: selectedModel)
             let computeJob = try await self.admitComputeTraining(datasetRepo, output: output, local: local, id: dataset)
             defer { self.finishComputePreparation(computeJob) }
+            let previous = self.computeJobs?.records.first { $0.id == computeJob }?.baseline
+            let baseline = min(preparationStart, previous ?? preparationStart)
             let repeated = self.publishedRepeatRun
             let repo = repeated?.datasetRepo ?? datasetRepo
             let revision = repeated.map(\.datasetRevision)
@@ -124,9 +126,14 @@ extension GPUWorkspace {
             try Task.checkCancellation()
             try self.checkCurrentRunBudget()
             try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
-            try self.updateComputeJob(computeJob, .unknown, detail: "Waiting for the trainer to confirm.")
             trainerStartAttempted = true
-            try await agent.start("trainer-\(selectedTrainer)", gpus: plan.train?.gpus ?? [], params: startParams)
+            try await self.startComputeService(
+                service,
+                agent: agent,
+                gpus: plan.train?.gpus ?? [],
+                params: startParams,
+                job: computeJob
+            )
             try self.requireCurrentAgentStart(revisionAtStart)
             try self.updateComputeJob(computeJob, .submitted)
             self.persist(); self.persistResult()

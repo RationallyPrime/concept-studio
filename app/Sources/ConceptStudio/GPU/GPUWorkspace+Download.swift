@@ -31,10 +31,11 @@ extension GPUWorkspace {
                   let current = self.runHistory.firstIndex(where: { $0.runID == run.runID }) else {
                 throw StudioError.message("Open this run's original project to record its saved model.")
             }
-            let previousFolder = self.runHistory[current].localFolder
+            let previous = self.runHistory[current]
+            self.runHistory[current].retrievedCheckpoint = files.first
             self.runHistory[current].localFolder = folder.path
             guard self.saveProjectRecord() else {
-                self.runHistory[current].localFolder = previousFolder
+                self.runHistory[current] = previous
                 throw StudioError.message(self.message)
             }
             self.message = "The selected run's trained model is saved to \(folder.path)." + Self.logsSentence(logs)
@@ -98,7 +99,7 @@ extension GPUWorkspace {
             retrieved.localFolder = folder.path
         }
         self.result = retrieved
-        do { try saveDeliveredResult(retrieved, to: project) } catch {
+        do { try saveDeliveredResult(retrieved, to: project, checkpoint: files.first) } catch {
             self.result = result
             captureRunProgress()
             throw error

@@ -34,6 +34,8 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     var gpuBudgetUSD: Double?
     /// A separately downloaded copy does not change a run's published Hub status.
     var localFolder: String?
+    /// Identity of the actual Mac copy, independent of later listings on the pod.
+    var retrievedCheckpoint: RunFile?
     var previousGPUCostUSD = 0.0
     /// The running pod's accumulated estimate at the start of this run/continuation.
     var podSpendAtStart: Double
@@ -244,6 +246,8 @@ extension GPUWorkspace {
             if let budget { runHistory[index].gpuBudgetUSD = budget }
             runHistory[index].hourlyRateUSD = saved?.hourlyRate
         } else {
+            // A refused fresh start can retry its original ID, with the same ordered Compute job.
+            runHistory.removeAll { $0.runID == runID && $0.result?.state == .failed }
             runHistory.append(TrainingRun(
                 runID: runID, trainer: trainer, datasetRepo: datasetRepo,
                 datasetRevision: datasetRevision.isEmpty ? nil : datasetRevision,
@@ -418,6 +422,19 @@ extension GPUWorkspace {
         return prepared
     }
 
+    private func resumeBudget(for run: TrainingRun, totalSteps: Int) throws -> Double {
+        guard modelTable.canResume(run.trainer) else { throw StudioError.message(Self.cannotContinue) }
+        try Self.validateH3Guidance(run, table: modelTable)
+        guard totalSteps > run.latestStep, !resultNeedsSaving else {
+            throw StudioError.message("Retrieve pending outputs first, then choose a total above the latest step.")
+        }
+        let cap = run.gpuBudgetUSD ?? runBudget
+        guard cap.isFinite, cap > (run.estimatedGPUCostUSD ?? 0) else {
+            throw StudioError.message("This run has reached its budget. Raise its budget before continuing.")
+        }
+        return cap
+    }
+
     func resumeRun(
         _ run: TrainingRun, totalSteps: Int, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async {
@@ -426,21 +443,14 @@ extension GPUWorkspace {
                   self.currentVolumeID == run.volumeID else {
                 throw StudioError.message("Resume needs the same trainer and this run's saved storage.")
             }
-            guard self.modelTable.canResume(run.trainer) else { throw StudioError.message(Self.cannotContinue) }
-            try Self.validateH3Guidance(run, table: self.modelTable)
-            guard totalSteps > run.latestStep, !self.resultNeedsSaving else {
-                throw StudioError.message("Retrieve pending outputs first, then choose a total above the latest step.")
-            }
-            let cap = run.gpuBudgetUSD ?? self.runBudget
-            guard cap.isFinite, cap > (run.estimatedGPUCostUSD ?? 0) else {
-                throw StudioError.message("This run has reached its budget. Raise its budget before continuing.")
-            }
+            let cap = try self.resumeBudget(for: run, totalSteps: totalSteps)
             let origin = self.projectFolder
             let revisionAtStart = self.agentStartRevision
             let job = try await self.beginComputeJob(
                 .training,
                 in: origin,
                 remoteID: run.runID,
+                detail: "Resume " + run.runID + " to " + String(totalSteps) + " steps",
                 runBudget: cap - (run.estimatedGPUCostUSD ?? 0)
             )
             defer { self.finishComputePreparation(job) }
@@ -487,12 +497,14 @@ extension GPUWorkspace {
             let startParams = try await self.paramsWithFreshHubToken(params, service: service, agent: agent)
             try Task.checkCancellation()
             try self.checkCurrentRunBudget()
-            try self.resetReportForResumedTraining(run.runID)
             try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
             try await self.requireJobProtection(job, remoteID: run.runID)
-            try self.updateComputeJob(job, .unknown, detail: "Waiting for the trainer to confirm.")
-            trainerStartAttempted = true
-            try await agent.start("trainer-\(run.trainer)", gpus: plan.train?.gpus ?? [], params: startParams)
+            try await self.startWithResetReport(run.runID) {
+                trainerStartAttempted = true
+                try await self.startComputeService(
+                    service, agent: agent, gpus: plan.train?.gpus ?? [], params: startParams, job: job, previousRun: run
+                )
+            }
             try self.requireCurrentAgentStart(revisionAtStart)
             try self.updateComputeJob(job, .submitted)
             self.trainingState = "running"; self.lastActivity = Date()

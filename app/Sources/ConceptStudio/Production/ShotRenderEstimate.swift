@@ -15,16 +15,15 @@ struct ShotRenderEstimate {
         sceneRevision: Int,
         rental: CockpitPodRental
     ) -> Self? {
-        guard rental.mayBeBilling, let receipt = rental.receipt, let podID = receipt.id,
-              let start = receipt.protection?.startsAt, let graph = try? ShotPlan.graph() else { return nil }
+        guard let lease = rental.renderLease, let graph = try? ShotPlan.graph() else { return nil }
         return comparable(
             takes: takes,
             plan: plan,
             shot: shot,
             sceneRevision: sceneRevision,
-            podID: podID,
-            leaseStart: start,
-            rate: receipt.approvedRate,
+            podID: lease.id,
+            leaseStart: lease.start,
+            rate: lease.rate,
             graph: graph
         )
     }

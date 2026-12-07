@@ -4,22 +4,29 @@ import Foundation
 /// A repair or finish can use only the render lease on which its capabilities and price were reviewed.
 struct ProductionOperationQuote: Codable, Equatable {
     let podID: String
-    let lease: UUID
+    let lease: UUID?
+    /// The exact timestamp in the original lease receipt, independent of take JSON date encoding.
+    var combinedStart: TimeInterval?
     let hourlyRate: Double
     let budget: Double
 }
 
 extension ProductionOperationQuote {
     @MainActor init?(rental: CockpitPodRental) {
-        guard let endpoint = rental.readyURL, rental.readyForManagedRender(endpoint),
-              let receipt = rental.receipt, let id = receipt.id, let policy = receipt.protection,
-              let nonce = policy.controlNonce, receipt.approvedRate > 0, receipt.approvedRate.isFinite,
-              !receipt.stopped, receipt.stopAwaitingReadback != true else { return nil }
-        let cap = min(rental.spendingLimit, rental.effectiveSpendingLimit(for: id, policy: policy))
-        guard cap.isFinite, cap > (receipt.observedSpendUSD ?? 0) else { return nil }
-        podID = id
-        lease = nonce
-        hourlyRate = receipt.approvedRate
+        guard let lease = rental.renderLease, rental.readyForManagedRender(lease.endpoint),
+              lease.rate.isFinite, lease.rate > 0 else { return nil }
+        let cap: Double
+        if let saved = rental.compute?.combinedRenderPod, saved.pod.id == lease.id {
+            combinedStart = lease.start.timeIntervalSinceReferenceDate
+            cap = lease.cap
+        } else {
+            guard lease.controlNonce != nil, let policy = rental.receipt?.protection else { return nil }
+            cap = min(rental.spendingLimit, rental.effectiveSpendingLimit(for: lease.id, policy: policy))
+        }
+        guard cap.isFinite, cap > lease.spent else { return nil }
+        podID = lease.id
+        self.lease = lease.controlNonce
+        hourlyRate = lease.rate
         budget = cap
     }
 
@@ -66,14 +73,17 @@ extension StudioSession {
     ) async throws {
         var take = original
         guard !demoMode, compute.store.failure == nil, take.operationTitle != nil,
-              let endpoint = compute.rental.readyURL else {
+              let endpoint = compute.rental.renderLease?.endpoint else {
             throw StudioError.message("Review and approve a render pod in Compute first.")
         }
         take.cost.operationQuote = quote
         take.cost.quoteBasis = take.cost.quoteBasis ?? quote.description
         try take.requireQuotedLease(compute.rental)
         let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
-        try await client.checkProductionGraph(take)
+        if compute.combinedRenderPod == nil || compute.gpu.serviceInventory?.first(where: { $0.name == "comfy" })?
+            .activity == "idle" {
+            try await client.checkProductionGraph(take)
+        }
         try Task.checkCancellation()
         try take.requireQuotedLease(compute.rental)
         guard compute.jobs.permitsDispatch(quote.podID, nil) else {

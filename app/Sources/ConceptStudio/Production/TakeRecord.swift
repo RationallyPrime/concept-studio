@@ -11,6 +11,8 @@ struct TakeInput: Codable, Equatable {
     let digest: String
     let retainedPath: String
     var stagedName: String?
+    /// The frozen digest matched the agent’s checksum for the selected run and path.
+    var checkpointVerified: Bool?
 }
 
 struct TakeMedia: Codable, Equatable {
@@ -84,6 +86,7 @@ struct TakeExecution: Codable {
     var observedCompletionAt: Date?
     var deliveredAt: Date?
     var imageDigest: String?
+    var componentVersions: [String: String]?
     var modelRevisions: [String: String]?
     var nodeRevisions: [String: String]?
     var remoteOutputs: [CockpitComfyMovie]?

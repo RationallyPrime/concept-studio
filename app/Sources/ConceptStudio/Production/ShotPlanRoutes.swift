@@ -113,7 +113,12 @@ extension ProductionProject {
             guard ShotPlan.checkpoints(in: folder)[runID]?.contains(weight) == true,
                   let url = ReferenceAssetPaths.confinedURL(relativePath: "results/\(runID)/\(weight)", in: folder)
             else { throw StudioError.message("Retrieve \(weight) from H3 run \(runID) for \(asset.name).") }
-            return RouteSource(url: url, role: "adapter", identity: "\(id)/\(runID)/\(weight)", scope: folder)
+            let run = ProjectTrainingRecord.load(from: folder).runs.first { $0.runID == runID }
+            let checksum = ([run?.retrievedCheckpoint].compactMap(\.self) + (run?.checkpoints ?? []))
+                .first { $0.path == weight }?.sha256
+            return RouteSource(
+                url: url, role: "adapter", identity: "\(id)/\(runID)/\(weight)", expectedDigest: checksum, scope: folder
+            )
         case .reference: return try referenceSource(route, asset: asset)
         }
     }
@@ -223,7 +228,7 @@ extension ProductionProject {
                 guard sockets.indices.contains(index) else { throw StudioError.message("Use at most four pictures.") }
                 socket = H3CockpitFieldAddress(node: sockets[index], input: "image")
             }
-            let input = try retainTakeInput(
+            var input = try retainTakeInput(
                 source.url,
                 role: source.role,
                 slot: route.slug,
@@ -231,8 +236,11 @@ extension ProductionProject {
                 strength: route.strength,
                 socket: socket
             )
-            if let expected = source.expectedDigest, !expected.isEmpty, input.digest != expected.lowercased() {
-                throw StudioError.message("Restore the original bytes of reference build \(source.identity).")
+            if let expected = source.expectedDigest, !expected.isEmpty {
+                guard input.digest == expected.lowercased() else {
+                    throw StudioError.message("Restore the original bytes for \(source.identity).")
+                }
+                if source.role == "adapter" { input.checkpointVerified = true }
             }
             inputs.append(input)
         }

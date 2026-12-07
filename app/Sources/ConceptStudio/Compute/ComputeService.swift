@@ -260,7 +260,12 @@ final class ComputeService {
             try await confirmOutstandingStop(provider, account: account)
             let active = try await activeLease(provider, account: account)
             if let active {
-                guard active.render != request.render || request.resumeID != nil && request.resumeID != active.id else {
+                if request.render, request.resumeID == nil, decision == nil, combinedRenderPod?.pod.id == active.id {
+                    throw StudioError.message("This GPU already supports rendering. Run the queued take in Compute.")
+                }
+                let replacingProduction = !request.render && gpu.isProductionLease && gpu.needsTrainingImageSwap
+                guard replacingProduction || active.render != request.render
+                    || request.resumeID != nil && request.resumeID != active.id else {
                     throw StudioError.message("This GPU is already running. Use it or stop it in Compute.")
                 }
                 if let decision {
@@ -387,9 +392,9 @@ final class ComputeService {
             ) }
             guard await rental.stop() else { throw Self.recoveryRequired }
         } else {
-            guard let agent = gpu.agent, try await !(agent.services()).contains(where: {
-                $0.active && !["tensorboard", "vllm"].contains($0.name)
-            }) else { throw StudioError.message("Compute could not verify that the training services are idle.") }
+            guard let agent = gpu.agent,
+                  try await !(agent.services()).contains(where: \.hasGPUWork)
+            else { throw StudioError.message("Compute could not verify that the training services are idle.") }
             guard gpu.runpodKeyFingerprint == account, gpu.pod?.id == active.id else { throw Self.recoveryRequired }
             try store.update { $0.awaitingStop = ComputeStop(
                 account: account,

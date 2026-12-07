@@ -50,8 +50,16 @@ extension GPUWorkspace {
         get throws {
             let captioning = rentsCaptionServer || keepCaptionServer
                 || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
-            return try PodTemplates.id(trainer: trainer, captioning: captioning)
+            return try PodTemplates.id(trainer: trainer, captioning: captioning, production: selectedProductionTemplate)
         }
+    }
+
+    var selectedProductionTemplate: PodTemplates.Production? {
+        guard let productionTemplate, productionTemplate.hasPinnedImage, isH3Training, !rentsCaptionServer,
+              !keepCaptionServer,
+              gpuCount == 1, let offer = offers.first(where: { $0.id == selectedGPU }),
+              offer.cloud == .secure, offer.gpuID == productionTemplate.gpuID else { return nil }
+        return productionTemplate
     }
 
     nonisolated static let noCaptionServer = "This cloud GPU was rented without the caption server. "
@@ -69,7 +77,8 @@ extension GPUWorkspace {
             return try await provider.create(PodCreation(
                 name: name ?? PodNaming.name(project: projectFolder?.lastPathComponent ?? ""),
                 offer: offer, count: gpuCount, templateID: podTemplateID,
-                minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env
+                minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env,
+                exposesComfy: selectedProductionTemplate != nil
             ))
         } catch {
             if compute?.store.records.pending == nil { try? await provider.deleteSecret(name: credentials.agentSecret) }

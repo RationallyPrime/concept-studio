@@ -81,6 +81,13 @@ struct ComputeView: View {
                 } icon: { ComputeStateDot(state: status.state) }
                 Text(status.detail).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if let name = status.gpuName { LabeledContent("GPU", value: name) }
+                if let id = status.podID, session.gpu.pod?.id == id,
+                   let services = session.gpu.serviceInventory {
+                    LabeledContent("Installed services", value: installedServices(services))
+                    if let next = session.compute.jobs.records.first(where: { $0.state == .waiting }) {
+                        LabeledContent("Next job", value: next.title + " · " + next.originName)
+                    }
+                }
                 if let id = status.podID { LabeledContent("Pod ID", value: id).textSelection(.enabled) }
                 if let rate = status.rate {
                     LabeledContent(
@@ -126,6 +133,15 @@ struct ComputeView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func installedServices(_ inventory: [AgentService]) -> String {
+        inventory.filter { $0.available == true }.map { service in
+            if service.name == "comfy", service.capabilities?.contains("finishing") == true {
+                return "ComfyUI rendering and finishing"
+            }
+            return GPUWorkspace.serviceTitles[service.name] ?? service.name
+        }.joined(separator: ", ")
     }
 
     private var rentalActions: some View {

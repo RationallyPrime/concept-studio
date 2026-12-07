@@ -90,6 +90,7 @@ struct ComputeJobsView: View {
                     Button(job.state == .retained ? "Collect" : "Check job") { session.checkComputeJob(job) }
                         .disabled(session.busy)
                 }
+                if let reason = job.preparationFailure { Text(reason).textSelection(.enabled) }
                 if job.state == .waiting {
                     Button("Run job") { session.runWaitingComputeJob(job) }
                         .disabled(session.busy || session.compute.isStarting)

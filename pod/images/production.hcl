@@ -1,0 +1,31 @@
+# One build graph keeps the isolated runtimes on their original native libraries.
+# Only the final target needs a tag. No intermediate registry or published templates.
+target "render-runtime" {
+  dockerfile = "pod/images/Dockerfile.render"
+  target = "render-runtime"
+}
+
+target "agent-base" {
+  dockerfile = "pod/images/Dockerfile.base"
+  args = { CUDA_IMAGE = "render-runtime" }
+  contexts = { render-runtime = "target:render-runtime" }
+}
+
+target "h3-trainer" {
+  dockerfile = "pod/images/Dockerfile.aitoolkit"
+  args = { BASE_IMAGE = "agent-base" }
+  contexts = { agent-base = "target:agent-base" }
+}
+
+target "report-trainer" {
+  dockerfile = "pod/images/Dockerfile.captioning"
+  args = { BASE_IMAGE = "agent-base", TRAINER_IMAGE = "h3-trainer" }
+  contexts = { agent-base = "target:agent-base", h3-trainer = "target:h3-trainer" }
+}
+
+target "production" {
+  dockerfile = "pod/images/Dockerfile.production"
+  args = { TRAINER_IMAGE = "report-trainer" }
+  contexts = { report-trainer = "target:report-trainer" }
+  tags = ["concept-studio-production:dev"]
+}

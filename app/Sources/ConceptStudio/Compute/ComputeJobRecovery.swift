@@ -43,7 +43,13 @@ extension StudioSession {
             guard let endpoint = take.execution.server, approved == endpoint, take.execution.podID == job.podID else {
                 throw StudioError.message("Restore this take’s original render lease before collection.")
             }
-            let renderer = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
+            let renderer = try TakeRenderer(
+                project: project,
+                sceneID: sceneID,
+                endpoint: endpoint,
+                jobs: compute.jobs,
+                compute: compute
+            )
             try await renderer.resume(take)
             return
         }
@@ -80,7 +86,7 @@ extension StudioSession {
         guard let current = compute.jobs.records.first(where: { $0.id == job.id }),
               current.state.occupiesGPU || current.state == .retained else { return }
         if current.state == .preparing,
-           !services.contains(where: { $0.active && !["tensorboard", "vllm"].contains($0.name) }) {
+           !services.contains(where: \.hasGPUWork) {
             _ = try compute.jobs.recoverPreparation(job)
             return
         }

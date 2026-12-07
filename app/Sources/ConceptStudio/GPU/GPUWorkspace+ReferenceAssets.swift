@@ -67,7 +67,7 @@ extension GPUWorkspace {
         if demoMode {
             return "The demo has no cloud GPU to build reference assets on. Open a project and rent an AI Toolkit GPU."
         }
-        if needsTrainingImageSwap { return nil }
+        if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one on the Cloud GPU screen, then come back here."
@@ -154,7 +154,7 @@ extension GPUWorkspace {
     func buildReferenceAsset(
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
-        runID: String = GPUWorkspace.referenceBuildID(),
+        runID proposedRunID: String = GPUWorkspace.referenceBuildID(),
         record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
@@ -162,10 +162,11 @@ extension GPUWorkspace {
         let job = try await beginComputeJob(
             .referenceBuild,
             in: projectDirectory,
-            remoteID: runID,
+            remoteID: proposedRunID,
             detail: request.name,
             request: .reference(request)
         )
+        let runID = computeJobs?.records.first { $0.id == job }?.remoteID ?? proposedRunID
         defer { finishComputePreparation(job) }
         let revision = agentStartRevision
         guard let agent, hasRunningPod else {
@@ -282,8 +283,13 @@ extension GPUWorkspace {
         var started = false
         do {
             try requireCurrentAgentStart(revision)
-            try updateComputeJob(job, .unknown, detail: "Waiting for the reference builder to confirm.")
-            try await agent.start(service, gpus: [plan.train?.gpus.first ?? 0], params: params)
+            try await startComputeService(
+                service,
+                agent: agent,
+                gpus: [plan.train?.gpus.first ?? 0],
+                params: params,
+                job: job
+            )
             started = true
             try requireCurrentAgentStart(revision)
             try updateComputeJob(job, .submitted)

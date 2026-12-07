@@ -14,6 +14,8 @@ struct CockpitReceipt: Codable {
     var chime: Bool?
     var summary: String?
     var submissionWarning: String?
+    var imageDigest: String?
+    var componentVersions: [String: String]?
 
     static func fileURL(in project: URL) -> URL {
         project.appendingPathComponent(".conceptstudio/cockpit/latest.json")
@@ -65,7 +67,7 @@ extension H3CockpitRun {
             }
             var draft = try H3CockpitGraph.Draft(H3CockpitGraph.validatedRender(prompt))
             let selector = H3CockpitFieldAddress(node: "50", input: "profile")
-            if external == nil, let gpu = managedRental?.receipt?.gpuID, gpu != profileGPU,
+            if external == nil, let gpu = managedRental?.renderLease?.gpuID, gpu != profileGPU,
                let profile = CockpitPodInventory.profile(for: gpu),
                let savedProfile = draft.value(selector)?.stringValue, savedProfile != profile {
                 var memory: H3CockpitGraph.Overrides = [selector: .string(profile)]
@@ -98,7 +100,7 @@ extension H3CockpitRun {
                   renderBudget > 0 else { throw StudioError.message("Enter a positive take budget.") }
             job.budget = renderBudget
             let profileGPU = endpoint.flatMap { url in
-                managedRental?.readyForManagedRender(url) == true ? managedRental?.receipt?.gpuID : nil
+                managedRental?.readyForManagedRender(url) == true ? managedRental?.renderLease?.gpuID : nil
             }
             job.request = .render(
                 graph: JSONValue.object(prompt).pythonDumpsData(), stage: stage, external: external,
@@ -117,12 +119,12 @@ extension H3CockpitRun {
             || managedRental?.waitsForPod(at: server.absoluteString) == true {
             throw StudioError.message("Wait for Compute to confirm that the H3 pod is ready.")
         }
-        let managed = isManaged ? managedRental?.receipt : nil
+        let managed = isManaged ? managedRental?.renderLease : nil
         let job = computeJobs.records.first { $0.id == id }
-        let cap = managed?.protection.map { policy in
+        let cap = managed.map { lease in
             min(
-                policy.spendingLimitUSD, totalCeiling ?? .infinity,
-                (managed?.observedSpendUSD ?? 0) + (job?.budget ?? renderBudget)
+                lease.cap, totalCeiling ?? .infinity,
+                lease.spent + (job?.budget ?? renderBudget)
             )
         }
         try computeJobs.dispatch(
@@ -130,12 +132,25 @@ extension H3CockpitRun {
             podID: managed?.id,
             external: managed == nil ? server : nil,
             ceiling: cap,
-            spend: managed?.observedSpendUSD
+            spend: managed?.spent
         )
+    }
+
+    func prepareRender(_ id: UUID, at server: URL) async throws {
+        guard let compute = managedRental?.compute, let pod = compute.combinedRenderPod,
+              managedRental?.managedPodID(at: server) == pod.pod.id else { return }
+        try await compute.prepareCombinedRender(jobID: id, podID: pod.pod.id)
     }
 
     func approveRender(_ id: UUID, at server: URL) async throws {
         guard let job = computeJobs?.records.first(where: { $0.id == id }), let podID = job.podID else { return }
+        if let compute = managedRental?.compute, compute.combinedRenderPod?.pod.id == podID {
+            guard managedRental?.readyForManagedRender(server) == true else {
+                throw StudioError.message("Restore the approved render lease in Compute.")
+            }
+            try await compute.approveCombinedRender(jobID: id, podID: podID)
+            return
+        }
         guard let managedRental, managedRental.readyForManagedRender(server), managedRental.receipt?.id == podID,
               let cap = job.ceiling else { throw StudioError.message("The approved H3 pod changed.") }
         guard try await managedRental.idleForSwap() else {
@@ -147,9 +162,20 @@ extension H3CockpitRun {
         }
     }
 
+    func failUnsubmittedRender(_ id: UUID, error: Error) throws {
+        // A failed service transition already returned this unsubmitted take to its queue position.
+        guard computeJobs?.records.first(where: { $0.id == id })?.state != .waiting else { return }
+        try updateRender(id, .failed, detail: error.localizedDescription)
+    }
+
     func updateRender(_ id: UUID, _ state: ComputeJob.State, promptID: String? = nil, detail: String = "") throws {
-        let podID = computeJobs?.records.first(where: { $0.id == id })?.podID
-        let spend = podID != nil && podID == managedRental?.receipt?.id ? managedRental?.receipt?.observedSpendUSD : nil
+        let job = computeJobs?.records.first { $0.id == id }
+        let lease = managedRental?.renderLease
+        let spend: Double? = if lease?.imageDigest != nil {
+            managedRental?.compute?.gpu.observedProductionSpend(for: job)
+        } else {
+            job?.podID != nil && job?.podID == lease?.id ? lease?.spent : nil
+        }
         try computeJobs?.update(id, state: state, remoteID: promptID, detail: detail, spend: spend)
     }
 }
@@ -186,8 +212,8 @@ extension CockpitPodRental {
     }
 
     func readyForManagedRender(_ server: URL) -> Bool {
-        guard let readyURL, let id = managedPodID(at: server), id == receipt?.id else { return false }
-        return server.scheme?.lowercased() == "https" && (server.port ?? 443) == (readyURL.port ?? 443)
+        guard let lease = renderLease, let id = managedPodID(at: server), id == lease.id else { return false }
+        return server.scheme?.lowercased() == "https" && (server.port ?? 443) == (lease.endpoint.port ?? 443)
             && !stopRequested
     }
 }

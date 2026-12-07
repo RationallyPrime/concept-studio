@@ -18,8 +18,17 @@ struct AgentService: Decodable {
     /// Missing on older agents: never assume a transient credential is accepted.
     var supportsHFToken: Bool?
     var refreshesCheckpointHFToken: Bool?
+    var capabilities: [String]?
+    var activity: String?
+    var versions: [String: String]?
+
+    /// An idle Comfy server holds model memory but has no queued or running prompt.
+    var hasGPUWork: Bool {
+        active && !["tensorboard", "vllm"].contains(name) && !(name == "comfy" && activity == "idle")
+    }
+
     enum CodingKeys: String, CodingKey {
-        case name, state, available
+        case name, state, available, capabilities, activity, versions
         case groupAlive = "group_alive"
         case runID = "run_id"
         case supportsHFToken = "supports_hf_token"
@@ -143,6 +152,15 @@ protocol PodAgent: Sendable {
     func runConfiguration(runID: String) async throws -> AgentRunConfiguration
     func storageUsage() async throws -> AgentStorageUsage
     func serviceLog(_ name: String) async throws -> String
+}
+
+/// A structured agent refusal before spawning a new service. Transport errors and an
+/// existing run ID retain the uncertain-submission recovery path.
+struct AgentStartRefused: LocalizedError {
+    let reason: String
+    var errorDescription: String? {
+        reason
+    }
 }
 
 struct AgentCannotReportGPUMemory: Error, LocalizedError {
@@ -332,18 +350,38 @@ struct PodAgentClient: PodAgent {
             "services/\(service)/start",
             method: "POST",
             body: ["gpus": .array(gpus.map(JSONValue.int)), "params": .object(params)],
-            accepting: [409]
+            accepting: [409, 422, 500, 503]
         )
-        if reply.status == 409 {
-            let code = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue?["code"]?.stringValue
-            if code == "watchdog_triggered" {
-                throw StudioError.message(
-                    "The cloud GPU watchdog triggered at your spending limit and blocked starting \(service). "
-                        + "Raise the spending limit or stop the cloud GPU."
-                )
+        guard !(200 ..< 300).contains(reply.status) else { return }
+        let error = (try? JSONValue(parsing: reply.body))?.objectValue?["error"]?.objectValue
+        let code = error?["code"]?.stringValue
+        let failure = Self.failure(reply.status, body: reply.body)
+        switch (reply.status, code) {
+        case (409, "watchdog_triggered"):
+            // A staged-input collision leaves an existing run directory to reconcile.
+            if error?["detail"]?.objectValue?["run_id"] != nil { throw failure }
+            throw AgentStartRefused(reason: "The cloud GPU watchdog blocked starting " + service +
+                ". Check its spending limit.")
+        case (409, "gpu_busy"):
+            // The supervisor checks GPU holders before checking whether this very service
+            // is running. A repeated start can report gpu_busy for its own accepted run.
+            if let holder = error?["detail"]?.objectValue?["service"]?.stringValue, holder != service {
+                throw AgentStartRefused(reason: "GPU in use by " + holder + ".")
             }
-            throw Self.failure(reply.status, body: reply.body)
+        case (500, "spawn_failed"):
+            throw AgentStartRefused(reason: "The pod could not start " + service + ". Check its service log.")
+        case (409, "unavailable"), (422, "gpu_count"), (422, "unknown_gpu"), (503, "gpu_inventory_unavailable"),
+             (422, "validation"):
+            throw AgentStartRefused(reason: failure.localizedDescription)
+        case (422, "invalid_params"):
+            // run_state includes an existing output directory. Reconcile its files first.
+            if let issues = error?["detail"]?.arrayValue, !issues.isEmpty,
+               issues.allSatisfy({ $0.objectValue?["type"]?.stringValue.map { $0 != "run_state" } == true }) {
+                throw AgentStartRefused(reason: failure.localizedDescription)
+            }
+        default: break
         }
+        throw failure
     }
 
     func stop(_ service: String) async throws {
@@ -441,6 +479,15 @@ struct PodAgentClient: PodAgent {
         for component in path.split(separator: "/") {
             url.appendPathComponent(String(component))
         }
+        try await fetch(url, to: destination)
+    }
+
+    func downloadComfyOutput(_ output: CockpitComfyMovie, to destination: URL) async throws {
+        let url = try CockpitComfyClient.outputURL(for: output, at: baseURL.appendingPathComponent("comfy-output"))
+        try await fetch(url, to: destination)
+    }
+
+    private func fetch(_ url: URL, to destination: URL) async throws {
         var request = URLRequest(url: url, timeoutInterval: 120)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         try await beforeRequest()

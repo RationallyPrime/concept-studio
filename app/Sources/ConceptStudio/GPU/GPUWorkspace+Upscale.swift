@@ -49,7 +49,7 @@ extension GPUWorkspace {
     /// Why upscaling cannot start on this cloud GPU now, or nil when it can.
     var upscaleUnavailableReason: String? {
         if demoMode { return "The demo has no cloud GPU to upscale on. Open a project and rent one." }
-        if needsTrainingImageSwap { return nil }
+        if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             return "Upscaling runs on a cloud GPU. Rent one on the Cloud GPU screen, then come back here."
         }
@@ -75,15 +75,16 @@ extension GPUWorkspace {
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> UpscaleOutcome {
         guard !inputs.isEmpty else { return UpscaleOutcome() }
-        let runID = "upscale-" + UUID().uuidString.prefix(12).lowercased()
+        let proposedRunID = "upscale-" + UUID().uuidString.prefix(12).lowercased()
         let job = try await beginComputeJob(
             .upscale,
             in: projectFolder,
-            remoteID: runID,
+            remoteID: proposedRunID,
             detail: inputs.map(\.sampleID)
                 .joined(separator: ", "),
             request: .upscale(inputs: inputs, model: model, target: target, output: folder)
         )
+        let runID = computeJobs?.records.first { $0.id == job }?.remoteID ?? proposedRunID
         defer { finishComputePreparation(job) }
         let revision = agentStartRevision
         guard let agent, hasRunningPod else {
@@ -106,8 +107,13 @@ extension GPUWorkspace {
             "resolution": .int(target.shortSide), "max_resolution": .int(target.longSideLimit),
         ], service: "upscale-media", agent: agent)
         try requireCurrentAgentStart(revision)
-        try updateComputeJob(job, .unknown, detail: "Waiting for the upscaler to confirm.")
-        try await agent.start("upscale-media", gpus: [plan.train?.gpus.first ?? 0], params: params)
+        try await startComputeService(
+            "upscale-media",
+            agent: agent,
+            gpus: [plan.train?.gpus.first ?? 0],
+            params: params,
+            job: job
+        )
         try requireCurrentAgentStart(revision)
         try updateComputeJob(job, .submitted)
         progress("Upscaling on the cloud GPU. The first use downloads the model to its storage.")

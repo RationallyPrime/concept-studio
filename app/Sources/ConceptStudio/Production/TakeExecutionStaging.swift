@@ -3,7 +3,7 @@ import Foundation
 
 extension TakeRenderer {
     func stagedGraph(for take: inout TakeRecord, rental: CockpitPodRental?) async throws -> JSONObject {
-        var draft = try take.request.draft(forGPU: rental?.receipt?.gpuID)
+        var draft = try take.request.draft(forGPU: rental?.renderLease?.gpuID)
         var adapters: [JSONValue] = []
         for index in take.inputs.indices {
             try Task.checkCancellation()
@@ -26,6 +26,11 @@ extension TakeRenderer {
             if ["adapter", "refmod", "refpack"].contains(input.role) {
                 guard let rental
                 else { throw StudioError.message("This reference needs a managed H3 staging connection.") }
+                if input.role == "adapter", input.checkpointVerified != true, let compute = rental.compute,
+                   compute.combinedRenderPod != nil {
+                    try await verifyCheckpoint(input, in: take.request, compute: compute)
+                    take.inputs[index].checkpointVerified = true
+                }
                 name = try await rental.installTakeInput(input, file: file, takeID: take.id)
                 let inventory = try await client.installedChoices(classes: ["MMH3References"])
                 if input.role == "adapter" {
@@ -75,6 +80,15 @@ extension TakeRenderer {
         }
         return try H3CockpitGraph.validatedRender(draft.nodes)
     }
+
+    private func verifyCheckpoint(_ input: TakeInput, in request: TakeRequest, compute: ComputeService) async throws {
+        // Older receipts kept just the local digest. Compare the original run inventory before staging.
+        guard let route = request.routes.first(where: { $0.slug == input.slot && $0.method == .adapter }),
+              let run = route.runID, let path = route.checkpoint, let agent = compute.gpu.agent,
+              try await agent.runFiles(runID: run).contains(where: {
+                  $0.path == path && $0.sha256.lowercased() == input.digest
+              }) else { throw StudioError.message("Retrieve the verified checkpoint for " + input.slot + ".") }
+    }
 }
 
 extension TakeRequest {
@@ -97,37 +111,68 @@ extension TakeRequest {
 extension CockpitPodRental {
     /// Models and placement movies can exceed the Comfy and reverse proxy limits on a single multipart upload.
     func installTakeInput(_ input: TakeInput, file: URL, takeID: UUID) async throws -> String {
-        let provider = try currentProvider()
-        guard let receipt, receipt.account == SavedPod.fingerprint(provider.key), let policy = receipt.protection,
-              let podID = receipt.id, Self.validPodID(podID), readyURL != nil else {
+        let endpoint: URL
+        let token: String
+        let transport: any HTTPTransport
+        let verify: () throws -> Void
+        guard let lease = renderLease else {
             throw StudioError.message("Restore the approved render pod to stage its frozen inputs.")
         }
-        var request = URLRequest(url: RunPodProvider.proxyURL(podID: podID, port: CockpitPodProtection.jobControlPort)
-            .appendingPathComponent("take-input"))
+        if let compute, let saved = compute.combinedRenderPod, saved.pod.id == lease.id {
+            let gpu = compute.gpu
+            let revision = gpu.agentStartRevision
+            guard let agentURL = gpu.agentURL, !gpu.agentToken.isEmpty else {
+                throw StudioError.message("Restore the combined pod's agent connection.")
+            }
+            endpoint = agentURL
+            token = gpu.agentToken
+            transport = gpu.transport
+            verify = {
+                try gpu.requireCurrentAgentStart(revision)
+                guard compute.combinedRenderPod?.pod.id == lease.id,
+                      compute.jobs.permitsDispatch(lease.id, nil),
+                      compute.jobs.records
+                          .contains(where: { $0.id == takeID && $0.podID == lease.id && $0.state == .preparing }),
+                      gpu.watchdogStatus?.runBudgetID == takeID.uuidString else { throw CancellationError() }
+            }
+        } else {
+            let provider = try currentProvider()
+            guard let receipt, receipt.account == SavedPod.fingerprint(provider.key), let policy = receipt.protection,
+                  Self.validPodID(lease.id) else { throw StudioError.message("Restore the approved render pod.") }
+            endpoint = RunPodProvider.proxyURL(podID: lease.id, port: CockpitPodProtection.jobControlPort)
+            token = try policy.jobToken(accountKey: provider.key)
+            transport = provider.transport
+            verify = {
+                guard self.readyURL != nil, !self.stopRequested, self.receipt?.protection == policy,
+                      self.receipt?.id == lease.id else {
+                    throw StudioError.message("The render lease changed while uploading the frozen input.")
+                }
+            }
+        }
+        var request = URLRequest(url: endpoint.appendingPathComponent("take-input"))
         request.httpMethod = "PUT"
         request.timeoutInterval = 600
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        try request.setValue("Bearer " + policy.jobToken(accountKey: provider.key), forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue(takeID.uuidString, forHTTPHeaderField: "X-Take-ID")
         request.setValue(input.role, forHTTPHeaderField: "X-Input-Role")
         request.setValue(file.pathExtension.lowercased(), forHTTPHeaderField: "X-Input-Format")
         request.setValue(input.digest, forHTTPHeaderField: "X-Input-Digest")
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         request.setValue(String(size), forHTTPHeaderField: "X-Input-Bytes")
-        let transport: any HTTPTransport = if let wire = provider.transport as? URLSessionTransport {
-            NoRedirectHTTPTransport(session: wire.session, timeout: 600)
-        } else { provider.transport }
+        let wire: any HTTPTransport = if let session = transport as? URLSessionTransport {
+            NoRedirectHTTPTransport(session: session.session, timeout: 600)
+        } else { transport }
         let stream = try FileHandle(forReadingFrom: file)
         defer { try? stream.close() }
         var offset = 0
         while let chunk = try stream.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
             try Task.checkCancellation()
-            guard readyURL != nil, !stopRequested, self.receipt?.protection == policy, self.receipt?.id == podID else {
-                throw StudioError.message("The render lease changed while uploading the frozen input.")
-            }
+            try verify()
             request.setValue(String(offset), forHTTPHeaderField: "X-Input-Offset")
             request.httpBody = chunk
-            let response = try await transport.send(request)
+            let response = try await wire.send(request)
+            try verify()
             offset += chunk.count
             guard response.status == 200, response.body.count <= 4096,
                   let reply = try JSONValue(parsing: response.body).objectValue,

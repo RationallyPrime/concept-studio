@@ -30,7 +30,7 @@ import os
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request, Response
@@ -42,12 +42,13 @@ from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, telemetry
+from . import __version__, production, telemetry
 from .artifacts import (
     RunFiles,
     RunOutputs,
     list_run_files,
     list_run_logs,
+    resolve_comfy_output,
     resolve_log_file,
     resolve_run_file,
 )
@@ -66,6 +67,7 @@ from .errors import (
     NotRunning,
     PayloadTooLarge,
     Unauthorized,
+    Unavailable,
     Validation,
     install_handlers,
     redact_control_body,
@@ -220,6 +222,8 @@ class EdgeGuard:
         return None
 
     def _limit(self, path: str, method: str) -> int:
+        if method == "PUT" and path == "/take-input":
+            return 4 * 1024 * 1024
         parts = path.split("/")
         return (
             MAX_UPLOAD_BYTES
@@ -365,6 +369,39 @@ def create_app(
             raise AgentError(
                 "Could not write the local upload. Check storage usage and retry."
             ) from error
+
+    def require_render_image() -> None:
+        if not settings.fake and not CATALOG["comfy"].available(settings.paths):
+            raise Unavailable("This image does not include the managed render runtime.")
+
+    @app.get("/comfy-output")
+    def comfy_output(
+        filename: str,
+        output_type: Annotated[Literal["output"], Query(alias="type")],
+        subfolder: str = "",
+    ) -> FileResponse:
+        require_render_image()
+        real = resolve_comfy_output(settings.paths.workspace, subfolder, filename)
+        return FileResponse(real, media_type="application/octet-stream", filename=real.name)
+
+    @app.put("/take-input")
+    async def stage_take_input(request: Request) -> dict[str, str | int]:
+        owner = request.headers.get("X-Take-ID", "")
+        watchdog().require_service_start_allowed(owner)
+        require_render_image()
+        with watchdog().track_upload():
+            chunk = await request.body()
+            watchdog().require_service_start_allowed(owner)
+            try:
+                return await run_in_threadpool(
+                    production.install, request.headers, chunk, settings.paths.prefix / "ComfyUI"
+                )
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
+            except (ImportError, OSError) as error:
+                raise Unavailable(
+                    "Could not stage the render input. Check the runtime and disk."
+                ) from error
 
     @app.post(TENSORBOARD_SESSION_PATH)
     def tensorboard_session(request: Request, response: Response) -> dict[str, Any]:
