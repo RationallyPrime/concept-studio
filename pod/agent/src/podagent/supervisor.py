@@ -31,6 +31,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -46,6 +47,7 @@ from .catalog import (
     RUN_JSON,
     DrawRegularizationParams,
     GenerationParams,
+    ReferenceAssetParams,
     RunConfig,
     ServiceSpec,
     UpscaleMediaParams,
@@ -92,7 +94,13 @@ TAIL_CHUNK_BYTES = 64 * 1024
 TRAINER_LOG_NAME = "trainer.log"
 
 CHILD_ENV_DROP: frozenset[str] = frozenset(
-    {"PODAGENT_TOKEN", "VLLM_API_KEY", "LOGFIRE_TOKEN", "RUNPOD_API_KEY"}
+    {
+        "PODAGENT_TOKEN",
+        "VLLM_API_KEY",
+        "LOGFIRE_TOKEN",
+        "RUNPOD_API_KEY",
+        "PODAGENT_CHECKPOINT_TOKEN_FILE",
+    }
 )
 CHILD_ENV_DROP_FOR: dict[str, frozenset[str]] = {
     "tensorboard": frozenset({"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"}),
@@ -120,6 +128,7 @@ class ServiceState(BaseModel):
     available: bool = True
     # Derived from the live catalog, never from a persisted run or image tag.
     supports_hf_token: bool = False
+    refreshes_checkpoint_hf_token: bool = False
 
     def holds_gpus(self) -> bool:
         return self.state in ("running", "stuck") or self.group_alive
@@ -157,6 +166,7 @@ class _Run:
     group_killed: bool = False
     recorded_terminal: tuple[str, int | None, bool] | None = None
     export_marker: str | None = None
+    checkpoint_credentials: tempfile.TemporaryDirectory[str] | None = None
 
 
 def _now() -> datetime:
@@ -210,14 +220,17 @@ def child_env(
     entries, then ``CUDA_VISIBLE_DEVICES`` (comma-joined requested indices; ``""`` for 0-GPU
     services so they see no GPU), ``CUDA_DEVICE_ORDER=PCI_BUS_ID`` (nvidia-smi numbers GPUs in
     PCI bus order; without this the CUDA runtime's default FASTEST_FIRST enumeration may not
-    match, and the index the agent booked would not be the board the child uses), ``HF_HOME``
-    and the spec's own additions, which win over everything inherited.
+    match, and the index the agent booked would not be the board the child uses), ``HF_HOME``,
+    ``MODELS_PATH`` (AI Toolkit's comfy-layout weight folder, which otherwise defaults to the
+    container disk and is lost with the pod) and the spec's own additions, which win over
+    everything inherited.
     """
     dropped = CHILD_ENV_DROP | CHILD_ENV_DROP_FOR.get(spec.name, frozenset())
     env = {key: value for key, value in os.environ.items() if key not in dropped}
     env["CUDA_VISIBLE_DEVICES"] = ",".join(str(index) for index in gpus)
     env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     env["HF_HOME"] = str(settings.paths.hf_cache)
+    env["MODELS_PATH"] = str(settings.paths.models / "ai-toolkit")
     env.update(spec.env(parsed, settings))
     return env
 
@@ -429,6 +442,27 @@ class Supervisor:
                 self._before_spawn()
             return self._with_capabilities(self._spawn(spec, gpus, parsed))
 
+    def refresh_checkpoint_hf_token(self, name: str, run_id: str, token: str) -> None:
+        self._spec(name)
+        with self._lock:
+            run = self._runs[name]
+            state = self._reap(run)
+            if (
+                state.state != "running"
+                or state.run_id != run_id
+                or run.checkpoint_credentials is None
+            ):
+                raise NotRunning("No matching training run accepts checkpoint credentials.")
+            directory = Path(run.checkpoint_credentials.name)
+            staged = directory / "next"
+            try:
+                fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as file:
+                    file.write(token)
+                staged.replace(directory / "token")
+            finally:
+                staged.unlink(missing_ok=True)
+
     def _check_gpu_count(self, spec: ServiceSpec, gpus: list[int]) -> None:
         low, high = spec.gpus
         if len(set(gpus)) != len(gpus):
@@ -453,7 +487,12 @@ class Supervisor:
         new_run_dir = None
         previous_run_files: dict[Path, bytes | None] = {}
         if isinstance(
-            parsed, RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams
+            parsed,
+            RunConfig
+            | GenerationParams
+            | DrawRegularizationParams
+            | UpscaleMediaParams
+            | ReferenceAssetParams,
         ):
             run_dir = paths.run_dir(parsed.run_id)
             if not run_dir.exists():
@@ -493,6 +532,22 @@ class Supervisor:
             if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                 release_stage(paths, parsed.local_name)
             raise
+        checkpoint_credentials = None
+        if isinstance(parsed, RunConfig) and parsed.hub is not None and parsed.hf_token:
+            # Linux tmpfs keeps the rotating access token off the workspace and image disk.
+            runtime = Path("/dev/shm")
+            if runtime.is_dir() or self.settings.fake:
+                try:
+                    checkpoint_credentials = tempfile.TemporaryDirectory(
+                        prefix="conceptstudio-checkpoints-",
+                        dir=runtime if runtime.is_dir() else None,
+                    )
+                    env["PODAGENT_CHECKPOINT_TOKEN_FILE"] = str(
+                        Path(checkpoint_credentials.name) / "token"
+                    )
+                    state.refreshes_checkpoint_hf_token = True
+                except OSError:
+                    log.warning("checkpoint credential refresh is unavailable")
         with opened_log as log_file:
             try:
                 if self._before_spawn is not None:
@@ -508,6 +563,8 @@ class Supervisor:
                     start_new_session=True,
                 )
             except WatchdogTriggered:
+                if checkpoint_credentials is not None:
+                    checkpoint_credentials.cleanup()
                 for path, old in previous_run_files.items():
                     if old is None:
                         path.unlink(missing_ok=True)
@@ -516,7 +573,7 @@ class Supervisor:
                 if spec.name == "pull-dataset" and getattr(parsed, "local_name", None):
                     release_stage(paths, parsed.local_name)
                 if new_run_dir is not None:
-                    if isinstance(parsed, UpscaleMediaParams):
+                    if isinstance(parsed, UpscaleMediaParams | ReferenceAssetParams):
                         with STAGING_LOCK:
                             stage = upload_folder(paths, parsed.upload)
                             if stage.exists():
@@ -529,6 +586,8 @@ class Supervisor:
                     shutil.rmtree(new_run_dir)
                 raise
             except OSError as error:
+                if checkpoint_credentials is not None:
+                    checkpoint_credentials.cleanup()
                 message = f"could not spawn {spec.name}: {error}"
                 log_file.write((message + "\n").encode())
                 log.error("%s (argv[0]=%r)", message, argv[0])
@@ -540,7 +599,13 @@ class Supervisor:
         state.state = "running"
         state.pid = proc.pid
         self._record_training_state(state)
-        self._runs[spec.name] = _Run(state=state, proc=proc, finalized=False, export_marker=marker)
+        self._runs[spec.name] = _Run(
+            state=state,
+            proc=proc,
+            finalized=False,
+            export_marker=marker,
+            checkpoint_credentials=checkpoint_credentials,
+        )
         log.info(
             "started %s pid=%d gpus=%s",
             spec.name,
@@ -741,6 +806,11 @@ class Supervisor:
                 state.state = "failed"
             run.proc = None
             run.finalized = True
+            if run.checkpoint_credentials is not None:
+                with contextlib.suppress(OSError):
+                    run.checkpoint_credentials.cleanup()
+                run.checkpoint_credentials = None
+                state.refreshes_checkpoint_hf_token = False
             duration = (
                 (state.ended_at - state.started_at).total_seconds() if state.started_at else None
             )

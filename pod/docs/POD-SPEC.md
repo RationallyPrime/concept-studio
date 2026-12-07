@@ -235,9 +235,10 @@ enforces no-double-booking, so a user who wants all N GPUs for a train-only run 
 
 ### 2.6 Services
 
-The current catalog (section 3) has thirteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
-`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`, `push-lora`,
-`generate-aitoolkit`, `generate-ltx`, `generate-musubi`, `cleanup-datasets`.
+The current catalog (section 3) has fourteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
+`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`,
+`build-reference-asset`, `push-lora`, `generate-aitoolkit`, `generate-ltx`, `generate-musubi`,
+`cleanup-datasets`.
 The upload route is not a GPU service. One instance per name at a time; the name is the
 instance key.
 
@@ -273,6 +274,12 @@ Every service reports `available` from its installed executable interpreter/prog
 native entrypoints. Shared wrapper files alone do not establish that a trainer or generator is
 installed. Trainer path overrides follow the same resolution as execution. Model weights are
 not required: installed services download them on first use.
+
+A running trainer with a Hub destination and a service-start access token may also report
+`refreshes_checkpoint_hf_token: true`. `PUT /services/{name}/checkpoint-token` accepts
+`{"run_id":"<active run>","hf_token":"<access token>"}` through the existing agent bearer.
+It returns 204 for that run or 409 when the run no longer accepts renewal. The access token
+goes to a private runtime file for this uploader and is removed when the service exits.
 
 The base supplies transfers, publishing, cleanup and TensorBoard. Each trainer image adds its
 own trainer and generator plus SeedVR2; AI Toolkit also adds regularisation generation. The
@@ -315,14 +322,16 @@ clears the flag once the group is empty. A start of the same service while `grou
   exists.
 
 Child processes: `Popen(argv, cwd=<service cwd>, env=<agent env − control-plane secrets +
-CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + per-service additions>, stdout=<log file>,
+CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + MODELS_PATH + per-service additions>, stdout=<log file>,
 stderr=STDOUT, start_new_session=True)`. The log file is truncated at every start so `tail`
 always shows the current run. `CUDA_VISIBLE_DEVICES` is the comma-joined requested indices; for
 `gpus: 0` services it is set to the empty string so they see no GPU at all.
 `CUDA_DEVICE_ORDER=PCI_BUS_ID` is pinned for every child: nvidia-smi numbers GPUs in PCI bus
 order and the agent books by that index; the CUDA runtime's default (`FASTEST_FIRST`) may
 enumerate differently, which would put two services on one board despite the double-booking
-check. `HF_HOME=/workspace/models/hf-cache` is set for every child.
+check. `HF_HOME=/workspace/models/hf-cache` is set for every child, and so is
+`MODELS_PATH=/workspace/models/ai-toolkit`, the folder AI Toolkit's comfy-layout resolver
+downloads into (by default it is inside the image, on the container disk).
 
 `PODAGENT_TOKEN` and any `VLLM_API_KEY` in the agent's environment are removed from every
 child's environment (vLLM gets its key from its own params, default the agent token, via the
@@ -426,6 +435,9 @@ lets the `Set-Cookie` do it), then navigates to `url`; on a `401` (expired, or t
 restarted) it calls the handshake again.
 
 ### 2.10 `GET /runs/{id}/files`
+
+The output listing reports `has_pending_checkpoints` when the training run has staged Hub
+checkpoints awaiting publication. The ordinary file list and download paths cover native outputs.
 
 The run's output directory, `/workspace/runs/<id>/output/`: both trainers write checkpoints,
 final weights and samples there (4.1). This is how a user without a Hub account gets the
@@ -542,6 +554,9 @@ staged files for correction/retry.
 
 A stage can instead hold images and clips to upscale: `upscale-media` (3.9) moves the whole stage
 into its run directory as `inputs/` when it starts, so the stage name is free again at once.
+Audio files (`.wav`, `.flac`, `.mp3`, `.m4a`, `.ogg`) are also accepted in upload stages for
+`build-reference-asset` (3.10), which likewise moves the stage (`manifest.json`, media, masks,
+audio) into `<run>/inputs/` under the staging lock.
 
 ### 2.15 Watchdog: `GET /watchdog`, `PUT /watchdog`, `DELETE /watchdog`
 
@@ -972,6 +987,29 @@ original audio track. The log prints `[upscale] ready k/N` as results land and `
 2 = bad input (nothing run); 1 = every input failed. An image built before this service existed has
 no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refuses a start (409).
 
+### 3.10 `build-reference-asset` — GPUs 1
+
+Encodes staged images, videos, optional masks, and optional audio clips with the pinned MiniMax H3
+VAEs (`Comfy-Org/MiniMax-H3@e5eb578a89295337b8ff433a035929ce0279e0b6`) into ComfyUI-compatible
+`bexplains.refpack` v1 files (`output/refpack/<slug>.safetensors`, optional
+`output/refpack/<slug>-audio.safetensors`) and/or a v5 `ComfyUI-MiniMaxH3Mod` bundle
+(`output/refmod/<slug>.safetensors`), plus `output/receipt.json` and `output/preview.png`.
+A fixed service: no port, one GPU, the `aitoolkit` interpreter, `trainer.log` in its own run
+directory. Typed `ReferenceAssetParams` (extra fields forbidden):
+
+| field | default | meaning |
+| --- | --- | --- |
+| `run_id` | — | a new run ID; an existing directory is refused |
+| `upload` | — | the stage name holding `manifest.json` and every source/mask file it names |
+| `hf_token` | `null` | optional Hub token passed via `HF_TOKEN` only; stripped from `reference-asset.json` |
+
+argv is `[/opt/venvs/aitoolkit/bin/python, /opt/pod/scripts/build_reference_asset.py, --run,
+/workspace/runs/<id>]`. `prepare()` validates `manifest.json` and staged files under the staging
+lock, creates the run directory, renames the stage to `inputs/`, and writes `reference-asset.json`.
+If the watchdog blocks spawn after `prepare()`, the supervisor moves `inputs/` back to the upload
+stage. Exit 0 = artifacts and `receipt.json` written; 2 = invalid manifest/inputs or token budget
+exceeded; 1 = runtime failure.
+
 ## 4. Run config and the launch wrappers
 
 ### 4.1 `RunConfig` (JSON; the body of a trainer start's `params`)
@@ -1029,7 +1067,7 @@ no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refu
 | `lr_warmup_steps` | no | null | Trainer setting. `train.lr_scheduler_params.num_warmup_steps`, an integer ≥ 0. Only with the warmup schedule (the run's `lr_scheduler`, else the row's): otherwise refused with `lr_warmup_steps: needs lr_scheduler constant_with_warmup`. Null: the row's `recipe.lr_warmup_steps` |
 | `save_every` / `sample_every` | no | 250 / 250 | 0 disables samples |
 | `sample_prompts` | no | `[]` | each should contain a trigger; the wrapper does not enforce it |
-| `hub` | no | null | `repo_id`, `private` (true), `push_on_finish` (false → push is a separate `push-lora` start) |
+| `hub` | no | null | `repo_id` enables incremental native LoRA checkpoints, `private` defaults to true, `push_on_finish` controls automatic final publication (false → final publication is a separate `push-lora` start) |
 | `hf_token` | no | null | secret; env only |
 | `extra` | no | `{}` | deep-merged into the native config last; the escape hatch for trainer options not modelled here. It cannot move the trainer out of the workspace: output/data paths (`training_folder`, `log_dir`, `folder_path`, `output_dir`, `preprocessed_data_root`) must resolve under `/workspace`. Model references follow the rule below. The agent refuses invalid values (`422`) and the wrapper re-checks the merged config |
 
@@ -1747,6 +1785,15 @@ overlap, ffmpeg video backend), then ffmpeg copies the restored video stream and
 into the result. Memory savings follow the GPU's memory from nvidia-smi: below 48 GiB the VAE is
 tiled, below 24 GiB (or unreadable) transformer blocks are swapped to system memory. Exit 0 at least
 one result, 2 bad input, 1 every input failed.
+
+### 7.7 `build_reference_asset.py`
+
+`--run DIR`: the `build-reference-asset` service (3.10). Stdlib-only at import time (`--help` works
+under `python -I`); defers `torch`, `safetensors`, `Pillow`, and `/opt/ai-toolkit` MiniMax H3 VAE
+imports to execution. Fetches only the needed pinned VAE file(s) via `h3_recipe.download_vaes` into
+`/workspace/models/h3-bf16-quality/` (reusing cached files), encodes deterministic posterior means
+(`sample=False, fp16_round=False`), applies RefMod-only latent-space masking (`1.0=keep`,
+`0.0=suppress`, zero inversion), and writes all outputs atomically.
 
 ## 8. `podctl`
 

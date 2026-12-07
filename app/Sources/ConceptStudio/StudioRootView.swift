@@ -3,15 +3,27 @@ import SwiftUI
 
 struct StudioRootView: View {
     @Bindable var session: StudioSession
+    @State private var reviewingTake: ShotReviewSelection?
     @State private var showingDefinitions = false
     @State private var mediaViewer: MediaViewerSelection?
 
     var body: some View {
         Group {
-            if session.project == nil {
+            if !session.hasOpenFolder, ![.adapterLibrary, .compute].contains(session.workspace) {
                 WelcomeView(session: session)
             } else {
                 journey
+            }
+        }
+        .disabled(reviewingTake != nil)
+        .accessibilityHidden(reviewingTake != nil)
+        .overlay {
+            if let review = reviewingTake {
+                TakeReview(
+                    session: session, project: review.project, scene: review.scene, shot: review.shot,
+                    takes: review.takes, selectedTakeID: review.selected, onClose: { reviewingTake = nil },
+                    onChoose: review.didChoose
+                )
             }
         }
         .environment(\.openMediaViewer, OpenMediaViewer { item, items in
@@ -19,15 +31,32 @@ struct StudioRootView: View {
         })
         .overlay {
             if let presented = mediaViewer {
-                MediaViewer(session: session, selection: Binding(
-                    get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
-                )) {
-                    mediaViewer = nil
+                VStack(spacing: 0) {
+                    MediaViewer(session: session, selection: Binding(
+                        get: { mediaViewer ?? presented }, set: { mediaViewer = $0 }
+                    )) {
+                        mediaViewer = nil
+                    }
+                    ComputeWindowFooter(session: session, context: "Media viewer") { mediaViewer = nil }
                 }
             }
         }
         .onChange(of: session.project?.directory) { _, _ in
             mediaViewer = nil
+        }
+        .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
+        .alert("Locate adapter folder?", isPresented: Binding(
+            get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }
+        ), presenting: session.adapterToRelink) { entry in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Locate folder…") {
+                if let url = ProjectAccess.chooseFolder(prompt: "Relink adapter") { session.relinkAdapter(
+                    entry.id,
+                    to: url
+                ) }
+            }
+        } message: { entry in
+            Text("Choose the dataset folder for “\(entry.name)” to reconnect its library entry.")
         }
         .tint(StudioStyle.accent)
         .frame(minWidth: 980, minHeight: 680)
@@ -35,16 +64,17 @@ struct StudioRootView: View {
         .modifier(StudioSessionHooks(session: session))
         .modifier(StudioFailureAlert(session: session))
         .modifier(StudioPromptPresenter(session: session))
+        .modifier(ComputeSwapAlert(compute: session.compute))
     }
 
     private var journey: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                sidebar
+                StudioSidebar(session: session)
                 VStack(spacing: 0) {
                     titleStrip
                     Group {
-                        if session.workspace == .shots || session.step == .review {
+                        if !session.workspace.isTraining || [.review, .pods, .monitor].contains(session.step) {
                             screen
                         } else {
                             screen.padding(24)
@@ -56,140 +86,73 @@ struct StudioRootView: View {
             }
             footer
         }
+        .overlayPreferenceValue(ShotPrimaryAction.self, alignment: .bottomTrailing) { action in
+            if let action {
+                ShotFooterButton(action: action).padding(.trailing, 17).frame(height: 64)
+            }
+        }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: session.step, initial: true) { _, step in
-            if session.workspace == .training, let step, step.usesRentedComputer { session.prepareGPUStep() }
+            if session.workspace.isTraining, let step, step.usesRentedComputer { session.prepareGPUStep() }
         }
         .onChange(of: session.workspace) { _, workspace in
             mediaViewer = nil
+            reviewingTake = nil
             showingDefinitions = false
-            if workspace == .training, session.step?.usesRentedComputer == true { session.prepareGPUStep() }
+            if workspace.isTraining, session.step?.usesRentedComputer == true { session.prepareGPUStep() }
         }
-    }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("ConceptStudio").font(.system(size: 15.5, weight: .bold)).foregroundStyle(InstantPrint.frameText)
-                .padding(.leading, 96).frame(height: 38)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).gesture(WindowDragGesture())
-            Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
-            // A short window tightens the spacing before any step has to scroll out of sight.
-            ViewThatFits(in: .vertical) {
-                stepList(compact: false)
-                stepList(compact: true)
-                ScrollView { stepList(compact: true) }.scrollIndicators(.never)
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            Rectangle().fill(InstantPrint.frameRule).frame(height: 1).padding(.trailing, 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Button { session.showShots() } label: {
-                    sidebarAction("Shots", symbol: "film", selected: session.workspace == .shots)
-                        .background(session.workspace == .shots ? InstantPrint.selectedStep : Color.clear)
-                }
-                .buttonStyle(.plain).disabled(session.shots == nil)
-                .accessibilityAddTraits(session.workspace == .shots ? .isSelected : [])
-                .help("Open the Shots workspace (⌘0)")
-                SettingsLink { sidebarAction("Settings", symbol: "gearshape") }
-                    .buttonStyle(.plain)
-                    .help("Accounts and settings (⌘,)")
-                Button { session.requestClose() } label: {
-                    sidebarAction(
-                        session.demoMode ? "Leave the demo" : "Close project",
-                        symbol: "rectangle.portrait.and.arrow.right"
-                    )
-                }
-                .buttonStyle(.plain)
-                .help(session.demoMode ? "Return to the Welcome screen (⇧⌘W)" : "Close this project (⇧⌘W)")
-            }
-            .padding(.vertical, 10)
-        }
-        .frame(width: 220)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(InstantPrint.frame)
-    }
-
-    private func sidebarAction(_ title: String, symbol: String, selected: Bool = false) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .light)).frame(width: 26)
-            Text(title).font(.system(size: 14))
-        }
-        .foregroundStyle(selected ? Color.white : InstantPrint.frameItem)
-        .padding(.leading, 24)
-        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private func stepList(compact: Bool) -> some View {
-        let hasConcepts = session.project?.job.concepts.isEmpty != true
-        return VStack(alignment: .leading, spacing: 0) {
-            stepGroup(
-                "Prepare training data",
-                session.journeySteps.filter { $0.rawValue < 3 },
-                top: compact ? 10 : 22,
-                compact: compact
-            )
-            if hasConcepts {
-                stepGroup(
-                    "Write captions",
-                    Array(StudioStep.allCases.dropFirst(3).prefix(3)),
-                    top: compact ? 12 : 36,
-                    compact: compact
-                )
-            }
-            stepGroup(
-                "Train your model",
-                hasConcepts ? [.pods, .training, .monitor] : [.pods],
-                top: compact ? 12 : 36,
-                compact: compact
-            )
-        }
-        .padding(.bottom, compact ? 4 : 16)
-    }
-
-    private func stepGroup(_ title: String, _ steps: [StudioStep], top: CGFloat, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 1 : 2) {
-            Text(title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(InstantPrint.frameMuted)
-                .padding(.leading, 23).padding(.bottom, compact ? 3 : 10)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(steps) { step in stepRow(step, height: compact ? 33 : 44) }
-        }
-        .padding(.top, top)
-    }
-
-    private func stepRow(_ step: StudioStep, height: CGFloat) -> some View {
-        let selected = session.workspace == .training && (session.step ?? .images) == step
-        return Button { session.showTraining(step) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: step.symbol).font(.system(size: 18, weight: .light)).frame(width: 26)
-                Text(step.title).font(.system(size: 15))
-            }
-            .foregroundStyle(selected ? Color.white : InstantPrint.frameItem)
-            .padding(.leading, 14)
-            .frame(width: 197, height: height, alignment: .leading)
-            .background { if selected { RoundedRectangle(cornerRadius: 8).fill(InstantPrint.selectedStep) } }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 10)
-        .overlay(alignment: .leading) {
-            if selected { UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3)
-                .fill(InstantPrint.developer).frame(width: 8, height: height)
-            }
-        }
-        .accessibilityLabel("\(step.title), step \(step.rawValue + 1) of \(StudioStep.allCases.count)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help("\(step.title) (⌘\(step.rawValue + 1))")
     }
 
     private var titleStrip: some View {
         let step = session.step ?? .images
-        let definitionTerms = session.workspace == .shots ? StudioContextHelp.shotsTerms : step.definitionTerms
+        let title: String
+        let explanation: String
+        let definitionTerms: [StudioTerm]
+        switch session.workspace {
+        case .training, .adapter:
+            (title, explanation, definitionTerms) = (step.title, step.explanation, step.definitionTerms)
+        case .production:
+            (title, explanation, definitionTerms) = ("Production", "Pick up where you left off.", [])
+        case .castWorld:
+            (title, explanation, definitionTerms) = ("Cast & World", "Shared by every scene in this production.", [])
+        case .sceneEdit:
+            (title, explanation, definitionTerms) = ("Edit", session.sceneShots?.currentScene?.name ?? "", [])
+        case .compute:
+            (title, explanation, definitionTerms) = ("Compute", "Every project", [])
+        case .adapterLibrary:
+            (title, explanation, definitionTerms) = ("Adapter library", "Open a training journey.", [])
+        case .cockpit:
+            (title, explanation, definitionTerms) = ("Cockpit", "Render an H3 take on your ComfyUI pod.", [])
+        case .references:
+            (title, explanation, definitionTerms) = ("References", "Build and organize references for Shots.", [])
+        case .shots, .sceneShots:
+            (title, explanation, definitionTerms) = (
+                "Shots",
+                "Plan the scene and frame its shot.",
+                StudioContextHelp.shotsTerms
+            )
+        }
         return HStack(spacing: 10) {
-            Text(session.workspace == .shots ? "Shots" : step.title).font(.system(size: 13.5, weight: .semibold))
+            Menu {
+                Button("Open folder…") {
+                    if let url = ProjectAccess.chooseFolder(prompt: "Open project") { session.openProject(url: url) }
+                }
+                Button("New production…") {
+                    if let url = ProjectAccess.chooseNewProject(name: "Untitled Production", kind: .production) {
+                        session.createProduction(at: url)
+                    }
+                }
+                ForEach(session.recentPaths, id: \.self) { path in
+                    Button(RecentProjects.menuLabel(path, among: session.recentPaths)) { session.openRecent(path) }
+                }
+            } label: { Text(projectTitle).lineLimit(1) }
+                .menuStyle(.borderlessButton).frame(maxWidth: 180).foregroundStyle(InstantPrint.frameText)
+                .environment(\.colorScheme, .dark)
+                .accessibilityLabel("Switch project, \(projectTitle)")
+            Text(title).font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(InstantPrint.frameText)
                 .accessibilityAddTraits(.isHeader)
-            Text(session.workspace == .shots ? "Plan the scene and frame its shot." : step.explanation)
+            Text(explanation)
                 .font(.system(size: 13.5)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 0)
@@ -211,11 +174,20 @@ struct StudioRootView: View {
     }
 
     private var progress: String? {
+        if session.workspace == .compute {
+            let waiting = session.compute.jobs.records.count { $0.state == .waiting }
+            return waiting == 1 ? "1 job waiting" : "\(waiting) jobs waiting"
+        }
+        if session.workspace.isProduction {
+            if let scene = session.sceneShots?.currentScene { return "\(scene.name) · \(scene.shots.count) shots" }
+            return session.production.map { "\($0.scenes.count) scenes" }
+        }
         guard let project = session.project else { return nil }
         if session.workspace == .shots {
             let count = session.shots?.document.scenes.count ?? 0
             return count == 1 ? "1 scene" : "\(count) scenes"
         }
+        guard session.workspace.isTraining else { return nil }
         let count = project.images.count
         switch session.step ?? .images {
         case .images:
@@ -239,14 +211,20 @@ struct StudioRootView: View {
     }
 
     private var projectTitle: String {
+        if session.workspace == .compute {
+            return session.production?.name ?? session.project?.directory.lastPathComponent ?? "Projects"
+        }
+        if session.workspace.isProduction, let production = session.production { return production.name }
+        if session.workspace == .adapterLibrary { return "Adapter library" }
         if session.demoMode, let trigger = session.project?.job.concepts.first?.trigger { return "\(trigger) portrait" }
         return session.project?.directory.lastPathComponent ?? "Project"
     }
 
     private var footer: some View {
         HStack(spacing: 0) {
-            Text(projectTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(InstantPrint.frameText)
-                .lineLimit(1).help(session.project?.directory.path ?? "")
+            Text(session.workspace == .compute ? "Compute" : projectTitle).font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(InstantPrint.frameText)
+                .lineLimit(1).help(session.planningDirectory?.path ?? projectTitle)
             if let progress {
                 Rectangle().fill(InstantPrint.frameRule).frame(width: 1, height: 34).padding(.horizontal, 22)
                 Text(progress).font(.system(size: 16)).foregroundStyle(InstantPrint.frameItem).monospacedDigit()
@@ -263,18 +241,22 @@ struct StudioRootView: View {
                 }
                 .padding(.leading, 28)
             }
-            Spacer(minLength: 16)
-            if session.gpu.hasRunningPod || session.gpu.isStopping {
-                Text("GPU spend · \(session.gpu.estimatedSpendText)")
-                    .font(.system(size: 14, weight: .medium)).monospacedDigit().foregroundStyle(InstantPrint.frameItem)
-                    .padding(.trailing, 14)
-                Button(session.gpu.isStopping ? "Stopping…" : "Stop everything") { session.requestStopEverything() }
-                    .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(width: 150)
-                    .disabled(session.gpu.isStopping)
-                    .help("Cancel work and stop the cloud GPU.")
-                    .padding(.trailing, 12)
+            Spacer(minLength: 12)
+            ComputeFooterLine(session: session)
+            ComputeStopButton(session: session)
+            switch session.workspace {
+            case .sceneShots, .sceneEdit: Color.clear.frame(width: ShotPrimaryAction.width, height: 1)
+            default: EmptyView()
             }
-            if session.workspace == .training, session.step != .concepts, let following = session.nextStep {
+            if case .production = session.workspace {
+                let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
+                Button(resume == nil ? "Start a scene" : "Resume Shots") {
+                    if let id = resume {
+                        session.openScene(id)
+                    } else { session.showingNewScene = true }
+                }.buttonStyle(PrintButtonStyle(kind: .secondary)).keyboardShortcut(.return, modifiers: .command)
+            }
+            if session.workspace.isTraining, session.step != .concepts, let following = session.nextStep {
                 Button { session.goForward() } label: {
                     HStack(spacing: 10) {
                         Text("Next: \(following.title)")
@@ -286,15 +268,33 @@ struct StudioRootView: View {
             }
         }
         .padding(.leading, 27).padding(.trailing, 17)
-        .frame(height: 72)
+        .frame(height: 64)
         .background(InstantPrint.frame)
     }
 
     @ViewBuilder private var screen: some View {
-        if session.workspace == .shots {
-            ShotsWorkspaceView(session: session)
-        } else {
-            trainingScreen
+        switch session.workspace {
+        case .cockpit:
+            if let cockpit = session.cockpit {
+                H3CockpitView(session: session, run: cockpit)
+            } else {
+                ContentUnavailableView(
+                    "Cockpit needs a production project",
+                    systemImage: "movieclapper",
+                    description: Text("Open or create a project to render on a ComfyUI pod.")
+                )
+            }
+        case .production: ProductionHome(session: session)
+        case .castWorld: CastWorldView(session: session).id(session.production?.id)
+        case .sceneEdit: ProductionEditView(session: session)
+        case .sceneShots:
+            ProductionShotWorkspace(session: session) { reviewingTake = $0 }
+                .id(session.selectedSceneID)
+        case .compute: ComputeView(session: session)
+        case .adapterLibrary: AdapterLibraryView(session: session)
+        case .references: ReferencesView(session: session).id(session.project?.directory)
+        case .shots: ShotsWorkspaceView(session: session)
+        case .training, .adapter: trainingScreen
         }
     }
 
@@ -306,8 +306,10 @@ struct StudioRootView: View {
         case .captioning: CaptioningView(session: session)
         case .review: ReviewView(session: session)
         case .publish: PublishView(session: session)
-        case .pods, .training, .monitor:
-            GPUJourneyView(session: session, step: session.step ?? .pods, showsSpendControls: false)
+        case .pods, .monitor:
+            ComputeView(session: session, trainingStep: session.step)
+        case .training:
+            GPUJourneyView(session: session, step: .training, showsSpendControls: false)
         }
     }
 }
@@ -375,7 +377,6 @@ struct StudioSessionHooks: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: TrainingDestination(session), initial: true) { old, destination in
-                session.gpu.projectFolder = destination.folder
                 // A reopened project may hold photos edited outside the app under the same names.
                 if old.folder != destination.folder { PhotoThumbnails.removeAll() }
             }

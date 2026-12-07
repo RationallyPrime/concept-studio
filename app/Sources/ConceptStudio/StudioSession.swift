@@ -72,6 +72,8 @@ final class StudioSession {
     var project: StudioProject? {
         didSet {
             if oldValue?.directory != project?.directory {
+                cockpit?.detach()
+                cockpit = nil
                 recaptionBackups = [:]
             }
             if oldValue?.directory != project?.directory || oldValue?.job.concepts != project?.job.concepts {
@@ -92,10 +94,74 @@ final class StudioSession {
 
     var demoMode = false
     var workspace = StudioWorkspace.training
-    var shots: ShotsStore?
+    let compute: ComputeService
+    var cockpit: H3CockpitRun? {
+        didSet {
+            cockpit?.computeJobs = compute.jobs
+            cockpit?.managedRental = compute.rental
+        }
+    }
+
+    var cockpitPodRental: CockpitPodRental? {
+        get { compute.rental }
+        set {
+            if let newValue {
+                compute.replaceRender(newValue)
+                cockpit?.managedRental = newValue
+            }
+        }
+    }
+
+    var production: ProductionProject? {
+        didSet {
+            guard let production, production.id == oldValue?.id else {
+                sceneStores.removeAll()
+                sceneShots = nil
+                return
+            }
+            let sceneIDs = Set(production.scenes.map(\.id))
+            sceneStores = sceneStores.filter { sceneIDs.contains($0.key) }
+            if let selectedSceneID, !sceneIDs.contains(selectedSceneID) { sceneShots = nil }
+        }
+    }
+
+    var showRenderQuote = false
+    var castSelection: UUID?
+    var productionAccess: URL?
+    let adapterLibrary: AdapterLibrary
+    var adapterID: UUID?
+    var adapterToRelink: AdapterLibrary.Entry?
+    var showingNewScene = false
+    var adapterShots: ShotsStore?
+    @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
+    var sceneShots: ShotsStore?
+    var selectedSceneID: String? {
+        sceneShots?.currentSceneID
+    }
+
+    var shots: ShotsStore? {
+        get { workspace.isProduction ? sceneShots : adapterShots }
+        set {
+            if workspace.isProduction { sceneShots = newValue } else { adapterShots = newValue }
+        }
+    }
+
+    var planningDirectory: URL? {
+        workspace.isProduction ? production?.directory : project?.directory
+    }
+
+    var hasOpenFolder: Bool {
+        production != nil || project != nil
+    }
+
     var step: StudioStep? = .images {
         didSet {
             if step != oldValue, !busy, !editing { message = "" }
+            if step != oldValue, let step, let adapterID {
+                do {
+                    try adapterLibrary.saveStep(step, for: adapterID)
+                } catch { errorMessage = Self.describe(error) }
+            }
         }
     }
 
@@ -186,7 +252,10 @@ final class StudioSession {
     var volumeID = ""
     var projectAccess: URL?
     var gpu: GPUWorkspace {
-        didSet { followSelfHostedModel() }
+        didSet {
+            if !gpu.demoMode { compute.attachTraining(gpu) }
+            followSelfHostedModel()
+        }
     }
 
     let inspector = VisionInspector()
@@ -200,16 +269,32 @@ final class StudioSession {
         openRouter: OpenRouterConnection? = nil,
         huggingFace: HuggingFaceConnection? = nil,
         secrets: any SecretStore = KeychainStore(),
-        demoDirectory: URL = DemoProject.defaultDirectory
+        demoDirectory: URL = DemoProject.defaultDirectory,
+        adapterLibrary: AdapterLibrary = AdapterLibrary(),
+        computeURL: URL? = nil
     ) {
         self.preferences = preferences
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         self.secrets = secrets
         self.demoDirectory = demoDirectory
+        self.adapterLibrary = adapterLibrary
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
-        gpu = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        gpu = workspace
+        let store = ComputeStore(
+            preferences: preferences,
+            url: computeURL ?? ComputeStore.location(preferences: preferences)
+        )
+        let rental = CockpitPodRental(
+            preferences: preferences,
+            credentials: { try secrets.read("runpod") ?? "" },
+            transport: workspace.transport
+        )
+        compute = ComputeService(gpu: workspace, rental: rental, store: store)
+        compute.jobs.ready = { [weak self] in Task { @MainActor in self?.dispatchReadyComputeJob() } }
+        do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths
         loadSavedChoices()
     }
@@ -280,7 +365,8 @@ final class StudioSession {
 
     var needsCloseConfirmation: Bool {
         unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
-            || gpu.hasRunningPod || gpu.isBusy
+            || gpu.hasRunningPod || gpu.isBusy || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
+            .mayBeBilling == true
     }
 
     func clearSavedCaptionDraft(_ draft: CaptionDraft, for id: String) {
@@ -368,6 +454,7 @@ final class StudioSession {
     var pendingPrompt: StudioPrompt?
     /// Set once the user has answered the quit confirmation, so the second terminate pass does not ask again.
     var quitDecision: StudioCloseDecision?
+    @ObservationIgnored var windowQuitApproval: StudioWindowQuitApproval?
     @ObservationIgnored weak var gpuKeysLoadedFor: GPUWorkspace?
     var reviewSelection: Set<String> = []
     var monitorTab = MonitorTab.progress

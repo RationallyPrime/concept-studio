@@ -27,12 +27,42 @@ extension GPUWorkspace {
         agentHasPodEnvKey || watchdogStatus?.stopCredentialSource == "pod_env"
     }
 
+    /// A pod whose reported image is not one of this app's own gets no agent: no credentials, no
+    /// uploads and no jobs. Stop and Remove go through RunPod and stay available.
+    nonisolated static func refusesPodImage(_ image: String?) -> Bool {
+        guard let image, !image.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !StudioSession.isVettedPodImage(image)
+    }
+
+    var podImageRefused: Bool {
+        !demoMode && Self.refusesPodImage(verifiedPodImage ?? pod?.image)
+    }
+
+    nonisolated static let refusedPodImageMessage = "This cloud GPU runs a pod image ConceptStudio did not "
+        + "build, so the app sends it no credentials or work. Stop it or remove it here."
+
+    /// Drops the agent and revokes work already holding it: operations captured the agent before
+    /// awaiting, so clearing `agent` alone would let their uploads and credentials still go out.
+    /// The revision bump makes every outstanding agent reply fail its start-revision check.
+    func refusePodImage() {
+        message = Self.refusedPodImageMessage
+        guard agent != nil else { return }
+        agent = nil
+        agentStartRevision += 1
+        agentReadyAt = nil
+        for task in [operationTask, reportTask, retrievalTask, watchdogSyncTask, checkpointHubRefreshTask] {
+            task?.cancel()
+        }
+        watchdogSyncTask = nil
+    }
+
+    var verifiedPodOnCurrentAccount: Bool {
+        verifiedPodKeyFingerprint == runpodKeyFingerprint && !runpodKeyFingerprint.isEmpty
+            && StudioSession.isVettedPodImage(verifiedPodImage)
+    }
+
     var podTrustsRunPodKey: Bool {
-        guard !demoMode, hasRunningPod, !podCloudConflict,
-              verifiedPodKeyFingerprint == runpodKeyFingerprint, !runpodKeyFingerprint.isEmpty,
-              verifiedPodCloud == .secure,
-              StudioSession.isVettedPodImage(verifiedPodImage) else { return false }
-        return true
+        !demoMode && hasRunningPod && !podCloudConflict && verifiedPodCloud == .secure && verifiedPodOnCurrentAccount
     }
 
     var podWatchdogArmed: Bool {
@@ -55,8 +85,7 @@ extension GPUWorkspace {
               !status.outputsUnsettled || status.keepRunningWhenIdle || status.renewOutputHold else { return false }
         switch status.stopCredentialSource {
         case "pod_env":
-            return verifiedPodKeyFingerprint == runpodKeyFingerprint && !runpodKeyFingerprint.isEmpty
-                && StudioSession.isVettedPodImage(verifiedPodImage)
+            return verifiedPodOnCurrentAccount
         case "client":
             return podTrustsRunPodKey && acknowledgedWatchdogKeyFingerprint == runpodKeyFingerprint
         default:
@@ -68,6 +97,7 @@ extension GPUWorkspace {
         if demoMode { return .demoSimulated }
         guard hasRunningPod else { return .connecting }
         if podWatchdogProtectsOffline { return .cloudProtected }
+        if podImageRefused { return .unverifiedImageMacEnforced }
         guard agentReadyAt != nil, agentHealthCheckedRevision == agentStartRevision else { return .connecting }
         guard agentSupportsWatchdog, agentSupportsScopedBudgets else { return .olderImageMacEnforced }
         if !podUsesPodEnvKey, !podTrustsRunPodKey {
@@ -96,14 +126,23 @@ extension GPUWorkspace {
         return max(0.0001, run.podSpendAtStart + max(0, cap - run.previousGPUCostUSD))
     }
 
+    var activeComputeServiceJob: ComputeJob? {
+        guard let pod else { return nil }
+        return computeJobs?.records.first {
+            $0.podID == pod.id && ($0.kind == .referenceBuild || $0.kind == .upscale) && $0.state.occupiesGPU
+        }
+    }
+
     var desiredWatchdogPolicy: PodWatchdogPolicy? {
         guard let pod, hasRunningPod, let saved, saved.budget.isFinite, saved.budget > 0 else { return nil }
         let hourlyRate = saved.hourlyRate.isFinite && saved.hourlyRate >= 0 ? saved.hourlyRate : 0
         let normalizedIdle = Self.normalizedIdleMinutes(idleMinutes)
         let previousObservation = (saved.lastObservedGPUCostUSD ?? 0)
             - hourlyRate * Double(Self.monitorIntervalSeconds) / 3600
-        let runCeiling = runStopAtPodSpend
-        let managedRunID = runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID
+        let serviceJob = activeComputeServiceJob
+        let runCeiling = serviceJob?.ceiling ?? runStopAtPodSpend
+        let managedRunID = serviceJob?
+            .remoteID ?? (runCeiling == nil ? saved.managedWatchdogRunID : activeBudgetedRun?.runID)
         return PodWatchdogPolicy(
             rentalBudgetUSD: saved.budget,
             runStopAtUSD: runCeiling ?? (managedRunID == nil ? saved.adoptedRunStopAtUSD : nil),
@@ -134,6 +173,7 @@ extension GPUWorkspace {
         verifiedPodKeyFingerprint = keyFingerprint
         verifiedPodCloud = status.resolvedCloud
         verifiedPodImage = status.image
+        if !demoMode, Self.refusesPodImage(status.image) { refusePodImage() }
         if saved?.cloud == nil, let resolved = status.resolvedCloud { saved?.cloud = resolved }
         if saved?.runpodKey != keyFingerprint { saved?.runpodKey = keyFingerprint }
     }
@@ -307,7 +347,7 @@ extension GPUWorkspace {
             if status.estimatedSpentUSD.isFinite, status.estimatedSpentUSD > estimatedPodCost {
                 saved.accruedGPUCostUSD = status.estimatedSpentUSD
                 saved.lastObservedGPUCostUSD = max(saved.lastObservedGPUCostUSD ?? 0, status.estimatedSpentUSD)
-                saved.started = Date()
+                saved.started = billingDate()
                 saved.lastObservedRunningAt = saved.started
             }
             if status.outputsUnsettled { saved.adoptedOutputsUnsettled = true }

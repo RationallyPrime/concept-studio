@@ -31,7 +31,7 @@ mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$bin_dir/ConceptStudio" "$bundle/Contents/MacOS/ConceptStudio"
 for resource in "$bin_dir"/*.bundle; do
     [ -d "$resource" ] || continue
-    cp -R "$resource" "$bundle/Contents/Resources/"
+    ditto "$resource" "$bundle/Contents/Resources/${resource##*/}"
 done
 # The icon is an Icon Composer file (artwork from scripts/make-app-icon.py). actool compiles it into
 # Assets.car, which current macOS shows full size; an old-style .icns alone is shrunk onto a grey
@@ -61,9 +61,10 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>LSItemContentTypes</key><array><string>public.folder</string></array>
 <key>LSHandlerRank</key><string>Alternate</string>
 </dict></array>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleShortVersionString</key><string>0.8.3</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPhotoLibraryUsageDescription</key><string>Browse your Photos library, match faces on this Mac, and import the photos and clips you select.</string>
 </dict></plist>

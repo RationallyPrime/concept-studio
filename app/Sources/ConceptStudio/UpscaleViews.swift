@@ -25,8 +25,8 @@ struct UpscaleSheet: View {
             Text("Upscale and restore").font(.title2.bold())
             Text(
                 "SeedVR2 enlarges and repairs blurry, noisy or compressed images and clips on your cloud GPU. "
-                    + "Results have a short side of \(target.shortSide) px, the largest size "
-                    + "\(session.gpu.effectiveModelRow.shortName) trains at. Each result waits beside its "
+                    + "Results have a short side of \(target.shortSide) px, the largest size you train "
+                    + "\(session.gpu.effectiveModelRow.shortName) at. Each result waits beside its "
                     + "original; nothing is replaced until you keep it."
             )
             .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)

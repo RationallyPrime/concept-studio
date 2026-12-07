@@ -1,25 +1,11 @@
 enum StudioContextHelp {
-    static let shotsTerms: [StudioTerm] = [
-        .shotsWorkspace,
-        .shotsScene,
-        .shotsShot,
-        .shotsBlocking,
-        .shotsMark,
-        .shotsHold,
-        .shotsGait,
-        .shotsGuideFrame,
-        .shotsPackage,
-        .shotsFrameGrid,
-        .shotsCanvas,
-        .shotsLookThrough,
-        .shotsAimLock,
-    ]
+    static let shotsTerms = StudioTerm.allCases.filter { $0.rawValue.hasPrefix("shots-") }
 }
 
 extension StudioStep {
     var definitionTerms: [StudioTerm] {
         switch self {
-        case .images: [.trainingData, .caption, .resolution, .fps, .duplicates, .upscaling, .mask, .crop, .exposureEV]
+        case .images: [.dataset, .caption, .resolution, .fps, .duplicates, .upscaling, .mask, .crop, .exposureEV]
         case .concepts: [.concept, .conceptBoundary, .trigger, .classNoun, .lora]
         case .mapping: [.mapping, .locator, .conceptBoundary, .sface, .comparisonGrid]
         case .captioning: [

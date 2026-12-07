@@ -1,5 +1,4 @@
 import ConceptCore
-import CryptoKit
 import Foundation
 
 struct TrainingPlan: Decodable {
@@ -18,11 +17,13 @@ struct AgentService: Decodable {
     var available: Bool?
     /// Missing on older agents: never assume a transient credential is accepted.
     var supportsHFToken: Bool?
+    var refreshesCheckpointHFToken: Bool?
     enum CodingKeys: String, CodingKey {
         case name, state, available
         case groupAlive = "group_alive"
         case runID = "run_id"
         case supportsHFToken = "supports_hf_token"
+        case refreshesCheckpointHFToken = "refreshes_checkpoint_hf_token"
     }
 
     var active: Bool {
@@ -78,6 +79,16 @@ struct RunFile: Codable, Equatable {
     }
 }
 
+private struct RunInventory: Decodable {
+    let files: [RunFile]
+    let hasPendingCheckpoints: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case files
+        case hasPendingCheckpoints = "has_pending_checkpoints"
+    }
+}
+
 struct AgentStorageUsage: Codable, Equatable {
     let totalBytes: Int64
     let usedBytes: Int64
@@ -119,10 +130,13 @@ protocol PodAgent: Sendable {
     func services() async throws -> [AgentService]
     func start(_ service: String, gpus: [Int], params: JSONObject) async throws
     func stop(_ service: String) async throws
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws
     func runLog(runID: String) async throws -> String
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
+    /// Nil when this agent does not report checkpoint custody.
+    func hasPendingCheckpoints(runID: String) async throws -> Bool?
     func download(runID: String, path: String, to destination: URL) async throws
     func runLogFiles(runID: String) async throws -> [RunFile]
     func downloadLogFile(runID: String, path: String, to destination: URL) async throws
@@ -140,6 +154,10 @@ struct AgentCannotReportGPUMemory: Error, LocalizedError {
 extension PodAgent {
     func health() async throws -> AgentHealth {
         AgentHealth(watchdog: false)
+    }
+
+    func refreshCheckpointHubToken(_: String, service _: String, runID _: String) async throws {
+        throw StudioError.message("This cloud GPU image cannot renew checkpoint credentials.")
     }
 
     func watchdogStatus() async throws -> PodWatchdogStatus {
@@ -172,6 +190,10 @@ extension PodAgent {
 
     func runConfiguration(runID: String) async throws -> AgentRunConfiguration {
         throw StudioError.message("This agent does not expose saved run configuration.")
+    }
+
+    func hasPendingCheckpoints(runID _: String) async throws -> Bool? {
+        nil
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
@@ -252,6 +274,7 @@ struct PodAgentClient: PodAgent {
     let transport: any HTTPTransport
     var downloader: any FileDownloading = URLSessionDownloader()
     var uploader: any FileUploading = URLSessionUploader()
+    var beforeRequest: @MainActor @Sendable () throws -> Void = {}
     var onResponse: @Sendable () async throws -> Void = {}
 
     private var agentTransport: any HTTPTransport {
@@ -327,6 +350,13 @@ struct PodAgentClient: PodAgent {
         _ = try await call("services/\(service)/stop", method: "POST", body: ["timeout_s": .int(30)])
     }
 
+    func refreshCheckpointHubToken(_ token: String, service: String, runID: String) async throws {
+        _ = try await call(
+            "services/\(service)/checkpoint-token", method: "PUT",
+            body: ["run_id": .string(runID), "hf_token": .string(token)]
+        )
+    }
+
     func serviceLog(_ name: String) async throws -> String {
         let json = try await JSONValue(parsing: call("services/\(name)/logs", query: [
             URLQueryItem(name: "tail", value: "12"),
@@ -373,9 +403,16 @@ struct PodAgentClient: PodAgent {
         return []
     }
 
+    private func runInventory(runID: String) async throws -> RunInventory {
+        try await JSONDecoder().decode(RunInventory.self, from: call("runs/\(runID)/files"))
+    }
+
     func runFiles(runID: String) async throws -> [RunFile] {
-        struct Result: Decodable { let files: [RunFile] }
-        return try await JSONDecoder().decode(Result.self, from: call("runs/\(runID)/files")).files
+        try await runInventory(runID: runID).files
+    }
+
+    func hasPendingCheckpoints(runID: String) async throws -> Bool? {
+        try await runInventory(runID: runID).hasPendingCheckpoints
     }
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
@@ -406,6 +443,7 @@ struct PodAgentClient: PodAgent {
         }
         var request = URLRequest(url: url, timeoutInterval: 120)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        try await beforeRequest()
         let status = try await downloader.download(request, to: destination)
         guard (200 ..< 300).contains(status) else { throw Self.failure(status) }
         try await onResponse()
@@ -433,6 +471,7 @@ struct PodAgentClient: PodAgent {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
+        try await beforeRequest()
         let response = try await agentTransport.send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             throw Self.failure(response.status, body: response.body)
@@ -454,139 +493,5 @@ struct PodAgentClient: PodAgent {
         return StudioError.message(
             "The cloud GPU could not complete this action (\(status)). Check its status and logs."
         )
-    }
-}
-
-actor DemoPodAgent: PodAgent {
-    func gpus() -> [AgentGPU] {
-        (0 ..< count).map { AgentGPU(index: $0, name: "Simulated 96 GB GPU", memoryTotalMiB: 97887) }
-    }
-
-    let count: Int
-    private var states: [String: String] = [:]
-    private var runIDs: [String: String] = [:]
-    private var ticks = 0
-    private let lora = Data("demo LoRA weights".utf8)
-    private var watchdog = PodWatchdogStatus.disarmed
-
-    init(count: Int) {
-        self.count = count
-    }
-
-    func health() -> AgentHealth {
-        AgentHealth(watchdog: true, renewableOutputHold: true, scopedBudgets: true)
-    }
-
-    func watchdogStatus() -> PodWatchdogStatus {
-        watchdog
-    }
-
-    func configureWatchdog(_ request: PodWatchdogRequest) -> PodWatchdogStatus {
-        guard request.enabled else {
-            watchdog = .disarmed
-            return watchdog
-        }
-        if !request.preservesRunCeiling, request.runStopAtUSD == nil, let id = request.runBudgetID,
-           id != watchdog.runBudgetID { return watchdog }
-        if let claim = request.runClaim, claim.previousRunID != watchdog.runBudgetID { return watchdog }
-        if !request.preservesRunCeiling, request.runClaim == nil, request.runStopAtUSD != nil,
-           watchdog.runStopAtUSD != nil, request.runBudgetID != watchdog.runBudgetID { return watchdog }
-        let spent = max(watchdog.estimatedSpentUSD, request.spentBeforeArmUSD ?? 0)
-        let requested = request.budgetUSD ?? watchdog.rentalBudgetUSD ?? 0
-        let rental = request.allowRentalBudgetIncrease ? requested : min(
-            watchdog.rentalBudgetUSD ?? requested,
-            requested
-        )
-        let runCeiling = request.preservesRunCeiling ? watchdog.runStopAtUSD : request.runStopAtUSD
-        let budget = min(rental, runCeiling ?? rental)
-        watchdog = PodWatchdogStatus(
-            armed: true,
-            state: "armed",
-            budgetUSD: budget,
-            rentalBudgetUSD: rental,
-            runStopAtUSD: runCeiling,
-            runBudgetID: request.preservesRunCeiling ? watchdog
-                .runBudgetID : (runCeiling == nil ? nil : request.runBudgetID),
-            spentBeforeArmUSD: request.spentBeforeArmUSD ?? watchdog.spentBeforeArmUSD,
-            hourlyRateUSD: request.hourlyRateUSD ?? watchdog.hourlyRateUSD,
-            estimatedSpentUSD: spent,
-            remainingUSD: max(0, budget - spent),
-            idleSeconds: request.resetIdle == true ? 0 : watchdog.idleSeconds,
-            idleMinutes: request.idleMinutes ?? watchdog.idleMinutes ?? 15,
-            keepRunningWhenIdle: request.keepRunningWhenIdle ?? watchdog.keepRunningWhenIdle,
-            outputsUnsettled: request.outputsUnsettled ?? watchdog.outputsUnsettled,
-            renewOutputHold: request.renewOutputHold == true,
-            podID: request.podID ?? watchdog.podID,
-            canSelfStopPod: false
-        )
-        return watchdog
-    }
-
-    func disarmWatchdog() -> PodWatchdogStatus {
-        watchdog = .disarmed
-        return watchdog
-    }
-
-    func storageUsage() -> AgentStorageUsage {
-        AgentStorageUsage(
-            totalBytes: 100_000_000_000,
-            usedBytes: 25_000_000_000,
-            freeBytes: 75_000_000_000,
-            datasetsBytes: 2_000_000_000,
-            reclaimableDatasetBytes: 0
-        )
-    }
-
-    func plan() -> TrainingPlan {
-        TrainingPlan(
-            mode: count == 1 ? "sequential" : "concurrent",
-            caption: .init(gpus: [0]),
-            train: .init(gpus: count == 1 ? [0] : Array(1 ..< count))
-        )
-    }
-
-    func services() -> [AgentService] {
-        GPUWorkspace.serviceTitles.keys.sorted().map {
-            AgentService(name: $0, state: states[$0] ?? "idle", groupAlive: false, runID: runIDs[$0], available: true)
-        }
-    }
-
-    func start(_ service: String, gpus: [Int], params: JSONObject) {
-        states[service] = ["pull-dataset", "push-lora", "cleanup-datasets"].contains(service) ? "exited" : "running"
-        runIDs[service] = params["run_id"]?.stringValue
-        if service.hasPrefix("trainer-") { ticks = 0 }
-    }
-
-    func stop(_ service: String) {
-        states[service] = "stopped"
-    }
-
-    func runLog(runID: String) -> String {
-        let trainer = states.first { $0.key.hasPrefix("trainer-") }
-        return "Demo · \(runID): \(trainer?.value ?? "idle")\nNo cloud GPU is being billed."
-    }
-
-    func latest(runID: String) -> TrainingPoint? {
-        guard states.contains(where: { $0.key.hasPrefix("trainer-") && $0.value == "running" }) else { return nil }
-        ticks += 1
-        if ticks >= 8 {
-            for name in states.keys where name.hasPrefix("trainer-") {
-                states[name] = "exited"
-            }
-        }
-        return TrainingPoint(step: ticks * 25, loss: 1 / Double(ticks + 1))
-    }
-
-    func history(runID: String) -> [TrainingPoint] {
-        (0 ..< ticks).map { TrainingPoint(step: ($0 + 1) * 25, loss: 1 / Double($0 + 2)) }
-    }
-
-    func runFiles(runID: String) -> [RunFile] {
-        let digest = SHA256.hash(data: lora).map { String(format: "%02x", $0) }.joined()
-        return [RunFile(path: "\(runID)/\(runID).safetensors", size: lora.count, sha256: digest, modifiedAt: Date())]
-    }
-
-    func download(runID: String, path: String, to destination: URL) throws {
-        try lora.write(to: destination)
     }
 }

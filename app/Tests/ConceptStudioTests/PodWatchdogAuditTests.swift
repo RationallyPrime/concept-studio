@@ -74,12 +74,17 @@ struct PodWatchdogAuditTests {
             credentialSource: "client"
         )
 
-        let workspace = makeWorkspace(transport, preferences, readAgentToken: { _ in "restored-token" })
+        let workspace = makeWorkspace(
+            transport,
+            preferences,
+            readAgentToken: { _ in "restored-token" },
+            billingDate: { watchdogBillingDate }
+        )
         workspace.budget = 10.0
         workspace.idleMinutes = 20
         workspace.keepsRunningWhenIdle = true
-        try workspace.configure(runpodKey: "rpa_adopt_key", hubToken: "", imageName: "")
-        try await waitUntil { workspace.pod != nil }
+        workspace.provider = RunPodProvider(key: "rpa_adopt_key", transport: transport)
+        await workspace.reconcile()
         workspace.monitorTask?.cancel()
         await workspace.monitorTask?.value
         await workspace.refresh()
@@ -141,7 +146,7 @@ struct PodWatchdogAuditTests {
         let inner = UnreachableAgentTransport(agentAvailable: true, inferenceReady: true)
         let transport = WatchdogAgentTransport(inner, watchdogSupported: true)
         await transport.setServicesFails(true)
-        let workspace = makeWorkspace(transport, preferences)
+        let workspace = makeWorkspace(transport, preferences, billingDate: { watchdogBillingDate })
         try workspace.configure(runpodKey: "rpa_services_fail_key", hubToken: "", imageName: "")
         workspace.chooseTrainingModel(ungatedModel)
         await workspace.refreshOffers()
@@ -192,7 +197,7 @@ struct PodWatchdogAuditTests {
         #expect(workspace.hasRunningPod)
         #expect(await inner.stopCalls == 0)
 
-        workspace.saved?.started = Date().addingTimeInterval(-40000)
+        workspace.saved?.started = watchdogBillingDate.addingTimeInterval(-40000)
         await workspace.refresh()
         #expect(!workspace.hasRunningPod)
         #expect(await inner.stopCalls == 1)
@@ -203,7 +208,7 @@ struct PodWatchdogAuditTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let (workspace, _, transport) = try await rentWatchdogPod(.secure, preferences: preferences)
 
-        let eightHoursAgo = Date().addingTimeInterval(-8 * 3600)
+        let eightHoursAgo = watchdogBillingDate.addingTimeInterval(-8 * 3600)
         workspace.saved?.started = eightHoursAgo
         workspace.saved?.lastObservedRunningAt = eightHoursAgo
         workspace.saved?.lastObservedGPUCostUSD = 0
@@ -213,7 +218,12 @@ struct PodWatchdogAuditTests {
 
         await transport.markPodStoppedExternally()
 
-        let reopened = makeWorkspace(transport, preferences, readAgentToken: { _ in workspace.agentToken })
+        let reopened = makeWorkspace(
+            transport,
+            preferences,
+            readAgentToken: { _ in workspace.agentToken },
+            billingDate: { watchdogBillingDate }
+        )
         try reopened.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "")
         reopened.monitorTask?.cancel()
         await reopened.monitorTask?.value
@@ -245,7 +255,12 @@ struct PodWatchdogAuditTests {
         workspace.persist()
 
         let offlineTransport = UnreachableAgentTransport(agentAvailable: false)
-        let reopened = makeWorkspace(offlineTransport, preferences, readAgentToken: { _ in workspace.agentToken })
+        let reopened = makeWorkspace(
+            offlineTransport,
+            preferences,
+            readAgentToken: { _ in workspace.agentToken },
+            billingDate: { watchdogBillingDate }
+        )
         try reopened.configure(runpodKey: "rpa_secret_test_key", hubToken: "", imageName: "")
         reopened.monitorTask?.cancel()
         await reopened.monitorTask?.value

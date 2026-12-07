@@ -59,9 +59,7 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     }
 
     var localSavedFolder: String? {
-        if let localFolder { return localFolder }
-        if case let .saved(folder) = result?.state { return folder }
-        return nil
+        localFolder ?? result?.savedFolder
     }
 
     var hasFinishedModel: Bool {
@@ -284,7 +282,7 @@ extension GPUWorkspace {
     }
 
     var estimatedPodCost: Double {
-        estimatedPodCost(at: Date())
+        estimatedPodCost(at: billingDate())
     }
 
     func estimatedPodCost(at now: Date) -> Double {
@@ -404,6 +402,22 @@ extension GPUWorkspace {
     nonisolated static let cannotContinue =
         "This model's trainer cannot continue a run. Use these settings for a new run."
 
+    private func prepareResumeInputs(
+        _ run: TrainingRun, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)?
+    ) async throws -> LocalTrainingDataset? {
+        guard let expected = run.localInputDigest else { return nil }
+        guard let folder = projectFolder else { throw StudioError.message("Open this run's project first.") }
+        let prepared: LocalTrainingDataset = if let captureLocal { try await captureLocal() } else {
+            try await LocalTrainingDataset.prepare(projectFolder: folder)
+        }
+        guard prepared.digest == expected else {
+            prepared.remove()
+            throw StudioError.message("The included media, saved captions or job have changed since this run. "
+                + "Resume needs the original inputs. Load settings for repeat to start a new run instead.")
+        }
+        return prepared
+    }
+
     func resumeRun(
         _ run: TrainingRun, totalSteps: Int, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async {
@@ -421,26 +435,23 @@ extension GPUWorkspace {
             guard cap.isFinite, cap > (run.estimatedGPUCostUSD ?? 0) else {
                 throw StudioError.message("This run has reached its budget. Raise its budget before continuing.")
             }
+            let origin = self.projectFolder
+            let revisionAtStart = self.agentStartRevision
+            let job = try await self.beginComputeJob(
+                .training,
+                in: origin,
+                remoteID: run.runID,
+                runBudget: cap - (run.estimatedGPUCostUSD ?? 0)
+            )
+            defer { self.finishComputePreparation(job) }
             let plan = try await agent.plan()
             try await self.verifyGPUMemory(
                 agent, gpus: plan.train?.gpus ?? [], row: run.effectiveModelRow(in: self.modelTable)
             )
             let services = try await self.requireServices(self.resumeServices(run), from: agent)
-            let baseline = self.estimatedPodCost
-            let local: LocalTrainingDataset?
-            if let expected = run.localInputDigest {
-                guard let folder = self.projectFolder
-                else { throw StudioError.message("Open this run's project first.") }
-                let prepared: LocalTrainingDataset = if let captureLocal { try await captureLocal() } else {
-                    try await LocalTrainingDataset.prepare(projectFolder: folder)
-                }
-                guard prepared.digest == expected else {
-                    prepared.remove()
-                    throw StudioError.message("The included media, saved captions or job have changed since this run. "
-                        + "Resume needs the original inputs. Load settings for repeat to start a new run instead.")
-                }
-                local = prepared
-            } else { local = nil }
+            try self.confirmAvailableComputeServices(services)
+            let baseline = self.computeJobs?.records.first { $0.id == job }?.baseline ?? self.estimatedPodCost
+            let local = try await self.prepareResumeInputs(run, captureLocal: captureLocal)
             defer { local?.remove() }
             guard !services.contains(where: { $0.active && ($0.name.hasPrefix("trainer-")
                     || $0.name.hasPrefix("generate-")) }) else {
@@ -477,8 +488,13 @@ extension GPUWorkspace {
             try Task.checkCancellation()
             try self.checkCurrentRunBudget()
             try self.resetReportForResumedTraining(run.runID)
+            try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
+            try await self.requireJobProtection(job, remoteID: run.runID)
+            try self.updateComputeJob(job, .unknown, detail: "Waiting for the trainer to confirm.")
             trainerStartAttempted = true
             try await agent.start("trainer-\(run.trainer)", gpus: plan.train?.gpus ?? [], params: startParams)
+            try self.requireCurrentAgentStart(revisionAtStart)
+            try self.updateComputeJob(job, .submitted)
             self.trainingState = "running"; self.lastActivity = Date()
             await self.recordNewTrainingRun(
                 agent, datasetRepo: run.datasetRepo, params: params, localInputDigest: run.localInputDigest

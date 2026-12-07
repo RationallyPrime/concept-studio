@@ -1,6 +1,45 @@
+import ConceptCore
 import Foundation
 
 extension GPUWorkspace {
+    /// Clients can retain a pod service URL across awaits. Recheck the pod at every request.
+    func serviceTransport(_ transport: any HTTPTransport) -> any HTTPTransport {
+        let revision = agentStartRevision
+        return PodServiceTransport(transport: transport) { [weak self] in
+            guard let self else { throw CancellationError() }
+            if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
+            try requireCurrentAgentStart(revision)
+        }
+    }
+
+    /// Waits until the service has exited. `whileWaiting` runs after each check that finds it still running.
+    func waitForService(
+        _ name: String, allowStopped: Bool = false, runID: String? = nil, whileWaiting: (() async -> Void)? = nil
+    ) async throws {
+        guard let agent else {
+            if let runID { throw StudioError.message("The cloud GPU disconnected during run \(runID).") }
+            return
+        }
+        while true {
+            try Task.checkCancellation()
+            let services = try await agent.services()
+            updateServiceState(services)
+            let service = services.first(where: { $0.name == name })
+            if let runID, service?.runID != runID {
+                throw StudioError.message("The cloud GPU no longer reports \(name) for run \(runID).")
+            }
+            if let service, !service.active {
+                guard service.state == "exited" || (allowStopped && service.state == "stopped") else {
+                    throw StudioError
+                        .message("\(name) did not finish. Read its logs and retry after correcting the cause.")
+                }
+                return
+            }
+            await whileWaiting?()
+            try await Task.sleep(for: .seconds(demoMode ? 0.1 : 2))
+        }
+    }
+
     nonisolated static let serviceTitles = [
         "vllm": "The caption server",
         "tensorboard": "TensorBoard",
@@ -15,11 +54,13 @@ extension GPUWorkspace {
         "generate-musubi": "musubi generation",
         "draw-regularization": "Regularisation image generation",
         "upscale-media": "SeedVR2 upscaling",
+        "build-reference-asset": "Reference asset builder",
     ]
 
     /// The same explanation gates the visible action and its preflight before any inputs are sent.
     func serviceUnavailableReason(_ name: String) -> String? {
         guard hasRunningPod else { return "Rent a cloud GPU for this task first." }
+        if podImageRefused { return Self.refusedPodImageMessage }
         guard let serviceInventory else { return "Waiting for the cloud GPU to report its installed tools." }
         let title = Self.serviceTitles[name] ?? name
         let recovery = name == "vllm"
@@ -51,6 +92,16 @@ extension GPUWorkspace {
 
     func updateServiceState(_ services: [AgentService]) {
         serviceInventory = services
+        if let id = pod?.id {
+            do {
+                for service in services where service.active {
+                    if let remoteID = service.runID { try computeJobs?.observeActive(podID: id, remoteID: remoteID) }
+                }
+            } catch { failure = error.localizedDescription }
+        }
+        computeJobs?.ready()
+        lastServiceReportAt = billingDate()
+        saved?.lastServiceReportAt = lastServiceReportAt
         captionServerActive = services.contains { $0.name == "vllm" && $0.active }
         captionServerInstalled = services.first { $0.name == "vllm" }?.available == true
     }
@@ -62,6 +113,10 @@ extension GPUWorkspace {
 
     var upscaleServices: [String] {
         ["upscale-media"] + retainedCaptionServices
+    }
+
+    var referenceAssetServices: [String] {
+        ["build-reference-asset"] + retainedCaptionServices
     }
 
     func generationServices(_ trainer: String) -> [String] {
@@ -94,5 +149,18 @@ extension GPUWorkspace {
 
     func reportUnavailableReason(_ trainer: String) -> String? {
         unavailableServicesReason(["generate-\(trainer)", "vllm"])
+    }
+}
+
+private struct PodServiceTransport: HTTPTransport {
+    let transport: any HTTPTransport
+    let checkPod: @MainActor @Sendable () throws -> Void
+
+    @MainActor
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        try checkPod()
+        let response = try await transport.send(request)
+        try checkPod()
+        return response
     }
 }

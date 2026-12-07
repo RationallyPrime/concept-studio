@@ -95,8 +95,10 @@ Creates the model repo when missing (`create_repo(exist_ok=True)`; `--private` a
 creation), then one commit (`create_commit`) of these files:
 
 - the newest `*.safetensors` under the run dir by mtime (`preprocessed/` and dot-folders are not
-  searched, so LTX latents and caches never count), or every one with `--all-checkpoints`. None
-  found → exit `1` before anything touches the Hub;
+  searched, so LTX latents and caches never count), or every one with `--all-checkpoints`;
+- any complete checkpoint snapshots still pending for this destination. The final publisher
+  includes outstanding snapshots in the same commit. It can publish staged checkpoints even if
+  native weights are missing. With neither type of weight, it exits `1` before touching the Hub;
 - `run.json` and `config.yaml` when present;
 - every file under the run's `samples/` and ai-toolkit's `output/<name>/samples/` unless
   `--no-samples`;
@@ -113,6 +115,28 @@ creation), then one commit (`create_commit`) of these files:
 Files other than the logs keep their run-relative paths in the repo
 (`output/<name>/<name>.safetensors`); the card lists them. On success the repo URL is printed last and `<run>/push.json` records `repo_id`,
 `url`, `commit`, `run_id`, `files`, `pushed_at`. Token from `HF_TOKEN`.
+
+## Incremental LoRA checkpoints
+
+When a training run names a Hub destination, the AI Toolkit, LTX and musubi-tuner wrappers
+start a supervised uploader alongside the trainer. It snapshots complete native step or epoch
+safetensors, checks the destination for identical content, and retries Hub errors in the
+background. The trainer can keep saving and pruning files while requests run. The scanner
+pauses a quarter-second between passes and captures each complete file it opens. A
+checkpoint can still be pruned during the poll interval or while an earlier copy is staged.
+Pending snapshots stay hidden under the run directory. A subsequent training start or the final
+publisher can retry them against the same Hub destination.
+The supervised worker finishes healthy transfers after the trainer exits. After two
+consecutive failures at that point, it reports pending snapshots in the trainer log and
+returns control to final publication. The pod watchdog treats the drain as active work
+and still enforces the hard cap.
+
+Incremental commits put checkpoint weights under `checkpoints/<run_id>/` so different runs
+can share the same destination. Final publication keeps its existing layout, README, logs
+and `push.json` receipt and still follows `hub.push_on_finish` or the app's separately
+authorized push. The uploader uses the trainer's Hub credential and adopts updates supplied
+by the Mac for the active OAuth run. The Mac’s refresh token stays on the Mac. Pending
+snapshots remain on the run disk when the last access token expires while the Mac is offline.
 
 ## `regularization.py` and REPA (POD-SPEC §4.3, §7.5)
 

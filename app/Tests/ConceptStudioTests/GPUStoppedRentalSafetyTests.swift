@@ -195,6 +195,31 @@ struct GPUStoppedRentalSafetyTests {
         #expect(await transport.deletions == 1 && workspace.keptPods.isEmpty)
     }
 
+    @Test(arguments: [ComputeJob.Kind.referenceBuild, .upscale])
+    func networkVolumeJobRequiresConfirmationToRemoveItsOriginalPod(kind: ComputeJob.Kind) async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let transport = StoppedRentalTransport()
+        let workspace = try await stoppedRental(preferences: preferences, transport: transport)
+        workspace.saved?.volumeID = "network-volume"
+        workspace.saved?.adoptedOutputsUnsettled = false
+        var job = ComputeJob(kind: kind, origin: temporaryTestDirectory(), state: .retained)
+        job.podID = "test"
+        job.remoteID = "retained-run"
+        workspace.computeJobs = ComputeJobList(records: [job])
+        let outputs = [job.title + " · retained-run"]
+
+        #expect(workspace.undeliveredPodOutputs == outputs)
+        await workspace.terminate()
+        try #require(await transport.deletions == 0)
+        await workspace.keepStoppedPod()
+        #expect(workspace.undeliveredKeptPodOutputs(id: "test") == outputs)
+        await workspace.removeKeptPod(id: "test")
+        #expect(await transport.deletions == 0)
+        await workspace.removeKeptPod(id: "test", discardingUndeliveredOutputs: true)
+        #expect(await transport.deletions == 1)
+    }
+
     @Test func acknowledgingRecoveredMediaLeavesNamedPendingOutputsUnderCustody() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }

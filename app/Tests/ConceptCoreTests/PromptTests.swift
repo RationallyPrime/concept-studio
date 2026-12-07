@@ -11,9 +11,9 @@ struct PromptTests {
     // The reference hashes come from `src/concept_captioner` at the commit that wrote CORE-SPEC.md:
     // bundled skill, profile h3-still, the NORA7/IVAN9 fixture job, the solo mapping. Recompute
     // them when the skill text changes.
-    static let captionerSHA256 = "37e333fbe4da1dad85da026dcadd1b85a8dee1317993a4960061b29fefd610e1"
-    static let criticSHA256 = "520708e3514be8bdc6e38352765e9fb85efd3e361bd16297ff9dedfff0c9511c"
-    static let captionerLength = 24103
+    static let captionerSHA256 = "1dd0da132296261afb5de5530153a578c67193c85a2d12ee18b572c166acd2dd"
+    static let criticSHA256 = "3941a04a20ebbfc174ab860644f3ca188877c02bb84ede23329373bd8fc13ed8"
+    static let captionerLength = 24115
 
     struct Inputs {
         let skill: Skill

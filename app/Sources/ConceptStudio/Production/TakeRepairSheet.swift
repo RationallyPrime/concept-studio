@@ -1,0 +1,144 @@
+import PrevisCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct TakeRepairSheet: View {
+    let session: StudioSession
+    let project: ProductionProject
+    let sceneID: String
+    let parent: TakeRecord
+    let frames: Range<Int>
+    let retry: TakeRecord?
+    let queued: (UUID) -> Void
+    let openCompute: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var operation = TakeRepair.Operation.span
+    @State private var change = ""
+    @State private var region: RepairRegion?
+    @State private var recording: URL?
+    @State private var submitting = false
+    @State private var failure: String?
+
+    var body: some View {
+        let quote = ProductionOperationQuote(rental: session.compute.rental)
+        VStack(alignment: .leading, spacing: 14) {
+            Text(retry == nil ? "Repair this take" : "Retry repair").font(.title2.bold())
+            Text("Shot frames \(frames.lowerBound)–\(frames.upperBound - 1) · seed \(parent.request.seed)")
+                .monospacedDigit()
+            if let saved = retry?.repair {
+                Text(saved.title).font(.headline)
+                Text(saved.change)
+                if let region = saved.region { Text(regionDescription(region)) }
+            } else {
+                Picker("Repair", selection: $operation) {
+                    ForEach(TakeRepair.Operation.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                if operation == .region, let output = parent.playableOutput, let media = output.media,
+                   let url = try? project.reviewMovieURL(
+                       output,
+                       sceneID: sceneID,
+                       shotID: parent.shotID,
+                       takeID: parent.id
+                   ) {
+                    Text("Drag across the picture to mark the region.")
+                    maskEditor(url: url, media: media)
+                    if let region { Text(regionDescription(region)).monospacedDigit() }
+                }
+                TextField(
+                    operation == .dialogue ? "Replacement dialogue line" : "Corrected scene prompt",
+                    text: $change,
+                    axis: .vertical
+                )
+                .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
+                if operation == .dialogue {
+                    Text("The recording replaces the entire mix inside the marks. Picture timing stays the same.")
+                    Button(recording?.lastPathComponent ?? "Choose replacement WAV…") {
+                        let panel = NSOpenPanel()
+                        panel.allowedContentTypes = [.wav]
+                        if panel.runModal() == .OK { recording = panel.url }
+                    }
+                    Text("Mono or stereo PCM · \(frames.count) frames at \(FrameGrid.fps) fps.")
+                        .font(.caption)
+                }
+            }
+            Divider()
+            Text(quote?.description ?? "Open Compute to review the hourly rate and approve a render pod.")
+                .font(.callout)
+            if let failure {
+                Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
+            }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if let quote {
+                    Button(submitting ? "Checking repair…" : "Queue repair") { submit(quote) }
+                        .buttonStyle(PrintButtonStyle(kind: .primary))
+                        .disabled(!canQueue)
+                } else {
+                    Button("Open Compute") { dismiss(); openCompute() }
+                }
+            }
+        }
+        .padding(22).frame(width: 550)
+        .environment(\.colorScheme, .light)
+        .disabled(submitting)
+        .interactiveDismissDisabled(submitting)
+    }
+
+    private var canQueue: Bool {
+        if submitting { return false }
+        if retry != nil { return true }
+        return !change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !frames.isEmpty
+            && (operation != .region || region != nil) && (operation != .dialogue || recording != nil)
+    }
+
+    private func regionDescription(_ region: RepairRegion) -> String {
+        "Source pixels \(region.x), \(region.y) · \(region.width) × \(region.height)"
+    }
+
+    private func maskEditor(url: URL, media: TakeMedia) -> some View {
+        GeometryReader { view in
+            ZStack(alignment: .topLeading) {
+                Color.black
+                PhotoView(url: url, time: TakeReviewTiming.shotTime(frames.lowerBound)).allowsHitTesting(false)
+                if let region {
+                    let rect = region.rect(in: view.size)
+                    Rectangle().strokeBorder(InstantPrint.developer, lineWidth: 2)
+                        .frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                region = RepairRegion.selection(
+                    from: drag.startLocation,
+                    to: drag.location,
+                    in: view.size,
+                    width: media.width,
+                    height: media.height
+                )
+            })
+        }.frame(height: 168).accessibilityLabel("Draw repair region on the source frame")
+    }
+
+    private func submit(_ quote: ProductionOperationQuote) {
+        guard canQueue else { return }
+        submitting = true
+        Task { @MainActor in
+            defer { submitting = false }
+            do {
+                let child: TakeRecord = if let retry {
+                    try await project.retryRepair(retry, sceneID: sceneID)
+                } else {
+                    try await project.freezeRepair(
+                        parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
+                        operation: operation, frames: frames, change: change,
+                        region: operation == .region ? region : nil, recording: recording
+                    )
+                }
+                try await session.queueProductionOperation(child, sceneID: sceneID, in: project, quote: quote)
+                queued(child.id)
+                dismiss()
+            } catch { failure = StudioSession.describe(error) }
+        }
+    }
+}

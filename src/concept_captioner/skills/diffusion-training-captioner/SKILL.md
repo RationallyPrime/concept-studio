@@ -41,7 +41,7 @@ Reuse the user's established choices. Resolve these once per dataset:
 | Class | A stable ordinary noun such as woman, man, person, dog, mug, or robot |
 | Traits to learn | Attributes intended to remain with the concept across new prompts |
 | Attributes to control | Observable attributes to name explicitly in captions |
-| Profile | `h3-still`, `h3-t2va`, `h3-i2va`, `h3-fl2va`, `h3-l2va`, `flux-image`, `ltx-image`, or `ltx-video` |
+| Profile | `h3-image`, `h3-still`, `h3-t2va`, `h3-i2va`, `h3-fl2va`, `h3-l2va`, `flux-image`, `ltx-image`, or `ltx-video` |
 | Actual target | The image crop or video/audio segment presented to the loss |
 | Actual conditioning | Images, endpoints, masks, or other inputs the trainer really supplies |
 | Audio status | Observed target audio, verified silent target, no audio target, or uninspected audio |

@@ -33,12 +33,18 @@ struct ConceptStudioApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New project…") {
-                    if let url = ProjectAccess
-                        .chooseNewProject() { session.createProject(at: url) }
+                Button("New scene…") { session.showingNewScene = true }
+                    .keyboardShortcut("n")
+                Button("New production…") {
+                    if let url = ProjectAccess.chooseNewProject(name: "Untitled Production", kind: .production) {
+                        session.createProduction(at: url)
+                    }
                 }
-                .keyboardShortcut("n")
-                Button("New project from Hugging Face dataset…") { showNewHub = true }
+                Button("New adapter…") {
+                    if let url = ProjectAccess
+                        .chooseNewProject() { session.createProject(at: url, keepProduction: true) }
+                }
+                Button("New adapter from Hugging Face dataset…") { showNewHub = true }
                     .disabled(session.busy)
                 Button("Open project…") {
                     if let url = ProjectAccess.chooseFolder(prompt: "Open project") { session.openProject(url: url) }
@@ -55,16 +61,16 @@ struct ConceptStudioApp: App {
                 .disabled(session.recentPaths.isEmpty || session.busy)
                 Divider()
                 Button("Try the demo") { session.useDemo() }
-                    .disabled(session.busy || session.gpu.hasRunningPod || session.gpu.isBusy)
+                    .disabled(session.busy || session.hasStoppableCloudWork || session.gpu.isBusy)
             }
             CommandGroup(replacing: .saveItem) {
                 Button(captionSaveAction == nil ? "Save project" : "Save caption") {
                     if let captionSaveAction { captionSaveAction.save() } else { session.saveProject() }
                 }.keyboardShortcut("s")
-                    .disabled(captionSaveAction?.disabled ?? (session.project == nil || session.busy))
+                    .disabled(captionSaveAction?.disabled ?? (!session.hasOpenFolder || session.busy))
                 Button("Close project") { session.requestClose() }
                     .keyboardShortcut("w", modifiers: [.command, .shift])
-                    .disabled(session.project == nil)
+                    .disabled(!session.hasOpenFolder)
             }
             JourneyCommands(session: session)
             ShotsUndoCommands(session: session)
@@ -76,6 +82,9 @@ struct ConceptStudioApp: App {
         Settings { StudioSettingsView(session: session).disclosureGroupStyle(StudioDisclosureStyle()) }
         Window("ConceptStudio Help", id: "help") {
             StudioHelpView().disclosureGroupStyle(StudioDisclosureStyle())
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ComputeWindowFooter(session: session, context: "Help") { openWindow(id: "studio") }
+                }
         }
         .defaultSize(width: 780, height: 720)
     }
@@ -120,18 +129,29 @@ struct JourneyCommands: Commands {
             // The actions read the step when pressed, not when the menu body was last evaluated.
             Button("Back") { session.goBack() }
                 .keyboardShortcut("[", modifiers: .command)
-                .disabled(session.project == nil || session.workspace != .training || session.previousStep == nil)
+                .disabled(session.project == nil || !session.workspace.isTraining || session.previousStep == nil)
             Button("Next") { session.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
-                .disabled(session.project == nil || session.workspace != .training || session.nextStep == nil)
+                .disabled(session.project == nil || !session.workspace.isTraining || session.nextStep == nil)
             Divider()
-            Button("Training workspace") { session.showTraining() }.disabled(session.project == nil)
+            Button("Production") { session.selectProduction() }
+                .keyboardShortcut("1", modifiers: [.option, .command]).disabled(session.production == nil)
+            Button("Cast & World") { session.selectCast() }
+                .keyboardShortcut("2", modifiers: [.option, .command]).disabled(session.production == nil)
+            Button("Scene Shots") {
+                if let id = session.selectedSceneID { session.openScene(id) }
+            }.keyboardShortcut("3", modifiers: [.option, .command]).disabled(session.selectedSceneID == nil)
+            Button("Scene Edit") {
+                if let id = session.selectedSceneID { session.openScene(id, edit: true) }
+            }.keyboardShortcut("4", modifiers: [.option, .command]).disabled(session.selectedSceneID == nil)
             Button("Shots") { session.showShots() }.keyboardShortcut("0", modifiers: .command)
-                .disabled(session.project == nil || session.shots == nil)
+                .disabled(!session.canShowShots)
+            Button("Training workspace") { session.showTraining() }.disabled(session.project == nil)
+            Button("Adapter library") { session.selectAdapterLibrary() }
             Divider()
             ForEach(session.journeySteps) { step in
                 let button = Button(step.title) { session.showTraining(step) }
-                    .disabled(session.project == nil && step != .pods)
+                    .disabled(!session.workspace.isTraining || session.project == nil)
                 button.keyboardShortcut(KeyEquivalent(Character("\(step.rawValue + 1)")), modifiers: .command)
             }
         }

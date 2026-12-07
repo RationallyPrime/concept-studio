@@ -1,0 +1,248 @@
+import AVFoundation
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import ImageIO
+import Testing
+
+@Suite("Production repair marks, masks and requests")
+@MainActor
+struct TakeRepairTests {
+    @Test func regionUsesSourcePixelsAfterResizingAndClipsAtLetterbox() throws {
+        let a = RepairRegion.selection(
+            from: .init(x: 64, y: 80),
+            to: .init(x: 32, y: 36),
+            in: .init(width: 128, height: 128),
+            width: 64,
+            height: 32
+        )
+        let region = try #require(a)
+        #expect(region == RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 16, y: 2, width: 16, height: 22))
+        #expect(region.rect(in: CGSize(width: 256, height: 256)) == CGRect(x: 64, y: 72, width: 64, height: 88))
+        #expect(RepairRegion.selection(
+            from: .zero,
+            to: .init(x: 16, y: 16),
+            in: .init(width: 128, height: 128),
+            width: 64,
+            height: 32
+        ) == nil)
+        let clipped = RepairRegion.selection(
+            from: .zero,
+            to: .init(x: 24, y: 40),
+            in: .init(width: 128, height: 128),
+            width: 64,
+            height: 32
+        )
+        #expect(clipped == RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 0, y: 0, width: 12, height: 4))
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProductionProject.create(at: root)
+        let mask = try region.retainMask(in: project)
+        let file = root.appendingPathComponent(mask.retainedPath)
+        let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let data = try #require(image.dataProvider?.data)
+        let pixels = try #require(CFDataGetBytePtr(data))
+        #expect(image.width == 64 && image.height == 32 && image.bitsPerPixel == 8)
+        for row in 0 ..< image.height {
+            for col in 0 ..< image.width {
+                #expect(pixels[row * image.bytesPerRow + col] == ((16 ..< 32).contains(col)
+                        && (2 ..< 24).contains(row) ? 255 : 0))
+            }
+        }
+    }
+
+    @Test(arguments: ["H3ForgeRenoiseWindow", "H3ForgeRenoiseStitch"])
+    func refusesMissingMaskedNodeBeforeSubmission(missing: String) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Missing nodes")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
+        let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 8, y: 2, width: 12, height: 4)
+        let take = try await project.freezeRepair(
+            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .region,
+            frames: 1 ..< 4, change: "Fix", region: region
+        )
+        var inventory = JSONObject()
+        for (_, node) in take.request.graph.pairs {
+            let kind = try #require(node.objectValue?["class_type"]?.stringValue)
+            let keys = try #require(node.objectValue?["inputs"]?.objectValue?.keys)
+            let fields = JSONObject(keys.map { ($0, .array([.string("*")])) })
+            inventory[kind] = .object(["input": .object(["required": .object(fields)])])
+        }
+        try ProductionGraphCapabilities.validate(take, info: inventory)
+        inventory[missing] = nil
+        #expect { try ProductionGraphCapabilities.validate(take, info: inventory) } throws: { error in
+            error.localizedDescription.contains("required node " + missing)
+        }
+    }
+
+    @Test func dialogueFreezesExactWAVAndMixBoundariesBeforeQueueing() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Dialogue")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: shot, frames: 9, dialogue: true
+        )
+        let recording = root.appendingPathComponent("line.wav")
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3000))
+        buffer.frameLength = 3000
+        let channel = try #require(buffer.floatChannelData?[0])
+        for index in 0 ..< 3000 {
+            channel[index] = Float(sin(Double(index) / 13)) * 0.25
+        }
+        try AVAudioFile(forWriting: recording, settings: format.settings).write(from: buffer)
+        await #expect(throws: StudioError.self) {
+            try await project.freezeRepair(
+                parentID: parent.id,
+                sceneID: scene.id,
+                shotID: shot,
+                operation: .dialogue,
+                frames: 4 ..< 6,
+                change: "Line",
+                recording: recording
+            )
+        }
+        let repair = try await project.freezeRepair(
+            parentID: parent.id,
+            sceneID: scene.id,
+            shotID: shot,
+            operation: .dialogue,
+            frames: 4 ..< 7,
+            change: "Line",
+            recording: recording
+        )
+        let audio = try #require(repair.inputs.last)
+        let digest = try RunArtifacts.sha256(of: recording)
+        #expect(audio.role == "dialogue" && audio.digest == digest)
+        #expect(repair.request.controls["71.first_frame"] == .int(4))
+        #expect(repair.request.controls["71.end_frame"] == .int(7))
+        #expect(repair.repair?.change == "Line" && repair.repair?.sourceMedia.audioTracks == 1)
+        let output = try #require(parent.playableOutput)
+        let movie = root.appendingPathComponent(output.relativePath)
+        let media = try #require(output.media)
+        let timing = try #require(TakeReviewTiming(media: media))
+        let clock = TakeReviewClock()
+        clock.compareRepair(
+            parent: .init(id: parent.id, url: movie, timing: timing, audioTracks: 1),
+            child: .init(id: repair.id, url: movie, timing: timing, audioTracks: 1),
+            frames: 4 ..< 7, plannedFrames: 9
+        )
+        #expect(clock.frame == 4 && clock.marked == 4 ..< 7 && clock.selected == repair.id)
+        #expect(clock.displayedReels.map(\.id) == [parent.id, repair.id])
+        #expect(clock.audible?.reel == repair.id)
+        clock.configure(clock.reels, plannedFrames: 9)
+        #expect(clock.audible?.reel == repair.id && clock.frame == 4 && clock.marked == 4 ..< 7)
+        try Data().write(to: recording)
+        #expect(try RunArtifacts.sha256(of: root.appendingPathComponent(audio.retainedPath)) == audio.digest)
+    }
+
+    @Test func refusesEmptyOutsideIncompatibleAndChangedSourceBeforeQueuing() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Marks")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
+        let output = try #require(parent.playableOutput)
+        func repair(_ range: Range<Int>, _ op: TakeRepair.Operation, region: RepairRegion? = nil) throws -> TakeRepair {
+            try TakeRepair(operation: op, frames: range, output: output, change: "Correct the pose.", region: region)
+        }
+        #expect(throws: StudioError.self) { try repair(5 ..< 5, .span) }
+        #expect(throws: StudioError.self) { try repair(8 ..< 10, .span) }
+        #expect(throws: StudioError.self) { try repair(0 ..< 1, .region) }
+        let other = RepairRegion(sourceWidth: 32, sourceHeight: 32, x: 0, y: 0, width: 8, height: 8)
+        #expect(throws: StudioError.self) { try repair(0 ..< 2, .region, region: other) }
+        #expect(throws: StudioError.self) { try repair(0 ..< 2, .dialogue) }
+        let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 8, y: 1, width: 16, height: 10)
+        let result = try await project.freezeRepair(
+            parentID: parent.id,
+            sceneID: scene.id,
+            shotID: shot,
+            operation: .region,
+            frames: 2 ..< 5,
+            change: "Fix",
+            region: region
+        )
+        let graph = H3CockpitGraph.Draft(result.request.graph)
+        #expect(graph.input("20", "frame_start") == .int(2) && graph.input("20", "frame_end") == .int(4))
+        #expect(graph.input("20", "ramp_frames") == .int(0) && graph.input("20", "mask_feather") == .int(0))
+        #expect(graph.input("20", "mask") == .array([.string("11"), .int(0)]))
+        #expect(graph.input("21", "prompt") == .string("Fix") && graph.input("30", "seed") == .int(parent.request.seed))
+        #expect(result.inputs.map(\.role) == ["source", "mask"])
+        let media = try #require(output.media)
+        #expect(result.repair?.accepts(media) == true)
+        try Data("Changed parent".utf8).write(to: root.appendingPathComponent(output.relativePath))
+        await #expect(throws: StudioError.self) {
+            try await project.freezeRepair(
+                parentID: parent.id,
+                sceneID: scene.id,
+                shotID: shot,
+                operation: .span,
+                frames: 0 ..< 2,
+                change: "Fix"
+            )
+        }
+        #expect(try project.takes(sceneID: scene.id, shotID: shot).map(\.id) == [parent.id])
+    }
+}
+
+@MainActor
+extension CockpitComfyClientTests {
+    @Test func repairRetryAndRepeatCollectionPreserveTheChosenParent() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Retake")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
+        try await project.commitChoice(project.prepareChoice(sceneID: scene.id, shotID: shot, takeID: parent.id))
+        let original = try project.edit(for: scene.id)
+        var failed = try await project.freezeRepair(
+            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .span, frames: 2 ..< 5, change: "New pose"
+        )
+        failed.execution.state = .failed
+        try project.saveTake(failed, sceneID: scene.id)
+        var retry = try await project.retryRepair(failed, sceneID: scene.id)
+        #expect(retry.id != failed.id && retry.parentTakeID == parent.id && retry.repair?.frames == 2 ..< 5)
+        #expect(retry.request.graph == failed.request.graph && retry.request.seed == parent.request.seed)
+        #expect(try project.edit(for: scene.id) == original)
+
+        let endpoint = try #require(URL(string: "https://render.invalid"))
+        let file = CockpitComfyMovie(filename: "child.mov", subfolder: "", type: "output")
+        retry.execution.server = endpoint
+        retry.execution.submittedAt = Date()
+        retry.execution.promptID = "p"
+        retry.execution.remoteOutputs = [file]
+        try project.saveTake(retry, sceneID: scene.id)
+        let relative = try #require(parent.playableOutput?.relativePath)
+        let stub = try CockpitComfyTestProtocol.session(replies: [
+            .init(
+                status: 200,
+                headers: ["Content-Type": "video/quicktime"],
+                body: Data(contentsOf: root.appendingPathComponent(relative))
+            ),
+        ])
+        defer { stub.invalidateAndCancel() }
+        let renderer = try TakeRenderer(
+            project: project,
+            sceneID: scene.id,
+            endpoint: endpoint,
+            jobs: ComputeJobList(),
+            session: stub
+        )
+        try await renderer.resume(retry)
+        try await renderer.resume(retry)
+        let done = try project.take(sceneID: scene.id, shotID: shot, id: retry.id)
+        #expect(done.execution.state == .done && done.playableOutput?.media?.frameCount == 9)
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map { $0.url?.lastPathComponent } } == ["view"])
+        #expect(try project.edit(for: scene.id) == original)
+        try await project.commitChoice(project.prepareChoice(sceneID: scene.id, shotID: shot, takeID: retry.id))
+        #expect(try project.edit(for: scene.id).chosenTakeByShot[shot] == retry.id.uuidString)
+    }
+}

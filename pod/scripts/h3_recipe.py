@@ -366,5 +366,39 @@ def download_assets(workspace: Path, *, training_adapter: str | None = None) -> 
         )
 
 
+def download_vaes(
+    workspace: Path, *, video: bool = True, audio: bool = False, hf_token: str | None = None
+) -> dict[str, Path]:
+    """Fetch only the pinned H3 VAEs into ``<workspace>/models/h3-bf16-quality/``, reusing cache."""
+    root = Path(workspace) / "models/h3-bf16-quality"
+    requested: list[tuple[str, str]] = []
+    if video:
+        requested.append(("video", ASSETS["video_vae_path"]))
+    if audio:
+        requested.append(("audio", ASSETS["audio_vae_path"]))
+    resolved: dict[str, Path] = {}
+    missing: list[tuple[str, str]] = []
+    for key, filename in requested:
+        target = root / filename
+        if target.is_file() and target.stat().st_size > 0:
+            resolved[key] = target
+        else:
+            missing.append((key, filename))
+    if missing:
+        from huggingface_hub import hf_hub_download
+
+        token = hf_token or os.environ.get("HF_TOKEN") or None
+        for key, filename in missing:
+            path = hf_hub_download(
+                repo_id=MODEL,
+                filename=filename,
+                revision=MODEL_REVISION,
+                local_dir=str(root),
+                token=token,
+            )
+            resolved[key] = Path(path)
+    return resolved
+
+
 if __name__ == "__main__":
     argparse.ArgumentParser(description=__doc__).parse_args()

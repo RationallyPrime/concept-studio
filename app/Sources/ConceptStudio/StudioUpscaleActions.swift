@@ -3,9 +3,9 @@ import Foundation
 
 @MainActor
 extension StudioSession {
-    /// The size upscaled results are made at, from the project's training model.
+    /// The size upscaled results are made at, from the project's training model and its chosen resolutions.
     var upscaleTarget: UpscaleTarget {
-        UpscaleTarget(row: gpu.effectiveModelRow)
+        UpscaleTarget(row: gpu.effectiveModelRow, chosen: gpu.trainingResolutions)
     }
 
     /// Included samples below the target size, the ones the upscale sheet selects first.
@@ -31,27 +31,45 @@ extension StudioSession {
         }
         perform("Upscaling \(inputs.count) on the cloud GPU…") {
             let runFolder = project.upscaledDirectory.appendingPathComponent(UUID().uuidString.lowercased())
-            let outcome = try await self.gpu.upscale(inputs, model: model, target: target, into: runFolder) {
-                self.message = $0
-            }
-            try Task.checkCancellation()
-            guard self.project?.directory == project.directory else { return }
-            let created = Date()
-            for (sampleID, url) in outcome.results.sorted(by: { $0.key < $1.key }) {
-                let previous = self.project?.mediaState.pendingUpscales.first { $0.sourceID == sampleID }
-                if let previous, let directory = self.project?.directory {
-                    try? FileManager.default.removeItem(at: previous.resultURL(in: directory))
-                }
-                self.project?.mediaState.pendingUpscales.removeAll { $0.sourceID == sampleID }
-                self.project?.mediaState.pendingUpscales.append(PendingUpscale(
-                    sourceID: sampleID,
-                    resultPath: "upscaled/\(runFolder.lastPathComponent)/\(url.lastPathComponent)",
-                    model: model, shortSide: target.shortSide, created: created
-                ))
-            }
-            try self.project?.save()
-            self.message = Self.upscaleSummary(outcome)
+            do {
+                _ = try await self.gpu.upscale(
+                    inputs, model: model, target: target, into: runFolder,
+                    record: { outcome in
+                        try self.recordUpscale(
+                            outcome, in: project.directory, runFolder: runFolder, model: model, target: target
+                        )
+                    },
+                    progress: { self.message = $0 }
+                )
+            } catch is ComputeJobWaiting { self.message = "Upscale queued in Compute." }
         }
+    }
+
+    func recordUpscale(
+        _ outcome: UpscaleOutcome,
+        in origin: URL,
+        runFolder: URL,
+        model: UpscaleModel,
+        target: UpscaleTarget
+    ) throws {
+        var state = ProjectMediaState.load(in: origin)
+        let created = Date()
+        for (sampleID, url) in outcome.results.sorted(by: { $0.key < $1.key }) {
+            let resultPath = "upscaled/\(runFolder.lastPathComponent)/\(url.lastPathComponent)"
+            // Collecting the same job again records the same file; only a different earlier result is replaced.
+            if let previous = state.pendingUpscales.first(where: { $0.sourceID == sampleID }),
+               previous.resultPath != resultPath {
+                try? FileManager.default.removeItem(at: previous.resultURL(in: origin))
+            }
+            state.pendingUpscales.removeAll { $0.sourceID == sampleID }
+            state.pendingUpscales.append(PendingUpscale(
+                sourceID: sampleID, resultPath: resultPath,
+                model: model, shortSide: target.shortSide, created: created
+            ))
+        }
+        try state.save(in: origin)
+        if project?.directory.standardizedFileURL == origin.standardizedFileURL { project?.mediaState = state }
+        message = Self.upscaleSummary(outcome)
     }
 
     static func upscaleSummary(_ outcome: UpscaleOutcome) -> String {

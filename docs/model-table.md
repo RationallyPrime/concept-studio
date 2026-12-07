@@ -257,6 +257,7 @@ prior-preservation mode. “Not possible” below describes those pins, not an i
 | `ltx-2.3` | ltx | not possible | Pinned trainer has no separate class/prior-preservation loss or class-loss weight. |
 | `ltx-2.5` | ltx | not possible | Pinned trainer has no separate class/prior-preservation loss or class-loss weight. |
 | `minimax-h3` | aitoolkit | offered | On; 16 stills, 28 generation steps, weight 1. Reuse stills for image or video training. |
+| `minimax-h3-image` | aitoolkit | own images only | Native AI Toolkit class loss; automatic generation is not connected for this row. |
 | `z-image` | aitoolkit | offered | On; 40 stills, 28 generation steps, weight 1. |
 | `qwen-image-2.1` | aitoolkit | offered | On; 40 stills, 40 generation steps, weight 1. |
 | `anima` | aitoolkit | own images only | Native AI Toolkit class loss; automatic generation is not connected for this row. |

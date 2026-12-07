@@ -12,6 +12,7 @@ public enum ShotsCommandLine {
            shots-export --document <shots.json> --block <briefs.json> [--scene <id|index>]
            Blockout input also takes [--frames N] [--canvas WxH] [--passes clean,pose,layout,matte].
            --plates is the folder of plate images; by default the Shots/Plates folder beside the document's project.
+           A document export packages its bound reference assets from the project's .conceptstudio/reference-assets.
            --plate-sample blocks the built-in throne-room sample over your image, to see a plate export.
            shots-export --document <shots.json> --shot <id> [--plates <dir>] --fit-check <picture.png>
            --block places the shots a briefs file describes and saves them into the document; it exports nothing.
@@ -29,12 +30,10 @@ public enum ShotsCommandLine {
             let job = try Job(arguments: arguments)
             let catalog = try ContentCatalog.bundled()
             let (scene, shotID) = try job.shot(catalog: catalog)
-            var options = job.options
-            options.plateFolder = job.plateFolder
             let package = try await ShotExporter(catalog: catalog).export(
                 scene: scene,
                 shotID: shotID,
-                options: options,
+                options: job.options,
                 to: FolderDestination(parent: URL(fileURLWithPath: job.out, isDirectory: true)),
                 progress: { _ in }
             )
@@ -207,23 +206,6 @@ struct Job {
         "--plate-sample",
     ]
 
-    var plates: String?
-
-    /// Where the plate images are: `--plates`, or the project's `Shots/Plates` beside a document at
-    /// `<project>/.conceptstudio/shots.json`, or the folder of the sample's image.
-    var plateFolder: URL? {
-        if let plates { return URL(fileURLWithPath: plates, isDirectory: true) }
-        switch input {
-        case let .document(path, _):
-            let project = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
-            return PlateImages.folder(inProject: project)
-        case let .plateSample(image):
-            return URL(fileURLWithPath: image).deletingLastPathComponent()
-        case .sample, .blockout:
-            return nil
-        }
-    }
-
     /// Checks every option before anything is read, so a usage error never leaves a half-done export.
     init(arguments: [String]) throws {
         var values: [String: String] = [:]
@@ -241,10 +223,18 @@ struct Job {
         }
         guard let out = values["--out"] else { throw UsageError("--out <dir> is required.") }
         self.out = out
-        plates = values["--plates"]
+        let plates = values["--plates"]
         input = try Self.input(sample: sample, values: values)
-        if plates != nil, case .document = input {} else if plates != nil {
-            throw UsageError("--plates applies to --document only.")
+        switch input {
+        case let .document(path, _):
+            let project = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
+            options = .standard(inProject: project)
+            if let plates { options.plateFolder = URL(fileURLWithPath: plates, isDirectory: true) }
+        default:
+            if plates != nil { throw UsageError("--plates applies to --document only.") }
+            if case let .plateSample(image) = input {
+                options.plateFolder = URL(fileURLWithPath: image).deletingLastPathComponent()
+            }
         }
         if case .blockout = input {
             frameCount = try values["--frames"].map(Self.frameCount)

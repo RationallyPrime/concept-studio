@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+# Build from the repository root. Same amd64 parent, system CPython, torch and CUDA
+# as the kit. See README.md for how the public source pins were identified.
+# The kit parent and the CUDA extension wheels are amd64-only.
+# hadolint ignore=DL3029
+FROM --platform=linux/amd64 runpod/comfyui:1.4.7-cuda13.0@sha256:bad26aad809a442a0d2674827d58c03f95686d0ea6d0d0e0cbebacd787488797
+LABEL org.opencontainers.image.title="concept-studio-render" \
+      org.opencontainers.image.source="https://github.com/RationallyPrime/concept-studio"
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    UV_NO_CACHE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1 \
+    PATH="/opt/render-venv/bin:${PATH}"
+WORKDIR /opt/ComfyUI
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+COPY pod/images/render/packs.txt /opt/render/packs.txt
+# Fetch only the recorded public sources. Neither the parent image's older
+# /opt/comfyui-baked nor the private kit supplies Python or JS to this tree.
+RUN while IFS='|' read -r directory repo rev; do \
+        [[ $directory == \#* ]] && continue; \
+        mkdir -p "$directory" && \
+        curl -fsSL --retry 3 "https://codeload.github.com/$repo/tar.gz/$rev" \
+          | tar -xz --strip-components=1 -C "$directory" || exit 1; \
+    done < /opt/render/packs.txt
+
+# Keep the parent's CUDA torch stack. pip sees its installed system packages.
+# Upstream requirements are part of the pinned packs; the two overrides below
+# are versions the kit actually installed after restoring its snapshot.
+RUN /usr/bin/python3.12 -m venv --system-site-packages /opt/render-venv \
+ && requirements=(-r requirements.txt) \
+ && for req in custom_nodes/*/requirements.txt; do requirements+=(-r "$req"); done \
+ && python -m pip install --constraint /opt/comfyui-runtime-constraints.txt \
+        "${requirements[@]}" uv==0.12.19 \
+        'nvidia-vfx @ https://pypi.nvidia.com/nvidia-vfx/nvidia_vfx-0.2.0.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=0252866a7b798a6f92c8543443d88f716e8c5bbc6a7ddd77a2754728dada9fa8' \
+ && wheel='sageattn3-1.0.0+cu130torch2.10-cp312-cp312-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl' \
+ && curl -fsSL --retry 3 "https://github.com/Comfy-Org/wheels/releases/download/sageattn3-latest/$wheel" -o "/tmp/$wheel" \
+ && echo "7ee3704c53b0abfdf2a09fd8e62d3166872c3220d5b46a03b98a5eba7d863f7a  /tmp/$wheel" | sha256sum -c - \
+ && python -m pip install --no-deps "/tmp/$wheel" \
+ && rm "/tmp/$wheel" \
+ && python custom_nodes/ComfyUI-Licon-H3-INT8-Backend/install.py \
+ && python -c "import torch; assert torch.__version__ == '2.10.0+cu130', torch.__version__"
+
+# P5 writes lossless QuickTime repairs and uses the same ffmpeg encoder as ClipLoops finishes.
+RUN ffmpeg -hide_banner -encoders > /tmp/render-encoders 2>&1 \
+ && for codec in prores_ks pcm_f32le libx264; do grep -Eq "[[:space:]]${codec}[[:space:]]" /tmp/render-encoders || exit 1; done \
+ && ffprobe -version > /dev/null && rm /tmp/render-encoders
+
+COPY pod/render/custom_nodes/ComfyUI-H3Forge/*.py pod/render/custom_nodes/ComfyUI-H3Forge/LICENSE pod/render/custom_nodes/ComfyUI-H3Forge/README.md pod/render/custom_nodes/ComfyUI-H3Forge/VERSION custom_nodes/ComfyUI-H3Forge/
+COPY pod/render/custom_nodes/ComfyUI-H3Forge/h3forge/*.py custom_nodes/ComfyUI-H3Forge/h3forge/
+COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/*.py custom_nodes/ComfyUI-MMH3-ClipLoops/
+COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/web/ custom_nodes/ComfyUI-MMH3-ClipLoops/web/
+COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/ custom_nodes/ComfyUI-MMH3-ClipLoops/skills/
+
+COPY app/Sources/ConceptStudio/Resources/Cockpit/pod_watchdog.py app/Sources/ConceptStudio/Resources/compute_policy.py /opt/render/
+COPY pod/images/render/weights.txt pod/images/render/runtime-packs.txt /opt/render/
+COPY --chmod=0755 pod/images/render/start-render.sh pod/images/render/start-comfy.sh /opt/render/
+EXPOSE 8188 8801
+ENTRYPOINT ["/opt/render/start-render.sh"]

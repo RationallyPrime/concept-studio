@@ -23,6 +23,7 @@ FAMILIES = {
         "generate-aitoolkit",
         "draw-regularization",
         "upscale-media",
+        "build-reference-asset",
     },
     "ltx": {"trainer-ltx", "generate-ltx", "upscale-media"},
     "musubi": {"trainer-musubi", "generate-musubi", "upscale-media"},
@@ -32,6 +33,9 @@ AI_MODULES = (
     "toolkit/stable_diffusion_model.py",
     "toolkit/sampler.py",
     "toolkit/util/get_model.py",
+    "toolkit/models/v2/_mixin.py",
+    "extensions_built_in/diffusion_models/minimax_h3/src/vae.py",
+    "extensions_built_in/diffusion_models/minimax_h3/src/audio_vae.py",
 )
 LTX_GENERATOR = "ltx-2/packages/ltx-pipelines/src/ltx_pipelines/ti2vid_one_stage.py"
 MUSUBI_TASKS = ("cache_latents", "cache_text_encoder_outputs", "train_network", "generate_image")
@@ -141,6 +145,17 @@ def test_shared_wrappers_and_interpreters_are_not_installed_trainers(image: Path
             "ai-toolkit/toolkit/config_modules.py",
             {"generate-aitoolkit", "draw-regularization"},
         ),
+        (
+            "aitoolkit",
+            "ai-toolkit/extensions_built_in/diffusion_models/minimax_h3/src/vae.py",
+            {"build-reference-asset"},
+        ),
+        (
+            "aitoolkit",
+            "ai-toolkit/extensions_built_in/diffusion_models/minimax_h3/src/audio_vae.py",
+            {"build-reference-asset"},
+        ),
+        ("aitoolkit", "pod/scripts/reference_media.py", {"build-reference-asset"}),
         ("ltx", "ltx-2/packages/ltx-trainer/scripts/process_dataset.py", {"trainer-ltx"}),
         ("ltx", LTX_GENERATOR, {"generate-ltx"}),
         (
@@ -250,6 +265,6 @@ def test_fake_mode_still_exposes_all_simulated_services(settings: Settings) -> N
     sup = Supervisor(settings, FakeBackend(2))
     try:
         assert all(state.available for state in sup.states())
-        assert len(sup.states()) == len(CATALOG) == 13
+        assert len(sup.states()) == len(CATALOG) == 14
     finally:
         sup.shutdown()

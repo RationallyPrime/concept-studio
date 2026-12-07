@@ -132,6 +132,7 @@ The bundled skill is [Diffusion Training Captioner](../src/concept_captioner/ski
 
 The bundled profile files are:
 
+- `h3-image` — MiniMax H3 Image captions, in the prose form of an H3 Image prompt.
 - `h3-still` and `h3-video` — MiniMax H3 caption field formats for still targets and video clips.
 - `flux-image` — FLUX image captions.
 - `ltx-image` and `ltx-video` — LTX image and video captions.

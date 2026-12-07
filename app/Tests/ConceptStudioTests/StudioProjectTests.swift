@@ -223,6 +223,35 @@ struct StudioProjectTests {
         #expect(result.outcomes.allSatisfy { $0.status == expected })
     }
 
+    @Test(arguments: [false, true]) @MainActor
+    func finderImportKeepsAStemAddedOnDiskAfterOpeningTheProject(excluded: Bool) async throws {
+        let folder = temporaryTestDirectory("import-after-external-add")
+        let preferences = IsolatedDefaults()
+        defer {
+            preferences.remove()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let session = makeTestSession(preferences: preferences.defaults)
+        let project = try StudioProject.create(at: folder.appendingPathComponent("project"))
+        session.project = project
+        let existingFolder = excluded ? project.excludedDirectory : project.imagesDirectory
+        try FileManager.default.createDirectory(at: existingFolder, withIntermediateDirectories: true)
+        let original = existingFolder.appendingPathComponent("portrait.jpg")
+        try Data([1]).write(to: original)
+        let added = folder.appendingPathComponent("portrait.png")
+        try MediaEditor.png(MediaFixtures.image()).write(to: added)
+        try Data("New portrait".utf8).write(to: folder.appendingPathComponent("portrait.txt"))
+
+        session.importDroppedMedia([added])
+        await session.task?.value
+        session.stopImageAnalysis()
+        #expect(session.errorMessage == nil)
+        let reopened = try await StudioProject.open(at: project.directory)
+        #expect(reopened.allMedia.first { $0.id == "portrait.jpg" }?.caption == "")
+        #expect(reopened.images.first { $0.id == "portrait-2.png" }?.caption == "New portrait")
+        #expect(try Data(contentsOf: original) == Data([1]))
+    }
+
     @Test func importsAvoidSidecarStemCollisions() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }

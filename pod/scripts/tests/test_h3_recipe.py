@@ -473,3 +473,50 @@ def test_initializer_rejects_guidance_on_with_circlestone():
         recipe.validate_recipe(settings)
     settings["model"]["use_training_adapter"] = False
     assert recipe.validate_recipe(settings)["train"]["do_guidance_loss"] is True
+
+
+def test_download_vaes_fetches_only_requested_and_reuses_cache(tmp_path, monkeypatch):
+    calls: list[dict[str, object]] = []
+
+    def fake_download(*, repo_id, filename, revision, local_dir, token):
+        calls.append(
+            {
+                "repo_id": repo_id,
+                "filename": filename,
+                "revision": revision,
+                "local_dir": local_dir,
+                "token": token,
+            }
+        )
+        dest = Path(local_dir) / filename
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"vae-bytes")
+        return str(dest)
+
+    monkeypatch.setitem(
+        sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=fake_download)
+    )
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+
+    first = recipe.download_vaes(tmp_path, video=True, audio=False, hf_token="hf_tok")
+    assert set(first) == {"video"}
+    assert len(calls) == 1
+    assert calls[0] == {
+        "repo_id": recipe.MODEL,
+        "filename": "vae/minimax_h3_video_vae_fp16.safetensors",
+        "revision": recipe.MODEL_REVISION,
+        "local_dir": str(tmp_path / "models/h3-bf16-quality"),
+        "token": "hf_tok",
+    }
+
+    # Re-requesting video + audio reuses cached video VAE and downloads only audio VAE.
+    second = recipe.download_vaes(tmp_path, video=True, audio=True)
+    assert set(second) == {"video", "audio"}
+    assert len(calls) == 2
+    assert calls[1]["filename"] == "vae/minimax_h3_audio_vae_fp32.safetensors"
+    assert calls[1]["token"] is None
+
+    # Fully cached: zero additional Hub calls.
+    third = recipe.download_vaes(tmp_path, video=True, audio=True)
+    assert third == second
+    assert len(calls) == 2

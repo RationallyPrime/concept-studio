@@ -17,15 +17,20 @@ struct SavedPod: Codable {
     var lastObservedRunningAt: Date?
     var offlineGPUCharges: OfflineGPUCharges?
     var unconfirmedSpendReserve = 0.0
+    var approvedHourlyRate: Double?
     var hourlyRate: Double
     var budget: Double
+    var templateID: String?
     var trainer: String
     var rentsCaptionServer = false
     var runID: String
+    var resumeUnconfirmed: Bool?
+    var stopAwaitingReadback: Bool?
     var runpodKey = ""
     var idleMinutes = 15
     var keepsRunningWhenIdle = false
     var agentReadyAt: Date?
+    var lastServiceReportAt: Date?
     var volumeID = ""
     var agentSecret = ""
     var hubTokenOnPod = true
@@ -59,14 +64,17 @@ extension SavedPod {
         offlineGPUCharges = try values.decodeIfPresent(OfflineGPUCharges.self, forKey: .offlineGPUCharges)
         unconfirmedSpendReserve = try values.decodeIfPresent(Double.self, forKey: .unconfirmedSpendReserve) ?? 0
         hourlyRate = try values.decode(Double.self, forKey: .hourlyRate)
+        approvedHourlyRate = try values.decodeIfPresent(Double.self, forKey: .approvedHourlyRate)
         budget = try values.decode(Double.self, forKey: .budget)
         trainer = try values.decode(String.self, forKey: .trainer)
+        templateID = try values.decodeIfPresent(String.self, forKey: .templateID)
         rentsCaptionServer = try values.decodeIfPresent(Bool.self, forKey: .rentsCaptionServer) ?? false
         runID = try values.decode(String.self, forKey: .runID)
         let rawIdle = try values.decodeIfPresent(Int.self, forKey: .idleMinutes) ?? 15
         idleMinutes = GPUWorkspace.normalizedIdleMinutes(rawIdle)
         keepsRunningWhenIdle = try values.decodeIfPresent(Bool.self, forKey: .keepsRunningWhenIdle) ?? false
         agentReadyAt = try values.decodeIfPresent(Date.self, forKey: .agentReadyAt)
+        lastServiceReportAt = try values.decodeIfPresent(Date.self, forKey: .lastServiceReportAt)
         volumeID = try values.decodeIfPresent(String.self, forKey: .volumeID) ?? ""
         agentSecret = try values.decodeIfPresent(String.self, forKey: .agentSecret) ?? ""
         hubTokenOnPod = try values.decodeIfPresent(Bool.self, forKey: .hubTokenOnPod) ?? true
@@ -79,6 +87,8 @@ extension SavedPod {
         adoptedRunStopAtUSD = try values.decodeIfPresent(Double.self, forKey: .adoptedRunStopAtUSD)
         managedWatchdogRunID = try values.decodeIfPresent(String.self, forKey: .managedWatchdogRunID)
         lastWatchdogTrigger = try values.decodeIfPresent(PodWatchdogTrigger.self, forKey: .lastWatchdogTrigger)
+        resumeUnconfirmed = try values.decodeIfPresent(Bool.self, forKey: .resumeUnconfirmed)
+        stopAwaitingReadback = try values.decodeIfPresent(Bool.self, forKey: .stopAwaitingReadback)
         runpodKey = try values.decodeIfPresent(String.self, forKey: .runpodKey) ?? ""
         networkVolume = try values.decodeIfPresent(GPUVolume.self, forKey: .networkVolume)
         storage = try values.decodeIfPresent(AgentStorageUsage.self, forKey: .storage)

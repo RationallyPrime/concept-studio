@@ -1,0 +1,261 @@
+# H3Forge Pipe Timeline Prompt Guide (T2VA / Ref2VA)
+
+Use this guide for `H3 Forge — Pipe Timeline Prompt` or `H3 Forge — Reference Pipe Timeline Prompt` together with `H3 Forge — Timeline Context Windows` or `H3 Forge — Chained A/V Context Windows`. It covers a single prompt across windows as well as multiple independently encoded prompt beats. Clip length does not decide whether to split a prompt.
+
+The native structures remain in `base-en.txt` and `ref-en.txt`. Forge's `global_prompt`, `segment_durations`, and `delimiter` are node settings, not MiniMax prose fields. Native MiniMax Hub/API prompts do not interpret these settings or segment separators. Preserve native special tokens such as `<|cutoff|>` and `<|lyrics_start|>`.
+
+This guide reflects H3Forge main at `32d3f5339ec4863fc2209bca31ce8f2f6e2fc19b`, tested against ComfyUI `250b2e9551a7bc7a8ebb5beb07e0fecd2983e04a`. Sources: [merged behavior](https://github.com/RationallyPrime/ComfyUI-H3Forge/blob/32d3f5339ec4863fc2209bca31ce8f2f6e2fc19b/README.md) and [repair and render evidence](https://github.com/RationallyPrime/ComfyUI-H3Forge/blob/32d3f5339ec4863fc2209bca31ce8f2f6e2fc19b/docs/audit-repairs.md).
+
+## 1. What a prompt beat does
+
+1. The prompt node splits on its configured `delimiter` (default `|`), preserving escaped delimiters and native `<|name|>` tokens. Empty segments are rejected.
+2. It prepends `global_prompt`, when supplied, to every segment and encodes each resulting text independently at its native token length.
+3. It assigns each segment a relative output duration. Empty `segment_durations` means equal spans; supplied weights allow unequal spans.
+4. The context node projects those boundaries onto the native decoded-frame cadence. Every representable beat receives model forwards under its own prompt on every denoising step, including when the entire clip fits one window.
+5. How a beat boundary is rendered is the context node's `segment_seams` setting. Under the default `blend`, the windows are the same uniform, staggered windows a single prompt would get; each window carries the prompt of the beat it mostly covers, and neighbouring windows overlap-blend across the beat boundary like any other overlap. The prompt change is therefore a ramp about one window overlap wide, and it moves from step to step. Under `exclusive`, every beat owns a fixed video/audio interval, windows see neighbouring video for context but write only inside their beat, and nothing is blended across the boundary: a hard cut at the same latent on every step.
+6. A beat too short for any window to mostly cover it (shorter than the window stride) still gets one window centred on it, and that window owns the beat outright in both video and audio even under `blend`. On a clip that fits in one window this applies to every beat but the largest, so a short pipe-prompted clip is effectively exclusive whatever the setting.
+
+Each forward uses the selected beat's complete encoding, the full shared reference prefix, and the full target audio timeline. Prompts are not selected by window midpoints. Global video, audio, reference, and keyframe positions are preserved; a window does not start a new clip at time zero.
+
+## 2. Segment anatomy and shared anchors
+
+Each composed T2VA encoding uses the three fields from `base-en.txt`, in order:
+
+```text
+integrated_multimodal_description: [Shot 1] ...
+
+overall_soundscape: ...
+
+non_diegetic_music: ...
+```
+
+Use `global_prompt` for stable identity, wardrobe, location, lighting, camera style, and voice descriptions. This prefix is included in every independent encoding, so those facts need not be duplicated in every raw segment. Put beat-specific actions and one-off dialogue in the segment; a line placed in the shared prefix is presented to every beat.
+
+A composed prompt must stand on its own. Do not rely on another segment's text to resolve “the same person” or “he finishes the earlier sentence.” A reference to a subject defined in the current shared prefix is fine. Keep speaker numbers stable across beats.
+
+Follow the native shot notation: `[Shot 1]` has no timestamp; later `[Shot N] At MM:SS.mmm` entries increase within the beat's intended duration. A local clock is an authoring convention. Forge does not parse, shift, or enforce prose timestamps, and exact dialogue onset is not guaranteed. Use duration weights for the scheduled beat boundaries.
+
+## 3. Unequal timing and native units
+
+`segment_durations` accepts comma- or newline-separated positive finite numbers, exactly one per segment. They are relative weights, not a clip-length setter: `2,18,40` and `1,9,20` make the same proportions for a fixed latent. Set the overall output length in the native AV latent or reference node. More words do not lengthen a beat.
+
+Boundary positions snap to the nearest available boundary of H3's decoded-frame cadence. The context plan logs `prompt_frame_cuts` and `prompt_windows`; use the actual cuts when checking timing. A segment too short to receive any native-grid interval raises before the first denoiser forward instead of silently disappearing.
+
+Do not confuse these units:
+
+- Output video is 24 frames per second. Native clip lengths are aligned upward to `5 + 17n` decoded frames; their video latent length is `2 + 5n`.
+- `window_frames` and `overlap_frames` count video latents, not decoded frames. The repeating decoded-frame cadence is `1,4,4,4,4`: five video latents span 17 output frames.
+- A span of 25 video latents covers 85 output frames, about 3.54 seconds. A span of 80 covers 272 frames, about 11.33 seconds. Other span lengths depend on their phase in that cadence.
+- A 226-frame clip has 67 video latents and lasts about 9.42 seconds. Requesting 1,440 output frames aligns to 1,450 frames, about 60.42 seconds; it does not produce 1,440 video latents.
+
+For the 226-frame example with weights `2,3,4.4`, the actual decoded cuts are `0,47,120,226`. These are conditioning ownership boundaries, not promises of photographic hard cuts or exact spoken-word timing.
+
+## 4. Match beats to windows
+
+Use one segment for a single continuous action unless the user wants a change in conditioning. A long take does not automatically need pipes. Both prompt nodes accept a single segment; the reference node has no arbitrary eight-segment ceiling.
+
+Several deliberate action, composition, or scene beats on a windowed clip need one segment per window. Under `blend` each window carries the prompt of the beat it mostly covers, fixed from the first step's plan (§1.5). With more or fewer segments than windows, some window reads the wrong beat: dialogue lands by window instead of by beat, lines go missing, and one prompt telling a several-beat story over several windows replays the story in every window. Take the window count from the plan, write that many beats, and set `segment_durations` so each beat falls inside its window; leave it empty for equal slices. Keep cuts and dialogue away from the overlaps the plan reports. Done when the context plan logs one beat per window (`prompt_windows=1x1,2x1,3x1,…`) and `prompt_frame_cuts` matches the intended beat boundaries.
+
+On a clip that fits one window, beats are not tied to windows: every beat but the largest is a rescued short beat that owns its interval outright (§1.6). Keep enough representable duration for each beat and enough real time for its actions or dialogue.
+
+Window size is a workflow setting, not prompt text. `H3 Forge — Timeline Context Windows` sizes it from the clip: the fewest windows under `max_window_seconds` (default 15.5 s, the top of H3's trained range), spread evenly, so a 20-second clip gets two windows of about 80 latents and a 60-second clip five of about 100. It allocates the text-to-video latent itself, or plans from a connected latent for I2VA/FL2VA/Ref2VA. The older `H3 Forge — Chained A/V Context Windows` still takes `window_frames` and `overlap_frames` by hand; its `25/8` default is a 3.5-second window and a poor choice for anything long. Stagger applies to multi-segment timelines under `blend` and is off under `exclusive`, whose ownership boundaries are fixed.
+
+## 5. Identity and shared context
+
+Every forward receives the shared reference prefix and the current segment's text. A character description found only in an earlier segment is not part of the later text encoding. Put persistent appearance, clothing, environment, and voice anchors in `global_prompt`, repeat them explicitly, or use stable native reference labels with actual connected assets.
+
+Describe identity in visible and audible terms: face, hair, build, clothing, vocal pitch, timbre, pace, and accent as relevant. Name planned changes explicitly in the beat that needs them. Textual restatement and shared references support continuity; neither is a proven identity or voice lock.
+
+The video attention horizon and the prompt duration are different. Sparse video attention can remain local while every video window sees the complete target audio timeline. Do not describe a window overlap as the point where the model loses all prior audio input.
+
+## 6. Cuts, dialogue, and boundaries
+
+A prompt delimiter changes conditioning ownership. A video-window overlap provides context and fusion within that ownership. They are different boundaries:
+
+- Keep each spoken line inside one beat's window and away from window overlaps: lines at an overlap get lost or repeated, and lines can drift up to a window early. Move or shorten a line that would cross an overlap rather than splitting it.
+- Keep an utterance in one independently encoded beat. Splitting dialogue across a delimiter gives its parts different text contexts, and under `blend` the two prompts' predictions mix through the overlap around the boundary.
+- A scene or costume change on a prompt boundary renders as a short dissolve about one overlap wide under the default `blend`; describe both beats concretely and expect the transition to be soft. For a deliberate hard change, set the context node to `segment_seams=exclusive`, which cuts at the same latent on every step; the diffusion process and temporal VAE still do not guarantee an editorial hard cut.
+- For a continuous action at a prompt boundary, describe compatible ending and starting states; under `blend` this is what the overlap interpolates between. An exact cut or precisely timed sound hit can still require editing.
+
+Native dialogue and interior-cut notation from `base-en.txt` remains unchanged inside each complete encoding. Do not use a prose continuation marker as a substitute for a missing phrase in another encoding.
+
+## 6a. Hand-offs in a long take
+
+Each window is evaluated with its assigned beat's complete text, its slice of the one evolving latent, the full target audio and global positions. Forge does not parse prose timestamps, so text written as a beginning can be enacted again inside a later window. Where windows overlap, their predictions are fused. A seam therefore shows whatever the neighbouring windows render there, so write the beats to agree at each hand-off:
+
+- **Prepare the transition.** Let the outgoing beat start a movement that the incoming beat continues, stating its direction, position, scale and progress: "the dark shape curves back under the water and begins rising beside the boat on frame left", then "the dark shape is already rising beside the boat on frame left". A beat may begin in one window and finish in the next. Do not require every event to finish before a seam.
+- **Nothing appears from nowhere.** What the incoming beat opens with must already be present at the end of the outgoing beat, and nothing present there may vanish. New things enter by moving in during a beat from somewhere they already were. Keep shared geometry consistent and leave room in the framing for later action: if a creature will surface beside a boat, the framing must already hold that space.
+- **Camera.** A moving camera works when its position and movement continue through the hand-off. Do not restart the same push-in in every segment. A locked camera is one option, not a requirement.
+- **Geometry.** Clear frame geometry helps: "left of frame, beside the boat" is more specific than "beyond it". Frame proportions can help too, but they are not required syntax and do not guarantee consistency.
+- **No resets.** Do not put a complete scene reset into every segment, and do not freeze everything at every seam as a substitute for continuity.
+
+One complete prompt across all windows is also valid for a single continuous action, which needs no pipes. Several beats need one per window (§4).
+
+## 7. Soundscape and music
+
+Scope `overall_soundscape` and `non_diegetic_music` to the current beat. Put dialogue, singing, and diegetic music in `integrated_multimodal_description` or `detailed_description`. Use `N/A` for no audience-only score.
+
+For a persistent sound bed, describe its instrumentation and current dynamics in each composed encoding, through the shared anchor or local prose. Keep one-off lines and sound events out of `global_prompt` unless they should be presented to every segment.
+
+Each video window receives the full shared target audio latent, but only its physical-time interval contributes to the output; audio follows the same seam rule as video, blending across a beat boundary under `blend` and cutting at the beat's ticks under `exclusive` or for a rescued short beat. This removes the former missing-audio-input boundary; it does not establish arbitrary-duration voice stability or perfect lip-sync. Audio attention and output storage still grow with clip length.
+
+## 8. Ref2VA / reference-to-video
+
+`H3 Forge — Reference Pipe Timeline Prompt` uses native `MiniMaxH3ReferenceToVideo` preparation once, shares the prepared reference presentation and AV latent across beats, and encodes each text independently. It returns positive `CONDITIONING` and the target AV `LATENT` for sampling.
+
+Supported inputs:
+
+| Sockets | Media | Required VAE for Forge |
+| --- | --- | --- |
+| `ref_image_1` … `ref_image_9` | IMAGE reference pictures | `vae` |
+| `ref_video_1` … `ref_video_3` | IMAGE batches of video frames | `vae` |
+| `ref_video_audio_1` … `ref_video_audio_3` | AUDIO soundtracks paired with the same-numbered video | `audio_vae`, plus the video's `vae` |
+| `ref_audio_1` … `ref_audio_3` | Standalone AUDIO, including voice references | `audio_vae` |
+
+Connect only the VAEs required by the supplied media. Image-only references do not require `audio_vae`. A video soundtrack requires its matching video. Follow native reference preparation for `<Picture N>`, `<Video N>`, and `<Audio N>` labels; audio numbering is its own sequence, not the video number. Prefer contiguous sockets and map labels to the actual prepared assets.
+
+Every composed Ref2VA encoding uses the six sections from `ref-en.txt`:
+
+```text
+subject_definitions
+summary
+retention_analysis
+detailed_description
+overall_soundscape
+non_diegetic_music
+```
+
+Keep label identities and roles stable throughout the timeline. Shared opening sections may live in `global_prompt` if the composed section order stays correct. Keep beat-specific retention shot lists and actions local. Text lengths and text tags may vary; shared reference/keyframe/noise payload values and the non-text presentation structure must agree. The node does not change reference assets per segment.
+
+Start `detailed_description` with the native style statement, followed by local shots. Scale its detail to the beat rather than expanding every short beat to 350–500 words. A textual `<Picture N>` or `<Audio N>` label does not create a reference input. Check that a supplied voice crop actually contains the intended speaker's speech.
+
+For actual image, clip, or audio anchors at specified global frames, use the supplied native `MiniMaxH3AddGuide` graph and preserve its whole-clip positions. Do not treat a segment's local prose clock as a new keyframe origin.
+
+Keyframes and references are separate conditioning rows, anchored to the latent the prompt node produced. Every context window transplants their global positions, so the first frame, last frame and each reference are visible to every window at the right time, and the seam and stagger settings do not touch them. In a windowed I2VA, FL2VA or Ref2VA graph, keep the prompt node's own latent: connect it to the timeline context node's optional `latent` input, which plans the windows from its length and passes it through, rather than letting the context node allocate a fresh latent. Under `blend`, a keyframe beat is treated like any other beat.
+
+The retained reference render used one image plus a verified spoken-audio crop, one prompt, sparse attention, and two 25/8 video windows. It produced a new spoken line in a 124-frame / 5.17-second clip. That run used the pruned INT8 ConvRot FL2VA checkpoint. It proves that reference conditioning executes through Forge on that configuration; it is not a render validation of a dedicated Ref2VA checkpoint, video-reference inputs, long reference timelines, or voice/likeness fidelity. Input and core-contract checks cover the additional exposed modalities.
+
+## 9. Model settings and tested runtime
+
+Keep attention, FETA, NAG, and window settings outside the generated prompt. NAG takes one global negative conditioning entry, not per-segment negatives. Its corrected projection mechanics do not by themselves establish useful suppression. FETA modifies target-video attention gain; do not present temporal or identity improvement as guaranteed.
+
+When configuring or running the tested Forge/core revisions above, launch ComfyUI with `--disable-comfy-compiler`. The pinned core's allocation recorder failed in asynchronous NAG/sparse execution. Forge's own sparse kernels remain compiled. This setup requirement does not require runtime probing or a GPU run for ordinary prompt writing.
+
+## 10. Worked T2VA example: three unequal beats
+
+Use a 226-frame native AV latent (about 9.42 seconds). These node settings are separate from the prompt:
+
+```text
+global_prompt: Live-action workshop scene. A middle-aged man with a short dark beard wears a navy wool sweater at a wooden workbench beside a grey rain-streaked window. Cool daylight, a locked medium camera, and natural motion throughout.
+segment_durations: 2,3,4.4
+delimiter: |
+```
+
+The `prompt` field:
+
+```text
+integrated_multimodal_description: [Shot 1] The bearded man in the navy sweater holds a steel chisel above the wooden bench and tilts its edge toward the window light, inspecting it with a concentrated expression. He does not speak.
+
+overall_soundscape: Quiet room tone and light rain on the workshop window.
+
+non_diegetic_music: N/A
+|
+integrated_multimodal_description: [Shot 1] The steel chisel rests flat on the wooden bench. The bearded man in the navy sweater stands behind it with his arms folded, looking down at its blade. He does not speak.
+
+overall_soundscape: Quiet room tone, light rain on glass, and a soft rustle from the wool sleeves.
+
+non_diegetic_music: N/A
+|
+integrated_multimodal_description: [Shot 1] The bearded man in the navy sweater unfolds his arms and slowly turns his head toward the rain-streaked window. The chisel rests flat on the wooden bench. He settles into a still profile and does not speak.
+
+overall_soundscape: Quiet room tone and light rain on the workshop window.
+
+non_diegetic_music: N/A
+```
+
+The beat cuts are decoded frames `0,47,120,226`, approximately 0.00, 1.96, 5.00, and 9.42 seconds. This clip's 67 video latents fit one window under the timeline node's default cap, so the single window carries the largest beat and the other two are rescued short beats carved out of it: every beat owns its interval outright and the boundaries are hard, whatever `segment_seams` says. On a longer clip with several windows the default `blend` would soften each boundary over one overlap. These cuts do not guarantee the generated pose changes occur on those exact frames.
+
+## 11. Ref2VA example: two beats with image and voice references
+
+Connect four actual pictures to `ref_image_1` through `ref_image_4`: the café, Samoyed, woman, and man described below. Connect a verified spoken-voice sample for the woman to `ref_audio_1`, plus both VAEs. Here there are no video soundtracks, so the standalone voice is `<Audio 1>`.
+
+For this illustrative graph, use `length=396` (16.50 seconds), `segment_durations=1,1`, `delimiter=|`, and an empty `global_prompt`. Each beat gets about half the clip after native-grid projection. Labels and roles stay fixed; shot clocks and retention lists are local. This is an authoring example, not an additional retained render.
+
+```text
+subject_definitions:
+<Subject 1> is the coffee-shop environment in <Picture 1>, featuring an exposed brick wall, an orange tufted sofa with patterned pillows, a neon sign, and a wooden coffee table.
+<Subject 2> is the fluffy white Samoyed in <Picture 2>, with thick white fur, pointed ears, a dark nose, and a curved tail.
+<Subject 3> is the young blonde woman in <Picture 3>, with long blonde hair and a light-pink button-down shirt with rolled-up sleeves.
+<Subject 4> is the young man in <Picture 4>, with short wavy brown hair and a dark-grey hoodie with drawstrings.
+<Audio 1> is the voice-timbre reference for <Subject 3> (S1).
+
+summary:
+[reference generation + audio reference] The target video shows <Subject 3> eating a cookie in <Subject 1> when <Subject 4> enters with <Subject 2>. <Audio 1> guides <Subject 3>'s voice.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1]): fully_preserved - the exposed brick wall, orange tufted sofa, patterned pillows, neon sign, and wooden coffee table are retained.
+<Subject 2> (appears in [Shot 1]): fully_preserved - the Samoyed's thick white fur, pointed ears, dark nose, and curved tail are retained.
+<Subject 3> (appears in [Shot 1]): fully_preserved - the blonde woman's identity, long hair, and light-pink shirt are retained.
+<Subject 4> (appears in [Shot 1]): fully_preserved - the young man's short wavy brown hair and dark-grey hoodie are retained.
+<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 3> without copying the original signal.
+
+detailed_description:
+The target video uses a realistic multi-camera sitcom style with warm indoor lighting.
+[Shot 1] A medium shot establishes <Subject 1>, the coffee shop with its exposed brick wall, orange tufted sofa, patterned pillows, neon sign, and wooden coffee table. <Subject 3> (S1), the young woman with long blonde hair and a light-pink button-down shirt with rolled-up sleeves, sits on the sofa holding a chocolate-chip cookie. From the left, <Subject 4>, the young man with short wavy brown hair and a dark-grey hoodie with drawstrings, enters holding the leash of <Subject 2>, the thick-furred white Samoyed with pointed ears, a dark nose, and a curved tail. The dog lunges toward the cookie. <Subject 3> (S1) jerks her hand back and, using the clear youthful voice timbre referenced from <Audio 1>, exclaims with light annoyance, <d>[English] Hey! Watch your dog!</d> She closes her lips and guards the cookie while <Subject 4> pulls the dog back toward the sofa.
+
+overall_soundscape: Soft indoor coffee-shop room tone, a brief claw skitter on wood, and fabric movement as the leash goes taut.
+
+non_diegetic_music: N/A
+|
+subject_definitions:
+<Subject 1> is the coffee-shop environment in <Picture 1>, featuring an exposed brick wall, an orange tufted sofa with patterned pillows, a neon sign, and a wooden coffee table.
+<Subject 2> is the fluffy white Samoyed in <Picture 2>, with thick white fur, pointed ears, a dark nose, and a curved tail.
+<Subject 3> is the young blonde woman in <Picture 3>, with long blonde hair and a light-pink button-down shirt with rolled-up sleeves.
+<Subject 4> is the young man in <Picture 4>, with short wavy brown hair and a dark-grey hoodie with drawstrings.
+<Audio 1> is the voice-timbre reference for <Subject 3> (S1).
+
+summary:
+[reference generation + audio reference] The target video shows <Subject 3> eating a cookie in <Subject 1> when <Subject 4> enters with <Subject 2>. <Audio 1> guides <Subject 3>'s voice.
+
+retention_analysis:
+<Subject 1> (appears in [Shot 1], [Shot 2]): fully_preserved - the exposed brick wall, orange tufted sofa, patterned pillows, neon sign, and wooden coffee table are retained.
+<Subject 2> (appears in [Shot 1]): fully_preserved - the Samoyed's thick white fur, pointed ears, dark nose, and curved tail are retained.
+<Subject 3> (appears in [Shot 1], [Shot 2]): fully_preserved - the blonde woman's identity, long hair, and light-pink shirt are retained.
+<Subject 4> (appears in [Shot 1]): fully_preserved - the young man's short wavy brown hair and dark-grey hoodie are retained.
+<Audio 1>: reference - its vocal timbre guides the dialogue delivery of <Subject 3> without copying the original signal.
+
+detailed_description:
+The target video uses a realistic multi-camera sitcom style with warm indoor lighting.
+[Shot 1] A close-up holds <Subject 4> (S2), the young man with short wavy brown hair and a dark-grey hoodie with drawstrings, sitting beside <Subject 3> on the orange tufted sofa in <Subject 1> and holding <Subject 2>, the thick-furred white Samoyed, securely in his arms. <Subject 4> (S2) says in a casual young male voice with a playful tone and an easy conversational pace, <d>[English] He just likes cookies more than me.</d> He closes his mouth into an apologetic smile and strokes the dog's fur. [Shot 2] At 00:05.000, the shot cuts to a close-up of <Subject 3> (S1), the young woman with long blonde hair and a light-pink button-down shirt with rolled-up sleeves. Her annoyance softens. <Subject 3> (S1) replies in the same clear youthful voice referenced from <Audio 1> with an amused cadence, <d>[English] Well, he has good taste at least.</d> She smiles and raises the cookie in a small toast-like gesture.
+
+overall_soundscape: Soft indoor coffee-shop room tone and the faint rustle of thick fur under a hand.
+
+non_diegetic_music: N/A
+```
+
+## 12. Failure gallery
+
+Avoid these errors:
+
+- Three segments with only two duration weights, or zero, negative, or non-finite weights. Provide exactly one positive finite number per beat.
+- Writing a much longer middle paragraph and expecting a longer middle act. Set explicit relative durations.
+- Reducing a beat below the native grid and expecting it to be skipped harmlessly. Enlarge it or merge it into a neighboring beat.
+- A several-beat story with more or fewer segments than windows, including one prompt across several windows. A window reads the wrong beat, lines go missing, or every window replays the story. Write one segment per window (§4).
+- Splitting a spoken line across a delimiter. Keep it whole inside one beat and move it clear of the overlap.
+- Changing the source image or voice associated with a label midway through a shared-reference timeline. Use one consistent payload for the run.
+- Defining a reference only in prose without connecting the corresponding media, or selecting a voice crop that contains silence instead of the intended speech.
+- Resetting every first/last-frame guide to zero because the next prompt starts at `[Shot 1]`. Preserve the actual anchor's global position.
+- Writing a costume or location change on a beat boundary and expecting a hard cut under the default `blend` seams. Ask for `segment_seams=exclusive` in the workflow, or describe compatible states and accept the dissolve.
+- Letting the timeline context node allocate a fresh latent in an I2VA, FL2VA or Ref2VA graph. The keyframes and references are anchored to the prompt node's latent; connect that latent to the context node instead.
+- Treating `window_frames=25` as 25 decoded frames, or a prose `At 00:04.000` as an exact scheduler instruction.
+- Placing `segment_durations`, sparse-attention knobs, or decorative timeline pipes inside a native Hub/API prompt.
+- Hand-off states that agree as story ("beyond the boat's far side") but not as frame geometry. One window places the subject differently and the overlap jumps. Pin the place in frame terms and repeat the same words on both sides.
+- Freezing every seam into an empty, still moment to force agreement. Prepare the transition instead (§6a).
+
+## 13. Delimiters, escapes, and empty segments
+
+- The default separator is `|`. Alternatives such as `|||` or `%%%` can be clearer around native special tokens; set `delimiter` to the exact separator used.
+- Escape the entire configured delimiter with one backslash: `\|` for `|`, `\|||` for `|||`, or `\%%%` for `%%%`.
+- Tokens matching native `<|name|>` syntax, including `<|cutoff|>` and `<|lyrics_start|>`, are protected from splitting. Do not remove their pipes or escape their internals.
+- With the default delimiter, `a || b` contains an empty segment and fails. With `delimiter=|||`, `a || b` contains no separator at all. Judge emptiness using the configured delimiter.
+- Leading, trailing, or adjacent unescaped delimiters that produce empty segments fail. A delimiter itself cannot be empty or contain a backslash, `<`, or `>`.

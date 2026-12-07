@@ -1,0 +1,910 @@
+{
+  "base": {
+    "15": {
+      "inputs": {
+        "run_name": "cockpit",
+        "run_number": 1,
+        "next_free": true,
+        "draft": false,
+        "seed_from_run": false,
+        "validate_only": false,
+        "notes": "",
+        "project": "",
+        "scene": "",
+        "shot": "",
+        "seed": 42,
+        "crf": 15
+      },
+      "class_type": "MMH3Run",
+      "_meta": {
+        "title": "MMH3Run"
+      }
+    },
+    "18": {
+      "inputs": {
+        "aspect_ratio": "16:9",
+        "aspect_ratio.megapixels": 0.5,
+        "seconds": 10,
+        "options": [
+          "15",
+          1
+        ]
+      },
+      "class_type": "MMH3ShotSettings",
+      "_meta": {
+        "title": "MMH3ShotSettings"
+      }
+    },
+    "27": {
+      "inputs": {
+        "continuity": "one take",
+        "continuity.overlap_seconds": 3,
+        "continuity.max_window_seconds": 33,
+        "continuity.refine_window_seconds": 15.5,
+        "continuity.stagger": true,
+        "continuity.freenoise": true,
+        "shot_count": 2,
+        "frozen_steps": 0,
+        "options": [
+          "18",
+          4
+        ]
+      },
+      "class_type": "MMH3LongTake",
+      "_meta": {
+        "title": "MMH3LongTake"
+      }
+    },
+    "35": {
+      "inputs": {
+        "first_shot": 1,
+        "style": "",
+        "soundscape": "",
+        "music": "",
+        "shots_json": "[{\"text\":\"Rain falls on an empty train platform.\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"The camera moves gently toward the station clock.\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"A warm light turns on under the canopy.\",\"seconds\":0,\"seed_offset\":0}]",
+        "trigger_words": [
+          "155",
+          2
+        ],
+        "reference_sections": "",
+        "negative": "",
+        "draft_applied": ""
+      },
+      "class_type": "MMH3ShotPrompts",
+      "_meta": {
+        "title": "MMH3ShotPrompts"
+      }
+    },
+    "41": {
+      "class_type": "MMH3Models",
+      "inputs": {
+        "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default",
+        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "clip_type": "minimax",
+        "clip_device": "default",
+        "video_vae": "minimax_h3_video_vae_int8_convrot.safetensors",
+        "audio_vae": "minimax_h3_audio_vae_fp32.safetensors"
+      }
+    },
+    "49": {
+      "inputs": {
+        "preset": "Full 30-step",
+        "preset.steps": 30,
+        "preset.refine_steps": 8,
+        "preset.sampler": "euler",
+        "preset.scheduler": "simple",
+        "preset.refine_sampler": "lcm",
+        "preset.refine_scheduler": "normal",
+        "preset.refine_denoise": 0.25,
+        "model": [
+          "192",
+          0
+        ],
+        "options": [
+          "27",
+          0
+        ]
+      },
+      "class_type": "MMH3SpeedPreset",
+      "_meta": {
+        "title": "MMH3SpeedPreset"
+      }
+    },
+    "50": {
+      "inputs": {
+        "profile": "96 GB · RTX PRO 6000",
+        "profile.feedforward_chunks": 4,
+        "profile.attention_head_chunks": 1,
+        "profile.tiled_vae": false,
+        "profile.tile_size": 1024,
+        "profile.tile_overlap": 64,
+        "profile.temporal_size": 64,
+        "profile.temporal_overlap": 8,
+        "profile.offload_text_encoder": true,
+        "profile.clear_allocator": true,
+        "model": [
+          "49",
+          0
+        ],
+        "options": [
+          "49",
+          1
+        ]
+      },
+      "class_type": "MMH3VRAMProfile",
+      "_meta": {
+        "title": "MMH3VRAMProfile"
+      }
+    },
+    "71": {
+      "inputs": {
+        "width": 1344,
+        "height": 768,
+        "frames_per_shot": 243,
+        "base_seed": 42,
+        "crf": 18,
+        "if_exists": "skip",
+        "action": "generate",
+        "anchor_offset": 0,
+        "color_match": "off",
+        "color_match_strength": 1,
+        "run": [
+          "15",
+          0
+        ],
+        "options": [
+          "140",
+          0
+        ],
+        "model": [
+          "190",
+          0
+        ],
+        "shots": [
+          "162",
+          0
+        ],
+        "models": [
+          "41",
+          1
+        ],
+        "references": [
+          "192",
+          1
+        ]
+      },
+      "class_type": "MMH3GenerateTakes",
+      "_meta": {
+        "title": "08 • Generate"
+      }
+    },
+    "81": {
+      "inputs": {
+        "selection": "all",
+        "suffix": "auto",
+        "crf": 18,
+        "if_exists": "skip",
+        "run": [
+          "71",
+          0
+        ],
+        "options": [
+          "140",
+          0
+        ],
+        "model": [
+          "191",
+          0
+        ],
+        "models": [
+          "41",
+          1
+        ]
+      },
+      "class_type": "MMH3EnhanceTakes",
+      "_meta": {
+        "title": "10 • Enhance"
+      }
+    },
+    "86": {
+      "inputs": {
+        "source": "auto",
+        "selection": "all",
+        "enhancement_suffix": "auto",
+        "filename_prefix": "scene",
+        "seamless": false,
+        "embed_metadata": false,
+        "codec": "h264",
+        "crf": 18,
+        "loudnorm": false,
+        "compare": false,
+        "delete_latents": false,
+        "slate_frames": 72,
+        "run": [
+          "81",
+          0
+        ],
+        "options": [
+          "140",
+          0
+        ]
+      },
+      "class_type": "MMH3AssembleScene",
+      "_meta": {
+        "title": "11 • Assemble (with Production Slate)"
+      }
+    },
+    "87": {
+      "inputs": {
+        "browser_notification": true,
+        "sound": true,
+        "ntfy_topic": "",
+        "ntfy_server": "https://ntfy.sh",
+        "trigger": [
+          "86",
+          0
+        ]
+      },
+      "class_type": "MMH3Notify",
+      "_meta": {
+        "title": "12 • Notify when done"
+      }
+    },
+    "127": {
+      "inputs": {
+        "scene": "Rain falls on a quiet train platform as the station lights come on.",
+        "shots": 3,
+        "seconds": 10,
+        "continuity": "auto",
+        "write_dialogue": true,
+        "model": "Qwen-VL/Qwen/Qwen3-VL-8B-Instruct",
+        "quantization": "none (bf16)",
+        "max_tokens": 16384,
+        "temperature": 0.7,
+        "text_seed": 2,
+        "keep_model_loaded": false,
+        "download_repo": "",
+        "explicit": false,
+        "reference_labels": "",
+        "refmods": "",
+        "graph_context": "",
+        "backend": "OpenRouter",
+        "openrouter_model": "anthropic/claude-sonnet-5.5",
+        "mode": "video shots",
+        "references": [
+          "192",
+          1
+        ],
+        "options": [
+          "140",
+          0
+        ]
+      },
+      "class_type": "MMH3ShotPromptWriter",
+      "_meta": {
+        "title": "MMH3ShotPromptWriter"
+      }
+    },
+    "140": {
+      "inputs": {
+        "refine": true,
+        "latent_upscale": "H3 latent 3D",
+        "latent_upscale.model": "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+        "latent_upscale.scale": 1.5,
+        "latent_upscale.offload": true,
+        "pixel_upscale": "RTX Video Super Resolution · target size",
+        "pixel_upscale.width": 1920,
+        "pixel_upscale.height": 1080,
+        "pixel_upscale.quality": "HIGHBITRATE_ULTRA",
+        "interpolation": "RIFE / FILM",
+        "interpolation.model": "rife_v4.26_heavy.safetensors",
+        "interpolation.multiplier": 3,
+        "trim_interpolation_pad": true,
+        "hdr": "off",
+        "chunk_frames": 24,
+        "interpolate_first": false,
+        "options": [
+          "50",
+          1
+        ],
+        "suffix": "auto"
+      },
+      "class_type": "MMH3EnhanceSettings",
+      "_meta": {
+        "title": "MMH3EnhanceSettings"
+      }
+    },
+    "155": {
+      "inputs": {
+        "__lm_autocomplete_meta_text": {
+          "version": 1,
+          "textWidgetName": "text"
+        },
+        "text": "",
+        "loras": {
+          "__value__": []
+        },
+        "model": [
+          "41",
+          0
+        ]
+      },
+      "class_type": "Lora Loader (LoraManager)",
+      "_meta": {
+        "title": "Lora Loader (LoraManager)"
+      }
+    },
+    "162": {
+      "class_type": "Any Switch (rgthree)",
+      "inputs": {
+        "any_01": [
+          "236",
+          0
+        ],
+        "any_02": [
+          "35",
+          0
+        ]
+      }
+    },
+    "163": {
+      "class_type": "Any Switch (rgthree)",
+      "inputs": {
+        "any_01": [
+          "236",
+          1
+        ],
+        "any_02": [
+          "35",
+          1
+        ]
+      }
+    },
+    "171": {
+      "inputs": {
+        "string_a": [
+          "127",
+          10
+        ],
+        "string_b": [
+          "127",
+          11
+        ],
+        "delimiter": ""
+      },
+      "class_type": "StringConcatenate",
+      "_meta": {
+        "title": "StringConcatenate"
+      }
+    },
+    "190": {
+      "inputs": {
+        "max_resolution": 1024,
+        "jpeg_quality": 80,
+        "suppress_default_preview": true,
+        "preview_frames": 72,
+        "preview_fps": 12,
+        "tiny_vae": "taeh3.safetensors",
+        "model": [
+          "300",
+          0
+        ]
+      },
+      "class_type": "ModelPreviewOverrideKJ",
+      "_meta": {
+        "title": "Model Preview Override"
+      }
+    },
+    "191": {
+      "inputs": {
+        "max_resolution": 1024,
+        "jpeg_quality": 80,
+        "suppress_default_preview": true,
+        "preview_frames": 72,
+        "preview_fps": 12,
+        "tiny_vae": "taeh3.safetensors",
+        "model": [
+          "300",
+          0
+        ]
+      },
+      "class_type": "ModelPreviewOverrideKJ",
+      "_meta": {
+        "title": "Model Preview Override"
+      }
+    },
+    "192": {
+      "inputs": {
+        "item_1": "(none)",
+        "item_2": "(none)",
+        "item_3": "(none)",
+        "item_4": "(none)",
+        "item_5": "(none)",
+        "item_6": "(none)",
+        "refmod_strength": 1,
+        "refmod_copies": 1,
+        "refmod_retention": 1,
+        "refmods_per_beat": "",
+        "labels": "",
+        "model": [
+          "155",
+          0
+        ]
+      },
+      "class_type": "MMH3References",
+      "_meta": {
+        "title": "09 • References (the cast)"
+      }
+    },
+    "202": {
+      "inputs": {
+        "source": [
+          "162",
+          0
+        ]
+      },
+      "class_type": "PreviewAny",
+      "_meta": {
+        "title": "Prompt preview (what each clip receives)",
+        "cnr_id": "comfy-core",
+        "ver": "0.37.0"
+      }
+    },
+    "230": {
+      "inputs": {
+        "source": [
+          "163",
+          0
+        ]
+      },
+      "class_type": "PreviewAny",
+      "_meta": {
+        "title": "Preview as Text"
+      }
+    },
+    "236": {
+      "inputs": {
+        "first_shot": 1,
+        "style": "",
+        "soundscape": "",
+        "music": "",
+        "shots_json": "[{\"text\":\"\",\"seconds\":0,\"seed_offset\":0},{\"text\":\"\",\"seconds\":0,\"seed_offset\":0}]",
+        "trigger_words": [
+          "155",
+          2
+        ],
+        "reference_sections": "",
+        "negative": "",
+        "draft": [
+          "127",
+          13
+        ],
+        "draft_applied": ""
+      },
+      "class_type": "MMH3ShotPrompts",
+      "_meta": {
+        "title": "MMH3ShotPrompts"
+      }
+    },
+    "237": {
+      "inputs": {
+        "source": [
+          "162",
+          0
+        ]
+      },
+      "class_type": "PreviewAny",
+      "_meta": {
+        "title": "Preview as Text"
+      }
+    },
+    "300": {
+      "inputs": {
+        "sparse_attention": "sol-attn",
+        "sol_tau": 1.3,
+        "sol_start_percent": 0.2,
+        "sol_end_percent": 1,
+        "sol_min_tokens": 12288,
+        "sol_extra_tokens": 256,
+        "sol_sink_conditioning": "exact_kv_and_rows",
+        "feta": true,
+        "feta_weight_per_frame": 0.25,
+        "feta_weight": -1,
+        "feta_max_gain": 2,
+        "feta_first_layer": 6,
+        "feta_last_layer": 42,
+        "feta_start_percent": 0,
+        "feta_end_percent": 1,
+        "nag": true,
+        "nag_mode": "lite",
+        "nag_scale": 7,
+        "nag_tau": 2.5,
+        "nag_alpha": 0.5,
+        "nag_sigma_end": 0.7,
+        "nag_first_block": 8,
+        "nag_last_block": 28,
+        "nag_video_strength": 1,
+        "nag_audio_strength": 0.5,
+        "model": [
+          "50",
+          0
+        ]
+      },
+      "class_type": "H3ForgeGuidance",
+      "_meta": {
+        "title": "10 • Guidance (Sol, FETA, NAG)"
+      }
+    }
+  },
+  "optional": {
+    "52": {
+      "class_type": "H3ForgeAttention",
+      "inputs": {
+        "mode": "flex_sliding",
+        "temporal_window": 40,
+        "spatial_radius": 8,
+        "bridge_stride": 40,
+        "first_dense_layers": 2,
+        "first_dense_fraction": 0.15,
+        "feta_enabled": false,
+        "feta_strength": 2,
+        "feta_max_gain": 1.15,
+        "feta_first_layer": 6,
+        "feta_last_layer": 42,
+        "strict": false,
+        "start_percent": 0,
+        "end_percent": 1,
+        "feta_weight_per_frame": 0
+      },
+      "_meta": {
+        "title": "H3ForgeAttention"
+      }
+    },
+    "88": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "90": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "92": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "94": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "96": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "98": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": ""
+      },
+      "_meta": {
+        "title": "LoadImage"
+      }
+    },
+    "100": {
+      "class_type": "VHS_LoadVideo",
+      "inputs": {
+        "video": "",
+        "force_rate": 0,
+        "custom_width": 0,
+        "custom_height": 0,
+        "frame_load_cap": 0,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "format": "H3"
+      },
+      "_meta": {
+        "title": "VHS_LoadVideo"
+      }
+    },
+    "101": {
+      "class_type": "ModelPatchLoader",
+      "inputs": {
+        "name": "minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors"
+      },
+      "_meta": {
+        "title": "ModelPatchLoader"
+      }
+    },
+    "102": {
+      "class_type": "MiniMaxH3FunControlNetApply",
+      "inputs": {
+        "strength": 1,
+        "start_percent": 0,
+        "end_percent": 1,
+        "model_patch": [
+          "101",
+          0
+        ],
+        "vae": [
+          "301",
+          0
+        ],
+        "control_video": [
+          "100",
+          0
+        ]
+      },
+      "_meta": {
+        "title": "MiniMaxH3FunControlNetApply"
+      }
+    },
+    "106": {
+      "class_type": "LoadAudio",
+      "inputs": {
+        "audio": ""
+      },
+      "_meta": {
+        "title": "LoadAudio"
+      }
+    },
+    "111": {
+      "class_type": "MMH3GPTImage",
+      "inputs": {
+        "prompt": "",
+        "model": "gpt-image-2.6-sunburst",
+        "width": 1536,
+        "height": 864,
+        "quality": "high",
+        "complexity": "high",
+        "background": "auto",
+        "moderation": "low",
+        "count": 1,
+        "take": 1,
+        "filename_prefix": "gpt-image/plate"
+      },
+      "_meta": {
+        "title": "MMH3GPTImage"
+      }
+    },
+    "112": {
+      "class_type": "PreviewImage",
+      "inputs": {
+        "images": [
+          "111",
+          0
+        ]
+      },
+      "_meta": {
+        "title": "PreviewImage"
+      }
+    },
+    "206": {
+      "class_type": "H3Int8Backend",
+      "inputs": {
+        "mode": "Native"
+      },
+      "_meta": {
+        "title": "H3Int8Backend"
+      }
+    },
+    "215:205": {
+      "class_type": "PathchSageAttentionKJ",
+      "inputs": {
+        "sage_attention": "sageattn3",
+        "allow_compile": false
+      },
+      "_meta": {
+        "title": "PathchSageAttentionKJ"
+      }
+    },
+    "301": {
+      "class_type": "VAELoader",
+      "inputs": {
+        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+      }
+    }
+  },
+  "choices": {
+    "18": {
+      "aspect_ratio": {
+        "*": {
+          "megapixels": 0.5
+        },
+        "custom": {
+          "width": 1344,
+          "height": 768
+        }
+      }
+    },
+    "27": {
+      "continuity": {
+        "relay": {},
+        "one take": {
+          "overlap_seconds": 3,
+          "max_window_seconds": 33,
+          "refine_window_seconds": 15.5,
+          "stagger": true,
+          "freenoise": true
+        }
+      }
+    },
+    "49": {
+      "preset": {
+        "*": {
+          "steps": 30,
+          "refine_steps": 8,
+          "sampler": "euler",
+          "scheduler": "simple",
+          "refine_sampler": "same as generation",
+          "refine_scheduler": "same as generation",
+          "refine_denoise": 0.25,
+          "lora": "None",
+          "strength": 1,
+          "shift_video": 12,
+          "shift_audio": 3,
+          "sigmas": ""
+        },
+        "Full 30-step": {
+          "steps": 30,
+          "refine_steps": 8,
+          "sampler": "euler",
+          "scheduler": "simple",
+          "refine_sampler": "same as generation",
+          "refine_scheduler": "same as generation",
+          "refine_denoise": 0.25
+        },
+        "Turbo 4-step": {
+          "steps": 4,
+          "refine_steps": 3,
+          "sampler": "euler",
+          "scheduler": "simple",
+          "refine_sampler": "same as generation",
+          "refine_scheduler": "same as generation",
+          "refine_denoise": 0.25,
+          "lora": "MiniMax H3/speed/Iwannapose/minimax_h3_pdmd_4nfe_comfyui_v6.safetensors",
+          "strength": 1,
+          "shift_video": 12,
+          "shift_audio": 3
+        },
+        "Turbo 8-step": {
+          "steps": 8,
+          "refine_steps": 4,
+          "sampler": "euler",
+          "scheduler": "simple",
+          "refine_sampler": "same as generation",
+          "refine_scheduler": "same as generation",
+          "refine_denoise": 0.25,
+          "lora": "MiniMax H3/speed/Kijai/MiniMax-H3-FL2VA-Acc-8Step_pruned_comfy.safetensors",
+          "strength": 1,
+          "shift_video": 12,
+          "shift_audio": 3
+        },
+        "Pika Flex 6-step": {
+          "steps": 6,
+          "refine_steps": 3,
+          "sampler": "lcm",
+          "scheduler": "simple",
+          "refine_sampler": "same as generation",
+          "refine_scheduler": "same as generation",
+          "refine_denoise": 0.25,
+          "lora": "MiniMax H3/speed/pika_h3_flex_ref2va_v1_bf16.safetensors",
+          "strength": 1,
+          "shift_video": 12,
+          "shift_audio": 3,
+          "sigmas": "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
+        }
+      }
+    },
+    "50": {
+      "profile": {
+        "32 GB · RTX 5090": {
+          "feedforward_chunks": 2,
+          "attention_head_chunks": 4,
+          "tiled_vae": true,
+          "tile_size": 512,
+          "tile_overlap": 64,
+          "temporal_size": 64,
+          "temporal_overlap": 8,
+          "offload_text_encoder": true,
+          "clear_allocator": true
+        },
+        "96 GB · RTX PRO 6000": {
+          "feedforward_chunks": 1,
+          "attention_head_chunks": 1,
+          "tiled_vae": true,
+          "tile_size": 1024,
+          "tile_overlap": 64,
+          "temporal_size": 64,
+          "temporal_overlap": 8,
+          "offload_text_encoder": false,
+          "clear_allocator": true
+        }
+      }
+    },
+    "140": {
+      "latent_upscale": {
+        "off": {},
+        "H3 latent 3D": {
+          "model": "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+          "scale": 1.5,
+          "offload": true
+        }
+      },
+      "pixel_upscale": {
+        "off": {},
+        "RTX Video Super Resolution · target size": {
+          "width": 1080,
+          "height": 1920,
+          "quality": "ULTRA"
+        },
+        "RTX Video Super Resolution": {
+          "scale": 2,
+          "quality": "ULTRA"
+        },
+        "SeedVR2": {
+          "dit": "seedvr2_7b_int8_convrot.safetensors",
+          "vae": "seedvr2_ema_vae_fp16.safetensors",
+          "scale": 2,
+          "color_correction": "lab",
+          "seed": 0,
+          "chunked": false,
+          "temporal_overlap": 0
+        }
+      },
+      "interpolation": {
+        "off": {},
+        "RIFE / FILM": {
+          "model": "rife_v4.26.safetensors",
+          "multiplier": 2
+        },
+        "RTX Frame Generation": {
+          "multiplier": 2,
+          "mode": "MEDIUM",
+          "shot_change_detection": true
+        }
+      },
+      "hdr": {
+        "off": {},
+        "PQ": {
+          "contrast": 100,
+          "saturation": 100,
+          "middle_gray": 50,
+          "luminance": 650,
+          "debanding": true
+        },
+        "HLG": {
+          "contrast": 100,
+          "saturation": 100,
+          "middle_gray": 50,
+          "luminance": 650,
+          "debanding": true
+        }
+      }
+    }
+  }
+}

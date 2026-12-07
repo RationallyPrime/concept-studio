@@ -107,7 +107,12 @@ struct GPUVolume: Identifiable, Codable {
 }
 
 struct RentedPod: Identifiable, Codable {
-    struct GPUs: Codable { let count: Int }
+    struct GPUs: Codable {
+        let count: Int
+        /// RunPod's GPU type id, such as "NVIDIA RTX PRO 6000 Blackwell Server Edition".
+        var id: String?
+    }
+
     struct Mounts: Codable { let network: [PodNetworkMount]? }
 
     let id: String
@@ -118,6 +123,7 @@ struct RentedPod: Identifiable, Codable {
     var mounts: Mounts?
     var cloud: String?
     var image: String?
+    var startedAt: String?
 
     init(
         id: String, status: String, cost: Double, gpu: GPUs,
@@ -146,22 +152,12 @@ struct RentedPod: Identifiable, Codable {
         !["EXITED", "ERROR", "TERMINATED"].contains(status)
     }
 
+    var mayBeBilling: Bool {
+        status != "EXITED" && status != "TERMINATED"
+    }
+
     var isFromThisApp: Bool {
         name.map(PodNaming.isFromThisApp) ?? false
-    }
-}
-
-/// One element of `GET /v2/pods`. Other pods on the account need not match `RentedPod` (a CPU pod
-/// has no `gpu`), so the name is read first and only this app's pods are decoded in full.
-private struct PodListEntry: Decodable {
-    private struct Named: Decodable { let name: String? }
-
-    let name: String?
-    let pod: Result<RentedPod, any Error>
-
-    init(from decoder: any Decoder) throws {
-        name = try? Named(from: decoder).name
-        pod = Result(catching: { try RentedPod(from: decoder) })
     }
 }
 
@@ -268,7 +264,7 @@ struct RunPodProvider: GPUProvider {
         }
     }
 
-    private func catalog(_ cloud: GPUCloud, count: Int, minCudaVersion: String) async throws -> [GPUOffer] {
+    func catalog(_ cloud: GPUCloud, count: Int, minCudaVersion: String) async throws -> [GPUOffer] {
         struct Result: Decodable { let gpus: [CatalogGPU] }
         let data = try await call("catalog/gpus", query: [
             URLQueryItem(name: "include", value: "AVAILABILITY"), URLQueryItem(name: "product", value: "POD"),
@@ -378,16 +374,21 @@ struct RunPodProvider: GPUProvider {
     }
 
     /// Every pod on the account, newest first, across the cursor-paginated pages.
-    private func podPages<Entry: Decodable>(_: Entry.Type) async throws -> [Entry] {
+    func podPages<Entry: Decodable>(_: Entry.Type, requireComplete: Bool = false) async throws -> [Entry] {
         var entries: [Entry] = []
         var cursor: String?
+        var seen = Set<String>()
         for _ in 0 ..< 20 {
             var query = [URLQueryItem(name: "limit", value: "200")]
             if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
             let page = try await JSONDecoder().decode(PodPage<Entry>.self, from: call("pods", query: query))
             entries.append(contentsOf: page.pods)
-            guard page.pagination?.hasNextPage == true, let next = page.pagination?.nextCursor else { break }
+            if page.pagination?.hasNextPage == false { return entries }
+            guard let next = page.pagination?.nextCursor, !next.isEmpty, seen.insert(next).inserted else { break }
             cursor = next
+        }
+        if requireComplete {
+            throw StudioError.message("RunPod did not return the complete pod list. The rental has been kept.")
         }
         return entries
     }
@@ -455,7 +456,11 @@ struct RunPodProvider: GPUProvider {
 
     /// RunPod's HTTP proxy: `https://<pod-id>-<port>.proxy.runpod.net` (POD-SPEC §1).
     func url(for pod: RentedPod, port: Int) -> URL {
-        URL(string: "https://\(pod.id)-\(port).proxy.runpod.net")!
+        Self.proxyURL(podID: pod.id, port: port)
+    }
+
+    static func proxyURL(podID: String, port: Int) -> URL {
+        URL(string: "https://\(podID)-\(port).proxy.runpod.net")!
     }
 
     private func call(
@@ -465,7 +470,7 @@ struct RunPodProvider: GPUProvider {
         try await response(path, method: method, body: body, query: query, accepting: accepted).body
     }
 
-    private func response(
+    func response(
         _ path: String, method: String = "GET", body: JSONObject? = nil, query: [URLQueryItem] = [],
         accepting accepted: Set<Int> = []
     ) async throws -> (status: Int, body: Data) {

@@ -1,10 +1,10 @@
 import pytest
 
+from podtrace import config, summary, tensors
+from podtrace.summary import Aliases, Summarizer, TensorCache
+
 torch = pytest.importorskip("torch")
 np = pytest.importorskip("numpy")
-
-from podtrace import config, summary, tensors  # noqa: E402
-from podtrace.summary import Aliases, Summarizer, TensorCache  # noqa: E402
 
 
 def make(**top):

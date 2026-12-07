@@ -41,7 +41,6 @@ TAIL_RANGE = (1, 5000)
 STOP_TIMEOUT_RANGE = (1.0, 90.0)
 IDLE_MINUTES_RANGE = (1, 10080)
 RUNPOD_API_BASE_URL = "https://api.runpod.io/v2"
-_POD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 _RUNPOD_PROXY_HOST_RE = re.compile(
     r"^(?P<pod_id>[A-Za-z0-9][A-Za-z0-9-]{0,63})-8800\.proxy\.runpod\.net$"
 )
@@ -722,25 +721,23 @@ def _verify_secure_runpod_destination(
         port = parsed.port
     except ValueError as error:
         raise UsageError("invalid destination --url") from error
-    match = (
-        _RUNPOD_PROXY_HOST_RE.fullmatch(parsed.hostname)
-        if parsed.scheme == "https"
-        and parsed.username is None
-        and parsed.password is None
-        and port is None
-        and parsed.path in ("", "/")
-        and parsed.query == ""
-        and parsed.fragment == ""
-        and parsed.hostname is not None
-        else None
-    )
-    if match is None:
+    match = _RUNPOD_PROXY_HOST_RE.fullmatch(parsed.hostname or "")
+    if (
+        match is None
+        or parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
         raise UsageError(
             "refusing to send RunPod API key to a non-RunPod proxy URL or a port other than podagent (8800); "
             "omit --runpod-api-key-env to arm without a key"
         )
     url_pod_id = match.group("pod_id")
-    if pod_id is not None and (not _POD_ID_RE.fullmatch(pod_id) or pod_id != url_pod_id):
+    if pod_id is not None and pod_id != url_pod_id:
         raise UsageError(f"--pod-id {pod_id!r} does not match destination pod URL ({url_pod_id!r})")
     expected_stop_url = f"{RUNPOD_API_BASE_URL}/pods/{url_pod_id}/action"
     if stop_url is not None and stop_url != expected_stop_url:
@@ -787,18 +784,17 @@ def _verify_secure_runpod_destination(
 
 
 def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
-    if args.watchdog_command == "status":
-        emit(client.watchdog(), raw=args.json)
-        return EXIT_OK
-    if args.watchdog_command == "disarm":
-        emit(client.disarm_watchdog(), raw=args.json)
+    if args.watchdog_command in ("status", "disarm"):
+        result = (
+            client.watchdog() if args.watchdog_command == "status" else client.disarm_watchdog()
+        )
+        emit(result, raw=args.json)
         return EXIT_OK
     if not math.isfinite(args.budget) or args.budget <= 0:
         raise UsageError("--budget must be a finite number greater than 0")
-    if not math.isfinite(args.rate) or args.rate < 0:
-        raise UsageError("--rate must be a finite number >= 0")
-    if args.spent is not None and (not math.isfinite(args.spent) or args.spent < 0):
-        raise UsageError("--spent must be a finite number >= 0")
+    for option, value in (("--rate", args.rate), ("--spent", args.spent)):
+        if value is not None and (not math.isfinite(value) or value < 0):
+            raise UsageError(f"{option} must be a finite number >= 0")
     _check_range("--idle-minutes", args.idle_minutes, *IDLE_MINUTES_RANGE)
     payload: dict[str, Any] = {
         "enabled": True,

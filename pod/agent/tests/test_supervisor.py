@@ -675,6 +675,9 @@ def test_child_env_function_shape(settings: Settings, monkeypatch: pytest.Monkey
     assert env["CUDA_VISIBLE_DEVICES"] == "1,2"
     assert env["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
     assert env["HF_HOME"] == str(settings.paths.hf_cache)
+    # AI Toolkit's comfy-layout weights (Qwen-Image-2.1, H3 Image) land on the volume, not the
+    # container disk, so a pod that keeps its volume downloads them once.
+    assert env["MODELS_PATH"] == str(settings.paths.models / "ai-toolkit")
 
 
 # --- orphaned process groups ----------------------------------------------------------------------------

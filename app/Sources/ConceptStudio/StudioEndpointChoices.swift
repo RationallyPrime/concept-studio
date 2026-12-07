@@ -273,6 +273,7 @@ extension StudioSession {
             )
         }
         if selectedKind == "vllm", usingPodCaptioner {
+            if gpu.podImageRefused { throw StudioError.message(GPUWorkspace.refusedPodImageMessage) }
             guard let trustedURL = gpu.captionEndpoint,
                   !gpu.agentToken.isEmpty else {
                 throw StudioError
@@ -285,7 +286,7 @@ extension StudioSession {
                     [.vllm: gpu.agentToken],
                     vllmBaseURL: trustedURL.absoluteString
                 ),
-                transport: transport
+                transport: gpu.serviceTransport(transport)
             )
         }
         return try Endpoints.resolve(

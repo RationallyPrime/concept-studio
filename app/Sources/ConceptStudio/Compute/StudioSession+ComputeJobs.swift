@@ -1,0 +1,157 @@
+import ConceptCore
+import Foundation
+
+extension StudioSession {
+    func dispatchReadyComputeJob() {
+        let jobs = compute.jobs
+        guard !busy, !editing, !demoMode, !gpu.isBusy, compute.swap == nil, jobs.scheduledOn == nil,
+              !jobs.records.contains(where: \.state.occupiesGPU),
+              let job = jobs.records.first(where: { $0.state == .waiting }), let request = job.request else { return }
+        let grant: ComputeDispatchGrant
+        switch request {
+        case let .render(_, _, external, _):
+            if let external { grant = ComputeDispatchGrant(jobID: job.id, podID: nil, external: external) } else {
+                guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
+                grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
+            }
+        case .productionTake, .productionFinish:
+            guard compute.rental.readyURL != nil, let id = compute.rental.receipt?.id else { return }
+            grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
+        case .training, .upscale, .reference:
+            if job.kind != .referenceBuild, job.originPath != project?.directory.standardizedFileURL.path { return }
+            guard gpu.hasRunningPod, let id = gpu.pod?.id, gpu.agentReadyAt != nil,
+                  let services = gpu.serviceInventory, !services.contains(where: {
+                      $0.active && !["tensorboard", "vllm"].contains($0.name)
+                  }) else { return }
+            grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
+        }
+        guard jobs.lastAutomaticAttempt != grant, jobs.permitsDispatch(grant.podID, grant.external) else { return }
+        jobs.lastAutomaticAttempt = grant
+        runWaitingComputeJob(job, grant: grant)
+    }
+
+    func runWaitingComputeJob(_ job: ComputeJob, grant approved: ComputeDispatchGrant? = nil) {
+        guard !demoMode, let next = compute.jobs.records.first(where: { $0.state == .waiting }),
+              next.id == job.id, let grant = next.bookmark else {
+            errorMessage = "Run the first waiting job, or remove it from the queue."
+            return
+        }
+        perform("Preparing " + next.title) {
+            self.compute.jobs.scheduledOn = approved
+            defer { self.compute.jobs.scheduledOn = nil }
+            let origin = try self.compute.jobs.resolveBookmark(grant)
+            let scoped = origin.startAccessingSecurityScopedResource()
+            defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+            let restored = try await self.compute.jobs.resolve(next, in: origin, forDispatch: true)
+            do { try await self.run(restored, in: origin) } catch is ComputeJobWaiting {
+                self.message = "Job queued in Compute. Review the replacement quote."
+            }
+        }
+    }
+
+    private func run(_ job: ComputeJob, in origin: URL) async throws {
+        switch job.request {
+        case let .training(dataset, output, _, _, _):
+            guard project?.directory.standardizedFileURL == origin.standardizedFileURL else {
+                throw StudioError.message("Open this adapter to confirm the original recipe and dataset.")
+            }
+            await gpu.train(
+                datasetRepo: dataset,
+                output: output,
+                captureLocal: captureTrainingInputs,
+                regularizationCaptioning: regularizationCaptioning
+            )
+        case let .reference(request):
+            guard let runID = job.remoteID else { throw StudioError.message("The build has no run ID.") }
+            _ = try await gpu.buildReferenceAsset(
+                request, in: origin, runID: runID,
+                record: { try self.recordReferenceBuild($0, request: request, in: origin) },
+                progress: { self.message = $0 }
+            )
+        case let .upscale(inputs, model, target, folder):
+            guard project?.directory.standardizedFileURL == origin.standardizedFileURL else {
+                throw StudioError.message("Open this dataset to attach the restored versions to its originals.")
+            }
+            _ = try await gpu.upscale(
+                inputs, model: model, target: target, into: folder,
+                record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
+                progress: { self.message = $0 }
+            )
+        case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
+            try await runProductionTake(job, sceneID: sceneID, origin: origin)
+        case let .render(_, _, external, _):
+            let rental = compute.rental
+            guard let endpoint = try await renderEndpoint(external: external) else { return }
+            let run: H3CockpitRun
+            if let cockpit, cockpit.project.standardizedFileURL == origin.standardizedFileURL { run = cockpit } else {
+                run = H3CockpitRun(project: origin, preferences: preferences)
+                run.computeJobs = compute.jobs
+                run.managedRental = rental
+            }
+            run.server = endpoint.absoluteString
+            run.render(queued: job)
+            try await run.waitForRender()
+        case nil:
+            throw StudioError.message("Open the job’s original screen to confirm its settings.")
+        }
+    }
+
+    private func runProductionTake(_ job: ComputeJob, sceneID: String, origin: URL) async throws {
+        let project = try ProductionProject.open(at: origin)
+        guard let request = job.request else { throw CancellationError() }
+        let take = try request.productionAttempt(job.id, in: project)
+        if take.execution.state == .failed {
+            try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
+            return
+        }
+        try project.checkPendingCockpitTake()
+        try take.requireQuotedLease(compute.rental)
+        if compute.rental.readyURL == nil, !compute.gpu.hasRunningPod {
+            guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
+            workspace = .compute
+            showRenderQuote = true
+            return
+        }
+        guard let endpoint = try await renderEndpoint(external: nil) else { return }
+        let guardRun = H3CockpitRun(project: origin, preferences: preferences)
+        guardRun.computeJobs = compute.jobs
+        guardRun.managedRental = compute.rental
+        try guardRun.admitRender(job.id, at: endpoint, totalCeiling: take.cost.operationQuote?.budget)
+        let execution = try TakeRenderer(project: project, sceneID: sceneID, endpoint: endpoint, jobs: compute.jobs)
+        try await execution.submit(take, rental: compute.rental, approve: {
+            try await guardRun.approveRender(job.id, at: endpoint)
+        })
+    }
+
+    private func renderEndpoint(external: URL?) async throws -> URL? {
+        let rental = compute.rental
+        if let endpoint = external ?? rental.readyURL { return endpoint }
+        if compute.jobs.scheduledOn != nil { throw ComputeJobWaiting() }
+        if rental.inventory == nil { await rental.refreshOffers() }
+        let resume = rental.receipt?.stopped == true
+        guard let offer = resume ? rental.resumeOffer : rental.inventory?.offers.first else {
+            throw StudioError.message("Choose and approve an H3 render GPU in Compute.")
+        }
+        await compute.renderStart(rental.quote(offer), resume: resume, confirmSwapOnly: true)
+        return nil
+    }
+
+    func recordReferenceBuild(
+        _ outcome: ReferenceAssetBuildOutcome,
+        request: ReferenceAssetBuildRequest,
+        in origin: URL
+    ) throws {
+        if let trigger = request.trigger {
+            var state = ProjectAppState.load(from: origin)
+            state.referenceConfigs[trigger] = request.config
+            state.builtReferenceAssets.removeAll { $0.buildID == outcome.buildID }
+            state.builtReferenceAssets.append(BuiltReferenceAsset(
+                buildID: outcome.buildID, slug: outcome.slug, trigger: trigger,
+                relativeDirectory: outcome.relativeDirectory,
+                receipt: outcome.receipt, createdAt: Date()
+            ))
+            try state.save(to: origin)
+            if project?.directory.standardizedFileURL == origin.standardizedFileURL { projectState = state }
+        }
+    }
+}

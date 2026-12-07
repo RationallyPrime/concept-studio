@@ -150,7 +150,7 @@ extension GPUWorkspace {
         return ReportJudge(endpoint: ResolvedEndpoint(
             client: OpenAICompatibleClient(
                 baseURL: endpoint, apiKey: agentToken, model: group.settings.judgeModel,
-                transport: transport, acceptsVideo: true
+                transport: serviceTransport(transport), acceptsVideo: true
             ), settings: group.settings.judgeRequestSettings, concurrency: 1
         ))
     }

@@ -62,7 +62,10 @@ func makeTestSession(
         preferences: preferences,
         chatGPT: chatGPT,
         secrets: secrets,
-        demoDirectory: temporaryTestDirectory("ConceptStudio-demo")
+        demoDirectory: temporaryTestDirectory("ConceptStudio-demo"),
+        adapterLibrary: AdapterLibrary(fileURL: temporaryTestDirectory().appendingPathComponent("adapters.json")),
+        computeURL: preferences === UserDefaults.standard ? temporaryTestDirectory()
+            .appendingPathComponent("compute.json") : nil
     )
 }
 

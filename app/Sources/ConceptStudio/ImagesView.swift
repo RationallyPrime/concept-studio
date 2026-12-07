@@ -308,7 +308,7 @@ struct ImagesView: View {
                 } else if session.upscaleTarget.isBelow(session.analyses[image.id]) {
                     PrintStateChip(state: .other("Below \(session.upscaleTarget.shortSide) px"))
                         .help(
-                            "Smaller than the largest size the training model uses. Upscale and restore can enlarge it."
+                            "Smaller than the largest size you train at. Upscale and restore can enlarge it."
                         )
                 }
                 ForEach(warnings, id: \.self) { warning in

@@ -4,25 +4,16 @@ import SwiftUI
 
 struct ApplePhotosBrowserSheet: View {
     @Bindable var session: StudioSession
-    private let faceScanClient: PhotoLibraryFaceScanClient?
     @State private var model: ApplePhotosBrowserModel
     @State private var fallbackPickerItems: [PhotosPickerItem] = []
     @Environment(\.dismiss) private var dismiss
 
     init(
         session: StudioSession,
-        client: any PhotoLibraryClient = LivePhotoLibraryClient(),
-        faceScanClient: PhotoLibraryFaceScanClient? = nil
+        client: any PhotoLibraryClient = LivePhotoLibraryClient()
     ) {
         self.session = session
-        self.faceScanClient = faceScanClient
         _model = State(initialValue: ApplePhotosBrowserModel(client: client))
-    }
-
-    private var sortedPersonReferences: [(trigger: String, url: URL)] {
-        session.personReferences
-            .sorted { $0.key < $1.key }
-            .map { (trigger: $0.key, url: $0.value) }
     }
 
     var body: some View {
@@ -93,10 +84,10 @@ struct ApplePhotosBrowserSheet: View {
 
     private var albumSidebar: some View {
         let selection = Binding<String?>(
-            get: { model.selectedAlbumID },
+            get: { model.selectedAlbum?.id },
             set: { newID in
-                guard let newID, newID != model.selectedAlbumID, model.catalog.album(id: newID) != nil else { return }
-                model.startSelectingAlbum(newID)
+                guard let newID, newID != model.selectedAlbum?.id else { return }
+                model.selectAlbum(newID)
             }
         )
         return List(selection: selection) {
@@ -109,8 +100,8 @@ struct ApplePhotosBrowserSheet: View {
             }
             if !model.catalog.userItems.isEmpty {
                 Section("Albums") {
-                    OutlineGroup(model.catalog.userItems, children: \.optionalChildren) { item in
-                        if item.isFolder {
+                    OutlineGroup(model.catalog.userItems, children: \.outlineChildren) { item in
+                        if item.children != nil {
                             PhotoLibraryAlbumRow(album: item)
                         } else {
                             PhotoLibraryAlbumRow(album: item).tag(Optional(item.id))
@@ -191,34 +182,34 @@ struct ApplePhotosBrowserSheet: View {
         Button(model.faceMatchOnly ? "Select all matched" : "Select all in album") {
             model.selectAllVisible()
         }
-        .disabled(!model.hasCurrentLoadedAlbum || model.filteredAssets.isEmpty || model.allVisibleSelected)
+        .disabled(model.filteredAssets.isEmpty || model.allVisibleSelected)
         Button("Clear selection") {
-            model.clearSelection()
+            model.selectedAssetIDs.removeAll()
         }
         .disabled(model.selectedAssetIDs.isEmpty)
     }
 
     @ViewBuilder private var faceMatchButton: some View {
-        let people = sortedPersonReferences
+        let people = session.personReferences.sorted { $0.key < $1.key }
         if people.count == 1, let person = people.first {
-            Button("Match \(person.trigger) faces", systemImage: "person.crop.rectangle") {
-                startFaceMatch(trigger: person.trigger, referenceURL: person.url)
+            Button("Match \(person.key) faces", systemImage: "person.crop.rectangle") {
+                startFaceMatch(trigger: person.key, referenceURL: person.value)
             }
-            .disabled(!model.hasCurrentLoadedAlbum || model.assets.isEmpty || model.matchingFaces)
+            .disabled(model.assets.isEmpty || model.matchingFaces)
             .help(
-                "Score thumbnails in this album on this Mac using SFace against \(person.trigger)'s reference photo."
+                "Score thumbnails in this album on this Mac using SFace against \(person.key)'s reference photo."
             )
         } else if people.count > 1 {
             Menu {
-                ForEach(people, id: \.trigger) { person in
-                    Button("Match \(person.trigger) faces") {
-                        startFaceMatch(trigger: person.trigger, referenceURL: person.url)
+                ForEach(people, id: \.key) { person in
+                    Button("Match \(person.key) faces") {
+                        startFaceMatch(trigger: person.key, referenceURL: person.value)
                     }
                 }
             } label: {
                 Label("Match faces", systemImage: "person.crop.rectangle")
             }
-            .disabled(!model.hasCurrentLoadedAlbum || model.assets.isEmpty || model.matchingFaces)
+            .disabled(model.assets.isEmpty || model.matchingFaces)
             .help("Score thumbnails in this album on this Mac using SFace against a saved person reference.")
         }
     }
@@ -233,12 +224,12 @@ struct ApplePhotosBrowserSheet: View {
                 )
                 .font(.callout).monospacedDigit()
                 Spacer()
-                Button("Cancel") { model.cancelFaceMatch(showCancelledMessage: true) }
+                Button("Cancel") { model.cancelFaceMatch() }
             } else if let message = model.faceMatchMessage {
                 Image(systemName: "person.crop.rectangle").foregroundStyle(InstantPrint.inkSecondary)
                 Text(message).font(.callout).foregroundStyle(InstantPrint.ink)
                 Spacer()
-                if !model.faceMatchScores.isEmpty {
+                if model.faceMatch?.matchedScores.isEmpty == false {
                     Toggle("Matches only", isOn: $model.faceMatchOnly).toggleStyle(.checkbox)
                 }
                 Button("Clear") { model.clearFaceMatch() }
@@ -282,7 +273,7 @@ struct ApplePhotosBrowserSheet: View {
                         PhotoLibraryAssetTile(
                             asset: asset,
                             selected: model.selectedAssetIDs.contains(asset.id),
-                            matchScore: model.faceMatchScores[asset.id],
+                            matchScore: model.faceMatch?.matchedScores[asset.id],
                             model: model
                         ) {
                             model.toggleSelection(for: asset.id)
@@ -341,8 +332,7 @@ struct ApplePhotosBrowserSheet: View {
     }
 
     private func startFaceMatch(trigger: String, referenceURL: URL) {
-        let scanClient = faceScanClient ?? .live(session.faceRecognizer)
-        model.startFaceMatch(trigger: trigger, referenceURL: referenceURL, scanClient: scanClient)
+        model.startFaceMatch(trigger: trigger, referenceURL: referenceURL, scanClient: .live(session.faceRecognizer))
     }
 }
 
@@ -471,13 +461,7 @@ private struct PhotoLibraryAssetTile: View {
         .accessibilityLabel(asset.accessibilityDescription)
         .accessibilityValue(selected ? "Selected" : "Not selected")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .task(id: asset.id) {
-            if let cached = model.cachedThumbnail(for: asset.id) {
-                thumbnail = cached
-            } else {
-                thumbnail = await model.loadThumbnail(for: asset.id)
-            }
-        }
+        .task(id: asset.id) { thumbnail = await model.loadThumbnail(for: asset.id) }
     }
 
     @ViewBuilder private var thumbnailSurface: some View {

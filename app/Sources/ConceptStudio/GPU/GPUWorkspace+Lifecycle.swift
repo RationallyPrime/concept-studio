@@ -4,6 +4,38 @@ import Foundation
 // MARK: - Cost guards and stopping
 
 extension GPUWorkspace {
+    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
+        guard !isBusy, !isStopping else { return }
+        operationRevision += 1
+        isBusy = true
+        if hasRunningPod, agentReadyAt != nil, agentSupportsWatchdog { scheduleWatchdogSync() }
+        let work = Task {
+            defer {
+                self.isBusy = false
+                self.noteActivity()
+                if self.hasRunningPod, self.agentReadyAt != nil, self.agentSupportsWatchdog {
+                    self.scheduleWatchdogSync()
+                }
+            }
+            do {
+                try await action()
+            } catch is CancellationError {
+                self.message = ""
+            } catch {
+                // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
+                guard !Task.isCancelled else { self.message = ""; return }
+                self.message = error.localizedDescription
+                if !self.restartBlockedByHost { self.failure = self.message }
+            }
+        }
+        operationTask = work
+        await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
     static let monitorIntervalSeconds = 5
 
     func watch() {
@@ -53,7 +85,9 @@ extension GPUWorkspace {
             await stopIfIdle(startRevision: startRevision)
             return
         }
-        if !providerStatus.isRunning {
+        if await resumeStillUnconfirmed(providerStatus) { return }
+        if !(compute != nil ? providerStatus.mayBeBilling : providerStatus.isRunning) {
+            saved?.stopAwaitingReadback = nil
             let costUncertain = freezePodCost(stoppedRate: providerStatus.cost)
             pod = providerStatus
             persist()
@@ -64,15 +98,17 @@ extension GPUWorkspace {
         }
         recordVerifiedProviderPod(providerStatus, keyFingerprint: requestingKey)
         let observedCost = max(saved?.lastObservedGPUCostUSD ?? 0, estimatedPodCost)
-        saved?.lastObservedRunningAt = Date()
+        saved?.lastObservedRunningAt = billingDate()
         saved?.lastObservedGPUCostUSD = observedCost
         updateHourlyRate(providerStatus)
         pod = providerStatus
         persist()
         do {
+            try await stopUnapprovedRate(providerStatus, provider: provider)
             try await enforceLimits()
             guard hasRunningPod else { clearRefreshFailure(); return }
             guard let agent else {
+                if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
                 throw StudioError.message("Open Settings to restore this cloud GPU’s saved connection.")
             }
             try await pollAgentState(
@@ -88,6 +124,17 @@ extension GPUWorkspace {
         }
         if startRevision == agentStartRevision { await syncWatchdogNow() }
         await stopIfIdle(startRevision: startRevision)
+    }
+
+    private func resumeStillUnconfirmed(_ status: RentedPod) async -> Bool {
+        guard saved?.resumeUnconfirmed == true else { return false }
+        if status.isRunning {
+            saved?.resumeUnconfirmed = nil
+            return false
+        }
+        try? await enforceLimits()
+        if hasRunningPod { message = "RunPod has not confirmed the resume. Stop this exact GPU to release it." }
+        return true
     }
 
     private func pollAgentState(
@@ -111,6 +158,7 @@ extension GPUWorkspace {
         let active = services.contains { $0.active && !["tensorboard", "vllm"].contains($0.name) }
         if active { lastActivity = Date() }
         updateTrainingService(services)
+        refreshCheckpointHubCredential(services, agent: agent, startRevision: startRevision)
         if !runID.isEmpty { try await updateProgress(agent, services: services) }
         if settlementRevision == operationRevision, !isBusy, result == resultBefore {
             try await settleResult(agent, services: services)
@@ -145,19 +193,22 @@ extension GPUWorkspace {
         }
     }
 
-    func enforceLimits(now: Date = Date()) async throws {
+    func enforceLimits(now: Date? = nil) async throws {
         guard let saved, hasRunningPod else { return }
-        elapsedCost = saved.accruedGPUCostUSD + max(0, now.timeIntervalSince(saved.started)) / 3600 * saved.hourlyRate
+        elapsedCost = estimatedPodCost(at: now ?? billingDate())
         let exceededRun = saved.adoptedRunStopAtUSD.map { elapsedCost >= $0 } == true || activeBudgetedRun
             .flatMap { run in
                 run.gpuBudgetUSD.map { currentRunCost(run, podCost: elapsedCost) >= $0 }
             } == true
-        if elapsedCost >= saved.budget || exceededRun {
+        let exceededJob = activeComputeServiceJob?.ceiling.map { elapsedCost >= $0 } == true
+        if elapsedCost >= saved.budget || exceededRun || exceededJob {
             let stranded = resultNeedsSaving || resultUnsettled
             await stopEverything(discardingPendingResult: true)
             if !hasRunningPod {
+                let reason = exceededJob ? "This job's budget was reached."
+                    : "Your cloud GPU's spending limit was reached."
                 message = (exceededRun ? "This training run's budget was reached."
-                    : "Your cloud GPU's spending limit was reached.") + " The GPU is stopped."
+                    : reason) + " The GPU is stopped."
                     + (stranded ? " " + outputCustodyExplanation : "")
             }
         }
@@ -190,8 +241,13 @@ extension GPUWorkspace {
     func stopEverything(discardingPendingResult: Bool = false) async {
         guard !isStopping else { return }
         if !discardingPendingResult, resultNeedsSaving {
-            message = "Your trained model or generated outputs are not saved yet. Retrieve them first, or stop "
-                + "anyway. " + outputCustodyExplanation
+            if let result, result.state == .pending, result.localFolder != nil, resultIsOnThisPod(result) {
+                message = "Checkpoint uploads are still pending. Retry publishing, or stop anyway. "
+                    + outputCustodyExplanation
+            } else {
+                message = "Your trained model or generated outputs are not saved yet. Retrieve them first, or stop "
+                    + "anyway. " + outputCustodyExplanation
+            }
             return
         }
         isStopping = true
@@ -201,16 +257,17 @@ extension GPUWorkspace {
         guard let provider, let pod else { return }
         let requestingKey = runpodKeyFingerprint
         do {
-            if let current = try? await provider.status(id: pod.id) {
+            if saved?.resumeUnconfirmed != true, let current = try? await provider.status(id: pod.id) {
                 guard current.id == pod.id, self.pod?.id == pod.id,
                       requestingKey == runpodKeyFingerprint else { return }
-                if !current.isRunning {
+                if !(compute != nil ? current.mayBeBilling : current.isRunning) {
+                    saved?.stopAwaitingReadback = nil
                     freezePodCost(stoppedRate: current.cost)
                     confirmWatchdogStoppedIfTriggered()
                 }
                 self.pod = current
                 persist()
-                if !current.isRunning {
+                if !(compute != nil ? current.mayBeBilling : current.isRunning) {
                     message = "RunPod confirms this cloud GPU is stopped. "
                         + "Workspace files remain; storage charges continue."
                     trainingState = "stopped"
@@ -219,18 +276,22 @@ extension GPUWorkspace {
                 }
             }
             guard self.pod?.id == pod.id, requestingKey == runpodKeyFingerprint else { return }
+            saved?.stopAwaitingReadback = true
+            persist()
             try await provider.stop(id: pod.id)
             for _ in 0 ..< 20 {
                 let updated = try await provider.status(id: pod.id)
                 guard updated.id == pod.id, self.pod?.id == pod.id,
                       requestingKey == runpodKeyFingerprint else { return }
-                if !updated.isRunning {
+                if !(compute != nil ? updated.mayBeBilling : updated.isRunning) {
+                    saved?.stopAwaitingReadback = nil
+                    saved?.resumeUnconfirmed = nil
                     freezePodCost(stoppedRate: updated.cost)
                     confirmWatchdogStoppedIfTriggered()
                 }
                 self.pod = updated
                 persist()
-                if !updated.isRunning {
+                if !(compute != nil ? updated.mayBeBilling : updated.isRunning) {
                     message = "Cloud GPU stopped. GPU billing has ended; "
                         + "workspace files remain and storage charges continue."
                     trainingState = "stopped"
@@ -249,11 +310,17 @@ extension GPUWorkspace {
         historyRunID = nil
         if demoMode {
             agent = DemoPodAgent(count: pod.gpu.count)
+        } else if Self.refusesPodImage(pod.image) || (pod.id == self.pod?.id && podImageRefused) {
+            refusePodImage()
         } else if let provider {
             let startRevision = agentStartRevision
             agent = PodAgentClient(
                 baseURL: provider.url(for: pod, port: PodPort.agent), token: agentToken,
                 transport: transport, downloader: downloader, uploader: uploader,
+                beforeRequest: { @MainActor [weak self] in
+                    guard let self, !podImageRefused else { throw CancellationError() }
+                    try requireCurrentAgentStart(startRevision)
+                },
                 onResponse: { @MainActor [weak self] in
                     guard let self else { throw CancellationError() }
                     try noteAgentReady(for: startRevision)
@@ -295,7 +362,11 @@ extension GPUWorkspace {
         agent = nil
         restartBlockedByHost = false
         if !demoMode {
-            preferences.removeObject(forKey: Self.activePodKey)
+            if let compute {
+                try? compute.store.update { $0.training = nil }
+            } else {
+                preferences.removeObject(forKey: Self.activePodKey)
+            }
             try? deleteAgentToken("pod.\(pod.id)")
         }
         if !agentSecret.isEmpty, let provider { try? await provider.deleteSecret(name: agentSecret) }
@@ -305,10 +376,12 @@ extension GPUWorkspace {
         guard let provider, let target = pod else { return }
         let requestingKey = runpodKeyFingerprint
         let lost = undeliveredPodOutputs
+        let sharedStorage = !currentVolumeID.hasPrefix("pod:")
         let approvedLoss = discardingUndeliveredOutputs ? Set(lost) : []
         if !demoMode, await (try? provider.exists(id: target.id)) == false {
             guard pod?.id == target.id, runpodKeyFingerprint == requestingKey else { return }
-            if !undeliveredPodOutputs.isEmpty, saved?.runpodKey != requestingKey || requestingKey.isEmpty {
+            if compute != nil || !undeliveredPodOutputs.isEmpty,
+               saved?.runpodKey != requestingKey || requestingKey.isEmpty {
                 message = "Switch to the RunPod account that owns this disk to retrieve or remove its unsaved outputs."
                 failure = message
                 return
@@ -339,6 +412,9 @@ extension GPUWorkspace {
             await self.forgetPod(target)
             self.message = lost.isEmpty
                 ? "Cloud GPU removed. Its disk was deleted; separate saved storage remains in RunPod."
+                : sharedStorage
+                ? "Cloud GPU removed without collecting " + lost.joined(separator: ", ")
+                + ". Its disk was deleted; separate saved storage remains in RunPod."
                 : "Cloud GPU removed. Its disk was deleted with "
                 + lost.joined(separator: ", ") + "; separate saved storage remains in RunPod."
         }

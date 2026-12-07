@@ -1,3 +1,4 @@
+import ConceptCore
 import SwiftUI
 
 struct PublishView: View {
@@ -41,7 +42,9 @@ struct PublishView: View {
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
-                StudioTermsHelp(terms: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel])
+                Divider()
+                referenceAssetsSection
+                StudioTermsHelp(terms: StudioStep.publish.definitionTerms)
                 Text(
                     "Continue to Cloud GPU to choose one for training and review its price. "
                         + "Training uses your saved captions and included media."
@@ -82,6 +85,13 @@ struct PublishView: View {
         }
         .onAppear { session.preparePublishing() }
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }
+    }
+
+    private var referenceAssetsSection: some View {
+        StudioSection(title: "Reference assets & bundles") {
+            Button("Open References…", systemImage: "square.stack") { session.workspace = .references }
+                .disabled(session.project == nil)
+        }
     }
 
     private var publishActionNote: String {

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct WelcomeView: View {
     @Bindable var session: StudioSession
-    @State private var showRetainedComputer = false
     @State private var showNewHub = false
     @Environment(\.openWindow) private var openWindow
 
@@ -11,18 +10,35 @@ struct WelcomeView: View {
             panel
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    if session.gpu.hasRunningPod { retainedComputer }
-                    if !session.gpu.strayPods.isEmpty { reconciledComputers }
-                    workflow
+                    StudioSection(
+                        title: "What are you making today?",
+                        subtitle: "Adapters go into a library every project can use. "
+                            + "Scenes live in a project, next to its Cast & World."
+                    ) {
+                        HStack(alignment: .top, spacing: 16) {
+                            door(
+                                "Train an adapter",
+                                symbol: "photo.stack",
+                                detail:
+                                "Teach a model a person, outfit, style or movement from your photos or clips."
+                            ) {
+                                if let url = ProjectAccess.chooseNewProject() { session.createProject(at: url) }
+                            }
+                            door(
+                                "Start a scene",
+                                symbol: "film.stack",
+                                detail:
+                                "Pick a project or start one, then plan shots with its cast and locations."
+                            ) {
+                                session.showingNewScene = true
+                            }
+                        }
+                        .disabled(session.busy)
+                        Button("Train from a Hugging Face dataset…") { showNewHub = true }
+                            .disabled(session.busy)
+                    }
                     Divider()
                     demoStrip
-                    Divider()
-                    if session.recentPaths.isEmpty {
-                        StudioSection(title: "Your projects") {
-                            Text("Projects you create or open appear here, with their folder locations.")
-                                .foregroundStyle(StudioStyle.supportingText)
-                        }
-                    } else { recentProjects }
                     if session.busy { ProgressView(session.message) }
                 }
                 .frame(maxWidth: 860, alignment: .leading)
@@ -33,49 +49,37 @@ struct WelcomeView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
-        .sheet(isPresented: $showRetainedComputer) {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Cloud GPU").font(.title2.bold())
-                GPUJourneyView(session: session, step: .pods)
-                Button("Close controls") { showRetainedComputer = false }
-                    .keyboardShortcut(.cancelAction)
-            }.padding(28).frame(minWidth: 850, minHeight: 650)
-                .tint(StudioStyle.accent)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComputeWindowFooter(session: session, context: "Launcher")
         }
     }
 
-    /// The film-back panel: the name, what the app does, the three ways in, and Settings and Help.
+    /// Recently opened folders and app-wide controls stay available beside both entry points.
     private var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 38).contentShape(Rectangle()).gesture(WindowDragGesture())
-            VStack(alignment: .leading, spacing: 16) {
-                Text("ConceptStudio").font(InstantPrint.display(size: 30)).foregroundStyle(InstantPrint.frameText)
-                    .accessibilityAddTraits(.isHeader)
-                Text("Use your photos or clips to teach an image or video model a person, an object, a style "
-                    + "or a movement.")
-                    .font(.system(size: 14.5)).foregroundStyle(InstantPrint.frameItem)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Each project keeps its examples, captions and training runs in a folder you choose.")
-                    .font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+            Text("ConceptStudio").font(InstantPrint.display(size: 30)).foregroundStyle(InstantPrint.frameText)
+                .accessibilityAddTraits(.isHeader).padding(.horizontal, 26).padding(.top, 22)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Recent").font(.headline).foregroundStyle(InstantPrint.frameMuted)
+                        .accessibilityAddTraits(.isHeader)
+                    if session.recentPaths.isEmpty {
+                        Text("Folders you open appear here.").font(.callout).foregroundStyle(InstantPrint.frameMuted)
+                    } else { recentProjects }
+                }
+                .padding(.horizontal, 26).padding(.vertical, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 28).padding(.top, 22)
-            VStack(spacing: 10) { startButtons }
-                .disabled(session.busy)
-                .padding(.horizontal, 28).padding(.top, 30)
-            Text("The demo uses practice photos and simulated training. No account or cloud GPU is needed.")
-                .font(.system(size: 12.5)).foregroundStyle(InstantPrint.frameMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 28).padding(.top, 12)
-            Spacer(minLength: 24)
+            Button {
+                if let url = ProjectAccess.chooseFolder(prompt: "Open folder") { session.openProject(url: url) }
+            } label: { panelAction("Open a folder…", symbol: "folder") }
+                .buttonStyle(.plain).disabled(session.busy)
             Rectangle().fill(InstantPrint.frameRule).frame(height: 1)
             VStack(alignment: .leading, spacing: 2) {
-                Button {
-                    session.prepareGPUStep()
-                    showRetainedComputer = true
-                } label: { panelAction("Cloud GPU", symbol: "server.rack") }
+                Button { session.workspace = .compute } label: { panelAction("Compute", symbol: "server.rack") }
                     .buttonStyle(.plain)
-                    .help("Manage cloud GPUs and kept storage, with or without a project.")
+                    .help("Manage GPU jobs, spending and retained storage.")
                 SettingsLink { panelAction("Accounts & settings", symbol: "gearshape") }
                     .buttonStyle(.plain)
                     .help("Connect captioning, publishing and training accounts.")
@@ -139,142 +143,54 @@ struct WelcomeView: View {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    private var workflow: some View {
-        HStack(alignment: .top, spacing: 24) {
-            workflowStage(
-                1,
-                title: "Prepare examples",
-                screens: "Images · Concepts · Mapping",
-                detail: "Choose photos or clips and identify the concept you want to train."
-            )
-            Divider()
-            workflowStage(
-                2,
-                title: "Write captions",
-                screens: "Captioning · Review · Publish",
-                detail: "Describe the selected examples, review the text and prepare the training data."
-            )
-            Divider()
-            workflowStage(
-                3,
-                title: "Train and compare",
-                screens: "Cloud GPU · Training · Monitor",
-                detail: "Choose a cloud GPU and budget, run training, then save and try the model."
-            )
-        }.fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func workflowStage(_ number: Int, title: String, screens: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("\(number)").font(InstantPrint.display(size: 34)).foregroundStyle(StudioStyle.supportingText)
-                .accessibilityHidden(true)
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
-            Text(detail).fixedSize(horizontal: false, vertical: true)
-                .foregroundStyle(StudioStyle.supportingText)
-            Text(screens).font(.caption).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private var startButtons: some View {
-        Button("New project…") {
-            if let url = ProjectAccess
-                .chooseNewProject() { session.createProject(at: url) }
-        }
-        .buttonStyle(PrintButtonStyle(kind: .primary)).frame(height: 40)
-        .help("Creates a project in a folder you choose. You then import its photos or video clips.")
-        Button { showNewHub = true } label: {
-            Text("New project from Hugging Face dataset…")
-                .lineLimit(2).multilineTextAlignment(.center).padding(.vertical, 6)
-        }
-        .buttonStyle(PrintButtonStyle(kind: .secondary))
-        .fixedSize(horizontal: false, vertical: true)
-        .help("Choose a dataset or subfolder, then name and save the new project.")
-        Button("Open project…") {
-            if let url = ProjectAccess.chooseFolder(prompt: "Open project") { session.openProject(url: url) }
-        }
-        .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(height: 40)
-        .help("Opens a project folder containing its images, captions and job configuration.")
-        Button { session.useDemo() } label: { Label("Try the demo", systemImage: "play.circle") }
-            .buttonStyle(PrintButtonStyle(kind: .secondary)).frame(height: 40)
-            .disabled(session.gpu.hasRunningPod || session.gpu.isBusy)
-            .help(session.gpu.hasRunningPod ? "Stop the cloud GPU first." : "Opens a simulated project offline.")
-    }
-
-    private var retainedComputer: some View {
-        StudioSection(title: "A cloud GPU is still running") {
-            HStack {
-                Text(retainedCost).font(.headline).monospacedDigit()
-                Spacer()
-                Button("Open cloud GPU controls") { showRetainedComputer = true }
-                    .help("Shows the provider status, hourly cost and stop controls for this running cloud GPU.")
-                Button(session.gpu.isStopping ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
-                    session.requestStopEverything()
-                }.disabled(session.gpu.isStopping)
+    private func door(_ title: String, symbol: String, detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 28, weight: .light))
+                Text(title).font(.title2.weight(.semibold))
+                Text(detail).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            Text(session.gpu.message).font(.callout)
-            Text("Stop this cloud GPU before starting a different project or demo.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 170, maxHeight: .infinity, alignment: .topLeading)
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(InstantPrint.rule) }
+            .contentShape(Rectangle())
         }
-    }
-
-    /// Cloud GPUs this app created that the provider still lists, though this Mac had lost their record.
-    private var reconciledComputers: some View {
-        StudioSection(
-            title: "Found running cloud GPUs from an earlier session",
-            subtitle: "ConceptStudio created these, but this Mac had lost track of them. They are still billing."
-        ) {
-            ForEach(session.gpu.strayPods) { pod in
-                HStack(spacing: 12) {
-                    Image(systemName: "server.rack").foregroundStyle(StudioStyle.accent)
-                    Text(pod.name ?? pod.id).fontWeight(.medium).textSelection(.enabled)
-                    Text("\(pod.status.capitalized) · \(StudioMoney.perHour(pod.cost))")
-                        .foregroundStyle(StudioStyle.supportingText).monospacedDigit()
-                    Spacer()
-                    Button("Stop", systemImage: "stop.circle") { Task { await session.gpu.stopStrayPod(id: pod.id) } }
-                        .disabled(session.gpu.isStopping)
-                }
-            }
-        }
-    }
-
-    private var retainedCost: String {
-        let spent = "\(session.gpu.estimatedSpendText) estimated since creation"
-        guard let rate = session.gpu.pod?.cost, rate > 0 else { return spent }
-        return "\(StudioMoney.perHour(rate)) · \(spent)"
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 
     private var recentProjects: some View {
-        StudioSection(title: "Recent projects") {
-            VStack(spacing: 0) {
-                ForEach(session.recentPaths, id: \.self) { path in
-                    HStack(spacing: 12) {
-                        Button { session.openRecent(path) } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "folder").foregroundStyle(StudioStyle.accent)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(URL(fileURLWithPath: path).lastPathComponent).fontWeight(.medium)
-                                    Text(RecentProjects.parentLabel(path))
-                                        .font(.caption).foregroundStyle(StudioStyle.supportingText)
-                                        .lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption)
-                                    .foregroundStyle(StudioStyle.supportingText)
-                            }.padding(.vertical, 10).contentShape(Rectangle())
-                                .accessibilityElement(children: .combine)
-                        }.buttonStyle(.plain).help(path).disabled(session.busy)
-                        Button("Remove from recent projects", systemImage: "xmark") {
-                            session.forgetRecent(path)
-                        }
-                        .labelStyle(.iconOnly)
-                        .help("Remove from recent projects")
-                        .accessibilityLabel(
-                            "Remove \(URL(fileURLWithPath: path).lastPathComponent) from recent projects"
-                        )
+        VStack(spacing: 0) {
+            ForEach(session.recentPaths, id: \.self) { path in
+                HStack(spacing: 12) {
+                    Button { session.openRecent(path) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "folder").foregroundStyle(InstantPrint.frameItem)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(URL(fileURLWithPath: path).lastPathComponent).fontWeight(.medium)
+                                Text(RecentProjects.parentLabel(path))
+                                    .font(.caption).foregroundStyle(InstantPrint.frameMuted)
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                                .foregroundStyle(InstantPrint.frameMuted)
+                        }.padding(.vertical, 10).contentShape(Rectangle())
+                            .accessibilityElement(children: .combine)
+                    }.buttonStyle(.plain).help(path).disabled(session.busy)
+                    Button("Remove from recent projects", systemImage: "xmark") {
+                        session.forgetRecent(path)
                     }
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .help("Remove from recent projects")
+                    .accessibilityLabel(
+                        "Remove \(URL(fileURLWithPath: path).lastPathComponent) from recent projects"
+                    )
                 }
             }
         }
+        .foregroundStyle(InstantPrint.frameText)
     }
 }

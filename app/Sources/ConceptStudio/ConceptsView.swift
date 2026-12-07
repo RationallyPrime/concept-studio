@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ConceptsView: View {
     @Bindable var session: StudioSession
     @State private var editor: EditorSelection?
+    @State private var referenceAssetSelection: ReferenceSelection?
     @State private var multipleConcepts = false
     @State private var targetedReferenceTrigger: String?
 
@@ -91,12 +92,18 @@ struct ConceptsView: View {
                 .background(InstantPrint.ground)
         }
         .sheet(item: $editor) { ConceptEditor(session: session, existing: $0.existing) }
+        .sheet(item: $referenceAssetSelection) { ReferenceAssetSheet(session: session, concept: $0.concept) }
         .onAppear { multipleConcepts = concepts.count > 1; session.inspectReferenceFaces() }
     }
 
     private struct EditorSelection: Identifiable {
         let id = UUID()
         let existing: Concept?
+    }
+
+    private struct ReferenceSelection: Identifiable {
+        let id = UUID()
+        let concept: Concept
     }
 
     private func conceptSummary(_ concept: Concept) -> some View {
@@ -136,6 +143,18 @@ struct ConceptsView: View {
                                     session.chooseReference(trigger: concept.trigger, from: url)
                                 }
                             }.disabled(session.busy || session.editing)
+                    }
+                }
+                HStack(spacing: 10) {
+                    let refConfig = session.projectState.referenceConfig(for: concept)
+                    let built = session.projectState.latestBuiltReferenceAsset(forTrigger: concept.trigger)
+                    Button("Reference asset…", systemImage: "square.stack.3d.up") {
+                        referenceAssetSelection = ReferenceSelection(concept: concept)
+                    }
+                    .disabled(session.busy || session.editing)
+                    PrintStateChip(state: .other(refConfig.role.displayName))
+                    if let built {
+                        PrintStateChip(state: .other("Built · \(built.totalRefPackTokens) tok"))
                     }
                 }
                 if let warnings = session.faceReferenceWarnings[concept.trigger], !warnings.isEmpty {

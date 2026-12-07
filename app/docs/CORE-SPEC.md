@@ -692,7 +692,7 @@ first line that is `---[ \t]*` followed by `\r?\n` or end of text; body is every
 ### Tests `SkillsTests.swift` must pass
 
 1. `Skills.load()` (default): `name == "diffusion-training-captioner"`, `instructions()`
-   contains `"# Core Caption Policy"`, `profiles() == ["flux-image", "h3-still", "h3-video", "ltx-image", "ltx-video", "plain"]`,
+   contains `"# Core Caption Policy"`, `profiles() == ["flux-image", "h3-image", "h3-still", "h3-video", "ltx-image", "ltx-video", "plain"]`,
    `profile("h3-still")` contains `"[Shot 1]"`, `profile("nope")` throws.
 2. A temp skill `my-skill` with frontmatter `description: Mine.` and `metadata.references: [extra.md]`,
    `references/extra.md` = `EXTRA TEXT`, `references/unused.md` = `NEVER`: `name == "my-skill"`,

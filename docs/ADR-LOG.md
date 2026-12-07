@@ -248,3 +248,21 @@ do not prove signed sandbox behavior or an elapsed live timeout. The
 [distribution acceptance limits](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance)
 remain open. Signing work is deferred at the owner's request; the architectural decision
 remains in force.
+
+## ADR-0006 — Production platform: projects, scenes, Cast & World and one Compute
+
+**Status: Accepted. Decision date: 2026-12-05.**
+
+### Decision (verbatim)
+
+- **Summary.** Redesign shape (answers chosen in the design round): sidebar with two groups ("Make a scene", "Train an adapter", nine steps intact and scoped to the adapter, adapters in a cross-project library); combined Shot page (takes lead, inspector, separate full-window Take review); Take review and the Scene viewer on a dark viewing surface, everything else light; grease-pencil chosen mark. *(Owner decision, 2026-12-05.)*
+- **Summary with quotations.** On Compute: the owner answered "Recommendation" to the recommendation "keep the journey's steps and have GPU pods and Monitor open the Compute view filtered to that training job". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotations.** On the name: "If you can think of a better name than Cast & Culture be my guest to change that", then "Cast & World works, go ahead". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On projects and scenes: "Sorry, but the design has to be that we organise by reusable assets which means either multiple scenes per project or rethinking how assets interact with a project. I'd honestly recommend projects and scenes being separate and you pick a project for each new scene you start." *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On the two build questions put to him (ship one-pod Compute with explicit pod swaps in P2 before a combined image in P6; qualify an H3Forge revision for masked repairs and bring that exact pin change for approval): "go with recommended on both". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On bringing material from pre-redesign adapter folders into productions (the plan's open decision 1; a built legacy importer copied reference builds, Shots planning and Cockpit renders into a production): "drop the legacy importer". Production projects start fresh; old folders keep opening as adapter journeys and are not changed. *(Owner decision, 2026-12-06.)*
+- **Summary with owner quotations.** On where the render node code lives: told that the app's render pod boots the private pod kit, which installs ComfyUI-H3Forge and the ClipLoops cockpit pack from outside this repository, the owner said "So we need to port all relevant code from both H3 Forge and Prime Studios to our concept studio repository". Asked "After the port, should concept-studio be the only place this node code gets changed?", he answered "Yes, one home". This repository becomes the only place that node code changes; the originals are frozen with a pointer here. *(Owner decision, 2026-12-07.)*
+
+### Implementation snapshot
+
+P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).

@@ -124,7 +124,8 @@ public extension PrevisEntity {
             label: c.optional("label"),
             placement: c.value("placement", Placement(position: .zero, heading: 0, scale: 1)),
             attachment: c.optional("attachment"),
-            setPiece: c.optional("setPiece")
+            setPiece: c.optional("setPiece"),
+            referenceAssetSlug: c.optional("referenceAssetSlug")
         )
     }
 }
@@ -203,7 +204,8 @@ public extension Shot {
             results: c.value("results", []),
             plateID: c.optional("plateID"),
             keyCanvas: c.optional("keyCanvas"),
-            asks: c.value("asks", [])
+            asks: c.value("asks", []),
+            referenceAssetSlugs: c.value("referenceAssetSlugs", [])
         )
     }
 }

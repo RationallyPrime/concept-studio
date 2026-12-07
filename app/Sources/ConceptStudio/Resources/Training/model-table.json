@@ -465,6 +465,22 @@
         "first_download_gb": 98.2,
         "download_note": "The four BF16 components named in h3-recipe-fields.json at the pinned revision (DiT 40.2 GB, Qwen3-VL text encoder 51.5 GB, video and audio VAEs), plus the training adapter the run uses: Circlestone's 0.6 GB or Ostris's 0.3 GB."
       },
+      "reference_assets": {
+        "minimum_vae_edge": 320,
+        "refpack_short_edge_cap": 2048,
+        "spatial_multiple": 32,
+        "latent_patch_edge": 2,
+        "latent_frames_first": 2,
+        "latent_frames_step": 5,
+        "audio_sample_rate": 32000,
+        "audio_hop_length": 800,
+        "audio_tokens_per_tick": 2,
+        "refmod_max_audio_seconds": 30,
+        "refmod_max_tokens": 5120,
+        "h3_attention_token_ceiling": 8192,
+        "reference_megapixels": 0.7,
+        "refmod_resolution": 1024
+      },
       "video": {
         "title": "MiniMax H3",
         "frame_law": {
@@ -606,6 +622,140 @@
       }
     },
     {
+      "id": "minimax-h3-image",
+      "display_name": "MiniMax H3 Image",
+      "short_name": "H3 Image",
+      "model_ref": "Comfy-Org/MiniMax-H3-Image",
+      "source": {
+        "revision": null,
+        "weight_repos": [
+          "Comfy-Org/MiniMax-H3-Image",
+          "ostris/minimax_h3_training_adapter"
+        ],
+        "gated": false,
+        "first_download_gb": 38.0,
+        "download_note": "The int8 transformer (21.0 GB), the NVFP4 Qwen3-VL-32B text encoder (15.7 GB) and the image VAE (1.2 GB) from the Comfy-Org/MiniMax-H3-Image repack, plus Ostris's H3 Image training adapter (0.2 GB). AI Toolkit downloads them on first use into the /workspace volume's models folder, so a cloud GPU that keeps its volume downloads them once. The revisions are not pinned."
+      },
+      "video": null,
+      "captions": {
+        "image_profile": "h3-image",
+        "video_profile": null,
+        "profile_prefix": "h3-image",
+        "titles": {
+          "h3-image": "H3 Image · image captions"
+        }
+      },
+      "selection": {
+        "follows_project_profile": false
+      },
+      "license": {
+        "id": "minimax-h3-community-license-agreement",
+        "name": "MiniMax H3 Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
+        "notice": "MiniMax H3 Image is released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
+        "show_notice": false
+      },
+      "default_trainer": "aitoolkit",
+      "trainers": {
+        "aitoolkit": {
+          "architecture": {
+            "arch": "minimax_h3_image",
+            "dtype": "bf16",
+            "quantize": true,
+            "quantize_text_encoder": true,
+            "gradient_checkpointing": true,
+            "model_extra": {
+              "qtype": "convrot8",
+              "qtype_te": "nvfp4",
+              "low_vram": false,
+              "assistant_lora_path": "ostris/minimax_h3_training_adapter/minimax_h3_image_training_adapter_v1.safetensors"
+            }
+          },
+          "family_match": null,
+          "resolution": {
+            "choices": [
+              768,
+              1024,
+              1536,
+              2048
+            ],
+            "default": [
+              1024
+            ],
+            "multiple": true
+          },
+          "recipe": {
+            "length": {
+              "unit": "steps",
+              "value": 3000
+            },
+            "learning_rate": 0.0001,
+            "optimizer": "adamw8bit",
+            "lr_scheduler": "constant",
+            "lr_warmup_steps": 0,
+            "rank": 32,
+            "alpha": 32,
+            "batch_size": 1,
+            "gradient_accumulation": 1,
+            "caption_dropout": 0.05,
+            "checkpoints": {
+              "every": 250,
+              "keep": 40,
+              "dtype": "bf16",
+              "editable": true
+            }
+          },
+          "trainer_options": {
+            "process": {
+              "train": {
+                "timestep_type": "shift",
+                "cache_text_embeddings": true
+              },
+              "network": {
+                "network_kwargs": {
+                  "ignore_if_contains": [
+                    "adaln_proj"
+                  ]
+                }
+              }
+            }
+          },
+          "gpu": {
+            "min_vram_gb": 80,
+            "verify_on_pod": false,
+            "note": "The int8 transformer and cached text embeddings keep H3 Image well inside an 80 GB card at 1024 px with gradient checkpointing; the recipe has not been measured yet.",
+            "verify_message": null
+          },
+          "preview": {
+            "training_samples": true,
+            "still": false,
+            "video": null,
+            "generation": {
+              "steps": 6,
+              "guidance_scale": 1.0
+            }
+          },
+          "hooks": {},
+          "notes": "AI Toolkit minimax_h3_image (added upstream in 5b1670a): the MiniMax H3 DiT without its audio stream, distilled to 6 steps without CFG. It trains only at its 6 distilled sigmas, each through its own output head. Pre-quantised weights load as shipped (transformer convrot8, text encoder nvfp4), with text embeddings cached. Ostris's H3 Image training adapter is frozen during training and left out at inference. adaln_proj is excluded from the LoRA, as in AI Toolkit's own preset. Recipe chosen for likeness from the published H3 Image runs and this project's H3 exposure measurements (2026-12-01): rank and alpha 32, 8-bit AdamW at 1e-4 constant, batch 1, 3000 steps (about 110 views per image for 27 images), checkpoints every 250 kept, 1024 px. Training previews draw at 6 steps and guidance 1. Comparison generation stays unconnected until shown to work.",
+          "recipe_status": "unverified",
+          "training_notice": "This H3 Image recipe has not been measured yet: pick the checkpoint by eye from the saved series.",
+          "regularization": {
+            "mode": "folder",
+            "default_on": false,
+            "weight": 1.0,
+            "note": "Use your own class images. AI Toolkit supports weighted prior-preservation training for this model; automatic class-image generation is not connected for this row.",
+            "images": null
+          },
+          "training_transforms": {
+            "horizontal_flip": true,
+            "square_symmetry": true,
+            "loss_mask": true,
+            "note": "Horizontal flips preserve loss-mask alignment. Square, unmasked style images can use all eight symmetries. Other samples use horizontal flips only."
+          }
+        }
+      }
+    },
+    {
       "id": "z-image",
       "display_name": "Z-Image",
       "short_name": "Z-Image",
@@ -729,7 +879,7 @@
         ],
         "gated": false,
         "first_download_gb": 32.5,
-        "download_note": "The bf16 transformer (14.2 GB), the bf16 Qwen3-VL-8B text encoder (17.5 GB) and the VAE (0.7 GB) from the Comfy-Org/Qwen-Image-2.1 repack, plus the processor and configs from Qwen/Qwen-Image-2.1 (under 0.1 GB). AI Toolkit downloads them on first use into its own models folder (MODELS_PATH, by default /opt/ai-toolkit/models), which is on the cloud GPU's container disk rather than the /workspace volume, so the download repeats on a new cloud GPU. The revisions are not pinned."
+        "download_note": "The bf16 transformer (14.2 GB), the bf16 Qwen3-VL-8B text encoder (17.5 GB) and the VAE (0.7 GB) from the Comfy-Org/Qwen-Image-2.1 repack, plus the processor and configs from Qwen/Qwen-Image-2.1 (under 0.1 GB). AI Toolkit downloads them on first use into the /workspace volume's models folder, so a cloud GPU that keeps its volume downloads them once. The revisions are not pinned."
       },
       "video": null,
       "captions": {
