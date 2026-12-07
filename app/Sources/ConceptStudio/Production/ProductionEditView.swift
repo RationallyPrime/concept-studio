@@ -19,6 +19,7 @@ private struct SceneEditView: View {
     let project: ProductionProject
     let scene: PrevisScene
     @State private var edit: SceneEdit?
+    @State private var finishes: [TakeRecord] = []
     @State private var cut: SceneCut?
     @State private var player = AVPlayer()
     @State private var selection: UUID?
@@ -27,6 +28,7 @@ private struct SceneEditView: View {
     @State private var mode = SceneExportMode.movie
     @State private var codec = SceneCodec.proRes
     @State private var showingExport = false
+    @State private var exportCut: SceneCut?
     @State private var lastExport: URL?
 
     var body: some View {
@@ -72,9 +74,13 @@ private struct SceneEditView: View {
         }
         .background(InstantPrint.ground).environment(\.colorScheme, .light)
         .task(id: revision) { await reload() }
+        .onChange(of: session.compute.jobs.records.filter {
+            if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }
+            return false
+        }) { refresh() }
         .onDisappear { player.pause() }
         .sheet(isPresented: $showingExport) {
-            if let cut {
+            if let cut = exportCut {
                 SceneExportSheet(session: session, cut: cut, mode: mode, codec: codec) { lastExport = $0 }
             }
         }
@@ -82,6 +88,7 @@ private struct SceneEditView: View {
             title: "Export scene…", disabled: cut?.placements.isEmpty != false
         ) {
             player.pause()
+            exportCut = cut
             showingExport = true
         })
     }
@@ -98,13 +105,14 @@ private struct SceneEditView: View {
                 }
             }
             Picker("Canvas", selection: $canvas) {
-                Text("First shot").tag(nil as ShotCanvas?)
+                Text("Automatic").tag(nil as ShotCanvas?)
                 ForEach(ShotCanvas.presets, id: \.self) { preset in
                     Text("\(preset.width) × \(preset.height)").tag(Optional(preset))
                 }
             }.onChange(of: canvas) { refresh() }
             if let cut {
-                Text("\(Int(cut.size.width)) × \(Int(cut.size.height)) · \(FrameGrid.fps) fps")
+                let fps = Int((1 / cut.frameDuration.seconds).rounded())
+                Text("\(Int(cut.size.width)) × \(Int(cut.size.height)) · \(fps) fps")
                     .font(.caption).foregroundStyle(InstantPrint.frameMuted).monospacedDigit()
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -150,6 +158,23 @@ private struct SceneEditView: View {
             if let issue = item.issue {
                 Label(issue, systemImage: "exclamationmark.circle")
                     .foregroundStyle(InstantPrint.attentionText).font(.callout)
+            }
+            if let edit, let placement = edit.placements.first(where: { $0.placementID == item.id }) {
+                SceneFinishControls(
+                    session: session,
+                    project: project,
+                    scene: scene,
+                    edit: edit,
+                    item: item,
+                    placement: placement,
+                    finishes: finishes
+                ) { settings in
+                    save { updated in
+                        guard let index = updated.placements.firstIndex(where: { $0.placementID == item.id })
+                        else { return }
+                        updated.placements[index].finishSettings = settings
+                    }
+                }
             }
             if item.url != nil {
                 SceneTrimControls(placement: item) { first, last in
@@ -197,13 +222,17 @@ private struct SceneEditView: View {
     private func reload() async {
         do {
             let edit = try project.edit(for: scene.id)
-            var resolved = try await project.resolveCut(scene: scene, edit: edit)
+            let records = try session.compute.store.failure == nil
+                ? session.compute.jobs.sceneFinishes(in: project, sceneID: scene.id) : project
+                .finishes(sceneID: scene.id)
+            var resolved = try await project.resolveCut(scene: scene, edit: edit, finishRecords: records)
             try Task.checkCancellation()
             if let canvas {
                 resolved = resolved.withCanvas(CGSize(width: canvas.width, height: canvas.height))
             }
             cut = resolved
             self.edit = edit
+            finishes = records
             let selected = resolved.placements.first { $0.id == selection } ?? resolved.placements.first
             selection = selected?.id
             guard selected != nil else { return }

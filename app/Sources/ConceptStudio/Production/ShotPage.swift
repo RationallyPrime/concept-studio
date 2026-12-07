@@ -130,6 +130,9 @@ struct ShotPage: View {
                                 }
                             }
                         }
+                        if take.repair != nil, take.execution.state == .failed {
+                            Button("Retry repair…") { reviewTake(take.id) }
+                        }
                         TakeSettingsDetails(take: take, projectDirectory: project.directory)
                     } else if let draft {
                         ShotInspector(
@@ -245,6 +248,11 @@ struct ShotPage: View {
     private var primary: ShotPrimaryAction.Action {
         switch presentation.state {
         case .planned, .failed:
+            if presentation.state == .failed,
+               let failed = takes.last(where: { $0.execution.state == .failed }),
+               failed.repair != nil {
+                return .init(title: "Retry repair…") { reviewTake(failed.id) }
+            }
             return .init(
                 title: presentation.state == .failed ? "Retry" : "Render \(draft?.takeCount ?? 1) takes",
                 disabled: session.busy || draft == nil,
@@ -296,6 +304,10 @@ struct ShotPage: View {
 
     private func openReview() {
         guard let id = playable.first(where: { $0.takeID == selected })?.takeID ?? playable.last?.takeID else { return }
+        reviewTake(id)
+    }
+
+    private func reviewTake(_ id: UUID) {
         review(.init(project: project, scene: scene, shot: shot, takes: takes, selected: id) { _ in refreshTakes() })
     }
 

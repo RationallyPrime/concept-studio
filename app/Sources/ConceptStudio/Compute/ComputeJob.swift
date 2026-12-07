@@ -49,10 +49,11 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var cost: Double?
     var startedAt: Date?
     var finishedAt: Date?
+    var operationTitle: String?
     var detail = ""
 
     var title: String {
-        if case .productionTake = request { return kind.title + " · " + id.uuidString.prefix(8) }
+        if request?.productionScene != nil { return (operationTitle ?? kind.title) + " · " + id.uuidString.prefix(8) }
         return kind.title
     }
 
@@ -182,13 +183,19 @@ final class ComputeJobList {
                 "Exact replay needs verified image, model and node-pack revisions. This H3 lease does not report them."
             )
         }
+        guard takes.allSatisfy({ $0.operationTitle == nil || $0.cost.operationQuote?.budget == budget }) else {
+            throw StudioError.message("Review the price of each operation before queueing.")
+        }
         let grant = try makeBookmark(project.directory)
         var directories: [URL] = []
         var added: [ComputeJob] = []
         do {
             for var take in takes {
                 var job = ComputeJob(id: take.id, kind: .render, origin: project.directory)
-                job.request = .productionTake(sceneID: sceneID, shotID: take.shotID)
+                job.request = take.finish == nil ? .productionTake(sceneID: sceneID, shotID: take.shotID)
+                    : .productionFinish(sceneID: sceneID, shotID: take.shotID)
+                job.operationTitle = take.operationTitle
+                job.ceiling = take.cost.operationQuote?.budget
                 job.budget = budget
                 job.bookmark = grant
                 take.cost.appliedJobCap = budget
@@ -208,13 +215,25 @@ final class ComputeJobList {
     }
 
     func shotTakes(in project: ProductionProject, sceneID: String, shotID: String) throws -> [TakeRecord] {
-        var takes = try project.takes(sceneID: sceneID, shotID: shotID)
+        try recoverOrphans(project.takes(sceneID: sceneID, shotID: shotID), in: project, sceneID: sceneID)
+    }
+
+    func sceneFinishes(in project: ProductionProject, sceneID: String) throws -> [TakeRecord] {
+        try recoverOrphans(project.finishes(sceneID: sceneID), in: project, sceneID: sceneID)
+    }
+
+    private func recoverOrphans(
+        _ attempts: [TakeRecord],
+        in project: ProductionProject,
+        sceneID: String
+    ) throws -> [TakeRecord] {
+        var takes = attempts
         let admitted = Set(records.map(\.id))
         for index in takes.indices where takes[index].execution.state == .waiting &&
             takes[index].execution.submittedAt == nil && !admitted.contains(takes[index].id) {
             // A crash between publishing project receipts and committing the batch in Compute.
             takes[index].execution.state = .failed
-            takes[index].execution.failure = "Queueing was interrupted before submission. Retry to queue a new take."
+            takes[index].execution.failure = "Queueing was interrupted before submission. Review and retry."
             try project.saveTake(takes[index], sceneID: sceneID)
         }
         return takes
@@ -266,13 +285,13 @@ final class ComputeJobList {
     func cancelWaiting(_ id: UUID) throws {
         guard let job = records.first(where: { $0.id == id }), job.state == .waiting else { return }
         let detail = "Removed from queue."
-        if case let .productionTake(sceneID, shotID) = job.request {
+        if let request = job.request, let sceneID = request.productionScene {
             guard let bookmark = job.bookmark else { throw StudioError.message("Restore the project folder.") }
             let folder = try resolveBookmark(bookmark)
             let access = folder.startAccessingSecurityScopedResource()
             defer { if access { folder.stopAccessingSecurityScopedResource() } }
             let project = try ProductionProject.open(at: folder)
-            var take = try project.take(sceneID: sceneID, shotID: shotID, id: id)
+            var take = try request.productionAttempt(id, in: project)
             guard take.execution.submittedAt == nil
             else { throw StudioError.message("Check this submitted job first.") }
             take.execution.state = .failed

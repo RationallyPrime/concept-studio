@@ -61,8 +61,13 @@ struct ShotRenderEstimate {
                   expected == submitted else { return nil }
             return finish.timeIntervalSince(start)
         }
-        guard let low = intervals.min(), let high = intervals.max(), rate.isFinite, rate > 0 else { return nil }
-        let count = Double(plan.takeCount)
+        return measured(intervals: intervals, count: plan.takeCount, rate: rate)
+    }
+
+    static func measured(intervals: [Double], count: Int, rate: Double) -> Self? {
+        guard let low = intervals.min(), let high = intervals.max(), low > 0, high.isFinite,
+              rate.isFinite, rate > 0 else { return nil }
+        let count = Double(count)
         return Self(
             samples: intervals.count,
             seconds: (low * count) ... (high * count),
@@ -82,11 +87,15 @@ struct ShotRenderEstimate {
     }
 
     var description: String {
+        description(for: "this batch", sample: samples == 1 ? "take" : "takes")
+    }
+
+    func description(for work: String, sample: String) -> String {
         let time = Int(ceil(seconds.lowerBound / 60)) ... Int(ceil(seconds.upperBound / 60))
         let lower = String(time.lowerBound)
         let minutes = time.lowerBound == time.upperBound ? lower : lower + "–" + String(time.upperBound)
         let low = StudioMoney.format(dollars.lowerBound), high = StudioMoney.format(dollars.upperBound)
-        return "About \(minutes) min · \(low == high ? low : low + "–" + high) for this batch, based on "
-            + "\(samples) comparable \(samples == 1 ? "take" : "takes") on this lease."
+        return "About \(minutes) min · \(low == high ? low : low + "–" + high) for \(work), based on "
+            + "\(samples) comparable \(sample) on this lease."
     }
 }

@@ -29,6 +29,9 @@ public struct SceneCut: Sendable {
         }
 
         public let range: CMTimeRange
+        public var finishStatus: String?
+        /// The unprocessed take size used to quote another finish of this placement.
+        public var originalSize: CGSize?
         public let issue: String?
         public let frameCount: Int
         public let inFrame: Int
@@ -50,6 +53,7 @@ public struct SceneCut: Sendable {
             self.id = id
             self.name = name
             self.source = source
+            originalSize = source?.size
             self.range = range
             duration = range.duration
             self.issue = issue
@@ -62,23 +66,39 @@ public struct SceneCut: Sendable {
     public let name: String
     public let size: CGSize
     public let frameDuration: CMTime
+    /// Output cadence can increase after interpolation. Cut boundaries keep the editor's frame grid.
+    let editFrameDuration: CMTime
     public let placements: [Placement]
     public let duration: CMTime
 
     public func withCanvas(_ size: CGSize) -> SceneCut {
-        SceneCut(name: name, size: size, frameDuration: frameDuration, placements: placements)
+        SceneCut(
+            name: name,
+            size: size,
+            frameDuration: frameDuration,
+            editFrameDuration: editFrameDuration,
+            placements: placements
+        )
     }
 
-    public init(name: String, size: CGSize, frameDuration: CMTime, placements: [Placement]) {
+    public init(
+        name: String,
+        size: CGSize,
+        frameDuration: CMTime,
+        editFrameDuration: CMTime? = nil,
+        placements: [Placement]
+    ) {
         self.name = name
         self.size = size
         self.frameDuration = frameDuration
+        let grid = editFrameDuration ?? frameDuration
+        self.editFrameDuration = grid
         var cursor = CMTime.zero
         self.placements = placements.map { placement in
             var entry = placement
             entry.offset = cursor
-            let frames = max(1, (entry.range.duration.seconds / frameDuration.seconds).rounded())
-            entry.duration = CMTimeMultiplyByFloat64(frameDuration, multiplier: frames)
+            let frames = max(1, (entry.range.duration.seconds / grid.seconds).rounded())
+            entry.duration = CMTimeMultiplyByFloat64(grid, multiplier: frames)
             cursor = CMTimeAdd(cursor, entry.duration)
             return entry
         }

@@ -497,7 +497,8 @@ actor CockpitRentalWire: HTTPTransport {
         let total = try #require(request.value(forHTTPHeaderField: "X-Input-Bytes").flatMap(Int.init))
         let end = try offset + #require(request.httpBody).count
         if end < total { return json(#"{"received":\#(end)}"#) }
-        return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).safetensors"}"#)
+        let ext = request.value(forHTTPHeaderField: "X-Input-Format") ?? "safetensors"
+        return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).\#(ext)"}"#)
     }
 
     private func action(_ body: JSONObject?) -> HTTPResponse {

@@ -241,25 +241,30 @@ def admit_take_input(guard, headers, uptime):
 
 def install_take_chunk(headers, chunk, comfy):
     """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
-    roles = {"adapter": ("loras", ".safetensors"),
-             "refmod": ("refmods", ".safetensors"),
-             "refpack": ("refpacks/references", ".references.safetensors")}
+    roles = {"adapter": ("models/loras", ".safetensors"),
+             "refmod": ("models/refmods", ".safetensors"),
+             "refpack": ("models/refpacks/references", ".references.safetensors")}
     role = headers.get("X-Input-Role")
+    extension = headers.get("X-Input-Format")
+    if role in ("source", "placement") and extension in ("mov", "mp4"):
+        roles[role] = ("input", "." + extension)
+    elif role == "dialogue" and extension == "wav":
+        roles[role] = ("input", ".wav")
     digest = headers.get("X-Input-Digest", "")
     offset = int(headers.get("X-Input-Offset", "-1"))
     total = int(headers.get("X-Input-Bytes", "-1"))
     end = offset + len(chunk)
     if (role not in roles or not re.fullmatch(r"[a-f0-9]{64}", digest)
             or not (0 <= offset < end <= total)):
-        raise ValueError("Invalid frozen model chunk")
+        raise ValueError("Invalid frozen input chunk")
     group, suffix = roles[role]
     name = "conceptstudio/" + digest + suffix
-    destination = comfy / "models" / group / name
+    destination = comfy / group / name
     destination.parent.mkdir(parents=True, exist_ok=True)
     stage = destination.with_name("." + digest + ".part")
     with stage.open("wb" if offset == 0 else "ab") as stream:
         if stream.tell() != offset:
-            raise ValueError("Unexpected model chunk offset")
+            raise ValueError("Unexpected input chunk offset")
         stream.write(chunk)
     reply = {"received": end}
     if end == total:
@@ -269,7 +274,7 @@ def install_take_chunk(headers, chunk, comfy):
                 checksum.update(data)
         if checksum.hexdigest() != digest:
             stage.unlink()
-            raise ValueError("Frozen model digest mismatch")
+            raise ValueError("Frozen input digest mismatch")
         stage.replace(destination)
         reply.update(name=name, digest=digest)
     return reply

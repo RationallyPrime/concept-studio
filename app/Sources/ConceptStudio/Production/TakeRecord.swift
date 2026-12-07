@@ -25,9 +25,13 @@ struct TakeMedia: Codable, Equatable {
     let audioTracks: Int
 
     func covers(request: TakeRequest) -> Bool {
-        guard frameCount == request.expectedFrameCount, presentationTimes.count == frameCount,
-              let first = presentationTimes.first, request.fps > 0 else { return false }
-        let rate = Double(request.fps)
+        guard let first = presentationTimes.first else { return false }
+        return matchesClock(count: request.expectedFrameCount, fps: request.fps, startingAt: first)
+    }
+
+    func matchesClock(count: Int, fps: Int, startingAt first: Double = 0) -> Bool {
+        guard count > 0, frameCount == count, presentationTimes.count == count, fps > 0 else { return false }
+        let rate = Double(fps)
         let tolerance = 0.001 // Allow millisecond rounding from a coarse container timescale.
         return abs(durationSeconds - Double(frameCount) / rate) <= tolerance &&
             presentationTimes.enumerated().allSatisfy { index, pts in
@@ -74,6 +78,7 @@ struct TakeExecution: Codable {
     var queuedAt = Date()
     /// Mac wall clock at the point beyond which a paid submit cannot safely be repeated.
     var submittedAt: Date?
+    var outputWasCached: Bool?
     var remoteStartedAt: Date?
     var remoteFinishedAt: Date?
     var observedCompletionAt: Date?
@@ -90,10 +95,14 @@ struct TakeExecution: Codable {
 }
 
 extension TakeExecution {
-    mutating func readTimes(from history: JSONObject) {
+    mutating func readHistory(_ history: JSONObject, outputNode: String) {
         for row in history["status"]?.objectValue?["messages"]?.arrayValue ?? [] {
             guard let entry = row.arrayValue, let name = entry.first?.stringValue,
-                  let millis = entry.last?.objectValue?["timestamp"]?.doubleValue, millis > 0 else { continue }
+                  let event = entry.last?.objectValue else { continue }
+            if name == "execution_cached", let nodes = event["nodes"]?.arrayValue {
+                outputWasCached = nodes.contains(.string(outputNode))
+            }
+            guard let millis = event["timestamp"]?.doubleValue, millis > 0 else { continue }
             let time = Date(timeIntervalSince1970: millis / 1000)
             switch name {
             case "execution_start": remoteStartedAt = time
@@ -106,6 +115,7 @@ extension TakeExecution {
 
 struct TakeCost: Codable {
     var currency = "USD"
+    var operationQuote: ProductionOperationQuote?
     var approvedHourlyRate: Double?
     var appliedJobCap: Double?
     var authorizedCeiling: Double?
@@ -120,8 +130,10 @@ struct TakeRecord: Codable, Identifiable {
     let takeID: UUID
     let shotID: String
     let sceneRevision: Int
+    var finish: SceneFinish?
     var origin = "render"
     var parentTakeID: UUID?
+    var repair: TakeRepair?
     let jobID: UUID
     var request: TakeRequest
     var inputs: [TakeInput]
@@ -156,13 +168,31 @@ extension ProductionProject {
         return folder
     }
 
+    func finishFolder(sceneID: String, id: UUID) throws -> URL {
+        let path = "scenes/\(sceneID)/finishes/\(id.uuidString)"
+        guard scenes.contains(where: { $0.id == sceneID }),
+              let folder = ReferenceAssetPaths.confinedURL(relativePath: path, in: directory, requireExisting: false)
+        else { throw StudioError.message("Restore the scene that owns this finish.") }
+        return folder
+    }
+
+    func attempt(_ saved: TakeRecord, sceneID: String) throws -> TakeRecord {
+        try saved.finish == nil ? take(sceneID: sceneID, shotID: saved.shotID, id: saved.id)
+            : finish(sceneID: sceneID, id: saved.id)
+    }
+
+    func attemptFolder(_ take: TakeRecord, sceneID: String) throws -> URL {
+        try take.finish == nil ? takeFolder(sceneID: sceneID, shotID: take.shotID, id: take.id)
+            : finishFolder(sceneID: sceneID, id: take.id)
+    }
+
     func saveTake(_ take: TakeRecord, sceneID: String) throws {
-        let folder = try takeFolder(sceneID: sceneID, shotID: take.shotID, id: take.takeID)
+        let folder = try attemptFolder(take, sceneID: sceneID)
         try write(take, in: folder)
     }
 
     func publishNewTake(_ take: TakeRecord, sceneID: String) throws -> URL {
-        let folder = try takeFolder(sceneID: sceneID, shotID: take.shotID, id: take.id)
+        let folder = try attemptFolder(take, sceneID: sceneID)
         let stage = folder.deletingLastPathComponent().appendingPathComponent(".new-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: stage) }
         try write(take, in: stage)
@@ -173,18 +203,38 @@ extension ProductionProject {
     private func write(_ take: TakeRecord, in url: URL) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .secondsSince1970
-        try AtomicFile.write(encoder.encode(take), to: url.appendingPathComponent("take.json"))
+        try AtomicFile.write(
+            encoder.encode(take),
+            to: url.appendingPathComponent(take.finish == nil ? "take.json" : "finish.json")
+        )
     }
 
     func take(sceneID: String, shotID: String, id: UUID) throws -> TakeRecord {
         let folder = try takeFolder(sceneID: sceneID, shotID: shotID, id: id)
+        return try readAttempt(folder: folder, id: id, shotID: shotID, finish: false)
+    }
+
+    func finish(sceneID: String, id: UUID) throws -> TakeRecord {
+        try readAttempt(folder: finishFolder(sceneID: sceneID, id: id), id: id, shotID: nil, finish: true)
+    }
+
+    func finishes(sceneID: String) throws -> [TakeRecord] {
+        let folder = try finishFolder(sceneID: sceneID, id: UUID()).deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return try names.compactMap(UUID.init(uuidString:)).map { try finish(sceneID: sceneID, id: $0) }
+            .sorted { ($0.execution.queuedAt, $0.id.uuidString) < ($1.execution.queuedAt, $1.id.uuidString) }
+    }
+
+    private func readAttempt(folder: URL, id: UUID, shotID: String?, finish: Bool) throws -> TakeRecord {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         let take = try decoder.decode(
             TakeRecord.self,
-            from: Data(contentsOf: folder.appendingPathComponent("take.json"))
+            from: Data(contentsOf: folder.appendingPathComponent(finish ? "finish.json" : "take.json"))
         )
-        guard take.version == 1, take.takeID == id, take.shotID == shotID, take.jobID == id else {
+        guard take.version == 1, take.takeID == id, shotID == nil || take.shotID == shotID, take.jobID == id,
+              (take.finish != nil) == finish else {
             throw StudioError.message("This take receipt does not match its shot.")
         }
         return take

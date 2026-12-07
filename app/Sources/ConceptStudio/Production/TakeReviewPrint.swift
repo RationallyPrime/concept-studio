@@ -61,7 +61,15 @@ struct TakeSettingsDetails: View {
         let controls = take.request.controls
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
             row("Recipe", "\(take.request.recipeID.title) v\(take.request.recipeVersion)")
-            row("Stage", take.request.stage.rawValue)
+            if let repair = take.repair {
+                row("Repair", repair.title)
+                row("Parent take", take.parentTakeID?.uuidString ?? "")
+                row("Marked frames", "\(repair.frames.lowerBound)–\(repair.frames.upperBound - 1)")
+                row("Parent SHA-256", repair.sourceDigest)
+                if let region = repair.region {
+                    row("Region", "\(region.x), \(region.y) · \(region.width) × \(region.height) source pixels")
+                }
+            } else { row("Stage", take.request.stage.rawValue) }
             row("Branches", take.request.branches.map(\.rawValue).sorted().joined(separator: ", "))
             if let seconds = take.request.requestedSeconds {
                 row("Requested duration", "\(seconds.formatted()) s")

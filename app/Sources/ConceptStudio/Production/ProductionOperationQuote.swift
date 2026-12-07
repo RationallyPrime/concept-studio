@@ -1,0 +1,85 @@
+import ConceptCore
+import Foundation
+
+/// A repair or finish can use only the render lease on which its capabilities and price were reviewed.
+struct ProductionOperationQuote: Codable, Equatable {
+    let podID: String
+    let lease: UUID
+    let hourlyRate: Double
+    let budget: Double
+}
+
+extension ProductionOperationQuote {
+    @MainActor init?(rental: CockpitPodRental) {
+        guard let endpoint = rental.readyURL, rental.readyForManagedRender(endpoint),
+              let receipt = rental.receipt, let id = receipt.id, let policy = receipt.protection,
+              let nonce = policy.controlNonce, receipt.approvedRate > 0, receipt.approvedRate.isFinite,
+              !receipt.stopped, receipt.stopAwaitingReadback != true else { return nil }
+        let cap = min(rental.spendingLimit, rental.effectiveSpendingLimit(for: id, policy: policy))
+        guard cap.isFinite, cap > (receipt.observedSpendUSD ?? 0) else { return nil }
+        podID = id
+        lease = nonce
+        hourlyRate = receipt.approvedRate
+        budget = cap
+    }
+
+    var description: String {
+        description(estimate: nil)
+    }
+
+    func description(estimate: ShotRenderEstimate?) -> String {
+        let duration = estimate.map { $0.description(
+            for: "this placement",
+            sample: $0.samples == 1 ? "finish" : "finishes"
+        ) }
+            ?? "Job duration is unmeasured."
+        return "\(StudioMoney.perHour(hourlyRate)) on the current GPU. Total GPU spending ceiling "
+            + "\(StudioMoney.format(budget)), including spend so far. " + duration + " Storage is separate."
+    }
+}
+
+extension TakeRecord {
+    var operationTitle: String? {
+        repair?.title ?? finish?.title
+    }
+
+    @MainActor func requireQuotedLease(_ rental: CockpitPodRental?) throws {
+        guard operationTitle != nil else { return }
+        guard let quote = cost.operationQuote, let rental, let current = ProductionOperationQuote(rental: rental),
+              quote == current else {
+            throw StudioError
+                .message("The approved pod, price or ceiling changed. Review a fresh quote in the project.")
+        }
+    }
+
+    func accepts(_ media: TakeMedia) -> Bool {
+        if let repair { return repair.accepts(media) }
+        if let finish { return finish.accepts(media) }
+        return request.recipeID != .longTake || media.covers(request: request)
+    }
+}
+
+extension StudioSession {
+    func queueProductionOperation(
+        _ original: TakeRecord, sceneID: String, in project: ProductionProject,
+        quote: ProductionOperationQuote, transport: URLSession = .shared
+    ) async throws {
+        var take = original
+        guard !demoMode, compute.store.failure == nil, take.operationTitle != nil,
+              let endpoint = compute.rental.readyURL else {
+            throw StudioError.message("Review and approve a render pod in Compute first.")
+        }
+        take.cost.operationQuote = quote
+        take.cost.quoteBasis = take.cost.quoteBasis ?? quote.description
+        try take.requireQuotedLease(compute.rental)
+        let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
+        try await client.checkProductionGraph(take)
+        try Task.checkCancellation()
+        try take.requireQuotedLease(compute.rental)
+        guard compute.jobs.permitsDispatch(quote.podID, nil) else {
+            throw StudioError.message("Resolve the active rental in Compute before queueing.")
+        }
+        try compute.jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: quote.budget)
+        compute.jobs.ready()
+    }
+}

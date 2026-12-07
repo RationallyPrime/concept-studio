@@ -100,3 +100,21 @@ def test_app_inputs_exist(registry, node_id):
                 selector,
                 choice,
             )
+
+
+@pytest.mark.parametrize(
+    ("kind", "required", "output_types"),
+    [
+        ("StudioLoadTake", {"source"}, ["IMAGE", "STRING"]),
+        ("StudioSaveRepair", {"source", "images"}, []),
+        ("StudioRepairDialogue", {"source", "audio", "first_frame", "end_frame"}, []),
+        ("StudioInterpolatePlacement", {"source", "model_name", "multiplier"}, []),
+        ("StudioUpscalePlacement", {"source", "scale"}, []),
+    ],
+)
+def test_image_registers_production_operations(registry, kind, required, output_types):
+    node = registry[kind]
+    assert node["python_module"] == "custom_nodes.ComfyUI-MMH3-ClipLoops"
+    assert required == node["input"]["required"].keys()
+    assert node["output"] == output_types
+    assert node["output_node"] is (not output_types)

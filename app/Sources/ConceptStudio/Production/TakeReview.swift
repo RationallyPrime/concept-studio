@@ -7,6 +7,10 @@ struct TakeReview: View {
     let scene: PrevisScene
     let shot: Shot
     let takes: [TakeRecord]
+    @State private var refreshedTakes: [TakeRecord]?
+    @State private var repairing = false
+    @State private var retry: TakeRecord?
+    @State private var requestedChild: UUID?
     let selectedTakeID: UUID
     let onClose: () -> Void
     let onChoose: (UUID) -> Void
@@ -60,6 +64,11 @@ struct TakeReview: View {
                 Text("Marked frames \(clock.marked.lowerBound)–\(clock.marked.upperBound - 1)")
                     .monospacedDigit().foregroundStyle(InstantPrint.frameMuted)
                 Spacer()
+                Button("Repair…") {
+                    retry = nil
+                    clock.scrub(to: clock.marked.lowerBound)
+                    repairing = true
+                }.disabled(current == nil)
                 Button("Original settings") { inspecting = true }.disabled(current == nil)
                     .popover(isPresented: $inspecting) {
                         if let current {
@@ -95,7 +104,20 @@ struct TakeReview: View {
             return .handled
         }
         .onAppear { open(); focused = true }
-        .onChange(of: [aID, bID]) { rebuildPair() }
+        .onChange(of: session.compute.jobs.records) { _, _ in refresh() }
+        .sheet(isPresented: $repairing) {
+            if let current {
+                TakeRepairSheet(
+                    session: session, project: project, sceneID: scene.id, parent: current,
+                    frames: retry?.repair?.frames ?? clock.marked,
+                    retry: retry, queued: { requestedChild = $0; refresh() },
+                    openCompute: { onClose(); session.workspace = .compute }
+                )
+            }
+        }
+        .onChange(of: [aID, bID]) {
+            if clock.reels.map(\.id) != [aID, bID].compactMap(\.self) { rebuildPair() }
+        }
         .onDisappear { preparation?.cancel(); clock.pause() }
         .alert("Replace the chosen take?", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } }
@@ -108,7 +130,9 @@ struct TakeReview: View {
     }
 
     private var playable: [TakeRecord] {
-        takes.filter { $0.shotID == shot.id && $0.playableOutput != nil }
+        (refreshedTakes ?? takes).filter {
+            $0.shotID == shot.id && $0.execution.state == .done && $0.playableOutput != nil
+        }
     }
 
     private var current: TakeRecord? {
@@ -116,7 +140,7 @@ struct TakeReview: View {
     }
 
     private func title(_ id: UUID?) -> String {
-        takes.firstIndex(where: { $0.takeID == id }).map { "Take \($0 + 1)" } ?? "take"
+        (refreshedTakes ?? takes).firstIndex(where: { $0.takeID == id }).map { "Take \($0 + 1)" } ?? "take"
     }
 
     private func takePicker(_ slot: String, selection: Binding<UUID?>, other: UUID?) -> some View {
@@ -181,6 +205,19 @@ struct TakeReview: View {
         do {
             chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
         } catch { session.errorMessage = StudioSession.describe(error) }
+        if let selected = takes.first(where: { $0.id == selectedTakeID }), let repair = selected.repair,
+           let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
+            if selected.execution.state == .failed {
+                aID = parent.id
+                clock.selected = parent.id
+                rebuildPair()
+                clock.scrub(to: repair.frames.lowerBound)
+                retry = selected
+                repairing = true
+                return
+            }
+            if compareRepair(selected) { return }
+        }
         let ids = playable.map(\.takeID)
         clock.selected = ids.contains(selectedTakeID) ? selectedTakeID : ids.first
         aID = ids.first(where: { $0 == chosen }) ?? ids.first
@@ -188,17 +225,36 @@ struct TakeReview: View {
         rebuildPair()
     }
 
+    private func refresh() {
+        do {
+            refreshedTakes = try project.takes(sceneID: scene.id, shotID: shot.id)
+            if let child = playable.first(where: { $0.id == requestedChild }), compareRepair(child) {
+                requestedChild = nil
+            }
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    private func compareRepair(_ child: TakeRecord) -> Bool {
+        guard let repair = child.repair, let parent = reel(child.parentTakeID), let repaired = reel(child.id)
+        else { return false }
+        aID = parent.id
+        bID = repaired.id
+        clock.compareRepair(parent: parent, child: repaired, frames: repair.frames, plannedFrames: shot.frameCount)
+        return true
+    }
+
+    private func reel(_ id: UUID?) -> TakeReviewClock.Reel? {
+        guard let id, let take = playable.first(where: { $0.takeID == id }),
+              let output = take.playableOutput, let media = output.media,
+              let timing = TakeReviewTiming(media: media) else { return nil }
+        do {
+            let url = try project.reviewMovieURL(output, sceneID: scene.id, shotID: shot.id, takeID: id)
+            return .init(id: id, url: url, timing: timing, audioTracks: media.audioTracks)
+        } catch { session.errorMessage = StudioSession.describe(error); return nil }
+    }
+
     private func rebuildPair() {
-        let reels = [aID, bID].compactMap { id -> TakeReviewClock.Reel? in
-            guard let id, let take = playable.first(where: { $0.takeID == id }),
-                  let output = take.playableOutput, let media = output.media,
-                  let timing = TakeReviewTiming(media: media) else { return nil }
-            do {
-                let url = try project.reviewMovieURL(output, sceneID: scene.id, shotID: shot.id, takeID: id)
-                return .init(id: id, url: url, timing: timing, audioTracks: media.audioTracks)
-            } catch { session.errorMessage = StudioSession.describe(error); return nil }
-        }
-        clock.configure(reels, plannedFrames: shot.frameCount)
+        clock.configure([aID, bID].compactMap { reel($0) }, plannedFrames: shot.frameCount)
     }
 
     private func choose() {

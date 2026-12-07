@@ -26,7 +26,7 @@ struct TakeRenderer {
     }
 
     func submit(_ original: TakeRecord, rental: CockpitPodRental?, approve: () async throws -> Void) async throws {
-        var take = try project.take(sceneID: sceneID, shotID: original.shotID, id: original.id)
+        var take = try project.attempt(original, sceneID: sceneID)
         guard take.execution.state == .waiting, take.execution.submittedAt == nil,
               let admission = jobs.records.first(where: { $0.id == take.id }), admission.state == .preparing else {
             throw StudioError.message("Check the existing attempt in Compute before submitting.")
@@ -40,6 +40,15 @@ struct TakeRenderer {
             take.cost.approvedHourlyRate = rental?.receipt?.approvedRate
             take.cost.authorizedCeiling = admission.ceiling
             try project.saveTake(take, sceneID: sceneID)
+            try take.requireQuotedLease(rental)
+            if take.operationTitle != nil {
+                guard let quote = take.cost.operationQuote, quote.podID == admission.podID,
+                      let ceiling = admission.ceiling, ceiling <= quote.budget,
+                      rental?.readyURL == endpoint, admission.externalEndpoint == nil else {
+                    throw StudioError.message("Review this job’s pod and ceiling in Compute.")
+                }
+                try await client.checkProductionGraph(take)
+            }
             try await approve()
             try Task.checkCancellation()
             let graph = try await stagedGraph(for: &take, rental: rental)
@@ -52,12 +61,13 @@ struct TakeRenderer {
                   jobs.permitsDispatch(admission.podID, admission.externalEndpoint) else {
                 throw StudioError.message("The approved Compute job changed during staging.")
             }
+            try take.requireQuotedLease(rental)
             if let rental {
                 guard rental.readyForManagedRender(endpoint), rental.receipt?.id == admission.podID else {
                     throw StudioError.message("The approved render lease changed during staging.")
                 }
             }
-            let url = try project.takeFolder(sceneID: sceneID, shotID: take.shotID, id: take.id)
+            let url = try project.attemptFolder(take, sceneID: sceneID)
                 .appendingPathComponent("submitted.json")
             try AtomicFile.write(CockpitComfyClient.body(graph: graph, clientID: take.id), to: url)
             body = try Data(contentsOf: url)
@@ -96,7 +106,7 @@ struct TakeRenderer {
     }
 
     func resume(_ original: TakeRecord) async throws {
-        var take = try project.take(sceneID: sceneID, shotID: original.shotID, id: original.id)
+        var take = try project.attempt(original, sceneID: sceneID)
         guard take.execution.server == endpoint, take.execution.submittedAt != nil else {
             throw StudioError.message("Check the take on its original ComfyUI server.")
         }
@@ -125,7 +135,7 @@ struct TakeRenderer {
             let (result, history) = try await client.reportedHistory(
                 promptID: id, outputNode: take.request.stage.outputNodeID, keepStageOutputs: true, production: true
             )
-            if let history { take.execution.readTimes(from: history) }
+            if let history { take.execution.readHistory(history, outputNode: take.request.stage.outputNodeID) }
             switch result {
             case .pending:
                 if take.execution.state != .running,
@@ -188,7 +198,7 @@ struct TakeRenderer {
         if take.execution.observedCompletionAt == nil { take.execution.observedCompletionAt = Date() }
         try project.saveTake(take, sceneID: sceneID)
         try jobs.update(take.id, state: .collecting, detail: "Collecting the original take.")
-        let folder = try project.takeFolder(sceneID: sceneID, shotID: take.shotID, id: take.id)
+        let folder = try project.attemptFolder(take, sceneID: sceneID)
             .appendingPathComponent("outputs")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (index, file) in files.enumerated() {
@@ -214,8 +224,7 @@ struct TakeRenderer {
             let role: TakeOutput.Role = if failure != nil {
                 .partial
             } else if isMovie {
-                index == 0 && media != nil && (take.request.recipeID != .longTake ||
-                    media?.covers(request: take.request) == true) ? .playable : .movie
+                index == 0 && media.map { take.accepts($0) } == true ? .playable : .movie
             } else if ["wav", "flac", "mp3"].contains(ext) {
                 .audio
             } else if ["json", "txt"].contains(ext) {
@@ -242,7 +251,8 @@ struct TakeRenderer {
         let missing = take.request.recipeID == .longTake
             ? "The Long take did not deliver one continuous movie at the requested frame count and timing."
             : "The movie has no readable video frames."
-        let reason = failure ?? (take.playableOutput == nil ? missing : nil)
+        let mismatch = take.operationTitle.map { $0 + " did not deliver the approved media dimensions and timing." }
+        let reason = failure ?? (take.playableOutput == nil ? (mismatch ?? missing) : nil)
         try finish(&take, failure: reason)
     }
 }
