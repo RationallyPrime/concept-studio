@@ -321,10 +321,12 @@ After a confirmed stop, show its receipt and storage even if the next job is wai
 
 ## Delivery slices
 
-Keep P1–P6 in the requested order. P1 delivers reusable assets and scenes without needing
-a rental. P2 removes competing billing paths before P3 adds render entry points.
-P4 establishes the exact cut that P5 can be paid to finish. P6 removes an expensive swap
-after both individual image paths work. Sizes are relative engineering estimates.
+Keep P1–P6 in the requested order, with P4.5 (added on the owner's 2026-12-07 decision)
+between P4 and P5. P1 delivers reusable assets and scenes without needing a rental. P2
+removes competing billing paths before P3 adds render entry points. P4 establishes the
+exact cut that P5 can be paid to finish. P4.5 moves the render nodes and the render image
+into this repository, so P5's repair and finishing nodes are built here from the start.
+P6 removes an expensive swap after both individual image paths work. Sizes are relative engineering estimates.
 
 ### P1 — Shell, production folders and Cast & World (L)
 
@@ -662,6 +664,75 @@ settings before export; report an unavailable codec through the single failure p
 Do the file-grant acceptance from a signed sandboxed app. A temp-folder test cannot
 establish that a chosen export folder can be reopened on the user's Mac.
 
+### P4.5 — Render nodes and render image in this repository (L)
+
+**Why.** The owner decided on 2026-12-07 that all render node code the app depends on moves
+into this repository, which becomes its only home (open decision 4). Today the app's render
+pod (template `9c1fsdxfq5`, `CockpitPodRentalProvider.swift:5`) boots `boot-v2.sh` from
+the owner's private Hugging Face pod kit. That script applies the ClipLoops cockpit pack
+from a kit overlay built from the private prime-studios repository
+(`environments/custom_nodes/ComfyUI-MMH3-ClipLoops`: `cockpit.py`, `frozen.py`,
+`takes.py` hold the Long take and frozen hand-over) and moves ComfyUI-H3Forge to
+`3179e04` (its window and overlap engine is mainly `h3forge/context.py`). If that step
+fails, the image's older `23035a4` stays and a one take blends its overlaps. Nobody without
+access to the private kit can boot the app's render pod. The copy of the pack in
+fourth-wing-comfy is an old version and is not a source.
+
+**User result.** Renders, Long takes included, run on an image built from this repository
+and published by its own release process. A user's own RunPod account can boot it with
+no private repository. The same Clip or Long take request renders the same way as on the
+kit pod. Compute names the render image and digest in the rental receipt.
+
+**Import.** Copy, not reimplement:
+
+- **ComfyUI-H3Forge** at `3179e04`, the revision pods run today. It is Apache-2.0: keep
+  its LICENSE and attribution and record the source commit. It includes the masked
+  interval renoise nodes P5 needs.
+- **ClipLoops** at a recorded prime-studios commit. Bring the nodes the app's graph uses
+  (`MMH3*` in `Resources/Cockpit/fixed-graph.json`), the modules they import, their web
+  extension and their tests (`test_frozen_hand_over.py`, `test_long_take_handoff.py`
+  and the other `test_cockpit_*` files in prime-studios `tests/`). Compare the import
+  with the kit overlay pods run (`h3-cockpit-nodes-20261203c`) and list every difference.
+- Keep pack directory names, Python module names, node class names and input names
+  unchanged, so the app's graph, `station-fields.json` and existing take receipts stay
+  valid.
+- **Screen before publishing.** This repository is public and prime-studios is private.
+  No keys, tokens, personal paths or project canon (Fourth Wing material, `pipeline/canon`)
+  come across. API keys stay environment-supplied. Report what was left out and why.
+
+Third-party packs the graph needs (rgthree, LoRA Manager, KJNodes, VideoHelperSuite, the
+H3 int8 backend and the Fun ControlNet nodes), ComfyUI itself and the models stay
+external. The image installs each at a pinned revision or digest, recorded in
+`pod/images/README.md` with its licence. Model downloads use public sources or the user's
+own Hugging Face account. The kit's `weights-manifest.json` and `boot-v2.sh` in
+prime-studios `environments/pod-kit` are the reference for what a render pod needs. A
+weight available only from the private kit is an owner question, not a silent substitute.
+
+**Image and template.** Add `pod/images/Dockerfile.render`: ComfyUI, the in-repo packs,
+the pinned third-party packs and the pod watchdog with P3's `/take-input`. Follow the base
+image's rules: every pin explained, nothing secret at build time, caches off. CI builds and
+lints it like the other images. Publishing the image and creating the RunPod template are
+owner-approved steps. `CockpitPodInventory.templateID` and the boot-command check move to
+the new template only after acceptance; until then the kit template stays.
+
+**Behaviour tests.** Run the imported H3Forge and ClipLoops tests in CI with ruff and the
+pinned Python. Add a contract test: every node type in the fixed graph is provided by an
+in-repo pack or a pinned third-party pack, and every app-driven input name exists on the
+in-repo node that receives it.
+
+**Acceptance.** With the owner's approval of GPU, rate and cap, render one Clip and one
+Long take with the same seed on the kit template and on the new template. Compare frames,
+audio and timing, and step the Long take's window hand-overs. Then freeze the originals
+with a pointer to this repository: the ClipLoops directory in prime-studios and the
+ComfyUI-H3Forge README. Archiving the H3Forge repository, and switching the owner's own
+kit pods to install from here, are separate owner steps.
+
+**Risks.** ClipLoops imports ComfyUI internals (`comfy_extras.nodes_minimax_h3`,
+`comfy.nested_tensor`), so the ComfyUI pin must match what the kit runs. Its writer and
+GPT Image nodes call external services. The kit applies overlays at boot, so what pods run
+may differ from either source repository; the overlay comparison is what establishes the
+starting point.
+
 ### P5 — Repair a take and finish the cut on the pod (L)
 
 **User result and screens.** In Take review mark I and O, then choose **Repair span**,
@@ -700,8 +771,10 @@ pod. Keep these node/workflow changes remote. `GPU/GPUWorkspace+Upscale.swift:66
 `pod/docs/POD-SPEC.md:962–969`, `H3CockpitGraph.swift:322–338`.
 
 **Pin dependency.** The owner-supplied build constraint is that masked interval renoise
-needs H3Forge nodes newer than the pod kit's pinned commit. The kit pin and the candidate
-SHA are not established by this worktree. The checked-in graph's H3Forge guidance node
+needs H3Forge nodes newer than the pod kit's pinned commit. Found 2026-12-07: the kit's
+boot script already installs H3Forge `3179e04`, which contains the renoise nodes
+(`fb186b9`); the image snapshot's `23035a4` is only the fallback. After P4.5 the nodes
+are in this repository at that revision. The checked-in graph's H3Forge guidance node
 is visible at `Resources/Cockpit/fixed-graph.json:528–536`; it cannot establish support
 for masked interval repair. At build time identify both kit revisions, confirm the actual
 node signatures on the installed image, and show the owner the graph compatibility and
@@ -822,3 +895,10 @@ the minimum window and the default size during each slice's screen walkthrough.
    proceed. I recommend qualifying the candidate with the existing Clip and Long take plus
    a masked interval comparison, recording the old and candidate revisions, and asking
    the owner to approve that exact pin change before it reaches the pod kit.
+   *Found 2026-12-07:* the kit's boot script already moves H3Forge to `3179e04`, which
+   contains the renoise nodes; P4.5 imports that revision, so pods keep the runtime they
+   have today.
+4. **Where does the render node code live?** *Decided by the owner, 2026-12-07: "So we need
+   to port all relevant code from both H3 Forge and Prime Studios to our concept studio
+   repository", then "Yes, one home" to making this repository the only place that code
+   changes.* The originals are frozen with a pointer here. Delivered by P4.5.
