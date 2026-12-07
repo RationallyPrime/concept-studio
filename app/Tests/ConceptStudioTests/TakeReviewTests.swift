@@ -1,6 +1,5 @@
 import AVFoundation
 @testable import ConceptStudio
-import ImageIO
 import PrevisCore
 import Testing
 
@@ -112,39 +111,21 @@ struct TakeReviewTests {
         let asset = AVURLAsset(url: url)
         let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
         let reader = try AVAssetReader(asset: asset)
-        // Decode the JPEG presentation sample with ImageIO, without allocating a VideoToolbox surface.
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        ])
         reader.add(output)
         try #require(reader.startReading())
         defer { reader.cancelReading() }
         while let sample = output.copyNextSampleBuffer() {
-            guard CMSampleBufferGetNumSamples(sample) > 0,
-                  CMSampleBufferGetOutputPresentationTimeStamp(sample) == time,
-                  let block = CMSampleBufferGetDataBuffer(sample) else { continue }
-            var data = Data(count: CMBlockBufferGetDataLength(block))
-            let status = data.withUnsafeMutableBytes { target in
-                CMBlockBufferCopyDataBytes(
-                    block,
-                    atOffset: 0,
-                    dataLength: target.count,
-                    destination: target.baseAddress!
-                )
-            }
-            try #require(status == noErr)
-            let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
-            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-            let context = try #require(CGContext(
-                data: nil,
-                width: 64,
-                height: 32,
-                bitsPerComponent: 8,
-                bytesPerRow: 64,
-                space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGImageAlphaInfo.none.rawValue
-            ))
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 32))
-            let row = try #require(context.data?.assumingMemoryBound(to: UInt8.self)).advanced(by: 16 * 64)
-            return (0 ..< 4).reduce(0) { n, bit in n + (row[bit * 16 + 8] > 128 ? 1 << bit : 0) }
+            guard CMSampleBufferGetOutputPresentationTimeStamp(sample) == time,
+                  let pixels = sample.imageBuffer else { continue }
+            CVPixelBufferLockBaseAddress(pixels, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+            let base = try #require(CVPixelBufferGetBaseAddress(pixels)?.assumingMemoryBound(to: UInt8.self))
+            let row = base.advanced(by: 16 * CVPixelBufferGetBytesPerRow(pixels))
+            // BGRA: the green byte of each 16-pixel label block's centre column.
+            return (0 ..< 4).reduce(0) { n, bit in n + (row[(bit * 16 + 8) * 4 + 1] > 128 ? 1 << bit : 0) }
         }
         throw StudioError.message("The numbered movie has no frame at the selected timestamp.")
     }

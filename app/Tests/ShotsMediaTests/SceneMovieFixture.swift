@@ -2,7 +2,7 @@ import AVFoundation
 @testable import ShotsMedia
 import Testing
 
-/// Add a generated tone to the existing four-bit, frame-labelled JPEG movies without recompressing them.
+/// Add a generated tone to the existing four-bit, frame-labelled H.264 movies without recompressing them.
 /// Each frame's number also controls its amplitude, so decoded picture and sound can be compared at cuts.
 enum SceneMovieFixture {
     static let size = CGSize(width: 128, height: 96)
