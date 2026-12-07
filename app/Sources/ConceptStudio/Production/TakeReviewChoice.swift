@@ -79,7 +79,7 @@ extension ProductionProject {
     @MainActor func addToScene(shotID: ShotID, sceneID: SceneID) throws {
         try requireShot(shotID, in: sceneID)
         var edit = try edit(for: sceneID)
-        edit.placements.append(.init(placementID: UUID(), shotID: shotID))
+        edit.append(shotID: shotID)
         try AtomicFile.write(JSONEncoder().encode(edit), to: editURL(for: sceneID))
     }
 

@@ -1,55 +1,221 @@
+import AVKit
 import PrevisCore
+import ShotsMedia
 import SwiftUI
 
-/// P3 exposes the scene's persisted choice and placement order. Trimming and export belong to P4.
 struct ProductionEditView: View {
     let session: StudioSession
-    @State private var edit = SceneEdit()
-    @State private var movies: [ShotID: URL] = [:]
 
     var body: some View {
         if let project = session.production, let scene = session.sceneShots?.currentScene {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(scene.name).font(InstantPrint.display(size: 28))
-                    if edit.placements.isEmpty {
-                        Text("Choose a take on its Shot page, then add the shot to this scene.")
-                    } else {
-                        Text("In the scene").font(.headline)
-                        ForEach(edit.placements, id: \.placementID) { placement in
-                            if let shot = scene.shots.first(where: { $0.id == placement.shotID }) {
-                                card(shot, sceneID: scene.id)
-                            }
-                        }
-                    }
-                    let unplaced = scene.shots.filter { shot in !edit.placements.contains { $0.shotID == shot.id } }
-                    if !unplaced.isEmpty {
-                        Text("Available shots").font(.headline)
-                        ForEach(unplaced) { card($0, sceneID: scene.id) }
-                    }
-                }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            }.foregroundStyle(InstantPrint.frameItem).background(InstantPrint.frame)
-                .task(id: scene.id) {
-                    do {
-                        edit = try project.edit(for: scene.id)
-                        movies = try project.chosenMovies(for: scene.id, edit: edit)
-                    } catch { session.errorMessage = StudioSession.describe(error) }
+            SceneEditView(session: session, project: project, scene: scene)
+                .id(scene.id)
+        }
+    }
+}
+
+private struct SceneEditView: View {
+    let session: StudioSession
+    let project: ProductionProject
+    let scene: PrevisScene
+    @State private var edit: SceneEdit?
+    @State private var cut: SceneCut?
+    @State private var player = AVPlayer()
+    @State private var selection: UUID?
+    @State private var revision = 0
+    @State private var canvas: ShotCanvas?
+    @State private var mode = SceneExportMode.movie
+    @State private var codec = SceneCodec.proRes
+    @State private var showingExport = false
+    @State private var lastExport: URL?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 18) {
+                    SceneCutViewer(cut: cut, player: player)
+                    exportSettings.frame(width: 204)
                 }
+                .foregroundStyle(InstantPrint.frameText)
+                .padding(18).background(InstantPrint.frame)
+                .environment(\.colorScheme, .dark)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(scene.name).font(InstantPrint.display(size: 24)).accessibilityAddTraits(.isHeader)
+                            Text("Put the chosen takes in order, trim them, and export the finished scene.")
+                                .font(.callout).foregroundStyle(InstantPrint.inkSecondary)
+                        }
+                        Spacer()
+                        Menu("Add shot") {
+                            ForEach(scene.shots) { shot in
+                                Button(shot.name) { add(shot.id) }
+                            }
+                        }.fixedSize().disabled(edit == nil || scene.shots.isEmpty)
+                    }
+                    if let cut, !cut.placements.isEmpty {
+                        strip(cut)
+                        if let selected = cut.placements.first(where: { $0.id == selection }) {
+                            placementControls(selected, in: cut)
+                        }
+                    } else if cut != nil {
+                        Text("Add a shot to start the cut.").foregroundStyle(InstantPrint.inkSecondary)
+                    }
+                    if let lastExport {
+                        Button("Show \(lastExport.lastPathComponent) in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([lastExport])
+                        }.buttonStyle(.link)
+                    }
+                }
+                .foregroundStyle(InstantPrint.ink).padding(18)
+            }
+        }
+        .background(InstantPrint.ground).environment(\.colorScheme, .light)
+        .task(id: revision) { await reload() }
+        .onDisappear { player.pause() }
+        .sheet(isPresented: $showingExport) {
+            if let cut {
+                SceneExportSheet(session: session, cut: cut, mode: mode, codec: codec) { lastExport = $0 }
+            }
+        }
+        .preference(key: ShotPrimaryAction.self, value: .init(
+            title: "Export scene…", disabled: cut?.placements.isEmpty != false
+        ) {
+            player.pause()
+            showingExport = true
+        })
+    }
+
+    private var exportSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Export").font(.headline)
+            Picker("Format", selection: $mode) {
+                ForEach(SceneExportMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.radioGroup).labelsHidden()
+            if mode != .fcpxml {
+                Picker("Codec", selection: $codec) {
+                    ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }
+            Picker("Canvas", selection: $canvas) {
+                Text("First shot").tag(nil as ShotCanvas?)
+                ForEach(ShotCanvas.presets, id: \.self) { preset in
+                    Text("\(preset.width) × \(preset.height)").tag(Optional(preset))
+                }
+            }.onChange(of: canvas) { refresh() }
+            if let cut {
+                Text("\(Int(cut.size.width)) × \(Int(cut.size.height)) · \(FrameGrid.fps) fps")
+                    .font(.caption).foregroundStyle(InstantPrint.frameMuted).monospacedDigit()
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func strip(_ cut: SceneCut) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(Array(cut.placements.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        selection = item.id
+                        player.pause()
+                        player.seek(to: item.offset, toleranceBefore: .zero, toleranceAfter: .zero)
+                    } label: {
+                        ScenePlacementCard(item: item, ordinal: index + 1, selected: item.id == selection)
+                    }.buttonStyle(.plain)
+                        .draggable(item.id.uuidString)
+                        .dropDestination(for: String.self) { strings, _ in
+                            guard let value = strings.first, let id = UUID(uuidString: value),
+                                  let edit, edit.placements.contains(where: { $0.placementID == id })
+                            else { return false }
+                            move(id, to: index)
+                            return true
+                        }
+                }
+            }.padding(3)
+        }.accessibilityLabel("Placements in edit order")
+    }
+
+    private func placementControls(_ item: SceneCut.Placement, in cut: SceneCut) -> some View {
+        let index = cut.placements.firstIndex { $0.id == item.id } ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(item.name).font(.headline)
+                Spacer()
+                Button("Move earlier", systemImage: "arrow.left") { move(item.id, to: index - 1) }
+                    .disabled(index == 0)
+                Button("Move later", systemImage: "arrow.right") { move(item.id, to: index + 1) }
+                    .disabled(index + 1 == cut.placements.count)
+                Button("Repeat") { repeatPlacement(item.id) }
+                Button("Remove") { save { $0.placements.removeAll { $0.placementID == item.id } } }
+            }
+            if let issue = item.issue {
+                Label(issue, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(InstantPrint.attentionText).font(.callout)
+            }
+            if item.url != nil {
+                SceneTrimControls(placement: item) { first, last in
+                    save { try $0.trim(item.id, first: first, last: last, frameCount: item.frameCount) }
+                }.id(item.id)
+            } else if let original = edit?.placements.first(where: { $0.placementID == item.id }),
+                      original.inFrame != nil || original.outFrameExclusive != nil {
+                Button("Reset trim to full length") {
+                    save { try $0.trim(item.id, first: 0, last: item.frameCount - 1, frameCount: item.frameCount) }
+                }
+            }
         }
     }
 
-    private func card(_ shot: Shot, sceneID: String) -> some View {
-        Button { session.openScene(sceneID, shotID: shot.id) } label: {
-            HStack {
-                if let movie = movies[shot.id] {
-                    PhotoView(url: movie).frame(width: 112, height: 72)
-                } else { Image(systemName: "film").frame(width: 112, height: 72) }
-                VStack(alignment: .leading) {
-                    Text(shot.name).font(.headline)
-                    Text(movies[shot.id] == nil ? "Storyboard" : "Chosen take")
-                }
+    private func add(_ shot: ShotID) {
+        save { selection = $0.append(shotID: shot) }
+    }
+
+    private func repeatPlacement(_ id: UUID) {
+        save { selection = $0.repeatPlacement(id) }
+    }
+
+    private func move(_ id: UUID, to index: Int) {
+        save { $0.move(id, to: index) }
+    }
+
+    private func save(_ mutate: (inout SceneEdit) throws -> Void) {
+        guard let edit else { return }
+        do {
+            var updated = edit
+            try mutate(&updated)
+            try project.updatePlacements(for: scene.id, edit: edit, placements: updated.placements)
+        } catch { session.errorMessage = StudioSession.describe(error) }
+        refresh()
+    }
+
+    private func refresh() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        cut = nil
+        edit = nil
+        revision += 1
+    }
+
+    private func reload() async {
+        do {
+            let edit = try project.edit(for: scene.id)
+            var resolved = try await project.resolveCut(scene: scene, edit: edit)
+            try Task.checkCancellation()
+            if let canvas {
+                resolved = resolved.withCanvas(CGSize(width: canvas.width, height: canvas.height))
             }
-        }.buttonStyle(.plain)
+            cut = resolved
+            self.edit = edit
+            let selected = resolved.placements.first { $0.id == selection } ?? resolved.placements.first
+            selection = selected?.id
+            guard selected != nil else { return }
+            let item = try await SceneMovie.playerItem(resolved)
+            try Task.checkCancellation()
+            player.replaceCurrentItem(with: item)
+            if let current = resolved.placements.first(where: { $0.id == selection }) {
+                _ = await player.seek(to: current.offset, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        } catch {
+            if !Task.isCancelled { session.errorMessage = StudioSession.describe(error) }
+        }
     }
 }
 

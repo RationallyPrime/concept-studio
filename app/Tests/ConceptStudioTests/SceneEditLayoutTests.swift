@@ -1,0 +1,61 @@
+import AppKit
+import AVKit
+@testable import ConceptStudio
+import SwiftUI
+import Testing
+
+/// Exercise the actual Edit route, including the opening of the storyboard-only composition and the footer action.
+@MainActor
+@Suite("Scene Edit layout", .serialized)
+struct SceneEditLayoutTests {
+    @Test(arguments: [CGSize(width: 980, height: 680), CGSize(width: 1240, height: 820)])
+    func editLoadsTheWholeCutIntoOneViewerAndExposesExport(_ size: CGSize) async throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = makeTestSession(preferences: preferences.defaults)
+        var project = try ProductionProject.create(at: directory)
+        let scene = try project.createScene(named: "Night exterior")
+        let shot = try #require(scene.shots.first)
+        try project.addToScene(shotID: shot.id, sceneID: scene.id)
+        try project.addToScene(shotID: shot.id, sceneID: scene.id)
+        session.production = project
+        session.openScene(scene.id, edit: true)
+        var footerTitle: String?
+        let content = ProductionEditView(session: session)
+            .overlayPreferenceValue(ShotPrimaryAction.self) { action in
+                if let action, !action.disabled {
+                    Color.clear.onAppear { footerTitle = action.title }
+                }
+            }
+            .frame(width: size.width - 212, height: size.height - 102)
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: content)
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        #expect(await eventually {
+            host.layoutSubtreeIfNeeded()
+            return footerTitle == "Export scene…" && Self.playerView(in: host)?.player?.currentItem != nil
+        })
+        let viewer = try #require(Self.playerView(in: host))
+        let item = try #require(viewer.player?.currentItem)
+        let duration = try await item.asset.load(.duration)
+        #expect(duration == TakeReviewTiming.shotTime(2 * shot.frameCount))
+        let frame = viewer.convert(viewer.bounds, to: host)
+        #expect(frame.width >= 260 && frame.height >= 180)
+        #expect(!window.isVisible)
+    }
+
+    private static func playerView(in view: NSView) -> AVPlayerView? {
+        if let player = view as? AVPlayerView { return player }
+        return view.subviews.lazy.compactMap { playerView(in: $0) }.first
+    }
+}
