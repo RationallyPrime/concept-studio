@@ -43,6 +43,8 @@ struct LauncherRecent: Identifiable {
                         picture: picture(summary.thumbnail),
                         opened: entry.lastOpened
                     ))
+                case .production where LocalFile.isPlaceholder(ProjectFolderKind.production.recordURL(in: url)):
+                    rows.append(fallback)
                 case .production:
                     let project = try ProductionProject.open(at: url)
                     let visits = project.scenes.compactMap { scene in
@@ -80,7 +82,7 @@ struct LauncherRecent: Identifiable {
     }
 
     @MainActor private static func picture(_ url: URL?) async -> NSImage? {
-        guard let url else { return nil }
+        guard let url, !LocalFile.isPlaceholder(url) else { return nil }
         return await PhotoThumbnails.load(.init(url: url, pixels: 512))
     }
 }
