@@ -15,17 +15,39 @@ struct AdapterDisplaySummary {
     let thumbnail: URL?
     let hasClips: Bool
 
+    /// Reads only files already on this Mac. Counting comes from the directory listing; a record or
+    /// thumbnail still in iCloud (or another file provider) is skipped, because reading it would wait
+    /// for a download and hold up every row drawn from this summary.
     init(directory: URL) async throws {
         let access = directory.startAccessingSecurityScopedResource()
         defer { if access { directory.stopAccessingSecurityScopedResource() } }
-        let job = try Job.load(contentsOf: ProjectFolderKind.adapter.recordURL(in: directory))
-        let images = try await StudioProject.loadImages(in: directory.appendingPathComponent("images"))
+        let jobURL = ProjectFolderKind.adapter.recordURL(in: directory)
+        if LocalFile.isPlaceholder(jobURL) { throw StudioError.message("job.yaml is still in the cloud.") }
+        let job = try Job.load(contentsOf: jobURL)
+        let source = try LocalFolderSource(directory: directory.appendingPathComponent("images"))
+        let sink = try SidecarSink(directory: source.directory)
+        var finals = 0
+        for file in source.files where !LocalFile.isPlaceholder(sink.recordURL(for: file.lastPathComponent)) {
+            if try await sink.record(file.lastPathComponent)?.isHumanFinal == true { finals += 1 }
+        }
         triggers = job.concepts.map(\.trigger)
         kind = job.concepts.first?.classNoun
-        count = images.count
-        finalCount = images.count(where: \.isFinal)
-        thumbnail = images.first?.url
-        hasClips = images.contains { Sources.isVideo(Sources.suffix(of: $0.id)) }
+        count = source.files.count
+        finalCount = finals
+        thumbnail = source.files.first { !LocalFile.isPlaceholder($0) }
+        hasClips = source.files.contains { Sources.isVideo(Sources.suffix(of: $0.lastPathComponent)) }
+    }
+}
+
+enum LocalFile {
+    /// SF_DATALESS from <sys/stat.h>: the file's contents live with a cloud provider, not on disk.
+    private static let datalessFlag: UInt32 = 0x4000_0000
+
+    /// Whether reading `url` would first download it. `stat` reads metadata only, so it never does.
+    static func isPlaceholder(_ url: URL) -> Bool {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return false }
+        return info.st_flags & datalessFlag != 0
     }
 }
 
