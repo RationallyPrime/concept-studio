@@ -23,6 +23,8 @@ struct SceneLoudnessTests {
         #expect(abs(peak + 20) < 0.02)
         #expect(abs(before + 20) < 0.10)
         #expect(unchanged.gainDB == 0 && unchanged.afterLUFS == before && unchanged.afterPeakDB == peak)
+        let sceneTarget = try await SceneLoudness.measure(composition, target: .minus16)
+        #expect(try abs(#require(sceneTarget.afterLUFS) + 16) < 0.01)
         let streaming = try await SceneLoudness.measure(composition, target: .streaming)
         let broadcast = try await SceneLoudness.measure(composition, target: .broadcast)
         #expect(try abs(#require(streaming.afterLUFS) + 14) < 0.01)

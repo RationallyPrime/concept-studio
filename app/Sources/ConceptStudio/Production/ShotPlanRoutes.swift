@@ -153,7 +153,7 @@ extension ProductionProject {
         guard route.buildID == nil, let picture = asset.pictures.first(where: { $0.id == route.pictureID }) else {
             throw StudioError.message("Select one reference picture or built RefMod for \(asset.name).")
         }
-        if asset.role.presentationBucket == 0 || asset.role == .outfit, picture.approvedCut == nil {
+        if asset.requiresCut, picture.approvedCut == nil {
             throw StudioError.message("Approve a cut without a backdrop for \(asset.name) in Cast & World.")
         }
         guard route.strength == 1 else { throw StudioError.message("Picture sockets require strength 1.") }

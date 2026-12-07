@@ -151,6 +151,11 @@ struct TakeRecord: Codable, Identifiable {
         outputs.first { $0.role == .playable && $0.media != nil }
     }
 
+    /// A playable file can arrive before the remaining files in the take have finished collecting.
+    var completedMovie: TakeOutput? {
+        execution.state == .done ? playableOutput : nil
+    }
+
     init(takeID: UUID, shotID: String, sceneRevision: Int, request: TakeRequest, inputs: [TakeInput]) {
         self.takeID = takeID
         jobID = takeID

@@ -43,7 +43,8 @@ xcrun actool "$repo_dir/app/Packaging/ConceptStudio.icon" --compile "$icon_build
 cp "$icon_build/Assets.car" "$bundle/Contents/Resources/Assets.car"
 rm -rf "$icon_build"
 cp "$repo_dir/app/Packaging/ConceptStudio.icns" "$bundle/Contents/Resources/ConceptStudio.icns"
-cat > "$bundle/Contents/Info.plist" <<'PLIST'
+app_version="$(cat Sources/ConceptStudio/Resources/Version.txt)"
+cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -61,7 +62,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>LSItemContentTypes</key><array><string>public.folder</string></array>
 <key>LSHandlerRank</key><string>Alternate</string>
 </dict></array>
-<key>CFBundleShortVersionString</key><string>0.8.3</string>
+<key>CFBundleShortVersionString</key><string>$app_version</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

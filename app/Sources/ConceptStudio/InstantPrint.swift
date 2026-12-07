@@ -19,6 +19,7 @@ enum InstantPrint {
     static let chip = Color(red: 0.922, green: 0.922, blue: 0.922)
     static let chipText = Color(red: 0.286, green: 0.298, blue: 0.333)
     static let attention = Color(red: 0.965, green: 0.816, blue: 0.820)
+    static let idleDot = Color(red: 0.910, green: 0.525, blue: 0.545)
     static let attentionWash = Color(red: 0.992, green: 0.949, blue: 0.949)
     static let attentionText = Color(red: 0.600, green: 0.098, blue: 0.118)
     static let triggerMark = Color(red: 0.973, green: 0.839, blue: 0.765)
@@ -248,5 +249,21 @@ struct StudioDefinitionsList: View {
             .textSelection(.enabled)
         }
         .frame(maxHeight: 480)
+    }
+}
+
+/// An ink selection on a neutral track, including when the window is in dark appearance.
+struct InkSegmentStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13)).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .foregroundStyle(selected ? InstantPrint.frameText : InstantPrint.ink)
+            .background(selected ? InstantPrint.filterSelected : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

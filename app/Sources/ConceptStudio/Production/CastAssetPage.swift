@@ -20,7 +20,11 @@ struct CastAssetPage: View {
 
     @State private var buildAction: BuildAction?
     @State private var pictureFiles: [URL] = []
-    @State private var destination = ""
+    @State private var reviewingExisting = false
+    @State private var training: ProjectTrainingRecord?
+    @State private var adapterSummary: AdapterDisplaySummary?
+    @State private var movies: [SceneID: [ShotID: URL]] = [:]
+    @State private var routes: [ShotRoute] = []
     @State private var progress = ""
     @State private var buildEntry: ReferenceLibraryEntry?
     /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
@@ -34,19 +38,34 @@ struct CastAssetPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(asset.name).font(InstantPrint.display(size: 28)).accessibilityAddTraits(.isHeader)
-                        Text(asset.role.title).foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(asset.name)
+                        .font(adapterSummary?.triggers.contains(asset.name) == true ? InstantPrint.display(size: 40)
+                            : .system(size: 36, weight: .bold)).accessibilityAddTraits(.isHeader)
+                    Text(assetSubtitle).font(.callout).foregroundStyle(.secondary)
+                }
+                HStack(alignment: .top, spacing: 24) {
+                    adapterSection.frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("When it isn't the adapter").font(.headline)
+                        Divider()
+                        Text("A shot can bring \(asset.name) in through a reference picture or build.")
+                        if asset.requiresCut {
+                            Text("Cut pictures onto plain white so the original background stays out of the scene.")
+                        }
+                    }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                pictures
+                usedIn
+                DisclosureGroup("Reference build and asset settings") {
+                    if asset.adapterID != nil { adapterPicker }
+                    if !asset.description.isEmpty {
+                        Text("Description for shots").font(.headline)
+                        Text(asset.description)
                     }
-                    Spacer()
+                    referenceBuild
                     Button("Edit asset…") { editing = true }
                 }
-                if !asset.description.isEmpty { Text(asset.description) }
-                adapterSection
-                pictures
-                referenceBuild
-                usedIn
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $editing) { CastAssetEditor(session: session, asset: asset) { _ in } }
@@ -61,7 +80,9 @@ struct CastAssetPage: View {
                 build.map { ReferenceLibraryEntry(asset: $0, in: directory) }
             }.value
         }
-        .task(id: asset.adapterID) { loadDestination() }
+        .task(id: asset.adapterID) { await loadAdapter() }
+        .task(id: project.scenes) { loadUsage() }
+        .preference(key: ShotPrimaryAction.self, value: nextAction)
     }
 
     private func buildSheet(_ action: BuildAction) -> some View {
@@ -74,42 +95,103 @@ struct CastAssetPage: View {
     }
 
     private var adapterSection: some View {
-        StudioSection(title: "Adapter") {
-            Picker("Linked adapter", selection: Binding(get: { asset.adapterID }, set: { link($0) })) {
-                Text("None").tag(nil as UUID?)
-                if let id = asset.adapterID, !session.adapterLibrary.entries.contains(where: { $0.id == id }) {
-                    Text("Unlinked library folder").tag(Optional(id))
-                }
-                ForEach(session.adapterLibrary.entries) { entry in Text(entry.name).tag(Optional(entry.id)) }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Adapter").font(.headline)
+            Divider()
             if let id = asset.adapterID {
-                if !destination.isEmpty { Text(destination).font(.callout).foregroundStyle(.secondary) }
-                if session.adapterLibrary.entries.contains(where: { $0.id == id }) {
-                    Button("Open the training journey") { session.openAdapter(id) }
-                } else {
-                    Button("Reconnect adapter folder…") {
-                        if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") {
-                            session.relinkAdapter(id, to: folder)
+                let run = training?.runs.max { $0.startedAt < $1.startedAt }
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    if let run {
+                        fact(
+                            "Latest run",
+                            [
+                                run.rank > 0 ? "r\(run.rank)" : nil,
+                                run.modelRow()?.displayName ?? run.trainer,
+                            ].compactMap(\.self)
+                                .joined(separator: ", ")
+                        )
+                        fact(
+                            "Started",
+                            run.startedAt.formatted(date: .abbreviated, time: .omitted)
+                                + (run.estimatedGPUCostUSD.map { " · " + StudioMoney.format($0) } ?? "")
+                        )
+                    }
+                    let checkpoints = Set(routes.filter { $0.method == .adapter }.compactMap(\.checkpoint)).sorted()
+                    if !checkpoints.isEmpty { fact("In use", checkpoints.joined(separator: ", ")) }
+                    if let summary = adapterSummary {
+                        fact("Training data", "\(summary.count) samples · \(summary.finalCount) captions final")
+                    }
+                    if let result = training?.latestAdapterResult {
+                        if case .saved = result.state {
+                            fact("Delivery", "Saved on this Mac")
+                        } else {
+                            fact("Delivery", result.summary)
                         }
                     }
+                    fact("Library", training == nil ? "Reconnect this adapter folder" : "Usable in any project")
+                }.font(.callout)
+                if training != nil {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { adapterLinks(id) }
+                        VStack(alignment: .leading, spacing: 6) { adapterLinks(id) }
+                    }
+                } else {
+                    CastLink("Reconnect adapter folder…") { reconnect(id) }
                 }
             }
+            if asset.adapterID == nil { adapterPicker }
+        }
+    }
+
+    @ViewBuilder private func adapterLinks(_ id: UUID) -> some View {
+        CastLink("Open the training journey") { session.openAdapter(id) }
+        if training?.runs.isEmpty == false {
+            CastLink("Compare checkpoints") { session.openAdapter(id, comparingCheckpoints: true) }
+        }
+    }
+
+    private var adapterPicker: some View {
+        Picker("Linked adapter", selection: Binding(get: { asset.adapterID }, set: { link($0) })) {
+            Text("None").tag(nil as UUID?)
+            if let id = asset.adapterID, !session.adapterLibrary.entries.contains(where: { $0.id == id }) {
+                Text("Unlinked library folder").tag(Optional(id))
+            }
+            ForEach(session.adapterLibrary.entries) { entry in Text(entry.name).tag(Optional(entry.id)) }
+        }.font(.caption)
+    }
+
+    private func fact(_ name: String, _ value: String) -> some View {
+        GridRow {
+            Text(name).foregroundStyle(.secondary)
+            Text(value).textSelection(.enabled)
         }
     }
 
     private var pictures: some View {
-        StudioSection(title: "Reference pictures") {
-            if asset.role.defaultMediaKind == .image {
-                Button("Add pictures…", systemImage: "photo.badge.plus") {
-                    pictureFiles = ProjectAccess.chooseImages()
-                    guard !pictureFiles.isEmpty else { return }
-                    if asset.role == .character { reviewing = true } else { savePictures(cuts: [:]) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Reference pictures").font(.headline)
+                Text("· \(asset.pictures.count) of them" + (buildEntry.map {
+                    " · \($0.refModTokens) RefMod tokens"
+                } ?? "")).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                if asset.role.defaultMediaKind == .image {
+                    CastLink("Add pictures") { addPictures() }
                 }
             }
             if !asset.pictures.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 220))], alignment: .leading) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 148, maximum: 240))],
+                    alignment: .leading,
+                    spacing: 14
+                ) {
                     ForEach(asset.pictures) { picture in
-                        CastPicturePrint(picture: picture, directory: project.directory, role: asset.role)
+                        CastPicturePrint(
+                            picture: picture,
+                            directory: project.directory,
+                            role: asset.role,
+                            needsCut: asset.requiresCut && picture.approvedCut == nil
+                        )
                     }
                 }
             } else if let source = buildEntry?.previewURL {
@@ -150,23 +232,99 @@ struct CastAssetPage: View {
         }
     }
 
+    private var usedScenes: [PrevisScene] {
+        project.scenes.filter { !asset.usedShots(in: $0).isEmpty }
+    }
+
+    private var assetSubtitle: String {
+        let name = asset.kindLabel.lowercased()
+        let kind = (name.first.map { "aeiou".contains($0) } == true ? "an " : "a ") + name
+        let count = usedScenes.reduce(0) { $0 + asset.usedShots(in: $1).count }
+        let means = Set(routes.map(\.method.rawValue)).sorted().map { $0 == "text" ? "text" : "the " + $0 }
+        return kind + " · in \(count) \(count == 1 ? "shot" : "shots") across "
+            + "\(usedScenes.count) \(usedScenes.count == 1 ? "scene" : "scenes")"
+            + (means.isEmpty ? "" : " · enters shots through " + means.joined(separator: " and "))
+    }
+
     private var usedIn: some View {
-        let scenes = project.scenes.filter { !asset.usedShots(in: $0).isEmpty }
-        return StudioSection(title: "Used in") {
-            if scenes.isEmpty { Text("No shots use this asset yet.").foregroundStyle(.secondary) }
-            ForEach(scenes) { scene in
-                Text(scene.name).font(.headline)
-                ForEach(asset.usedShots(in: scene)) { shot in
-                    Button(shot.name) { session.openScene(scene.id, shotID: shot.id) }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Used in \(usedScenes.count) \(usedScenes.count == 1 ? "scene" : "scenes")").font(.headline)
+            if usedScenes.isEmpty { Text("No shots use this asset yet.").foregroundStyle(.secondary) }
+            ForEach(usedScenes) { scene in
+                HStack(alignment: .center) {
+                    Text(scene.name).font(.callout).foregroundStyle(.secondary).frame(width: 98, alignment: .leading)
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(asset.usedShots(in: scene)) { shot in
+                                Button { session.openScene(scene.id, shotID: shot.id) } label: {
+                                    HStack(spacing: 6) {
+                                        if let url = movies[scene.id]?[shot.id] {
+                                            PhotoView(url: url, fill: true).frame(width: 44, height: 30).clipped()
+                                        }
+                                        Text(shot.name).font(.caption.weight(.semibold))
+                                    }.padding(4).foregroundStyle(InstantPrint.ink).background(InstantPrint.paper)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    private var nextAction: ShotPrimaryAction.Action {
+        let missing = asset.picturesNeedingCut.count
+        let detail = "Shared by \(project.scenes.count) \(project.scenes.count == 1 ? "scene" : "scenes")"
+            + (missing == 0 ? "" : " · \(missing) reference \(missing == 1 ? "picture needs" : "pictures need") work")
+        if missing > 0 {
+            return .init(title: "Cut onto white", context: asset.name, detail: detail) {
+                do {
+                    pictureFiles = try asset.picturesNeedingCut
+                        .map { try $0.source(in: project.directory, useCut: false) }
+                    reviewingExisting = true
+                    reviewing = !pictureFiles.isEmpty
+                } catch { session.errorMessage = StudioSession.describe(error) }
+            }
+        }
+        if let id = asset.adapterID, training?.latestAdapterResult == nil {
+            return .init(
+                title: training == nil ? "Reconnect adapter…" : "Open training journey",
+                context: asset.name,
+                detail: detail
+            ) {
+                if training == nil { reconnect(id) } else { session.openAdapter(id) }
+            }
+        }
+        if asset.pictures.isEmpty, asset.role.defaultMediaKind == .image {
+            return .init(title: "Add pictures", context: asset.name, detail: detail) { addPictures() }
+        }
+        return .init(
+            title: buildEntry == nil ? "Prepare reference…" : "Prepare new build…",
+            context: asset.name,
+            detail: detail,
+            disabled: session.busy
+        ) { buildAction = .prepare }
+    }
+
+    private func reconnect(_ id: UUID) {
+        if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") { session.relinkAdapter(id, to: folder) }
+    }
+
+    private func addPictures() {
+        pictureFiles = ProjectAccess.chooseImages()
+        guard !pictureFiles.isEmpty else { return }
+        reviewingExisting = false
+        if asset.requiresCut { reviewing = true } else { savePictures(cuts: [:]) }
+    }
+
     private func savePictures(cuts: [URL: URL]) {
         guard var current = session.production, current.id == project.id else { return }
         do {
-            try current.addPictures(pictureFiles, cuts: cuts, to: asset.id)
+            if reviewingExisting {
+                try current.approveCuts(cuts, for: asset.id)
+            } else {
+                try current.addPictures(pictureFiles, cuts: cuts, to: asset.id)
+            }
             session.production = current
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
@@ -181,13 +339,31 @@ struct CastAssetPage: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    private func loadDestination() {
-        destination = ""
-        guard let id = asset.adapterID else { return }
-        do {
-            let record = try session.adapterLibrary.trainingRecord(for: id)
-            destination = record.latestAdapterResult.map { "\($0.runID) · \($0.summary)" } ?? "No training result yet."
-        } catch { destination = "Reconnect the adapter folder to see its training results." }
+    private func loadAdapter() async {
+        training = nil
+        adapterSummary = nil
+        guard let id = asset.adapterID, let folder = try? session.adapterLibrary.resolve(id) else { return }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        training = ProjectTrainingRecord.load(from: folder)
+        let summary = try? await AdapterDisplaySummary(directory: folder)
+        if !Task.isCancelled { adapterSummary = summary }
+    }
+
+    private func loadUsage() {
+        var selectedRoutes: [ShotRoute] = []
+        var thumbnails: [SceneID: [ShotID: URL]] = [:]
+        for scene in usedScenes {
+            if let edit = try? project.edit(for: scene.id) {
+                thumbnails[scene.id] = try? project.chosenMovies(for: scene.id, edit: edit)
+            }
+            for shot in asset.usedShots(in: scene) {
+                if let route = try? project.plan(sceneID: scene.id, shot: shot, scene: scene).routes
+                    .first(where: { $0.slug == asset.slug }) { selectedRoutes.append(route) }
+            }
+        }
+        movies = thumbnails
+        routes = selectedRoutes
     }
 }
 
@@ -195,24 +371,41 @@ private struct CastPicturePrint: View {
     let picture: ProductionPicture
     let directory: URL
     let role: ReferenceAssetRole
+    let needsCut: Bool
     @State private var estimate: ReferenceVisualEstimate?
     @State private var note = ""
+    @State private var details = false
 
     var body: some View {
         let source = try? picture.source(in: directory)
         return PrintPanel(padding: 6) {
             VStack(alignment: .leading, spacing: 5) {
-                if let source { PhotoView(url: source, fill: true).frame(height: 100).clipped() }
+                if let source { PhotoView(url: source, fill: true).frame(height: 168).clipped() }
                 Text(picture.name).font(.caption.weight(.semibold)).lineLimit(1)
-                Text(picture.approvedCut == nil ? "Original" : "Approved on white").font(.caption)
-                if let estimate {
-                    Text("Estimated RefPack \(estimate.refPackTokens) · RefMod \(estimate.refModTokens) tokens")
-                        .font(.caption2).monospacedDigit()
-                }
-                if !note.isEmpty {
-                    Label(note, systemImage: "exclamationmark.triangle").font(.caption)
-                        .padding(4).background(InstantPrint.attention)
-                }
+                Button { details = true } label: {
+                    let issue = needsCut || !note.isEmpty
+                    Text(needsCut ? "Needs cut onto white" : note.isEmpty ? "Ready" : "Needs attention")
+                        .font(.caption).foregroundStyle(issue ? InstantPrint.attentionText : InstantPrint.chipText)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(
+                            issue ? InstantPrint.attention : InstantPrint.chip,
+                            in: RoundedRectangle(cornerRadius: 4)
+                        )
+                }.buttonStyle(.plain).help("Picture details and token estimate")
+                    .popover(isPresented: $details) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(picture.name).font(.headline)
+                            Text(picture.approvedCut == nil ? "Original picture" : "Approved on white")
+                            if let estimate {
+                                Text(
+                                    "Estimated RefPack \(estimate.refPackTokens) · "
+                                        + "RefMod \(estimate.refModTokens) tokens"
+                                )
+                                .font(.caption).monospacedDigit()
+                            }
+                            if !note.isEmpty { Text(note) }
+                        }.padding(12).frame(width: 240, alignment: .leading)
+                    }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: source) {

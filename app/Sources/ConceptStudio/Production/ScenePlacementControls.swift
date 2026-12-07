@@ -15,7 +15,8 @@ extension SceneEdit {
         let source = placements[index]
         let copy = Placement(
             placementID: UUID(), shotID: source.shotID,
-            inFrame: source.inFrame, outFrameExclusive: source.outFrameExclusive
+            inFrame: source.inFrame, outFrameExclusive: source.outFrameExclusive, finishSettings: source.finishSettings,
+            bypassSceneFinish: source.bypassSceneFinish
         )
         placements.insert(copy, at: index + 1)
         return copy.placementID
@@ -42,6 +43,10 @@ struct ScenePlacementCard: View {
     let item: SceneCut.Placement
     let ordinal: Int
     let selected: Bool
+    let width: CGFloat
+    let planned: Bool
+    let playing: Bool
+    let takeCount: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -49,23 +54,31 @@ struct ScenePlacementCard: View {
                 if let url = item.url {
                     PhotoView(url: url, fill: true, time: item.range.start).accessibilityHidden(true)
                 } else {
-                    Label("Storyboard", systemImage: "rectangle.dashed")
-                        .font(.caption).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(InstantPrint.filterTrack)
+                    Text(planned ? "Planned" : "Storyboard").font(.caption)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay { Rectangle().strokeBorder(InstantPrint.rule, style: StrokeStyle(dash: [4, 2])) }
                 }
-            }.frame(width: 118, height: 50).clipped()
-            Text("\(ordinal)  \(item.name)").font(.callout.weight(.semibold)).lineLimit(1)
-            Text(item.duration.seconds.formatted(.number.precision(.fractionLength(2))) + " s")
-                .font(.caption.monospacedDigit()).foregroundStyle(InstantPrint.inkSecondary)
+            }.frame(width: max(1, width - 10), height: 110).clipped()
+            Text("\(ordinal)  \(item.name)").font(.caption.weight(.semibold)).lineLimit(1)
+            Text(detail).font(.caption.monospacedDigit()).foregroundStyle(InstantPrint.inkSecondary)
+                .lineLimit(1)
         }
-        .padding(5).frame(width: 128, alignment: .leading)
-        .background(InstantPrint.paper, in: RoundedRectangle(cornerRadius: 4))
+        .foregroundStyle(InstantPrint.ink)
+        .padding(5).frame(width: width, alignment: .leading)
+        .background(InstantPrint.paper)
         .overlay {
-            RoundedRectangle(cornerRadius: 4)
-                .strokeBorder(selected ? InstantPrint.developer : InstantPrint.rule, lineWidth: selected ? 2 : 1)
+            Rectangle().strokeBorder(selected ? InstantPrint.developer : InstantPrint.rule, lineWidth: selected ? 2 : 1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var detail: String {
+        if item.url != nil { return SceneCutViewer.timestamp(item.duration) + (playing ? " · playing" : "") }
+        if item
+            .issue ==
+            "No chosen take." { return planned ? (takeCount == 0 ? "No takes yet" : "No chosen take") : "Not planned" }
+        return "Media unavailable"
     }
 }
 
@@ -89,7 +102,7 @@ struct SceneTrimControls: View {
         }
         HStack {
             Text("Source frames 0–\(placement.frameCount - 1), both ends included.")
-                .foregroundStyle(InstantPrint.inkSecondary).font(.caption)
+                .foregroundStyle(.secondary).font(.caption)
             Spacer()
             Button("Apply trim") { commit() }.disabled(!valid || !changed)
         }

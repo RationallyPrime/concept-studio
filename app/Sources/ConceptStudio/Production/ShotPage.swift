@@ -15,6 +15,8 @@ struct ShotPage: View {
     @State private var takes: [TakeRecord] = []
     @State private var edit = SceneEdit()
     @State private var selected: UUID?
+    @State private var choosing: UUID?
+    @State private var triggerWords: [String] = []
     @State private var inspectTake = false
     @State private var loadError: String?
     @State private var cockpitIssue: String?
@@ -30,7 +32,7 @@ struct ShotPage: View {
     }
 
     private var playable: [TakeRecord] {
-        takes.filter { $0.playableOutput != nil && $0.execution.state == .done }
+        takes.filter { $0.completedMovie != nil }
     }
 
     private var chosen: String? {
@@ -95,11 +97,28 @@ struct ShotPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
                     header
-                    ShotPlanStrip(store: store, scene: scene, shot: shot, edit: editBlocking)
-                    HStack {
-                        Text("Takes").font(.title2.bold())
-                        Spacer()
-                        if !playable.isEmpty { Button("Compare in Take review") { openReview() } }
+                    let bound = project.assets
+                        .filter { asset in draft?.routes.contains { $0.slug == asset.slug } == true }
+                    ShotPlanStrip(
+                        store: store,
+                        scene: scene,
+                        shot: shot,
+                        assets: bound,
+                        triggers: triggerWords,
+                        edit: editBlocking
+                    )
+                    .task(id: bound.compactMap(\.adapterID)) { loadTriggers(in: bound) }
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("Takes").font(.headline)
+                        if !newIDs.isEmpty {
+                            Text("· \(newIDs.count) new since you last looked").font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        if !playable.isEmpty {
+                            Button { openReview() } label: { Text("Compare in Take review").underline() }
+                                .buttonStyle(.plain).font(.subheadline.weight(.semibold))
+                        }
                     }
                     if takes.isEmpty {
                         Text("Rendered takes will appear here.").foregroundStyle(.secondary)
@@ -110,7 +129,10 @@ struct ShotPage: View {
                             }
                         }
                     }
-                }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.leading, 26).padding(.trailing, 21).padding(.vertical, 20).frame(
+                    maxWidth: .infinity,
+                    alignment: .leading
+                )
             }.frame(minWidth: 300)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -144,10 +166,6 @@ struct ShotPage: View {
                             takes: takes,
                             plan: Binding(get: { self.draft ?? draft }, set: { save($0) })
                         )
-                        if !playable.isEmpty {
-                            Button("Render more takes") { enqueue() }
-                                .disabled(!issues.isEmpty || session.busy || shot.prompt == nil)
-                        }
                     }
                     if !issues.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
@@ -158,10 +176,19 @@ struct ShotPage: View {
                         }.padding(10).background(InstantPrint.attentionWash).foregroundStyle(InstantPrint.attentionText)
                     }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(minWidth: 235, idealWidth: 285, maxWidth: 380)
+            }.frame(minWidth: 255, idealWidth: 318, maxWidth: 350)
+                .background(StudioStyle.canvas)
         }
-        .environment(\.colorScheme, .light)
-        .preference(key: ShotPrimaryAction.self, value: primary)
+        .background(InstantPrint.ground)
+        .preference(key: ShotPrimaryAction.self, value: footer)
+        .modifier(TakeChoiceModifier(
+            project: project,
+            sceneID: scene.id,
+            shotID: shot.id,
+            requested: $choosing,
+            onChoose: { _ in refreshTakes() },
+            onError: { session.errorMessage = StudioSession.describe($0) }
+        ))
         .onAppear {
             do {
                 draft = try project.plan(sceneID: scene.id, shot: shot)
@@ -172,7 +199,16 @@ struct ShotPage: View {
                 live.start(server: prompt.server, clientID: prompt.client, promptID: prompt.prompt)
             } else { live.stop() }
         }
-        .onDisappear { live.stop() }
+        .onDisappear {
+            live.stop()
+            ShotTakeVisits.record(
+                takes,
+                projectID: project.id,
+                sceneID: scene.id,
+                shotID: shot.id,
+                defaults: session.preferences
+            )
+        }
         .onChange(of: jobs, initial: true) { _, _ in refreshTakes() }
     }
 
@@ -186,29 +222,33 @@ struct ShotPage: View {
         )
     }
 
+    @State private var newIDs: Set<UUID> = []
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Menu {
-                    ForEach(scene.shots) { other in Button(other.name) { store.selectShot(other.id) } }
-                    Divider()
-                    Button("Plan another shot on the stage", action: editBlocking)
-                } label: {
-                    Text("Shots · \((scene.shots.firstIndex { $0.id == shot.id } ?? 0) + 1) of \(scene.shots.count)")
+        let plan = draft ?? ShotPlan.suggested(for: shot)
+        let ordinal = (scene.shots.firstIndex { $0.id == shot.id } ?? 0) + 1
+        let seconds = plan.duration(for: shot).formatted(.number.precision(.fractionLength(0 ... 2)))
+        return VStack(alignment: .leading, spacing: 3) {
+            Menu {
+                ForEach(scene.shots) { other in Button(other.name) { store.selectShot(other.id) } }
+                Divider()
+                Button("Plan another shot on the stage", action: editBlocking)
+                if !playable.isEmpty, presentation.state != .chosen {
+                    Button(renderTitle) { enqueue() }
+                        .disabled(session.busy || !issues.isEmpty || draft == nil || shot.prompt == nil)
                 }
-                .fixedSize()
-                Spacer()
-                Text(presentation.state.title).font(.caption.bold()).padding(.horizontal, 9).padding(.vertical, 3)
-                    .background(
-                        presentation.state == .blocked || presentation.state == .failed
-                            ? InstantPrint.attention : InstantPrint.chip,
-                        in: RoundedRectangle(cornerRadius: 4)
-                    )
+                if placed { Button("Next shot") { nextShot() } }
+            } label: {
+                Text("Shots › \(ordinal) of \(scene.shots.count) · \(plan.recipeID.title), \(seconds) s")
             }
-            Text(shot.name).font(InstantPrint.display(size: 28))
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .font(.system(size: 12.5)).foregroundStyle(.secondary).help("Switch shots")
+            Text(shot.name).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
             Text("Plan one generation, compare the takes it gives you, and choose the one the scene uses.")
-                .foregroundStyle(.secondary)
-            Text(presentation.detail).font(.callout)
+                .font(.system(size: 14)).foregroundStyle(.secondary)
+            if [.queued, .preparing, .rendering, .failed].contains(presentation.state) {
+                Text(presentation.detail).font(.callout)
+            }
             if presentation.state == .rendering, let progress = live.progress {
                 Text(progress).font(.callout.bold()).monospacedDigit()
             }
@@ -216,59 +256,76 @@ struct ShotPage: View {
     }
 
     private func takePrint(_ take: TakeRecord, number: Int) -> some View {
-        Button {
-            selected = take.takeID
-            inspectTake = true
-        } label: {
-            PrintPanel(padding: 6) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ZStack(alignment: .topLeading) {
-                        if let output = take.playableOutput,
-                           let url = ReferenceAssetCatalog.safeRelativeURL(
-                               output.relativePath,
-                               base: project.directory
-                           ) {
-                            PhotoView(url: url, fill: true)
-                        } else { Image(systemName: "film").frame(maxWidth: .infinity, maxHeight: .infinity) }
-                        if chosen == take.takeID.uuidString { TakeChosenMark() }
-                    }.frame(height: 122).background(InstantPrint.chip).clipped()
-                    Text("Take \(number)").font(.headline)
-                    Text("\(take.request.recipeID.title) · seed \(String(take.request.seed))")
-                        .font(.caption).monospacedDigit()
-                    Text(take.execution.failure ?? take.execution.state.label).font(.caption)
-                }.foregroundStyle(InstantPrint.ink)
-            }.overlay {
-                if selected == take.takeID {
-                    RoundedRectangle(cornerRadius: 5).strokeBorder(InstantPrint.developer, lineWidth: 2)
-                }
-            }
-        }.buttonStyle(.plain).accessibilityAddTraits(selected == take.takeID ? .isSelected : [])
+        let isChosen = chosen == take.id.uuidString
+        let url = take.completedMovie.flatMap { ReferenceAssetCatalog.safeRelativeURL(
+            $0.relativePath,
+            base: project.directory
+        ) }
+        return ShotTakePrint(
+            take: take, number: number, movie: url, chosen: isChosen, placed: placed, selected: selected == take.id,
+            isNew: newIDs.contains(take.id), inspect: { selected = take.id; inspectTake = true },
+            choose: {
+                if isChosen {
+                    if placed { session.openScene(scene.id, shotID: shot.id, edit: true) } else {
+                        do {
+                            try project.addToScene(shotID: shot.id, sceneID: scene.id)
+                            refreshTakes()
+                        } catch { session.errorMessage = StudioSession.describe(error) }
+                    }
+                } else { choosing = take.id }
+            },
+            repair: { reviewTake(take.id, openingRepair: true) }, choosing: choosing != nil
+        )
+    }
+}
+
+private extension ShotPage {
+    var footer: ShotPrimaryAction.Action {
+        var action = primary
+        action.context = shot.name
+        let count = "\(takes.count) \(takes.count == 1 ? "take" : "takes")"
+        switch presentation.state {
+        case .chosen:
+            action.detail = takes.firstIndex { $0.id.uuidString == chosen }
+                .map { count + " · take \($0 + 1) chosen" } ?? count
+        case .arrived: action.detail = count + " · ready to review"
+        case .preparing, .queued, .rendering, .blocked, .failed, .planned, .empty:
+            action.detail = takes.isEmpty ? presentation.state.title : presentation.state.title + " · " + count
+        }
+        return action
     }
 
-    private var primary: ShotPrimaryAction.Action {
+    var renderTitle: String {
+        guard let draft else { return "Render takes" }
+        let title = "Render \(draft.takeCount) " + (takes.isEmpty ? (draft.takeCount == 1 ? "take" : "takes") : "more")
+        if let estimate = ShotRenderEstimate.current(
+            takes: takes,
+            plan: draft,
+            shot: shot,
+            sceneRevision: scene.revision,
+            rental: session.compute.rental
+        ) {
+            return title + " · ~" + estimate.price
+        }
+        return title
+    }
+
+    var primary: ShotPrimaryAction.Action {
         switch presentation.state {
-        case .planned, .failed:
+        case .arrived: return .init(title: "Review takes") { openReview() }
+        case .planned, .failed, .chosen:
             if presentation.state == .failed,
                let failed = takes.last(where: { $0.execution.state == .failed }),
                failed.repair != nil {
                 return .init(title: "Retry repair…") { reviewTake(failed.id) }
             }
             return .init(
-                title: presentation.state == .failed ? "Retry" : "Render \(draft?.takeCount ?? 1) takes",
+                title: presentation.state == .failed ? "Retry" : renderTitle,
                 disabled: session.busy || draft == nil,
-                run: enqueue
+                run: { enqueue() }
             )
         case .queued, .preparing, .rendering:
             return .init(title: "Open Compute") { session.workspace = .compute }
-        case .chosen:
-            return .init(title: placed ? "Next shot" : "Add to scene") {
-                if placed { nextShot() } else {
-                    do {
-                        try project.addToScene(shotID: shot.id, sceneID: scene.id); refreshTakes()
-                    } catch { session.errorMessage = StudioSession.describe(error) }
-                }
-            }
-        case .arrived: return .init(title: "Review takes", run: openReview)
         case .empty: return .init(title: "Plan shot", run: { editBlocking() })
         case .blocked:
             if [.unknown, .retained].contains(presentation.job?.state) {
@@ -281,13 +338,17 @@ struct ShotPage: View {
         }
     }
 
-    private func nextShot() {
+    func loadTriggers(in assets: [ProductionAsset]) {
+        triggerWords = assets.compactMap(\.adapterID).flatMap { (try? session.adapterLibrary.triggers(for: $0)) ?? [] }
+    }
+
+    func nextShot() {
         if let index = scene.shots.firstIndex(where: { $0.id == shot.id }), index + 1 < scene.shots.count {
             store.selectShot(scene.shots[index + 1].id)
         } else { session.openScene(scene.id, edit: true) }
     }
 
-    private func refreshTakes() {
+    func refreshTakes() {
         do {
             if session.compute.store.failure == nil {
                 takes = try session.compute.jobs.shotTakes(in: project, sceneID: scene.id, shotID: shot.id)
@@ -295,6 +356,15 @@ struct ShotPage: View {
                 takes = try project.takes(sceneID: scene.id, shotID: shot.id)
             }
             edit = try project.edit(for: scene.id)
+            newIDs = Set(ShotTakeVisits.newTakes(
+                in: takes,
+                projectID: project.id,
+                sceneID: scene.id,
+                shotID: shot.id,
+                chosen: chosen,
+                defaults: session.preferences
+            )
+            .map(\.id))
         } catch { loadError = StudioSession.describe(error) }
         do {
             try project.checkPendingCockpitTake()
@@ -302,16 +372,23 @@ struct ShotPage: View {
         } catch { cockpitIssue = StudioSession.describe(error) }
     }
 
-    private func openReview() {
+    func openReview() {
         guard let id = playable.first(where: { $0.takeID == selected })?.takeID ?? playable.last?.takeID else { return }
         reviewTake(id)
     }
 
-    private func reviewTake(_ id: UUID) {
-        review(.init(project: project, scene: scene, shot: shot, takes: takes, selected: id) { _ in refreshTakes() })
+    func reviewTake(_ id: UUID, openingRepair: Bool = false) {
+        review(.init(
+            project: project,
+            scene: scene,
+            shot: shot,
+            takes: takes,
+            selected: id,
+            openingRepair: openingRepair
+        ) { _ in refreshTakes() })
     }
 
-    private func save(_ changed: ShotPlan) {
+    func save(_ changed: ShotPlan) {
         do {
             try project.savePlan(changed, sceneID: scene.id, shotID: shot.id)
             draft = changed
@@ -319,7 +396,7 @@ struct ShotPage: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    private func enqueue() {
+    func enqueue() {
         guard let draft, session.flushShots(), issues.isEmpty else { return }
         session.perform("Preparing \(shot.name) for Compute…") {
             do {

@@ -79,6 +79,36 @@ struct TakeRepairTests {
         }
     }
 
+    @Test func repairEstimateNeedsUncachedComparableWorkOnTheCurrentLease() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Arrival")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot, frames: 9)
+        var repair = try await project.freezeRepair(
+            parentID: parent.id, sceneID: scene.id, shotID: shot, operation: .span, frames: 1 ..< 4, change: "Turn"
+        )
+        let quote = ProductionOperationQuote(podID: "render", lease: UUID(), hourlyRate: 3.6, budget: 5)
+        repair.cost.operationQuote = quote
+        repair.execution.state = .done
+        repair.execution.podID = quote.podID
+        repair.execution.remoteStartedAt = Date(timeIntervalSince1970: 100)
+        repair.execution.remoteFinishedAt = Date(timeIntervalSince1970: 110)
+        repair.execution.outputWasCached = false
+        func estimate(_ op: TakeRepair.Operation = .span, frames: Range<Int> = 2 ..< 5) -> ShotRenderEstimate? {
+            TakeRepair.estimate(attempts: [repair], parent: parent, operation: op, frames: frames, quote: quote)
+        }
+        #expect(estimate()?.seconds == 10 ... 10)
+        #expect(estimate(.region) == nil)
+        #expect(estimate(frames: 2 ..< 6) == nil)
+        repair.execution.outputWasCached = true
+        #expect(estimate() == nil)
+        repair.execution.outputWasCached = false
+        repair.cost.operationQuote = nil
+        #expect(estimate() == nil)
+    }
+
     @Test func dialogueFreezesExactWAVAndMixBoundariesBeforeQueueing() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

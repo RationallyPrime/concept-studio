@@ -32,8 +32,12 @@ struct ComputePresentation {
     }
 
     var charge: String {
-        [
-            state == .stopped ? StudioMoney.perHour(0) : rate.map(StudioMoney.perHour),
+        if state == .stopped {
+            return [StudioMoney.perHour(0), spendText.map { "\($0) spent on this rental" }]
+                .compactMap(\.self).joined(separator: " · ")
+        }
+        return [
+            state == .stopping ? nil : rate.map(StudioMoney.perHour),
             spendText.map { spend in cap.map { "\(spend) of \(StudioMoney.format($0)) cap" } ?? spend },
         ].compactMap(\.self).joined(separator: " · ")
     }
@@ -140,7 +144,12 @@ extension ComputeService {
                 if let job = jobs.records.last(where: { $0.podID == pod?.id && $0.remoteID == active.runID }) {
                     receipt.detail += " · " + job.originName
                 }
-                if active.runID == gpu.runID, let point = gpu.points.last { receipt.detail += " · step \(point.step)" }
+                if active.runID == gpu.runID, let point = gpu.points.last {
+                    receipt.detail += " · step \(point.step)"
+                    if let run = gpu.activeBudgetedRun, run.runID == active.runID, run.targetSteps > 0 {
+                        receipt.detail += " of \(run.targetSteps)"
+                    }
+                }
             } else if let report, report.podID == pod?.id, gpu.watchdogSyncError == nil, !report.outputsUnsettled {
                 receipt.state = .idle
                 receipt.detail = report.keepRunningWhenIdle ? "kept running by preference"

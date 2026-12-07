@@ -4,6 +4,8 @@ struct ComputeView: View {
     @Bindable var session: StudioSession
     var trainingStep: StudioStep?
     @State private var showTrainingControls = false
+    @State private var openLimits = false
+    @State private var extendingPod: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -12,7 +14,7 @@ struct ComputeView: View {
             if trainingStep == nil {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Compute").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text("Compute").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
                         Text("One rented GPU at a time, shared by training and rendering. "
                             + "This is what it is doing and what it has cost.")
                             .foregroundStyle(StudioStyle.supportingText)
@@ -38,16 +40,19 @@ struct ComputeView: View {
                             }
                         }
                 }
-                GPUJourneyView(session: session, step: trainingStep ?? .pods, showsSpendControls: false)
+                GPUJourneyView(
+                    session: session,
+                    step: trainingStep ?? .pods,
+                    showsSpendControls: false,
+                    opensLimits: openLimits
+                )
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
                         TimelineView(.periodic(from: .now, by: 5)) { context in
                             summary(session.compute.presentation(at: context.date))
                         }
-                        rentalActions
                         recovery
-                        retainedStorage
                         ComputeJobsView(session: session)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -58,7 +63,23 @@ struct ComputeView: View {
         .padding(.horizontal, 26).padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(InstantPrint.ground)
-        .environment(\.colorScheme, .light)
+        .alert("Extend the idle stop?", isPresented: Binding(
+            get: { extendingPod != nil }, set: { if !$0 { extendingPod = nil } }
+        ), presenting: extendingPod) { podID in
+            Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+            Button("Keep 30 min longer") {
+                let gpu = session.gpu
+                guard gpu.pod?.id == podID, session.compute.presentation(at: .now).state == .idle,
+                      !gpu.keepsRunningWhenIdle,
+                      gpu.idleMinutes <= GPUWorkspace.maxWatchdogIdleMinutes - 30 else { return }
+                gpu.idleMinutes += 30
+            }
+        } message: { _ in
+            Text(
+                "Change idle stop from \(session.gpu.idleMinutes) to \(session.gpu.idleMinutes + 30) minutes, "
+                    + "including after later jobs. The spending cap still applies."
+            )
+        }
         .task {
             if session.gpuKeysLoadedFor !== session.gpu {
                 session.configureGPU()
@@ -85,12 +106,12 @@ struct ComputeView: View {
                 if let name = status.gpuName { LabeledContent("GPU", value: name) }
                 if let id = status.podID, session.gpu.pod?.id == id,
                    let services = session.gpu.serviceInventory {
-                    LabeledContent("Installed services", value: installedServices(services))
+                    let installed = installedServices(services)
+                    if !installed.isEmpty { LabeledContent("Installed services", value: installed) }
                     if let next = session.compute.jobs.records.first(where: { $0.state == .waiting }) {
                         LabeledContent("Next job", value: next.title + " · " + next.originName)
                     }
                 }
-                if let id = status.podID { LabeledContent("Pod ID", value: id).textSelection(.enabled) }
                 if let rate = status.rate {
                     LabeledContent(
                         status.state == .stopped ? "Last GPU price" : "Price",
@@ -105,35 +126,58 @@ struct ComputeView: View {
                 } else if session.hasStoppableCloudWork {
                     LabeledContent("Pod agent", value: "Awaiting report")
                 }
-                if let observed = status.providerAt {
-                    LabeledContent("RunPod") { Text(observed, style: .relative) }
-                }
-                if let protection = status.protection {
-                    Text(protection).font(.caption).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                rentalDetails(status)
+                rentalActions(status)
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Spend").font(.headline).accessibilityAddTraits(.isHeader)
                 if let spent = status.spent, let text = status.spendText {
                     HStack(alignment: .firstTextBaseline) {
                         Text(text).font(.title.bold()).monospacedDigit()
-                        if let cap = status.cap { Text("of the \(StudioMoney.format(cap)) cap").font(.callout) }
+                        if let cap = status.cap { Text("of the \(StudioMoney.format(cap)) session cap").font(.callout) }
                     }
                     if let cap = status.cap, cap > 0 {
-                        ProgressView(value: min(spent, cap), total: cap).tint(InstantPrint.ink)
+                        ProgressView(value: min(max(0, spent), cap), total: cap).tint(StudioStyle.accent)
                             .accessibilityLabel("GPU spend against cap")
-                        LabeledContent("Remaining budget", value: StudioMoney.format(max(0, cap - spent)))
                     }
                 } else {
                     Text(status.state == .none ? "No rental charges" : "Awaiting spend report")
                         .foregroundStyle(StudioStyle.supportingText)
                 }
                 if let policy = status.idlePolicy { LabeledContent("Idle stop", value: policy) }
-                if status.state == .none || status.state == .queued, session.gpu.quotedHourlyRate > 0 {
-                    LabeledContent("Training GPU quote", value: StudioMoney.perHour(session.gpu.quotedHourlyRate))
+                LabeledContent("This month", value: monthSpend)
+                retainedStorage
+                Button {
+                    if session.compute.rental.mayBeBilling { session.showRenderQuote = true } else {
+                        openLimits = true
+                        showTrainingControls = true
+                    }
+                } label: {
+                    Text(session.compute.rental.mayBeBilling ? "View rental limits" : "Change limits").underline()
                 }
+                .buttonStyle(.plain)
             }.frame(maxWidth: .infinity, alignment: .leading)
+        }.labeledContentStyle(ComputeFactStyle())
+    }
+
+    private func rentalDetails(_ status: ComputePresentation) -> some View {
+        DisclosureGroup("Rental details") {
+            if let cap = status.cap, let spent = status.spent {
+                LabeledContent("Remaining budget", value: StudioMoney.format(max(0, cap - spent)))
+            }
+            if status.state == .none || status.state == .queued, session.gpu.quotedHourlyRate > 0 {
+                LabeledContent("Training GPU quote", value: StudioMoney.perHour(session.gpu.quotedHourlyRate))
+            }
+            if let id = status.podID { LabeledContent("Pod ID", value: id).textSelection(.enabled) }
+            if let observed = status.providerAt {
+                LabeledContent("RunPod") { Text(observed, style: .relative) }
+            }
+            if let protection = status.protection {
+                Text(protection).font(.caption).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Check status", systemImage: "arrow.clockwise") { Task { await session.compute.reconcile() }
+            }
         }
     }
 
@@ -146,15 +190,30 @@ struct ComputeView: View {
         }.joined(separator: ", ")
     }
 
-    private var rentalActions: some View {
+    private var monthSpend: String {
+        let records = session.compute.jobs.records.filter {
+            guard let end = $0.finishedAt else { return false }
+            return Calendar.current.isDate(end, equalTo: .now, toGranularity: .month)
+        }
+        let costs = records.compactMap(\.cost)
+        return costs.isEmpty ? "No recorded job costs" : "\(StudioMoney.format(costs.reduce(0, +))) in recorded jobs"
+    }
+
+    private func rentalActions(_ status: ComputePresentation) -> some View {
         HStack {
-            Button("Training GPU and limits…") { showTrainingControls = true }
-            Button("H3 render GPU…") { session.showRenderQuote = true }.disabled(session.demoMode)
-            Button("Check status", systemImage: "arrow.clockwise") {
-                Task {
-                    await session.compute.reconcile()
-                }
+            if status.state == .idle {
+                Button("Keep 30 min longer") { extendingPod = status.podID }
+                    .disabled(status.podID != session.gpu.pod?.id || session.gpu.keepsRunningWhenIdle ||
+                        session.gpu.idleMinutes > GPUWorkspace.maxWatchdogIdleMinutes - 30)
+                    .help("Extend this GPU’s idle interval. H3 Lab fixes its idle limit at rental.")
             }
+            Menu("Change GPU…") {
+                Button("Training GPU…") {
+                    openLimits = false
+                    showTrainingControls = true
+                }
+                Button("H3 render GPU…") { session.showRenderQuote = true }.disabled(session.demoMode)
+            }.fixedSize()
         }
     }
 
@@ -241,7 +300,16 @@ struct ComputeView: View {
                         .textSelection(.enabled)
                 }
             }
-        }
+        } else { LabeledContent("Stored disks", value: "None recorded") }
+    }
+}
+
+private struct ComputeFactStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            configuration.label.frame(width: 126, alignment: .leading).foregroundStyle(.secondary)
+            configuration.content
+        }.font(.system(size: 13))
     }
 }
 

@@ -15,6 +15,22 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
         assetID
     }
 
+    var kindLabel: String {
+        switch role {
+        case .character: "Person"
+        case .location: "Place"
+        default: role.displayName
+        }
+    }
+
+    var requiresCut: Bool {
+        role.isSubjectRole || role == .outfit
+    }
+
+    var picturesNeedingCut: [ProductionPicture] {
+        requiresCut ? pictures.filter { $0.approvedCut == nil } : []
+    }
+
     func usedShots(in scene: PrevisScene) -> [Shot] {
         // The planning exporter merges scene entity bindings with each shot's explicit bindings.
         if scene.entities.contains(where: { $0.referenceAssetSlug == slug }) { return scene.shots }
@@ -81,6 +97,32 @@ extension ProductionProject {
         } catch {
             for file in written {
                 try? FileManager.default.removeItem(at: file)
+            }
+            throw error
+        }
+    }
+
+    /// Apply reviewed cuts to the existing pictures. Shot routes keep the picture IDs they selected.
+    mutating func approveCuts(_ cuts: [URL: URL], for assetID: UUID) throws {
+        guard !cuts.isEmpty, var asset = assets.first(where: { $0.id == assetID }) else { return }
+        var written: [URL] = []
+        do {
+            for index in asset.pictures.indices where asset.pictures[index].approvedCut == nil {
+                let picture = asset.pictures[index]
+                let original = try picture.source(in: directory, useCut: false)
+                guard let cut = cuts[original] else { continue }
+                let path = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString)-cut.png"
+                guard let target = ReferenceAssetCatalog.safeRelativeURL(path, base: directory) else {
+                    throw StudioError.message("Restore this asset’s picture folder.")
+                }
+                try FileManager.default.copyItem(at: cut, to: target)
+                written.append(target)
+                asset.pictures[index].approvedCut = path
+            }
+            try storeAsset(asset)
+        } catch {
+            for url in written {
+                try? FileManager.default.removeItem(at: url)
             }
             throw error
         }

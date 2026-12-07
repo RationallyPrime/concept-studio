@@ -9,7 +9,8 @@ struct ComputeStateDot: View {
 
     private var color: Color {
         switch state {
-        case .unknown, .idle: InstantPrint.attention
+        case .unknown: InstantPrint.attention
+        case .idle: InstantPrint.idleDot
         case .running: InstantPrint.developer
         case .preparing, .stopping: InstantPrint.frameItem
         default: InstantPrint.frameMuted
@@ -29,6 +30,7 @@ struct ComputeFooterLine: View {
                 guard session.flushShots() else { return }
                 session.workspace = .compute
                 didOpen()
+                if receipt.state == .unknown { Task { await session.compute.reconcile() } }
             } label: {
                 HStack(spacing: 8) {
                     ComputeStateDot(state: receipt.state)
@@ -39,8 +41,8 @@ struct ComputeFooterLine: View {
                         }.fixedSize()
                         VStack(alignment: .leading, spacing: 2) {
                             Text(receipt.state.rawValue).fontWeight(.semibold)
-                            Text(receipt.charge.isEmpty ? detail : receipt.charge)
-                        }.lineLimit(1)
+                            Text(detail)
+                        }.lineLimit(2)
                     }
                 }
                 .font(.system(size: 12.5)).monospacedDigit().foregroundStyle(InstantPrint.frameItem)
@@ -55,11 +57,17 @@ struct ComputeFooterLine: View {
 
     private func detail(_ receipt: ComputePresentation) -> String {
         var parts = [receipt.detail]
+        if receipt.state == .preparing, let start = receipt.started {
+            parts = ["billing since " + start.formatted(date: .omitted, time: .shortened) + ", not working yet"]
+        }
         if !receipt.charge.isEmpty { parts.append(receipt.charge) }
         if receipt.state == .unknown {
             if let at = receipt.agentAt {
                 parts.append("last agent report " + at.formatted(date: .omitted, time: .standard))
+            } else if let at = receipt.providerAt {
+                parts.append("last provider check " + at.formatted(date: .omitted, time: .standard))
             } else { parts.append("no agent report") }
+            parts.append("Check now")
         }
         return parts.joined(separator: " · ")
     }

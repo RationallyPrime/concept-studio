@@ -43,6 +43,84 @@ struct TakeReviewChoiceTests {
         #expect(result.placements[1].outFrameExclusive == nil)
     }
 
+    @Test func visitCountsOnlyDeliveredTakesForThisProductionSceneAndShot() async throws {
+        let root = temporaryTestDirectory(), suite = UUID().uuidString
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Window")
+        let shot = try #require(scene.shots.first)
+        let chosen = try await ProductionMovieFixture.deliver(
+            in: project,
+            sceneID: scene.id,
+            shotID: shot.id,
+            frames: 4
+        )
+        let delivered = try await ProductionMovieFixture.deliver(
+            in: project,
+            sceneID: scene.id,
+            shotID: shot.id,
+            frames: 9
+        )
+        var pending = delivered
+        pending.execution.state = .collecting
+        let batch = [chosen, delivered]
+        func newIDs(_ takes: [TakeRecord], in projectID: UUID) -> [UUID] {
+            ShotTakeVisits.newTakes(
+                in: takes,
+                projectID: projectID,
+                sceneID: scene.id,
+                shotID: shot.id,
+                chosen: chosen.id.uuidString,
+                defaults: defaults
+            ).map(\.id)
+        }
+        #expect(newIDs([chosen, pending], in: project.id).isEmpty)
+        #expect(newIDs(batch, in: project.id) == [delivered.id])
+        ShotTakeVisits.record(
+            [chosen, pending],
+            projectID: project.id,
+            sceneID: scene.id,
+            shotID: shot.id,
+            defaults: defaults
+        )
+        #expect(newIDs(batch, in: project.id) == [delivered.id])
+        ShotTakeVisits.record(batch, projectID: project.id, sceneID: scene.id, shotID: shot.id, defaults: defaults)
+        #expect(newIDs(batch, in: project.id).isEmpty)
+        #expect(newIDs(batch, in: UUID()) == [delivered.id])
+    }
+
+    @Test func partialCollectionCannotBecomeChosenOrStartARepair() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Window")
+        let shot = try #require(scene.shots.first)
+        var take = try await ProductionMovieFixture.deliver(in: project, sceneID: scene.id, shotID: shot.id, frames: 4)
+        let choice = try await project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: take.id)
+        for state in [ComputeJob.State.collecting, .failed] {
+            take.execution.state = state
+            try project.saveTake(take, sceneID: scene.id)
+            #expect(take.playableOutput != nil && take.completedMovie == nil)
+            await #expect(throws: StudioError.self) {
+                try await project.prepareChoice(sceneID: scene.id, shotID: shot.id, takeID: take.id)
+            }
+            #expect(throws: StudioError.self) { try project.commitChoice(choice) }
+            await #expect(throws: StudioError.self) {
+                try await project.freezeRepair(
+                    parentID: take.id,
+                    sceneID: scene.id,
+                    shotID: shot.id,
+                    operation: .span,
+                    frames: 0 ..< 1,
+                    change: "Turn"
+                )
+            }
+            #expect(try project.edit(for: scene.id).chosenTakeByShot.isEmpty)
+        }
+    }
+
     @Test func missingOrForeignMovieCannotBeChosen() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -57,6 +135,7 @@ struct TakeReviewChoiceTests {
             request: a.request,
             inputs: []
         )
+        b.execution.state = .done
         b.outputs = a.outputs
         try project.saveTake(b, sceneID: scene.id)
         await #expect(throws: StudioError.self) {

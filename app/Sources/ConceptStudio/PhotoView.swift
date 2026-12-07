@@ -24,7 +24,8 @@ enum PhotoThumbnails {
     }()
 
     private static func cacheKey(_ key: Key) -> NSString {
-        "\(key.pixels)|\(key.time.value)/\(key.time.timescale)|\(key.url.absoluteString)" as NSString
+        let time = key.time == .zero ? CMTime.zero : key.time
+        return "\(key.pixels)|\(time.value)/\(time.timescale)|\(key.url.absoluteString)" as NSString
     }
 
     static func bucket(for length: CGFloat) -> Int {
@@ -50,10 +51,12 @@ enum PhotoThumbnails {
         }.value
         guard let decoded else { return nil }
         let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
-        if generation == startedGeneration {
-            cache.setObject(image, forKey: cacheKey(key), cost: decoded.bytesPerRow * decoded.height)
-        }
+        if generation == startedGeneration { store(image, for: key, cost: decoded.bytesPerRow * decoded.height) }
         return image
+    }
+
+    static func store(_ image: NSImage, for key: Key, cost: Int) {
+        cache.setObject(image, forKey: cacheKey(key), cost: cost)
     }
 
     /// Clears every thumbnail, for example after a photo file is replaced in place.
@@ -122,7 +125,15 @@ struct PhotoView: View {
                     .overlay { faceBoxes }
             }
         } else if loaded?.key == key {
-            ContentUnavailableView("Cannot read this photo", systemImage: "photo")
+            let movie = Sources.isVideo(Sources.suffix(of: url.lastPathComponent))
+            ViewThatFits {
+                ContentUnavailableView(
+                    movie ? "Cannot read this clip" : "Cannot read this photo",
+                    systemImage: movie ? "film" : "photo"
+                )
+                .frame(minWidth: 126, minHeight: 68)
+                Image(systemName: movie ? "film" : "photo").foregroundStyle(.secondary)
+            }
         } else {
             Rectangle().fill(StudioStyle.surface)
         }

@@ -213,7 +213,7 @@ struct StudioProject {
         return project
     }
 
-    private static func loadImages(in directory: URL) async throws -> [ProjectImage] {
+    static func loadImages(in directory: URL) async throws -> [ProjectImage] {
         let source = try LocalFolderSource(directory: directory)
         let sink = try SidecarSink(directory: source.directory)
         var images: [ProjectImage] = []

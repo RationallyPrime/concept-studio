@@ -120,7 +120,12 @@ extension StudioSession {
         }
     }
 
-    func openProject(url selected: URL, fromLibrary: Bool = false) {
+    func openProject(
+        url selected: URL,
+        fromLibrary: Bool = false,
+        sceneID: String? = nil,
+        afterOpeningAdapter: (@MainActor () -> Void)? = nil
+    ) {
         guard selected.isFileURL else {
             errorMessage = "Open a ConceptStudio project folder from your Mac."
             return
@@ -140,6 +145,7 @@ extension StudioSession {
                     let production = try ProductionProject.open(at: selected)
                     guard await self.releaseProject() else { return }
                     self.enterProduction(production)
+                    if let sceneID { self.openScene(sceneID) }
                     return
                 case .adapter: break
                 case nil:
@@ -160,6 +166,7 @@ extension StudioSession {
                 self.applyJobChoices(opened.job)
                 self.selectedImageID = opened.images.first?.id
                 self.enterAdapter(at: selected, resume: fromLibrary)
+                if self.adapterID != nil { afterOpeningAdapter?() }
                 self.message = "Project opened. Your saved choices and final captions are preserved."
                 self.migrateOutsideSkill()
                 self.startImageAnalysis()

@@ -169,6 +169,32 @@ struct ProductionRoutingTests {
         #expect(await session.releaseProject())
     }
 
+    @Test func comparingCastCheckpointsOpensTheSelectedAdaptersResultsAndKeepsTheProduction() async throws {
+        defer { clean() }
+        let folder = parent.appendingPathComponent("Nora")
+        var adapter = try StudioProject.create(at: folder)
+        adapter.job.concepts = try [Concept(trigger: "NORA7")]
+        try adapter.save()
+        let library = makeLocalAdapterLibrary(in: parent)
+        let id = try library.register(folder).id
+        let session = StudioSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(),
+            adapterLibrary: library,
+            computeURL: parent.appendingPathComponent("compute.json")
+        )
+        let project = try ProductionProject.create(at: parent.appendingPathComponent("City Lights"))
+        session.production = project
+        session.selectCast()
+        session.openAdapter(id, comparingCheckpoints: true)
+        await session.task?.value
+        #expect(session.production?.id == project.id)
+        #expect(session.workspace == .adapter(id))
+        #expect(session.step == .monitor)
+        #expect(session.monitorTab == .results)
+        #expect(await session.releaseProject())
+    }
+
     @Test func theSameAdapterResumesFromTwoProductionsWithItsOwnCheckpoint() async throws {
         defer { clean() }
         let session = makeTestSession(preferences: preferences.defaults)

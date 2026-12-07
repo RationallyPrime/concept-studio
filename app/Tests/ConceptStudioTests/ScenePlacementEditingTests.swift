@@ -24,6 +24,25 @@ struct ScenePlacementEditingTests {
         #expect(edit.chosenTakeByShot == ["first": "A", "second": "B"])
     }
 
+    @Test func sceneFinishAppliesToCurrentAndFuturePlacementsWhileRepeatsKeepTheirOverride() throws {
+        var edit = SceneEdit()
+        let first = edit.append(shotID: "first")
+        edit.sceneFinish = .interpolate
+        edit.loudness = .minus16
+        edit.placements[0].finishSettings = .upscale
+        let persisted = try JSONDecoder().decode(SceneEdit.self, from: JSONEncoder().encode(edit))
+        edit = persisted
+        #expect(edit.loudness == .minus16)
+        _ = edit.repeatPlacement(first)
+        edit.append(shotID: "second")
+        #expect(edit.placements.map { $0.finish(using: edit.sceneFinish) } == [.upscale, .upscale, .interpolate])
+        edit.placements[1].finishOverride = .source
+        edit.sceneFinish = .upscale
+        #expect(edit.placements.map { $0.finish(using: edit.sceneFinish) } == [.upscale, nil, .upscale])
+        edit.placements[1].finishOverride = .inherit
+        #expect(edit.placements[1].finish(using: edit.sceneFinish) == .upscale)
+    }
+
     @Test func singleFrameAndInvalidEditsKeepTheirBoundaries() throws {
         var edit = SceneEdit()
         let id = edit.append(shotID: "one")

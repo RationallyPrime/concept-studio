@@ -13,57 +13,116 @@ struct ShotInspector: View {
     @State private var advanced = false
     private static let graph = try? ShotPlan.graph()
 
+    private static let preset = H3CockpitFieldAddress(node: "49", input: "preset")
+    private static let sound = H3CockpitFieldAddress(node: "35", input: "soundscape")
+    private static let music = H3CockpitFieldAddress(node: "35", input: "music")
+    private static let keys: [H3CockpitGraph.Branch] = [.startFrame, .endFrame, .controlVideo]
+    @State private var editing: String?
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Who and where").font(.headline)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Who and where").font(.headline)
+                Spacer()
+                let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
+                if !unbound.isEmpty {
+                    Menu("Add…") {
+                        ForEach(unbound) { asset in
+                            Button(asset.name) {
+                                store.run(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
+                                plan.routes.append(ShotRoute(slug: asset.slug, description: asset.description))
+                            }
+                        }
+                    }.fixedSize().controlSize(.small)
+                }
+            }
             if plan.routes.isEmpty {
                 Text("No cast or setting bound to this shot.").font(.callout).foregroundStyle(.secondary)
             }
             ForEach($plan.routes) { $route in
                 ShotRouteEditor(session: session, project: project, route: $route)
             }
-            let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
-            if !unbound.isEmpty {
-                Menu("Add cast or setting") {
-                    ForEach(unbound) { asset in
-                        Button(asset.name) {
-                            store.run(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
-                            plan.routes.append(ShotRoute(slug: asset.slug, description: asset.description))
-                        }
-                    }
-                }
-            }
             Divider()
             Text("Render").font(.headline)
-            Picker("Recipe", selection: $plan.recipeID) {
-                Text("Clip").tag(ShotRecipe.clip)
-                Text("Long take").tag(ShotRecipe.longTake)
-            }.pickerStyle(.segmented).labelsHidden()
-            Text("Clip up to 15 s · Long take 15–60 s").font(.caption).foregroundStyle(.secondary)
-            LabeledContent("Duration (s)") {
-                TextField("Seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
-                    guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
-                    store.run(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds)))
-                    var updated = plan
-                    updated.requestedSeconds = seconds
-                    if !updated.recipeID.accepts(seconds: seconds) { updated.recipeID = .suggested(seconds: seconds) }
-                    plan = updated
-                }), format: .number.precision(.fractionLength(0 ... 3))).frame(width: 70)
+            HStack(spacing: 2) {
+                ForEach(ShotRecipe.allCases, id: \.self) { recipe in
+                    let label = recipe == .clip ? "Clip · to 15 s" : "Long take · 15–60 s"
+                    Button {
+                        plan.recipeID = recipe
+                    } label: {
+                        Text(label).frame(maxWidth: .infinity)
+                    }.buttonStyle(InkSegmentStyle(selected: plan.recipeID == recipe))
+                }
+            }.padding(2).background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 7))
+            VStack(spacing: 0) {
+                row("Length", "\(secondsText) s · \(FrameGrid.fps) fps") { lengthEditor }
+                row("Frame", "\(shot.canvas.width) × \(shot.canvas.height)") { frameEditor }
+                row("Takes per render", "\(plan.takeCount), \(plan.fixedSeed == nil ? "new seeds" : "fixed seed")") {
+                    takeEditor
+                }
+                if let graph = Self.graph { graphRows(graph) }
+                let adapters = plan.routes.filter { $0.method == .adapter }
+                row("Adapter strength", adapters.map { $0.strength.formatted() }.joined(separator: ", ")) {
+                    ForEach($plan.routes) { $route in
+                        if route.method == .adapter {
+                            TextField(route.slug, value: $route.strength, format: .number)
+                        }
+                    }
+                }.disabled(adapters.isEmpty)
             }
+            if let graph = Self.graph {
+                let more = advancedFields(for: graph)
+                DisclosureGroup("Advanced · \(more.count) more settings", isExpanded: $advanced) {
+                    if advanced {
+                        ForEach(more) { field in
+                            ShotControlEditor(plan: $plan, graph: graph, field: field)
+                        }
+                    }
+                }.font(.subheadline)
+            }
+            Text(priceBasis).font(.callout).foregroundStyle(InstantPrint.ink).padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(InstantPrint.filterTrack, in: RoundedRectangle(cornerRadius: 5))
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private var secondsText: String {
+        plan.duration(for: shot).formatted(.number.precision(.fractionLength(0 ... 2)))
+    }
+
+    private var lengthEditor: some View {
+        VStack(alignment: .leading) {
+            TextField("Seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
+                guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
+                store.run(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds)))
+                var updated = plan
+                updated.requestedSeconds = seconds
+                if !updated.recipeID.accepts(seconds: seconds) { updated.recipeID = .suggested(seconds: seconds) }
+                plan = updated
+            }), format: .number.precision(.fractionLength(0 ... 3)))
             Text("\(shot.frameCount) snapped frames · \(Double(shot.frameCount) / 24, specifier: "%.2f") s of movie")
-                .font(.caption).monospacedDigit()
+                .font(.caption)
+        }
+    }
+
+    private var frameEditor: some View {
+        VStack(alignment: .leading) {
             Picker(
-                "Aspect ratio",
+                "Stage canvas",
                 selection: Binding(get: { shot.canvas }, set: { store.run(.setCanvas(shot.id, $0)) })
             ) {
                 ForEach(canvasChoices, id: \.self) { canvas in
-                    Text(Self.aspectTitle(canvas)).tag(canvas)
+                    Text("\(canvas.width) × \(canvas.height) · \(Self.aspectTitle(canvas))").tag(canvas)
                 }
             }
-            if let graph = Self.graph {
-                field(ShotPlan.megapixels, title: "Resolution (MP)", graph: graph)
-            }
-            Stepper("Number of takes · \(plan.takeCount)", value: $plan.takeCount, in: ShotPlan.takeCountRange)
+            if let graph = Self.graph { field(ShotPlan.megapixels, title: "Render resolution (MP)", graph: graph) }
+        }
+    }
+
+    private var takeEditor: some View {
+        VStack(alignment: .leading) {
+            Stepper("Takes · \(plan.takeCount)", value: $plan.takeCount, in: ShotPlan.takeCountRange)
             Picker("Seed", selection: Binding(
                 get: { plan.fixedSeed != nil },
                 set: { plan.fixedSeed = $0 ? 42 : nil }
@@ -78,21 +137,55 @@ struct ShotInspector: View {
                     format: .number.grouping(.never)
                 )
             }
-            if let graph = Self.graph {
-                field(ShotPlan.steps, title: "Generation steps", graph: graph)
-                field(ShotPlan.sampler, title: "Sampler", graph: graph)
-                DisclosureGroup("Advanced", isExpanded: $advanced) {
-                    if advanced {
-                        ForEach(ShotPlan.advancedFields.filter { plan.isVisible($0, graph: graph) }) { field in
-                            ShotControlEditor(plan: $plan, graph: graph, field: field)
-                        }
-                    }
-                }
-            }
-            Divider()
-            Text(priceBasis).font(.callout)
         }
-        .textFieldStyle(.roundedBorder)
+    }
+
+    @ViewBuilder private func graphRows(_ graph: H3CockpitGraph) -> some View {
+        let preset = graph.value(at: Self.preset, overrides: plan.overrides)?.stringValue ?? "Preset"
+        let steps = graph.value(at: ShotPlan.steps, overrides: plan.overrides)?.intValue
+        row("Speed", [preset, steps.map { "\($0) steps" }].compactMap(\.self).joined(separator: ", ")) {
+            field(Self.preset, title: "Speed preset", graph: graph)
+            field(ShotPlan.steps, title: "Generation steps", graph: graph)
+        }
+        let names = ["First", "Last", "Control video"]
+        let keys = zip(Self.keys, names).filter { plan.branches.contains($0.0) }.map(\.1)
+        row("Keys", keys.isEmpty ? "None" : keys.joined(separator: " and ")) {
+            ForEach(ShotPlan.advancedFields.filter { field in
+                Self.keys.contains { $0.rawValue == field.id }
+            }) { field in
+                ShotControlEditor(plan: $plan, graph: graph, field: field)
+            }
+        }
+        let sound = [Self.sound, Self.music].compactMap { graph.value(at: $0, overrides: plan.overrides)?.stringValue }
+            .filter { !$0.isEmpty }.joined(separator: ", ")
+        row("Sound", sound.isEmpty ? "From shot prompt" : sound) {
+            field(Self.sound, title: "Shared soundscape", graph: graph)
+            field(Self.music, title: "Shared music", graph: graph)
+        }
+    }
+
+    private func advancedFields(for graph: H3CockpitGraph) -> [H3CockpitField] {
+        let visible = [Self.preset, Self.sound, Self.music]
+        return ((ShotPlan.catalog?.fields.filter { $0.address == ShotPlan.sampler } ?? []) + ShotPlan.advancedFields)
+            .filter { field in
+                plan.isVisible(field, graph: graph) && !Self.keys.contains { $0.rawValue == field.id }
+                    && field.address.map { !visible.contains($0) } != false
+            }
+    }
+
+    private func row(_ title: String, _ value: String, @ViewBuilder editor: @escaping () -> some View) -> some View {
+        Button { editing = title } label: {
+            HStack {
+                Text(title).foregroundStyle(.secondary)
+                Spacer()
+                Text(value.isEmpty ? "None" : value).lineLimit(1)
+            }.contentShape(Rectangle()).padding(.vertical, 5)
+        }
+        .buttonStyle(.plain).font(.system(size: 12.5))
+        .overlay(alignment: .bottom) { Divider() }
+        .popover(isPresented: Binding(get: { editing == title }, set: { if !$0 { editing = nil } })) {
+            VStack(alignment: .leading, spacing: 9) { editor() }.padding(14).frame(width: 285)
+        }
     }
 
     private var priceBasis: String {
@@ -101,15 +194,18 @@ struct ShotInspector: View {
             let cap = rental.receipt?.protection.flatMap { policy in
                 rental.receipt?.id == lease.id ? rental.effectiveSpendingLimit(for: lease.id, policy: policy) : nil
             } ?? lease.cap
-            let timing = ShotRenderEstimate.current(
+            let estimate = ShotRenderEstimate.current(
                 takes: takes,
                 plan: plan,
                 shot: shot,
                 sceneRevision: scene.revision,
                 rental: rental
-            )?.description ?? "Render duration not measured."
-            return "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap)). "
-                + timing + " Startup, idle time and storage appear in Compute."
+            )
+            let work = "\(plan.takeCount) \(plan.takeCount == 1 ? "take" : "takes") on the running pod"
+            let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
+                ?? "Render duration not measured."
+            return timing + " Each take keeps the exact settings it was made with. "
+                + "\(StudioMoney.perHour(lease.rate)) · approved ceiling \(StudioMoney.format(cap))."
         }
         let rates = rental.receipt?.stopped == true ? [rental.resumeOffer?.price].compactMap(\.self)
             : rental.inventory?.offers.map(\.price) ?? []

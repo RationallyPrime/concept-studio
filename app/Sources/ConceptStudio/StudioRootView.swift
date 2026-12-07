@@ -4,6 +4,7 @@ import SwiftUI
 struct StudioRootView: View {
     @Bindable var session: StudioSession
     @State private var reviewingTake: ShotReviewSelection?
+    @State private var editDuration: String?
     @State private var showingDefinitions = false
     @State private var mediaViewer: MediaViewerSelection?
 
@@ -21,7 +22,14 @@ struct StudioRootView: View {
             if let review = reviewingTake {
                 TakeReview(
                     session: session, project: review.project, scene: review.scene, shot: review.shot,
-                    takes: review.takes, selectedTakeID: review.selected, onClose: { reviewingTake = nil },
+                    takes: review.takes, selectedTakeID: review.selected, openingRepair: review.openingRepair,
+                    onClose: {
+                        reviewingTake = nil
+                        if case .production = session.workspace { session.openScene(
+                            review.scene.id,
+                            shotID: review.shot.id
+                        ) }
+                    },
                     onChoose: review.didChoose
                 )
             }
@@ -47,16 +55,16 @@ struct StudioRootView: View {
         .sheet(isPresented: $session.showingNewScene) { NewSceneSheet(session: session) }
         .alert("Locate adapter folder?", isPresented: Binding(
             get: { session.adapterToRelink != nil }, set: { if !$0 { session.adapterToRelink = nil } }
-        ), presenting: session.adapterToRelink) { entry in
+        ), presenting: session.adapterToRelink) { pending in
             Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
             Button("Locate folder…") {
                 if let url = ProjectAccess.chooseFolder(prompt: "Relink adapter") { session.relinkAdapter(
-                    entry.id,
-                    to: url
+                    pending.entry.id,
+                    to: url, comparingCheckpoints: pending.comparingCheckpoints
                 ) }
             }
-        } message: { entry in
-            Text("Choose the dataset folder for “\(entry.name)” to reconnect its library entry.")
+        } message: { pending in
+            Text("Choose the dataset folder for “\(pending.entry.name)” to reconnect its library entry.")
         }
         .tint(StudioStyle.accent)
         .frame(minWidth: 980, minHeight: 680)
@@ -69,10 +77,10 @@ struct StudioRootView: View {
 
     private var journey: some View {
         VStack(spacing: 0) {
+            titleStrip
             HStack(spacing: 0) {
-                StudioSidebar(session: session)
+                StudioSidebar(session: session, editDuration: editDuration)
                 VStack(spacing: 0) {
-                    titleStrip
                     Group {
                         if !session.workspace.isTraining || [.review, .pods, .monitor].contains(session.step) {
                             screen
@@ -84,13 +92,12 @@ struct StudioRootView: View {
                     .background(InstantPrint.ground)
                 }
             }
-            footer
+            Color.clear.frame(height: 64)
         }
-        .overlayPreferenceValue(ShotPrimaryAction.self, alignment: .bottomTrailing) { action in
-            if let action {
-                ShotFooterButton(action: action).padding(.trailing, 17).frame(height: 64)
-            }
+        .overlayPreferenceValue(ShotPrimaryAction.self, alignment: .bottom) { action in
+            footer(action: action)
         }
+        .onPreferenceChange(SceneDurationLabel.self) { editDuration = $0 }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: session.step, initial: true) { _, step in
             if session.workspace.isTraining, let step, step.usesRentedComputer { session.prepareGPUStep() }
@@ -104,58 +111,15 @@ struct StudioRootView: View {
     }
 
     private var titleStrip: some View {
-        let step = session.step ?? .images
-        let title: String
-        let explanation: String
-        let definitionTerms: [StudioTerm]
-        switch session.workspace {
-        case .training, .adapter:
-            (title, explanation, definitionTerms) = (step.title, step.explanation, step.definitionTerms)
-        case .production:
-            (title, explanation, definitionTerms) = ("Production", "Pick up where you left off.", [])
-        case .castWorld:
-            (title, explanation, definitionTerms) = ("Cast & World", "Shared by every scene in this production.", [])
-        case .sceneEdit:
-            (title, explanation, definitionTerms) = ("Edit", session.sceneShots?.currentScene?.name ?? "", [])
-        case .compute:
-            (title, explanation, definitionTerms) = ("Compute", "Every project", [])
-        case .adapterLibrary:
-            (title, explanation, definitionTerms) = ("Adapter library", "Open a training journey.", [])
-        case .cockpit:
-            (title, explanation, definitionTerms) = ("Cockpit", "Render an H3 take on your ComfyUI pod.", [])
-        case .references:
-            (title, explanation, definitionTerms) = ("References", "Build and organize references for Shots.", [])
-        case .shots, .sceneShots:
-            (title, explanation, definitionTerms) = (
-                "Shots",
-                "Plan the scene and frame its shot.",
-                StudioContextHelp.shotsTerms
-            )
-        }
-        return HStack(spacing: 10) {
-            Menu {
-                Button("Open folder…") {
-                    if let url = ProjectAccess.chooseFolder(prompt: "Open project") { session.openProject(url: url) }
-                }
-                Button("New production…") {
-                    if let url = ProjectAccess.chooseNewProject(name: "Untitled Production", kind: .production) {
-                        session.createProduction(at: url)
-                    }
-                }
-                ForEach(session.recentPaths, id: \.self) { path in
-                    Button(RecentProjects.menuLabel(path, among: session.recentPaths)) { session.openRecent(path) }
-                }
-            } label: { Text(projectTitle).lineLimit(1) }
-                .menuStyle(.borderlessButton).frame(maxWidth: 180).foregroundStyle(InstantPrint.frameText)
-                .environment(\.colorScheme, .dark)
-                .accessibilityLabel("Switch project, \(projectTitle)")
-            Text(title).font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(InstantPrint.frameText)
-                .accessibilityAddTraits(.isHeader)
-            Text(explanation)
-                .font(.system(size: 13.5)).foregroundStyle(InstantPrint.frameMuted)
-                .lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 0)
+        let definitionTerms = session.workspace.isTraining ? (session.step ?? .images).definitionTerms :
+            session.workspace.isShots ? StudioContextHelp.shotsTerms : []
+        return HStack(spacing: 16) {
+            Text("ConceptStudio").font(.system(size: 14, weight: .bold)).foregroundStyle(InstantPrint.frameText)
+                .padding(.leading, 78)
+            if trailingBreadcrumb { Spacer(minLength: 0) }
+            Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
+                .lineLimit(1).truncationMode(.middle)
+            if !trailingBreadcrumb { Spacer(minLength: 0) }
             if !definitionTerms.isEmpty {
                 Button("Definitions", systemImage: "questionmark.circle") { showingDefinitions = true }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(InstantPrint.frameItem)
@@ -173,14 +137,39 @@ struct StudioRootView: View {
         .contentShape(Rectangle()).gesture(WindowDragGesture())
     }
 
+    private var trailingBreadcrumb: Bool {
+        switch session.workspace {
+        case .training, .adapter, .adapterLibrary, .sceneEdit, .castWorld: true
+        default: false
+        }
+    }
+
+    private var breadcrumb: String {
+        let project = session.production?.name
+        let scene = session.sceneShots?.currentScene?.name
+        switch session.workspace {
+        case .training, .adapter, .adapterLibrary: return "Adapter library · usable in every project"
+        case .compute: return "Compute · shared by every project"
+        case .sceneShots: return [project, scene, session.sceneShots?.currentShot?.name].compactMap(\.self)
+            .joined(separator: " › ")
+        case .sceneEdit: return [project, scene].compactMap(\.self).joined(separator: " › ")
+        case .production: return project ?? "Production"
+        case .castWorld: return [project, "Cast & World"].compactMap(\.self).joined(separator: " › ")
+        case .cockpit: return "Cockpit"
+        case .shots: return "Adapter folder › Shots"
+        case .references: return "Adapter folder › References"
+        }
+    }
+
     private var progress: String? {
         if session.workspace == .compute {
             let waiting = session.compute.jobs.records.count { $0.state == .waiting }
-            return waiting == 1 ? "1 job waiting" : "\(waiting) jobs waiting"
+            let jobs = waiting == 1 ? "1 job waiting" : "\(waiting) jobs waiting"
+            let receipt = session.compute.presentation(at: .now)
+            return receipt.podID == nil ? jobs : "1 pod · " + jobs
         }
-        if session.workspace.isProduction {
-            if let scene = session.sceneShots?.currentScene { return "\(scene.name) · \(scene.shots.count) shots" }
-            return session.production.map { "\($0.scenes.count) scenes" }
+        if session.workspace.isProduction, let project = session.production {
+            return project.membershipLabel
         }
         guard let project = session.project else { return nil }
         if session.workspace == .shots {
@@ -211,23 +200,23 @@ struct StudioRootView: View {
     }
 
     private var projectTitle: String {
-        if session.workspace == .compute {
-            return session.production?.name ?? session.project?.directory.lastPathComponent ?? "Projects"
-        }
+        if session.workspace == .compute { return "Compute" }
+        if session.workspace.isTraining,
+           let trigger = session.project?.job.concepts.first?.trigger { return "\(trigger) adapter" }
         if session.workspace.isProduction, let production = session.production { return production.name }
         if session.workspace == .adapterLibrary { return "Adapter library" }
-        if session.demoMode, let trigger = session.project?.job.concepts.first?.trigger { return "\(trigger) portrait" }
         return session.project?.directory.lastPathComponent ?? "Project"
     }
 
-    private var footer: some View {
+    private func footer(action: ShotPrimaryAction.Action?) -> some View {
         HStack(spacing: 0) {
-            Text(session.workspace == .compute ? "Compute" : projectTitle).font(.system(size: 17, weight: .semibold))
+            Text(action?.context ?? projectTitle).font(.system(size: 15, weight: .bold))
                 .foregroundStyle(InstantPrint.frameText)
                 .lineLimit(1).help(session.planningDirectory?.path ?? projectTitle)
-            if let progress {
-                Rectangle().fill(InstantPrint.frameRule).frame(width: 1, height: 34).padding(.horizontal, 22)
-                Text(progress).font(.system(size: 16)).foregroundStyle(InstantPrint.frameItem).monospacedDigit()
+            if let progress = action?.detail ?? progress {
+                Rectangle().fill(InstantPrint.frameRule).frame(width: 1, height: 24).padding(.horizontal, 14)
+                Text(progress).lineLimit(1).truncationMode(.tail).font(.system(size: 14))
+                    .foregroundStyle(InstantPrint.frameItem).monospacedDigit()
             }
             if !session.message.isEmpty || session.busy {
                 HStack(spacing: 10) {
@@ -244,19 +233,7 @@ struct StudioRootView: View {
             Spacer(minLength: 12)
             ComputeFooterLine(session: session)
             ComputeStopButton(session: session)
-            switch session.workspace {
-            case .sceneShots, .sceneEdit: Color.clear.frame(width: ShotPrimaryAction.width, height: 1)
-            default: EmptyView()
-            }
-            if case .production = session.workspace {
-                let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
-                Button(resume == nil ? "Start a scene" : "Resume Shots") {
-                    if let id = resume {
-                        session.openScene(id)
-                    } else { session.showingNewScene = true }
-                }.buttonStyle(PrintButtonStyle(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
-                    .frame(width: ShotPrimaryAction.width)
-            }
+            if let action { ShotFooterButton(action: action).padding(.leading, 16) }
             if session.workspace.isTraining, session.step != .concepts, let following = session.nextStep {
                 Button { session.goForward() } label: {
                     HStack(spacing: 10) {
@@ -264,7 +241,7 @@ struct StudioRootView: View {
                         Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold))
                     }
                 }
-                .buttonStyle(PrintButtonStyle(kind: .primary)).frame(width: 156, height: 42)
+                .buttonStyle(PrintButtonStyle(kind: .primary)).fixedSize().padding(.leading, 16)
                 .help("⌘]")
             }
         }
@@ -285,7 +262,7 @@ struct StudioRootView: View {
                     description: Text("Open or create a project to render on a ComfyUI pod.")
                 )
             }
-        case .production: ProductionHome(session: session)
+        case .production: ProductionHome(session: session, review: { reviewingTake = $0 }).id(session.production?.id)
         case .castWorld: CastWorldView(session: session).id(session.production?.id)
         case .sceneEdit: ProductionEditView(session: session)
         case .sceneShots:

@@ -1,16 +1,9 @@
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
-import SwiftUI
 import Testing
 
 @MainActor struct ShotPageTests {
-    @Test func shotActionOccupiesOnlyItsReservedFooterSpace() throws {
-        let renderer = ImageRenderer(content: ShotFooterButton(action: .init(title: "Render 3 takes") {}))
-        renderer.proposedSize = ProposedViewSize(width: 980, height: 64)
-        #expect(try #require(renderer.nsImage).size.width == ShotPrimaryAction.width)
-    }
-
     @Test func stateComesFromTheQueueAndNeverChangesTheChoice() {
         func presentation(
             state: ComputeJob.State? = nil,

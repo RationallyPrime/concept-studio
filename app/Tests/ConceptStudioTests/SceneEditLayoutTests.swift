@@ -45,7 +45,7 @@ struct SceneEditLayoutTests {
         // busy enough that this took ~100 s across both sizes before P6 (0.3 s alone), so allow 120 s.
         #expect(await eventually(within: 120) {
             host.layoutSubtreeIfNeeded()
-            return footerTitle == "Export scene…" && Self.playerView(in: host)?.player?.currentItem != nil
+            return footerTitle == "Export scene" && Self.playerView(in: host)?.player?.currentItem != nil
         })
         let viewer = try #require(Self.playerView(in: host))
         let item = try #require(viewer.player?.currentItem)

@@ -95,3 +95,32 @@ struct ShotLivePrompt: Equatable {
         self.prompt = prompt
     }
 }
+
+/// Viewing history belongs to this Mac. Only playable takes displayed by the shot count as seen.
+enum ShotTakeVisits {
+    private static func key(_ projectID: UUID, _ sceneID: String, _ shotID: String) -> String {
+        "production.viewedTakes.\(projectID).\(sceneID).\(shotID)"
+    }
+
+    static func newTakes(
+        in takes: [TakeRecord], projectID: UUID, sceneID: String, shotID: String,
+        chosen: String? = nil, defaults: UserDefaults = .standard
+    ) -> [TakeRecord] {
+        let seen = Set(defaults.stringArray(forKey: key(projectID, sceneID, shotID)) ?? [])
+        return takes.filter {
+            $0.shotID == shotID && $0.completedMovie != nil
+                && $0.id.uuidString != chosen && !seen.contains($0.id.uuidString)
+        }
+    }
+
+    static func record(
+        _ takes: [TakeRecord], projectID: UUID, sceneID: String, shotID: String, defaults: UserDefaults = .standard
+    ) {
+        let ids = takes.filter { $0.shotID == shotID && $0.completedMovie != nil }
+            .map(\.id.uuidString)
+        guard !ids.isEmpty else { return }
+        let name = key(projectID, sceneID, shotID)
+        let seen = Set(defaults.stringArray(forKey: name) ?? [])
+        defaults.set(Array(seen.union(ids)), forKey: name)
+    }
+}

@@ -6,16 +6,16 @@ struct SceneExportSheet: View {
     let cut: SceneCut
     let mode: SceneExportMode
     let codec: SceneCodec
-    let didExport: (URL) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var target = LoudnessTarget.noChange
+    @Binding var target: LoudnessTarget
+    let didExport: (URL) -> Void
     @State private var measured: (target: LoudnessTarget, value: SceneLoudness)?
     @State private var allowGaps = false
     @State private var writing: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Export \(cut.name)").font(InstantPrint.display(size: 24)).lineLimit(2)
+            Text("Export \(cut.name)").font(.system(size: 24, weight: .bold)).lineLimit(2)
             Text(summary).font(.callout).foregroundStyle(InstantPrint.inkSecondary)
             if !missing.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {

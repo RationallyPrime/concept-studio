@@ -127,7 +127,7 @@ extension ProductionProject {
     func freezeFinish(scene: PrevisScene, edit: SceneEdit, placementID: UUID) async throws -> TakeRecord {
         guard try self.edit(for: scene.id) == edit,
               let placement = edit.placements.first(where: { $0.placementID == placementID }),
-              let settings = placement.finishSettings,
+              let settings = placement.finish(using: edit.sceneFinish),
               let takeID = edit.chosenTakeByShot[placement.shotID].flatMap(UUID.init(uuidString:)) else {
             throw StudioError.message("Review the current cut and choose a finishing operation for this placement.")
         }
