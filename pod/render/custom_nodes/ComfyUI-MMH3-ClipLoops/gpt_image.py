@@ -301,19 +301,50 @@ def request_key(request, uploads, take):
     return digest.hexdigest()[:12]
 
 
-def wait_for(work, model, show):
+# Paid requests still running, by request key. Cancel stops the waiting, not the request, so a requeue of the same
+# request joins the call already under way instead of paying for it a second time.
+_running = {}
+_running_lock = threading.Lock()
+
+
+def _still_saved(outcome):
+    """A finished request is reusable only while its record and images are still on disk."""
+    if "value" not in outcome:
+        return False
+    path, record = outcome["value"]
+    return path.exists() and all((path.parent / name).exists() for name in record["files"])
+
+
+def wait_for(work, model, show, key=None):
     """On a separate thread so Cancel works during a call that can take minutes. Cancelling stops the waiting, not the
-    request, so an image that still arrives is saved and the next run reads it back."""
-    outcome = {}
+    request, so an image that still arrives is saved and the next run reads it back. A run with the same `key` while
+    that request is still under way waits for it rather than sending another."""
+    with _running_lock:
+        entry = _running.get(key) if key else None
+        if entry is not None and (entry[0].is_alive() or _still_saved(entry[1])):
+            thread, outcome = entry
+            show(f"{model}: the same request is already under way; waiting for it")
+        else:
+            outcome = {}
 
-    def run():
-        try:
-            outcome["value"] = work()
-        except Exception as error:
-            outcome["error"] = error
+            def run():
+                try:
+                    outcome["value"] = work()
+                except Exception as error:
+                    outcome["error"] = error
+                finally:
+                    with _running_lock:
+                        # A failed request leaves nothing to reuse; the next run tries again.
+                        if (
+                            "error" in outcome
+                            and _running.get(key, (None,))[0] is threading.current_thread()
+                        ):
+                            del _running[key]
 
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
+            thread = threading.Thread(target=run, daemon=True)
+            if key:
+                _running[key] = (thread, outcome)
+            thread.start()
     started = time.monotonic()
     while thread.is_alive():
         thread.join(1)
@@ -554,7 +585,7 @@ class MMH3GPTImage(io.ComfyNode):
             response, started = post(path, {**fields, **STREAMING}, uploads, report)
             return store(response, started, show, request, key, Path(folder), name, take)
 
-        found, record = wait_for(work, model, show)  # the log only gets what's worth keeping
+        found, record = wait_for(work, model, show, key)  # the log only gets what's worth keeping
         cost = record["estimated_dollars"]
         report(
             f"{record['files'][0]}: "

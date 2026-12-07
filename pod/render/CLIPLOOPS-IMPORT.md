@@ -41,7 +41,7 @@ the changes beyond formatting, including the source difference above.
 | `cockpit.py` | Removes the unused anchor-strip and suffix classes. Preserves exception causes, annotates mixed preset values and expresses adjacent-pair iteration directly. |
 | `frames.py` | Preserves the file descriptor lifetime of the streaming encoder. Its pipe is checked before writing. Too few frames to open an encoder produce an explicit error. |
 | `frozen.py` | Removes a redundant integer cast after rounding. Retains the frozen hand-over threshold and sampling stages. |
-| `gpt_image.py` | Reads the API key from `OPENAI_API_KEY`. Removes the home-directory key-file fallback. |
+| `gpt_image.py` | Reads the API key from `OPENAI_API_KEY`. Removes the home-directory key-file fallback. After import (review of PR #137): a requeue of a request that is still running after Cancel joins that request instead of sending a second paid one. |
 | `models.py` | Ruff formatting and import sorting. |
 | `openrouter.py` | Reads the API key from `OPENROUTER_API_KEY`. Removes the home-directory and key-file lookup and updates the missing-key message. |
 | `references.py` | Replaces private cast labels and set examples, preserves zip behavior and binds the active section name in its text replacement. |
