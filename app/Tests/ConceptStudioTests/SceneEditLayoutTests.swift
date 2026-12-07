@@ -41,7 +41,9 @@ struct SceneEditLayoutTests {
         let host = NSHostingView(rootView: content)
         window.contentView = host
         defer { window.contentView = nil; window.close() }
-        #expect(await eventually {
+        // Opening the cut builds its composition off the main actor. In CI's parallel run the main actor is
+        // busy enough that this took ~100 s across both sizes before P6 (0.3 s alone), so allow 120 s.
+        #expect(await eventually(within: 120) {
             host.layoutSubtreeIfNeeded()
             return footerTitle == "Export scene…" && Self.playerView(in: host)?.player?.currentItem != nil
         })
