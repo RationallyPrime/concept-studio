@@ -123,13 +123,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # The runner's bundled Buildx rejects Bake's target: contexts in --check mode.
-      - uses: docker/setup-buildx-action@v3
-        with:
-          version: v0.39.1
       - name: Lint the production build graph
         run: |
-          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --check \
-            --set '*.args.BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' production
+          # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
+          # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
+          for dockerfile in render base aitoolkit captioning production; do
+            docker build --check --platform linux/amd64 \
+              --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
+              --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \
+              -f "pod/images/Dockerfile.$dockerfile" .
+          done
       # The assembled image is about 51 GB, more than a hosted runner can build and load.
       # The release build host runs .github/scripts/check-production-image.sh on it before publishing.
