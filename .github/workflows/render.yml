@@ -30,7 +30,7 @@ on:
     branches: [main]
     paths: *render_paths
 env:
-  MISE_VERSION: 2026.10.19
+  MISE_VERSION: 2026.12.4
 
 jobs:
   render-nodes:
