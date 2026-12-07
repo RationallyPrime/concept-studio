@@ -1,0 +1,10 @@
+[environment]
+python = "../../../agent/.venv"
+
+[src]
+include = ["__init__.py", "h3forge"]
+
+[analysis]
+# ComfyUI owns these modules in the render image. The CPU tests supply the
+# corresponding contracts without booting the server or loading model weights.
+allowed-unresolved-imports = ["comfy.**", "comfy_extras.**", "nodes", "folder_paths"]
