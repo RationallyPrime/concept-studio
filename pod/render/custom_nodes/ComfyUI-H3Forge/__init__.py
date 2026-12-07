@@ -6,7 +6,7 @@ if not __package__:
 else:
     try:
         # ComfyUI gives this directory a package name at load time.
-        from .h3forge.nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS  # ty: ignore[unresolved-import]
+        from .h3forge.nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS  # ty: ignore[import-not-found]
     except ModuleNotFoundError as exc:
         if exc.name != "comfy":
             raise
