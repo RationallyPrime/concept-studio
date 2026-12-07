@@ -34,7 +34,7 @@ struct CastWorldView: View {
                     }.listStyle(.sidebar)
                     Button("Bring in from another project…") { importing = true }
                 }
-                .padding(12).frame(minWidth: 170, idealWidth: 208, maxWidth: 280)
+                .padding(12).frame(minWidth: 170, idealWidth: 208, maxWidth: 280, maxHeight: .infinity, alignment: .top)
                 if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
                     CastAssetPage(
                         session: session,
@@ -50,7 +50,7 @@ struct CastWorldView: View {
                         systemImage: "person.2",
                         description: Text("Add a person, outfit, item, place or style for your scenes.")
                     )
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .task(id: revision) {

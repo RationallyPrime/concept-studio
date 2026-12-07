@@ -254,7 +254,8 @@ struct StudioRootView: View {
                     if let id = resume {
                         session.openScene(id)
                     } else { session.showingNewScene = true }
-                }.buttonStyle(PrintButtonStyle(kind: .secondary)).keyboardShortcut(.return, modifiers: .command)
+                }.buttonStyle(PrintButtonStyle(kind: .primary)).keyboardShortcut(.return, modifiers: .command)
+                    .frame(width: ShotPrimaryAction.width)
             }
             if session.workspace.isTraining, session.step != .concepts, let following = session.nextStep {
                 Button { session.goForward() } label: {

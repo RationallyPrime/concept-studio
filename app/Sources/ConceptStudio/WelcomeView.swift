@@ -27,6 +27,7 @@ struct WelcomeView: View {
                             door(
                                 "Start a scene",
                                 symbol: "film.stack",
+                                primary: true,
                                 detail:
                                 "Pick a project or start one, then plan shots with its cast and locations."
                             ) {
@@ -143,18 +144,29 @@ struct WelcomeView: View {
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    private func door(_ title: String, symbol: String, detail: String, action: @escaping () -> Void) -> some View {
+    /// Doors are paper; the one primary way in is filled with the developing orange (DESIGN.md, One accent).
+    private func door(
+        _ title: String, symbol: String, primary: Bool = false, detail: String, action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 12) {
                 Image(systemName: symbol).font(.system(size: 28, weight: .light))
                 Text(title).font(.title2.weight(.semibold))
-                Text(detail).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(detail).font(.callout)
+                    .foregroundStyle(primary ? Color.white.opacity(0.88) : StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
+            .foregroundStyle(primary ? Color.white : InstantPrint.ink)
             .padding(18)
             .frame(maxWidth: .infinity, minHeight: 170, maxHeight: .infinity, alignment: .topLeading)
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(InstantPrint.rule) }
+            .background(
+                primary ? InstantPrint.developerButton : InstantPrint.paper,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay {
+                if !primary { RoundedRectangle(cornerRadius: 6).strokeBorder(InstantPrint.rule) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

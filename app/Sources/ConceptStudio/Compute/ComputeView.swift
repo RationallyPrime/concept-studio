@@ -7,18 +7,20 @@ struct ComputeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Compute").font(.title.bold()).accessibilityAddTraits(.isHeader)
-                    Text(trainingStep == nil
-                        ? "One rented GPU at a time, shared by training and rendering. "
-                        + "This is what it is doing and what it has cost."
-                        : "Training job · " + (session.project?.directory.lastPathComponent ?? "Adapter"))
-                        .foregroundStyle(StudioStyle.supportingText)
-                }
-                Spacer()
-                if !session.hasOpenFolder {
-                    Button("Back to Launcher") { session.workspace = .training }.keyboardShortcut(.cancelAction)
+            // Inside a training journey the title strip already names the screen (Cloud GPU, Monitor) and the
+            // footer names the project, so the Compute heading appears only on the Compute page itself.
+            if trainingStep == nil {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Compute").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                        Text("One rented GPU at a time, shared by training and rendering. "
+                            + "This is what it is doing and what it has cost.")
+                            .foregroundStyle(StudioStyle.supportingText)
+                    }
+                    Spacer()
+                    if !session.hasOpenFolder {
+                        Button("Back to Launcher") { session.workspace = .training }.keyboardShortcut(.cancelAction)
+                    }
                 }
             }
             if let problem = session.compute.store.failure ?? session.compute.problem {
