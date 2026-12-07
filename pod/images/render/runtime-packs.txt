@@ -1,0 +1,5 @@
+# Packs fetched on the pod at startup instead of being baked into the published image.
+# The latent upscaler fork carries no licence of its own (its parent,
+# LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, is MIT), so the image does not redistribute it.
+# directory relative to /opt/ComfyUI|GitHub repository|commit
+custom_nodes/comfyui-minimax-h3-latent-upscaler|xmarre/Comfyui_Minimax_h3_latent_Upscaler-Plus|1ddcc33e9b674aaabbccc3808fe36e1a47bdd36d

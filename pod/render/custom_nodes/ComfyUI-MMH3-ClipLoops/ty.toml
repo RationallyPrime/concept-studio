@@ -1,0 +1,5 @@
+[environment]
+python-version = "3.12"
+[analysis]
+# ComfyUI and its optional GPU node packs are installed in the render image.
+allowed-unresolved-imports = ["comfy", "comfy.**", "comfy_api.**", "comfy_extras.**", "folder_paths", "nodes", "server", "transformers"]
