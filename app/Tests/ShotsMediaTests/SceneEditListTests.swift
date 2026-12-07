@@ -1,0 +1,210 @@
+import AVFoundation
+import Foundation
+@testable import ShotsMedia
+import Testing
+
+@Suite("Final Cut edit list and local export publication", .serialized)
+struct SceneEditListTests {
+    @Test func xmlResolvesRepeatedAssetEscapedNamesSourceTimesGainAndDisclosedGap() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cut = try await fixture(in: folder)
+        let url = try await SceneExport.write(
+            cut,
+            mode: .fcpxml,
+            codec: .h264,
+            gainDB: -2.5,
+            allowGaps: true,
+            to: folder
+        )
+        let xml = try XMLDocument(contentsOf: url)
+        let asset = try #require(try xml.nodes(forXPath: "/fcpxml/resources/asset").onlyElement)
+        #expect(asset.attribute(forName: "start")?.stringValue == "1s")
+        #expect(asset.attribute(forName: "duration")?.stringValue == "3/8s")
+        #expect(try xml.nodes(forXPath: "//format").count == 2)
+        let mediaURL = try #require(try xml.nodes(forXPath: "//media-rep/@src").first?.stringValue)
+        let linked = try #require(URL(string: mediaURL))
+        #expect(linked == cut.placements[0].url)
+        let assetOnDisk = AVURLAsset(url: linked)
+        #expect(try await assetOnDisk.loadTracks(withMediaType: .audio).count == 1)
+        let video = try #require(try await assetOnDisk.loadTracks(withMediaType: .video).first)
+        let trackRange = try await video.load(.timeRange)
+        for p in cut.placements where p.url != nil {
+            #expect(trackRange.containsTimeRange(p.range))
+        }
+        #expect(try xml.nodes(forXPath: "//project/@name").first?.stringValue == cut.name)
+        #expect(try xml.nodes(forXPath: "//sequence/@duration").first?.stringValue == "1/2s")
+        let entries = try xml.nodes(forXPath: "//spine/*").compactMap { $0 as? XMLElement }
+        #expect(entries.map(\.name) == ["asset-clip", "gap", "asset-clip"])
+        #expect(entries.map { $0.attribute(forName: "name")?.stringValue } ==
+            ["A < B & C", "Reverse — No chosen take.", "A < B & C"])
+        #expect(entries.map { $0.attribute(forName: "offset")?.stringValue } == ["0s", "1/4s", "5/12s"])
+        #expect(entries.map { $0.attribute(forName: "duration")?.stringValue } == ["1/4s", "1/6s", "1/12s"])
+        #expect(entries.map { $0.attribute(forName: "start")?.stringValue } == ["13/12s", nil, "7/6s"])
+        #expect(try xml.nodes(forXPath: "//asset-clip/@ref").map(\.stringValue) ==
+            Array(repeating: asset.attribute(forName: "id")?.stringValue, count: 2))
+        #expect(try xml.nodes(forXPath: "//adjust-volume/@amount").map(\.stringValue) == ["-2.5dB", "-2.5dB"])
+        let second = try await SceneExport.write(
+            cut,
+            mode: .fcpxml,
+            codec: .h264,
+            gainDB: 0,
+            allowGaps: true,
+            to: folder
+        )
+        #expect(second != url)
+        #expect(try XMLDocument(contentsOf: second).nodes(forXPath: "//adjust-volume").isEmpty)
+        #expect(try XMLDocument(contentsOf: url).nodes(forXPath: "//adjust-volume").count == 2)
+    }
+
+    @Test func missingMediaAreNamedTogetherBeforeAnyOutputOrUndisclosedGap() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cut = try await fixture(in: folder)
+        let url = try #require(cut.placements[0].url)
+        try FileManager.default.removeItem(at: url)
+        for mode in SceneExportMode.allCases {
+            do {
+                _ = try await SceneExport.write(
+                    cut,
+                    mode: mode,
+                    codec: .h264,
+                    gainDB: 0,
+                    allowGaps: mode != .fcpxml,
+                    to: folder
+                )
+                Issue.record("Published an incomplete cut.")
+            } catch let error as ShotsMediaError {
+                #expect(error.message.contains("1. A < B & C"))
+                #expect(error.message.contains(url.lastPathComponent))
+                #expect(error.message.contains("2. Reverse"))
+                #expect(error.message.contains("3. A < B & C"))
+            }
+        }
+        // Opting into the earlier storyboard does not opt into a source lost since preview.
+        await #expect(throws: ShotsMediaError.self) {
+            try await SceneExport.write(cut, mode: .fcpxml, codec: .proRes, gainDB: 0, allowGaps: true, to: folder)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+    }
+
+    @Test func cancellationWhileWritingOnDestinationVolumeLeavesPreviousExportReadable() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cut = try await fixture(in: folder)
+        let previous = try await SceneExport.write(
+            cut,
+            mode: .fcpxml,
+            codec: .proRes,
+            gainDB: 0,
+            allowGaps: true,
+            to: folder
+        )
+        let before = try Data(contentsOf: previous)
+        let task = Task {
+            try await SceneExport.publish(stem: cut.name, ext: "fcpxml", in: folder) { payload in
+                try Data("<fcpxml>".utf8).write(to: payload)
+                #expect(payload.deletingLastPathComponent().deletingLastPathComponent().path == folder.path)
+                #expect(try Data(contentsOf: previous) == before)
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(try Data(contentsOf: previous) == before)
+        #expect(try XMLDocument(contentsOf: previous).nodes(forXPath: "//spine/*").count == 3)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
+    }
+
+    @Test func concurrentExportsPublishEachCompletePayloadAtADifferentName() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try await withThrowingTaskGroup(of: URL.self) { group in
+            for index in 0 ..< 16 {
+                group.addTask {
+                    try await SceneExport.publish(stem: "Scene", ext: "mov", in: folder) { staged in
+                        try Data([UInt8(index)]).write(to: staged)
+                    }
+                }
+            }
+            var urls: Set<URL> = []
+            for try await url in group {
+                urls.insert(url)
+            }
+            return urls
+        }
+        #expect(urls.count == 16)
+        #expect(try Set(urls.map { try Data(contentsOf: $0) }) == Set((0 ..< 16).map { Data([UInt8($0)]) }))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 16)
+    }
+
+    @Test func coarseSourceTicksUseOneSharedSequenceGridAndExactSourceEndpoints() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try #require(try await fixture(in: folder).placements.first?.source)
+        let coarse = CMTime(value: 42, timescale: 1000)
+        let p = SceneCut.Placement(
+            id: UUID(),
+            name: "A",
+            source: source,
+            range: CMTimeRange(start: source.span.start, duration: coarse),
+            frameCount: 9,
+            inFrame: 0,
+            outFrameExclusive: 1
+        )
+        let cut = SceneCut(
+            name: "Coarse clock",
+            size: source.size,
+            frameDuration: SceneMovieFixture.cadence,
+            placements: [p, p]
+        )
+        #expect(cut.placements.map(\.offset) == [.zero, SceneMovieFixture.cadence])
+        let xml = SceneEditList.document(cut, gainDB: 0)
+        #expect(try xml.nodes(forXPath: "//asset-clip/@duration").map(\.stringValue) == ["1/24s", "1/24s"])
+        #expect(try xml.nodes(forXPath: "//timeMap/timept/@time").map(\.stringValue) ==
+            ["1s", "25/24s", "1s", "25/24s"])
+        #expect(try xml.nodes(forXPath: "//timeMap/timept/@value").map(\.stringValue) ==
+            ["1s", "521/500s", "1s", "521/500s"])
+    }
+
+    private func fixture(in folder: URL) async throws -> SceneCut {
+        let temp = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let generated = try await SceneMovieFixture.source(first: 0, count: 9, in: temp, audible: true, startFrame: 24)
+        let url = folder.appendingPathComponent("A & B.mov")
+        try FileManager.default.moveItem(at: generated.url, to: url)
+        let media = SceneCut.Source(
+            url: url,
+            span: generated.span,
+            size: generated.size,
+            frameDuration: generated.frameDuration,
+            hasAudio: generated.hasAudio
+        )
+        let size = SceneMovieFixture.size
+        let gap = SceneCut.Placement(
+            id: UUID(),
+            name: "Reverse",
+            source: nil,
+            range: CMTimeRange(start: .zero, duration: SceneMovieFixture.time(4)),
+            issue: "No chosen take.",
+            frameCount: 4,
+            inFrame: 0,
+            outFrameExclusive: 4
+        )
+        return SceneCut(
+            name: "Doorway & hall",
+            size: size,
+            frameDuration: SceneMovieFixture.cadence,
+            placements: [
+                SceneMovieFixture.placement("A < B & C", source: media, frames: 2 ..< 8),
+                gap,
+                SceneMovieFixture.placement("A < B & C", source: media, frames: 4 ..< 6),
+            ]
+        )
+    }
+}
+
+private extension [XMLNode] {
+    var onlyElement: XMLElement? {
+        count == 1 ? first as? XMLElement : nil
+    }
+}

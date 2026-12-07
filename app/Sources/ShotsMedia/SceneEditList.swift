@@ -1,0 +1,103 @@
+import AVFoundation
+import Foundation
+
+enum SceneEditList {
+    static func document(_ cut: SceneCut, gainDB: Double) -> XMLDocument {
+        let root = element("fcpxml", ["version": "1.10"])
+        let resources = element("resources", parent: root)
+        addFormat("r1", size: cut.size, cadence: cut.frameDuration, to: resources)
+        let library = element("library", parent: root)
+        let event = element("event", ["name": cut.name], parent: library)
+        let project = element("project", ["name": cut.name], parent: event)
+        let sequence = element(
+            "sequence",
+            [
+                "format": "r1",
+                "duration": time(cut.duration),
+                "tcStart": "0s",
+                "tcFormat": "NDF",
+                "audioLayout": "stereo",
+                "audioRate": "48k",
+            ],
+            parent: project
+        )
+        let spine = element("spine", parent: sequence)
+        var ids: [URL: String] = [:]
+        for p in cut.placements {
+            let timing = ["name": p.name, "offset": time(p.offset), "duration": time(p.duration)]
+            guard let source = p.source, p.issue == nil else {
+                var gap = timing
+                gap["name"] = "\(p.name) — \(p.issue ?? "Missing output")"
+                element("gap", gap, parent: spine)
+                continue
+            }
+            let id: String
+            if let existing = ids[source.url] {
+                id = existing
+            } else {
+                let index = ids.count * 2 + 2
+                let format = "r\(index)"
+                id = "r\(index + 1)"
+                ids[source.url] = id
+                addFormat(format, size: source.size, cadence: source.frameDuration, to: resources)
+                let asset = element("asset", [
+                    "id": id, "name": source.url.lastPathComponent, "format": format, "hasVideo": "1",
+                    "start": time(source.span.start), "duration": time(source.span.duration),
+                    "hasAudio": source.hasAudio ? "1" : "0",
+                ], parent: resources)
+                element("media-rep", ["kind": "original-media", "src": source.url.absoluteString], parent: asset)
+            }
+            var attributes = timing
+            attributes["start"] = time(p.range.start)
+            attributes["ref"] = id
+            let clip = element("asset-clip", attributes, parent: spine)
+            if p.range.duration != p.duration {
+                let map = element("timeMap", parent: clip)
+                for (local, original) in [(p.range.start, p.range.start), (p.range.start + p.duration, p.range.end)] {
+                    element("timept", ["time": time(local), "value": time(original), "interp": "linear"], parent: map)
+                }
+            }
+            if source.hasAudio, gainDB != 0 {
+                element("adjust-volume", ["amount": "\(gainDB)dB"], parent: clip)
+            }
+        }
+        let document = XMLDocument(rootElement: root)
+        document.version = "1.0"
+        document.characterEncoding = "UTF-8"
+        let dtd = XMLDTD()
+        dtd.name = "fcpxml"
+        document.dtd = dtd
+        return document
+    }
+
+    private static func addFormat(_ id: String, size: CGSize, cadence: CMTime, to resources: XMLElement) {
+        element("format", [
+            "id": id,
+            "width": String(Int(size.width)),
+            "height": String(Int(size.height)),
+            "frameDuration": time(cadence),
+        ], parent: resources)
+    }
+
+    private static func time(_ value: CMTime) -> String {
+        var a = abs(value.value)
+        var b = Int64(value.timescale)
+        while b != 0 {
+            (a, b) = (b, a % b)
+        }
+        return a == Int64(value.timescale) ? "\(value.value / a)s" :
+            "\(value.value / a)/\(Int64(value.timescale) / a)s"
+    }
+
+    @discardableResult
+    private static func element(
+        _ name: String,
+        _ attributes: [String: String] = [:],
+        parent: XMLElement? = nil
+    ) -> XMLElement {
+        let node = XMLElement(name: name)
+        node.setAttributesWith(attributes)
+        parent?.addChild(node)
+        return node
+    }
+}

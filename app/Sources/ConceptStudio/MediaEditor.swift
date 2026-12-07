@@ -275,12 +275,16 @@ enum MediaEditor {
     }
 
     static func frame(url: URL, seconds: Double, pixels: Int = 1280) async throws -> MediaFrame {
+        try await frame(url: url, at: CMTime(seconds: max(0, seconds), preferredTimescale: 600), pixels: pixels)
+    }
+
+    static func frame(url: URL, at time: CMTime, pixels: Int) async throws -> MediaFrame {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: pixels, height: pixels)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        let result = try await generator.image(at: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
+        let result = try await generator.image(at: time)
         try Task.checkCancellation()
         return MediaFrame(seconds: result.actualTime.seconds, image: result.image)
     }

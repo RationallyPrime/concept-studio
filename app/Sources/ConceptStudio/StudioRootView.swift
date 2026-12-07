@@ -244,7 +244,10 @@ struct StudioRootView: View {
             Spacer(minLength: 12)
             ComputeFooterLine(session: session)
             ComputeStopButton(session: session)
-            if case .sceneShots = session.workspace { Color.clear.frame(width: ShotPrimaryAction.width, height: 1) }
+            switch session.workspace {
+            case .sceneShots, .sceneEdit: Color.clear.frame(width: ShotPrimaryAction.width, height: 1)
+            default: EmptyView()
+            }
             if case .production = session.workspace {
                 let resume = session.selectedSceneID ?? session.production?.scenes.first?.id
                 Button(resume == nil ? "Start a scene" : "Resume Shots") {
