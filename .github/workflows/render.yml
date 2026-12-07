@@ -119,39 +119,17 @@ jobs:
           bash .github/scripts/check-render-graph.sh
 
   production-image:
-    name: combined H3 image and installed services (CPU)
+    name: combined H3 image Dockerfile checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v5
+      # The runner's bundled Buildx rejects Bake's target: contexts in --check mode.
+      - uses: docker/setup-buildx-action@v3
         with:
-          version: ${{ env.MISE_VERSION }}
-          install_args: uv
-      - name: Lint and build the production image locally
+          version: v0.39.1
+      - name: Lint the production build graph
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-          bake=(docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64')
-          "${bake[@]}" --check \
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --check \
             --set '*.args.BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' production
-          "${bake[@]}" --load production
-      - name: Query installed capabilities and graph nodes on the assembled image
-        run: |
-          # Ephemeral local bearer, with no provider credentials or GPU.
-          export PODAGENT_TOKEN="$(openssl rand -hex 32)"
-          docker run --detach --name production --publish 127.0.0.1:8800:8800 \
-            --publish 127.0.0.1:8188:8188 \
-            --env PODAGENT_TOKEN concept-studio-production:dev
-          trap 'docker logs production; docker rm -f production' EXIT
-          curl --fail --silent --show-error --retry 15 --retry-delay 2 --retry-all-errors \
-            --header "Authorization: Bearer $PODAGENT_TOKEN" http://127.0.0.1:8800/services \
-            > "$RUNNER_TEMP/production-services.json"
-          jq -e '
-            ([.services[] | select(.available) | .capabilities[]?]) as $capabilities |
-            ((["trainer-aitoolkit", "reference-builder", "comfy", "finishing"] - $capabilities) == [])
-            and any(.services[]; .name == "comfy" and .state == "idle" and (.versions | has("ComfyUI")))
-            and any(.services[]; .name == "vllm" and .available)
-          ' "$RUNNER_TEMP/production-services.json"
-          # Start only the CPU/offline registration path, without downloading model weights.
-          docker exec --detach --workdir /opt/ComfyUI production \
-            /opt/render-venv/bin/python /opt/ComfyUI/main.py --cpu --offline --listen 0.0.0.0 --port 8188
-          bash .github/scripts/check-render-graph.sh
+      # The assembled image is about 51 GB, more than a hosted runner can build and load.
+      # The release build host runs .github/scripts/check-production-image.sh on it before publishing.

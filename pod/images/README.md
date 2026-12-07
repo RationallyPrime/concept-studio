@@ -46,7 +46,7 @@ and the reason for completing the repaired seven-image set under v0.3.16.
 
 ## Combined H3 production image (P6, unpublished)
 
-Build the candidate from the repository root with `docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --load production`. The Bake file connects the existing Dockerfiles as build contexts, so every checked-in pin, patch and build-time import check applies. The only output is the local `concept-studio-production:dev` tag. CI builds it without credentials, queries the authenticated agent for installed services and checks the Comfy node registry on CPU.
+Build the candidate from the repository root with `docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --load production`. The Bake file connects the existing Dockerfiles as build contexts, so every checked-in pin, patch and build-time import check applies. The only output is the local `concept-studio-production:dev` tag. CI lints the build graph. The assembled image is about 51 GB, more than a hosted runner can build, so the release build host runs `.github/scripts/check-production-image.sh concept-studio-production:dev` before publishing. It queries the authenticated agent for installed services and checks the Comfy node registry on CPU, without credentials.
 
 | Runtime | Location | Dependency boundary |
 | --- | --- | --- |
