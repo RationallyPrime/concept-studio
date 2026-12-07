@@ -130,9 +130,9 @@ struct H3CockpitLiveEvents {
 
     mutating func read(_ message: URLSessionWebSocketTask.Message) -> Update? {
         switch message {
-        case let .string(text): return readText(text)
-        case let .data(data): return readBinary(data)
-        @unknown default: return nil
+        case let .string(text): readText(text)
+        case let .data(data): readBinary(data)
+        @unknown default: nil
         }
     }
 
