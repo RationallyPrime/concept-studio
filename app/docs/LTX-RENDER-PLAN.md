@@ -91,7 +91,7 @@ first-and-last-frame workflows unchanged: without the adapter, then with it on t
 transformer, then with it on the dev transformer. Three seeds each where likeness is being
 compared. Record peak VRAM, time, the longest length that holds, the frame rate, and whether
 the pin and the adapter file worked as they are. Put the takes in front of the owner; his eye
-decides the transformer question, not a score.
+decides whether the likeness holds on distilled, not a score.
 
 No app or image code is written for L1. It can be the first item of the joint GPU acceptance
 session or a short rental of its own. Either way the GPU, rate and cap are stated and agreed
@@ -186,18 +186,24 @@ can go to testers who may use H3.
 
 ## Owner decisions
 
-1. **First-version scope.** The In and Out lists above. Recommendation: as written. A Clip
-   with keys, sound and an adapter is a complete, useful render, and each Out item needs its
-   own GPU test.
-2. **Where the model is chosen.** Per shot, with a default on the production (recommended),
-   or once per production. Per shot lets one scene use LTX for a single shot; it also means
-   a character needs an adapter for each model they appear in. Per production is simpler to
-   explain and rules mixing out.
-3. **Which LTX-2.5 transformer the app offers.** Distilled (ComfyUI's default, fewer steps),
-   dev (what the adapters are trained on), or both. Put to the owner with L1's takes side by
-   side; no recommendation before that evidence.
-4. **When L1 is rented.** Inside the joint GPU acceptance session (recommended, one rental
-   and one sitting) or a short rental of its own beforehand.
+Answered 2026-12-09, in the owner's words where quoted.
+
+1. **First-version scope: as written** ("1)a"). The In and Out lists above stand. A Clip with
+   keys, sound and an adapter is a complete render, and each Out item needs its own GPU test.
+2. **Where the model is chosen: open.** Per shot, with a default on the production
+   (recommended), or once per production. Per shot lets one scene use LTX for a single shot
+   and keeps every H3-only feature on the H3 shots; it also means a character needs an adapter
+   for each model they appear in. Per production is simpler to explain and rules mixing out.
+   The owner asked what a per-shot choice does to the H3-only features; L3 answers it (they
+   stay visible and disabled on an LTX shot, with the reason) and the choice is still his.
+3. **Which transformer: distilled for shots, dev for training** ("It defaults to distilled for
+   shots and dev for training for LTX, that's the intended configuration"). The app offers
+   Lightricks' own files only; custom checkpoints come later ("We can add custom checkpoints
+   later"). L1 still measures whether an adapter trained on dev holds its likeness on
+   distilled. If it does not, that goes back to the owner as a finding; it does not change
+   this default by itself.
+4. **When L1 is rented: inside the joint GPU acceptance session** ("3)a"), one rental and one
+   sitting.
 
 ## Not in this plan
 
