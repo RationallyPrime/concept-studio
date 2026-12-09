@@ -9,8 +9,8 @@ Before they rent a GPU they have read, once, what the app does and does not prom
 
 Three slices of code get there: telemetry (B2), updates (B1) and terms (B3), built in that
 order. A fourth piece (B4) is a list of checks for the GPU acceptance session, with code only
-where a check fails. A second render model (B5) is decided, but it gets its own plan once the
-owner has picked the model.
+where a check fails. The second render model (B5) is LTX-2.5, chosen by the owner on
+2026-12-09; its build has its own plan, `app/docs/LTX-RENDER-PLAN.md`.
 
 The owner's rulings of 2026-12-08 are recorded verbatim as ADR-0007 (`docs/ADR-LOG.md`).
 **Proposal** applies to everything else here: file names, event names, wording, order.
@@ -222,11 +222,15 @@ On Community Cloud: the rental screen states that the stop depends on the app be
 ### B5 — A second render model (own plan)
 
 Decided in ADR-0007: at least one render model besides H3, under a licence that lets anyone
-use it non-commercially. Which model is the owner's choice. Next step is mine: a short table
-of candidates with the licence text that matters (territories, non-commercial use, what it
-says about adapters), what the app already has for each (LTX-2.3 and 2.5 are already trained
-by the app), and what wiring a render route would take. The build plan follows his pick. It
-needs its own GPU test and does not block the first beta build for testers who may use H3.
+use it non-commercially. The owner chose **LTX-2.5** on 2026-12-09 from a table of open-weight
+candidates. The app already trains LTX-2.5 adapters; nothing renders with it yet.
+
+The build plan is `app/docs/LTX-RENDER-PLAN.md`. In short: a pod proof first, because whether
+the pinned ComfyUI runs LTX-2.5 and whether the app's adapters load there are unmeasured; then
+LTX weights and a graph on the render image; then the model choice on the shot page, for Clips
+with keys, sound and an adapter. Long takes, picture references and repairs stay H3-only in
+the first version. It needs its own GPU test and does not block the first beta build for
+testers who may use H3.
 
 ## Order
 
@@ -260,12 +264,15 @@ Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0
 5. **The terms are accepted on the single first-launch sheet,** where Continue is the
    acceptance, shown again only when the terms change.
 
-Still open: the second render model (B5).
+6. **The second render model is LTX-2.5** ("LTX 2.5", 2026-12-09). Its plan carries four
+   further questions of its own.
+
+Still open: which Logfire project (point 4).
 
 ## Not in this plan
 
 - The Mac App Store build itself.
 - Measured prices in place of "Unmeasured", and month totals across Macs.
 - Changes to the pod images or the pod watchdog, unless a B4 check fails.
-- The second render model's build (B5 names only the next step).
+- The second render model's build, which is planned in `app/docs/LTX-RENDER-PLAN.md`.
 - Onboarding changes. The owner rates the Welcome screen as quite good.
