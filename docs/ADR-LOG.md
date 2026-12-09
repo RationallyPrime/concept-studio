@@ -293,6 +293,7 @@ P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute)
 
 - **Summary with owner quotation.** On the plan's five open questions, each of which carried a recommendation, the owner answered "Recommendation on all five". That decides: (1) telemetry is on by default for the beta, the switch is shown on the first-launch sheet, nothing is sent before the user presses Continue, and the default is decided again before a public release; (2) Sparkle ships in the Developer ID build only, behind a build flag (recorded under ADR-0005); (3) the update feed is on GitHub Releases in this repository; (5) the terms are accepted on a single first-launch sheet, shown again only when the terms change. *(Owner decision, 2026-12-09.)*
 - **Summary with owner quotation.** On question 4, the Logfire project: the plan recommended a new project used for nothing else. In the same message the owner linked his existing `concept-studio` project, which is in Logfire's US region, and wrote "one already exists". The region is thereby settled: app telemetry is stored in the US and the privacy text says so. Whether app telemetry shares that project with the owner's own pod traces or gets its own is put to him once more, because the two statements point in different directions. No code depends on the answer; the project is chosen by the token given to a release build. *(Owner statement, 2026-12-09.)*
+- **Summary with owner quotation.** On the second render model: shown the open-weight candidates with their licence terms, audio, keyframe control and adapter training, and a recommendation of LTX-2.5 with Wan 2.2 as the alternative, the owner answered "LTX 2.5". LTX-2.5 is the render model added beside H3. *(Owner decision, 2026-12-09.)*
 
 ### Implementation snapshot
 
@@ -300,4 +301,6 @@ Nothing is built. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md): telemetry (
 
 This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
 
-Still open: which second render model, and which Logfire project receives app telemetry.
+The second render model's build plan is [LTX-RENDER-PLAN](../app/docs/LTX-RENDER-PLAN.md); its scope and its four owner questions are proposals until he answers them.
+
+Still open: which Logfire project receives app telemetry.
