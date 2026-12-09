@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Resolve ConceptStudio frames in a copied OTLP diagnostic using the matching release dSYM."""
+"""Resolve ConceptStudio frames in a crash or hang report using the matching release dSYM.
+
+The report is one request body from "Show what was sent", or the call_stack_tree value of the
+record in Logfire.
+"""
 
 import argparse
 import json
@@ -16,6 +20,10 @@ def walk(frames, depth=0):
 
 
 def stacks(envelope):
+    # Logfire shows the record's call_stack_tree attribute already decoded; accept it as is.
+    if "callStacks" in envelope:
+        yield from envelope["callStacks"]
+        return
     for resource in envelope["resourceLogs"]:
         for scope in resource["scopeLogs"]:
             for record in scope["logRecords"]:
