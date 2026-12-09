@@ -6,22 +6,41 @@ struct BeforeYouStartSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Before you start").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Text("ConceptStudio helps you train adapters and make scenes. You choose whether to share reports "
-                    + "that help us see which features people use and where the app crashes.")
-                    .foregroundStyle(StudioStyle.supportingText)
-            }.padding(24)
+            Text("Before you start").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                SharingSwitch(telemetry: telemetry)
-                Text("Sharing can start when you press Continue. You can change this in Settings at any time.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }.padding(24)
             ScrollView {
-                ReportContents().padding(.horizontal, 24).padding(.bottom, 20)
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("ConceptStudio is a Mac app for preparing pictures and clips, training adapters on them "
+                        + "and rendering shots with them. This beta is provided as is under the MIT License.")
+                    Text("Training and rendering run on computers you rent from RunPod, through your own RunPod "
+                        + "account. RunPod bills you directly. The budget cap, idle stop and quit warning "
+                        + "are conveniences.")
+                    Text("Each model has its own licence. You accept that licence yourself, and you are responsible "
+                        + "for following it.")
+                    Text("Your pictures, clips, captions, adapters and renders are yours. You are responsible for "
+                        + "having the right to use the material you train on, including the consent of any person "
+                        + "whose likeness you train an adapter on, and for what you make and publish with the app.")
+                    Divider()
+                    Text("Captioning sends each picture or clip to the provider you choose. Your rented computer "
+                        + "receives the files for the job you start on it. The reports carry a random install ID, "
+                        + "not your name or your accounts.")
+                    SharingSwitch(telemetry: telemetry)
+                    Text("Sharing can start when you press Continue. You can change this in Settings at any time.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    ReportContents()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 24).padding(.vertical, 16)
             }
             Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                BetaDocumentLinks()
+                Text("By pressing Continue, you agree to version \(BetaDocument.termsVersion) of these terms.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
+            .padding(.horizontal, 24).padding(.top, 12)
             HStack {
                 Spacer()
                 Button("Quit", action: quit).keyboardShortcut("q")
@@ -30,7 +49,7 @@ struct BeforeYouStartSheet: View {
                     .keyboardShortcut(.defaultAction)
             }.padding(.horizontal, 24).padding(.vertical, 14)
         }
-        .frame(width: 570, height: 510)
+        .frame(minWidth: 360, idealWidth: 570, minHeight: 300, idealHeight: 540)
         .background(InstantPrint.ground)
     }
 }

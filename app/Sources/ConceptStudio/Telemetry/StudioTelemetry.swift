@@ -8,8 +8,9 @@ final class StudioTelemetry {
     private let context: TelemetryContext
     private let preferences: UserDefaults
     private let transport: (any ReportTransport)?
+    private let termsVersion: Int
     private(set) var sharingEnabled: Bool
-    private(set) var hasContinued: Bool
+    private(set) var hasAcceptedTerms: Bool
     private var history: [(sequence: Int, body: Data)]
     var recentBodies: [Data] {
         history.map(\.body)
@@ -28,7 +29,7 @@ final class StudioTelemetry {
 
     private enum Key {
         static let sharing = "betaReports.sharing"
-        static let continued = "betaReports.continued"
+        static let acceptedTermsVersion = "ConceptStudio.acceptedTermsVersion"
         static let since = "betaReports.consentSince"
         static let active = "betaReports.launchActive"
         static let build = "betaReports.lastBuild"
@@ -39,14 +40,16 @@ final class StudioTelemetry {
 
     init(
         preferences: UserDefaults, transport: (any ReportTransport)?,
-        diagnosticsEnabled: Bool = true, context: TelemetryContext = .current
+        diagnosticsEnabled: Bool = true, context: TelemetryContext = .current,
+        termsVersion: Int = BetaDocument.termsVersion
     ) {
+        self.termsVersion = termsVersion
         self.context = context
         self.preferences = preferences
         self.transport = transport
         self.diagnosticsEnabled = diagnosticsEnabled
         sharingEnabled = preferences.object(forKey: Key.sharing) as? Bool ?? true
-        hasContinued = preferences.bool(forKey: Key.continued)
+        hasAcceptedTerms = preferences.object(forKey: Key.acceptedTermsVersion) as? Int == termsVersion
         installID = preferences.string(forKey: Key.install).flatMap { UUID(uuidString: $0) } ?? UUID()
         let saved = preferences.array(forKey: Key.history) as? [Data] ?? []
         history = saved.enumerated().map { ($0.offset, $0.element) }
@@ -58,9 +61,10 @@ final class StudioTelemetry {
         launchedAt = Date()
         started = .now
         if let active = preferences.object(forKey: Key.active) as? Bool { previousExit = active ? .unclean : .clean }
-        if transport == nil || !hasContinued || !sharingEnabled {
+        if transport == nil || !hasAcceptedTerms || !sharingEnabled {
             clearLaunchHistory()
         }
+        if !hasAcceptedTerms { preferences.removeObject(forKey: Key.since) }
         startReporting()
     }
 
@@ -74,7 +78,7 @@ final class StudioTelemetry {
 
     func quit() {
         guard let started else { return }
-        if sharingEnabled, hasContinued, transport != nil {
+        if sharingEnabled, hasAcceptedTerms, transport != nil {
             preferences.set(false, forKey: Key.active)
             let quit = CleanQuit(
                 install: installID,
@@ -89,9 +93,9 @@ final class StudioTelemetry {
     }
 
     func continueFromSheet() {
-        guard !hasContinued else { return }
-        hasContinued = true
-        preferences.set(true, forKey: Key.continued)
+        guard !hasAcceptedTerms else { return }
+        hasAcceptedTerms = true
+        preferences.set(termsVersion, forKey: Key.acceptedTermsVersion)
         startReporting()
     }
 
@@ -116,7 +120,7 @@ final class StudioTelemetry {
     }
 
     private func startReporting() {
-        guard hasContinued, sharingEnabled, started != nil, transport != nil else { return }
+        guard hasAcceptedTerms, sharingEnabled, started != nil, transport != nil else { return }
         if let data = preferences.data(forKey: Key.quit) {
             preferences.removeObject(forKey: Key.quit)
             if let quit = try? JSONDecoder().decode(CleanQuit.self, from: data), quit.install == installID {
@@ -139,7 +143,7 @@ final class StudioTelemetry {
     }
 
     private func registerDiagnostics() {
-        guard hasContinued, sharingEnabled, launchedAt != nil, transport != nil else { return }
+        guard hasAcceptedTerms, sharingEnabled, launchedAt != nil, transport != nil else { return }
         preferences.set(context.build, forKey: Key.build)
         preferences.set(true, forKey: Key.active)
         preferences.set(installID.uuidString, forKey: Key.install)
@@ -175,7 +179,7 @@ final class StudioTelemetry {
     }
 
     func record(_ event: TelemetryEvent) {
-        guard hasContinued, sharingEnabled, started != nil, transport != nil else { return }
+        guard hasAcceptedTerms, sharingEnabled, started != nil, transport != nil else { return }
         let report = OTLPReport(event, install: installID, session: sessionID, context: context)
         let id = UUID()
         if report.kind.isDiagnostic {

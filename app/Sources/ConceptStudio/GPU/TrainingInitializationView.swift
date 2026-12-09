@@ -94,7 +94,7 @@ struct TrainingBudgetView: View {
                     .disabled((higherCap ?? 0) <= cap)
             }
             Text("The run budget includes input transfer, preparation, regularisation images and continued training. "
-                + "Reaching either this cap or the cloud GPU's cap stops the cloud GPU. Estimates exclude "
+                + "ConceptStudio tries to stop the GPU at whichever cap it reaches first. Estimates exclude "
                 + "separately billed storage. " + workspace.trainingBudgetProtectionNote)
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)

@@ -73,6 +73,7 @@ extension ComputeService {
         let workspace = gpu
         let revision = workspace.agentStartRevision
         do {
+            if render, await !workspace.reviewRenderLicence() { throw CancellationError() }
             guard let agent = workspace.agent, combinedRenderPod?.pod.id == podID, jobs.permitsDispatch(podID, nil),
                   jobs.records.contains(where: { $0.id == jobID && $0.podID == podID && $0.state == .preparing })
             else { throw CancellationError() }
@@ -103,7 +104,8 @@ extension ComputeService {
             try jobs.waitAfterPreparation(
                 jobID,
                 podID: podID,
-                reason: error.localizedDescription,
+                reason: error is CancellationError ? CocoaError(.userCancelled).localizedDescription
+                    : error.localizedDescription,
                 spend: workspace.observedProductionSpend(on: podID)
             )
             throw error

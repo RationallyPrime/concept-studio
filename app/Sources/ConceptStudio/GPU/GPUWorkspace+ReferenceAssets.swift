@@ -159,6 +159,8 @@ extension GPUWorkspace {
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
+        guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
+        else { throw CancellationError() }
         let job = try await beginComputeJob(
             .referenceBuild,
             in: projectDirectory,

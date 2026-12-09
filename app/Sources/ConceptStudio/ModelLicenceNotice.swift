@@ -1,0 +1,70 @@
+import AppKit
+import SwiftUI
+
+extension ModelRow {
+    /// A first-use notice also follows the model outside the training picker.
+    var firstUseLicence: License? {
+        license.showBeforeFirstUse ? license : nil
+    }
+}
+
+struct ModelLicenceNotice: View {
+    let licence: ModelRow.License
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(licence.notice).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
+            if let url = URL(string: licence.url) {
+                Link(licence.name, destination: url).foregroundStyle(StudioStyle.accent)
+            }
+        }.font(.callout)
+    }
+
+    /// A reference editor or the rental sheet may already be presented. A native window alert can be read
+    /// above either one and leaves its link available without closing the notice or starting the job.
+    @MainActor static func review(_ licence: ModelRow.License) async -> Bool {
+        guard var window = NSApp.keyWindow ?? NSApp.mainWindow, !Task.isCancelled else { return false }
+        while let sheet = window.attachedSheet {
+            window = sheet
+        }
+        let alert = NSAlert()
+        alert.messageText = "Model licence"
+        alert.informativeText = licence.notice
+        if let url = URL(string: licence.url) {
+            let link = NSHostingView(rootView: Link(licence.name, destination: url))
+            link.frame.size = link.fittingSize
+            alert.accessoryView = link
+        }
+        alert.addButton(withTitle: "Continue")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        let response = await withTaskCancellationHandler {
+            await alert.beginSheetModal(for: window)
+        } onCancel: {
+            Task { @MainActor in alert.window.sheetParent?.endSheet(alert.window, returnCode: .cancel) }
+        }
+        return response == .alertFirstButtonReturn && !Task.isCancelled
+    }
+}
+
+extension GPUWorkspace {
+    enum ModelUse: String { case training, referenceBuild, renderRental }
+
+    func reviewRenderLicence() async -> Bool {
+        await reviewLicence(for: .renderRental, model: modelTable.nativeRecipeRow(.minimaxH3))
+    }
+
+    func reviewSelectedTrainingLicence() async -> Bool {
+        let selected = baseModel
+        return await reviewLicence(for: .training, model: selectedLicenceRow) && baseModel == selected
+    }
+
+    func reviewLicence(for use: ModelUse, model: ModelRow?) async -> Bool {
+        guard let licence = model?.firstUseLicence, let present = compute?.presentLicenceNotice else { return true }
+        let key = "ConceptStudio.modelNotice.\(use.rawValue).\(licence.id)"
+        if preferences.bool(forKey: key) { return true }
+        guard await present(licence), !Task.isCancelled else { return false }
+        preferences.set(true, forKey: key)
+        return true
+    }
+}

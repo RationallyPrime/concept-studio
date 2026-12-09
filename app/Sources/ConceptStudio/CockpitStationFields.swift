@@ -139,6 +139,10 @@ private struct CockpitFieldEditor: View {
                 }
             }
             editor.disabled(locked)
+            if field.id == "41.unet_name",
+               let licence = session.gpu.modelTable.nativeRecipeRow(.minimaxH3)?.firstUseLicence {
+                ModelLicenceNotice(licence: licence)
+            }
         }
         .help(field.help)
     }

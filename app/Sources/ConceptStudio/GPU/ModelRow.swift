@@ -131,6 +131,7 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         let name: String
         let url: String
         let notice: String
+        let showBeforeFirstUse: Bool
         let showNotice: Bool
     }
 
@@ -497,6 +498,8 @@ extension ModelRow.License {
         url = try object.string("url")
         notice = try object.string("notice")
         showNotice = try object.bool("show_notice")
+        let firstUse = "show_before_first_use"
+        showBeforeFirstUse = try object.object[firstUse] == nil ? false : object.bool(firstUse)
     }
 }
 

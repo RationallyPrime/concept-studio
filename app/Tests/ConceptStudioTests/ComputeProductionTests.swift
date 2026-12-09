@@ -95,6 +95,7 @@ struct ComputeProductionTests {
         run.managedRental = compute.rental
         let lease = try #require(compute.rental.renderLease)
         #expect(lease.id == pod.id && lease.spent == 0 && lease.rate == 1)
+        try await declineFirstRenderNotice(run: run, job: next, lease: lease, compute: compute, wire: wire)
         try run.admitRender(next.id, at: lease.endpoint, totalCeiling: 1)
         if failStart {
             await #expect(throws: StudioError.self) { try await compute.prepareCombinedRender(
@@ -123,6 +124,21 @@ struct ComputeProductionTests {
             try compute.jobs.dispatch(next.id, podID: pod.id, ceiling: 1.75, spend: 0.75)
             #expect(compute.jobs.records.last?.ceiling == 1 && compute.jobs.records.last?.baseline == 0)
         }
+    }
+
+    private func declineFirstRenderNotice(
+        run: H3CockpitRun, job: ComputeJob, lease: ManagedRenderLease, compute: ComputeService,
+        wire: ProductionAgentTransport
+    ) async throws {
+        let h3 = try #require(compute.gpu.modelTable.nativeRecipeRow(.minimaxH3))
+        var notices: [ModelRow.License] = []
+        compute.presentLicenceNotice = { notices.append($0); return false }
+        try run.admitRender(job.id, at: lease.endpoint, totalCeiling: 1)
+        await #expect(throws: CancellationError.self) { try await run.prepareRender(job.id, at: lease.endpoint) }
+        #expect(notices == [h3.license])
+        #expect(await wire.transitions.isEmpty)
+        #expect(compute.jobs.records.last?.state == .waiting && compute.jobs.records.last?.ceiling == 1)
+        compute.presentLicenceNotice = { _ in true }
     }
 
     private func verifyStoredOperationQuote(_ compute: ComputeService, in origin: URL) throws {

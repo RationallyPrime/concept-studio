@@ -65,6 +65,7 @@ extension GPUWorkspace {
         captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil,
         regularizationCaptioning: (@MainActor ([String]) throws -> RegularizationCaptioning)? = nil
     ) async {
+        guard await reviewSelectedTrainingLicence() else { return }
         if await queueTrainingSwap(datasetRepo: datasetRepo, output: output, captureLocal: captureLocal) { return }
         await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod else {

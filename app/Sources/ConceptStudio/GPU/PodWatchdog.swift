@@ -304,35 +304,29 @@ enum PodWatchdogProtection: Equatable, Sendable {
     }
 
     var summary: String {
-        switch self {
+        let mac = "Keep this Mac awake with ConceptStudio open and online to check the limits. "
+        return switch self {
         case .demoSimulated:
             "Demo mode simulates spending limits and idle stops locally. No cloud GPU or credentials are used."
         case .cloudProtected:
-            "Protected on the cloud GPU — your spending limit and selected idle settings apply even if this Mac sleeps."
+            "The cloud GPU has confirmed your settings and can request a stop even if this Mac sleeps."
         case .communityCloudMacEnforced:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "Community Cloud runs on independent hosts, so ConceptStudio never sends your RunPod API key "
-                + "to it; the cloud GPU still stops local training services on its own."
+            mac + "Community Cloud runs on independent hosts, so ConceptStudio never sends your RunPod API key "
+                + "to it. The cloud GPU can stop local training services on its own."
         case .unverifiedImageMacEnforced:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "ConceptStudio could not verify this cloud GPU is running an official ConceptStudio image, "
+            mac + "ConceptStudio could not verify this cloud GPU is running an official ConceptStudio image, "
                 + "so your RunPod API key was not sent to it."
         case .unknownCloudMacEnforced:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "ConceptStudio could not verify this cloud GPU is on Secure Cloud under your active RunPod key, "
+            mac + "ConceptStudio could not verify this cloud GPU is on Secure Cloud under your active RunPod key, "
                 + "so your RunPod API key was not sent to it."
         case .policySyncPending:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "Waiting for the cloud GPU watchdog to confirm your current spending and idle limits."
+            mac + "Waiting for the cloud GPU watchdog to confirm your current spending and idle limits."
         case .olderImageMacEnforced:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "Update to a newer pod image for cloud-side protection while this Mac sleeps."
+            mac + "This pod image does not support the current spending and idle controls."
         case .armingFailed:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "Cloud-side watchdog could not be armed yet; ConceptStudio will retry automatically."
+            mac + "Cloud-side watchdog could not be armed yet; ConceptStudio will retry automatically."
         case .connecting:
-            "Enforced from this Mac while ConceptStudio stays open; closing your lid can suspend checks. "
-                + "Cloud-side protection arms once the control agent connects."
+            mac + "Waiting for the cloud GPU to connect."
         }
     }
 }

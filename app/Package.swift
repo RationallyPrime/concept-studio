@@ -50,8 +50,10 @@ let package = Package(
                 .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)],
-            linkerSettings: [.linkedFramework("AVKit")]
+            linkerSettings: [.linkedFramework("AVKit")],
+            plugins: ["BundleBetaDocuments"]
         ),
+        .plugin(name: "BundleBetaDocuments", capability: .buildTool()),
         .testTarget(
             name: "ConceptCoreTests",
             dependencies: ["ConceptCore"],

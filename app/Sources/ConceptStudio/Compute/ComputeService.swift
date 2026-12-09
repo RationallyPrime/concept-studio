@@ -42,6 +42,7 @@ final class ComputeService {
     var stoppingAll = false
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored private let awake = SleepAssertion.system()
+    @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
     var problem: String?
     private var resumeRates = [String: Double]()
     private var admittedAccount: String?
@@ -181,12 +182,18 @@ final class ComputeService {
                 ) }
             } else { await workspace.createTrainingPod() }
         }
+        if resumeID == nil, !workspace.rentsCaptionServer, !confirmSwapOnly {
+            guard await workspace.reviewSelectedTrainingLicence(), gpu === workspace else { return }
+        }
         await admit(request)
     }
 
     func renderStart(_ approval: CockpitRentalApproval, resume: Bool, confirmSwapOnly: Bool = false) async {
         let controller = rental
-        let id = resume ? controller.receipt?.id : nil
+        let receiptID = controller.receipt?.id
+        let id = resume ? receiptID : nil
+        guard await gpu.reviewRenderLicence(),
+              controller === rental, controller.receipt?.id == receiptID else { return }
         let request = ComputeStart(
             render: true,
             confirmSwapOnly: confirmSwapOnly,
@@ -313,7 +320,7 @@ final class ComputeService {
             message: "\(label) needs \(image). Current GPU spend: \(StudioMoney.format(spend)). "
                 + files + " Replacement: \(request.gpuLabel), \(StudioMoney.format(request.rate))/h, "
                 + "cap \(StudioMoney.format(request.cap)), \(idle). "
-                + "Storage charges continue on the stopped disk.",
+                + "Storage charges continue on the stopped disk. " + ComputePresentation.spendingNotice,
             oldID: active.id,
             account: account,
             request: request

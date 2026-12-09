@@ -51,7 +51,37 @@ Gatekeeper on the app and disk image, sandbox identity, recent project bookmarks
 to existing Keychain items after the update.
 [Release instructions](RUNNING.md#cut-a-beta-release-with-updates)
 
-## Private beta B2 — anonymous Mac reports (worktree, 2026-12-09)
+## Private beta B3 — terms, model licences and GPU spending (2026-12-09)
+
+**Before you start** shows the terms summary, the existing sharing switch and the report
+list. Continue records the version printed in the bundled terms. A reports-only B2 choice
+preserves the switch setting and still requires acceptance. The same applies after a terms
+version change. For a material privacy change, raise the version in the terms header as well.
+Reporting waits for Continue, including when a rental interrupts Quit and the person cancels. The full terms and privacy notice open offline from the sheet and Help.
+Their source files live at the repository root. A SwiftPM build tool copies both and the
+MIT licence they link into the app resource bundle. The reader keeps the privacy table's
+two columns and opens links between bundled documents locally.
+
+The training picker shows each H3 model's own licence notice and publisher link. The app
+presents the notice before a first training rental or run for that model, including training
+on an existing GPU. H3 reference building and starting a render pod each have their own
+first-use notice. Switching a rented production GPU from training to its H3 renderer checks
+the render notice before changing any running services. The model table controls which
+notices need this treatment. The picker disclosures and publisher links remain available
+after first use.
+
+The Cloud GPU rental controls, H3 rate confirmation and Compute's Spend section describe the
+limits as conveniences and identify RunPod's console as the record of what is running.
+The budget and quit prompts, idle countdown and watchdog status distinguish a configured
+limit, a request to stop and a stop confirmed by RunPod.
+
+The local Swift 6.4 build included the tests. The focused run passed 75 tests in 15 suites,
+including the B2 upgrade, terms version change, cancelled Quit, standalone bundle contents
+and first-use notices. Strict SwiftLint passed. SwiftFormat reported 0 of 687 files needing
+formatting. The full outside-sandbox suite, Swift 6.3.3 CI and the running-app walkthrough
+are pending.
+
+## Private beta B2 — usage and crash reports (worktree, 2026-12-09)
 
 The app offers one sharing choice on first launch and in Settings. It starts on for the beta.
 The sender requires both Continue and a valid build configuration. The Settings disclosure

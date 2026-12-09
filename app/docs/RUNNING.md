@@ -23,13 +23,18 @@ running. The update can be retried later.
 
 ## Before you start
 
-New installations and existing users updating to the beta see **Before you start** once.
-**Share usage and crash reports** starts on. Choose your setting and press
-**Continue**. **Quit** leaves without choosing, and the screen returns at the next launch.
-If work or a rented GPU is running, Quit first asks what to do with it; cancel that question
-and the screen comes back. You can change
-the switch in **Accounts & settings → Beta reports**. Both screens list the event types and
-fields, including which information stays private.
+**Before you start** presents the terms of use and your sharing choice. Read the full terms
+and privacy notice from the sheet or from **Help → ConceptStudio Help**. Both texts come
+with the app and can be read offline. **Continue** accepts the terms for this version.
+People who continued through the earlier reports-only sheet see the terms on update.
+The sheet returns when the terms version changes.
+
+**Share usage and crash reports** starts on for a new installation. If you have already
+chosen a setting, the sheet shows that choice. No reports are sent while the sheet is
+waiting for Continue. **Quit** leaves without accepting. If work or a rented GPU is running,
+Quit first asks what to do with it. Cancel that question and the sheet comes back. You
+can change sharing in **Accounts & settings → Beta reports**. Both screens list the
+event types and fields, including which information stays private.
 
 **Show what was sent** shows the last 12 complete request bodies uploaded by this Mac.
 You can select and copy their original JSON. An upload can reach a receiver that rejects it.
@@ -325,6 +330,13 @@ licences and upstream issue notes. **Unverified recipe** identifies settings dra
 trainer's defaults rather than a measured GPU run. ConceptStudio's vetted pod images share this
 model table; see [models and recipes](../../docs/model-table.md).
 
+When you choose **MiniMax H3** or **MiniMax H3 Image** for training, the picker shows that
+model's notice and links its licence by name. Read the notice before your first training
+rental for that model, or before training if you already have a GPU. An H3 reference build
+and an H3 render rental each show the H3 notice before their first start. Switching a rented
+production GPU to rendering shows the same render notice before its services change. You
+can read the notice again in the reference build options, H3 rental sheet or H3 render model picker.
+
 Set training length in the number field. For H3, Advanced controls checkpoint cadence,
 retention, saved precision, resolution buckets and adapter selection. Automatic selects
 Circlestone's adapter for still images and Ostris's v3 when clips are included. Circlestone's
@@ -394,12 +406,14 @@ models such as FLUX.1-dev require their own access credentials.
 
 Set the rental's spending limit before creating the GPU and the separate run budget before
 training. A new run starts a new spend total. Resume keeps the run's cap and adds continuation
-cost; raise the cap explicitly before resuming a run that reached it. Either limit stops the
-GPU. Estimates cover GPU time; RunPod bills storage separately.
+cost. Raise the cap explicitly before resuming a run that reached it. The app tries to stop
+the GPU at whichever cap it reaches first. Estimates cover GPU time. RunPod bills storage
+separately. The rental controls and **Compute → Spend** carry the reminder from the terms.
+Spending and idle limits are conveniences, and RunPod's console is the record of what is running.
 
 **Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
-answers (`/health` advertises `"watchdog": true`), ConceptStudio arms the pod's own spending-cap
-and idle watchdog and keeps it in sync on every live change—raising the pod or run budget
+answers (`/health` advertises `"watchdog": true`), ConceptStudio asks the pod to arm its own spending-cap
+and idle watchdog. It sends changes to the settings when raising the pod or run budget
 (tightening the active cap to the lower of the two), updating the idle limit (`1–10080` minutes),
 toggling **Keep this cloud GPU running while idle**, starting or finishing app-managed work, and
 tracking output custody.
@@ -408,7 +422,7 @@ Lowering the rental cap with `podctl watchdog arm` takes effect on the pod immed
 next check the Mac saves that lower cap for this rental, including after reopening the project.
 Completing a training run releases its own limit. Raising the rental cap in ConceptStudio
 requires confirming the new amount. Older agents that cannot distinguish these two limits
-continue under Mac-side enforcement.
+rely on the Mac to check the limits.
 
 - **Pod-scoped stop key preferred, with Secure Cloud vetted-image fallback:** When a pod starts
   with a pod-scoped `RUNPOD_API_KEY` in its environment (`podagent` captures it into process memory
@@ -418,30 +432,30 @@ continue under Mac-side enforcement.
   the pod belongs to your active key, runs on **Secure Cloud**, and uses a vetted
   `ghcr.io/rationallyprime/concept-captioner-pod-*` image (kept strictly in agent memory, never
   baked into pod creation env, never sent across HTTP redirects, and omitted on live updates).
-- **Offline protection and disk custody:** When pod self-stop is armed and verified to match your
-  local rate, caps and idle settings, the spending limit stays enforced even if your Mac sleeps
-  or ConceptStudio closes. With idle stop enabled, if training finishes while the app is closed, the cloud GPU
-  stops after its idle limit and keeps your trained model on its persistent disk or network volume
-  until you reconnect to download or publish it (storage continues billing while stopped).
-- **Community Cloud GPUs** (as well as unknown-cloud or non-vetted-image pods) never receive your
-  RunPod API key; the pod watchdog arms without a key to stop local GPU services on limit or idle,
-  while your Mac remains responsible for stopping the pod. Older pod images without `/watchdog`
-  also enforce stops from your Mac.
-- **Keep ConceptStudio open on an awake Mac** whenever pod self-stop is not active; the Mac-side
-  spending and idle guards stay active as a belt-and-suspenders fallback in every mode.
+- **Offline stops and saved files.** When the pod confirms its rate, cap and idle settings,
+  it can request a stop at the spending limit even if your Mac sleeps or ConceptStudio closes.
+  With idle stop enabled, it can also request a stop after training finishes and the idle limit
+  is reached. Stopping the pod keeps the files already on its persistent disk or attached
+  network volume. RunPod continues to bill for storage.
+- **Community Cloud GPUs**, unknown-cloud pods and pods using an unverified image never receive
+  your account's RunPod API key from ConceptStudio. The watchdog can stop local GPU services
+  without that key. On Community Cloud the automatic stop only works while ConceptStudio is
+  open and online. Older images without `/watchdog` also rely on the Mac to request a stop.
+- **Keep ConceptStudio open on an awake Mac** for the app to check your spending and idle
+  limits. Check RunPod's console before you walk away from a long job.
 
 The idle clock starts when the cloud GPU's control agent first answers; image downloads and boot
-time do not consume it. Until then, the GPU shows **Starting**. The spending limit applies from
-rental, including startup, and a hard spending cap always overrides **Keep this cloud GPU running
-while idle** and unsettled-output holds to prevent runaway billing—rejecting new service starts
-(`409 watchdog_triggered`) and retrying RunPod stop with bounded backoff until RunPod confirms the
-pod stopped. While ConceptStudio is open, output custody (unsaved or unsettled results) and
-app-managed work such as dataset publishing hold off the **idle** stop and restart the countdown
-when finished. **Stop everything** cancels local work, waits for it to settle and stops the GPU.
-Close and Quit warn while work or a GPU is active—keeping Stop as the default choice and stating
-whether pod self-stop is armed (including disk-custody behavior) or Mac-enforced—and keep the
-project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
-appear on Welcome after relaunch, even before a project is opened.
+time do not consume it. Until then, the GPU shows **Starting**. GPU spending counts from the
+start of the rental, including boot.
+**Keep this cloud GPU running while idle** and pending outputs postpone idle checks only.
+When the spending guard triggers, it rejects new service starts (`409 watchdog_triggered`)
+and retries unconfirmed stop requests with bounded backoff. While ConceptStudio is open,
+unsaved results and app-managed work such as dataset publishing hold off the **idle** stop
+and restart the countdown when finished. **Stop everything** cancels local work, waits for it to settle and stops the GPU.
+The Close and Quit warning offers Stop as the default choice and shows whether the pod
+has confirmed its settings or needs the app open. An unconfirmed stop keeps the project open.
+A saved running GPU's cost and Stop controls appear on Welcome after relaunch, even before a
+project is opened.
 
 If the Mac was offline when RunPod stopped the GPU, the spending screen shows a range. Its upper
 estimate counts against the existing limit. Posted hourly GPU charges can narrow the range.

@@ -21,6 +21,7 @@ struct StudioHelpView: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("ConceptStudio help").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                BetaDocumentLinks()
                 Picker("Help topic", selection: $page) {
                     Text("Glossary").tag(Page.glossary)
                     Text("Training explained").tag(Page.training)

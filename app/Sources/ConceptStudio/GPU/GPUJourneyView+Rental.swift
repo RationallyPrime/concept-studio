@@ -159,9 +159,7 @@ extension GPUJourneyView {
     private var spending: some View {
         StudioSection(
             title: "Control your spending",
-            subtitle: "All charges are RunPod's, billed to your RunPod account. ConceptStudio doesn't charge you "
-                + "anything. While a cloud GPU runs, ConceptStudio keeps your Mac awake and stops the GPU at your "
-                + "spending limit or when it sits idle."
+            subtitle: "RunPod bills you directly. ConceptStudio is not part of RunPod and receives none of that money."
         ) {
             Form {
                 if workspace.quotedHourlyRate > 0 || workspace.hasRunningPod {
@@ -191,7 +189,7 @@ extension GPUJourneyView {
                 }
                 Toggle("Keep this cloud GPU running while idle", isOn: $workspace.keepsRunningWhenIdle)
                     .help("ConceptStudio won't stop it for sitting idle, for example while you map or review. "
-                        + "The spending limit still stops it.")
+                        + "The spending limit still applies.")
                 TextField("Stop after idle minutes", value: Binding(
                     get: { workspace.idleMinutes },
                     set: { workspace.idleMinutes = GPUWorkspace.normalizedIdleMinutes($0) }
@@ -314,7 +312,7 @@ extension GPUJourneyView {
             }
         } message: { restart in
             Text("The cloud GPU \(restart.id) can spend another \(StudioMoney.format(restart.amount)) "
-                + "above the upper estimate from its previous rental time.")
+                + "above the upper estimate from its previous rental time. " + ComputePresentation.spendingNotice)
         }
     }
 
@@ -333,6 +331,9 @@ extension GPUJourneyView {
     var podsActionBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
+            Text(ComputePresentation.spendingNotice)
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Button(workspace.quotedHourlyRate > 0
                     ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"

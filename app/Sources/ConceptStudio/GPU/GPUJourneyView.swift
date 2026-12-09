@@ -76,7 +76,10 @@ struct GPUJourneyView: View {
             Button("Switch cloud GPU") {
                 if let id = keptToStart { Task { await workspace.startKeptPod(id: id) } }
             }
-        } message: { Text("The running GPU will stop first. Its files and storage are kept.") }
+        } message: {
+            Text("The running GPU will stop first. Its files and storage are kept. "
+                + ComputePresentation.spendingNotice)
+        }
         .confirmationDialog(
             diskToRemove?.title ?? "Remove cloud GPU?", isPresented: Binding(
                 get: { diskToRemove != nil }, set: { if !$0 { diskToRemove = nil } }

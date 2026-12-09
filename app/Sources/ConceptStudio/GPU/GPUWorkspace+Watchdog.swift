@@ -116,8 +116,9 @@ extension GPUWorkspace {
     var trainingBudgetProtectionNote: String {
         if demoMode { return PodWatchdogProtection.demoSimulated.summary }
         guard hasRunningPod else {
-            return "On Secure Cloud with a current pod image, the cloud GPU enforces your spending limit even if "
-                + "this Mac sleeps. On Community Cloud or older images, keep this Mac awake with ConceptStudio open."
+            return "On Secure Cloud, running one of ConceptStudio's own images, the rented computer can "
+                + "also stop itself. On Community Cloud or older images, keep this Mac awake with ConceptStudio "
+                + "open and online."
         }
         return watchdogProtection.summary
     }

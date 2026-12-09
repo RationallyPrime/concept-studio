@@ -23,8 +23,7 @@ struct PodWatchdogTests {
         #expect(workspace.podCanSelfStop)
         #expect(workspace.podWatchdogProtectsOffline)
         #expect(workspace.watchdogProtection == .cloudProtected)
-        #expect(workspace.watchdogProtection.summary.contains("Protected on the cloud GPU"))
-        #expect(workspace.trainingBudgetProtectionNote.contains("Protected on the cloud GPU"))
+        #expect(workspace.trainingBudgetProtectionNote == workspace.watchdogProtection.summary)
 
         let firstPut = try #require(await transport.watchdogPutBodies.first)
         #expect(firstPut["enabled"] == .bool(true))
@@ -54,7 +53,6 @@ struct PodWatchdogTests {
         #expect(!workspace.podCanSelfStop)
         #expect(!workspace.podWatchdogProtectsOffline)
         #expect(workspace.watchdogProtection == .communityCloudMacEnforced)
-        #expect(workspace.watchdogProtection.summary.contains("Enforced from this Mac"))
         #expect(workspace.watchdogProtection.summary.contains("Community Cloud"))
         #expect(workspace.watchdogProtection.summary.contains("RunPod API key"))
 
@@ -99,7 +97,6 @@ struct PodWatchdogTests {
         #expect(!workspace.podCanSelfStop)
         #expect(await transport.watchdogPutBodies.isEmpty)
         #expect(workspace.watchdogProtection == .olderImageMacEnforced)
-        #expect(workspace.watchdogProtection.summary.contains("Enforced from this Mac"))
 
         workspace.saved?.started = watchdogBillingDate.addingTimeInterval(-40000)
         try await workspace.enforceLimits()
@@ -201,11 +198,6 @@ struct PodWatchdogTests {
         #expect(protectedWork.podWatchdogProtects)
         #expect(protectedPrompt.confirmIsDefault)
         #expect(protectedPrompt.message.contains(StudioMoney.format(1.5)))
-        #expect(protectedPrompt.message.contains("keeps your spending limit and idle stop armed"))
-        #expect(protectedPrompt.message.contains(
-            "If training finishes while ConceptStudio is closed, the cloud GPU stops after its idle limit "
-                + "and keeps your model on its disk until you reconnect."
-        ))
         #expect(!protectedPrompt.message.contains("are not enforced"))
 
         let (commPrefs, commSuite) = try temporaryPreferences()

@@ -120,6 +120,58 @@ struct StudioTelemetryTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func b2ContinueDoesNotAcceptTermsOrChangeSharing(sharing: Bool) {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        suite.defaults.set(true, forKey: "betaReports.continued")
+        if !sharing { suite.defaults.set(false, forKey: "betaReports.sharing") }
+        let spy = ReportSpy()
+        let reports = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        reports.launch()
+        #expect(!reports.hasAcceptedTerms)
+        #expect(reports.sharingEnabled == sharing)
+        reports.record(.projectOpened(.demo))
+        reports.quit()
+        #expect(spy.bodies.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func newTermsWaitForContinueAndKeepTheSharingChoice(sharing: Bool) throws {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let spy = ReportSpy()
+        func launch(version: Int) -> StudioTelemetry {
+            let reports = StudioTelemetry(
+                preferences: suite.defaults, transport: spy, diagnosticsEnabled: false, termsVersion: version
+            )
+            reports.launch()
+            return reports
+        }
+
+        let first = launch(version: 4)
+        first.setSharing(sharing)
+        first.continueFromSheet()
+        first.quit()
+        let same = launch(version: 4)
+        #expect(same.hasAcceptedTerms)
+        same.quit()
+
+        spy.bodies.removeAll()
+        let next = launch(version: 5)
+        #expect(!next.hasAcceptedTerms)
+        #expect(next.sharingEnabled == sharing)
+        next.record(.projectOpened(.demo))
+        next.setSharing(true)
+        next.record(.sceneExported(outcome: .succeeded))
+        #expect(spy.bodies.isEmpty)
+
+        next.continueFromSheet()
+        #expect(next.hasAcceptedTerms)
+        #expect(try spans(spy).map(\.name) == ["App launched"])
+        #expect(launch(version: 5).hasAcceptedTerms)
+    }
+
     @Test func wireVocabularyAndHistory() throws {
         let suite = IsolatedDefaults()
         defer { suite.remove() }

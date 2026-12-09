@@ -13,6 +13,9 @@ struct ComputePresentation {
         case unknown = "Status unknown"
     }
 
+    static let spendingNotice =
+        "Spending and idle limits are conveniences, and RunPod's console is the record of what is running."
+
     var state: State
     var detail: String
     var gpuName: String?
@@ -235,6 +238,6 @@ extension ComputeService {
     }
 
     private func idleRemaining(minutes: Int, seconds: Double) -> String {
-        "stops in \(max(0, Int(ceil(Double(minutes) - seconds / 60)))) min"
+        "idle limit in \(max(0, Int(ceil(Double(minutes) - seconds / 60)))) min"
     }
 }
