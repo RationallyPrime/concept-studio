@@ -44,13 +44,19 @@ struct ShotFrame {
 
     init(shot: Shot, plan: ShotPlan) {
         canvas = shot.canvas
-        megapixels = plan.controls[ShotPlan.megapixels.fieldID]?.doubleValue ?? 0.5
-        if let choice = plan.namedAspect, Self.validMegapixels.contains(megapixels),
-           Self.documentCanvas(for: choice, megapixels: megapixels) == shot.canvas {
+        let saved = plan.controls[ShotPlan.megapixels.fieldID]?.doubleValue ?? 0.5
+        if let choice = plan.namedAspect, Self.validMegapixels.contains(saved),
+           Self.documentCanvas(for: choice, megapixels: saved) == shot.canvas {
             aspect = choice
+            megapixels = saved
         } else {
             aspect = ShotAspect.allCases.first { abs($0.ratio - shot.canvas.aspect) < 1e-9 }
+            megapixels = saved
         }
+    }
+
+    var choice: ShotFrameChoice {
+        ShotFrameChoice(canvas: canvas, aspect: aspect, megapixels: megapixels)
     }
 
     var title: String {
@@ -118,7 +124,34 @@ struct ShotFrame {
     }
 }
 
+struct ShotFrameChoice: Codable, Equatable {
+    var canvas: ShotCanvas
+    var aspect: ShotAspect?
+    var megapixels: Double
+}
+
 extension ShotPlan {
+    private static let frameHistoryLimit = 40
+
+    /// Undo and redo restore only the Shots document. When they put back a canvas Setup wrote or replaced, take
+    /// the aspect and megapixels that went with it, so Setup and Render match the restored canvas. Returns whether
+    /// the plan changed.
+    mutating func followHistory(to shot: Shot) -> Bool {
+        guard let written = frameHistory?.last(where: { $0.canvas == shot.canvas }) else { return false }
+        var updated = self
+        updated.namedAspect = written.aspect.flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
+        updated.controls[Self.megapixels.fieldID] = .double(written.megapixels)
+        guard updated != self else { return false }
+        self = updated
+        return true
+    }
+
+    private mutating func remember(_ choice: ShotFrameChoice) {
+        var history = (frameHistory ?? []).filter { $0.canvas != choice.canvas }
+        history.append(choice)
+        frameHistory = Array(history.suffix(Self.frameHistoryLimit))
+    }
+
     @MainActor
     mutating func setFrame(
         for shot: Shot, aspect: ShotAspect? = nil, megapixels: Double? = nil, in store: ShotsStore,
@@ -131,6 +164,8 @@ extension ShotPlan {
         var updated = self
         updated.namedAspect = choice
         updated.controls[Self.megapixels.fieldID] = .double(mp)
+        updated.remember(frame.choice)
+        updated.remember(ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp))
         var persisted = false
         try store.perform(.setCanvas(shot.id, canvas)) {
             try persist(updated)

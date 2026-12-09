@@ -39,6 +39,9 @@ struct ShotPlan: Codable, Equatable {
     var writtenShot: String?
     var routes: [ShotRoute] = []
     var namedAspect: ShotAspect?
+    /// The frames Setup has written, keyed by the Blockout canvas each produced. Undo and redo restore only the
+    /// canvas, so Setup and Render recover the aspect and megapixels that belong to it from here.
+    var frameHistory: [ShotFrameChoice]?
     var fixedSeed: Int?
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
