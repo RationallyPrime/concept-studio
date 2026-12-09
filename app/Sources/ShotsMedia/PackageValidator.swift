@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import PrevisCore
@@ -35,6 +36,10 @@ public enum PackageValidator {
                 problems.append("\(file.path) is listed but missing.")
                 continue
             }
+            if file.role == .scratchAudio {
+                problems += await audioProblems(url, path: file.path)
+                continue
+            }
             switch url.pathExtension.lowercased() {
             case "png":
                 let keySized = file.variant?.isKeySized ?? false
@@ -66,6 +71,11 @@ public enum PackageValidator {
             problems += matteProblems(manifest, packageURL: packageURL)
         }
         return problems
+    }
+
+    private static func audioProblems(_ url: URL, path: String) async -> [String] {
+        let tracks = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio)
+        return tracks?.isEmpty == false ? [] : ["\(path) has no readable audio track."]
     }
 
     private static func safetensorsProblems(_ url: URL, path: String) -> [String] {

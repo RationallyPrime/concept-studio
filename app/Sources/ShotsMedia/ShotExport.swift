@@ -11,25 +11,30 @@ public struct ExportOptions: Sendable, Equatable {
     public var plateFolder: URL?
     /// Where built reference assets live: a project's `.conceptstudio/reference-assets`.
     public var referenceAssetFolder: URL?
+    /// The scratch recordings beside the Shots document.
+    public var audioDirectory: URL?
 
     public init(
         passes: Set<PassKind>,
         plateFolder: URL? = nil,
         referenceAssetFolder: URL? = nil,
+        audioDirectory: URL? = nil,
         renderKeys: Bool = false
     ) {
         self.passes = passes
         self.renderKeys = renderKeys
         self.plateFolder = plateFolder
         self.referenceAssetFolder = referenceAssetFolder
+        self.audioDirectory = audioDirectory
     }
 
     /// All four passes, with the plates and built reference assets of `project`.
-    public static func standard(inProject project: URL) -> ExportOptions {
+    public static func standard(inProject project: URL, audioDirectory: URL? = nil) -> ExportOptions {
         ExportOptions(
             passes: Set(PassKind.allCases),
             plateFolder: PlateImages.folder(inProject: project),
-            referenceAssetFolder: ReferenceAssetCatalog.folder(inProject: project)
+            referenceAssetFolder: ReferenceAssetCatalog.folder(inProject: project),
+            audioDirectory: audioDirectory
         )
     }
 

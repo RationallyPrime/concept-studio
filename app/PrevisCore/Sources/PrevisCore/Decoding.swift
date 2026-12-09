@@ -206,7 +206,9 @@ public extension Shot {
             keyCanvas: c.optional("keyCanvas"),
             asks: c.value("asks", []),
             referenceAssetSlugs: c.value("referenceAssetSlugs", []),
-            editFrameCount: c.optional("editFrameCount")
+            editFrameCount: c.optional("editFrameCount"),
+            dialogue: c.value("dialogue", []),
+            scratchAudio: c.optional("scratchAudio")
         )
     }
 }

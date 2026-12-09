@@ -13,6 +13,7 @@ struct ShotsShotInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             ShotsShotSettings(store: store)
             ShotsSceneEditInspector(store: store, shot: shot)
+            ShotsDialogueEditor(store: store, shot: shot).id(ObjectIdentifier(store))
             Divider()
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()

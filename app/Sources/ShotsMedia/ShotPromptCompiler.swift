@@ -110,6 +110,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var sound: String
     public var music: String
     public var references: [Reference]
+    public var dialogue: [Dialogue]?
 
     public init(
         sceneRevision: Int,
@@ -128,7 +129,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         setting: String = "",
         sound: String = "",
         music: String = "",
-        references: [Reference] = []
+        references: [Reference] = [],
+        dialogue: [Dialogue] = []
     ) {
         self.sceneRevision = sceneRevision
         self.frameCount = frameCount
@@ -147,11 +149,12 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.sound = sound
         self.music = music
         self.references = references
+        self.dialogue = dialogue.isEmpty ? nil : dialogue
     }
 
     private enum CodingKeys: String, CodingKey {
         case sceneRevision, frameCount, canvas, duration, pictureTimes, middleGuides, sensor
-        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music, references
+        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music, references, dialogue
     }
 
     public init(from decoder: Decoder) throws {
@@ -172,6 +175,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         setting = try c.decodeIfPresent(String.self, forKey: .setting) ?? ""
         sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
+        dialogue = try c.decodeIfPresent([Dialogue].self, forKey: .dialogue)
         references = try c.decodeIfPresent([Reference].self, forKey: .references) ?? []
     }
 }
@@ -223,6 +227,7 @@ public enum ShotPromptCompiler {
             let entityMarks = marks[entity.id] ?? []
             guard !entityMarks.isEmpty || entity.label != nil || subjectCategories.contains(asset.category)
                 || camera.subjects.contains(entity.id) || entity.referenceAssetSlug != nil
+                || shot.dialogue.contains(where: { $0.speakerID == entity.id })
             else {
                 // Blockout lists each noun once.
                 if !props.contains(asset.promptNoun) { props.append(asset.promptNoun) }
@@ -267,7 +272,8 @@ public enum ShotPromptCompiler {
             setting: shot.notes.description,
             sound: shot.notes.sound,
             music: shot.notes.music,
-            references: references
+            references: references,
+            dialogue: PromptFacts.Dialogue.lines(in: shot, subjects: subjects, references: references)
         )
     }
 
@@ -376,22 +382,19 @@ public enum ShotPromptCompiler {
         guard let directory = Bundle.module.url(
             forResource: "h3-shot-prompt", withExtension: nil, subdirectory: "Resources/Skills"
         ) else { throw ShotsMediaError("The bundled h3-shot-prompt skill is missing from this build.") }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let factsJSON = try String(bytes: encoder.encode(facts), encoding: .utf8) else {
-            throw ShotsMediaError("The shot's prompt facts couldn't be written as JSON.")
-        }
+        let factsJSON = try facts.modelFactsJSON()
         let stage = StructuredStage<WrittenSections>(
             name: "shot prompt", endpoint: endpoint, schemaName: WrittenSections.schemaName,
             schema: WrittenSections.jsonSchema
         )
         // The header and the section keys share the budget with the sections.
         let budget = maximumCharacters - header(facts).count - sectionKeys.map { $0.count + 4 }.reduce(0, +)
+        let dialogue = facts.dialogueText
         let run = try await stage.run(
             instructions: Skills.load(directory).instructions(),
             messages: [.user(
-                "Write the three sections for this shot, under \(budget) characters together. Its facts:\n\n"
-                    + factsJSON
+                "Write the three sections for this shot, under \(max(1, budget - dialogue.count)) characters together. "
+                    + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
             )],
             validate: { $0.problems }
         )
@@ -406,13 +409,17 @@ public enum ShotPromptCompiler {
     }
 
     static func assemble(_ facts: PromptFacts, sections: [String], writtenBy: String) -> ShotPrompt {
-        let keyed = zip(sectionKeys, sections).map { PromptSection(key: $0, text: $1) }
+        let keyed = facts.promptSections(
+            keys: sectionKeys,
+            texts: sections,
+            dialogueKey: "integrated_multimodal_description"
+        )
         let text = ([header(facts)] + keyed.map { "\($0.key): \($0.text)" }).joined(separator: "\n\n")
         return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
     }
 
     static func assembleReference(_ facts: PromptFacts, sections: [String], writtenBy: String) -> ShotPrompt {
-        let keyed = zip(referenceSectionKeys, sections).map { PromptSection(key: $0, text: $1) }
+        let keyed = facts.promptSections(keys: referenceSectionKeys, texts: sections, dialogueKey: "overall_soundscape")
         let text = keyed.map { "\($0.key):\n\($0.text)" }.joined(separator: "\n\n")
         return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
     }

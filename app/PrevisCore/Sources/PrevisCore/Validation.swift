@@ -237,6 +237,7 @@ private struct SceneChecker {
                 entity: ask.entityID
             ))
         }
+        out += ShotsValidation.dialogueProblems(for: shot, in: scene)
         out += cameraProblems(shot, label)
         out += guideProblems(shot, label)
         for note in shot.notes.characters where !entityIDs.contains(note.entityID) {
