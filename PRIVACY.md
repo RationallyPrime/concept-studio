@@ -1,6 +1,6 @@
 # ConceptStudio and your data
 
-*Draft of 2026-12-09, not yet approved by the owner. Version 1.*
+*Version 1, 9 December 2026.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
 receive is a small set of usage and crash reports, and only while you leave sharing switched
@@ -54,8 +54,9 @@ Only the reports below, and only while **Share usage and crash reports** is on. 
 starts on for the beta. You choose on the "Before you start" sheet, before anything is sent,
 and can change it at any time in **Accounts & settings → Beta reports**.
 
-Reports go to Pydantic Logfire and are stored in the United States, in a project only we can
-read. They tell us which features people use and where the app crashes.
+Reports go to Pydantic Logfire and are stored in the United States. Access to the project
+that holds them is restricted, so that only Hákon can read them. They tell us which features
+people use and where the app crashes.
 
 **Never sent.** File or folder paths, project, scene, shot or adapter names, triggers,
 captions, prompts, pictures, clips, error messages, account names, API keys, pod IDs or Hugging

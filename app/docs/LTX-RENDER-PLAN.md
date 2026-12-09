@@ -155,10 +155,13 @@ The words need the owner's approval with the rest of B3.
 
 - An **LTX-2.5 notice** in the terms and where LTX is first chosen. Plainly: the weights are
   downloaded with your own Hugging Face account after you accept Lightricks' licence there;
-  use is free for anyone whose business earns under $10 million a year; an adapter you train
-  on LTX stays under that licence when you share it; do not use it to impersonate a person
+  a business that earns $10 million or more a year, counted together with its affiliates,
+  needs a paid licence; whatever you earn, a product or service that competes with Lightricks'
+  own, or is made to replace it, needs a separate commercial licence; an adapter you train on
+  LTX stays under that licence when you share it; do not use it to impersonate a person
   without consent; say that a result is machine-made where that matters; do not remove
-  provenance marks. Link the licence text.
+  provenance marks. Link the licence text. The wording in `TERMS.md` section 3 is the approved
+  one; the notice follows it.
 - The same adapter sentence where the app publishes an LTX adapter to the Hub.
 - Done 2026-12-09: the model table names the earlier LTX-2 Community License (`LICENSE-2`)
   for LTX-2.3 and the LTX-2.x one for LTX-2.5, as Lightricks' README assigns them.

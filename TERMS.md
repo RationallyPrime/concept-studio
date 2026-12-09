@@ -1,6 +1,6 @@
 # ConceptStudio terms of use
 
-*Draft of 2026-12-09, not yet approved by the owner. Version 1.*
+*Version 1, 9 December 2026.*
 
 ConceptStudio is a Mac app for preparing pictures and clips, training adapters on them and
 rendering shots with them. It is made by Hákon Freyr Gunnarsson and is free. By pressing
