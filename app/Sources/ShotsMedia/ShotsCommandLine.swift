@@ -227,8 +227,9 @@ struct Job {
         input = try Self.input(sample: sample, values: values)
         switch input {
         case let .document(path, _):
-            let project = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
-            options = .standard(inProject: project)
+            let document = URL(fileURLWithPath: path)
+            let project = document.deletingLastPathComponent().deletingLastPathComponent()
+            options = .standard(inProject: project, audioDirectory: ScratchAudio.folder(beside: document))
             if let plates { options.plateFolder = URL(fileURLWithPath: plates, isDirectory: true) }
         default:
             if plates != nil { throw UsageError("--plates applies to --document only.") }

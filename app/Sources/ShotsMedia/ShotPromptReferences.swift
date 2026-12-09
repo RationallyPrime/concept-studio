@@ -155,11 +155,7 @@ enum ReferencePromptTemplate {
     }
 
     static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let factsJSON = try String(bytes: encoder.encode(facts), encoding: .utf8) else {
-            throw ShotsMediaError("The shot's prompt facts couldn't be written as JSON.")
-        }
+        let factsJSON = try facts.modelFactsJSON()
         let validTags = validNativeTags(in: facts.references)
         let stage = StructuredStage<WrittenReferenceSections>(
             name: "shot reference prompt",
@@ -168,7 +164,7 @@ enum ReferencePromptTemplate {
             schema: WrittenReferenceSections.jsonSchema
         )
         let overhead = ShotPromptCompiler.referenceSectionKeys.map { $0.count + 4 }.reduce(0, +)
-        let budget = max(400, ShotPromptCompiler.maximumCharacters - overhead)
+        let budget = max(1, ShotPromptCompiler.maximumCharacters - overhead - facts.dialogueText.count)
         let instructions = """
         Write a structured 6-section MiniMax H3 raw reference prompt (`subject_definitions`, `summary`, \
         `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`).
@@ -181,8 +177,8 @@ enum ReferencePromptTemplate {
         let run = try await stage.run(
             instructions: instructions,
             messages: [.user(
-                "Write the six sections for this shot, under \(budget) characters together. Its facts:\n\n"
-                    + factsJSON
+                "Write the six sections for this shot, under \(budget) characters together. "
+                    + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
             )],
             validate: { $0.problems(validTags: validTags) }
         )
@@ -336,7 +332,7 @@ enum ReferencePromptTemplate {
         return PromptTemplate.soundscape(facts)
     }
 
-    private static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {
+    static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {
         var result: [EntityID: String] = [:]
         for ref in references {
             guard let tag = ref.subjectTag else { continue }

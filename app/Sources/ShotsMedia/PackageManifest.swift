@@ -173,6 +173,7 @@ public struct PackageFile: Codable, Sendable, Equatable {
     public enum Role: String, Codable, Sendable {
         case guide, control, matte, reference, prompt, description, staging
         case promptSections = "prompt-sections"
+        case scratchAudio = "scratch-audio"
         case stagingData = "staging-data"
         case refpack, refmod, refmap
         /// Read only: what a plate package of the first plate build (format version 1) lists. Never written.

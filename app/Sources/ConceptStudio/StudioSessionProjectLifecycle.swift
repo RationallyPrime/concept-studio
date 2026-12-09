@@ -178,6 +178,8 @@ extension StudioSession {
     @discardableResult
     func releaseProject(keepProduction: Bool = false) async -> Bool {
         guard flushShots() else { return false }
+        adapterShots?.cancelScratchImports()
+        sceneShots?.cancelScratchImports()
         activePublishID = nil
         chatGPTWorkGeneration += 1
         await chatGPT.cancelAndWait()

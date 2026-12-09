@@ -252,6 +252,7 @@ private struct SceneChecker {
         if shot.reference?.isValid == false {
             out.append(error("\(label) has an invalid reference image or opacity.", shot: shot.id))
         }
+        out += ShotsValidation.dialogueProblems(for: shot, in: scene)
         out += cameraProblems(shot, label)
         out += guideProblems(shot, label)
         for note in shot.notes.characters where !entityIDs.contains(note.entityID) {

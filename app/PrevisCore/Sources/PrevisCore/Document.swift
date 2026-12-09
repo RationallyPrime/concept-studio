@@ -240,6 +240,8 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var referenceAssetSlugs: [String] // shot-level reference assets (location, outfit, item, style, motion,
     // audio)
     public var editFrameCount: Int?
+    public var dialogue: [DialogueLine]
+    public var scratchAudio: ScratchRecording?
     public var editFrames: Int {
         editFrameCount ?? frameCount
     }
@@ -268,7 +270,9 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         keyCanvas: ShotCanvas? = nil,
         asks: [FramingAsk] = [],
         referenceAssetSlugs: [String] = [],
-        editFrameCount: Int? = nil
+        editFrameCount: Int? = nil,
+        dialogue: [DialogueLine] = [],
+        scratchAudio: ScratchRecording? = nil
     ) {
         self.reference = reference
         self.plateID = plateID
@@ -276,6 +280,8 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         self.asks = asks
         self.referenceAssetSlugs = referenceAssetSlugs
         self.editFrameCount = editFrameCount
+        self.dialogue = dialogue
+        self.scratchAudio = scratchAudio
         self.id = id
         self.name = name
         self.frameCount = frameCount

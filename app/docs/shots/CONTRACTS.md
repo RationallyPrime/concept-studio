@@ -386,6 +386,8 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var asks: [FramingAsk]           // section 5.8; how much of each character the shot shows
     public var referenceAssetSlugs: [String] // built reference assets bound to the shot
     public var editFrameCount: Int?         // leading frames to use in the scene edit; absent = full shot
+    public var dialogue: [DialogueLine]     // editor order, absent = []
+    public var scratchAudio: ScratchRecording? // shot-wide recording, starts at frame zero
     public var editFrames: Int { get }      // editFrameCount ?? frameCount
     public var duration: Double { get }     // Double(frameCount - 1) / 24
     public mutating func block(over plate: LocationPlate)   // section 5.9
@@ -664,7 +666,10 @@ The small variant has the same action, timed to 22 frames. Tests use the small o
 use the full one.
 
 **Errors:** unresolved references, attachment cycles, non-finite numbers, an invalid canvas or frame
-count, an unknown asset, gait or content id, and guide frames out of range. Everything else is a warning.
+count, an unknown asset, gait or content id, guide frames out of range, and invalid scratch recording
+references. Dialogue IDs must be nonempty and unique within the shot, start frames non-negative,
+and named speakers present in the scene. Lines on or crossing a cut and audio or lines extending
+past the generated shot produce warnings.
 
 ### 5.7 Plates, set pieces and creatures
 
@@ -945,10 +950,11 @@ public struct ExportOptions: Sendable, Equatable {
     public var renderKeys: Bool                     // produce both unlabelled render keys independently of video passes
     public var plateFolder: URL?                    // the project's Shots/Plates; a plate shot needs it
     public var referenceAssetFolder: URL?           // the project's built reference assets
+    public var audioDirectory: URL?                 // shots-audio beside the input document
     public init(passes: Set<PassKind>, plateFolder: URL? = nil, referenceAssetFolder: URL? = nil,
-                renderKeys: Bool = false)
+                audioDirectory: URL? = nil, renderKeys: Bool = false)
     public static let standard: ExportOptions       // all four passes
-    public static func standard(inProject project: URL) -> ExportOptions
+    public static func standard(inProject project: URL, audioDirectory: URL? = nil) -> ExportOptions
 }
 
 @MainActor public final class PlateImages {         // plate images, read once and unchanged
@@ -1081,6 +1087,8 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case setEditFrameCount(ShotID, Int?)
     case setCanvas(ShotID, ShotCanvas)
     case setGuideFrames(ShotID, [Int])
+    case setDialogue(ShotID, [DialogueLine])
+    case setScratchAudio(ShotID, ScratchRecording?)
     case setNotes(ShotID, ShotNotes)
     case setReference(ShotID, ShotReference?)       // does not bump the revision
     case setPrompt(ShotID, ShotPrompt?)             // does not bump the revision
@@ -1156,6 +1164,15 @@ inside that interval and keeps all marks outside it. A formation member with no 
 own starts the exchange from its slot's position and heading at the first frame. The result is ordinary editable blocking,
 evaluated by the same path in the viewport and export.
 
+**Timed dialogue.** Each line stores its `id`, shot-local `startFrame`, exact `text`, optional
+`speakerID` and optional `recording`. An absent speaker means off-screen. The inspector adds a line
+at the playhead and shows its start in seconds on the 24 fps grid. A shot can also carry a recording
+starting at frame zero. Older documents open with empty dialogue and no shot recording. The Shots
+document version stays at 2. Editing dialogue keeps the saved prompt; the scene's new revision marks
+it older than the shot, as any other edit does. Deleting a speaker keeps their lines as off-screen.
+Duplicating a shot gives its lines fresh
+IDs and keeps their recording references. A duplicated scene also remaps its speakers.
+
 **Scene playback and animatic.** The order of `PrevisScene.shots` defines the edit. Each shot contributes
 its first `editFrames` frames. Any integer from one through the generated length is valid. A missing
 `editFrameCount` uses the full shot, including in older documents. Setting the full length clears the
@@ -1168,13 +1185,16 @@ stays on the last included frame. Playback and export use the same `PrevisCore.P
 Production's `ShotsMedia.SceneCut` resolves a different input, the in/out points and source media
 of rendered takes.
 
-`AnimaticExporter(catalog:).export(scene:burnIn:to:progress:)` publishes `animatic.mp4` and
+`AnimaticExporter(catalog:).export(scene:burnIn:to:audioDirectory:progress:)` publishes `animatic.mp4` and
 `cut-list.json` together in a new folder. The JSON records `frameRate` and an ordered `cuts` array.
 Each `PrevisCut` carries `shotID`, inclusive `startFrame`, and exclusive `endFrame` in scene frames.
 The first cut starts at zero and the last ends at the movie's frame count. Each frame uses the
 shot package's clean 3D pass. The first shot sets the movie canvas. Shots of another aspect ratio
 fit inside it with black margins. Optional burn-in (on by default) shows the shot name and
-scene timecode in `HH:MM:SS:FF` at 24 fps.
+scene timecode in `HH:MM:SS:FF` at 24 fps. Shot playback follows the full generated length and
+resumes its recordings at the playhead. Scene playback and the animatic place each recording at
+its shot-local start in the edit, mix overlaps, and trim at the exclusive end of the cut. A
+scene with no recordings in its cuts produces a silent animatic.
 
 **C0 makes `evaluator` and `frame` work from day 1.** They wrap PrevisCore, and the viewport draws
 `store.frame`.
@@ -1218,11 +1238,18 @@ the gesture is one undo step, and sets `preview` back to empty. Inspector fields
 | File | Content | Owner |
 |---|---|---|
 | `<project>/.conceptstudio/shots.json` | `ShotsDocument` JSON (section 4), written with `AtomicFile` | C writes, A defines |
+| `<shots.json directory>/shots-audio/scratch_<12 hex>.{wav,m4a}` | imported source recordings for this document | C |
 | `<export folder>/<shot-slug>/<YYYYMMDD-HHMMSS>-<N>f-<W>x<H>/` | one exported package | B |
 | `<project>/Shots/<scene-slug>-animatic-<YYYYMMDD-HHMMSS>/` | scene animatic and its cut list; repeat exports get a suffix when needed | B |
 | `<shots.json directory>/shots-references/reference_<12 hex digits>` | the imported camera reference image, copied byte for byte | C |
 | `<project>/Shots/Plates/<plate id>.<ext>` | a plate's image, copied byte for byte from the file the user chose | C |
 | `<export folder>/<scene-slug>-framing.md` | a scene's framing table and each shot's staging in words | C |
+
+A recording reference stores the copied `fileName`, its `duration` in seconds, and waveform
+`peaks` from 0 to 1. Import copies the chosen WAV or M4A once the edit passes validation. A
+failed import leaves the prior document and its recordings intact. Undo, replacement and removal
+retain the immutable source files so earlier edits and duplicated shots can use them. Move or
+copy `shots-audio/` with its document.
 
 The store never touches `job.yaml` or `images/`.
 
@@ -1261,8 +1288,8 @@ the app never falls back to `<project>/Shots` on its own. Plates stay in the pro
 <stamp>-<N>f-<W>x<H>/
   manifest.json
   shot.json
-  prompt.txt                         only when the shot has a prompt
-  prompt.json                        only when the shot has a prompt: {sections, text, facts, sceneRevision,
+  prompt.txt                         saved prompt, or a template for a shot with dialogue
+  prompt.json                        accompanies prompt.txt: {sections, text, facts, sceneRevision,
                                      problems}; sceneRevision is the revision the prompt was written from
                                      (facts are the scene's at export), problems are sentences such as a stale
                                      or overlong prompt
@@ -1274,6 +1301,7 @@ the app never falls back to `<project>/Shots` on its own. Plates stay in the pro
   mattes/<entity-slug>.mp4
   mattes/<entity-slug>-f<frame:04>.png
   reference/clean.mp4
+  audio/scratch.m4a                  only when a recording intersects the generated shot
   references/reference-map.json      when reference state is included
   references/refpack/*.safetensors
   references/refmod/*.safetensors
@@ -1311,6 +1339,7 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case promptSections = "prompt-sections"
         case stagingData = "staging-data"
         case refpack, refmod, refmap
+        case scratchAudio = "scratch-audio"
         case composition, legend, plate     // read-only legacy plate roles
     }
     public enum Position: String, Codable, Sendable { case first, middle, last }
@@ -1347,7 +1376,12 @@ public struct PackageFile: Codable, Sendable, Equatable {
   deduplicated across entity and shot bindings. A package without bindings has an empty `referenceAssets` list.
 - **Staging:** `staging.txt` and `staging.json`, always.
 - **Description:** `shot.json`, always.
-- **Prompt:** the prompt files, when the shot has a prompt.
+- **Prompt:** the saved prompt takes precedence. With dialogue and no saved prompt, the exporter
+  writes the deterministic template using the current reference map.
+- **Scratch audio:** an optional v3 file role, `scratch-audio`, at `audio/scratch.m4a`. This is a
+  mixed AAC track with shot-local timing and the full generated shot as its time limit. Silent
+  gaps and overlaps are preserved. Scratch audio is independent of the selected video passes and
+  reference assets. Render-side readers that enumerate file roles must recognize the new role.
 
 **Media rules.** External tools can rely on these.
 - **Stills:** PNG, 8-bit RGB, sRGB, exactly the canvas size. Composition guides are exactly the key size
@@ -1402,16 +1436,24 @@ keep their existing versions.
 
 `camera.track` has one entry per frame. `boxes` are normalised to the canvas, at the guide frames.
 
-**The prompt text** follows MiniMax's FL2VA structure:
+**The prompt text** without bound references follows MiniMax's FL2VA structure:
 - **Header:** a picture-alignment sentence for Picture 1 (frame 0, at 0.00 s) and Picture 2 (the last
   frame, at `duration` seconds). Middle guides are not named as pictures.
 - **Sections:** `integrated_multimodal_description`, `overall_soundscape` and `non_diegetic_music`, in that
   order, each written as `key: text` and separated by blank lines.
 
+Reference-bound shots use the existing six-section raw prompt. Nonempty dialogue lines appear in
+`integrated_multimodal_description` for FL2VA and `overall_soundscape` for reference-bound shots.
+A reference-bound speaker uses its native `<Subject n>` tag. When present,
+`prompt.json` includes `facts.dialogue` with `startFrame`, `speaker` and `text` for each spoken line.
+Lines sort by start frame, keeping editor order for ties. The compiler inserts timestamps, speakers
+and exact quoted text after template or model composition. Native reference tags, raw-prompt checks
+and prompt length limits still apply.
+
 **The validator** checks against the manifest's own `passes`, and reports a problem when any of these
 holds:
 - the manifest doesn't decode, or the format or version is unknown;
-- a listed file is missing;
+- a listed file is missing, or a listed scratch mix has no readable audio track;
 - a still or video isn't exactly the canvas size, or a composition guide isn't exactly the key size;
 - the manifest names a plate but has no first composition guide, no staging description or no key size;
 - a video's frame count is wrong, or its first, middle or last presentation time is;
