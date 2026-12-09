@@ -45,13 +45,21 @@ public enum FightBlocking: String, Codable, CaseIterable, Sendable {
         let start = FrameGrid.time(ofFrame: first)
         let end = FrameGrid.time(ofFrame: last)
         let hit = FrameGrid.time(ofFrame: first + (last - first) / 2)
+        let opening = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(first)
         return try zip(actors, pair).map { actorID, entry in
-            guard let actor = scene.entities.first(where: { $0.id == actorID }),
+            guard var actor = scene.entities.first(where: { $0.id == actorID }),
                   Self.canStage(actor, catalog: catalog) else {
                 throw problem("Fight blocking needs two individual people.", shot)
             }
             guard let motion = catalog.motion(entry.motion) else { throw ShotsError.unknownContent(entry.motion) }
             let current = take.tracks.first { $0.entityID == actorID }
+            // A formation member with no marks of its own stands in its slot, wherever the formation has carried
+            // it by now. Its first mark ends that, so the exchange starts from where it is seen to stand.
+            if actor.formationSlot != nil, current?.marks.isEmpty ?? true,
+               let seen = opening.entities.first(where: { $0.id == actorID }) {
+                actor.placement.position = seen.position
+                actor.placement.heading = seen.heading
+            }
             let staged = Motions.marks(motion, for: actor, track: current, at: start) { local in
                 if local == entry.cue { return hit }
                 if local == motion.duration { return end }

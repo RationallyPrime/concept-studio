@@ -1134,7 +1134,8 @@ distinct individual people in the shot's blocking take. The exchange starts at t
 spans at least three frames, including both endpoints. For frames `first...last`, both motions
 reach their authored cue at `first + (last - first) / 2` using integer division. Their keyframes
 retain their catalog joints and root travel. One undoable command replaces both performers’ marks
-inside that interval and keeps all marks outside it. The result is ordinary editable blocking,
+inside that interval and keeps all marks outside it. A formation member with no marks of its
+own starts the exchange from its slot's position and heading at the first frame. The result is ordinary editable blocking,
 evaluated by the same path in the viewport and export.
 
 **Scene playback and animatic.** The order of `PrevisScene.shots` defines the edit. Each shot contributes

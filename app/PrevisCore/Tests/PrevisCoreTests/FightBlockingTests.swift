@@ -129,6 +129,32 @@ struct FightBlockingTests {
         #expect(evaluator.frame(24).entities.first { $0.id == held.id }?.position == mark.position)
     }
 
+    @Test func aFormationMemberStartsItsExchangeFromItsSlot() throws {
+        let catalog = try ContentCatalog.bundled()
+        var scene = PrevisScene.make(id: "s", name: "", takeID: "t", shotID: "h", cameraMarkID: "c")
+        scene.shots[0].frameCount = 39
+        var group = person("group", at: Vec3(2, 0, 3), heading: 0.9)
+        group.formation = Formation(rows: 1, columns: 2, rowSpacing: 1, columnSpacing: 1.2)
+        var member = person("member", at: Vec3(2, 0, 3), heading: 0)
+        member.formationSlot = FormationSlot(formationID: group.id, row: 1, column: 2)
+        scene.entities = [member, group, person("rival", at: Vec3(0, 0, 0), heading: 0)]
+        let shot = scene.shots[0]
+        let inSlot = try #require(
+            ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(2).entities
+                .first { $0.id == member.id }
+        )
+        #expect((inSlot.position - member.placement.position).length > 0.3)
+        scene.blocking[0].tracks = try FightBlocking.jabCross.tracks(
+            scene: scene, shot: shot, actors: [member.id, "rival"], first: 2, last: 26, catalog: catalog
+        )
+        let staged = try #require(
+            ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(2).entities
+                .first { $0.id == member.id }
+        )
+        #expect((staged.position - inSlot.position).length < 1e-6)
+        #expect(abs(staged.heading - inSlot.heading) < 1e-6)
+    }
+
     @Test func attachmentSavedWithoutAHandStillUsesTheBodyFrame() throws {
         let json = """
         {"version":2,"scenes":[{"id":"s","blocking":[{"id":"t"}],
