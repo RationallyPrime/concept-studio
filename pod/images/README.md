@@ -44,6 +44,119 @@ The earlier v0.3.15 publication stopped after four tags when review found checkp
 and report-budget defects. Those four tags remain untouched; the receipt records their digests
 and the reason for completing the repaired seven-image set under v0.3.16.
 
+## Combined H3 production image (P6, unpublished)
+
+Build the candidate from the repository root with `docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --load production`. The Bake file connects the existing Dockerfiles as build contexts, so every checked-in pin, patch and build-time import check applies. The only output is the local `concept-studio-production:dev` tag. CI lints the build graph. The assembled image is about 51 GB, more than a hosted runner can build, so the release build host runs `.github/scripts/check-production-image.sh concept-studio-production:dev` before publishing. It queries the authenticated agent for installed services and checks the Comfy node registry on CPU, without credentials.
+
+| Runtime | Location | Dependency boundary |
+| --- | --- | --- |
+| ComfyUI, H3Forge, ClipLoops, finishing | `/opt/ComfyUI`, `/opt/render-venv` | The P4.5 parent supplies system CPython 3.12 and torch 2.10.0+cu130. SageAttention3 is compiled for that torch ABI. The render venv sees the parent's system packages. The kit pins uv 0.12.19 inside this venv. |
+| Agent | `/opt/venvs/agent` | Built with the base image's uv 0.12.21 and managed CPython 3.12.14. It uses the stdlib render staging and queue helpers in `/opt/render`. |
+| AI Toolkit training and H3 reference builder | `/opt/ai-toolkit`, `/opt/venvs/aitoolkit` | Torch 2.13.0+cu130 with matching flash-attn, NATTEN and torchcodec. The reference builder uses the patched trainer's H3 VAEs. SeedVR2 retains its own venv with links to this torch stack. |
+| Training report caption server | `/opt/venvs/vllm` | The captioning Dockerfile supplies vLLM 0.31.0, torch 2.13.0+cu129 and matching FlashInfer. These CUDA wheels differ from both cu130 runtimes. |
+
+The build uses P4.5's pinned render root filesystem as the CUDA parent of the normal agent base. Comfy's system packages, native libraries and FFmpeg therefore stay together. The trainer and report interpreters have private site-packages. Only the Comfy child activates the render venv. The parent Dockerfiles and the render pin table below give the reasons for each existing pin. The production image introduces no new package, source or weight revision.
+
+The single persistent mount is `/workspace`. Comfy's model and input directories point into `/workspace/models/comfy` and `/workspace/inputs/comfy`. Its output directory is `/workspace/outputs/output`. Agent logs, training runs, checkpoints and caches keep their existing locations. Boot initializes these directories and starts the agent on 8800. The agent supervises the on-demand Comfy process on 8188, including the cold downloads before it listens. The agent owns take-input staging and the watchdog. One trained adapter and the collected reference assets are staged by SHA-256 under Comfy's `conceptstudio/` names before submission.
+
+The service report reads `/opt/render/versions.json`, generated from the assembled components. It includes the patched trainer Git commit, ComfyUI and node-pack revisions, the installed in-repo pack content digests, the startup-only pack pin and the package versions for the three native runtimes. The final image digest comes from the rental record.
+
+The production template stays disabled pending an owner-approved training, reference-build, render and collection on one priced pod. GPU memory use, image and volume headroom, paid cold-start duration and retrieval after a confirmed stop/resume are acceptance measurements. The existing training and render templates retain their published IDs.
+
+## Render image (P4.5, unpublished)
+
+P5 adds five production nodes to the in-tree ClipLoops pack. Take review decodes a 24 fps
+source, sends its marked range through the in-tree H3Forge renoise/stitch nodes, and writes
+the stitched frames as ProRes 4444 XQ in QuickTime with the source audio (the Mac cannot decode RGB H.264). Dialogue repair
+accepts a recorded PCM WAV covering the mark and copies the picture stream. The placement
+nodes accept one trimmed movie per request and use ClipLoops' RTX VSR or RIFE implementation.
+RIFE repeats the last frame to preserve duration. RTX VSR needs a supported RTX GPU and the
+registered NVIDIA node. RIFE 4.26 heavy is already pinned in the default `enhance` weight
+group. The image build checks for the FFmpeg encoders these operations use. P5 adds no model
+or upstream revision. CPU tests exercise media fidelity and the placement boundary. A GPU
+render from the built image still needs owner qualification.
+
+Build from the repository root with `docker build --platform linux/amd64 -f pod/images/Dockerfile.render -t concept-studio-render .`.
+The app still rents its existing kit template. The candidate image starts ComfyUI on 8188 and uses
+the app's own watchdog and spending-policy evaluator, including the authenticated `/take-input`
+on 8801. A rental must supply the approved `CockpitPodProtection` JSON in
+`RENDER_WATCHDOG_POLICY`, a mounted `/outputs` volume and the platform's pod-scoped
+`runpodctl` identity. The watchdog supervises weight staging and ComfyUI. Its staged inputs land
+in the same model tree ComfyUI reads, and renders land in `/outputs/output`. On multi-GPU rentals
+ComfyUI uses GPU 0, as in the kit. No operator account,
+API credential, weight or kit archive is copied into the image.
+
+### Code and runtime pins
+
+The [build inventory](render/packs.txt) contains each complete public repository and commit.
+The references are the kit's `boot-v2.sh`, its SHA-256-verified core and user-nodes archives and
+the final cockpit overlay. The archives identify revisions absent from the boot script.
+The two in-repo packs are documented in the
+[H3Forge import](../render/H3FORGE-IMPORT.md) and [ClipLoops import](../render/CLIPLOOPS-IMPORT.md).
+
+| Component | Kit revision and reason | Licence |
+| --- | --- | --- |
+| RunPod ComfyUI parent | `1.4.7-cuda13.0`, linux/amd64 manifest `sha256:bad26aad809a442a0d2674827d58c03f95686d0ea6d0d0e0cbebacd787488797`. The kit's actual Python 3.12 / PyTorch 2.10.0+cu130 / CUDA 13 ABI, including FFmpeg. The image starts a fresh ComfyUI tree. | Ubuntu packages and PyTorch retain their upstream licences. NVIDIA CUDA components carry the NVIDIA agreements. |
+| Comfy-Org/ComfyUI | `4fcb6625`, tag `v0.46.4`. Its source matches the kit core archive (`b73022bc…`). Includes Fun ControlNet Apply and ModelPatchLoader, text, previews, media and model loaders, H3, native frame interpolation, SeedVR2 and Sol attention. | GPL-3.0 |
+| rgthree-comfy | `bc48c6aa` from user-nodes. Supplies Any Switch. The kit's two local fast-group-muter UI edits affect different browser widgets and are excluded. | MIT |
+| ComfyUI-Lora-Manager | `11a72865` from user-nodes, including the LoRA loader and its trigger-word output. | GPL-3.0 |
+| ComfyUI-KJNodes | `3775437d`, the kit's explicit upgrade from its older baked copy. Provides the preview override, Sage patch, feed-forward and low-VRAM attention nodes. | GPL-3.0 |
+| ComfyUI-VideoHelperSuite | `775ae691` from user-nodes, for the optional control-video loader. | GPL-3.0 |
+| ComfyUI-Licon-H3-INT8-Backend | `a3f03b75`, boot pin for the Native/Legacy selector. Its installer verifies and unpacks the private-to-the-pack Kitchen 0.2.35 extension from its public wheel manifest. Core retains its own Kitchen version. | Apache-2.0 |
+| ComfyUI-MiniMaxH3Mod | `54f93eb6`, boot pin. The References node calls its RefMods loader and Continuum bridge when an operator selects a RefMod. | MIT |
+| ComfyUI-RefPacks / ComfyUI-MiniMax-H3-RefPacks | `52a71681` / `0a53e5f5`, boot pins (1.3.0). H3Forge and References use these public implementations to compile reference bundles. Both directory names are significant. | MIT / MIT |
+| MiniMax H3 latent upscaler | `1ddcc33e`, the main-branch tree whose files and archive time match the kit's 0.2.2 directory. The tag differs in two README files. The existing Enhance path calls `MinimaxH3LatentUpscaler3D`. | No licence file or licence field at this revision (its parent, LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, is MIT). Not baked into the image: `start-comfy.sh` fetches this pinned commit on the pod at startup (`render/runtime-packs.txt`), so the published image does not redistribute it. |
+| ComfyUI Nvidia VFX Nodes | `38d790de`, version 0.2.1. Its shipped files match the final overlay. Existing Enhance calls the RTX VSR, frame generation and HDR nodes at execution time. | Apache-2.0 (node code), NVIDIA SDK licence (bindings/runtime) |
+
+The kit installs NVIDIA VFX bindings `0.2.0.0` after restoring its older snapshot. The build pins NVIDIA's CPython 3.12 Linux wheel and verifies its published digest.
+SageAttention3 (Apache-2.0) uses the same upstream wheel for CPython 3.12, CUDA 13 and Torch 2.10.
+Its release label is mutable, so the build verifies `7ee3704c53b0abfdf2a09fd8e62d3166872c3220d5b46a03b98a5eba7d863f7a`
+before installation. The kit lock supplies `uv==0.12.19` for ClipLoops' optional
+local writer. Public pack requirements are installed into a system-site-packages venv with
+the parent's three torch version constraints. Neither CUDA nor model inference is required to build.
+
+### Weights and access
+
+The [weight inventory](render/weights.txt) names every fixed-graph checkpoint, its exact
+ComfyUI destination, public Hub revision, file and SHA-256. All 18 sources returned the
+recorded SHA-256 as their public Hugging Face LFS object ID. Boot verifies the downloaded
+bytes before making them visible to ComfyUI. The manifest also covers the four older
+interpolators the kit made selectable. User-picked checkpoints, LoRAs, RefMods, RefPacks,
+pictures, video and audio belong to the project owner.
+
+| Weight group | Files and use |
+| --- | --- |
+| `base` | FL2VA pruned INT8 ConvRot diffusion model, Qwen3-VL 32B H3 NVFP4 AWQ encoder, INT8 ConvRot video VAE, FP32 audio VAE and tiny H3 preview decoder. The first two files are absent from the kit's weights manifest. Its model library confirms the FL2VA hash, and the encoder comes from core's own H3 blueprint. The same-named video VAE on Comfy-Org has different bytes. Kijai's copy matches the kit's `9bb2d96f…`; the preview decoder matches the kit's `4fd022bf…`. |
+| `enhance` | H3 3D Conv v1 FP16 latent upscaler and RIFE v4.26 standard/heavy for the existing Enhance choices. Public LBH-123-AI and Comfy-Org copies match the kit weights. |
+| `turbo4`, `turbo8`, `pika` | Iwannapose PDMD 4-NFE v6, Kijai FL2VA Acc 8-Step, and Pika Flex Ref2VA v1 BF16 respectively. The two turbo paths come from the manifest, Pika from the kit's LoRA library. |
+| `controlnet` | Fun ControlNet Union 2.0 pruned INT8 ConvRot patch from Comfy-Org, for a take with control video. |
+| `seedvr2` | SeedVR2 7B INT8 ConvRot and EMA FP16 VAE from Comfy-Org. The diffusion model's hash comes from the kit's weight storage, the VAE's from the manifest. |
+| `interpolation` | FILM FP16 and RIFE v4.25 standard/heavy/lite from Comfy-Org, matching the kit manifest. |
+
+The default `RENDER_WEIGHT_GROUPS=base,enhance` stages a full 30-step take and its existing
+default enhancement. Include other comma-separated groups for the presets in that rental.
+`all` stages the entire inventory. An optional `HF_TOKEN` authenticates downloads to
+huggingface.co as the operator. Model access and use are subject to the publishers' terms.
+
+### Remaining kit dependencies and acceptance
+
+- No fixed-graph checkpoint in the inventory requires private storage. The optional local
+  writer's catalogued `RationallyPrime/Lilith-31B-v1.0-NVFP4A16` requires separate Hub
+  access. The saved graph selects Qwen3-VL-8B-Instruct, but the imported node offers only Lilith
+  in its model selector. Production Clip and Long take submit manual prompts and prune this writer.
+  In Cockpit select the listed writer model to pass Comfy validation. To run the public Qwen locally
+  also set its download field to `Qwen/Qwen3-VL-8B-Instruct`. Staging Qwen files alone leaves
+  the saved selector invalid. OpenRouter and GPT Image use the operator's
+  environment-supplied API keys. The shared multi-GPU writer launcher `/workspace/agent/enhancer.sh`
+  comes from the private kit and only serves the explicitly selected shared writer model.
+- The kit's sm_120 SageAttention **2** wheel (`sageattention-2.2.0-cp312-cp312-linux_x86_64.whl`,
+  SHA-256 `37e972b9b40c0792561c3ee4a93baca944c2abf57bdd5712ff7746487ddc7f66`) has no verified
+  public binary source. The optional KJ `auto` / `sageattn_qk_*` implementations require it.
+  Native H3/Sol and the explicitly installed SageAttention3 use other implementations.
+- Both Clip and Long take on a priced GPU, exact-seed frame/audio/timing comparison, publishing
+  the image and recording its digest, creating the replacement template, switching the app,
+  and placing pointers in the original repositories remain owner acceptance steps.
+
 ## Earlier releases
 
 These entries preserve each release’s build and acceptance record.
@@ -396,7 +509,7 @@ Every pin was read from its source on 2026-10-10. `date` is when upstream publis
 | vLLM | `0.31.0` **`+cu129`** wheel from the GitHub release | 2026-10-05 | the newest release; see "CUDA and drivers" for why cu129 and not cu128 |
 | torch for vLLM | `torch==2.13.0+cu129`, `torchvision==0.28.0+cu129`, `torchaudio==2.11.0+cu129`, `torchcodec==0.15.0+cu129` | 2026-07-08 | exactly what the vllm wheel requires (`torch==2.13.0`, `torchvision==0.28.0`, `torchaudio==2.11.0`, `torchcodec>=0.14`), from the cu129 index |
 | FlashInfer kernel cache | `flashinfer-jit-cache==0.7.0.post1` from `https://flashinfer.ai/whl/cu129` | — | the FlashInfer version vllm 0.31.0 pins (`flashinfer-python==0.7.0.post1`, and `FLASHINFER_VERSION` in its `docker/Dockerfile`) and the install vLLM's own image performs so FlashInfer needs no `nvcc` for its shipped kernels; optional (`FLASHINFER_JIT_CACHE_VERSION=""` skips it) |
-| ai-toolkit | `ostris/ai-toolkit@f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47` ("Version bump") | 2026-10-10 | the release commit at the top of `main` at pin time |
+| ai-toolkit | `ostris/ai-toolkit@5b1670a5b8c411e71c6d32a704e873dee4e74a9f` ("Add support for MiniMax H3 Image with a training adapter") | 2026-11-10 | the first commit with the `minimax_h3_image` arch; requirements and the torch stack are unchanged from the previous pin `f7a1fb9` (2026-10-10) |
 | ai-toolkit patches | the series in `pod/images/patches/ai-toolkit/` (REPA and Krea 2 Turbo sampling, four patches), applied with `git am --3way` | — | The pin above is the **base**: `AI_TOOLKIT_COMMIT` and `generate_results.AI_PIN` keep naming it. |
 | ai-toolkit torch | `torch==2.13.0+cu130`, `torchvision==0.28.0+cu130`, `torchaudio==2.11.0+cu130`, `torchcodec==0.15.0+cu130` | 2026-07-08 (torch) | copied from that commit's `docker/Dockerfile` and `manager/spec.py` (upstream's "linux cu130" spec). cu126 is upstream's only other prebuilt stack and has no Blackwell kernels |
 | ai-toolkit extras | `requirements.txt` at the commit (diffusers at `c9438378…`, transformers 5.5.3, peft 0.18.1, …), then `setuptools==69.5.1`, `natten==0.21.7+torch2130cu130` (whl.natten.org), `flash_attn 2.8.3+cu130torch2.13` cp312 (mjun0812/flash-attention-prebuild-wheels v0.9.47) | — | the same files and the same order as upstream's Dockerfile |
@@ -528,7 +641,7 @@ measurements identify the GPU, workload, output checks and resource cleanup for 
 ### H3 runtime assets
 
 The published AI Toolkit image includes the H3 helpers and the shared recipe/asset JSON from
-the native resource. AI Toolkit remains pinned to `f7a1fb9a77e5418269b1e9eda4ace6d7c1b7bb47`.
+the native resource. AI Toolkit is pinned to `5b1670a5b8c411e71c6d32a704e873dee4e74a9f`.
 H3 model binaries download at runtime from `Comfy-Org/MiniMax-H3` revision
 `e5eb578a89295337b8ff433a035929ce0279e0b6`; the image training adapter comes from
 `circlestone-labs/MiniMax-H3-Image-Training-Adapter` revision

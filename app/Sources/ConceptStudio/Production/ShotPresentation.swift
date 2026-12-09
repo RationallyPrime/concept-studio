@@ -1,0 +1,126 @@
+import Foundation
+
+enum ProductionShotState: Equatable {
+    case empty, planned, queued, preparing, rendering, arrived, chosen, failed, blocked
+
+    var title: String {
+        switch self {
+        case .empty: "Empty"
+        case .planned: "Planned"
+        case .queued: "Queued"
+        case .preparing: "Preparing"
+        case .rendering: "Rendering"
+        case .arrived: "Takes arrived"
+        case .chosen: "Chosen"
+        case .failed: "Failed"
+        case .blocked: "Blocked"
+        }
+    }
+}
+
+struct ShotPresentation {
+    let state: ProductionShotState
+    let detail: String
+    let job: ComputeJob?
+
+    init(
+        planned: Bool,
+        jobs: [ComputeJob],
+        issues: [String],
+        startup: String? = nil,
+        abandonedFailure: String? = nil,
+        arrived: Bool,
+        chosen: Bool
+    ) {
+        let active = jobs.first { $0.state.occupiesGPU || $0.state == .retained }
+        job = active ?? jobs.first { $0.state == .waiting } ?? jobs.last
+        switch job?.state {
+        case .unknown, .retained:
+            state = .blocked
+            detail = "Check the original job in Compute before retrying. " + (job?.detail ?? "")
+        case .collecting:
+            state = .preparing
+            detail = "Collecting outputs into this shot."
+        case .preparing, .submitted:
+            state = .preparing
+            detail = job?.state == .submitted ? "Submitted. Waiting for the render pod to report activity."
+                : "Preparing inputs on the approved pod. Billing has started."
+        case .running:
+            state = .rendering
+            detail = "The render pod reports this take is running."
+        case .waiting:
+            if let startup {
+                state = .preparing
+                detail = startup
+                return
+            }
+            state = .queued
+            detail = (job?.title ?? "Job") + " is waiting in Compute."
+        default:
+            if !issues.isEmpty {
+                state = .blocked
+                detail = issues.joined(separator: "\n")
+            } else if let abandonedFailure {
+                state = .failed
+                detail = abandonedFailure
+            } else if let job, job.state == .failed {
+                state = .failed
+                let spent = job.cost.map { "Estimated job spend " + StudioMoney.format($0) } ?? "Job spend unknown"
+                detail = [job.detail, spent].filter { !$0.isEmpty }.joined(separator: " · ")
+            } else if chosen {
+                state = .chosen
+                detail = "The scene uses the marked print."
+            } else if arrived {
+                state = .arrived
+                detail = "Compare these takes at the same shot frame."
+            } else {
+                state = planned ? .planned : .empty
+                detail = planned ? "Ready to queue in Compute." : "Plan the keys and write the prompt on the stage."
+            }
+        }
+    }
+}
+
+/// Attach only to the acknowledged prompt on the ready lease that owns this job.
+struct ShotLivePrompt: Equatable {
+    let server: URL
+    let client: UUID
+    let prompt: String
+
+    init?(job: ComputeJob?, podID: String?, server: URL?) {
+        guard let job, job.state == .submitted || job.state == .running,
+              let podID, job.podID == podID, let server, let prompt = job.remoteID else { return nil }
+        self.server = server
+        client = job.id
+        self.prompt = prompt
+    }
+}
+
+/// Viewing history belongs to this Mac. Only playable takes displayed by the shot count as seen.
+enum ShotTakeVisits {
+    private static func key(_ projectID: UUID, _ sceneID: String, _ shotID: String) -> String {
+        "production.viewedTakes.\(projectID).\(sceneID).\(shotID)"
+    }
+
+    static func newTakes(
+        in takes: [TakeRecord], projectID: UUID, sceneID: String, shotID: String,
+        chosen: String? = nil, defaults: UserDefaults = .standard
+    ) -> [TakeRecord] {
+        let seen = Set(defaults.stringArray(forKey: key(projectID, sceneID, shotID)) ?? [])
+        return takes.filter {
+            $0.shotID == shotID && $0.completedMovie != nil
+                && $0.id.uuidString != chosen && !seen.contains($0.id.uuidString)
+        }
+    }
+
+    static func record(
+        _ takes: [TakeRecord], projectID: UUID, sceneID: String, shotID: String, defaults: UserDefaults = .standard
+    ) {
+        let ids = takes.filter { $0.shotID == shotID && $0.completedMovie != nil }
+            .map(\.id.uuidString)
+        guard !ids.isEmpty else { return }
+        let name = key(projectID, sceneID, shotID)
+        let seen = Set(defaults.stringArray(forKey: name) ?? [])
+        defaults.set(Array(seen.union(ids)), forKey: name)
+    }
+}

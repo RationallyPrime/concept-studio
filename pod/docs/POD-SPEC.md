@@ -66,11 +66,15 @@ generated agent bearer to a per-pod secret `conceptstudio_agent_<random>`, then 
 therefore never shows a token. The app deletes the agent secret when it removes the pod and,
 at launch, any `conceptstudio_agent_*` secret that no pod references; the Hub secret stays.
 
-Stopping a pod is the app's job; the pod side has no self-stop and no terminate-after guard.
-The app keeps the Mac awake while a pod runs; its launch-discovery limits are recorded in
-APP-STATUS and ADR-0003.
-Its budget and idle watchdog send `POST /v2/pods/<id>/action` with `{"action":"stop"}` and
-confirm a stopped status. Removal is a separate, confirmed DELETE operation.
+The agent enforces spending-cap and idle-stop guards on the pod itself once armed at runtime via
+`PUT /watchdog` (2.15), so closing the Mac lid cannot bypass the budget. On Secure Cloud pods the
+app supplies the RunPod API key strictly in process memory over `PUT /watchdog` (never in pod
+creation `env` vars or on disk), so the agent stops local services gracefully and calls RunPod
+REST v2 `POST https://api.runpod.io/v2/pods/<id>/action` with `{"action":"stop"}` (preserving
+the pod disk). On Community Cloud pods the key stays off the untrusted host: the pod watchdog
+still stops local services cleanly and reports `triggered_reason`, while the Mac app keeps
+belt-and-suspenders provider-level enforcement and confirms stopped status. Removal is a separate,
+confirmed DELETE operation.
 The temporary container disk is cleared on stop/restart. Both network storage and the pod
 disk retain `/workspace` files and remain billed while stopped; only the pod disk is deleted
 with the pod. Pending results, run history and comparisons use the network volume ID or
@@ -135,11 +139,14 @@ All errors, including FastAPI validation errors, use one envelope:
 | HTTP | `code` | when |
 | --- | --- | --- |
 | 400 | `bad_request` | `/plan` with neither `caption` nor `train`; malformed JSON |
+| 400 | `pod_id_mismatch` | production key-bearing `PUT /watchdog` with missing `RUNPOD_POD_ID` or mismatched `pod_id` |
 | 401 | `unauthorized` | missing or wrong bearer |
 | 404 | `not_found` | unknown service name, unknown run id, no log file yet, no such run output file (2.11) |
 | 409 | `already_running` | start of a service that is running |
 | 409 | `gpu_busy` | requested GPU is held by a running service |
 | 409 | `not_running` | stop of a service that is not running; `/tensorboard/…` while nothing listens on TensorBoard's port |
+| 409 | `watchdog_stopping` | `PUT /watchdog` with `enabled: true` while a triggered watchdog stop is actively executing |
+| 409 | `watchdog_triggered` | `POST /services/{name}/start` while watchdog is stopping or triggered due to `budget_cap_reached` |
 | 409 | `unavailable` | start of a service whose runtime or entrypoints this image does not carry, including a trainer from another image family or vLLM without the `-captioning` variant (6.1). `detail`: `{"service": "vllm"}` |
 | 413 | `payload_too_large` | request body above 1 MiB, or sent chunked (2.1); `detail`: `{"content_length": n, "max_bytes": 1048576}` |
 | 422 | `invalid_params` | pydantic rejects `params` (detail: pydantic's `errors()`) |
@@ -147,6 +154,7 @@ All errors, including FastAPI validation errors, use one envelope:
 | 422 | `unknown_gpu` | a GPU index not in the inventory |
 | 422 | `validation` | request body/query shape (FastAPI `RequestValidationError`); a malformed run id or run file path |
 | 503 | `gpu_inventory_unavailable` | nvidia-smi could not answer (timeout, nonzero exit, unparseable); the GPUs may be present and in use. `detail`: `{"last_known_count": 2, "last_known_at": "…"}` (nulls before the first good read). Retry; never "no GPUs" |
+| 500 | `spawn_failed` | service process creation failed and the agent rolled back its preparation; the combined job can retry its original admission |
 | 500 | `internal` | anything else; message is generic, traceback goes to the agent log |
 
 ### 2.3 `GET /health`
@@ -159,13 +167,20 @@ All errors, including FastAPI validation errors, use one envelope:
   "gpu_backend": "fake",
   "gpu_count": 2,
   "runpod": {"pod_id": "abc123xyz", "public_ip": null},
-  "time": "2026-10-10T12:00:00Z"
+  "time": "2026-10-10T12:00:00Z",
+  "watchdog": true,
+  "watchdog_pod_key": false,
+  "watchdog_renewable_output_hold": true,
+  "watchdog_scoped_budgets": true
 }
 ```
 
 `gpu_backend` is `nvidia-smi` or `fake`. `gpu_count` is `null` while the inventory is
 unavailable (section 5): the agent is still healthy. `runpod` fields are copied from `RUNPOD_*` env vars
-when set, else `null`.
+when set, else `null`. `watchdog` advertises `/watchdog` support (older images omit it);
+`watchdog_pod_key` is `true` when the agent captured a RunPod-injected `RUNPOD_API_KEY` at startup.
+`watchdog_renewable_output_hold` advertises the `renew_output_hold` field in §2.15.
+`watchdog_scoped_budgets` advertises separate rental and training-run spending ceilings.
 
 ### 2.4 `GET /gpus`
 
@@ -221,9 +236,10 @@ enforces no-double-booking, so a user who wants all N GPUs for a train-only run 
 
 ### 2.6 Services
 
-The current catalog (section 3) has thirteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
-`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`, `push-lora`,
-`generate-aitoolkit`, `generate-ltx`, `generate-musubi`, `cleanup-datasets`.
+The current catalog (section 3) has fourteen names: `vllm`, `tensorboard`, `trainer-aitoolkit`,
+`trainer-ltx`, `trainer-musubi`, `pull-dataset`, `draw-regularization`, `upscale-media`,
+`build-reference-asset`, `push-lora`, `generate-aitoolkit`, `generate-ltx`, `generate-musubi`,
+`cleanup-datasets`.
 The upload route is not a GPU service. One instance per name at a time; the name is the
 instance key.
 
@@ -259,6 +275,26 @@ Every service reports `available` from its installed executable interpreter/prog
 native entrypoints. Shared wrapper files alone do not establish that a trainer or generator is
 installed. Trainer path overrides follow the same resolution as execution. Model weights are
 not required: installed services download them on first use.
+
+Available services report named `capabilities`. The H3 production image advertises
+`trainer-aitoolkit`, `reference-builder`, `comfy` and `finishing`. The last two belong to the
+same `comfy` process. Its `versions` map identifies the image components. Starting it on one
+booked GPU runs model preparation and ComfyUI in one supervised process group. The agent's
+existing watchdog covers preparation, the render queue and subsequent idle time. The same
+bearer-authenticated agent accepts `PUT /take-input` for the current guarded job and verifies
+the completed input against the submitted digest before returning its Comfy name.
+`GET /comfy-output?filename=…&subfolder=…&type=output` retrieves recorded files under
+`/workspace/outputs/output` through the authenticated agent even after the Comfy service exits.
+The previous job's ceiling remains armed while its GPU process group (including an idle Comfy
+or vLLM server) holds the GPU or an upload is active. Release the old services before changing
+the claim. An already exhausted ceiling cannot be replaced by a hand-off. An empty renderer
+queue still allows the watchdog's idle timer to stop the pod.
+
+A running trainer with a Hub destination and a service-start access token may also report
+`refreshes_checkpoint_hf_token: true`. `PUT /services/{name}/checkpoint-token` accepts
+`{"run_id":"<active run>","hf_token":"<access token>"}` through the existing agent bearer.
+It returns 204 for that run or 409 when the run no longer accepts renewal. The access token
+goes to a private runtime file for this uploader and is removed when the service exits.
 
 The base supplies transfers, publishing, cleanup and TensorBoard. Each trainer image adds its
 own trainer and generator plus SeedVR2; AI Toolkit also adds regularisation generation. The
@@ -301,14 +337,16 @@ clears the flag once the group is empty. A start of the same service while `grou
   exists.
 
 Child processes: `Popen(argv, cwd=<service cwd>, env=<agent env − control-plane secrets +
-CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + per-service additions>, stdout=<log file>,
+CUDA_VISIBLE_DEVICES + CUDA_DEVICE_ORDER + HF_HOME + MODELS_PATH + per-service additions>, stdout=<log file>,
 stderr=STDOUT, start_new_session=True)`. The log file is truncated at every start so `tail`
 always shows the current run. `CUDA_VISIBLE_DEVICES` is the comma-joined requested indices; for
 `gpus: 0` services it is set to the empty string so they see no GPU at all.
 `CUDA_DEVICE_ORDER=PCI_BUS_ID` is pinned for every child: nvidia-smi numbers GPUs in PCI bus
 order and the agent books by that index; the CUDA runtime's default (`FASTEST_FIRST`) may
 enumerate differently, which would put two services on one board despite the double-booking
-check. `HF_HOME=/workspace/models/hf-cache` is set for every child.
+check. `HF_HOME=/workspace/models/hf-cache` is set for every child, and so is
+`MODELS_PATH=/workspace/models/ai-toolkit`, the folder AI Toolkit's comfy-layout resolver
+downloads into (by default it is inside the image, on the container disk).
 
 `PODAGENT_TOKEN` and any `VLLM_API_KEY` in the agent's environment are removed from every
 child's environment (vLLM gets its key from its own params, default the agent token, via the
@@ -412,6 +450,9 @@ lets the `Set-Cookie` do it), then navigates to `url`; on a `401` (expired, or t
 restarted) it calls the handshake again.
 
 ### 2.10 `GET /runs/{id}/files`
+
+The output listing reports `has_pending_checkpoints` when the training run has staged Hub
+checkpoints awaiting publication. The ordinary file list and download paths cover native outputs.
 
 The run's output directory, `/workspace/runs/<id>/output/`: both trainers write checkpoints,
 final weights and samples there (4.1). This is how a user without a Hub account gets the
@@ -528,6 +569,119 @@ staged files for correction/retry.
 
 A stage can instead hold images and clips to upscale: `upscale-media` (3.9) moves the whole stage
 into its run directory as `inputs/` when it starts, so the stage name is free again at once.
+Audio files (`.wav`, `.flac`, `.mp3`, `.m4a`, `.ogg`) are also accepted in upload stages for
+`build-reference-asset` (3.10), which likewise moves the stage (`manifest.json`, media, masks,
+audio) into `<run>/inputs/` under the staging lock.
+
+### 2.15 Watchdog: `GET /watchdog`, `PUT /watchdog`, `DELETE /watchdog`
+
+Bearer-authenticated (`PODAGENT_TOKEN`; TensorBoard session cookies are rejected). All three routes
+return the same `WatchdogStatus` JSON object:
+
+```json
+{
+  "armed": true,
+  "state": "armed",
+  "budget_usd": 10.0,
+  "rental_budget_usd": 10.0,
+  "run_stop_at_usd": null,
+  "run_budget_id": null,
+  "spent_before_arm_usd": 0.0,
+  "hourly_rate_usd": 1.89,
+  "estimated_spent_usd": 0.42,
+  "remaining_usd": 9.58,
+  "idle_seconds": 120.5,
+  "idle_minutes": 15,
+  "keep_running_when_idle": false,
+  "outputs_unsettled": false,
+  "renew_output_hold": false,
+  "pod_id": "abc123xyz",
+  "can_self_stop_pod": true,
+  "stop_confirmed": false,
+  "stop_credential_source": "pod_env",
+  "triggered_reason": null,
+  "triggered_at": null,
+  "stop_attempt_error": null
+}
+```
+
+- `state` ∈ `disarmed | armed | stopping | triggered`. `armed` is `true` in `armed` and `stopping`.
+- `stop_confirmed` becomes `true` on a RunPod HTTP 200 pod record whose `id` matches this pod and
+  whose `status` is `EXITED`. A 409 on the official stop action can mean an earlier stop succeeded,
+  so the agent reads the same pod's status before deciding to retry. Until confirmation, spend keeps
+  accruing. With a stop credential, retries continue on bounded backoff (`2s → 5s → 15s → 30s → 60s`)
+  until confirmation, disarm or valid re-arm.
+- `outputs_unsettled` records pending output custody. `renew_output_hold` reports whether the
+  client configured that custody hold to expire. Both remain visible after expiry.
+- The status reports the whole-rental ceiling as `rental_budget_usd` and the active run's absolute
+  cumulative spending ceiling as `run_stop_at_usd`. Both are finite positive USD amounts when set.
+  `budget_usd` is the lower of the two, or the rental ceiling when no run ceiling is set. Remaining
+  spend, triggering and re-arming use this effective budget. Disarming clears both ceilings.
+- `stop_credential_source` ∈ `pod_env | client | none`. At startup the agent captures
+  `RUNPOD_API_KEY` into process memory (stripping it from all child service environments) and
+  prefers `pod_env` when present, falling back to a held client key if `pod_env` returns `401`/`403`.
+- `triggered_reason` ∈ `budget_cap_reached | idle_timeout_reached | null`; `triggered_at` is UTC
+  ISO-8601 (`%Y-%m-%dT%H:%M:%SZ`) or `null`.
+- `PUT /watchdog` (`extra="forbid"`) configures or updates the watchdog:
+  `enabled` (default `true`; `false` disarms and wipes the client key), `budget_usd` (finite `> 0`,
+  required when enabled), `hourly_rate_usd` (finite `>= 0`, required when enabled),
+  `spent_before_arm_usd` (optional finite `>= 0`), `idle_minutes` (int `1..10080`, default `15`),
+  `keep_running_when_idle` (default `false`), `outputs_unsettled` (default `false`), `pod_id`
+  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`; outside
+  fake mode key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
+  values with `400 pod_id_mismatch` before mutating state), `runpod_api_key` (optional; omitted on a
+  live update preserves the held client key; explicit `null` or `""` clears it), `runpod_stop_url`
+  (optional; in production must be omitted/`null` or exactly
+  `https://api.runpod.io/v2/pods/{pod_id}/action`; fake mode also allows loopback
+  `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...`), `reset_idle` (default `false`;
+  resets accrued `idle_seconds` when `true`).
+- Live updates while armed keep spend monotonic (`max(current_estimated_spent_usd,
+  spent_before_arm_usd)`) and preserve accrued `idle_seconds` unless `reset_idle` is `true`.
+- A supplied `run_budget_id` or an explicit `run_stop_at_usd`, `expected_run_budget_id` or
+  `allow_rental_budget_increase` selects scoped updates. The agent retains the tighter of the stored
+  and requested rental ceilings unless `allow_rental_budget_increase` is explicitly `true`.
+  An adopting client sends `allow_rental_budget_increase: false` and omits `run_stop_at_usd` to
+  preserve both the active run ceiling and its owner. A `podctl` or older client omits all scoped
+  fields and sets its deliberately requested rental ceiling while preserving the run.
+- A numeric `run_stop_at_usd` can install a ceiling in an empty slot or update the same active
+  `run_budget_id`. To admit a different run, send its new ID and `expected_run_budget_id` naming the
+  observed prior owner. Explicit JSON `null` is the expectation for an empty or anonymous slot.
+  Ordinary updates omit the expectation. A clear with `run_stop_at_usd: null` and `run_budget_id`
+  removes only that owner's ceiling. A low-level caller can still clear directly with no ID.
+  Owner comparisons and the update happen under the same lock. A stale expectation or conflicting
+  ownership returns the current status with the entire policy unchanged.
+- `renew_output_hold` defaults to `false`. An explicit unsettled-output hold then lasts until a
+  client clears it. When the Mac sends both `outputs_unsettled` and `renew_output_hold` as `true`,
+  idle stopping waits one configured idle interval from the latest renewal. If the Mac disconnects,
+  the agent can stop after work has finished and the idle interval has elapsed. Outputs stay on
+  persistent storage. A hard cap takes precedence over both forms of hold.
+  Returns `409 watchdog_stopping` if `enabled: true` arrives while a triggered stop is in progress.
+  Re-arming from `triggered` with `!stop_confirmed` transitions back to `armed` only when
+  `budget_usd > estimated_spent_usd`.
+- `DELETE /watchdog` disarms immediately, cancels any in-flight stop/retry task, and wipes the
+  in-memory client key (never leaking or clearing the startup `pod_env` key).
+- Security: `runpod_api_key` and startup `RUNPOD_API_KEY` stay strictly in process memory (never
+  written to `/workspace`, never logged, never in `repr`, never echoed in responses or validation
+  errors, never exported to telemetry or child environments, and never copied across shutdown/retry
+  awaits). RunPod stop requests disable redirects and proxy env vars.
+- Enforcement:
+  - **Hard spending cap** (`estimated_spent_usd >= budget_usd`): evaluated before any supervisor
+    lock acquisition and always overrides `keep_running_when_idle`, `outputs_unsettled`, and running
+    services. Bounds local graceful shutdown (`supervisor.shutdown()`) within the shutdown grace
+    window so a blocked supervisor lock cannot delay RunPod stop, blocks `POST /services/{name}/start`
+    with `409 watchdog_triggered` through final process admission until disarm or valid re-arm,
+    records `triggered_reason = "budget_cap_reached"`, and sends
+    `POST https://api.runpod.io/v2/pods/{pod_id}/action` with `{"action": "stop"}` and
+    `Authorization: Bearer <key>`.
+    If an idle stop leaves the pod running past its hard cap, the cap shuts down any newly active
+    services and blocks further starts.
+  - **Activity-aware idle stop** fires when `idle_seconds >= idle_minutes * 60`, keep-running is
+    disabled, the output hold is clear or expired, uploads have completed, and no active
+    non-background service remains. Service activity continues to reset idle age during a hold.
+    Passive services are `tensorboard` and `vllm`. Other catalog services are active while
+    `running`, `stuck`, or `group_alive`.
+  - Without a stop credential, `can_self_stop_pod` is `false`: local services still stop cleanly and
+    `triggered_reason` is recorded, leaving pod-level stop to the client.
 
 ## 3. Service catalog
 
@@ -848,6 +1002,29 @@ original audio track. The log prints `[upscale] ready k/N` as results land and `
 2 = bad input (nothing run); 1 = every input failed. An image built before this service existed has
 no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refuses a start (409).
 
+### 3.10 `build-reference-asset` — GPUs 1
+
+Encodes staged images, videos, optional masks, and optional audio clips with the pinned MiniMax H3
+VAEs (`Comfy-Org/MiniMax-H3@e5eb578a89295337b8ff433a035929ce0279e0b6`) into ComfyUI-compatible
+`bexplains.refpack` v1 files (`output/refpack/<slug>.safetensors`, optional
+`output/refpack/<slug>-audio.safetensors`) and/or a v5 `ComfyUI-MiniMaxH3Mod` bundle
+(`output/refmod/<slug>.safetensors`), plus `output/receipt.json` and `output/preview.png`.
+A fixed service: no port, one GPU, the `aitoolkit` interpreter, `trainer.log` in its own run
+directory. Typed `ReferenceAssetParams` (extra fields forbidden):
+
+| field | default | meaning |
+| --- | --- | --- |
+| `run_id` | — | a new run ID; an existing directory is refused |
+| `upload` | — | the stage name holding `manifest.json` and every source/mask file it names |
+| `hf_token` | `null` | optional Hub token passed via `HF_TOKEN` only; stripped from `reference-asset.json` |
+
+argv is `[/opt/venvs/aitoolkit/bin/python, /opt/pod/scripts/build_reference_asset.py, --run,
+/workspace/runs/<id>]`. `prepare()` validates `manifest.json` and staged files under the staging
+lock, creates the run directory, renames the stage to `inputs/`, and writes `reference-asset.json`.
+If the watchdog blocks spawn after `prepare()`, the supervisor moves `inputs/` back to the upload
+stage. Exit 0 = artifacts and `receipt.json` written; 2 = invalid manifest/inputs or token budget
+exceeded; 1 = runtime failure.
+
 ## 4. Run config and the launch wrappers
 
 ### 4.1 `RunConfig` (JSON; the body of a trainer start's `params`)
@@ -905,7 +1082,7 @@ no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refu
 | `lr_warmup_steps` | no | null | Trainer setting. `train.lr_scheduler_params.num_warmup_steps`, an integer ≥ 0. Only with the warmup schedule (the run's `lr_scheduler`, else the row's): otherwise refused with `lr_warmup_steps: needs lr_scheduler constant_with_warmup`. Null: the row's `recipe.lr_warmup_steps` |
 | `save_every` / `sample_every` | no | 250 / 250 | 0 disables samples |
 | `sample_prompts` | no | `[]` | each should contain a trigger; the wrapper does not enforce it |
-| `hub` | no | null | `repo_id`, `private` (true), `push_on_finish` (false → push is a separate `push-lora` start) |
+| `hub` | no | null | `repo_id` enables incremental native LoRA checkpoints, `private` defaults to true, `push_on_finish` controls automatic final publication (false → final publication is a separate `push-lora` start) |
 | `hf_token` | no | null | secret; env only |
 | `extra` | no | `{}` | deep-merged into the native config last; the escape hatch for trainer options not modelled here. It cannot move the trainer out of the workspace: output/data paths (`training_folder`, `log_dir`, `folder_path`, `output_dir`, `preprocessed_data_root`) must resolve under `/workspace`. Model references follow the rule below. The agent refuses invalid values (`422`) and the wrapper re-checks the merged config |
 
@@ -1428,6 +1605,10 @@ images/Dockerfile.captioning stage vllm: FROM base; /opt/venvs/vllm : vllm (pinn
                              final: FROM a trainer image; COPY --link the vllm venv; build fails unless
                              every VLLM_EXTRA_FLAGS flag is in its source (images/check_vllm_flags.py);
                              EXPOSE 8000. Tagged <trainer tag>-captioning
+images/Dockerfile.production H3 production candidate; production.hcl composes the render runtime,
+                             agent base, AI Toolkit and captioning Dockerfiles. One agent watchdog;
+                             ComfyUI at 8188 on demand. Persistent models, inputs and outputs under
+                             /workspace. See images/README.md for pins, mounts and GPU acceptance.
 images/Dockerfile.fake       python:3.12-slim + podagent only; for compose (no CUDA, no trainers)
 ```
 
@@ -1436,7 +1617,12 @@ venv has no torch at all except what `tensorboard` needs (none). Image tags carr
 `concept-captioner-pod-aitoolkit:<tag>`, `concept-captioner-pod-ltx:<tag>`,
 `concept-captioner-pod-musubi:<tag>`, each also as `<tag>-captioning` with vLLM. A pod runs one
 trainer image; the app rents the `-captioning` tag only when the person asks to caption on the
-rented computer. `COPY --link` makes the vLLM layer independent of the trainer below it, so it is
+rented computer. The app does not name an image: it creates the pod from one of six public RunPod
+templates on the owner's account (`app/Sources/ConceptStudio/GPU/PodTemplates.swift`, one per
+trainer with and without `-captioning`), and each template names its image as
+`<repo>:<tag>@sha256:<digest>`. Releasing an image therefore means editing those templates; RunPod
+resolves a template once, at creation, so the edit reaches only pods created afterwards.
+`COPY --link` makes the vLLM layer independent of the trainer below it, so it is
 byte-identical in the three variants and the registry stores it once.
 
 Build hygiene: `--platform=linux/amd64`, pinned base digests where possible, `pip`/`uv` caches
@@ -1619,6 +1805,15 @@ into the result. Memory savings follow the GPU's memory from nvidia-smi: below 4
 tiled, below 24 GiB (or unreadable) transformer blocks are swapped to system memory. Exit 0 at least
 one result, 2 bad input, 1 every input failed.
 
+### 7.7 `build_reference_asset.py`
+
+`--run DIR`: the `build-reference-asset` service (3.10). Stdlib-only at import time (`--help` works
+under `python -I`); defers `torch`, `safetensors`, `Pillow`, and `/opt/ai-toolkit` MiniMax H3 VAE
+imports to execution. Fetches only the needed pinned VAE file(s) via `h3_recipe.download_vaes` into
+`/workspace/models/h3-bf16-quality/` (reusing cached files), encodes deterministic posterior means
+(`sample=False, fp16_round=False`), applies RefMod-only latent-space masking (`1.0=keep`,
+`0.0=suppress`, zero inversion), and writes all outputs atomically.
+
 ## 8. `podctl`
 
 `podctl [--url URL] [--token T] [--json] <command>`; `URL` from `PODCTL_URL`, token from
@@ -1641,6 +1836,9 @@ its checksum, 2 on usage, 3 on connection failure. `--json` prints the raw respo
 | `tensorboard [PATH] [--session]` | `GET /tensorboard/PATH` (default `data/runs`) with the bearer; `--session` does `POST /tensorboard-session` and then sends only the cookie |
 | `train aitoolkit|ltx|musubi --config run.json --gpus 1,2` | sugar for `start trainer-<x>` with the file as params |
 | `caption-up MODEL [--gpus 0]` | sugar for `start vllm` |
+| `watchdog status` | `GET /watchdog` |
+| `watchdog arm --budget USD --rate USD_PER_HR [--spent USD] [--idle-minutes N] [--keep-running-when-idle] [--outputs-unsettled] [--pod-id ID] [--runpod-api-key-env VAR \| --clear-runpod-api-key] [--reset-idle]` | `PUT /watchdog`. Sending an account key requires the pod-agent HTTPS proxy on port 8800 and a matching pod ID, Secure Cloud and a vetted ConceptStudio image in RunPod's `GET /v2/pods/{id}` response. |
+| `watchdog disarm` | `DELETE /watchdog` |
 
 Dependencies: `httpx` only. Tests use `httpx.MockTransport` (no network, no agent).
 

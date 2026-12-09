@@ -14,7 +14,7 @@ struct TrainingResult: Codable, Equatable {
 
     enum State: Codable, Equatable {
         case training
-        /// Finished with a LoRA on the volume that is neither pushed nor downloaded.
+        /// Finished with output still awaiting delivery, including checkpoint uploads after a Mac copy was saved.
         case pending
         case pushed(repo: String)
         case saved(folder: String)
@@ -30,11 +30,22 @@ struct TrainingResult: Codable, Equatable {
     /// The network volume holding `/workspace/runs/<run-id>`.
     let volumeID: String
     var state: State
+    // A stopped GPU keeps its result pending for later checkpoint retrieval.
+    // Keep the training attempt separate so retrieval cannot report its end twice.
+    enum ReportedAttempt: Codable, Equatable { case started(Date), ended }
+    var reportedAttempt: ReportedAttempt?
+    /// A verified Mac copy saved while the intended Hub publication is still pending.
+    var localFolder: String?
+
+    var savedFolder: String? {
+        if case let .saved(folder) = state { return folder }
+        return localFolder
+    }
 
     var summary: String {
         switch state {
         case .training: "Training"
-        case .pending: "Finished; not yet saved"
+        case .pending: localFolder == nil ? "Finished; not yet saved" : "Saved on this Mac. Hub publication is pending."
         case let .pushed(repo): "Published to \(repo)"
         case let .saved(folder): "Saved to \(folder)"
         case .failed: "Ended without a trained model"
@@ -154,11 +165,21 @@ extension GPUWorkspace {
     /// lost to a crash between create and save, reset defaults, another Mac) and puts the newest
     /// under the budget and idle guards; the rest are listed in `strayPods`.
     func reconcile() async {
-        guard let provider else { return }
+        guard let provider, compute?.isStarting != true else { return }
+        let requestingKey = runpodKeyFingerprint
+        let initialPodID = pod?.id
         let found: [RentedPod]
         do {
-            found = try await provider.list()
+            if let compute {
+                let owned = try await compute.ownedPods(provider)
+                guard !compute.isStarting, initialPodID == pod?.id,
+                      requestingKey == runpodKeyFingerprint else { return }
+                found = try compute.recover(owned, account: requestingKey)
+            } else { found = try await provider.list() }
+            guard requestingKey == runpodKeyFingerprint else { return }
         } catch {
+            guard requestingKey == runpodKeyFingerprint else { return }
+            reconciledAccount = nil
             reconciled = false // the next configure (key or settings change) tries again
             let warning = "Could not check your RunPod account for cloud GPUs this app left running "
                 + "(\(error.localizedDescription)). Open the RunPod console to make sure nothing is billing."
@@ -166,36 +187,24 @@ extension GPUWorkspace {
             failure = warning
             return
         }
-        // A saved cloud GPU removed outside the app (RunPod console, another tool) would otherwise sit here as
-        // "stopped", keeping Rent disabled until someone presses Remove for a pod that no longer exists.
-        // Only a pod rented under this same key is known to be gone; under another key it may still run and bill
-        // in another account, so the record (and with it Stop, the budget and the idle stop) is kept.
-        // The record is read before the await: another reconcile may forget it meanwhile.
-        if !demoMode, let current = pod, let record = saved, !found.contains(where: { $0.id == current.id }),
-           await (try? provider.exists(id: current.id)) == false, pod?.id == current.id {
-            if !record.runpodKey.isEmpty, record.runpodKey == runpodKeyFingerprint {
-                await forgetPod(current)
-                message = "RunPod has no cloud GPU \(current.id) any more, so this app no longer tracks it."
-            } else {
-                message = "RunPod has no cloud GPU \(current.id) under the current key. If it was rented with "
-                    + "another RunPod account, switch back to that key to control it; otherwise remove it here."
-            }
-        } else if !demoMode, var record = saved, record.runpodKey.isEmpty,
-                  found.contains(where: { $0.id == record.pod.id }) {
-            record.runpodKey = runpodKeyFingerprint // this key can see it, so it was rented under it
-            saved = record
-        }
-        let running = found.filter(\.isRunning)
-        if pod == nil, let adopted = running.first {
-            // A lost GPU's exemption from the idle stop must not carry over to the one adopted in its place.
+        reconciledAccount = requestingKey
+        await reconcileTrackedPod(found, provider: provider, requestingKey: requestingKey)
+        guard requestingKey == runpodKeyFingerprint, compute?.isStarting != true else { return }
+        let running = found.filter { compute == nil ? $0.isRunning : $0.mayBeBilling }
+        if pod == nil, let adopted = running.first(where: { $0.name?.hasPrefix(CockpitPodRental.namePrefix) != true }) {
             keepsRunningWhenIdle = false
             rentsCaptionServer = false
+            let now = billingDate()
             saved = SavedPod(
-                pod: adopted, started: Date(), hourlyRate: adopted.cost, budget: budget, trainer: trainer,
-                runID: "", runpodKey: runpodKeyFingerprint, idleMinutes: idleMinutes,
-                volumeID: adopted.volumeID ?? "pod:" + adopted.id, hubTokenOnPod: false
+                pod: adopted, started: now, lastObservedGPUCostUSD: 0, lastObservedRunningAt: now,
+                hourlyRate: adopted.cost, budget: budget, trainer: trainer,
+                runID: "", runpodKey: requestingKey,
+                idleMinutes: Self.normalizedIdleMinutes(idleMinutes),
+                volumeID: adopted.volumeID ?? "pod:" + adopted.id, hubTokenOnPod: false,
+                cloud: adopted.resolvedCloud, adoptedPendingWatchdogReconcile: true
             )
             pod = adopted
+            recordVerifiedProviderPod(adopted, keyFingerprint: requestingKey)
             restoreAgentToken(podID: adopted.id)
             connectAgent(adopted)
             lastActivity = Date()
@@ -204,19 +213,61 @@ extension GPUWorkspace {
             message = "Found a running cloud GPU this app created (\(adopted.name ?? adopted.id)) that this Mac "
                 + "had lost track of. Its spending limit and idle stop apply from now; stop it if you do not need it."
         }
+        if let compute {
+            do {
+                try compute.rememberDiscovered(found, account: requestingKey)
+            } catch { failure = error.localizedDescription }
+        }
         strayPods = running.filter { $0.id != pod?.id }
+        compute?.refreshAwake()
         if !strayPods.isEmpty {
             message = "\(strayPods.count) more running cloud GPU(s) from this app are billing on your RunPod "
                 + "account. Stop them below or in RunPod."
         }
-        await pruneAgentSecrets(provider)
+        await pruneAgentSecrets(provider, keyFingerprint: requestingKey)
+    }
+
+    private func reconcileTrackedPod(_ found: [RentedPod], provider: any GPUProvider, requestingKey: String) async {
+        // A saved cloud GPU removed outside the app (RunPod console, another tool) would otherwise sit here as
+        // "stopped", keeping Rent disabled until someone presses Remove for a pod that no longer exists.
+        // Only a pod rented under this same key is known to be gone; under another key it may still run and bill
+        // in another account, so the record (and with it Stop, the budget and the idle stop) is kept.
+        // The record is read before the await: another reconcile may forget it meanwhile.
+        if !demoMode, let current = pod, let record = saved, !found.contains(where: { $0.id == current.id }),
+           await (try? provider.exists(id: current.id)) == false, pod?.id == current.id,
+           requestingKey == runpodKeyFingerprint {
+            if !record.runpodKey.isEmpty, record.runpodKey == requestingKey,
+               record.stopAwaitingReadback != true, record.pod.status != "STARTING" {
+                await forgetPod(current)
+                message = "RunPod has no cloud GPU \(current.id) any more, so this app no longer tracks it."
+            } else {
+                message = "RunPod has no cloud GPU \(current.id) under the current key. If it was rented with "
+                    + "another RunPod account, switch back to that key to control it; otherwise remove it here."
+            }
+        } else if !demoMode, requestingKey == runpodKeyFingerprint, var record = saved, record.runpodKey.isEmpty,
+                  found.contains(where: { $0.id == record.pod.id }) {
+            record.runpodKey = requestingKey
+            saved = record
+        }
+        guard requestingKey == runpodKeyFingerprint else { return }
+        if let current = pod, let updated = found.first(where: { $0.id == current.id }),
+           updated.isRunning != current.isRunning, saved?.resumeUnconfirmed != true,
+           saved?.runpodKey == requestingKey {
+            if !updated.mayBeBilling { freezePodCost(stoppedRate: updated.cost) }
+            pod = updated
+            persist()
+            if updated.isRunning { connectAgent(updated); watch() }
+        }
     }
 
     /// Removes agent secrets that no pod references any more: a removal that failed, or a pod
     /// removed in the RunPod console. The current pod's secret is kept even if the listing lags.
-    private func pruneAgentSecrets(_ provider: any GPUProvider) async {
+    private func pruneAgentSecrets(_ provider: any GPUProvider, keyFingerprint: String) async {
         guard let orphans = try? await provider.orphanedSecrets(prefix: PodSecrets.agentPrefix) else { return }
-        for name in orphans where name != saved?.agentSecret && !keptPods.contains(where: { $0.agentSecret == name }) {
+        for name in orphans
+            where name != compute?.store.records.pending?.agentSecret && name != saved?.agentSecret && !keptPods
+            .contains(where: { $0.agentSecret == name }) {
+            guard keyFingerprint == runpodKeyFingerprint else { return }
             try? await provider.deleteSecret(name: name)
         }
     }
@@ -224,9 +275,24 @@ extension GPUWorkspace {
     func stopStrayPod(id: String) async {
         guard let provider else { return }
         do {
+            let account = runpodKeyFingerprint
+            guard strayPods.contains(where: { $0.id == id }) else { return }
             try await provider.stop(id: id)
+            let readback = try await provider.status(id: id)
+            guard readback.id == id, readback.status == "EXITED", account == runpodKeyFingerprint else {
+                throw StudioError.message("RunPod has not confirmed this GPU stopped.")
+            }
+            if let compute {
+                try compute.rememberDiscovered([readback], account: account)
+                try compute.jobs.confirmStopped(podID: id)
+            }
+            if let index = keptPods.firstIndex(where: { $0.pod.id == id && $0.runpodKey == account }) {
+                keptPods[index].pod = readback
+                persistKeptPods()
+            }
             strayPods.removeAll { $0.id == id }
-            message = "Stop was sent to that cloud GPU. Its saved storage remains."
+            compute?.refreshAwake()
+            message = "RunPod confirmed that cloud GPU stopped. Its saved storage remains."
         } catch { message = error.localizedDescription }
     }
 
@@ -246,16 +312,20 @@ extension GPUWorkspace {
                 ?? saved?.run.flatMap { $0.runID == result.runID ? $0 : nil }
             if own?.state == "exited", result.destination == .hub,
                run?.params["hub"]?.objectValue?["push_on_finish"]?.boolValue == true {
-                updateResult(.pushed(repo: result.outputRepo))
+                endTraining(run, .pushed(repo: result.outputRepo), service: own)
                 message = "Training finished and the LoRA was published to \(result.outputRepo)."
                 return
             }
-            guard try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty else {
-                updateResult(.failed)
+            let hasWeights = try await !RunArtifacts.selection(agent.runFiles(runID: result.runID)).isEmpty
+            let hasPendingCheckpoints = if !hasWeights, result.destination == .hub {
+                try await agent.hasPendingCheckpoints(runID: result.runID) == true
+            } else { false }
+            guard hasWeights || hasPendingCheckpoints else {
+                endTraining(run, .failed, service: own)
                 message = "The training run ended without a trained model. Read its log for the cause."
                 return
             }
-            updateResult(.pending)
+            endTraining(run, .pending, service: own)
             message = "Training finished. Saving the LoRA before the cloud GPU can be stopped."
             startAutomaticRetrieval()
         case .pending:
@@ -265,7 +335,7 @@ extension GPUWorkspace {
         }
     }
 
-    /// True when a finished LoRA sits on this pod's volume and has been neither pushed nor saved.
+    /// True while this pod holds unsaved outputs or checkpoint uploads awaiting publication.
     var resultNeedsSaving: Bool {
         if let generation, generation.state == .pending, hasRunningPod,
            generation.volumeID == currentVolumeID { return true }
@@ -303,53 +373,6 @@ extension GPUWorkspace {
             if self.generation?.state == .pending { try await self.retrieveGeneration() }
             if self.result?.state == .pending { try await self.retrievePendingResult() }
         }
-    }
-
-    private func retrievePendingResult() async throws {
-        guard let result, result.state == .pending else {
-            throw StudioError.message("There is no finished training result waiting to be saved.")
-        }
-        guard projectFolder == nil || projectOwnsRun(result.runID) else {
-            throw StudioError.message("Open this training run's original project before retrieving its outputs.")
-        }
-        guard let agent, hasRunningPod, resultIsOnThisPod(result) else {
-            throw StudioError.message(
-                result.volumeID.hasPrefix("pod:")
-                    ? "Start the original cloud GPU for run \(result.runID), then retrieve its outputs."
-                    : "Rent a cloud GPU on the storage that holds run \(result.runID), then retrieve it."
-            )
-        }
-        if result.destination == .hub, canPushToHub, !result.outputRepo.isEmpty {
-            do {
-                try await requireServices(["push-lora"], from: agent)
-                message = "Publishing the LoRA to \(result.outputRepo)…"
-                try await agent.start("push-lora", gpus: [], params: paramsWithFreshHubToken([
-                    "run_id": .string(result.runID), "repo_id": .string(result.outputRepo),
-                    "private": .bool(result.isPrivate ?? true),
-                ], service: "push-lora", agent: agent))
-                try await waitForService("push-lora")
-                updateResult(.pushed(repo: result.outputRepo))
-                message = "Your LoRA was published to \(result.outputRepo)."
-                return
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                message = "Publishing to \(result.outputRepo) failed; saving the LoRA to this Mac instead."
-            }
-        }
-        let folder = try resultsFolder(for: result.runID)
-        let files = try await RunArtifacts.selection(agent.runFiles(runID: result.runID))
-        guard !files.isEmpty else {
-            throw StudioError.message("No trained model was found for run \(result.runID).")
-        }
-        for file in files {
-            try Task.checkCancellation()
-            message = "Downloading \(file.path)…"
-            try await download(file, runID: result.runID, into: folder, agent: agent)
-        }
-        let logs = try await saveRunLogs(runID: result.runID, into: folder, agent: agent)
-        updateResult(.saved(folder: folder.path))
-        message = "Your LoRA was saved to \(folder.path)." + Self.logsSentence(logs) + unpublishedSentence(result)
     }
 
     /// Saves the run's training logs under `logs/` in `folder`, as the Hub repo carries them, and returns how many it
@@ -404,8 +427,14 @@ extension GPUWorkspace {
         guard destination.path.hasPrefix(root.path + "/"),
               destination.deletingLastPathComponent().resolvingSymlinksInPath().path.hasPrefix(root.path + "/")
               || destination.deletingLastPathComponent().resolvingSymlinksInPath().path == root.path,
-              destination.resolvingSymlinksInPath().path.hasPrefix(root.path + "/") else {
+              destination.resolvingSymlinksInPath().path.hasPrefix(root.path + "/"),
+              (try? manager.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
             throw StudioError.message("The cloud GPU listed a file outside the run: \(file.path).")
+        }
+        if let values = try? destination.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+           values.isRegularFile == true, values.fileSize == file.size,
+           try RunArtifacts.sha256(of: destination) == file.sha256.lowercased() {
+            return
         }
         try manager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         let partial = destination.appendingPathExtension("part")
@@ -420,8 +449,11 @@ extension GPUWorkspace {
         guard try RunArtifacts.sha256(of: partial) == file.sha256.lowercased() else {
             throw StudioError.message("\(file.path) arrived damaged (checksum mismatch). Retrieve it again.")
         }
-        if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
-        try manager.moveItem(at: partial, to: destination)
+        if manager.fileExists(atPath: destination.path) {
+            _ = try manager.replaceItemAt(destination, withItemAt: partial)
+        } else {
+            try manager.moveItem(at: partial, to: destination)
+        }
     }
 
     /// Keeps an unfinished or unsaved result under its own key so it outlives Remove: the run stays
@@ -436,25 +468,40 @@ extension GPUWorkspace {
         }
     }
 
-    /// Stops tracking the latest result; its files stay on the network volume.
     func forgetResult() {
         result = nil
         persist()
         persistResult()
+        scheduleWatchdogSync()
     }
 
     func updateResult(_ state: TrainingResult.State) {
         guard var result else { return }
         result.state = state
         self.result = result
+        do {
+            if let origin = try computeJobs?.origin(ofTrainingRun: result.runID) {
+                let scoped = origin.startAccessingSecurityScopedResource()
+                defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+                try saveDeliveredResult(result, to: origin)
+            } else { saveProjectRecord() }
+        } catch { failure = error.localizedDescription }
+        syncComputeResult(result)
         persist()
         persistResult()
-        saveProjectRecord()
+        scheduleWatchdogSync()
     }
 
-    func resultsFolder(for runID: String) throws -> URL {
+    func acknowledgeAdoptedOutputs(forPodID id: String) {
+        guard pod?.id == id, saved?.pod.id == id, saved?.adoptedOutputsUnsettled == true else { return }
+        saved?.adoptedOutputsUnsettled = false
+        persist()
+        scheduleWatchdogSync()
+    }
+
+    func resultsFolder(for runID: String, origin: URL? = nil) throws -> URL {
         guard RunArtifacts.validRunID(runID) else { throw StudioError.message("Invalid saved run identifier.") }
-        let base: URL = if let projectFolder {
+        let base: URL = if let projectFolder = origin ?? projectFolder {
             projectFolder.appendingPathComponent("results")
         } else if demoMode {
             FileManager.default.temporaryDirectory.appendingPathComponent("ConceptStudio-demo-results")
@@ -490,6 +537,14 @@ extension GPUWorkspace {
         let record = ProjectTrainingRecord.load(from: projectFolder)
         trainAudio = record.trainAudio
         runHistory = record.runs
+        do { try computeJobs?.adoptTrainingHistory(
+            runHistory,
+            in: projectFolder,
+            active: result?.runID,
+            podID: hasRunningPod ? pod?.id : nil
+        ) } catch {
+            failure = error.localizedDescription
+        }
         generations = record.comparisons
         reportGroups = record.reportGroups
         trainingReports = record.reports.map { report in

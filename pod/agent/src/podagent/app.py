@@ -30,20 +30,28 @@ import os
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from . import __version__, telemetry
-from .artifacts import RunFiles, list_run_files, list_run_logs, resolve_log_file, resolve_run_file
+from . import __version__, production, telemetry
+from .artifacts import (
+    RunFiles,
+    RunOutputs,
+    list_run_files,
+    list_run_logs,
+    resolve_comfy_output,
+    resolve_log_file,
+    resolve_run_file,
+)
 from .auth import (
     TENSORBOARD_COOKIE,
     TENSORBOARD_PREFIX,
@@ -59,8 +67,11 @@ from .errors import (
     NotRunning,
     PayloadTooLarge,
     Unauthorized,
+    Unavailable,
     Validation,
     install_handlers,
+    redact_control_body,
+    redact_validation_errors,
 )
 from .events import RUN_ID_RE, summarize_run
 from .gpus import FakeBackend, GpuBackend, InventoryUnavailable, NvidiaSmiBackend
@@ -70,6 +81,13 @@ from .settings import Settings, load_settings
 from .storage import storage_usage
 from .supervisor import Supervisor
 from .uploads import MAX_UPLOAD_BYTES, UploadWriter
+from .watchdog import (
+    PASSIVE_SERVICES,
+    Watchdog,
+    WatchdogConfigRequest,
+    WatchdogOptions,
+    WatchdogStatus,
+)
 
 # pydantic's error type for a request body that does not parse as JSON (POD-SPEC §2.2: 400).
 JSON_INVALID = "json_invalid"
@@ -93,6 +111,13 @@ class StartRequest(BaseModel):
 
     gpus: list[int] = []
     params: dict[str, Any] = {}
+
+
+class CheckpointTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    hf_token: SecretStr = Field(min_length=1, max_length=4096)
 
 
 class StopRequest(BaseModel):
@@ -197,6 +222,8 @@ class EdgeGuard:
         return None
 
     def _limit(self, path: str, method: str) -> int:
+        if method == "PUT" and path == "/take-input":
+            return 4 * 1024 * 1024
         parts = path.split("/")
         return (
             MAX_UPLOAD_BYTES
@@ -253,18 +280,24 @@ def _install_edge_handlers(app: FastAPI, auth: Authenticator) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _body_error(request: Request, error: RequestValidationError) -> Response:
-        # The body is decoded before dependencies are solved, so a body that is not JSON
-        # lands here with the bearer unchecked.
         if (denied := _denied(request, auth)) is not None:
             return denied
-        errors = error.errors()
+        errors = redact_validation_errors(
+            error.errors(),
+            strip_raw_input=redact_control_body(request.url.path),
+        )
         if any(item.get("type") == JSON_INVALID for item in errors):
             return _envelope(BadRequest("request body is not valid JSON", detail=errors))
         result = validation_handler(request, error)
         return await result if inspect.isawaitable(result) else result
 
 
-def create_app(settings: Settings | None = None, backend: GpuBackend | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    backend: GpuBackend | None = None,
+    *,
+    watchdog_options: WatchdogOptions | None = None,
+) -> FastAPI:
     settings = settings or load_settings()
     backend = backend or make_backend(settings)
     settings.paths.ensure()
@@ -278,19 +311,21 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
                 try:
                     await run_in_threadpool(reporter.collect)
                 except Exception:
-                    # Telemetry must never stop the control service; no exception text is sent.
                     telemetry.report_collection_failure()
 
         task = asyncio.create_task(report_progress()) if settings.telemetry is not None else None
+        watchdog_task = asyncio.create_task(app.state.watchdog.run_loop())
         try:
             yield
         finally:
+            watchdog_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await watchdog_task
+            await app.state.watchdog.shutdown()
             if task is not None:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
-        # Agent shutdown is container shutdown: take every running child down with it. The
-        # supervisor waits for each child (SIGTERM, then SIGKILL), so keep that off the loop.
         await run_in_threadpool(app.state.supervisor.shutdown)
 
     app = FastAPI(
@@ -301,13 +336,13 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        # Native FastAPI telemetry exports raw URLs and exception details. Our opt-in
-        # middleware emits only registered route templates, methods, statuses and timings.
         telemetry={"tracing": False, "metrics": False, "logs": False, "auto_configure": False},
     )
     app.state.settings = settings
     app.state.backend = backend
     app.state.supervisor = Supervisor(settings, backend)
+    app.state.watchdog = Watchdog(settings, app.state.supervisor, watchdog_options)
+    app.state.supervisor.set_before_spawn(app.state.watchdog.require_service_start_allowed)
     uploads = UploadWriter(settings.paths)
     auth = app.state.auth = Authenticator(settings.token)
     install_handlers(app)
@@ -319,19 +354,54 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
     def supervisor() -> Supervisor:
         return app.state.supervisor
 
+    def watchdog() -> Watchdog:
+        return app.state.watchdog
+
     def secure_cookie(request: Request) -> bool:
-        # RunPod terminates TLS before the agent, so a real pod is always https to the browser;
-        # only fake mode over plain http may drop the Secure flag.
         return settings.fake_gpus is None or request.url.scheme == "https"
 
     @app.put("/uploads/{name}/{file_name}")
     async def upload(request: Request, name: str, file_name: str) -> dict[str, str | int]:
         try:
-            return await uploads.write(request, name, file_name)
+            with watchdog().track_upload():
+                return await uploads.write(request, name, file_name)
         except OSError as error:
             raise AgentError(
                 "Could not write the local upload. Check storage usage and retry."
             ) from error
+
+    def require_render_image() -> None:
+        if not settings.fake and not CATALOG["comfy"].available(settings.paths):
+            raise Unavailable("This image does not include the managed render runtime.")
+
+    @app.get("/comfy-output")
+    def comfy_output(
+        filename: str,
+        output_type: Annotated[Literal["output"], Query(alias="type")],
+        subfolder: str = "",
+    ) -> FileResponse:
+        require_render_image()
+        real = resolve_comfy_output(settings.paths.workspace, subfolder, filename)
+        return FileResponse(real, media_type="application/octet-stream", filename=real.name)
+
+    @app.put("/take-input")
+    async def stage_take_input(request: Request) -> dict[str, str | int]:
+        owner = request.headers.get("X-Take-ID", "")
+        watchdog().require_service_start_allowed(owner)
+        require_render_image()
+        with watchdog().track_upload():
+            chunk = await request.body()
+            watchdog().require_service_start_allowed(owner)
+            try:
+                return await run_in_threadpool(
+                    production.install, request.headers, chunk, settings.paths.prefix / "ComfyUI"
+                )
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
+            except (ImportError, OSError) as error:
+                raise Unavailable(
+                    "Could not stage the render input. Check the runtime and disk."
+                ) from error
 
     @app.post(TENSORBOARD_SESSION_PATH)
     def tensorboard_session(request: Request, response: Response) -> dict[str, Any]:
@@ -399,8 +469,6 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
 
     @app.get("/health")
     def health() -> dict[str, Any]:
-        # The agent is healthy even when nvidia-smi is not answering: report the count as
-        # unknown (null) rather than failing the probe or claiming an empty pod.
         try:
             gpu_count: int | None = len(backend.list_gpus())
         except InventoryUnavailable:
@@ -416,7 +484,25 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
                 "public_ip": os.environ.get("RUNPOD_PUBLIC_IP"),
             },
             "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "watchdog": True,
+            "watchdog_pod_key": watchdog().has_pod_env_key,
+            "watchdog_renewable_output_hold": True,
+            "watchdog_scoped_budgets": True,
         }
+
+    @app.get("/watchdog", response_model=WatchdogStatus)
+    async def get_watchdog() -> WatchdogStatus:
+        active = await watchdog().probe_active_work_if_armed()
+        return watchdog().status(active=active)
+
+    @app.put("/watchdog", response_model=WatchdogStatus)
+    async def put_watchdog(body: WatchdogConfigRequest) -> WatchdogStatus:
+        active = await watchdog().probe_active_work_if_armed()
+        return watchdog().configure(body, active=active)
+
+    @app.delete("/watchdog", response_model=WatchdogStatus)
+    async def delete_watchdog() -> WatchdogStatus:
+        return watchdog().disarm()
 
     @app.get("/storage")
     def storage() -> dict[str, int | bool]:
@@ -444,7 +530,19 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
 
     @app.post("/services/{name}/start", status_code=201)
     def start(name: str, body: StartRequest) -> dict[str, Any]:
-        return supervisor().start(name, body.gpus, body.params).model_dump(mode="json")
+        watchdog().require_service_start_allowed()
+        started = supervisor().start(name, body.gpus, body.params)
+        if name not in PASSIVE_SERVICES:
+            watchdog().note_activity()
+        return started.model_dump(mode="json")
+
+    @app.put("/services/{name}/checkpoint-token", status_code=204)
+    def refresh_checkpoint_token(name: str, body: CheckpointTokenRequest) -> Response:
+        token = body.hf_token.get_secret_value()
+        if any(character.isspace() for character in token):
+            raise Validation("invalid checkpoint access token")
+        supervisor().refresh_checkpoint_hf_token(name, body.run_id, token)
+        return Response(status_code=204)
 
     @app.post("/services/{name}/stop")
     def stop(name: str, body: StopRequest | None = None) -> dict[str, Any]:
@@ -494,8 +592,8 @@ def create_app(settings: Settings | None = None, backend: GpuBackend | None = No
         run_dir_or_404(run_id)
         return supervisor().run_log(run_id, tail).model_dump(mode="json")
 
-    @app.get("/runs/{run_id}/files", response_model=RunFiles)
-    def run_files(run_id: str) -> RunFiles:
+    @app.get("/runs/{run_id}/files", response_model=RunOutputs)
+    def run_files(run_id: str) -> RunOutputs:
         # Sync route: hashing runs in the threadpool, off the event loop.
         return list_run_files(run_id, run_dir_or_404(run_id))
 

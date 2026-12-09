@@ -5,7 +5,7 @@ on:
   pull_request:
 env:
   # Tool versions come from mise.toml; mise's own version and Xcode's (swift job) are pinned here.
-  MISE_VERSION: 2026.10.19
+  MISE_VERSION: 2026.12.4
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -46,6 +46,8 @@ jobs:
       - run: swift build --build-tests
       - name: swift test (sampled and killed if it hangs for 5 minutes)
         run: ../.github/scripts/swift-test-watchdog.sh
+      # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key.
+      - run: python3 -m unittest discover -s ../scripts/tests -p test_publish_release.py -v
       - run: swift build --build-tests --package-path PrevisCore
       - name: swift test PrevisCore (standalone package, same watchdog)
         run: ../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore
@@ -58,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tree: [agent, podctl, scripts]
+        tree: [agent, podctl, trace, scripts]
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v5
@@ -69,6 +71,8 @@ jobs:
         run: |
           if [ "${{ matrix.tree }}" = podctl ]; then
             cd pod/podctl && uv sync --locked --python 3.12
+          elif [ "${{ matrix.tree }}" = trace ]; then
+            cd pod/trace && uv sync --locked --python 3.12
           else
             # scripts/ is tested from the agent venv (pod/README.md)
             cd pod/agent && uv sync --locked --extra pod --python 3.12

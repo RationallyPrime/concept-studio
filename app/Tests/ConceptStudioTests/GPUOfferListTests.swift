@@ -211,7 +211,7 @@ struct GPUOfferListTests {
             _ = try await provider.create(PodCreation(
                 name: "ConceptStudio-fixture",
                 offer: offer("gpu", memory: 96, cloud: .community, dataCenter: "EU-RO-1"), count: 1,
-                image: "fixture/image", minCudaVersion: "13.0",
+                templateID: "fixture", minCudaVersion: "13.0",
                 volume: GPUVolume(id: "ro", name: "Dataset", size: 100, dataCenter: "EU-RO-1"), env: [:]
             ))
         }

@@ -95,6 +95,13 @@ enum CaptionState: Equatable {
     case ready, captioned, imported, final
     case outcome(SampleStatus), importedOutcome(SampleStatus)
 
+    var needsAttention: Bool {
+        switch self {
+        case let .outcome(status), let .importedOutcome(status): status != .written && status != .skipped
+        default: false
+        }
+    }
+
     var label: String {
         switch self {
         case .ready: "Ready"
@@ -186,7 +193,28 @@ struct StudioProject {
 
     static func open(at directory: URL) async throws -> StudioProject {
         let job = try Job.load(contentsOf: directory.appendingPathComponent("job.yaml"))
-        let source = try LocalFolderSource(directory: directory.appendingPathComponent("images"))
+        let images = try await loadImages(in: directory.appendingPathComponent("images"))
+        var project = StudioProject(directory: directory, job: job, images: images)
+        var changed = false
+        for image in images {
+            let previous = project.job.mapping(for: image.id)
+            let mapping = project.job.mappingIncludingWholeTargets(previous)
+            if previous != mapping {
+                try project.job.setMapping(mapping, for: image.id)
+                changed = true
+            }
+        }
+        if changed { try project.job.save(to: project.jobURL) }
+        project.mediaState = ProjectMediaState.load(in: directory)
+        if FileManager.default.fileExists(atPath: project.excludedDirectory.path) {
+            project.excludedImages = try await loadImages(in: project.excludedDirectory)
+        }
+        try project.recoverSingleConceptReference()
+        return project
+    }
+
+    static func loadImages(in directory: URL) async throws -> [ProjectImage] {
+        let source = try LocalFolderSource(directory: directory)
         let sink = try SidecarSink(directory: source.directory)
         var images: [ProjectImage] = []
         for url in source.files {
@@ -201,36 +229,7 @@ struct StudioProject {
                 isImported: ProjectImage.isImported(record, caption: caption)
             ))
         }
-        var project = StudioProject(directory: directory, job: job, images: images)
-        var changed = false
-        for image in images {
-            let previous = project.job.mapping(for: image.id)
-            let mapping = project.job.mappingIncludingWholeTargets(previous)
-            if previous != mapping {
-                try project.job.setMapping(mapping, for: image.id)
-                changed = true
-            }
-        }
-        if changed { try project.job.save(to: project.jobURL) }
-        project.mediaState = ProjectMediaState.load(in: directory)
-        if FileManager.default.fileExists(atPath: project.excludedDirectory.path) {
-            let excluded = try LocalFolderSource(directory: project.excludedDirectory)
-            let excludedSink = try SidecarSink(directory: project.excludedDirectory)
-            for url in excluded.files {
-                let record = try await excludedSink.record(url.lastPathComponent)
-                let caption = (try? String(
-                    contentsOf: excludedSink.captionURL(for: url.lastPathComponent),
-                    encoding: .utf8
-                )) ?? ""
-                project.excludedImages.append(ProjectImage(
-                    url: url, caption: caption, status: record?.status,
-                    isFinal: record?.isHumanFinal ?? false,
-                    isImported: ProjectImage.isImported(record, caption: caption)
-                ))
-            }
-        }
-        try project.recoverSingleConceptReference()
-        return project
+        return images
     }
 
     func save() throws {
@@ -408,15 +407,21 @@ struct ProjectAppState: Codable, Equatable {
     var datasetRevision = ""
     /// Where the trained LoRA is uploaded (GPU journey).
     var trainingOutput = HubDestination()
+    var referenceConfigs: [String: ConceptReferenceConfig] = [:]
+    var builtReferenceAssets: [BuiltReferenceAsset] = []
 
     init(
         dataset: HubDestination = HubDestination(),
         datasetRevision: String = "",
-        trainingOutput: HubDestination = HubDestination()
+        trainingOutput: HubDestination = HubDestination(),
+        referenceConfigs: [String: ConceptReferenceConfig] = [:],
+        builtReferenceAssets: [BuiltReferenceAsset] = []
     ) {
         self.dataset = dataset
         self.datasetRevision = datasetRevision
         self.trainingOutput = trainingOutput
+        self.referenceConfigs = referenceConfigs
+        self.builtReferenceAssets = builtReferenceAssets
     }
 
     init(from decoder: any Decoder) throws {
@@ -432,6 +437,14 @@ struct ProjectAppState: Codable, Equatable {
         datasetRevision = try container.decodeIfPresent(String.self, forKey: .datasetRevision) ?? ""
         trainingOutput = try container.decodeIfPresent(HubDestination.self, forKey: .trainingOutput)
             ?? HubDestination()
+        referenceConfigs = try container.decodeIfPresent(
+            [String: ConceptReferenceConfig].self,
+            forKey: .referenceConfigs
+        ) ?? [:]
+        builtReferenceAssets = try container.decodeIfPresent(
+            [BuiltReferenceAsset].self,
+            forKey: .builtReferenceAssets
+        ) ?? []
     }
 
     static func folder(in projectDirectory: URL) -> URL {

@@ -1,0 +1,166 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <title>Brass loupe on a cream print</title>
+  <defs>
+    <linearGradient id="graphite" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#33353d" />
+      <stop offset=".52" stop-color="#252730" />
+      <stop offset="1" stop-color="#1e2029" />
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset=".54" stop-color="#d5ae67" stop-opacity=".26" />
+      <stop offset=".79" stop-color="#c39e5c" stop-opacity=".14" />
+      <stop offset="1" stop-color="#c39e5c" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="paper" x1="0%" y1="0%" x2="100%" y2="72%">
+      <stop stop-color="#faf0df" />
+      <stop offset=".32" stop-color="#fcf5e9" />
+      <stop offset=".66" stop-color="#faf0df" />
+      <stop offset="1" stop-color="#f3e7d7" />
+    </linearGradient>
+    <linearGradient id="paper-edge" x2="0%" y2="100%">
+      <stop stop-color="#fffbef" />
+      <stop offset=".8" stop-color="#f9f0de" />
+      <stop offset="1" stop-color="#d7c4a6" />
+    </linearGradient>
+    <radialGradient id="contact">
+      <stop offset=".53" stop-color="#48341e" stop-opacity=".69" />
+      <stop offset=".73" stop-color="#60472a" stop-opacity=".49" />
+      <stop offset=".86" stop-color="#796044" stop-opacity=".22" />
+      <stop offset="1" stop-color="#a18763" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="barrel" x1="21%" y1="0%" x2="76%" y2="98%">
+      <stop stop-color="#66666a" />
+      <stop offset=".15" stop-color="#424246" />
+      <stop offset=".45" stop-color="#202023" />
+      <stop offset=".71" stop-color="#151517" />
+      <stop offset="1" stop-color="#252629" />
+    </linearGradient>
+    <linearGradient id="rim-edge" x1="20%" y1="0%" x2="71%" y2="90%">
+      <stop stop-color="#909094" />
+      <stop offset=".28" stop-color="#323337" />
+      <stop offset=".66" stop-color="#131315" />
+      <stop offset="1" stop-color="#171719" />
+    </linearGradient>
+    <linearGradient id="teeth" x1="17%" y1="0%" x2="80%" y2="97%">
+      <stop stop-color="#aba79f" />
+      <stop offset=".25" stop-color="#6b665e" />
+      <stop offset=".55" stop-color="#383636" />
+      <stop offset=".8" stop-color="#56514b" />
+      <stop offset="1" stop-color="#272729" />
+    </linearGradient>
+    <linearGradient id="brass" x1="13%" y1="9%" x2="86%" y2="91%">
+      <stop stop-color="#b1894d" />
+      <stop offset=".09" stop-color="#ffe6aa" />
+      <stop offset=".19" stop-color="#dfb871" />
+      <stop offset=".34" stop-color="#ab854b" />
+      <stop offset=".48" stop-color="#efc882" />
+      <stop offset=".6" stop-color="#b58d50" />
+      <stop offset=".77" stop-color="#ac864c" />
+      <stop offset=".91" stop-color="#ffe1a0" />
+      <stop offset="1" stop-color="#c99e61" />
+    </linearGradient>
+    <linearGradient id="gold-lip" x1="10%" y1="0%" x2="73%" y2="100%">
+      <stop stop-color="#fff0bf" />
+      <stop offset=".34" stop-color="#f1ca86" />
+      <stop offset=".6" stop-color="#88663a" />
+      <stop offset=".83" stop-color="#f7d496" />
+      <stop offset="1" stop-color="#fff0c4" />
+    </linearGradient>
+    <linearGradient id="bezel" x1="15%" y1="4%" x2="90%" y2="95%">
+      <stop stop-color="#515155" />
+      <stop offset=".27" stop-color="#313134" />
+      <stop offset=".55" stop-color="#202023" />
+      <stop offset="1" stop-color="#393a3e" />
+    </linearGradient>
+    <linearGradient id="groove" x1="21%" y1="2%" x2="78%" y2="98%">
+      <stop stop-color="#0d0d0e" />
+      <stop offset=".5" stop-color="#171719" />
+      <stop offset=".76" stop-color="#38383b" />
+      <stop offset="1" stop-color="#68686a" />
+    </linearGradient>
+    <linearGradient id="glass-wall" x1="17%" y1="12%" x2="86%" y2="90%">
+      <stop stop-color="#91795e" />
+      <stop offset=".22" stop-color="#514235" />
+      <stop offset=".54" stop-color="#211e1a" />
+      <stop offset=".79" stop-color="#35312b" />
+      <stop offset="1" stop-color="#817b72" />
+    </linearGradient>
+    <radialGradient id="glass-depth" cx="71%" cy="75%" r="87%">
+      <stop stop-color="#c8b397" />
+      <stop offset=".37" stop-color="#8c765b" />
+      <stop offset=".63" stop-color="#534436" />
+      <stop offset=".84" stop-color="#392f26" />
+      <stop offset="1" stop-color="#917b61" />
+    </radialGradient>
+    <radialGradient id="glass-light" cx="61%" cy="59%" r="68%">
+      <stop stop-color="#fae8cb" />
+      <stop offset=".52" stop-color="#eed6b4" />
+      <stop offset=".76" stop-color="#d6bd99" />
+      <stop offset="1" stop-color="#a88d6b" />
+    </radialGradient>
+    <linearGradient id="reflection" x1="24%" y1="9%" x2="80%" y2="86%">
+      <stop stop-color="#fff9f1" stop-opacity=".94" />
+      <stop offset=".42" stop-color="#fff5e9" stop-opacity=".53" />
+      <stop offset="1" stop-color="#fff4e6" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="glint" x1="96%" y1="77%" x2="10%" y2="48%">
+      <stop stop-color="#fff5df" stop-opacity=".87" />
+      <stop offset="1" stop-color="#fff1d9" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <g id="background">
+    <rect width="1024" height="1024" fill="url(#graphite)" />
+    <ellipse cx="510" cy="514" rx="504" ry="444" fill="url(#halo)" />
+  </g>
+  <g id="card">
+    <rect x="138" y="193" width="748" height="641" rx="52" fill="none" stroke="#e6bb72" stroke-opacity=".018" stroke-width="32" />
+    <rect x="145" y="199" width="734" height="629" rx="46" fill="none" stroke="#f0c581" stroke-opacity=".04" stroke-width="17" />
+    <rect x="151" y="205" width="722" height="619" rx="40" fill="url(#paper-edge)" />
+    <rect x="153" y="208" width="718" height="613" rx="38" fill="url(#paper)" stroke="#fff8eb" stroke-width="2" />
+    <path d="M256.5 254.7H203.7V308 M767.5 254.7H820.5V308 M203.7 718.7V772.3H256.5 M820.5 718.7V772.3H767.5" fill="none" stroke="#3a3b40" stroke-width="6.3" />
+  </g>
+  <g id="loupe">
+    <ellipse cx="524" cy="548" rx="279" ry="273" fill="url(#contact)" />
+    <ellipse cx="513" cy="531" rx="259" ry="261" fill="url(#contact)" />
+    <ellipse cx="509.5" cy="514.7" rx="249.7" ry="253" fill="url(#rim-edge)" />
+    <ellipse cx="510" cy="515" rx="243.7" ry="246.5" fill="url(#barrel)" />
+    <path d="M266.3 510C268.6 376.7 376 268.5 510 268.5C567 268.5 616 287.1 656 318.6" fill="none" stroke="#cbc9c5" stroke-opacity=".27" />
+    <circle cx="510" cy="519" r="222" fill="#121214" opacity=".64" />
+    <circle cx="510" cy="514" r="218.8" fill="url(#teeth)" />
+    <circle cx="510" cy="514" r="218.6" fill="none" stroke="url(#teeth)" stroke-width="5" stroke-dasharray="3.2 7.7" stroke-linecap="round" />
+    <circle cx="510" cy="514.6" r="214.8" fill="#302b25" />
+    <circle cx="510" cy="514.6" r="207.2" fill="url(#brass)" stroke="url(#gold-lip)" stroke-width="5.3" stroke-dasharray="4.7 7.2" stroke-linecap="round" />
+    <circle cx="510" cy="514.6" r="206.6" fill="url(#brass)" stroke="url(#gold-lip)" stroke-width="1.6" />
+    <circle cx="510" cy="514.6" r="203.7" fill="none" stroke="#ffedbf" stroke-opacity=".42" stroke-width="1" />
+    <circle cx="510" cy="514.6" r="200.8" fill="none" stroke="#957044" stroke-opacity=".24" stroke-width=".7" />
+    <circle cx="510" cy="514.6" r="198.3" fill="none" stroke="#ffe5ac" stroke-opacity=".35" stroke-width=".8" />
+    <circle cx="510" cy="514.6" r="195.7" fill="none" stroke="#ffe8b4" stroke-opacity=".21" />
+    <circle cx="510" cy="514.6" r="192.1" fill="none" stroke="#8d693e" stroke-opacity=".19" stroke-width=".8" />
+    <circle cx="510" cy="514.6" r="189.7" fill="none" stroke="#ffe4a7" stroke-opacity=".24" stroke-width=".8" />
+    <circle cx="510" cy="514.6" r="186.4" fill="none" stroke="#fff1c5" stroke-opacity=".32" />
+    <ellipse cx="510" cy="514.6" rx="180.1" ry="182.1" fill="#191717" stroke="url(#gold-lip)" stroke-width="2.2" />
+    <ellipse cx="510" cy="515" rx="177.1" ry="178.9" fill="url(#bezel)" stroke="url(#rim-edge)" stroke-width="1.4" />
+    <ellipse cx="510" cy="515.8" rx="159.4" ry="161.3" fill="url(#groove)" />
+    <ellipse cx="510" cy="516" rx="154.2" ry="156.3" fill="url(#bezel)" />
+    <ellipse cx="510" cy="516" rx="151.7" ry="153.7" fill="url(#groove)" />
+    <ellipse cx="510" cy="516" rx="147.7" ry="149.6" fill="url(#bezel)" />
+    <ellipse cx="510" cy="516" rx="144.9" ry="146.7" fill="url(#groove)" />
+    <ellipse cx="510" cy="516" rx="140.6" ry="142.1" fill="url(#bezel)" />
+    <ellipse cx="510" cy="516" rx="137.7" ry="139.4" fill="url(#groove)" />
+    <ellipse cx="510" cy="516" rx="133.6" ry="135" fill="url(#bezel)" />
+    <ellipse cx="510" cy="516" rx="130.4" ry="131.7" fill="url(#groove)" />
+    <circle cx="510" cy="516" r="125.2" fill="#151313" />
+    <circle cx="510" cy="516" r="123.3" fill="url(#glass-wall)" />
+    <circle cx="508" cy="513.5" r="110.9" fill="url(#glass-depth)" stroke="#b8a489" stroke-opacity=".15" />
+    <circle cx="510" cy="515" r="93" fill="url(#glass-wall)" stroke="#b19d81" stroke-opacity=".15" />
+    <circle cx="510" cy="515" r="82.8" fill="url(#glass-depth)" stroke="#d5c3ab" stroke-opacity=".19" />
+    <circle cx="510" cy="515.6" r="70.1" fill="#745e46" />
+    <circle cx="510.5" cy="515.8" r="66.1" fill="url(#glass-light)" />
+    <circle cx="510.5" cy="515.8" r="56.1" fill="url(#glass-light)" />
+    <path d="M408.5 503.2C414.8 451.6 460.6 413.7 511.7 412.7C517.6 433.6 519.7 455.2 517.4 477.9C495.9 479.9 480.1 493.3 477.6 515.2C451.4 513.5 427.8 509.1 408.5 503.2Z" fill="url(#reflection)" />
+    <path d="M454.4 511.8C455.9 485.1 471.7 463.7 493.5 459.9C477.2 472.2 469.7 490.5 469.7 513.6Z" fill="url(#reflection)" opacity=".56" />
+    <path d="M472.4 513.9C474.9 491.6 490.8 477.7 513.4 477.5L515.2 488.5C499.7 489.8 487.8 500.6 485.7 515Z" fill="url(#reflection)" />
+    <path d="M554.6 515.7C555.6 542.3 534.7 561.6 509.7 560.1L510.2 551.4C531.7 550.4 548.6 536.6 554.6 515.7Z" fill="url(#glint)" />
+    <path d="M576.7 518.6C577.1 552.6 550.1 582.2 515.4 583.1C543.9 577.8 571.9 555.9 576.7 518.6Z" fill="#ffecd3" opacity=".44" />
+  </g>
+</svg>

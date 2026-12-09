@@ -38,14 +38,17 @@ extension GPUJourneyView {
                 symbol: "exclamationmark.triangle"
             )
         }
-        if let disclosure = workspace.trainingModelDisclosure {
-            Text(disclosure.notice).font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
-            if let link = URL(string: disclosure.licenseURL) {
-                Link(disclosure.licenseName, destination: link).font(.callout)
+        if let row = workspace.selectedLicenceRow, row.firstUseLicence != nil || row.license.showNotice {
+            ModelLicenceNotice(licence: row.license)
+            if row.license.showNotice {
+                Text(row.recipeStatus == .unverified
+                    ? "Repository files total about \(String(format: "%.1f", row.source.firstDownloadGB)) GB. "
+                    + row.source.downloadNote
+                    : "The first run downloads about \(String(format: "%.1f", row.source.firstDownloadGB)) GB "
+                    + "of model files to the cloud GPU.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(disclosure.download).font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
         }
         if let note = workspace.exactModelRow?.usageNote {
             Text(note).font(.callout).foregroundStyle(StudioStyle.supportingText)

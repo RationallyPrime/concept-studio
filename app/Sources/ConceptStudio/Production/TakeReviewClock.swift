@@ -1,0 +1,233 @@
+import AVFoundation
+import PrevisCore
+
+/// Source presentation timestamps and the shot time at which the first source sample appears.
+struct TakeReviewTiming {
+    let shotStart: CMTime
+    let timeline: VideoTimeline
+
+    private var shotEnd: CMTime {
+        shotStart + timeline.end - timeline.times[0]
+    }
+
+    var endFrameExclusive: Int {
+        Int(shotEnd.convertScale(Int32(FrameGrid.fps), method: .roundTowardPositiveInfinity).value)
+    }
+
+    func sourceTime(at frame: Int) -> CMTime? {
+        let shotTime = Self.shotTime(frame)
+        guard shotTime >= shotStart, shotTime < shotEnd else { return nil }
+        return timeline.times[0] + shotTime - shotStart
+    }
+
+    /// The frame containing this instant. Seeking to its PTS avoids rounding into the following frame.
+    func presentationTime(at frame: Int) -> CMTime? {
+        guard let target = sourceTime(at: frame) else { return nil }
+        let times = timeline.times
+        var low = 0, high = times.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if times[mid] <= target { low = mid + 1 } else { high = mid }
+        }
+        return times[max(0, low - 1)]
+    }
+
+    static func shotTime(_ frame: Int) -> CMTime {
+        CMTime(value: Int64(frame), timescale: Int32(FrameGrid.fps))
+    }
+
+    init?(shotStart: CMTime, timeline: VideoTimeline) {
+        guard shotStart.isNumeric, shotStart >= .zero, let first = timeline.times.first, first.isNumeric,
+              let last = timeline.times.last, timeline.end > last else { return nil }
+        self.shotStart = shotStart
+        self.timeline = timeline
+    }
+
+    init?(media: TakeMedia) {
+        let scale: Int32 = 600_000_000
+        guard let first = media.presentationTimes.first,
+              media.presentationTimes.count == media.frameCount, media.durationSeconds > 0 else { return nil }
+        let timeline = VideoTimeline(
+            times: media.presentationTimes.map { CMTime(seconds: $0, preferredTimescale: scale) },
+            end: CMTime(seconds: first + media.durationSeconds, preferredTimescale: scale)
+        )
+        self.init(shotStart: CMTime(seconds: media.startSeconds, preferredTimescale: scale), timeline: timeline)
+    }
+}
+
+enum TakeReviewMode: String, CaseIterable {
+    case sideBySide = "Side by side", flip = "Flip", one = "One"
+}
+
+@MainActor @Observable
+final class TakeReviewClock {
+    struct Reel {
+        let id: UUID
+        let url: URL
+        let timing: TakeReviewTiming
+        let player: AVPlayer
+        let audioTracks: Int
+
+        init(id: UUID, url: URL, timing: TakeReviewTiming, audioTracks: Int = 0) {
+            self.id = id
+            self.url = url
+            self.timing = timing
+            self.audioTracks = audioTracks
+            player = AVPlayer(url: url)
+            player.automaticallyWaitsToMinimizeStalling = false
+            player.isMuted = true
+            player.actionAtItemEnd = .pause
+            player.currentItem?.forwardPlaybackEndTime = timing.timeline.end
+        }
+    }
+
+    private(set) var reels: [Reel] = []
+    private(set) var frame = 0
+    private(set) var frameCount = 1
+    private(set) var marked = 0 ..< 1
+    private(set) var playing = false
+    var mode = TakeReviewMode.sideBySide
+    var selected: UUID?
+    var displayedReels: [Reel] {
+        mode == .sideBySide ? reels : reels.filter { $0.id == selected }
+    }
+
+    func flip() {
+        selected = reels.first { $0.id != selected }?.id ?? selected
+    }
+
+    struct AudioTrack: Hashable {
+        let reel: UUID
+        let index: Int
+    }
+
+    private(set) var audible: AudioTrack?
+    @ObservationIgnored private var movement: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var trackObservations: [NSKeyValueObservation] = []
+
+    func configure(_ pair: [Reel], plannedFrames: Int) {
+        pause()
+        // The review pickers publish the same pair again after opening a returned child.
+        let samePair = !reels.isEmpty && reels.map(\.id) == pair.map(\.id)
+        reels = pair
+        trackObservations = pair.compactMap { reel in
+            reel.player.currentItem?.observe(\.tracks, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    listen(to: audible)
+                }
+            }
+        }
+        if !pair.contains(where: { $0.id == selected }) { selected = pair.first?.id }
+        if pair.count == 1 { mode = .one }
+        frameCount = max(1, plannedFrames, pair.map(\.timing.endFrameExclusive).max() ?? 0)
+        marked = min(marked.lowerBound, frameCount - 1) ..< min(marked.upperBound, frameCount)
+        listen(to: samePair ? audible : pair.first { $0.audioTracks > 0 }.map { AudioTrack(reel: $0.id, index: 0) })
+        scrub(to: frame)
+    }
+
+    /// A collected repair opens on its first changed frame and plays its own soundtrack.
+    func compareRepair(parent: Reel, child: Reel, frames: Range<Int>, plannedFrames: Int) {
+        configure([parent, child], plannedFrames: plannedFrames)
+        selected = child.id
+        mode = .sideBySide
+        markIn(at: frames.lowerBound)
+        markOut(at: frames.upperBound - 1)
+        scrub(to: frames.lowerBound)
+        listen(to: child.audioTracks > 0 ? .init(reel: child.id, index: 0) : nil)
+    }
+
+    func listen(to track: AudioTrack?) {
+        audible = track
+        for reel in reels {
+            // Mute before changing the stream, including when switching from B back to A.
+            reel.player.isMuted = true
+        }
+        guard let track, let reel = reels.first(where: { $0.id == track.reel }) else { return }
+        let streams = (reel.player.currentItem?.tracks ?? []).filter { $0.assetTrack?.mediaType == .audio }
+        for (index, stream) in streams.enumerated() {
+            stream.isEnabled = index == track.index
+        }
+        // The item may still be loading. toggle() reapplies the selection after awaiting its initial seek.
+        let singleStream = reel.audioTracks == 1 && track.index == 0
+        reel.player.isMuted = !singleStream && !streams.indices.contains(track.index)
+    }
+
+    func markIn(at target: Int) {
+        let start = min(max(0, target), frameCount - 1)
+        marked = start ..< max(start + 1, marked.upperBound)
+    }
+
+    func markOut(at target: Int) {
+        let last = min(max(0, target), frameCount - 1)
+        marked = min(marked.lowerBound, last) ..< (last + 1)
+    }
+
+    func step(_ delta: Int) {
+        scrub(to: frame + delta)
+    }
+
+    func scrub(to target: Int) {
+        pause()
+        frame = min(max(0, target), frameCount - 1)
+        for reel in reels {
+            if let time = reel.timing.presentationTime(at: frame) {
+                reel.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
+    }
+
+    func pause() {
+        generation += 1
+        movement?.cancel()
+        movement = nil
+        for reel in reels {
+            reel.player.pause()
+            reel.player.currentItem?.cancelPendingSeeks()
+        }
+        playing = false
+    }
+
+    func toggle() {
+        guard !playing else { scrub(to: frame); return }
+        guard !reels.isEmpty else { return }
+        pause()
+        if frame == frameCount - 1 { frame = 0 }
+        let revision = generation, startFrame = frame
+        playing = true
+        movement = Task { [weak self] in
+            guard let self, revision == generation else { return }
+            for reel in reels {
+                let time = reel.timing.sourceTime(at: startFrame) ?? reel.timing.timeline.times[0]
+                let completed = await reel.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+                guard revision == generation else { return }
+                guard completed else { pause(); return }
+            }
+            listen(to: audible)
+            // Delay by one shot frame so both scheduled starts reach the media server before the shared deadline.
+            let clock = CMClockGetHostTimeClock()
+            let anchor = CMClockGetTime(clock) + TakeReviewTiming.shotTime(1)
+            let shotTime = TakeReviewTiming.shotTime(startFrame)
+            for reel in reels {
+                if let source = reel.timing.sourceTime(at: startFrame) {
+                    reel.player.setRate(1, time: source, atHostTime: anchor)
+                } else if shotTime < reel.timing.shotStart {
+                    reel.player.setRate(
+                        1,
+                        time: reel.timing.timeline.times[0],
+                        atHostTime: anchor + reel.timing.shotStart - shotTime
+                    )
+                }
+            }
+            while revision == generation {
+                let elapsed = CMClockGetTime(clock) - anchor
+                let tick = elapsed.convertScale(Int32(FrameGrid.fps), method: .roundTowardNegativeInfinity)
+                let current = startFrame + max(0, Int(tick.value))
+                guard current < frameCount else { scrub(to: frameCount - 1); return }
+                frame = current
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+    }
+}

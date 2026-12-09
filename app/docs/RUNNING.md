@@ -8,11 +8,44 @@ The release is signed and notarised for macOS. Open ConceptStudio from Finder an
 Keychain access when asked to connect your saved accounts. Choose **Try the demo** to explore
 the workflow, or **New project…** to start with your own media.
 
+## App updates
+
+Copy ConceptStudio from the disk image into Applications before opening it. In a beta build
+with updates, choose **ConceptStudio → Check for Updates…** to see the latest release and
+its notes. The app also checks daily while it is running. To turn that off, open
+**Accounts & settings → App updates** and switch off **Automatically check for updates each day**.
+You can still check from the app menu. If your copy predates this menu, install the first
+update-enabled disk image by hand.
+
+**Install and Relaunch** asks the app to quit. If a cloud rental is running, the usual quit
+prompt lets you decide what to do with it. Cancel keeps ConceptStudio open and the rental
+running. The update can be retried later.
+
+## Before you start
+
+**Before you start** presents the terms of use and your sharing choice. Read the full terms
+and privacy notice from the sheet or from **Help → ConceptStudio Help**. Both texts come
+with the app and can be read offline. **Continue** accepts the terms for this version.
+People who continued through the earlier reports-only sheet see the terms on update.
+The sheet returns when the terms version changes.
+
+**Share usage and crash reports** starts on for a new installation. If you have already
+chosen a setting, the sheet shows that choice. No reports are sent while the sheet is
+waiting for Continue. **Quit** leaves without accepting. If work or a rented GPU is running,
+Quit first asks what to do with it. Cancel that question and the sheet comes back. You
+can change sharing in **Accounts & settings → Beta reports**. Both screens list the
+event types and fields, including which information stays private.
+
+**Show what was sent** shows the last 12 complete request bodies uploaded by this Mac.
+You can select and copy their original JSON. An upload can reach a receiver that rejects it.
+**Reset install ID** creates new identifiers for subsequent reports. Turning sharing off
+cancels outstanding requests. Previously sent reports remain visible locally.
+
 ## First run: the offline demo
 
 Choose **Try the demo** in Welcome to explore the complete workflow with 24 synthetic
-portraits, prepared captions and simulated cloud services. The demo stays offline, uses no
-credentials and incurs no charges. Its Demo badge stays visible; Apple Photos import is
+portraits, prepared captions and simulated cloud services. The demo simulates the model and cloud services, uses no account credentials and incurs no charges.
+To explore it entirely offline, turn off beta reports and automatic app updates. Its Demo badge stays visible; Apple Photos import is
 disabled. Close the project to return to Welcome and connect your accounts.
 
 1. **Images:** inspect the photographs. Exclude a sample and restore it with **Undo curation**.
@@ -147,7 +180,21 @@ Import from a folder, selected files, Apple Photos or a Hugging Face imagefolder
 Folder imports include subfolders. Hub imports accept URLs, revisions and subfolders on
 Images and in the new-project flow. **Exclude duplicates…** selects all but the highest-resolution
 copy in each group; inspect the selection before applying it.
-HEIC and TIFF images become oriented PNG training targets. Matching `.txt` captions and
+
+Choosing **Apple Photos…** on Images opens ConceptStudio's native album browser (`PHPhotoLibrary`),
+showing non-empty Smart Albums (Recents, Favorites, Selfies, Videos, Screenshots), User Albums,
+nested folders and shared albums, with `All`/`Photos`/`Videos` filters, batch selection and
+optional on-device face matching (**Match `<trigger>` faces**) inside any album. Imported items
+record their album provenance (`Apple Photos · <Album>`). Access uses the sandboxed
+`com.apple.security.personal-information.photos-library` entitlement. macOS requires full Photos
+library access (`.readWrite`) for browsing albums and previewing thumbnails. Face matching reads
+thumbnails on your Mac. Import copies the selected photos and clips into the project. If access
+was denied, the browser links to System Settings. Because macOS 15's public PhotoKit API does
+not expose People & Pets albums, **Use system Photos picker (includes People search)** remains one
+click away in the browser header and permission states whenever you want Apple's built-in People
+search or Limited-access selection without granting full library access.
+Apple Photos converts unsupported still formats, including HEIC, to JPEG for import.
+Finder folder imports convert HEIC and TIFF images to oriented PNG training targets. Matching `.txt` captions and
 `.json` response records travel with their images, including through format conversion and
 filename changes. Captions imported from text show **Imported**; human-final records stay
 protected. Use Captioning's bulk protection action before a rerun to keep imported captions.
@@ -254,12 +301,12 @@ endpoint. The default caption model,
 `RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4`, fits a 32 GB GPU.
 Complete captioning and dataset preparation before training on a single GPU.
 
-The app automatically chooses the training image for your trainer. Set a custom image under
-**Settings → Advanced user**, or clear and save the field to use **Automatic**. The GPU list
-shows stock beside your selected network volume. With **No saved storage**, the GPU receives
-a 300 GB persistent disk: **Stop** keeps its files, **Remove** deletes them. A network volume
-can be reused by another GPU in the same data center. Both storage choices continue billing
-while the GPU is stopped.
+ConceptStudio automatically chooses its pre-built, vetted GHCR container image
+(`ghcr.io/rationallyprime/concept-captioner-pod-*`) for your selected trainer; custom training
+container images are not supported. The GPU list shows stock beside your selected network volume.
+With **No saved storage**, the GPU receives a 300 GB persistent disk: **Stop** keeps its files,
+**Remove** deletes them. A network volume can be reused by another GPU in the same data center.
+Both storage choices continue billing while the GPU is stopped.
 
 The app checks which tools the running GPU image contains. Training, generation, captioning,
 Upscale, reports and cleanup are offered only when their tools are installed. Missing tools
@@ -275,12 +322,20 @@ and asks before stopping the current GPU.
 Only one GPU runs at a time. Remove confirms deletion of the selected GPU's disk, and the app
 blocks removal while its results remain unsettled or unsaved.
 
-Turn on **Settings → Advanced user** for custom servers and images, caption model and batch
-controls, multiple concepts, caption overrides and detailed training controls. Turning it off
-keeps your settings; each screen lists active non-default choices. The training picker adds
-18 AI Toolkit architectures with their licences and upstream issue notes. **Unverified recipe**
-identifies settings drawn from the trainer's defaults rather than a measured GPU run. Use a
-pod image containing the same model table; see [models and recipes](../../docs/model-table.md).
+Turn on **Settings → Advanced user** for custom captioning servers and key-only SSH
+(**Advanced: custom servers and cloud GPU**), caption model and batch controls, multiple concepts,
+caption overrides and detailed training controls. Turning it off keeps your settings; each screen
+lists active non-default choices. The training picker adds 18 AI Toolkit architectures with their
+licences and upstream issue notes. **Unverified recipe** identifies settings drawn from the
+trainer's defaults rather than a measured GPU run. ConceptStudio's vetted pod images share this
+model table; see [models and recipes](../../docs/model-table.md).
+
+When you choose **MiniMax H3** or **MiniMax H3 Image** for training, the picker shows that
+model's notice and links its licence by name. Read the notice before your first training
+rental for that model, or before training if you already have a GPU. An H3 reference build
+and an H3 render rental each show the H3 notice before their first start. Switching a rented
+production GPU to rendering shows the same render notice before its services change. You
+can read the notice again in the reference build options, H3 rental sheet or H3 render model picker.
 
 Set training length in the number field. For H3, Advanced controls checkpoint cadence,
 retention, saved precision, resolution buckets and adapter selection. Automatic selects
@@ -351,22 +406,65 @@ models such as FLUX.1-dev require their own access credentials.
 
 Set the rental's spending limit before creating the GPU and the separate run budget before
 training. A new run starts a new spend total. Resume keeps the run's cap and adds continuation
-cost; raise the cap explicitly before resuming a run that reached it. Either limit stops the
-GPU. Estimates cover GPU time; RunPod bills storage separately.
+cost. Raise the cap explicitly before resuming a run that reached it. The app tries to stop
+the GPU at whichever cap it reaches first. Estimates cover GPU time. RunPod bills storage
+separately. The rental controls and **Compute → Spend** carry the reminder from the terms.
+Spending and idle limits are conveniences, and RunPod's console is the record of what is running.
 
-**Keep ConceptStudio open on an awake Mac while the GPU runs.** The spending and idle guards
-run in the app. The idle clock starts when the cloud GPU's control agent first answers;
-image downloads and boot time do not consume it. Until then, the GPU shows **Starting**.
-The spending limit applies from rental, including startup. **Keep this cloud GPU running while
-idle** turns off the idle stop; the spending limit still applies. App-managed work such as
-dataset publishing holds off the idle stop and restarts the countdown when finished.
-**Stop everything** cancels local work, waits for it to settle and stops the GPU. Close and Quit
-warn while work or a GPU is active, and keep the project open until a requested stop is confirmed. A saved running GPU's cost and Stop controls
-appear on Welcome after relaunch, even before a project is opened.
+**Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
+answers (`/health` advertises `"watchdog": true`), ConceptStudio asks the pod to arm its own spending-cap
+and idle watchdog. It sends changes to the settings when raising the pod or run budget
+(tightening the active cap to the lower of the two), updating the idle limit (`1–10080` minutes),
+toggling **Keep this cloud GPU running while idle**, starting or finishing app-managed work, and
+tracking output custody.
+
+Lowering the rental cap with `podctl watchdog arm` takes effect on the pod immediately. At its
+next check the Mac saves that lower cap for this rental, including after reopening the project.
+Completing a training run releases its own limit. Raising the rental cap in ConceptStudio
+requires confirming the new amount. Older agents that cannot distinguish these two limits
+rely on the Mac to check the limits.
+
+- **Pod-scoped stop key preferred, with Secure Cloud vetted-image fallback:** When a pod starts
+  with a pod-scoped `RUNPOD_API_KEY` in its environment (`podagent` captures it into process memory
+  at startup, strips it from all child processes, and reports `"watchdog_pod_key": true`),
+  ConceptStudio arms `/watchdog` without sending your Mac's account key. Otherwise, ConceptStudio
+  transmits your RunPod API key to `PUT /watchdog` **only** after verifying live with RunPod that
+  the pod belongs to your active key, runs on **Secure Cloud**, and uses a vetted
+  `ghcr.io/rationallyprime/concept-captioner-pod-*` image (kept strictly in agent memory, never
+  baked into pod creation env, never sent across HTTP redirects, and omitted on live updates).
+- **Offline stops and saved files.** When the pod confirms its rate, cap and idle settings,
+  it can request a stop at the spending limit even if your Mac sleeps or ConceptStudio closes.
+  With idle stop enabled, it can also request a stop after training finishes and the idle limit
+  is reached. Stopping the pod keeps the files already on its persistent disk or attached
+  network volume. RunPod continues to bill for storage.
+- **Community Cloud GPUs**, unknown-cloud pods and pods using an unverified image never receive
+  your account's RunPod API key from ConceptStudio. The watchdog can stop local GPU services
+  without that key. On Community Cloud the automatic stop only works while ConceptStudio is
+  open and online. Older images without `/watchdog` also rely on the Mac to request a stop.
+- **Keep ConceptStudio open on an awake Mac** for the app to check your spending and idle
+  limits. Check RunPod's console before you walk away from a long job.
+
+The idle clock starts when the cloud GPU's control agent first answers; image downloads and boot
+time do not consume it. Until then, the GPU shows **Starting**. GPU spending counts from the
+start of the rental, including boot.
+**Keep this cloud GPU running while idle** and pending outputs postpone idle checks only.
+When the spending guard triggers, it rejects new service starts (`409 watchdog_triggered`)
+and retries unconfirmed stop requests with bounded backoff. While ConceptStudio is open,
+unsaved results and app-managed work such as dataset publishing hold off the **idle** stop
+and restart the countdown when finished. **Stop everything** cancels local work, waits for it to settle and stops the GPU.
+The Close and Quit warning offers Stop as the default choice and shows whether the pod
+has confirmed its settings or needs the app open. An unconfirmed stop keeps the project open.
+A saved running GPU's cost and Stop controls appear on Welcome after relaunch, even before a
+project is opened.
+
+If the Mac was offline when RunPod stopped the GPU, the spending screen shows a range. Its upper
+estimate counts against the existing limit. Posted hourly GPU charges can narrow the range.
+To restart, choose a limit above the upper estimate or confirm a specific additional allowance.
 
 Stopping clears temporary container storage, keeps the persistent pod disk or network volume,
 and leaves storage billing active. A stopped GPU can stay in the kept list while you rent
-another. Network volumes survive removal; the GPU's own disk does not. See
+another. Recovering an existing GPU also recovers its unsaved-output warning. Check your own
+copy before acknowledging it. Removing the GPU permanently deletes its disk. Network volumes survive removal. See
 [RunPod's storage rules](https://docs.runpod.io/pods/storage/types).
 
 Caption drafts follow you between samples and screens. **Save caption** or Command-S on
@@ -448,9 +546,122 @@ CONCEPTSTUDIO_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
   CONCEPTSTUDIO_NOTARY_PROFILE=<profile> scripts/build-dmg.sh
 ```
 
+Release builds use the UTC build time as `yyyymmddHHMM` for the build number. A locked counter in
+`app/dist/.last-release-build` also handles two builds in one minute or a clock adjustment.
+Keep that file when moving release work to a Mac whose clock might be behind the previous
+build. `CFBundleShortVersionString` continues to come from `Version.txt`.
+
 The build copies the executable and resources into `app/dist/ConceptStudio.app`. It compiles
 `app/Packaging/ConceptStudio.icon` with `xcrun actool`, so Xcode is required in addition to the
 command-line tools.
+
+### Cut a beta release with updates
+
+Use the release Mac and the same Developer ID identity as the previous release. From the
+repository root, resolve the pinned SwiftPM dependency to get Sparkle's signing tools.
+
+```sh
+(cd app && swift package --traits SparkleUpdates resolve)
+tools=app/.build/artifacts/sparkle/Sparkle/bin
+```
+
+**Once, with the owner present**, run the following on that Mac. The first command creates
+the Ed25519 update key in the login Keychain under the ConceptStudio account. The second
+exports its private half to the owner's chosen secure backup location. Keep the private
+backup outside the checkout and release assets. On a replacement release Mac, the owner
+can restore it with `generate_keys --account is.conceptstudio.app -f "$private_backup"`.
+See [Sparkle's key setup and recovery instructions](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures).
+
+```sh
+"$tools/generate_keys" --account is.conceptstudio.app
+# Set private_backup to the owner's secure backup file first.
+(umask 077 && "$tools/generate_keys" --account is.conceptstudio.app -x "${private_backup:?set private_backup}")
+```
+
+For each release, set the existing signing identity and notary profile, then build the app
+and the first-install disk image. The public key lookup below reads the same account used
+by the publishing script. The feed URL is the stable **Latest** asset in this repository.
+
+```sh
+export CONCEPTSTUDIO_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)'
+export CONCEPTSTUDIO_NOTARY_PROFILE='your-notary-profile'
+export CONCEPTSTUDIO_UPDATE_FEED_URL='https://github.com/RationallyPrime/concept-studio/releases/latest/download/appcast.xml'
+export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY="$("$tools/generate_keys" --account is.conceptstudio.app -p)"
+scripts/build-app.sh release --with-sparkle
+scripts/build-dmg.sh
+```
+
+Write short HTML release notes for the build. Use a unique GitHub release tag for each
+update, including rebuilds of the same marketing version. Set `tag` to that tag and
+`notes` to the HTML file, then prepare the assets in a new directory. Keep the matching
+app and dSYM in your release archive. The tag identifies the release URLs; preparation
+can run before the tag or release exists.
+
+```sh
+prepared="app/dist/${tag:?set tag}"
+scripts/publish-release.sh prepare app/dist/ConceptStudio.app "${notes:?set notes}" "$tag" "$prepared"
+```
+
+Inspect `appcast.xml`, `ConceptStudio.zip` and `ConceptStudio.html`. The appcast contains
+the archive's EdDSA signature, byte length and bundle version. It also embeds the HTML
+notes so the update window can display them directly. The download URL points to this
+specific release tag.
+[Sparkle's publishing guide](https://sparkle-project.org/documentation/publishing/)
+
+**When ready to publish**, create a draft GitHub Release in `RationallyPrime/concept-studio`
+for that tag. Attach the notarised disk image for first installs. Run the upload command
+below to attach the three prepared update assets. Then publish the draft as **Latest**.
+GitHub's latest-download URL requires a publicly accessible full release, even for this beta.
+
+```sh
+scripts/publish-release.sh upload "$tag" "$prepared"
+```
+
+To exercise packaging on a development Mac, run the following from the repository root.
+The bundle checks sign temporary copies ad hoc. The publishing tests use temporary key
+files and local fixtures, and also run in CI.
+
+```sh
+scripts/tests/test-build-app.sh
+python3 -m unittest discover -s scripts/tests -p test_publish_release.py -v
+```
+
+### Build with or without beta reporting
+
+The commands above work without either telemetry variable. To explicitly build with
+reporting disabled even when your shell has a configuration, use the following command.
+The existing release-signing requirements still apply.
+
+```sh
+env -u CONCEPTSTUDIO_TELEMETRY_ENDPOINT -u CONCEPTSTUDIO_TELEMETRY_TOKEN scripts/build-app.sh release
+```
+
+For a reporting-enabled release, set `CONCEPTSTUDIO_TELEMETRY_ENDPOINT` to
+`https://logfire-us.pydantic.dev` and inject `CONCEPTSTUDIO_TELEMETRY_TOKEN` from the
+build machine's secret store. Then run `scripts/build-app.sh release`. The script embeds
+the pair before signing. The token is a project write credential and can be extracted
+from a distributed app. The destination project and token still need to be supplied by
+the owner. A missing half of the pair disables sending. The sender accepts only the US base URL above.
+
+A SwiftPM debug run can read the same two variables from its environment. A bundled
+debug build can also use the pair embedded by the script. To run an unconfigured
+SwiftPM debug copy, from `app/` use
+`env -u CONCEPTSTUDIO_TELEMETRY_ENDPOINT -u CONCEPTSTUDIO_TELEMETRY_TOKEN swift run ConceptStudio`.
+The user’s own **Logfire diagnostics token** in Advanced settings configures the pod only.
+
+Archive `app/dist/ConceptStudio.app.dSYM` beside the matching release app. To read a crash
+or hang report, copy one complete JSON request body from **Show what was sent** into a file,
+or the `call_stack_tree` value of the record in Logfire.
+On a Mac with Xcode command-line tools run the following command.
+
+```sh
+scripts/symbolicate-stack.py app/dist/ConceptStudio.app.dSYM report.json
+```
+
+The script matches binary UUIDs and resolves image-relative offsets using the matching
+architecture’s symbols. Frames from images outside that dSYM keep their UUID and offset.
+
+### Signing and distribution
 
 Debug builds use an available **Apple Development** identity automatically, or the identity
 you supply. Without a signing identity they are unsigned and run without the sandbox.
@@ -486,8 +697,10 @@ using the offline demo and isolated preferences. It leaves the desktop untouched
 running app to check keyboard navigation, VoiceOver, titlebars and native vibrancy. Ordinary
 `swift test` skips this render pass.
 
-`app/ConceptStudio.entitlements` declares the sandbox, user-selected read/write access,
-security-scoped bookmarks and network-client access. The bundle includes its Photos usage
-description. Sign-in callbacks listen on `127.0.0.1` and close on completion, cancellation or
-timeout. Follow [Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
+`app/ConceptStudio.entitlements` declares the sandbox (`com.apple.security.app-sandbox`),
+user-selected read/write access, security-scoped bookmarks, Photos library access
+(`com.apple.security.personal-information.photos-library`) and network client/server access. The
+bundle includes its `NSPhotoLibraryUsageDescription` usage string. Sign-in callbacks listen on
+`127.0.0.1` and close on completion, cancellation or timeout. Follow
+[Apple's distribution signing procedure](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/)
 when preparing a release.

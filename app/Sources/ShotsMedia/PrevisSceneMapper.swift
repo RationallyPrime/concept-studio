@@ -5,9 +5,6 @@ import RealityKit
 /// part. The viewport and the offscreen renderer both draw through it, so they share meshes, materials and the
 /// look. Everything is set from the frame; nothing animates on its own.
 @MainActor public final class PrevisSceneMapper {
-    /// The camera's near clip in metres; projected bounds are cut at the same plane.
-    nonisolated static let nearClip = 0.05
-
     public let root = Entity()
     public private(set) var look: PrevisLook
 
@@ -19,8 +16,8 @@ import RealityKit
     private var parts: [EntityID: [String: MappedPart]] = [:]
     private var meshes: [PartShape: MeshResource] = [:]
     private var materials: [RGB: SimpleMaterial] = [:]
-    private var matteActor: EntityID?
-    private var formationIDs: [EntityID: EntityID] = [:]
+    private var matteActors: Set<EntityID>?
+    private var tints: [EntityID: RGB] = [:]
     private let matteWhite = UnlitMaterial(color: .white)
     private let matteBlack = UnlitMaterial(color: .black)
 
@@ -43,16 +40,28 @@ import RealityKit
         buildEnvironment()
     }
 
-    /// Draws `actor` white and everything else black, unlit, for its matte; nil draws the look again.
-    func setMatte(_ actor: EntityID?) {
-        guard actor != matteActor else { return }
-        matteActor = actor
+    /// Draws `actors` white and everything else black, unlit, for a matte; nil draws the look again.
+    func setMatte(_ actors: Set<EntityID>?) {
+        guard actors != matteActors else { return }
+        matteActors = actors
+        refreshMaterials()
+        buildEnvironment()
+    }
+
+    /// Draws each listed entity in one flat colour instead of its parts' own: the stand-in colours of a
+    /// composition guide. Empty draws the parts' colours again.
+    func setTints(_ tints: [EntityID: RGB]) {
+        guard tints != self.tints else { return }
+        self.tints = tints
+        refreshMaterials()
+    }
+
+    private func refreshMaterials() {
         for (id, mapped) in parts {
             for part in mapped.values {
                 setMaterial(surface(part.color, of: id), on: part.entity)
             }
         }
-        buildEnvironment()
     }
 
     /// Adds, updates and removes children by (entity id, part id). Idempotent.
@@ -63,12 +72,9 @@ import RealityKit
             owners[ObjectIdentifier(container)] = nil
             containers[id] = nil
             parts[id] = nil
-            formationIDs[id] = nil
         }
         for entity in frame.entities {
-            let membershipChanged = formationIDs[entity.id] != entity.formationID
-            formationIDs[entity.id] = entity.formationID
-            apply(entity, refreshMatte: membershipChanged && matteActor != nil)
+            apply(entity)
         }
     }
 
@@ -91,8 +97,8 @@ import RealityKit
         )
         camera.components.set(
             PerspectiveCameraComponent(
-                near: Float(Self.nearClip),
-                far: 500,
+                near: Float(CameraFrame.near),
+                far: Float(CameraFrame.far),
                 fieldOfViewInDegrees: Float(frame.verticalFOV * 180 / .pi),
                 fieldOfViewOrientation: .vertical
             )
@@ -100,7 +106,7 @@ import RealityKit
         return camera
     }
 
-    private func apply(_ frame: EntityFrame, refreshMatte: Bool) {
+    private func apply(_ frame: EntityFrame) {
         let container: Entity
         if let existing = containers[frame.id] {
             container = existing
@@ -119,7 +125,7 @@ import RealityKit
         }
         for part in frame.parts {
             if let existing = mapped[part.id], existing.shape == part.shape {
-                if existing.color != part.color || refreshMatte {
+                if existing.color != part.color {
                     setMaterial(surface(part.color, of: frame.id), on: existing.entity)
                     mapped[part.id]?.color = part.color
                 }
@@ -183,8 +189,8 @@ import RealityKit
     }
 
     private func surface(_ color: RGB, of id: EntityID) -> any RealityKit.Material {
-        guard let matteActor else { return material(color) }
-        return id == matteActor || formationIDs[id] == matteActor ? matteWhite : matteBlack
+        guard let matteActors else { return material(tints[id] ?? color) }
+        return matteActors.contains(id) ? matteWhite : matteBlack
     }
 
     private func material(_ color: RGB) -> SimpleMaterial {
@@ -203,7 +209,7 @@ import RealityKit
             child.removeFromParent()
         }
         let palette = look.palette
-        let groundSurface: any RealityKit.Material = matteActor == nil ? material(palette.ground) : matteBlack
+        let groundSurface: any RealityKit.Material = matteActors == nil ? material(palette.ground) : matteBlack
         let ground = ModelEntity(mesh: .generatePlane(width: 200, depth: 200), materials: [groundSurface])
         environment.addChild(ground)
         for light in palette.lights {

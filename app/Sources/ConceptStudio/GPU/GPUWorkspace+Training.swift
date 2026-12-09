@@ -65,34 +65,32 @@ extension GPUWorkspace {
         captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil,
         regularizationCaptioning: (@MainActor ([String]) throws -> RegularizationCaptioning)? = nil
     ) async {
-        await perform {
+        guard await reviewSelectedTrainingLicence() else { return }
+        if await queueTrainingSwap(datasetRepo: datasetRepo, output: output, captureLocal: captureLocal) { return }
+        await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU first, then return here.")
             }
+            let origin = self.projectFolder
+            let revisionAtStart = self.agentStartRevision
+            let dataset = self.nextTrainingID
             let cap = self.runBudget
             guard cap.isFinite, cap > 0 else {
                 throw StudioError.message("Choose a positive budget for this training run before preparing its inputs.")
             }
-            try self.checkModelDownloadsWithoutHubToken()
-            let baseline = self.estimatedPodCost
+            let preparationStart = self.estimatedPodCost
             let selectedTrainer = self.trainer, selectedModel = self.baseModel
-            try self.validateNextRunGuidance(containsVideo: self.trainingDatasetContainsVideo)
-            let plan = try await agent.plan()
-            try await self.verifyGPUMemory(agent, gpus: plan.train?.gpus ?? [], row: self.effectiveModelRow)
-            let servicesBeforeStart = try await self.requireServices(self.trainingServices, from: agent)
-            guard !servicesBeforeStart.contains(where: { $0.active && ($0.name.hasPrefix("trainer-")
-                    || $0.name.hasPrefix("generate-")) }) else {
-                throw StudioError.message("A training run is active. Stop it before starting another.")
-            }
+            let plan = try await self.preflightNewRun(agent)
             let captioning = try self.captioningForRegularization(regularizationCaptioning)
             if captioning?.usesPodCaptionServer == true,
                let reason = self.serviceUnavailableReason("vllm") { throw StudioError.message(reason) }
-            let local = try await self.currentLocalDataset(capture: captureLocal)
+            let local = try await self.trainingInputsForCompute(run: dataset, capture: captureLocal)
             defer { local?.remove() }
-            guard self.trainer == selectedTrainer, self.baseModel == selectedModel else {
-                throw StudioError.message("The training model changed during input preparation. "
-                    + "Check the selected model and start again; no training was submitted.")
-            }
+            try self.verifyPreparedModel(trainer: selectedTrainer, model: selectedModel)
+            let computeJob = try await self.admitComputeTraining(datasetRepo, output: output, local: local, id: dataset)
+            defer { self.finishComputePreparation(computeJob) }
+            let previous = self.computeJobs?.records.first { $0.id == computeJob }?.baseline
+            let baseline = min(preparationStart, previous ?? preparationStart)
             let repeated = self.publishedRepeatRun
             let repo = repeated?.datasetRepo ?? datasetRepo
             let revision = repeated.map(\.datasetRevision)
@@ -107,7 +105,7 @@ extension GPUWorkspace {
             let reportGroupID: String? = if self.reportUnavailableReason(selectedTrainer) == nil {
                 try await self.prepareTrainingReport()
             } else { nil }
-            let dataset = "concept-" + UUID().uuidString.prefix(12).lowercased()
+            try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
             var params = self.trainingParams(dataset: dataset, inputFacts: inputFacts, items: items)
             self.plan = plan
             params = self.admitNewRun(
@@ -118,10 +116,9 @@ extension GPUWorkspace {
             let destination = self.result?.destination ?? .download
             var trainerStartAttempted = false
             defer { if !trainerStartAttempted { self.finishFailedPreparation() } }
+            try await self.requireJobProtection(computeJob, remoteID: dataset)
             try await self.installTrainingDataset(local, repo: repo, revision: revision, name: dataset, agent: agent)
-            if let initialization {
-                params["initialization"] = try await .object(initialization.upload(to: agent))
-            }
+            if let initialization { params["initialization"] = try await .object(initialization.upload(to: agent)) }
             params = try await self.captionedRegularization(params, plan: plan, captioning: captioning, agent: agent)
             try await self.prepareCaptionServerForTraining(agent, plan: plan)
             self.historyRunID = self.runID
@@ -129,22 +126,77 @@ extension GPUWorkspace {
             let startParams = try await self.paramsWithFreshHubToken(params, service: service, agent: agent)
             try Task.checkCancellation()
             try self.checkCurrentRunBudget()
+            try self.verifyTrainingOrigin(origin, revision: revisionAtStart)
             trainerStartAttempted = true
-            try await agent.start("trainer-\(selectedTrainer)", gpus: plan.train?.gpus ?? [], params: startParams)
+            try await self.startComputeService(
+                service,
+                agent: agent,
+                gpus: plan.train?.gpus ?? [],
+                params: startParams,
+                job: computeJob
+            )
+            try self.confirmTrainerStart(revision: revisionAtStart, job: computeJob)
             self.persist(); self.persistResult()
             await self.recordNewTrainingRun(
                 agent, datasetRepo: local == nil ? repo : "", params: params, localInputDigest: local?.digest
             )
-            let services = try await agent.services()
-            self.updateServiceState(services)
-            if self.serviceUnavailableReason("tensorboard") == nil,
-               !services.contains(where: { $0.name == "tensorboard" && $0.active }) {
-                try await agent.start("tensorboard", gpus: [], params: ["logdir": .string("/workspace/runs")])
-            }
+            try await self.startRunMonitor(agent)
             self.trainingState = "running"
             self.lastActivity = Date()
             self.message = self.trainingStartedMessage(destination, output: output)
         }
+    }
+
+    private func queueTrainingSwap(
+        datasetRepo: String,
+        output: HubDestination,
+        captureLocal: (@MainActor () async throws -> LocalTrainingDataset)?
+    ) async -> Bool {
+        guard needsTrainingImageSwap else { return false }
+        do {
+            let local = try await currentLocalDataset(capture: captureLocal)
+            defer { local?.remove() }
+            _ = try await admitComputeTraining(datasetRepo, output: output, local: local, id: nextTrainingID)
+        } catch is ComputeJobWaiting { message = "Training queued in Compute." } catch {
+            failure = error.localizedDescription
+        }
+        return true
+    }
+
+    private func verifyPreparedModel(trainer: String, model: String) throws {
+        guard self.trainer == trainer, baseModel == model else {
+            throw StudioError.message("The training model changed during input preparation. "
+                + "Check the selected model and start again; no training was submitted.")
+        }
+    }
+
+    func confirmTrainerStart(revision: Int, job: UUID?) throws {
+        try requireCurrentAgentStart(revision)
+        result?.reportedAttempt = .started(billingDate())
+        try updateComputeJob(job, .submitted)
+    }
+
+    private func startRunMonitor(_ agent: any PodAgent) async throws {
+        let services = try await agent.services()
+        updateServiceState(services)
+        if serviceUnavailableReason("tensorboard") == nil,
+           !services.contains(where: { $0.name == "tensorboard" && $0.active }) {
+            try await agent.start("tensorboard", gpus: [], params: ["logdir": .string("/workspace/runs")])
+        }
+    }
+
+    private func preflightNewRun(_ agent: any PodAgent) async throws -> TrainingPlan {
+        try checkModelDownloadsWithoutHubToken()
+        try validateNextRunGuidance(containsVideo: trainingDatasetContainsVideo)
+        let plan = try await agent.plan()
+        try await verifyGPUMemory(agent, gpus: plan.train?.gpus ?? [], row: effectiveModelRow)
+        let servicesBeforeStart = try await requireServices(trainingServices, from: agent)
+        try confirmAvailableComputeServices(servicesBeforeStart)
+        guard !servicesBeforeStart.contains(where: { $0.active && ($0.name.hasPrefix("trainer-")
+                || $0.name.hasPrefix("generate-")) }) else {
+            throw StudioError.message("A training run is active. Stop it before starting another.")
+        }
+        return plan
     }
 
     private func validateTrainingSettings(local: Bool, repo: String, containsVideo: Bool, items: Int) throws {
@@ -369,7 +421,8 @@ extension GPUWorkspace {
 
     func startCaptioning() async -> Bool {
         var ready = false
-        await perform {
+        await perform(operation: .captioning) {
+            if self.podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU before starting its caption model.")
             }
@@ -472,13 +525,14 @@ extension GPUWorkspace {
 
     /// The models the caption server lists, or nil while it does not answer.
     private func servedCaptionModels() async throws -> [String]? {
+        if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
         guard let endpoint = captionEndpoint else {
             throw StudioError.message("The cloud GPU you caption with is stopped. Rent or start one first.")
         }
         var request = URLRequest(url: endpoint.appendingPathComponent("models"), timeoutInterval: 15)
         request.setValue("Bearer \(agentToken)", forHTTPHeaderField: "Authorization")
         do {
-            let response = try await transport.send(request)
+            let response = try await serviceTransport(transport).send(request)
             if [401, 403].contains(response.status) {
                 throw StudioError.message("This cloud GPU rejected its captioning key. Stop it and rent a new one.")
             }

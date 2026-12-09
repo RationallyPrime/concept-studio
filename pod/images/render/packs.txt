@@ -1,0 +1,11 @@
+# directory relative to /opt/ComfyUI|GitHub repository|commit
+.|Comfy-Org/ComfyUI|4fcb66254e833ef1f22a81f8bcdd033b57579618
+custom_nodes/ComfyUI-KJNodes|kijai/ComfyUI-KJNodes|3775437db9f8ab0cca54d1afc79d589a9a27feb7
+custom_nodes/rgthree-comfy|rgthree/rgthree-comfy|bc48c6aaeca87bedbc14245d89f9bc6be37a630e
+custom_nodes/ComfyUI-Licon-H3-INT8-Backend|liconstudio/ComfyUI-Licon-H3-INT8-Backend|a3f03b7563f2c86c84df76c150ecd7b55164cd56
+custom_nodes/ComfyUI-MiniMaxH3Mod|Luisacaotica/ComfyUI-MiniMaxH3Mod|54f93eb6569fe35c9303e9bceb1c8b66c5722bbf
+custom_nodes/ComfyUI-RefPacks|BExplains/ComfyUI-RefPacks|52a716818e78380324131c9ec09791e545710025
+custom_nodes/ComfyUI-MiniMax-H3-RefPacks|BExplains/ComfyUI-MiniMax-H3-RefPacks|0a53e5f5c74211c5e0346719af8e441e0864374f
+custom_nodes/comfyui_nvidia_rtx_nodes|Comfy-Org/ComfyUI_Nvidia_VFX_Nodes|38d790ded00650681fa3645362efe28c8560cf40
+custom_nodes/comfyui-lora-manager|willmiao/ComfyUI-Lora-Manager|11a728659149121ee20c953d7db21b9175f049eb
+custom_nodes/ComfyUI-VideoHelperSuite|Kosinkadink/ComfyUI-VideoHelperSuite|775ae691ecbab6a6d09a2c186f95d130cf8a10d3

@@ -5,7 +5,8 @@ import Testing
 
 private actor ImageChoiceTransport: HTTPTransport {
     private var stopped = false
-    private(set) var createdImages: [String] = []
+    private var podName: String?
+    private(set) var createdTemplates: [String] = []
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let url = try #require(request.url)
@@ -21,16 +22,25 @@ private actor ImageChoiceTransport: HTTPTransport {
         } else if url.path().contains("account/secrets") {
             // Credentials are stored as account secrets before the pod is created (POD-SPEC §1).
             body = request.httpMethod == "GET" ? #"{"secrets":[]}"# : #"{"id":"secret","name":"secret"}"#
+        } else if url.path() == "/v2/pods", request.httpMethod == "GET" {
+            let records = podName == nil ? "" : pod
+            body = "{\"pods\":[\(records)],\"pagination\":{\"hasNextPage\":false}}"
         } else {
             if url.path() == "/v2/pods", request.httpMethod == "POST" {
                 let payload = try JSONValue(parsing: #require(request.httpBody)).objectValue
-                try createdImages.append(#require(payload?["image"]?.stringValue))
+                podName = payload?["name"]?.stringValue
+                try createdTemplates.append(#require(payload?["templateId"]?.stringValue))
             }
             if url.path().hasSuffix("action") { stopped = true }
-            body = "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
-                + "\"gpu\":{\"count\":1}}"
+            body = pod
         }
         return HTTPResponse(status: 200, body: Data(body.utf8))
+    }
+
+    private var pod: String {
+        let name = podName.map { JSONValue.string($0).pythonDumps() } ?? "null"
+        return "{\"id\":\"test\",\"name\":\(name),\"status\":\"\(stopped ? "EXITED" : "RUNNING")\","
+            + "\"cost\":1,\"cloud\":\"SECURE\",\"gpu\":{\"count\":1,\"id\":\"test\"}}"
     }
 }
 
@@ -41,7 +51,7 @@ struct StudioSessionTests {
         arguments: [nil, "", " \n\t", "ghcr.io/example/custom-{trainer}:chosen"] as [String?],
         ["aitoolkit", "ltx", "musubi"]
     )
-    func savedTrainingImageReachesTheSelectedTrainer(saved: String?, trainer: String) async throws {
+    func staleSavedTrainingImageIsIgnoredInFavorOfVettedDefault(saved: String?, trainer: String) async throws {
         let suite = "StudioSessionTests." + UUID().uuidString
         let preferences = try #require(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -51,21 +61,18 @@ struct StudioSessionTests {
         session.gpu = GPUWorkspace(
             demoMode: false, transport: transport, preferences: preferences, saveAgentToken: { _, _ in }
         )
-        try session.gpu.configure(runpodKey: "fake", hubToken: "fake", imageName: session.podImageName)
+        try session.gpu.configure(runpodKey: "fake", hubToken: "fake", imageName: saved ?? "")
         session.gpu.trainer = trainer
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let expected = if let saved, !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            saved.replacingOccurrences(of: "{trainer}", with: trainer)
-        } else {
-            "ghcr.io/rationallyprime/concept-captioner-pod-\(trainer):v0.3.16-20261025"
-        }
-        #expect(await transport.createdImages == [expected])
+        let expected = try PodTemplates.id(trainer: trainer, captioning: false)
+        #expect(await transport.createdTemplates == [expected])
+        #expect(session.podImageName.isEmpty)
+        #expect(preferences.string(forKey: "podImage") == nil)
+        #expect(session.advancedAccountOverrides.allSatisfy { !$0.contains("Training image") })
         await session.gpu.stopEverything()
     }
 
-    /// The Captioning screen's rental, and any rental while a caption model is kept on GPU 0 during training,
-    /// carries the caption server; other rentals get the trainer's image without it.
     @Test(arguments: [(true, false), (false, true), (false, false)])
     func captionServerRentalsTakeTheCaptioningImage(fromCaptioning: Bool, keepCaptionModel: Bool) async throws {
         let suite = "StudioSessionTests." + UUID().uuidString
@@ -82,12 +89,10 @@ struct StudioSessionTests {
         session.gpu.keepCaptionServer = keepCaptionModel
         await session.gpu.refreshOffers()
         await session.gpu.rent()
-        let slim = "ghcr.io/rationallyprime/concept-captioner-pod-musubi:v0.3.16-20261025"
-        let captioning = slim + GPUWorkspace.captioningTagSuffix
-        #expect(await transport.createdImages == [fromCaptioning || keepCaptionModel ? captioning : slim])
-        // The selected purpose stays visible after rental and applies to the next one.
+        let expected = fromCaptioning || keepCaptionModel ? "3d94upgm8m" : "46xgozw8p8"
+        #expect(await transport.createdTemplates == [expected])
         #expect(session.gpu.rentsCaptionServer == fromCaptioning)
-        #expect(session.gpu.podImage == (fromCaptioning || keepCaptionModel ? captioning : slim))
+        #expect(try session.gpu.podTemplateID == expected)
         await session.gpu.stopEverything()
 
         session.gpu.updateServiceState([AgentService(
@@ -98,67 +103,33 @@ struct StudioSessionTests {
         #expect(session.gpu.captionServerInstalled)
     }
 
-    @Test(arguments: [
-        ("ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.1.0-verify20261010", ""),
-        ("ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.2.3-clean-20261011", ""),
-        (
-            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.2.3-clean-20261011",
-            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.2.3-clean-20261011"
-        ),
-        (
-            "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.2.3 extra",
-            "ghcr.io/rationallyprime/concept-captioner-pod-{trainer}:v0.2.3 extra"
-        ),
-        ("ghcr.io/example/custom-{trainer}:chosen", "ghcr.io/example/custom-{trainer}:chosen"),
-    ])
-    func previouslySavedDefaultImageBecomesAutomaticOnce(saved: String, loaded: String) throws {
-        let suite = "StudioSessionTests." + UUID().uuidString
-        let preferences = try #require(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
-        preferences.set(saved, forKey: "podImage")
-        let session = StudioSession(preferences: preferences)
-        #expect(session.podImageName == loaded)
-        #expect(preferences.string(forKey: "podImage") == loaded)
-        // After the one-time migration a deliberately entered default is kept.
-        session.podImageName = StudioSession.defaultPodImageName
-        session.rememberChoices()
-        #expect(StudioSession(preferences: preferences).podImageName == StudioSession.defaultPodImageName)
+    @Test func vettedPodImageValidationAllowsOnlyOfficialPrefix() {
+        #expect(StudioSession.isVettedPodImage(
+            "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.6.0-20261130"
+        ))
+        #expect(StudioSession.isVettedPodImage(
+            "ghcr.io/rationallyprime/concept-captioner-pod-ltx:v0.6.0-captioning"
+        ))
+        #expect(!StudioSession.isVettedPodImage(nil))
+        #expect(!StudioSession.isVettedPodImage(""))
+        #expect(!StudioSession.isVettedPodImage("ghcr.io/example/custom-aitoolkit:v1"))
+        #expect(!StudioSession.isVettedPodImage("ghcr.io/rationallyprime/concept-captioner-pod-evil/sub:v1"))
+        #expect(!StudioSession.isVettedPodImage("ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v1 extra"))
     }
 
-    @Test(arguments: ["", " \n\t", "ghcr.io/example/custom:chosen"])
-    func changedTrainingImageIsRememberedImmediately(_ changed: String) throws {
-        let suite = "StudioSessionTests." + UUID().uuidString
-        let preferences = try #require(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
-        preferences.set("ghcr.io/example/previous:chosen", forKey: "podImage")
-        let session = StudioSession(preferences: preferences)
-        session.podImageName = changed
-        session.rememberChoices()
-        let loaded = StudioSession(preferences: preferences)
-        #expect(session.podImageName == loaded.podImageName)
-        #expect(preferences.string(forKey: "podImage") == session.podImageName)
-        if changed.isEmpty {
-            #expect(session.podImageName.isEmpty)
-            #expect(preferences.string(forKey: "podImage") == "")
-        } else {
-            #expect(session.podImageName == changed)
-        }
-    }
-
-    @Test func startupRecoveryOnlyRoutesKnownRunningMetadata() throws {
-        #expect(!StudioSession.startupNeedsPodRecovery(nil))
-        for status in ["RUNNING", "STARTING", "EXITED", "ERROR", "TERMINATED"] {
-            let saved = SavedPod(
-                pod: RentedPod(id: "test-pod", status: status, cost: 1, gpu: .init(count: 1)),
-                started: Date(),
-                hourlyRate: 1,
-                budget: 10,
-                trainer: "aitoolkit",
-                runID: ""
-            )
-            let data = try JSONEncoder().encode(saved)
-            #expect(StudioSession.startupNeedsPodRecovery(data) == ["RUNNING", "STARTING"].contains(status))
-        }
+    @Test func startupDiscoversTrainingGPUWithoutSavedMetadata() async throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: prefs, secrets: MemorySecretStore(["runpod": "key"]))
+        let transport = UnreachableAgentTransport(agentAvailable: true)
+        await transport
+            .list([#"{"id":"test","name":"ConceptStudio-training","status":"RUNNING","cost":1,"gpu":{"count":1}}"#])
+        session.gpu = makeWorkspace(transport, prefs)
+        session.restoreStartupComputer()
+        try await waitUntil { session.gpu.hasRunningPod }
+        #expect(session.gpu.pod?.id == "test")
+        #expect(session.compute.store.records.training?.runpodKey == SavedPod.fingerprint("key"))
+        session.gpu.monitorTask?.cancel()
     }
 
     @Test func demoCompletesNineScreensWithoutCredentials() async throws {

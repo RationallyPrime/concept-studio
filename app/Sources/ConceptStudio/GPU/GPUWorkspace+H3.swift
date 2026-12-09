@@ -128,6 +128,11 @@ extension GPUWorkspace {
     }
 
     /// The smallest GPU memory, in decimal GB, the selected model's computer must offer.
+    /// The rented GPU's memory from the price list when it lists that type, else the floor it was rented for.
+    var rentedGPUMemoryGB: Int {
+        pod?.gpu.id.flatMap { id in offers.first { $0.gpuID == id }?.memory } ?? requiredGPUMemoryGB
+    }
+
     var requiredGPUMemoryGB: Int {
         rentsCaptionServer ? captionMemoryGB : effectiveModelRow.gpu.minVRAMGB
     }
@@ -182,26 +187,11 @@ extension GPUWorkspace {
         return options
     }
 
-    /// What the picker tells the person about the selected model before they train it.
-    struct TrainingModelDisclosure: Equatable {
-        let notice: String
-        let licenseName: String
-        let licenseURL: String
-        let download: String
-    }
-
-    /// The selected model's licence notice and the size of its first download, for a model whose notice is on.
-    /// Nil for the others, which lay out as a bare picker.
-    var trainingModelDisclosure: TrainingModelDisclosure? {
-        guard let row = exactModelRow, row.license.showNotice else { return nil }
-        return TrainingModelDisclosure(
-            notice: row.license.notice, licenseName: row.license.name, licenseURL: row.license.url,
-            download: row.recipeStatus == .unverified
-                ? "Repository files total about \(String(format: "%.1f", row.source.firstDownloadGB)) GB. "
-                + row.source.downloadNote
-                : "The first run downloads about \(String(format: "%.1f", row.source.firstDownloadGB)) GB "
-                + "of model files to the cloud GPU."
-        )
+    /// A known model keeps its licence even when typed into the custom starting-model field.
+    var selectedLicenceRow: ModelRow? {
+        if let exactModelRow { return exactModelRow }
+        guard let row = modelTable.row(modelRef: baseModel), row.firstUseLicence != nil else { return nil }
+        return row
     }
 
     /// Why a comparison cannot use `frames` for this run, or nil when it can. A model without preview
@@ -262,13 +252,14 @@ extension GPUWorkspace {
     }
 
     private func chooseTrainingPair(_ neededRow: ModelRow) {
-        guard !hasRunningPod || trainer == neededRow.trainer else {
+        guard !hasRunningPod || isProductionLease || trainer == neededRow.trainer else {
             message = "This cloud GPU has a different trainer. Stop and remove it before choosing this model."
             return
         }
         // The rental filter used the current model's GPU floor; a running computer may not meet a higher one.
         // Rows that verify memory on the pod check the actual GPU before training instead.
-        guard !hasRunningPod || neededRow.gpu.verifyOnPod || neededRow.gpu.minVRAMGB <= requiredGPUMemoryGB else {
+        guard !hasRunningPod || isProductionLease || neededRow.gpu.verifyOnPod || neededRow.gpu
+            .minVRAMGB <= rentedGPUMemoryGB else {
             message = "\(neededRow.shortName) needs at least \(neededRow.gpu.minVRAMGB) GB of graphics memory "
                 + "on each GPU, more than the rented GPU has. Stop and remove it before choosing this model."
             return

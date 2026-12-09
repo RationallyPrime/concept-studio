@@ -8,19 +8,22 @@ public struct SceneFrame: Sendable, Equatable {
     public var canvas: ShotCanvas
     public var camera: CameraFrame // field of view for the canvas aspect
     public var entities: [EntityFrame] // document order
+    public var plate: LocationPlate? // the plate the shot is blocked over
 
     public init(
         index: Int? = nil,
         time: Double,
         canvas: ShotCanvas,
         camera: CameraFrame,
-        entities: [EntityFrame] = []
+        entities: [EntityFrame] = [],
+        plate: LocationPlate? = nil
     ) {
         self.index = index
         self.time = time
         self.canvas = canvas
         self.camera = camera
         self.entities = entities
+        self.plate = plate
     }
 }
 
@@ -31,8 +34,8 @@ public struct CameraFrame: Sendable, Equatable {
     public var focusDistance: Double?
     public var verticalFOV: Double // radians
 
-    static let near = 0.05
-    static let far = 500.0
+    public static let near = 0.05
+    public static let far = 500.0
 
     public init(
         position: Vec3,
@@ -138,7 +141,15 @@ public struct EntityFrame: Sendable, Equatable {
     public var keypoints: [Keypoint] // COCO-18 world positions; empty unless rig == .person
     public var bounds: Box3
     public var formationID: EntityID? // only while a named member is in formation
+    public var isFormation: Bool // also true for a formation whose last member has departed
     public var formationPoses: [FormationPose]
+    public var setPiece: SetPiece? // set for a piece of the set
+
+    /// A piece of the set that the plate already shows: it hides stand-ins behind it, and guides show the plate
+    /// there instead of a grey box.
+    public var isInPlate: Bool {
+        setPiece?.inPlate ?? false
+    }
 
     public init(
         id: EntityID,
@@ -156,8 +167,11 @@ public struct EntityFrame: Sendable, Equatable {
         keypoints: [Keypoint] = [],
         bounds: Box3,
         formationID: EntityID? = nil,
-        formationPoses: [FormationPose] = []
+        isFormation: Bool = false,
+        formationPoses: [FormationPose] = [],
+        setPiece: SetPiece? = nil
     ) {
+        self.setPiece = setPiece
         self.id = id
         self.assetID = assetID
         self.name = name
@@ -173,6 +187,7 @@ public struct EntityFrame: Sendable, Equatable {
         self.keypoints = keypoints
         self.bounds = bounds
         self.formationID = formationID
+        self.isFormation = isFormation
         self.formationPoses = formationPoses
     }
 
@@ -184,7 +199,8 @@ public struct EntityFrame: Sendable, Equatable {
             assetID: entity.assetID,
             name: entity.name,
             label: entity.label,
-            isActor: asset.rig != .none || entity.label != nil,
+            isActor: entity.setPiece == nil
+                && (asset.rig != .none || entity.label != nil || asset.category == StudioAssets.creatures),
             position: state.position,
             heading: state.heading,
             gait: state.gait,
@@ -194,7 +210,8 @@ public struct EntityFrame: Sendable, Equatable {
             parts: body.parts,
             keypoints: body.keypoints,
             bounds: body.bounds,
-            formationID: state.formationID
+            formationID: state.formationID,
+            setPiece: entity.setPiece
         )
     }
 }

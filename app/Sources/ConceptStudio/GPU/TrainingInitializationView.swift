@@ -79,7 +79,6 @@ struct TrainingBudgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // In a column form, like every other field on these screens, so each field shows its label.
             Form {
                 if let cap = workspace.activeRunBudget {
                     LabeledContent("Current training run budget", value: StudioMoney.format(cap))
@@ -95,9 +94,8 @@ struct TrainingBudgetView: View {
                     .disabled((higherCap ?? 0) <= cap)
             }
             Text("The run budget includes input transfer, preparation, regularisation images and continued training. "
-                + "Reaching either this cap or the cloud GPU's cap stops the cloud GPU. Estimates exclude "
-                + "separately billed storage. Keep this Mac awake with the app open; closing its lid can suspend "
-                + "the checks.")
+                + "ConceptStudio tries to stop the GPU at whichever cap it reaches first. Estimates exclude "
+                + "separately billed storage. " + workspace.trainingBudgetProtectionNote)
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.budget, .gpu, .resume])

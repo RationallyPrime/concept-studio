@@ -10,7 +10,7 @@ public typealias MarkID = String
 public typealias TakeID = String
 
 public struct ShotsDocument: Codable, Sendable, Equatable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
     public var version: Int
     public var scenes: [PrevisScene]
 
@@ -26,8 +26,9 @@ public struct PrevisScene: Codable, Sendable, Equatable, Identifiable {
     public var revision: Int // bumped by the store on every edit except setPrompt
     public var lighting: LightingPreset
     public var entities: [PrevisEntity]
-    public var blocking: [BlockingTake] // v1: exactly one take, shared by the scene's shots
+    public var blocking: [BlockingTake] // one take shared by the scene's shots, until a shot gets its own
     public var shots: [Shot]
+    public var plates: [LocationPlate] // the location's plates; a shot names the one it is blocked over
 
     public init(
         id: SceneID,
@@ -36,7 +37,8 @@ public struct PrevisScene: Codable, Sendable, Equatable, Identifiable {
         lighting: LightingPreset,
         entities: [PrevisEntity] = [],
         blocking: [BlockingTake] = [],
-        shots: [Shot] = []
+        shots: [Shot] = [],
+        plates: [LocationPlate] = []
     ) {
         self.id = id
         self.name = name
@@ -45,6 +47,7 @@ public struct PrevisScene: Codable, Sendable, Equatable, Identifiable {
         self.entities = entities
         self.blocking = blocking
         self.shots = shots
+        self.plates = plates
     }
 
     /// One take, "Master", and one shot, "1A".
@@ -79,6 +82,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
     public var attachment: EntityAttachment? // rides the parent until its own first mark
     public var formation: Formation?
     public var formationSlot: FormationSlot?
+    public var setPiece: SetPiece? // a sized piece of the set; its asset is `set.<kind>`
+    public var referenceAssetSlug: String? // built reference asset bound to this entity
 
     public init(
         id: EntityID,
@@ -88,7 +93,9 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         placement: Placement,
         attachment: EntityAttachment? = nil,
         formation: Formation? = nil,
-        formationSlot: FormationSlot? = nil
+        formationSlot: FormationSlot? = nil,
+        setPiece: SetPiece? = nil,
+        referenceAssetSlug: String? = nil
     ) {
         self.id = id
         self.assetID = assetID
@@ -98,6 +105,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         self.attachment = attachment
         self.formation = formation
         self.formationSlot = formationSlot
+        self.setPiece = setPiece
+        self.referenceAssetSlug = referenceAssetSlug
     }
 }
 
@@ -217,6 +226,11 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var notes: ShotNotes
     public var prompt: ShotPrompt?
     public var results: [ShotResult] // reserved for later destinations; empty in v1
+    public var plateID: PlateID? // the plate this shot is blocked over; nil = the grey stage
+    public var keyCanvas: ShotCanvas? // the size of the key the image model makes; nil = the plate's, or the canvas
+    public var asks: [FramingAsk] // how much of each character the shot is meant to show
+    public var referenceAssetSlugs: [String] // shot-level reference assets (location, outfit, item, style, motion,
+    /// audio)
     public var duration: Double {
         Double(frameCount - 1) / Double(FrameGrid.fps)
     }
@@ -231,8 +245,16 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         guideFrames: [Int] = [],
         notes: ShotNotes,
         prompt: ShotPrompt? = nil,
-        results: [ShotResult] = []
+        results: [ShotResult] = [],
+        plateID: PlateID? = nil,
+        keyCanvas: ShotCanvas? = nil,
+        asks: [FramingAsk] = [],
+        referenceAssetSlugs: [String] = []
     ) {
+        self.plateID = plateID
+        self.keyCanvas = keyCanvas
+        self.asks = asks
+        self.referenceAssetSlugs = referenceAssetSlugs
         self.id = id
         self.name = name
         self.frameCount = frameCount

@@ -95,7 +95,7 @@ apply.
 | `preview` | `training_samples` (the launcher can sample during training), `still` (comparison may produce one still frame) and `video` (`min_frames`, `max_frames`, `choices`, `default_frames`; `null` for images only). Optional `generation`: the `steps` and `guidance_scale` a comparison starts with, for a model whose own differ from the generic 20 steps at guidance 4 (a distilled model run without CFG). |
 | `captions` | `image_profile`, `video_profile`, `profile_prefix` (a project caption profile starting with it selects this model) and `titles` (display names of this row's profiles). |
 | `selection.follows_project_profile` | The selection may move to the project's profile model when the project's caption profile changes. |
-| `license` | `id`, `name`, `url`, `notice`, `show_notice`. With `show_notice` the picker shows the notice, a link and the download size, and the pushed model card carries the licence. `id` is the Hub's licence identifier when the Hub lists one (the card says `license: <id>`); otherwise the card says `license: other` with `id` as `license_name`, which the Hub accepts only as lowercase letters, digits, `-` and `.`. |
+| `license` | `id`, `name`, `url`, `notice`, `show_notice`. With `show_notice` the picker shows the notice, a link and the download size, and the pushed model card carries the licence. Independently, an optional `show_before_first_use` of `true` keeps the licence visible with model choices and shows it before first use for training, reference building and render rental. `id` is the Hub's licence identifier when the Hub lists one (the card says `license: <id>`); otherwise the card says `license: other` with `id` as `license_name`, which the Hub accepts only as lowercase letters, digits, `-` and `.`. |
 | `usage_note` | Optional. A sentence about using a LoRA trained on this model, shown under the picker and in the model card's `## Use` section. |
 | `hooks` | Concern to hook name; an absent concern is the generic behaviour. |
 | `regularization` | Prior-preservation mode (`generate`, `folder`, `unsupported`), defaults and explanation for this row. See [Regularisation and REPA fields](#regularisation-and-repa-fields). |
@@ -257,6 +257,7 @@ prior-preservation mode. “Not possible” below describes those pins, not an i
 | `ltx-2.3` | ltx | not possible | Pinned trainer has no separate class/prior-preservation loss or class-loss weight. |
 | `ltx-2.5` | ltx | not possible | Pinned trainer has no separate class/prior-preservation loss or class-loss weight. |
 | `minimax-h3` | aitoolkit | offered | On; 16 stills, 28 generation steps, weight 1. Reuse stills for image or video training. |
+| `minimax-h3-image` | aitoolkit | own images only | Native AI Toolkit class loss; automatic generation is not connected for this row. |
 | `z-image` | aitoolkit | offered | On; 40 stills, 28 generation steps, weight 1. |
 | `qwen-image-2.1` | aitoolkit | offered | On; 40 stills, 40 generation steps, weight 1. |
 | `anima` | aitoolkit | own images only | Native AI Toolkit class loss; automatic generation is not connected for this row. |

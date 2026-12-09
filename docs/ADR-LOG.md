@@ -31,6 +31,7 @@ record repairs without erasing that snapshot or changing the accepted decision t
 | [ADR-0003](#adr-0003--money-safety-and-running-computers) | Price, budget, idle, quit, stop, wake and reconciliation controls | Accepted |
 | [ADR-0004](#adr-0004--delivery-of-the-trained-lora) | Private publication or local delivery, with result preservation | Accepted |
 | [ADR-0005](#adr-0005--sandbox-compatibility-and-callback-lifetime) | Sandbox-compatible architecture and bounded sign-in listeners | Accepted |
+| [ADR-0007](#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry) | H3 licence handled by a second render model and the terms; the spending guard is a convenience; anonymous telemetry to Logfire | Accepted |
 
 ## ADR-0001 — Project files and custom skills
 
@@ -101,6 +102,13 @@ cancelled runs clear that preview; only a validated completed caption is saved. 
 confirmed native sign-in and live captioning with ChatGPT and OpenRouter. The remaining
 in-app plan-usage/allowance display is still a requirement; this repair does not close it.
 
+**API boundary check, 2026-11-30:** OpenAI Sign in with ChatGPT (SIWC) OAuth
+(`chatgpt.tokens.use.direct`) provides no documented remaining-allowance endpoint (only OIDC
+discovery at `auth.openai.com`, `GET /v1/models`, and `POST /v1/responses`), and OpenAI directs
+apps not to call internal `chatgpt.com/backend-api` routes. The `Manage usage` link
+(`https://chatgpt.com/settings/usage`) and reactive `subscription_sharing_usage_limit_exceeded`
+handling remain the supported path.
+
 ## ADR-0003 — Money safety and running computers
 
 **Status: Accepted. Decision date: 2026-10-11.**
@@ -132,6 +140,56 @@ These guards run on the Mac; they do not enforce limits while the app is absent 
 asleep. The spend figure excludes separately billed saved storage. Existing tests cover the
 guard logic, and native provider stop/readback has live evidence; physical sleep behavior,
 automatic budget expiry and missing-record discovery at actual launch are not live-verified.
+
+**Pod-side watchdog follow-up, 2026-11-30 (v0.6.0, owner-approved reversal of 2026-10-11 "no pod
+self-stop"):** On 2026-11-30 the owner explicitly reversed the earlier "no self-stop on the pod"
+operational rule so spending caps and idle stops stay enforced even when the Mac sleeps or
+ConceptStudio closes, while keeping Mac-side guards active as a fallback. `podagent`
+([watchdog.py](../pod/agent/src/podagent/watchdog.py)) and `ConceptStudio`
+([PodWatchdog.swift](../app/Sources/ConceptStudio/GPU/PodWatchdog.swift),
+[GPUWorkspace+Watchdog.swift](../app/Sources/ConceptStudio/GPU/GPUWorkspace+Watchdog.swift))
+implement `GET`/`PUT`/`DELETE /watchdog` (advertised via `GET /health` `"watchdog": true` and
+`"watchdog_pod_key": bool`) under three locked owner decisions:
+
+- **T1 (Pod-scoped key preference & Secure Cloud / vetted-image trust boundary):** `podagent`
+  captures any pod-scoped `RUNPOD_API_KEY` from its startup environment into process memory (still
+  stripping `RUNPOD_API_KEY` from all child process envs) and prefers that `pod_env` key
+  (`stop_credential_source = "pod_env"`), avoiding client key transmission when present. Otherwise,
+  ConceptStudio transmits the user's RunPod key via `PUT /watchdog` **only** after live provider
+  verification confirms the pod belongs to the active key, runs on **Secure Cloud**, and runs a
+  vetted `ghcr.io/rationallyprime/concept-captioner-pod-*` image (using a no-redirect HTTP
+  transport that refuses 307/308 redirects, omitting the key on live updates, and never baking it
+  into pod creation `env`). On the pod, keys stay strictly in process memory (scrubbed from logs,
+  responses, errors, telemetry, disk and child env; never held across awaits; bound to
+  `RUNPOD_POD_ID` in production with `400 pod_id_mismatch`), and self-stop is pinned to RunPod
+  REST v2 `POST https://api.runpod.io/v2/pods/{pod_id}/action` (`{"action":"stop"}`, preserving
+  disk) with bounded-backoff retries until RunPod returns the matching pod in state `EXITED`.
+  Both the Mac and podctl verify the provider-reported image before sending an account key.
+  The destination is the pod agent's HTTPS proxy on port 8800. Community
+  Cloud, unknown-cloud and non-vetted-image pods never receive a client key and arm for local
+  service shutdown only while the Mac owns pod-level stop.
+- **T2 (Offline completion & disk custody):** When training finishes while ConceptStudio is closed
+  or the Mac is asleep, the pod watchdog stops the pod after its idle limit and preserves the
+  finished LoRA on the pod's persistent disk or network volume until the user reconnects (while
+  ConceptStudio is open, it renews the unsettled-output hold each monitor cycle. Loss of the Mac
+  stops those renewals. The agent counts idle time after active work finishes. Hard spending caps always evaluate
+  before supervisor locks, bound graceful shutdown, reject new starts with `409 watchdog_triggered`,
+  and override idle/custody holds). Recovered output custody persists through stopping, restarting
+  and parking the disk until the user confirms that the outputs were saved or authorizes discarding them.
+- **T3 (Pre-built vetted GHCR images only):** Custom training container image overrides and UI are
+  removed; ConceptStudio exclusively launches and trusts its pre-built vetted
+  `ghcr.io/rationallyprime/concept-captioner-pod-*` images.
+
+The owner also confirmed that a lower rental cap set with podctl applies on both the GPU
+and the Mac. The pod keeps the rental ceiling and the active run ceiling separately and
+enforces the lower amount. The Mac saves an observed rental decrease. Finishing a run
+releases its run ceiling. Only an explicit rental increase can raise the rental ceiling.
+The agent matches a completion to the run ID that installed the limit. A Mac recovering a
+rental preserves the existing run limit and accounts for it locally.
+
+Covered by automated Swift/Python suites and cross-language wire-contract verification; live Secure
+Cloud self-stop awaits rebuilding pod images with the updated agent and running a bounded GPU
+check.
 
 ## ADR-0004 — Delivery of the trained LoRA
 
@@ -191,3 +249,58 @@ do not prove signed sandbox behavior or an elapsed live timeout. The
 [distribution acceptance limits](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance)
 remain open. Signing work is deferred at the owner's request; the architectural decision
 remains in force.
+
+### Clarification, 2026-12-09
+
+- **Summary with owner quotation.** [BETA-PLAN](../app/docs/BETA-PLAN.md) put this question to
+  the owner: Apple does not accept Sparkle in Mac App Store apps, and Sparkle installs updates
+  with its own helper programs inside the app bundle, so may it ship? The recommendation read:
+  "allow Sparkle in the Developer ID build only, behind a build flag in one file, so an App
+  Store build leaves it out; record that in ADR-0005 as a clarification." The owner answered
+  "Recommendation on all five". *(Owner decision, 2026-12-09.)*
+
+The decision above is unchanged: the app stays sandboxed, its own code starts no process, and
+a build without Sparkle must remain possible so the Mac App Store stays an option.
+
+## ADR-0006 — Production platform: projects, scenes, Cast & World and one Compute
+
+**Status: Accepted. Decision date: 2026-12-05.**
+
+### Decision (verbatim)
+
+- **Summary.** Redesign shape (answers chosen in the design round): sidebar with two groups ("Make a scene", "Train an adapter", nine steps intact and scoped to the adapter, adapters in a cross-project library); combined Shot page (takes lead, inspector, separate full-window Take review); Take review and the Scene viewer on a dark viewing surface, everything else light; grease-pencil chosen mark. *(Owner decision, 2026-12-05.)*
+- **Summary with quotations.** On Compute: the owner answered "Recommendation" to the recommendation "keep the journey's steps and have GPU pods and Monitor open the Compute view filtered to that training job". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotations.** On the name: "If you can think of a better name than Cast & Culture be my guest to change that", then "Cast & World works, go ahead". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On projects and scenes: "Sorry, but the design has to be that we organise by reusable assets which means either multiple scenes per project or rethinking how assets interact with a project. I'd honestly recommend projects and scenes being separate and you pick a project for each new scene you start." *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On the two build questions put to him (ship one-pod Compute with explicit pod swaps in P2 before a combined image in P6; qualify an H3Forge revision for masked repairs and bring that exact pin change for approval): "go with recommended on both". *(Owner decision, 2026-12-05.)*
+- **Summary with owner quotation.** On bringing material from pre-redesign adapter folders into productions (the plan's open decision 1; a built legacy importer copied reference builds, Shots planning and Cockpit renders into a production): "drop the legacy importer". Production projects start fresh; old folders keep opening as adapter journeys and are not changed. *(Owner decision, 2026-12-06.)*
+- **Summary with owner quotations.** On where the render node code lives: told that the app's render pod boots the private pod kit, which installs ComfyUI-H3Forge and the ClipLoops cockpit pack from outside this repository, the owner said "So we need to port all relevant code from both H3 Forge and Prime Studios to our concept studio repository". Asked "After the port, should concept-studio be the only place this node code gets changed?", he answered "Yes, one home". This repository becomes the only place that node code changes; the originals are frozen with a pointer here. *(Owner decision, 2026-12-07.)*
+
+### Implementation snapshot
+
+P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
+
+## ADR-0007 — Sharing the app: licences, the spending guard and telemetry
+
+**Status: Accepted. Decision date: 2026-12-08.**
+
+### Decision (verbatim)
+
+- **Owner quotation.** On the MiniMax H3 licence, which excludes the EU, the UK, South Korea and the USA: "We will add rendering support for at least one model other than H3 with a more permissive licence where anyone is allowed non-commercial use, stick a warning/notice about the H3 license in the ToS saying the user is responsible for their own actions and not us and call it a fine day." *(Owner decision, 2026-12-08.)*
+- **Owner quotation.** On the spending guard (ADR-0003): "I also want us to be very clear that we are offering a convenience to the user, not a guarantee. We don't control the RunPod backend, the users network connection or can guarantee they configure the spending parameters in a way that matches their intent. Accordingly, the threshold to clear before launching is not a 100% certainty it will work under any and all circumstances." *(Owner decision, 2026-12-08.)*
+- **Owner quotation.** On knowing what testers hit: "Wire up anon usage and crash data that goes to logfire through OTel!" *(Owner decision, 2026-12-08.)*
+- **Summary with owner quotations.** On automatic updates: told that the app has no update mechanism, the owner asked "How hard is it to add Sparkle?" and answered "Yes, plan it" to planning Sparkle, telemetry and the terms together. Planning is approved; adopting Sparkle waits on the ADR-0005 question below. *(Owner decision, 2026-12-08.)*
+
+- **Summary with owner quotation.** On the plan's five open questions, each of which carried a recommendation, the owner answered "Recommendation on all five". That decides: (1) telemetry is on by default for the beta, the switch is shown on the first-launch sheet, nothing is sent before the user presses Continue, and the default is decided again before a public release; (2) Sparkle ships in the Developer ID build only, behind a build flag (recorded under ADR-0005); (3) the update feed is on GitHub Releases in this repository; (5) the terms are accepted on a single first-launch sheet, shown again only when the terms change. *(Owner decision, 2026-12-09.)*
+- **Summary with owner quotation.** On question 4, the Logfire project: the plan recommended a new project used for nothing else. In the same message the owner linked his existing `concept-studio` project, which is in Logfire's US region, and wrote "one already exists". The region is thereby settled: app telemetry is stored in the US and the privacy text says so. Whether app telemetry shares that project with the owner's own pod traces or gets its own is put to him once more, because the two statements point in different directions. No code depends on the answer; the project is chosen by the token given to a release build. *(Owner statement, 2026-12-09.)*
+- **Summary with owner quotation.** On the second render model: shown the open-weight candidates with their licence terms, audio, keyframe control and adapter training, and a recommendation of LTX-2.5 with Wan 2.2 as the alternative, the owner answered "LTX 2.5". LTX-2.5 is the render model added beside H3. *(Owner decision, 2026-12-09.)*
+
+### Implementation snapshot
+
+Nothing is built. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md): telemetry (B2), Sparkle (B1), terms and notices (B3), guard checks for the GPU session (B4), and the next step towards a second render model (B5).
+
+This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
+
+The second render model's build plan is [LTX-RENDER-PLAN](../app/docs/LTX-RENDER-PLAN.md); its scope and its four owner questions are proposals until he answers them.
+
+The Logfire project: after the trade-off was put to him once more, the owner wrote "And you may create the logfire token" (2026-12-09). He authorised a token and not a new project, and had pointed at his existing `concept-studio` project twice, so the write token was created there. App records are told apart from his pod traces by `service.name = concept-studio-app`. Moving to a project of its own later needs only a new token in a later build.

@@ -4,6 +4,9 @@ import Observation
 
 @MainActor @Observable
 final class GPUWorkspace {
+    @ObservationIgnored var computeJobs: ComputeJobList?
+    @ObservationIgnored var telemetry: StudioTelemetry = .shared
+    let billingDate: () -> Date
     let demoMode: Bool
     var offers: [GPUOffer] = []
     var volumes: [GPUVolume] = []
@@ -23,39 +26,88 @@ final class GPUWorkspace {
     var selectedVolume = ""
     @ObservationIgnored var hasLoadedVolumes = false
     var gpuCount = 1
-    /// The limit for the next rental. While a pod runs, `activeBudget` is the one enforced.
-    var budget = 10.0
-    /// The cap selected for the next training run; separate from the whole-computer rental cap.
+    static let defaultRentalBudget = 10.0
+    static let defaultIdleMinutes = 15
+    var budget = GPUWorkspace.defaultRentalBudget
     var runBudget = 10.0
-    var idleMinutes = 15 {
-        didSet { persist() }
+    var idleMinutes = GPUWorkspace.defaultIdleMinutes {
+        didSet {
+            let normalized = Self.normalizedIdleMinutes(idleMinutes)
+            if idleMinutes != normalized {
+                idleMinutes = normalized
+                return
+            }
+            persist()
+            if oldValue != idleMinutes { scheduleWatchdogSync() }
+        }
     }
 
-    /// The person's choice to keep the cloud GPU running however long it sits idle; the spending limit still applies.
     var keepsRunningWhenIdle = false {
-        didSet { persist() }
+        didSet {
+            persist()
+            if oldValue != keepsRunningWhenIdle { scheduleWatchdogSync() }
+        }
     }
 
     var pod: RentedPod? {
         didSet {
+            if oldValue?.id == pod?.id, oldValue?.mayBeBilling == true, pod?.mayBeBilling == false {
+                recordInterruptedTraining(at: billingDate())
+            }
             if oldValue?.id != pod?.id || oldValue?.isRunning != pod?.isRunning {
                 agentStartRevision += 1
                 agentReadyAt = nil
                 serviceInventory = nil
+                lastServiceReportAt = nil
                 plan = nil
+                agentSupportsWatchdog = false
+                agentHasPodEnvKey = false
+                agentSupportsRenewableOutputHold = false
+                agentSupportsScopedBudgets = false
+                agentHealthCheckedRevision = -1
+                watchdogStateSettledRevision = -1
+                watchdogSyncError = nil
+                watchdogNeedsIdleReset = false
+                watchdogSyncTask?.cancel()
+                watchdogSyncTask = nil
+                if oldValue?.id != pod?.id || pod?.isRunning == true || pod == nil {
+                    watchdogStatus = nil
+                    lastWatchdogTrigger = nil
+                    acknowledgedWatchdogKeyFingerprint = nil
+                }
+                if oldValue?.id != pod?.id || pod == nil {
+                    verifiedPodKeyFingerprint = nil
+                    verifiedPodCloud = nil
+                    verifiedPodImage = nil
+                }
             }
-            sleepGuard.hold(!demoMode && pod?.isRunning == true)
+            if let compute { compute.refreshAwake() } else { sleepGuard.hold(!demoMode && pod?.isRunning == true) }
             if oldValue?.id != pod?.id { (captionServerActive, captionServerInstalled) = (nil, true) }
             if pod?.isRunning == false { captionServerActive = false }
         }
     }
 
     var plan: TrainingPlan?
-    /// nil until the current start reports its installed tools.
+    var productionTemplate = PodTemplates.acceptedProduction
     var serviceInventory: [AgentService]?
-    /// The first authenticated agent response for this start. Image pulling and boot time are never idle time.
+    var lastServiceReportAt: Date?
     var agentReadyAt: Date?
     @ObservationIgnored var agentStartRevision = 0
+    var agentSupportsWatchdog = false
+    var agentHasPodEnvKey = false
+    var agentSupportsRenewableOutputHold = false
+    var agentSupportsScopedBudgets = false
+    @ObservationIgnored var agentHealthCheckedRevision = -1
+    @ObservationIgnored var watchdogStateSettledRevision = -1
+    var watchdogStatus: PodWatchdogStatus?
+    var lastWatchdogTrigger: PodWatchdogTrigger?
+    var watchdogSyncError: String?
+    @ObservationIgnored var watchdogNeedsIdleReset = false
+    @ObservationIgnored var watchdogSyncTask: Task<Void, Never>?
+    @ObservationIgnored var verifiedPodKeyFingerprint: String?
+    @ObservationIgnored var verifiedPodCloud: GPUCloud?
+    var verifiedPodImage: String?
+    @ObservationIgnored var acknowledgedWatchdogKeyFingerprint: String?
     /// nil until this computer's service list has been read; never inferred from the GPU count.
     var captionServerActive: Bool?
     var captionServerInstalled = true // false once the agent reports no caption server in this image
@@ -173,7 +225,7 @@ final class GPUWorkspace {
     }
 
     /// The pod agent's bearer (also its vLLM key). Set only by renting, restoring or reconciling.
-    private(set) var agentToken = ""
+    var agentToken = ""
     /// A failure the window alert should show even when the GPU screen is not open.
     var failure: String?
 
@@ -195,7 +247,8 @@ final class GPUWorkspace {
     var diagnosticsToken = ""
     @ObservationIgnored var imageName = ""
     @ObservationIgnored var sshPublicKey = ""
-    @ObservationIgnored var saved: SavedPod?
+    @ObservationIgnored weak var compute: ComputeService?
+    var saved: SavedPod?
     @ObservationIgnored var lastActivity = Date()
     /// The status line a failed refresh wrote; the next refresh that succeeds clears it.
     @ObservationIgnored var refreshFailureMessage: String?
@@ -207,12 +260,15 @@ final class GPUWorkspace {
     @ObservationIgnored var monitorTask: Task<Void, Never>?
     @ObservationIgnored var operationTask: Task<Void, Never>?
     @ObservationIgnored var refreshTask: Task<Void, Never>?
+    @ObservationIgnored var checkpointHubRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var checkpointHubRefresh: (runID: String, nextAttempt: Date, fingerprint: String?)?
     @ObservationIgnored var retrievalTask: Task<Void, Never>?
     @ObservationIgnored var lastAutomaticRetrieval = Date.distantPast
     /// Minimum gap between automatic retrieval attempts after one fails.
     @ObservationIgnored var automaticRetrievalInterval: TimeInterval = 60
     @ObservationIgnored var historyRunID: String?
     @ObservationIgnored var reconciled = false
+    var reconciledAccount: String?
 
     static let keptPodsKey = "ConceptStudio.keptPods"
     static let activePodKey = "ConceptStudio.activePod"
@@ -233,8 +289,10 @@ final class GPUWorkspace {
         downloader: any FileDownloading = URLSessionDownloader(),
         uploader: any FileUploading = URLSessionUploader(),
         keepAwake: SleepAssertion? = nil,
-        modelTable: ModelTable = .shared
+        modelTable: ModelTable = .shared,
+        billingDate: @escaping () -> Date = Date.init
     ) {
+        self.billingDate = billingDate
         self.demoMode = demoMode
         self.modelTable = modelTable
         let start = modelTable.defaultRow
@@ -273,32 +331,49 @@ final class GPUWorkspace {
             message = "Demo cloud GPUs are simulated. No account, network or money is used."
         }
     }
+}
 
+extension GPUWorkspace {
     func configure(
-        runpodKey: String, hubToken: String, diagnosticsToken: String = "", imageName: String,
+        runpodKey: String, hubToken: String, diagnosticsToken: String = "", imageName _: String = "",
         networkVolumeID: String? = nil, hubOAuthToken: (@Sendable () async throws -> String)? = nil,
         sshPublicKey: String = ""
     ) throws {
         guard !demoMode else { return }
         let publicKey = try PodSSH.publicKey(sshPublicKey)
+        let hadRunningPod = hasRunningPod
+        let previousKeyFingerprint = runpodKeyFingerprint
         provider = runpodKey.isEmpty ? nil : RunPodProvider(key: runpodKey, transport: transport)
+        let keyChanged = previousKeyFingerprint != runpodKeyFingerprint
+        if keyChanged {
+            reconciled = false
+            reconciledAccount = nil
+            watchdogStatus = nil
+            acknowledgedWatchdogKeyFingerprint = nil
+            verifiedPodKeyFingerprint = nil
+            verifiedPodCloud = nil
+            verifiedPodImage = nil
+        }
         self.hubToken = hubToken
         self.hubOAuthToken = hubOAuthToken
         self.diagnosticsToken = diagnosticsToken
-        self.imageName = imageName
+        imageName = ""
         self.sshPublicKey = publicKey
         if let networkVolumeID, !prefersNoSavedStorage { selectedVolume = networkVolumeID }
         if result == nil, let data = preferences.data(forKey: Self.pendingResultKey) {
             result = try? JSONDecoder().decode(TrainingResult.self, from: data)
             if let result, !RunArtifacts.validRunID(result.runID) { self.result = nil }
         }
-        if keptPods.isEmpty, let data = preferences.data(forKey: Self.keptPodsKey) {
+        if let compute, keptPods.isEmpty { keptPods = compute.store.records.disks }
+        if compute == nil, keptPods.isEmpty, let data = preferences.data(forKey: Self.keptPodsKey) {
             keptPods = (try? JSONDecoder().decode([SavedPod].self, from: data)) ?? []
         }
-        if pod == nil, let data = preferences.data(forKey: Self.activePodKey),
-           let previous = try? JSONDecoder().decode(SavedPod.self, from: data) {
+        let previous = compute?.store.records.training ?? (compute == nil ? preferences.data(forKey: Self.activePodKey)
+            .flatMap { try? JSONDecoder().decode(SavedPod.self, from: $0) } : nil)
+        if pod == nil, let previous {
             saved = previous
             pod = previous.pod
+            elapsedCost = estimatedPodCost
             agentReadyAt = previous.pod.isRunning ? previous.agentReadyAt : nil
             rentsCaptionServer = previous.rentsCaptionServer
             budget = previous.budget
@@ -306,11 +381,10 @@ final class GPUWorkspace {
             runID = previous.runID
             points = previous.points
             result = previous.result ?? result
-            // The loaded project record owns history. The global pod record owns billing
-            // and pending-output custody, including while Welcome or another project is open.
             generation = previous.generation
-            idleMinutes = previous.idleMinutes
+            idleMinutes = Self.normalizedIdleMinutes(previous.idleMinutes)
             keepsRunningWhenIdle = previous.keepsRunningWhenIdle
+            lastWatchdogTrigger = previous.lastWatchdogTrigger
             watch()
         }
         if provider != nil, !reconciled {
@@ -321,6 +395,9 @@ final class GPUWorkspace {
             agentToken = try readAgentToken("pod.\(pod.id)") ?? ""
             connectAgent(pod)
         }
+        if keyChanged, hadRunningPod, hasRunningPod, provider != nil {
+            Task { await self.refresh() }
+        }
     }
 
     /// Reads a pod's agent token from the Keychain; an unreadable token leaves the provider-level
@@ -329,72 +406,11 @@ final class GPUWorkspace {
         agentToken = (try? readAgentToken("pod.\(podID)")) ?? ""
     }
 
-    func rent() async {
-        await perform {
-            guard !self.hasRunningPod else {
-                throw StudioError
-                    .message(
-                        "Stop your running cloud GPU before renting another. Its files will be kept."
-                    )
-            }
-            guard let provider = self.provider,
-                  let offer = self.availableOffers.first(where: { $0.id == self.selectedGPU }),
-                  self.selectedVolume.isEmpty || self.volumes.contains(where: { $0.id == self.selectedVolume }),
-                  self.budget.isFinite, self.budget > 0 else {
-                throw StudioError
-                    .message(
-                        "Choose an available cloud GPU and a positive budget."
-                    )
-            }
-            let volume = self.volumes.first { $0.id == self.selectedVolume }
-            let started = Date()
-            self.message = "Reserving your cloud GPU…"
-            await self.keepStoppedPod()
-            self.agentToken = try Self.newAgentToken()
-            // Credentials go to the account's secret store; the pod only ever sees placeholders.
-            let credentials = try await self.storeCredentials(provider, cloud: offer.cloud)
-            self.message = "Creating your cloud GPU and attaching its storage…"
-            let created = try await self.createPod(provider, offer: offer, volume: volume, credentials: credentials)
-            self.pod = created
-            self.plan = nil
-            self.storage = nil
-            self.runID = ""
-            self.trainingState = "Not started"
-            self.points = []
-            self.regularizationProgress = nil
-            self.logs = ""
-            self.elapsedCost = 0
-            self.saved = SavedPod(
-                pod: created, started: started, hourlyRate: max(created.cost, self.quotedHourlyRate),
-                budget: self.budget, trainer: self.trainer, rentsCaptionServer: self.rentsCaptionServer,
-                runID: "", runpodKey: self.runpodKeyFingerprint,
-                idleMinutes: self.idleMinutes, keepsRunningWhenIdle: self.keepsRunningWhenIdle,
-                volumeID: volume?.id ?? "pod:" + created.id,
-                agentSecret: credentials.agentSecret, hubTokenOnPod: credentials.holdsHubToken
-            )
-            self.saved?.networkVolume = volume
-            self.connectAgent(created)
-            self.lastActivity = Date()
-            self.watch()
-            if !self.demoMode {
-                self.persist()
-                do {
-                    try self.saveAgentToken(self.agentToken, "pod.\(created.id)")
-                } catch {
-                    try await provider.stop(id: created.id)
-                    throw error
-                }
-            }
-            self.message = "Your cloud GPU is rented and its control agent is connecting. "
-                + "Its cost is visible below; you can stop it at any time."
-        }
-    }
-
     func persist() {
         captureRunProgress()
         if var saved, let pod {
             saved.pod = pod
-            saved.trainer = trainer
+            if !hasProductionReceipt { saved.trainer = trainer }
             saved.runID = runID
             saved.idleMinutes = idleMinutes
             saved.keepsRunningWhenIdle = keepsRunningWhenIdle
@@ -406,39 +422,20 @@ final class GPUWorkspace {
             } else if saved.run?.runID != runID { saved.run = nil }
             saved.generation = generation
             saved.storage = storage ?? saved.storage
+            if pod.isRunning, watchdogStateSettledRevision == agentStartRevision {
+                saved.podWatchdogSelfStopArmed = podWatchdogProtectsOffline
+            }
+            saved.lastWatchdogTrigger = lastWatchdogTrigger
             self.saved = saved
-            if !demoMode, let data = try? JSONEncoder().encode(saved) {
+            if let compute {
+                do {
+                    try compute.store.update { $0.training = saved }
+                    compute.refreshAwake()
+                    if pod.status == "EXITED" { try compute.jobs.confirmStopped(podID: pod.id) }
+                } catch { failure = error.localizedDescription }
+            } else if !demoMode, let data = try? JSONEncoder().encode(saved) {
                 preferences.set(data, forKey: Self.activePodKey)
             }
-        }
-    }
-
-    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
-        guard !isBusy, !isStopping else { return }
-        operationRevision += 1
-        isBusy = true
-        let work = Task {
-            defer {
-                self.isBusy = false
-                // Waiting on the app's own work (an upload, a download) is not idle time.
-                self.noteActivity()
-            }
-            do {
-                try await action()
-            } catch is CancellationError {
-                self.message = ""
-            } catch {
-                // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
-                guard !Task.isCancelled else { self.message = ""; return }
-                self.message = error.localizedDescription
-                if !self.restartBlockedByHost { self.failure = self.message }
-            }
-        }
-        operationTask = work
-        await withTaskCancellationHandler {
-            await work.value
-        } onCancel: {
-            work.cancel()
         }
     }
 }
@@ -449,43 +446,9 @@ extension GPUWorkspace {
         set { trainingResolutions = [newValue] }
     }
 
-    func watch() {
-        monitorTask?.cancel()
-        monitorTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.refresh()
-                guard self?.hasRunningPod == true else { return }
-                do {
-                    try await Task.sleep(for: .seconds(self?.demoMode == true ? 1 : 5))
-                } catch { return }
-            }
-        }
-    }
-
-    /// Waits until the service has exited. `whileWaiting` runs after each check that finds it still running.
-    func waitForService(
-        _ name: String, allowStopped: Bool = false, whileWaiting: (() async -> Void)? = nil
-    ) async throws {
-        guard let agent else { return }
-        while true {
-            try Task.checkCancellation()
-            let services = try await agent.services()
-            updateServiceState(services)
-            let service = services.first(where: { $0.name == name })
-            if let service, !service.active {
-                guard service.state == "exited" || (allowStopped && service.state == "stopped") else {
-                    throw StudioError
-                        .message("\(name) did not finish. Read its logs and retry after correcting the cause.")
-                }
-                return
-            }
-            await whileWaiting?()
-            try await Task.sleep(for: .seconds(demoMode ? 0.1 : 2))
-        }
-    }
-
     func noteActivity() {
         lastActivity = Date()
+        if hasRunningPod, agentReadyAt != nil { watchdogNeedsIdleReset = true }
     }
 
     var prefersNoSavedStorage: Bool {
@@ -501,7 +464,7 @@ extension GPUWorkspace {
 
     /// The pod's control agent, as the provider exposes its port.
     var agentURL: URL? {
-        guard let pod, let provider else { return nil }
+        guard !podImageRefused, let pod, let provider else { return nil }
         return provider.url(for: pod, port: PodPort.agent)
     }
 
@@ -510,12 +473,12 @@ extension GPUWorkspace {
     }
 
     var captionEndpoint: URL? {
-        guard let pod, pod.isRunning, let provider else { return nil }
+        guard !podImageRefused, let pod, pod.isRunning, let provider else { return nil }
         return provider.url(for: pod, port: PodPort.inference).appendingPathComponent("v1")
     }
 
     var hasRunningPod: Bool {
-        pod?.isRunning == true
+        compute != nil ? pod?.mayBeBilling == true : pod?.isRunning == true
     }
 
     var isTraining: Bool {
@@ -531,6 +494,6 @@ extension GPUWorkspace {
 
     /// Whether the Mac is being kept awake for the running pod.
     var keepsMacAwake: Bool {
-        sleepGuard.isHeld
+        compute?.keepsMacAwake ?? sleepGuard.isHeld
     }
 }

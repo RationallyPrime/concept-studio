@@ -17,13 +17,16 @@ import argparse
 import fnmatch
 import hashlib
 import json
+import math
 import os
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -36,9 +39,25 @@ POLL_INTERVAL_S = 2.0
 TRAINERS: tuple[str, ...] = ("aitoolkit", "ltx", "musubi")
 TAIL_RANGE = (1, 5000)
 STOP_TIMEOUT_RANGE = (1.0, 90.0)
+IDLE_MINUTES_RANGE = (1, 10080)
+RUNPOD_API_BASE_URL = "https://api.runpod.io/v2"
+_RUNPOD_PROXY_HOST_RE = re.compile(
+    r"^(?P<pod_id>[A-Za-z0-9][A-Za-z0-9-]{0,63})-8800\.proxy\.runpod\.net$"
+)
 
-# Test seams: tests swap in a MockTransport-backed client and a recording no-op sleep.
+
+def _default_runpod_client(api_key: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=RUNPOD_API_BASE_URL,
+        headers={"Authorization": f"Bearer {api_key}"},
+        timeout=httpx.Timeout(15.0, connect=10.0),
+        follow_redirects=False,
+        trust_env=False,
+    )
+
+
 make_client: Callable[[str, str], AgentClient] = AgentClient
+make_runpod_client: Callable[[str], httpx.Client] = _default_runpod_client
 sleep: Callable[[float], None] = time.sleep
 
 
@@ -200,6 +219,51 @@ def build_parser() -> argparse.ArgumentParser:
         "--gpus", type=parse_gpus, default=[0], help="GPU index for vLLM (default 0)"
     )
     _add_params_args(caption_up, what="extra vLLM params (merged under 'model')")
+
+    watchdog = sub.add_parser("watchdog", help="GET/PUT/DELETE /watchdog: budget and idle guard")
+    watchdog_sub = watchdog.add_subparsers(dest="watchdog_command", required=True, metavar="ACTION")
+    watchdog_sub.add_parser("status", help="GET /watchdog")
+    watchdog_arm = watchdog_sub.add_parser("arm", help="PUT /watchdog")
+    watchdog_arm.add_argument("--budget", type=float, required=True, help="spending cap in USD")
+    watchdog_arm.add_argument(
+        "--rate", type=float, required=True, help="hourly GPU rate in USD/hour"
+    )
+    watchdog_arm.add_argument(
+        "--spent", type=float, default=None, help="accrued USD already spent before arming"
+    )
+    watchdog_arm.add_argument(
+        "--idle-minutes", type=int, default=15, help="idle timeout in minutes (1-10080, default 15)"
+    )
+    watchdog_arm.add_argument(
+        "--keep-running-when-idle",
+        action="store_true",
+        help="disable idle stop while keeping the spending cap armed",
+    )
+    watchdog_arm.add_argument(
+        "--outputs-unsettled",
+        action="store_true",
+        help="hold off idle stop until outputs are collected",
+    )
+    watchdog_arm.add_argument("--pod-id", default=None, help="RunPod pod ID")
+    key_group = watchdog_arm.add_mutually_exclusive_group()
+    key_group.add_argument(
+        "--runpod-api-key-env",
+        metavar="ENV_VAR",
+        default=None,
+        help="read RunPod API key from ENV_VAR for pod self-stop",
+    )
+    key_group.add_argument(
+        "--clear-runpod-api-key",
+        action="store_true",
+        help="clear any in-memory RunPod API key on the agent",
+    )
+    watchdog_arm.add_argument(
+        "--runpod-stop-url", default=None, help="override RunPod stop URL (fake mode or pinned URL)"
+    )
+    watchdog_arm.add_argument(
+        "--reset-idle", action="store_true", help="reset accrued idle time on live update"
+    )
+    watchdog_sub.add_parser("disarm", help="DELETE /watchdog")
     return parser
 
 
@@ -645,6 +709,130 @@ def cmd_caption_up(client: AgentClient, args: argparse.Namespace) -> int:
     return _start(client, "vllm", args.gpus, params, wait=False, raw=args.json)
 
 
+def _verify_secure_runpod_destination(
+    url: str,
+    *,
+    pod_id: str | None,
+    stop_url: str | None,
+    api_key: str,
+) -> str:
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise UsageError("invalid destination --url") from error
+    match = _RUNPOD_PROXY_HOST_RE.fullmatch(parsed.hostname or "")
+    if (
+        match is None
+        or parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise UsageError(
+            "refusing to send RunPod API key to a non-RunPod proxy URL or a port other than podagent (8800); "
+            "omit --runpod-api-key-env to arm without a key"
+        )
+    url_pod_id = match.group("pod_id")
+    if pod_id is not None and pod_id != url_pod_id:
+        raise UsageError(f"--pod-id {pod_id!r} does not match destination pod URL ({url_pod_id!r})")
+    expected_stop_url = f"{RUNPOD_API_BASE_URL}/pods/{url_pod_id}/action"
+    if stop_url is not None and stop_url != expected_stop_url:
+        raise UsageError(
+            "refusing to send RunPod API key with a non-official or mismatched --runpod-stop-url"
+        )
+    with make_runpod_client(api_key) as runpod:
+        response = runpod.get(f"/pods/{url_pod_id}")
+    if response.status_code != 200:
+        raise UsageError(
+            f"RunPod could not verify pod {url_pod_id!r} under that API key "
+            f"(HTTP {response.status_code}); refusing to send the key"
+        )
+    try:
+        record = response.json()
+    except ValueError as error:
+        raise UsageError(
+            "RunPod returned an unreadable pod record; refusing to send the key"
+        ) from error
+    if not isinstance(record, dict) or record.get("id") != url_pod_id:
+        raise UsageError(
+            "RunPod pod record ID does not match destination pod; refusing to send the key"
+        )
+    cloud = record.get("cloud")
+    normalized_cloud = cloud.strip().upper() if isinstance(cloud, str) else ""
+    if normalized_cloud != "SECURE":
+        if normalized_cloud == "COMMUNITY":
+            raise UsageError(
+                "refusing to send RunPod API key to a Community Cloud pod; "
+                "omit --runpod-api-key-env to arm local-only protection"
+            )
+        raise UsageError(
+            "RunPod did not confirm this pod is on Secure Cloud; refusing to send RunPod API key"
+        )
+    image = record.get("image")
+    vetted = (
+        Path(__file__).with_name("vetted-pod-image.pattern").read_text(encoding="utf-8").strip()
+    )
+    if not vetted or not isinstance(image, str) or re.fullmatch(vetted, image.strip()) is None:
+        raise UsageError(
+            "RunPod did not report a vetted ConceptStudio image; refusing to send the key"
+        )
+    return url_pod_id
+
+
+def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
+    if args.watchdog_command in ("status", "disarm"):
+        result = (
+            client.watchdog() if args.watchdog_command == "status" else client.disarm_watchdog()
+        )
+        emit(result, raw=args.json)
+        return EXIT_OK
+    if not math.isfinite(args.budget) or args.budget <= 0:
+        raise UsageError("--budget must be a finite number greater than 0")
+    for option, value in (("--rate", args.rate), ("--spent", args.spent)):
+        if value is not None and (not math.isfinite(value) or value < 0):
+            raise UsageError(f"{option} must be a finite number >= 0")
+    _check_range("--idle-minutes", args.idle_minutes, *IDLE_MINUTES_RANGE)
+    payload: dict[str, Any] = {
+        "enabled": True,
+        "budget_usd": args.budget,
+        "hourly_rate_usd": args.rate,
+        "idle_minutes": args.idle_minutes,
+        "keep_running_when_idle": args.keep_running_when_idle,
+        "outputs_unsettled": args.outputs_unsettled,
+        "reset_idle": args.reset_idle,
+    }
+    if args.spent is not None:
+        payload["spent_before_arm_usd"] = args.spent
+    if args.pod_id is not None:
+        payload["pod_id"] = args.pod_id
+    if args.runpod_api_key_env is not None:
+        key = os.environ.get(args.runpod_api_key_env, "").strip()
+        if not key:
+            raise UsageError(f"environment variable {args.runpod_api_key_env!r} is unset or blank")
+        if any(ord(ch) < 33 or ord(ch) == 127 for ch in key):
+            raise UsageError(
+                f"environment variable {args.runpod_api_key_env!r} contains invalid characters"
+            )
+        verified_pod_id = _verify_secure_runpod_destination(
+            args.url,
+            pod_id=args.pod_id,
+            stop_url=args.runpod_stop_url,
+            api_key=key,
+        )
+        payload["pod_id"] = verified_pod_id
+        payload["runpod_api_key"] = key
+    elif args.clear_runpod_api_key:
+        payload["runpod_api_key"] = None
+    if args.runpod_stop_url is not None:
+        payload["runpod_stop_url"] = args.runpod_stop_url
+    emit(client.arm_watchdog(payload), raw=args.json)
+    return EXIT_OK
+
+
 COMMANDS: dict[str, Callable[[AgentClient, argparse.Namespace], int]] = {
     "health": cmd_health,
     "gpus": cmd_gpus,
@@ -660,6 +848,7 @@ COMMANDS: dict[str, Callable[[AgentClient, argparse.Namespace], int]] = {
     "tensorboard": cmd_tensorboard,
     "train": cmd_train,
     "caption-up": cmd_caption_up,
+    "watchdog": cmd_watchdog,
 }
 
 

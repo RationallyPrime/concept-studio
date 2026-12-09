@@ -9,4 +9,12 @@ python = "../agent/.venv"
 exclude = ["tests"]
 
 [analysis]
-allowed-unresolved-imports = ["torch.**", "torchvision.**", "toolkit.**", "musubi_tuner.**"]
+allowed-unresolved-imports = [
+  "torch.**",
+  "torchvision.**",
+  "torchaudio.**",
+  "safetensors.**",
+  "toolkit.**",
+  "extensions_built_in.**",
+  "musubi_tuner.**",
+]

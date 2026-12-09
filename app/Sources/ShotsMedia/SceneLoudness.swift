@@ -1,0 +1,102 @@
+import AVFoundation
+import Foundation
+
+public enum LoudnessTarget: String, CaseIterable, Codable, Sendable {
+    case noChange = "No change"
+    case minus16 = "−16 LUFS"
+    case streaming = "Streaming (−14 LUFS)"
+    case broadcast = "Broadcast (−23 LUFS)"
+
+    var lufs: Double? {
+        switch self {
+        case .noChange: nil
+        case .minus16: -16
+        case .streaming: -14
+        case .broadcast: -23
+        }
+    }
+}
+
+/// Measurements at the stereo PCM mix bus. Peaks are sample peaks in dBFS.
+public struct SceneLoudness: Sendable {
+    public let beforeLUFS: Double?
+    public let afterLUFS: Double?
+    public let beforePeakDB: Double?
+    public let afterPeakDB: Double?
+    public let gainDB: Double
+
+    public static func measure(_ cut: SceneCut, target: LoudnessTarget) async throws -> Self {
+        let composition = try await SceneMovie.composition(cut)
+        return try await measure(composition, target: target)
+    }
+
+    static func measure(_ asset: AVAsset, target: LoudnessTarget) async throws -> Self {
+        try await withTaskExecutorPreference(SceneReadExecutor.shared) {
+            try Task.checkCancellation()
+            let tracks = try await asset.loadTracks(withMediaType: .audio)
+            let duration = try await asset.load(.duration)
+            return try read(asset: asset, tracks: tracks, duration: duration, target: target)
+        }
+    }
+
+    private static func read(
+        asset: AVAsset,
+        tracks: [AVAssetTrack],
+        duration: CMTime,
+        target: LoudnessTarget
+    ) throws -> Self {
+        var meter = ProgramLoudnessMeter()
+        guard !tracks.isEmpty else { return meter.result(target: target) }
+        let end = duration.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: ScenePCM.readSettings)
+        guard reader.canAdd(output) else { throw ShotsMediaError("Cannot decode the scene’s audio mix.") }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? ShotsMediaError("Cannot read the scene’s audio.") }
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        var position: Int64 = 0
+        while let sample = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            let start = sample.presentationTimeStamp.convertScale(ScenePCM.rate, method: .roundHalfAwayFromZero).value
+            try meter.addSilence(frames: min(start, end) - position)
+            position = max(position, min(start, end))
+            let samples = try ScenePCM.samples(sample)
+            let skip = Int(min(max(0, position - start), Int64(samples.count / 2))) * 2
+            let length = min(Int(end - position) * 2, samples.count - skip)
+            for index in stride(from: skip, to: skip + length, by: 2) {
+                meter.add(left: Double(samples[index]), right: Double(samples[index + 1]))
+            }
+            position += Int64(length / 2)
+        }
+        guard reader.status == .completed
+        else { throw reader.error ?? ShotsMediaError("The audio read stopped early.") }
+        try meter.addSilence(frames: end - position)
+        return meter.result(target: target)
+    }
+}
+
+/// Both the encoder and meter consume the same stereo downmix and sample rate.
+enum ScenePCM {
+    static let rate: CMTimeScale = 48000
+    static var readSettings: [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Double(rate), AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+        ]
+    }
+
+    static func samples(_ sample: CMSampleBuffer) throws -> [Float] {
+        guard let block = sample.dataBuffer else { throw ShotsMediaError("An audio buffer had no PCM samples.") }
+        let count = block.dataLength
+        guard count == sample.numSamples * 2 * MemoryLayout<Float>.size else {
+            throw ShotsMediaError("The audio reader returned an unexpected stereo sample format.")
+        }
+        return try Array(unsafeUninitializedCapacity: count / MemoryLayout<Float>.size) { buffer, initialized in
+            guard count > 0, let address = buffer.baseAddress else { return }
+            guard CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: count, destination: address) == noErr
+            else { throw ShotsMediaError("Could not read the scene’s PCM samples.") }
+            initialized = buffer.count
+        }
+    }
+}

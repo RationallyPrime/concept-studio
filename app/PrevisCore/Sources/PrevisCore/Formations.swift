@@ -98,7 +98,7 @@ extension EntityFrame {
             id: entity.id, assetID: entity.assetID, name: entity.name, label: entity.label, isActor: true,
             position: state.position, heading: state.heading, gait: state.gait, speed: state.speed,
             distanceTravelled: state.distanceTravelled, joints: state.joints,
-            bounds: Box3(min: state.position, max: state.position)
+            bounds: Box3(min: state.position, max: state.position), isFormation: true
         )
         var bounds: Box3?
         for row in 1 ... layout.rows {

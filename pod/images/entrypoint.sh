@@ -3,11 +3,12 @@
 set -euo pipefail
 
 WORKSPACE="${PODAGENT_WORKSPACE:-/workspace}"
-mkdir -p "$WORKSPACE/datasets" "$WORKSPACE/runs" "$WORKSPACE/models/hf-cache" "$WORKSPACE/logs"
 export HF_HOME="${HF_HOME:-$WORKSPACE/models/hf-cache}"
 
-# RunPod's full-SSH convention: PUBLIC_KEY and an exposed 22/tcp port. No key means no listener.
-if [[ -n "${PUBLIC_KEY:-}" ]]; then
+(
+    unset RUNPOD_API_KEY
+    mkdir -p "$WORKSPACE/datasets" "$WORKSPACE/runs" "$WORKSPACE/models/hf-cache" "$WORKSPACE/logs"
+    [[ -n "${PUBLIC_KEY:-}" ]] || exit 0
     mkdir -p /root/.ssh /run/sshd
     chmod 700 /root/.ssh
     printf '%s\n' "$PUBLIC_KEY" > /root/.ssh/authorized_keys
@@ -22,7 +23,7 @@ if [[ -n "${PUBLIC_KEY:-}" ]]; then
         -o KbdInteractiveAuthentication=no \
         -o PermitRootLogin=prohibit-password \
         -o AuthenticationMethods=publickey
-fi
+)
 
 # PODAGENT_TOKEN is checked by the agent itself; it exits 2 with a message when unset.
 #

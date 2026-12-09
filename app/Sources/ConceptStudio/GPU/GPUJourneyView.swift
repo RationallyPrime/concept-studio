@@ -20,16 +20,19 @@ struct GPUJourneyView: View {
     let step: StudioStep
     /// The journey footer already shows spend and Stop everything; the Welcome sheet does not.
     var showsSpendControls = true
-    @State var confirmTermination = false
-    @State var confirmDiscardingTermination = false
+    var opensLimits = false
     @State var newBudget: Double?
     @State var keptToStart: String?
-    @State var keptToRemove: String?
+    @State var diskToRemove: DiskRemoval?
+    @State var additionalAllowance: Double?
+    @State var restartToConfirm: (id: String, amount: Double)?
+    @State var recoveredPodToAcknowledge: String?
 
-    init(session: StudioSession, step: StudioStep, showsSpendControls: Bool = true) {
+    init(session: StudioSession, step: StudioStep, showsSpendControls: Bool = true, opensLimits: Bool = false) {
         self.session = session
         workspace = session.gpu
         self.step = step
+        self.opensLimits = opensLimits
         self.showsSpendControls = showsSpendControls
     }
 
@@ -46,11 +49,23 @@ struct GPUJourneyView: View {
                     symbol: "leaf"
                 )
             }
+            if let trigger = workspace.lastWatchdogTrigger {
+                StudioNotice(trigger.summary, symbol: "exclamationmark.triangle")
+            }
             switch step {
-            case .pods: ScrollView { pods.padding(.bottom, 12) }
-            case .training: ScrollView { training.padding(.bottom, 12) }
-            case .monitor: monitor
-            default: EmptyView()
+            case .pods:
+                ScrollViewReader { scroll in
+                    ScrollView { pods.padding(.bottom, 12) }
+                        .onAppear { if opensLimits { scroll.scrollTo("spending", anchor: .top) } }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) { podsActionBar }
+            case .training:
+                ScrollView { training.padding(.bottom, 12) }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { trainingActionBar }
+            case .monitor:
+                monitor
+            default:
+                EmptyView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -61,38 +76,19 @@ struct GPUJourneyView: View {
             Button("Switch cloud GPU") {
                 if let id = keptToStart { Task { await workspace.startKeptPod(id: id) } }
             }
-        } message: { Text("The running GPU will stop first. Its files and storage are kept.") }
-        .confirmationDialog("Remove this kept GPU and delete its disk?", isPresented: Binding(
-            get: { keptToRemove != nil }, set: { if !$0 { keptToRemove = nil } }
-        )) {
-            Button("Remove and delete disk", role: .destructive) {
-                if let id = keptToRemove { Task { await workspace.removeKeptPod(id: id) } }
-            }
         } message: {
-            Text(
-                "All model caches, datasets and unsaved outputs on this disk will be deleted. "
-                    + "Separate saved storage remains."
-            )
-        }
-        .confirmationDialog("Permanently remove this cloud GPU?", isPresented: $confirmTermination) {
-            Button("Remove cloud GPU", role: .destructive) { Task { await workspace.terminate() } }
-        } message: {
-            Text(
-                "Removing deletes this cloud GPU and its disk. Separate saved storage remains. "
-                    + workspace.outputCustodyExplanation
-            )
+            Text("The running GPU will stop first. Its files and storage are kept. "
+                + ComputePresentation.spendingNotice)
         }
         .confirmationDialog(
-            "Remove this cloud GPU and delete its unsaved outputs?",
-            isPresented: $confirmDiscardingTermination
-        ) {
-            Button("Remove and delete outputs", role: .destructive) {
-                Task { await workspace.terminate(discardingUndeliveredOutputs: true) }
+            diskToRemove?.title ?? "Remove cloud GPU?", isPresented: Binding(
+                get: { diskToRemove != nil }, set: { if !$0 { diskToRemove = nil } }
+            ), presenting: diskToRemove
+        ) { disk in
+            Button(disk.outputs.isEmpty ? "Remove and delete disk" : "Remove and delete outputs", role: .destructive) {
+                Task { await removeConfirmedDisk(disk) }
             }
-        } message: {
-            Text("These are only on this cloud GPU's disk and cannot be recovered after removal: "
-                + workspace.undeliveredPodOutputs.joined(separator: ", ") + ".")
-        }
+        } message: { disk in Text(disk.message) }
     }
 
     // MARK: Training
@@ -154,6 +150,7 @@ struct GPUJourneyView: View {
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
                 HuggingFaceAccountView(session: session)
+                StudioTermsHelp(terms: [.baseModel, .trainer, .gatedModel, .secureVsCommunityCloud, .safetensors])
             }
             .task(id: session.project?.directory) { await session.fillDefaultTrainingOutput() }
             Divider()
@@ -193,7 +190,31 @@ struct GPUJourneyView: View {
                 if workspace.hasRunningPod, let reason = workspace.trainingUnavailableReason {
                     StudioNotice(reason)
                 }
-                Button("Start training", systemImage: "play.fill") {
+                StudioTermsHelp(
+                    terms: workspace.isH3Training && workspace.trainingDatasetContainsVideo
+                        ? [.trainAudio, .trainingSteps, .budget]
+                        : [.trainingSteps, .budget]
+                )
+            }
+            if !workspace.repeatSourceRunID.isEmpty {
+                StudioNotice(repeatNotice)
+                Button("Use this project's current dataset instead") {
+                    session.useCurrentTrainingDataset()
+                }
+            }
+            Divider()
+            RunHistoryView(session: session, workspace: workspace)
+        }
+    }
+
+    private var trainingActionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 12) {
+                Button(
+                    workspace.needsTrainingImageSwap ? "Queue training" : "Start training",
+                    systemImage: "play.fill"
+                ) {
                     Task {
                         await session.fillDefaultTrainingOutput()
                         // Class images are captioned with the project's captioner, whose ChatGPT model list is
@@ -210,24 +231,29 @@ struct GPUJourneyView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
                 .disabled(workspace.isBusy || workspace.isTraining || !workspace
-                    .hasRunningPod || session.busy || session
-                    .editing || workspace.trainingUnavailableReason != nil
+                    .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
+                    .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
                     || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
-            }
-            if !workspace.repeatSourceRunID.isEmpty {
-                StudioNotice(repeatNotice)
-                Button("Use this project's current dataset instead") {
-                    session.useCurrentTrainingDataset()
+                if workspace.needsTrainingImageSwap {
+                    Text("Compute will show the price to switch from the H3 render pod.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if !workspace.hasRunningPod {
+                    Text("Rent a cloud GPU first.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if let reason = workspace.trainingUnavailableReason {
+                    Text(reason)
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .lineLimit(2)
                 }
             }
-            Divider()
-            RunHistoryView(session: session, workspace: workspace)
         }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(InstantPrint.ground)
     }
 
     // MARK: Monitor
 
-    /// Each tab gets the full height below the picker; nothing scrolls inside another scroll view.
     private var monitor: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -249,6 +275,33 @@ struct GPUJourneyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if workspace.monitoredResultState == .pending {
+                monitorPendingActionBar
+            }
+        }
+    }
+
+    private var monitorPendingActionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Divider()
+            HStack(spacing: 12) {
+                Button("Retrieve now", systemImage: "arrow.down.circle") {
+                    Task { await workspace.collectMonitoredRun() }
+                }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Retrieve the trained model (⌘↩)")
+                .disabled(workspace.isBusy)
+                if workspace.isBusy { ProgressView().controlSize(.small) }
+                Text("The trained model is still on the cloud GPU's storage.")
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(InstantPrint.ground)
     }
 
     private var monitorPicker: some View {
@@ -264,6 +317,17 @@ struct GPUJourneyView: View {
                 systemImage: "chart.xyaxis.line",
                 description: Text("The offline demo uses the Progress tab. No training server is contacted.")
             )
+        } else if !workspace.runID.isEmpty, !workspace.monitoringCurrentRun {
+            ContentUnavailableView(
+                "TensorBoard is on the active run",
+                systemImage: "chart.xyaxis.line",
+                description: Text("Use Progress for the selected run’s saved measurements.")
+            )
+        } else if workspace.podImageRefused {
+            ContentUnavailableView(
+                "TensorBoard unavailable", systemImage: "chart.xyaxis.line",
+                description: Text(GPUWorkspace.refusedPodImageMessage)
+            )
         } else if !workspace.hasRunningPod || workspace.tensorBoardURL == nil {
             ContentUnavailableView(
                 "No running cloud GPU",
@@ -273,13 +337,24 @@ struct GPUJourneyView: View {
         } else if let reason = workspace.serviceUnavailableReason("tensorboard") {
             ContentUnavailableView("TensorBoard", systemImage: "chart.xyaxis.line", description: Text(reason))
         } else if let url = workspace.tensorBoardURL {
-            TensorBoardView(url: url, token: workspace.agentToken)
+            TensorBoardView(
+                url: url, token: workspace.agentToken,
+                transport: workspace.serviceTransport(NoRedirectHTTPTransport(timeout: 30))
+            )
         }
+    }
+
+    private var logText: String {
+        if !workspace.monitoringCurrentRun {
+            if workspace.monitoredRun == nil { return "There is no training log for this adapter yet." }
+            return "The live log belongs to the active run. Inspect this run’s saved files for its logs."
+        }
+        return workspace.logs.isEmpty ? "Training logs will appear here as the run progresses." : workspace.logs
     }
 
     private var log: some View {
         ScrollView {
-            Text(workspace.logs.isEmpty ? "Training logs will appear here as the run progresses." : workspace.logs)
+            Text(logText)
                 .font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
         }
@@ -297,8 +372,8 @@ extension GPUJourneyView {
     private var progress: some View {
         VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
             StudioSection(title: "Learning curve") {
-                if workspace.runID.isEmpty, let run = workspace.monitoredRun {
-                    Text("Most recent saved run · " + run.startedAt.formatted(date: .abbreviated, time: .shortened))
+                if !workspace.monitoringCurrentRun, let run = workspace.monitoredRun {
+                    Text("Selected saved run · " + run.startedAt.formatted(date: .abbreviated, time: .shortened))
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
                 if workspace.curveDisplay != .available {
@@ -330,8 +405,11 @@ extension GPUJourneyView {
                 }
             }
             Divider()
-            TrainingResultSection(state: workspace.monitoredResultState, busy: workspace.isBusy) {
-                Task { await workspace.retrieveResult() }
+            TrainingResultSection(
+                state: workspace.monitoredResultState, busy: workspace.isBusy,
+                localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false
+            ) {
+                Task { await workspace.collectMonitoredRun() }
             }
         }
     }
@@ -340,6 +418,8 @@ extension GPUJourneyView {
 struct TrainingResultSection: View {
     let state: TrainingResult.State?
     let busy: Bool
+    var localFolder: String?
+    var showsRetrieveButton = true
     let retrieve: () -> Void
 
     var body: some View {
@@ -350,45 +430,70 @@ struct TrainingResultSection: View {
                     + "this project's results folder if Hugging Face is not connected.")
                     .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             case .pending?:
-                StudioNotice(
-                    "The trained model is still only on the cloud GPU's storage. Retrieve it before you "
-                        + "stop the cloud GPU.",
-                    symbol: "exclamationmark.triangle"
-                )
-                HStack(spacing: 12) {
-                    Button("Retrieve now", systemImage: "arrow.down.circle", action: retrieve)
-                        .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .help("Retrieve the trained model (⌘↩)")
-                        .disabled(busy)
-                    if busy { ProgressView().controlSize(.small) }
+                if let localFolder {
+                    savedCopy(in: localFolder)
+                    StudioNotice("Hugging Face publication is pending.", symbol: "arrow.up.circle")
+                } else {
+                    StudioNotice(
+                        "The trained model is still only on the cloud GPU's storage. Retrieve it before you "
+                            + "stop the cloud GPU.",
+                        symbol: "exclamationmark.triangle"
+                    )
+                }
+                if showsRetrieveButton {
+                    HStack(spacing: 12) {
+                        Button("Retrieve now", systemImage: "arrow.down.circle", action: retrieve)
+                            .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .help("Retrieve the trained model (⌘↩)")
+                            .disabled(busy)
+                        if busy { ProgressView().controlSize(.small) }
+                    }
                 }
             case let .pushed(repo)?:
                 Label("Published to \(repo)", systemImage: "checkmark.circle").font(.headline)
                 if let url = URL(string: "https://huggingface.co/\(repo)") {
-                    Link("Open on Hugging Face", destination: url)
+                    Link("Open on Hugging Face", destination: url).foregroundStyle(StudioStyle.accent)
                 }
             case let .saved(folder)?:
-                let url = URL(fileURLWithPath: folder, isDirectory: true)
-                Label("Saved to \(url.lastPathComponent)", systemImage: "checkmark.circle").font(.headline)
-                    .help(folder)
-                Text(folder).font(.callout).foregroundStyle(StudioStyle.supportingText).textSelection(.enabled)
-                    .lineLimit(2).truncationMode(.middle)
-                Button("Reveal in Finder", systemImage: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
+                savedCopy(in: folder)
             case .failed?:
                 Label(
                     "The run ended without a trained model. Read the training log for the cause.",
                     systemImage: "exclamationmark.triangle"
                 )
             }
+            StudioTermsHelp(terms: [.loss, .tensorBoard, .checkpoint, .safetensors])
+        }
+    }
+
+    @ViewBuilder private func savedCopy(in folder: String) -> some View {
+        let url = URL(fileURLWithPath: folder, isDirectory: true)
+        let folderName = FileManager.default.displayName(atPath: folder)
+        let displayName = folderName.isEmpty ? url.lastPathComponent : folderName
+        let parentName = url.deletingLastPathComponent().lastPathComponent
+        Label("Saved to \(displayName)", systemImage: "checkmark.circle").font(.headline)
+            .help(folder)
+        Text(parentName.isEmpty
+            ? "Saved on this Mac."
+            : "Saved in \(parentName) on this Mac.")
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        Button("Reveal in Finder", systemImage: "folder") {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 }
 
 extension StudioSession {
-    /// Stop everything, warning first when a trained model has been neither pushed nor saved.
+    var hasStoppableCloudWork: Bool {
+        gpu.hasRunningPod || gpu.isStopping || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
+            .mayBeBilling == true
+    }
+
+    var isStoppingCloudWork: Bool {
+        gpu.isStopping || cockpitPodRental?.stopRequested == true
+    }
+
     func requestStopEverything() {
         Task {
             var discardingPendingResult = false
@@ -401,14 +506,34 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
-            await leaveComputerRunning()
-            await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
+            await stopEverything(discardingPendingResult: discardingPendingResult)
         }
+    }
+
+    func stopEverything(discardingPendingResult: Bool = false) async {
+        guard !compute.stoppingAll else { return }
+        compute.stoppingAll = true
+        defer { compute.stoppingAll = false }
+        for job in compute.jobs.records where job.state == .waiting {
+            do { try compute.jobs.cancelWaiting(job.id) } catch { errorMessage = error.localizedDescription }
+        }
+        await compute.cancelAdmission()
+        await compute.stopRecoveryPods()
+        async let h3Failure = stopRetainedH3()
+        await stopTrainingWork(discardingPendingResult: discardingPendingResult)
+        if let failure = await h3Failure {
+            errorMessage = [errorMessage, failure].compactMap(\.self).joined(separator: "\n\n")
+        }
+    }
+
+    private func stopRetainedH3() async -> String? {
+        guard let cockpitPodRental, cockpitPodRental.mayBeBilling else { return nil }
+        if await cockpitPodRental.stop() { return nil }
+        return cockpitPodRental.problem ?? "RunPod did not confirm that H3 Lab stopped."
     }
 }
 
 extension GPUJourneyView {
-    /// Inline status: progress and recoverable states. Blocking failures go to the window alert.
     private var status: some View {
         HStack(alignment: .center, spacing: 16) {
             statusChip("Cloud GPU", workspace.computerStatus)
@@ -421,11 +546,11 @@ extension GPUJourneyView {
             Spacer(minLength: 0)
             if workspace.isBusy || workspace.isStopping { ProgressView().controlSize(.small) }
             if showsSpendControls, workspace.hasRunningPod {
-                Text("GPU spend · \(StudioMoney.format(workspace.elapsedCost))")
+                Text("GPU spend · \(workspace.estimatedSpendText)")
                     .font(.headline).monospacedDigit()
-                Button(workspace.isStopping ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
+                Button(session.isStoppingCloudWork ? "Stopping…" : "Stop everything", systemImage: "stop.circle") {
                     session.requestStopEverything()
-                }.disabled(workspace.isStopping)
+                }.disabled(session.isStoppingCloudWork)
             }
         }
     }

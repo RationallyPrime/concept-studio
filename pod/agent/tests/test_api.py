@@ -31,6 +31,7 @@ from podagent import __version__
 from podagent.__main__ import main as podagent_main
 from podagent.app import MAX_BODY_BYTES, MAX_STOP_TIMEOUT_S, create_app
 from podagent.catalog import CATALOG, SERVICE_NAMES
+from podagent.checkpoint_spool import checkpoint_queue
 from podagent.gpus import FakeBackend, InventoryUnavailable
 from podagent.settings import Settings
 
@@ -42,6 +43,9 @@ VLLM_SECRET = "super-secret-key-000"
 HF_SECRET = "hf_secret_value_123"
 
 STATE_KEYS = {
+    "activity",
+    "capabilities",
+    "versions",
     "name",
     "state",
     "pid",
@@ -57,9 +61,22 @@ STATE_KEYS = {
     "run_id",
     "available",
     "supports_hf_token",
+    "refreshes_checkpoint_hf_token",
 }
 GPU_KEYS = {"index", "name", "memory_total_mib", "memory_used_mib", "uuid", "in_use_by"}
-HEALTH_KEYS = {"status", "version", "workspace", "gpu_backend", "gpu_count", "runpod", "time"}
+HEALTH_KEYS = {
+    "status",
+    "version",
+    "workspace",
+    "gpu_backend",
+    "gpu_count",
+    "runpod",
+    "time",
+    "watchdog",
+    "watchdog_pod_key",
+    "watchdog_renewable_output_hold",
+    "watchdog_scoped_budgets",
+}
 ERROR_KEYS = {"code", "message", "detail"}
 ISO_SECONDS_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 ISO_UTC = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$")
@@ -468,6 +485,10 @@ def test_health_shape(
     assert body["gpu_count"] == 2
     assert body["runpod"] == {"pod_id": None, "public_ip": None}
     assert ISO_SECONDS_UTC.match(body["time"]), body["time"]
+    assert body["watchdog"] is True
+    assert body["watchdog_pod_key"] is False
+    assert body["watchdog_renewable_output_hold"] is True
+    assert body["watchdog_scoped_budgets"] is True
 
     monkeypatch.setenv("RUNPOD_POD_ID", "abc123xyz")
     monkeypatch.setenv("RUNPOD_PUBLIC_IP", "203.0.113.7")
@@ -745,6 +766,61 @@ def test_trainer_start_prepares_the_run_and_reports_run_id(
     assert "CUDA_VISIBLE_DEVICES='1'" in text
     assert "HF_TOKEN=set" in text and HF_SECRET not in text
     assert client.get("/gpus").json()["gpus"][1]["in_use_by"] == "trainer-aitoolkit"
+
+
+def test_checkpoint_credential_refresh_is_run_bound_and_ephemeral(
+    client: TestClient, settings: Settings
+) -> None:
+    name = "trainer-aitoolkit"
+    route = f"/services/{name}/checkpoint-token"
+    run_id = "nora7-h3-001"
+    state = start(
+        client,
+        name,
+        [0],
+        run_config(settings, hf_token=HF_SECRET, hub={"repo_id": "org/adapter"}),
+    )
+    assert state["refreshes_checkpoint_hf_token"]
+    credential_slot = client.app.state.supervisor._runs[name].checkpoint_credentials
+    assert credential_slot is not None
+    slot = Path(credential_slot.name)
+    token_path = slot / "token"
+    assert not token_path.exists()
+    assert not slot.is_relative_to(settings.paths.workspace)
+    expect_error(
+        client.put(route, json={"run_id": "old-run", "hf_token": HF_SECRET}), 409, "not_running"
+    )
+    assert not token_path.exists()
+    for access in ("rotated-test-access", "next-rotated-test-access"):
+        renewed = client.put(route, json={"run_id": run_id, "hf_token": access})
+        assert renewed.status_code == 204 and renewed.content == b""
+        assert token_path.read_text() == access
+        assert token_path.stat().st_mode & 0o777 == 0o600
+        assert access not in client.get(f"/services/{name}").text
+        assert access not in client.get(f"/runs/{run_id}/config").text
+    malformed = client.put(route, json={"run_id": [], "hf_token": [HF_SECRET]})
+    expect_error(malformed, 422, "validation")
+    assert HF_SECRET not in malformed.text
+    assert client.post(f"/services/{name}/stop").json()["state"] == "stopped"
+    assert not slot.exists()
+    expect_error(
+        client.put(route, json={"run_id": run_id, "hf_token": HF_SECRET}), 409, "not_running"
+    )
+
+
+def test_run_files_report_hidden_checkpoint_custody_without_serving_the_spool(
+    client: TestClient, settings: Settings
+) -> None:
+    run = settings.paths.run_dir("native-run")
+    pending = checkpoint_queue(run, "org/model") / "external" / "lora.safetensors"
+    pending.parent.mkdir(parents=True)
+    pending.with_suffix(".partial").write_bytes(b"unfinished")
+    url = "/runs/native-run/files"
+    assert client.get(url).json()["has_pending_checkpoints"] is False
+    pending.write_bytes(b"complete snapshot filename")
+    response = client.get(url).json()
+    assert response["files"] == [] and response["has_pending_checkpoints"] is True
+    assert client.get(f"{url}/{pending.relative_to(run).as_posix()}").status_code == 404
 
 
 def test_transfers_run_to_completion(client: TestClient) -> None:

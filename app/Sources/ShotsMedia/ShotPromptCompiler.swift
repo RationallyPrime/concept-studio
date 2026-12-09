@@ -58,6 +58,41 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         }
     }
 
+    /// One deduplicated post-merge RefPack group bound to this shot.
+    public struct Reference: Codable, Sendable, Equatable {
+        public var slug: String
+        public var name: String
+        public var role: ReferenceAssetRole
+        public var roleID: Int
+        public var subjectID: Int?
+        public var subjectTag: String?
+        public var tags: [String]
+        public var description: String
+        public var entityIDs: [EntityID]
+
+        public init(
+            slug: String,
+            name: String,
+            role: ReferenceAssetRole,
+            roleID: Int,
+            subjectID: Int? = nil,
+            subjectTag: String? = nil,
+            tags: [String] = [],
+            description: String = "",
+            entityIDs: [EntityID] = []
+        ) {
+            self.slug = slug
+            self.name = name
+            self.role = role
+            self.roleID = roleID
+            self.subjectID = subjectID
+            self.subjectTag = subjectTag
+            self.tags = tags
+            self.description = description
+            self.entityIDs = entityIDs
+        }
+    }
+
     public var sceneRevision: Int
     public var frameCount: Int
     public var canvas: ShotCanvas
@@ -74,6 +109,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var setting: String
     public var sound: String
     public var music: String
+    public var references: [Reference]
 
     public init(
         sceneRevision: Int,
@@ -91,7 +127,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         lighting: String,
         setting: String = "",
         sound: String = "",
-        music: String = ""
+        music: String = "",
+        references: [Reference] = []
     ) {
         self.sceneRevision = sceneRevision
         self.frameCount = frameCount
@@ -109,13 +146,47 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.setting = setting
         self.sound = sound
         self.music = music
+        self.references = references
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case sceneRevision, frameCount, canvas, duration, pictureTimes, middleGuides, sensor
+        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music, references
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sceneRevision = try c.decode(Int.self, forKey: .sceneRevision)
+        frameCount = try c.decode(Int.self, forKey: .frameCount)
+        canvas = try c.decode(ShotCanvas.self, forKey: .canvas)
+        duration = try c.decode(Double.self, forKey: .duration)
+        pictureTimes = try c.decode([Double].self, forKey: .pictureTimes)
+        middleGuides = try c.decodeIfPresent([Int].self, forKey: .middleGuides) ?? []
+        sensor = try c.decode(Sensor.self, forKey: .sensor)
+        cameraLegs = try c.decodeIfPresent([CameraLeg].self, forKey: .cameraLegs) ?? []
+        cameraSubjects = try c.decodeIfPresent([EntityID].self, forKey: .cameraSubjects) ?? []
+        shake = try c.decodeIfPresent(CameraShake.self, forKey: .shake)
+        subjects = try c.decodeIfPresent([Subject].self, forKey: .subjects) ?? []
+        props = try c.decodeIfPresent([String].self, forKey: .props) ?? []
+        lighting = try c.decode(String.self, forKey: .lighting)
+        setting = try c.decodeIfPresent(String.self, forKey: .setting) ?? ""
+        sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
+        music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
+        references = try c.decodeIfPresent([Reference].self, forKey: .references) ?? []
     }
 }
 
-/// Turns a shot into an H3 prompt in MiniMax's FL2VA structure (CONTRACTS section 8.3): a header that aligns
-/// Picture 1 and Picture 2 with their exact times, then three sections. Code always writes the header.
+/// Turns a shot into an H3 prompt: FL2VA 3-section format by default, or structured 6-section raw H3 prompt
+/// when RefPack references are attached (`allowRawPrompt = true` preserves dialogue and music).
 public enum ShotPromptCompiler {
     static let sectionKeys = ["integrated_multimodal_description", "overall_soundscape", "non_diegetic_music"]
+    static let referenceSectionKeys = [
+        "subject_definitions", "summary", "retention_analysis",
+        "detailed_description", "overall_soundscape", "non_diegetic_music",
+    ]
+    private static let rawOnlySectionKeys: Set<String> = [
+        "subject_definitions", "summary", "retention_analysis", "detailed_description",
+    ]
 
     /// About 512 Qwen3 text tokens of English at 3.5 characters a token, erring short. ai-toolkit trains H3 with
     /// captions capped at 512 text tokens; ComfyUI's H3 encoder sets no limit of its own.
@@ -127,6 +198,15 @@ public enum ShotPromptCompiler {
     static let subjectCategories: Set = ["people", "vehicles", "animals"]
 
     public static func facts(scene: PrevisScene, shotID: ShotID, catalog: ContentCatalog) throws -> PromptFacts {
+        try facts(scene: scene, shotID: shotID, catalog: catalog, referenceMap: nil)
+    }
+
+    public static func facts(
+        scene: PrevisScene,
+        shotID: ShotID,
+        catalog: ContentCatalog,
+        referenceMap: ShotReferenceMap?
+    ) throws -> PromptFacts {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else {
             throw ShotsMediaError("Scene \"\(scene.name)\" has no shot \(shotID).")
         }
@@ -142,7 +222,7 @@ public enum ShotPromptCompiler {
             guard let asset = catalog.asset(entity.assetID) else { continue }
             let entityMarks = marks[entity.id] ?? []
             guard !entityMarks.isEmpty || entity.label != nil || subjectCategories.contains(asset.category)
-                || camera.subjects.contains(entity.id)
+                || camera.subjects.contains(entity.id) || entity.referenceAssetSlug != nil
             else {
                 // Blockout lists each noun once.
                 if !props.contains(asset.promptNoun) { props.append(asset.promptNoun) }
@@ -156,6 +236,19 @@ public enum ShotPromptCompiler {
                     PromptFacts.Mark(frame: FrameGrid.frame(atTime: $0.time), gait: $0.gait)
                 }
             ))
+        }
+        let references = (referenceMap?.orderedForPrompt ?? []).map { group in
+            PromptFacts.Reference(
+                slug: group.slug,
+                name: group.name,
+                role: group.role,
+                roleID: group.roleID,
+                subjectID: group.subjectID,
+                subjectTag: group.subjectTag,
+                tags: group.tags,
+                description: group.description,
+                entityIDs: group.entityIDs
+            )
         }
         return PromptFacts(
             sceneRevision: scene.revision,
@@ -173,7 +266,8 @@ public enum ShotPromptCompiler {
             lighting: words(for: scene.lighting),
             setting: shot.notes.description,
             sound: shot.notes.sound,
-            music: shot.notes.music
+            music: shot.notes.music,
+            references: references
         )
     }
 
@@ -188,9 +282,64 @@ public enum ShotPromptCompiler {
         }
     }
 
-    /// What stands between a stored prompt and a package, as sentences for the user: empty when the prompt was
-    /// written from the scene as it now is and fits the length H3 adapters are trained on.
-    static func problems(_ prompt: ShotPrompt, scene: PrevisScene) -> [String] {
+    /// True when the prompt uses structured H3 RefPack sections or attaches RefPack references, requiring
+    /// `allowRawPrompt = true` so `ComfyUI-MiniMax-H3-RefPacks` never appends `No dialogue.` / `No music is
+    /// requested.`.
+    public static func requiresRawPrompt(_ prompt: ShotPrompt, facts: PromptFacts? = nil) -> Bool {
+        if let facts, !facts.references.isEmpty { return true }
+        return prompt.sections.contains { rawOnlySectionKeys.contains($0.key) }
+    }
+
+    /// Unique `<Subject n>`, `<Picture n>`, `<Video n>` and `<Audio n>` tags in order of appearance.
+    public static func nativeTags(in text: String) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for match in text.matches(of: /<(Subject|Picture|Video|Audio) (\d+)>/) {
+            let tag = String(match.output.0)
+            if seen.insert(tag).inserted { result.append(tag) }
+        }
+        return result
+    }
+
+    /// Unique RefPack role alias tags (`<Character n>`, `<Item n>`, `<Outfit n>`, `<Location n>`, `<Motion n>`,
+    /// `<Style n>`, `<Picture N>`) that `ComfyUI-MiniMax-H3-RefPacks` does NOT expand under `Allow Raw Prompt`.
+    public static func aliasTags(in text: String) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for match in text.matches(of: /<(?:(Character|Item|Outfit|Location|Motion|Style) (\d+)|Picture N)>/) {
+            let tag = String(match.output.0)
+            if seen.insert(tag).inserted { result.append(tag) }
+        }
+        return result
+    }
+
+    /// Missing native reference tags and unexpanded alias tags (when `Allow Raw Prompt` applies).
+    public static func referenceTagProblems(_ prompt: ShotPrompt, referenceMap: ShotReferenceMap?) -> [String] {
+        var problems: [String] = []
+        let validTags = referenceMap?.allValidNativeTags ?? []
+        for tag in nativeTags(in: prompt.text) where !validTags.contains(tag) {
+            problems.append(
+                "The prompt refers to \(tag), which is not in this shot's reference map; write the prompt again."
+            )
+        }
+        if requiresRawPrompt(prompt) || referenceMap?.allowRawPromptRequired == true {
+            for alias in aliasTags(in: prompt.text) {
+                problems.append(
+                    "The prompt uses \(alias), which isn't expanded under Allow Raw Prompt; "
+                        + "use native <Subject n>, <Picture n>, <Video n>, or <Audio n> tags instead."
+                )
+            }
+        }
+        return problems
+    }
+
+    /// What stands between a stored prompt and a package, as sentences for the user: stale revision, length,
+    /// and any missing native reference tag or unexpanded raw-mode alias tag.
+    public static func problems(
+        _ prompt: ShotPrompt,
+        scene: PrevisScene,
+        referenceMap: ShotReferenceMap? = nil
+    ) -> [String] {
         var problems: [String] = []
         if prompt.sceneRevision < scene.revision {
             problems.append(
@@ -204,19 +353,26 @@ public enum ShotPromptCompiler {
                     + "the 512 text tokens H3 adapters are trained on; shorten it."
             )
         }
+        problems += referenceTagProblems(prompt, referenceMap: referenceMap)
         return problems
     }
 
-    /// Deterministic and offline: every section is written from the facts, with a plain default when the shot
-    /// has no notes for it.
+    /// Deterministic and offline: writes 3-section FL2VA prompt, or 6-section structured H3 prompt when
+    /// RefPack references are attached.
     public static func template(_ facts: PromptFacts) -> ShotPrompt {
-        assemble(facts, sections: [
+        guard facts.references.isEmpty else {
+            return ReferencePromptTemplate.compile(facts)
+        }
+        return assemble(facts, sections: [
             PromptTemplate.description(facts), PromptTemplate.soundscape(facts), PromptTemplate.music(facts),
         ], writtenBy: "template")
     }
 
-    /// Asks the endpoint for the three sections under the bundled `h3-shot-prompt` skill.
+    /// Asks the endpoint for the sections under the bundled `h3-shot-prompt` skill (or 6-section RefPack schema).
     public static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
+        guard facts.references.isEmpty else {
+            return try await ReferencePromptTemplate.write(facts, endpoint: endpoint)
+        }
         guard let directory = Bundle.module.url(
             forResource: "h3-shot-prompt", withExtension: nil, subdirectory: "Resources/Skills"
         ) else { throw ShotsMediaError("The bundled h3-shot-prompt skill is missing from this build.") }
@@ -254,58 +410,11 @@ public enum ShotPromptCompiler {
         let text = ([header(facts)] + keyed.map { "\($0.key): \($0.text)" }).joined(separator: "\n\n")
         return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
     }
-}
 
-/// The model's reply: the three sections and nothing else.
-struct WrittenSections: Decodable, Sendable {
-    static let schemaName = "ShotPromptSections"
-    static let jsonSchema: JSONValue = .object([
-        "type": .string("object"),
-        "title": .string(schemaName),
-        "properties": .object([
-            "integrated_multimodal_description": .object([
-                "type": .string("string"),
-                "description": .string(
-                    "Begins with [Shot 1]: the path from Picture 1 to Picture 2, with the camera move."
-                ),
-            ]),
-            "overall_soundscape": .object([
-                "type": .string("string"),
-                "description": .string("Ambient sound, action sounds and non-verbal human sounds across the clip."),
-            ]),
-            "non_diegetic_music": .object([
-                "type": .string("string"),
-                "description": .string("Music only the audience hears, or N/A."),
-            ]),
-        ]),
-        "required": .array([
-            .string("integrated_multimodal_description"), .string("overall_soundscape"), .string("non_diegetic_music"),
-        ]),
-        "additionalProperties": .bool(false),
-    ])
-
-    var integratedMultimodalDescription: String
-    var overallSoundscape: String
-    var nonDiegeticMusic: String
-
-    private enum CodingKeys: String, CodingKey {
-        case integratedMultimodalDescription = "integrated_multimodal_description"
-        case overallSoundscape = "overall_soundscape"
-        case nonDiegeticMusic = "non_diegetic_music"
-    }
-
-    var texts: [String] {
-        [integratedMultimodalDescription, overallSoundscape, nonDiegeticMusic].map {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-    }
-
-    /// Empty sections, and sections that repeat their own key, go back to the model once.
-    var problems: [String] {
-        zip(ShotPromptCompiler.sectionKeys, texts).compactMap { key, text in
-            if text.isEmpty { return "\(key) is empty." }
-            return text.hasPrefix("\(key):") ? "Write \(key) without repeating its key." : nil
-        }
+    static func assembleReference(_ facts: PromptFacts, sections: [String], writtenBy: String) -> ShotPrompt {
+        let keyed = zip(referenceSectionKeys, sections).map { PromptSection(key: $0, text: $1) }
+        let text = keyed.map { "\($0.key):\n\($0.text)" }.joined(separator: "\n\n")
+        return ShotPrompt(sections: keyed, text: text, sceneRevision: facts.sceneRevision, writtenBy: writtenBy)
     }
 }
 
@@ -342,7 +451,7 @@ enum PromptTemplate {
     }
 
     /// "The man (in a grey coat)" for each subject.
-    private static func references(_ subjects: [PromptFacts.Subject]) -> [String] {
+    static func references(_ subjects: [PromptFacts.Subject]) -> [String] {
         zip(subjects, names(subjects)).map { subject, name in
             "The" + name.dropFirst(3)
                 + (subject.appearance.flatMap { sentence($0, ending: "") }.map { " (\($0))" } ?? "")
@@ -365,7 +474,7 @@ enum PromptTemplate {
 
     /// Whom the camera's moves are about: the subjects it aims at or rides with, as the subject sentences name them,
     /// or else all of them.
-    private static func target(_ facts: PromptFacts) -> (name: String, plural: Bool) {
+    static func target(_ facts: PromptFacts) -> (name: String, plural: Bool) {
         let named = zip(facts.subjects, references(facts.subjects).map { "the" + $0.dropFirst(3) })
         let aimed = facts.cameraSubjects.compactMap { id in named.first { $0.0.entityID == id }?.1 }
         if !aimed.isEmpty { return (list(aimed), aimed.count > 1) }
@@ -378,7 +487,7 @@ enum PromptTemplate {
         return number <= words.count ? words[number - 1] : "next"
     }
 
-    private static func actions(_ marks: [PromptFacts.Mark]) -> String {
+    static func actions(_ marks: [PromptFacts.Mark]) -> String {
         let gaits = marks.sorted { $0.frame < $1.frame }.map(\.gait)
             .reduce(into: [Gait]()) { result, gait in if result.last != gait { result.append(gait) } }
         guard !gaits.isEmpty else { return "stays in place" }
@@ -390,7 +499,7 @@ enum PromptTemplate {
     }
 
     /// One sentence in H3's camera vocabulary: motion type, then amplitude and speed when they aren't medium.
-    private static func camera(_ legs: [PromptFacts.CameraLeg], around target: (name: String, plural: Bool)) -> String {
+    static func camera(_ legs: [PromptFacts.CameraLeg], around target: (name: String, plural: Bool)) -> String {
         guard let first = legs.first else { return "The camera holds a static shot." }
         let phrases = legs.map { leg -> String in
             guard leg.move != .static else { return "holds a static shot" }
@@ -448,7 +557,7 @@ enum PromptTemplate {
     }
 
     /// The user's text as one sentence, or nil when it is blank.
-    private static func sentence(_ text: String, ending: String = ".") -> String? {
+    static func sentence(_ text: String, ending: String = ".") -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if ending.isEmpty { return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")) }
@@ -456,7 +565,7 @@ enum PromptTemplate {
     }
 
     /// Catalog nouns may already carry an article ("a man"); it is kept, never doubled.
-    private static func article(_ noun: String) -> String {
+    static func article(_ noun: String) -> String {
         guard bare(noun) == noun, let first = noun.lowercased().first else { return noun }
         return ("aeiou".contains(first) ? "an " : "a ") + noun
     }
@@ -468,7 +577,7 @@ enum PromptTemplate {
         return noun
     }
 
-    private static func list(_ items: [String]) -> String {
+    static func list(_ items: [String]) -> String {
         switch items.count {
         case 0: ""
         case 1: items[0]

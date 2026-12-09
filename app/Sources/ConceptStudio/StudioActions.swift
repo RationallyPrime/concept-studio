@@ -27,7 +27,6 @@ extension StudioSession {
         })
     }
 
-    /// Save `source` (chosen by the view, e.g. with `ProjectAccess.chooseImages`) as the reference face.
     func chooseReference(trigger: String, from source: URL) {
         guard !busy, !editing, let project else { return }
         do {
@@ -55,60 +54,116 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
-    /// Import media picked with the permission-free PhotosPicker. Files get readable, stable names
-    /// (see `PhotoImportName`); formats the pipeline cannot read (HEIC, TIFF, ...) become JPEG.
-    func importPhotos(_ items: [PhotosPickerItem]) {
-        guard !items.isEmpty else { return }
-        perform("Importing selected images and clips…") {
-            var added = 0
-            var already = 0
-            for item in items {
-                try Task.checkCancellation()
-                guard let picked = try await item.loadTransferable(type: PickedPhoto.self) else { continue }
-                if try await self.importPickedPhoto(picked) {
-                    added += 1
-                } else {
-                    already += 1
+    func importDroppedMedia(_ urls: [URL]) {
+        guard !urls.isEmpty, !busy, !demoMode, let directory = project?.directory else { return }
+        perform("Importing dropped images and clips…") {
+            let accessed = urls.filter { $0.startAccessingSecurityScopedResource() }
+            defer {
+                for url in accessed {
+                    url.stopAccessingSecurityScopedResource()
                 }
-                self.completed += 1
             }
+            let (files, ignoredCount) = try await StudioProject.droppedFiles(urls)
+            guard !files.isEmpty else {
+                throw StudioError.message("No supported images or clips were found in the dropped items.")
+            }
+            try await self.importLocalFiles(files, into: directory)
             self.selectedImageID = self.project?.images.first?.id
             self.startImageAnalysis()
-            self.message = "\(added) images or clips imported."
-                + (already > 0 ? " \(already) were already in this project and were skipped." : "")
+            let noun = files.count == 1 ? "image or clip" : "images or clips"
+            let ignoredNoun = ignoredCount == 1 ? "item was" : "items were"
+            let ignoredNote = ignoredCount > 0 ? " \(ignoredCount) unsupported \(ignoredNoun) ignored." : ""
+            self.message = "Imported \(files.count) \(noun)." + ignoredNote
         }
     }
 
-    /// Keep video transfer files on disk through hashing and project import.
-    func importPickedPhoto(_ picked: PickedPhoto) async throws -> Bool {
-        switch picked.content {
-        case let .image(bytes):
-            let (data, suffix) = try PhotoImportName.readable(bytes)
-            let name = PhotoImportName.make(
-                suggested: picked.suggestedName, captured: PhotoImportName.captureDate(data),
-                hash: VisionInspector.contentHash(data), suffix: suffix
-            )
-            guard project?.images.contains(where: { $0.id == name }) != true else { return false }
-            try Task.checkCancellation()
-            guard let id = try project?.importData(data, name: name) else { return false }
-            project?.mediaState.origins[id] = "Apple Photos"
-            try project?.save()
-            return true
-        case let .video(file):
-            let hash = try await VisionInspector.contentHash(fileURL: file)
-            try Task.checkCancellation()
-            let name = PhotoImportName.make(
-                suggested: picked.suggestedName, captured: nil, hash: hash,
-                suffix: file.pathExtension.lowercased()
-            )
-            guard project?.images.contains(where: { $0.id == name }) != true, let id = try project?.importVideo(
-                file,
-                name: name
-            ) else { return false }
-            project?.mediaState.origins[id] = "Apple Photos"
-            try project?.save()
-            return true
+    func importPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        importPhotoLoaders(items.map { item in
+            { try await item.loadTransferable(type: PickedPhoto.self) }
+        })
+    }
+
+    func importPhotoLibraryAssets(
+        _ assets: [PhotoLibraryAsset],
+        albumTitle: String?,
+        using client: any PhotoLibraryClient
+    ) {
+        guard !assets.isEmpty, !demoMode else { return }
+        importPhotoLoaders(
+            assets.map { asset in { try await client.exportAsset(asset) } },
+            origin: PhotoImportOrigin.label(albumTitle: albumTitle)
+        )
+    }
+
+    func importPhotoLoaders(
+        _ loaders: [@MainActor () async throws -> PickedPhoto?],
+        origin: String = "Apple Photos"
+    ) {
+        guard !loaders.isEmpty, let project else { return }
+        let directory = project.directory
+        let initialCount = project.images.count
+        perform("Importing 1 of \(loaders.count) from Apple Photos…") {
+            defer {
+                if let current = self.project, current.directory == directory, current.images.count > initialCount {
+                    self.selectedImageID = current.images.first?.id
+                    self.startImageAnalysis()
+                }
+            }
+            self.message = try await self.runPhotoImportBatch(loaders, origin: origin).message
         }
+    }
+
+    func runPhotoImportBatch(
+        _ loaders: [@MainActor () async throws -> PickedPhoto?],
+        origin: String = "Apple Photos"
+    ) async throws -> PhotoImportSummary {
+        var summary = PhotoImportSummary()
+        guard let directory = project?.directory else { return summary }
+        for (offset, load) in loaders.enumerated() {
+            try Task.checkCancellation()
+            message = "Importing \(offset + 1) of \(loaders.count) from Apple Photos…"
+            let picked: PickedPhoto
+            let media: (name: String, content: ImportContent)
+            do {
+                guard let item = try await load() else {
+                    try Task.checkCancellation()
+                    summary.skipped += 1
+                    completed += 1
+                    continue
+                }
+                picked = item
+                media = try await item.prepareForImport()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                summary.skipped += 1
+                completed += 1
+                continue
+            }
+            try Task.checkCancellation()
+            guard project?.directory == directory else { throw CancellationError() }
+            if project?.images.contains(where: { $0.id == media.name }) == true {
+                summary.already += 1
+            } else {
+                do {
+                    // The transfer owns its temporary video until the project has copied it.
+                    _ = try withExtendedLifetime(picked) {
+                        try project?.importMedia(media.content, name: media.name, origin: origin)
+                    }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    throw StudioError.message(
+                        "\(summary.message) Could not save “\(media.name)” to the project. \(Self.describe(error))"
+                    )
+                }
+                summary.added += 1
+            }
+            completed += 1
+        }
+        return summary
     }
 
     func importHub(_ input: String, subfolder: String = "") {
@@ -123,7 +178,6 @@ extension StudioSession {
         }
     }
 
-    /// Called inside the existing work slot, including immediately after creating a project.
     func downloadHub(_ location: HubDatasetLocation) async throws {
         guard !demoMode else {
             message = "Demo dataset imported locally. No Hub connection was used."
@@ -138,14 +192,11 @@ extension StudioSession {
         }
         for try await sample in source.samples() {
             try Task.checkCancellation()
-            guard let name = try project?.importData(sample.data, name: sample.sampleID),
-                  let project else { return }
-            self.project?.mediaState.origins[name] = "Hugging Face · \(location.repo)"
-            try self.project?.save()
+            guard let name = try project?.importData(
+                sample.data, name: sample.sampleID, origin: "Hugging Face · \(location.repo)"
+            ), let project else { return }
             if let row = source.rows.first(where: { $0.fileName == sample.sampleID }),
                row.record != nil || row.caption != nil {
-                // A caption without its own record is kept as a model caption marked as imported;
-                // Captioning offers to protect imported captions as final.
                 var record = row.record ?? ResponseRecord(
                     sampleID: name,
                     status: .written,
@@ -172,12 +223,10 @@ extension StudioSession {
                 ? " Imported captions are not protected yet; protect them before re-captioning." : "")
     }
 
-    /// Imported captions that a re-caption with overwrite could still replace.
     var unprotectedImportedCount: Int {
         project?.images.count(where: { $0.isImported && !$0.isFinal && !$0.caption.isBlank }) ?? 0
     }
 
-    /// Mark every imported caption final (`source: human`), the same flag Review's Final toggle sets.
     func protectImportedCaptions() {
         guard let project else { return }
         let targets = project.images.filter { image in
@@ -213,11 +262,26 @@ extension StudioSession {
         }
     }
 
-    func draftBoundary(description: String, apply: @escaping (BoundaryDraft) -> Void) {
+    func draftBoundary(
+        description: String,
+        apply: @escaping @MainActor (BoundaryDraft) -> Bool,
+        onFailure: (@MainActor (String) -> Void)? = nil
+    ) {
         perform("Drafting your learning boundary…") {
-            let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
-            try await apply(assistant.draftBoundary(description))
-            self.message = "Draft ready. Check what should be learned, then save your decision."
+            do {
+                let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
+                let draft = try await assistant.draftBoundary(description)
+                self.message = apply(draft) ? "Draft ready. Check what should be learned, then save your decision." : ""
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if let onFailure {
+                    onFailure(Self.describe(error))
+                    self.message = ""
+                } else {
+                    throw error
+                }
+            }
         }
     }
 
@@ -304,8 +368,6 @@ extension StudioSession {
         } catch { errorMessage = Self.describe(error) }
     }
 
-    /// Accepts every valid suggestion for an unconfirmed sample except `held` ones, such as the
-    /// sample whose unconfirmed draft is open in the editor.
     func acceptMappingSuggestions(except held: Set<String> = []) {
         guard !busy, !editing, var project else { return }
         let ids = validMappingSuggestionIDs.filter { !held.contains($0) }
@@ -365,7 +427,7 @@ extension StudioSession {
         mappingProposals = Dictionary(uniqueKeysWithValues: sampleIDs.map { ($0, proposals[$0] ?? [:]) })
     }
 
-    func caption(only: Set<String>? = nil, overwrite: Bool = false) {
+    func caption(only: Set<String>? = nil, overwrite: Bool = false, keepUndo: Bool = false) {
         guard let currentProject = project else { return }
         guard !currentProject.job.concepts.isEmpty else {
             errorMessage = "Add a concept before writing captions."
@@ -373,7 +435,7 @@ extension StudioSession {
             return
         }
         let pending = (only ?? Set(project?.images.map(\.id) ?? [])).subtracting(projectState.notSure.keys)
-        let started = perform("Writing captions…") {
+        let started = perform("Writing captions…", reporting: .captioning) {
             defer { self.runPendingIDs = []; self.partialCaptions = [:] }
             guard var project = self.project else { return }
             try project.update(job: self.jobForCaptioning())
@@ -398,10 +460,21 @@ extension StudioSession {
             )
             let source = try LocalFolderSource(directory: project.imagesDirectory)
             let sink = try SidecarSink(directory: project.imagesDirectory)
+            let provider = self.demoMode ? nil : Provider(rawValue: self.endpointKind)
+            var counts: [SampleStatus: Int] = [:]
+            defer {
+                self.telemetry.record(.captioningRun(
+                    provider: provider, images: pending.count,
+                    written: counts[.written, default: 0], failed: counts[.failed, default: 0], critic: critic != nil
+                ))
+            }
             _ = try await runner.run(
                 source: source, sink: sink, only: pending,
                 onPartialCaption: { id, text in await self.receivePartialCaption(id: id, text: text) },
-                onOutcome: { outcome in await self.receive(outcome) }
+                onOutcome: { @MainActor outcome in
+                    counts[outcome.status, default: 0] += 1
+                    self.receive(outcome, keepUndo: keepUndo)
+                }
             )
             self.message = "Captioning finished. Review each caption against its image or clip."
         }
@@ -414,12 +487,19 @@ extension StudioSession {
         if text.isEmpty { partialCaptions.removeValue(forKey: id) } else { partialCaptions[id] = text }
     }
 
-    func receive(_ outcome: Outcome) {
+    func receive(_ outcome: Outcome, keepUndo: Bool = false) {
         gpu.noteActivity()
         runPendingIDs.remove(outcome.sampleID)
         partialCaptions.removeValue(forKey: outcome.sampleID)
+        if outcome.status == .written {
+            if keepUndo, let image = project?.images.first(where: { $0.id == outcome.sampleID }),
+               !image.caption.isBlank, image.caption != outcome.caption, !hasUnsavedCaption(for: image) {
+                recaptionBackups[outcome.sampleID] = CaptionDraft(text: image.caption, isFinal: image.isFinal)
+            } else {
+                recaptionBackups[outcome.sampleID] = nil
+            }
+        }
         project?.apply(outcome)
-        // A new model caption replaces the user's edit, so the sample is no longer "edited".
         if outcome.status == .written, let project, project.mediaState.editedCaptions.contains(outcome.sampleID) {
             self.project?.mediaState.editedCaptions.remove(outcome.sampleID)
             try? self.project?.mediaState.save(in: project.directory)
@@ -434,8 +514,6 @@ extension StudioSession {
         message = value
     }
 
-    /// Save a caption edit. Uses the edit gate, so it works while a caption run is in progress,
-    /// except for a photo that run has not reached yet.
     func saveCaption(id: String, text: String, final: Bool) {
         guard !runPendingIDs.contains(id) else {
             errorMessage = "\(id) is still being captioned by the current run. Your edit is kept as a draft; "

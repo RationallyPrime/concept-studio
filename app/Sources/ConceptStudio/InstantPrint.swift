@@ -2,9 +2,6 @@ import AppKit
 import CoreText
 import SwiftUI
 
-/// The Instant Print design language: a film-back charcoal frame around warm white prints, one
-/// developing-orange accent for the selection and the primary action, and neutral state labels
-/// except where a sample needs attention.
 enum InstantPrint {
     static let frame = Color(red: 0.157, green: 0.157, blue: 0.157)
     static let frameText = Color(red: 0.949, green: 0.949, blue: 0.949)
@@ -12,10 +9,9 @@ enum InstantPrint {
     static let frameMuted = Color(red: 0.643, green: 0.655, blue: 0.659)
     static let frameRule = Color.white.opacity(0.16)
     static let selectedStep = Color(red: 0.349, green: 0.220, blue: 0.157)
-    /// Developing orange: the selected print's ring and the one primary action, nothing else.
     static let developer = Color(red: 0.973, green: 0.388, blue: 0.098)
+    static let developerButton = Color(red: 0.769, green: 0.255, blue: 0.0)
     static let ground = dynamic(light: (0.961, 0.961, 0.957), dark: (0.118, 0.118, 0.114))
-    /// Prints stay paper-white in both appearances; they are objects on the table, not chrome.
     static let paper = Color(red: 0.988, green: 0.988, blue: 0.984)
     static let ink = Color(red: 0.149, green: 0.165, blue: 0.196)
     static let inkSecondary = Color(red: 0.333, green: 0.337, blue: 0.369)
@@ -23,6 +19,7 @@ enum InstantPrint {
     static let chip = Color(red: 0.922, green: 0.922, blue: 0.922)
     static let chipText = Color(red: 0.286, green: 0.298, blue: 0.333)
     static let attention = Color(red: 0.965, green: 0.816, blue: 0.820)
+    static let idleDot = Color(red: 0.910, green: 0.525, blue: 0.545)
     static let attentionWash = Color(red: 0.992, green: 0.949, blue: 0.949)
     static let attentionText = Color(red: 0.600, green: 0.098, blue: 0.118)
     static let triggerMark = Color(red: 0.973, green: 0.839, blue: 0.765)
@@ -53,7 +50,6 @@ enum InstantPrint {
     }
 }
 
-/// Where a sample stands in review. Only "needs attention" is coloured; the rest are neutral.
 enum PrintState: Equatable {
     case final, edited, attention(String?), excluded, other(String)
 
@@ -89,7 +85,6 @@ struct PrintStateChip: View {
     }
 }
 
-/// Caption text with each trigger marked, so the concept boundary reads at a glance.
 struct TriggerCaption: View {
     let text: String
     let triggers: [String]
@@ -116,8 +111,6 @@ struct TriggerCaption: View {
     }
 }
 
-/// One sample as an instant print: the photo inset on white paper, its first caption lines and its
-/// state written in the deep bottom margin. Excluded prints are struck through.
 struct PrintCard: View {
     let image: ProjectImage
     let state: PrintState
@@ -152,6 +145,7 @@ struct PrintCard: View {
         .background(state.needsAttention ? InstantPrint.attentionWash : InstantPrint.paper)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1.5)
+        .environment(\.colorScheme, .light)
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: 5).strokeBorder(InstantPrint.developer, lineWidth: 2).padding(-3)
@@ -163,7 +157,6 @@ struct PrintCard: View {
     }
 }
 
-/// The diagonal stroke across an excluded print, drawn by the app over the untouched photo.
 struct StrikeLine: View {
     var body: some View {
         GeometryReader { geometry in
@@ -177,7 +170,6 @@ struct StrikeLine: View {
     }
 }
 
-/// Print buttons: the developing-orange primary action, a grey secondary and a plain outlined one.
 struct PrintButtonStyle: ButtonStyle {
     enum Kind { case primary, secondary, plain }
     let kind: Kind
@@ -202,15 +194,13 @@ struct PrintButtonStyle: ButtonStyle {
 
     private var background: Color {
         switch kind {
-        case .primary: InstantPrint.developer
+        case .primary: InstantPrint.developerButton
         case .secondary: InstantPrint.chip
         case .plain: Color.white
         }
     }
 }
 
-/// A sheet of print paper on the work surface: forms and lists sit on it the way prints sit on a
-/// table. Paper stays white in both appearances, so what is written on it is always dark ink.
 struct PrintPanel<Content: View>: View {
     var padding: CGFloat = 18
     @ViewBuilder var content: Content
@@ -225,7 +215,6 @@ struct PrintPanel<Content: View>: View {
     }
 }
 
-/// One large plain value with its label beneath, for the few numbers a screen leads with.
 struct PrintFigure: View {
     let value: String
     let label: String
@@ -235,13 +224,12 @@ struct PrintFigure: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(value).font(InstantPrint.display(size: size)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.6)
-            Text(label).font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
+            Text(label).font(.system(size: 13.5)).foregroundStyle(StudioStyle.supportingText)
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The definitions for a screen, opened from the title strip.
 struct StudioDefinitionsList: View {
     let terms: [StudioTerm]
 
@@ -261,5 +249,21 @@ struct StudioDefinitionsList: View {
             .textSelection(.enabled)
         }
         .frame(maxHeight: 480)
+    }
+}
+
+/// An ink selection on a neutral track, including when the window is in dark appearance.
+struct InkSegmentStyle: ButtonStyle {
+    let selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13)).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .foregroundStyle(selected ? InstantPrint.frameText : InstantPrint.ink)
+            .background(selected ? InstantPrint.filterSelected : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .contentShape(Rectangle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

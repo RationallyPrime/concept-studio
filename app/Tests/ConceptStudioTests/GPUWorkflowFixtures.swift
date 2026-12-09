@@ -41,6 +41,8 @@ actor UnreachableAgentTransport: HTTPTransport {
     private var listedPods: [String] = []
     private var podRemovedOutside = false
     private var runFiles: [RunFile] = []
+    private var hasPendingCheckpoints: Bool?
+    private var pushFails = false
     private var filesFail = false
     private var listFails = false
     private var hubAccount: String?
@@ -59,6 +61,8 @@ actor UnreachableAgentTransport: HTTPTransport {
     private(set) var secretRequests: [String] = []
     private(set) var deletedSecrets: [String] = []
     private(set) var createBodies: [JSONObject] = []
+    private var createdCloud: String?
+    private var createdImage: String?
 
     init(failFirstStop: Bool = false, agentAvailable: Bool = false, inferenceReady: Bool = false, gpuCount: Int = 1) {
         failedFirstStop = !failFirstStop
@@ -76,8 +80,13 @@ actor UnreachableAgentTransport: HTTPTransport {
         listedPods = pods
     }
 
-    func files(_ files: [RunFile]) {
+    func files(_ files: [RunFile], hasPendingCheckpoints: Bool? = nil) {
         runFiles = files
+        self.hasPendingCheckpoints = hasPendingCheckpoints
+    }
+
+    func failPush(_ fail: Bool) {
+        pushFails = fail
     }
 
     func failFiles(_ fail: Bool) {
@@ -166,7 +175,16 @@ actor UnreachableAgentTransport: HTTPTransport {
         }
         if url.path().hasSuffix("/v2/pods"), request.httpMethod == "POST" {
             let created = try JSONValue(parsing: #require(request.httpBody)).objectValue
-            try createBodies.append(#require(created))
+            let unwrapped = try #require(created)
+            createBodies.append(unwrapped)
+            createdCloud = unwrapped["cloud"]?.stringValue
+            // RunPod resolves the template into the image it names, as `tag@digest`.
+            createdImage = unwrapped["templateId"]?.stringValue.map {
+                "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:\($0)@sha256:" + String(
+                    repeating: "0",
+                    count: 64
+                )
+            }
             if createFails { return HTTPResponse(status: 500) }
         }
         if url.path().hasSuffix("action") {
@@ -199,6 +217,7 @@ actor UnreachableAgentTransport: HTTPTransport {
             let service = url.deletingLastPathComponent().lastPathComponent
             let params = try JSONValue(parsing: #require(request.httpBody)).objectValue?["params"]?.objectValue
             services[service] = ["pull-dataset", "push-lora"].contains(service) ? "exited" : "running"
+            if service == "push-lora", pushFails { services[service] = "failed" }
             runIDs[service] = params?["run_id"]?.stringValue
             if service == "vllm" { servedModel = params?["model"]?.stringValue ?? servedModel }
         }
@@ -220,7 +239,9 @@ actor UnreachableAgentTransport: HTTPTransport {
         if path.hasSuffix("/files") {
             if filesFail { throw StudioError.message("listing failed") }
             // The agent's shape (pod/agent artifacts.py): paths relative to the run's output/.
-            return try ["files": JSONValue(parsing: JSONEncoder().encode(runFiles))]
+            var inventory: JSONObject = try ["files": JSONValue(parsing: JSONEncoder().encode(runFiles))]
+            if let hasPendingCheckpoints { inventory["has_pending_checkpoints"] = .bool(hasPendingCheckpoints) }
+            return inventory
         }
         if path.hasSuffix("/log") { return ["lines": .array([.string("step 1 loss 0.5")])] }
         if path.hasSuffix("/events") { return ["scalars": .object([:])] }
@@ -289,6 +310,11 @@ actor UnreachableAgentTransport: HTTPTransport {
     }
 
     private func provider(_ request: URLRequest, url: URL) -> String {
+        if request.httpMethod == "GET", url.path().hasPrefix("/v2/pods/"), url.lastPathComponent != "test",
+           stoppedPods.contains(url.lastPathComponent) {
+            let id = JSONValue.string(url.lastPathComponent).pythonDumps()
+            return "{\"id\":\(id),\"status\":\"EXITED\",\"cost\":1,\"gpu\":{\"count\":1}}"
+        }
         if url.path().contains("catalog/gpus") {
             let community = communityOffered
                 ? #""community":true,"price":{"secure":1,"community":0.5},"maxCount":{"secure":4,"community":4},"#
@@ -303,9 +329,12 @@ actor UnreachableAgentTransport: HTTPTransport {
             return #"{"pods":["# + listedPods.joined(separator: ",")
                 + #"],"pagination":{"nextCursor":null,"hasNextPage":false}}"#
         }
+        let cloudField = createdCloud.map { ",\"cloud\":\"\($0)\"" } ?? ""
+        let imageField = createdImage.map { ",\"image\":\"\($0)\"" } ?? ""
         return "{\"id\":\"test\",\"status\":\"\(stopped ? "EXITED" : "RUNNING")\",\"cost\":1,"
-            + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\","
-            + "\"mounts\":{\"network\":[{\"volumeId\":\"test\",\"path\":\"/workspace\"}]}}"
+            + "\"gpu\":{\"count\":\(gpuCount)},\"name\":\"ConceptStudio-test\""
+            + cloudField + imageField
+            + ",\"mounts\":{\"network\":[{\"volumeId\":\"test\",\"path\":\"/workspace\"}]}}"
     }
 }
 
@@ -368,12 +397,13 @@ func makeWorkspace(
     downloader: any FileDownloading = FakeDownloader([:]), sleep: SleepCounter = SleepCounter(),
     readAgentToken: @escaping (String) throws -> String? = { _ in nil },
     saveAgentToken: @escaping (String, String) throws -> Void = { _, _ in },
-    deleteAgentToken: @escaping (String) throws -> Void = { _ in }
+    deleteAgentToken: @escaping (String) throws -> Void = { _ in },
+    billingDate: @escaping () -> Date = Date.init
 ) -> GPUWorkspace {
     let workspace = GPUWorkspace(
         demoMode: false, transport: transport, preferences: preferences, readAgentToken: readAgentToken,
         saveAgentToken: saveAgentToken, deleteAgentToken: deleteAgentToken, downloader: downloader,
-        uploader: RecordingUploader(), keepAwake: sleep.assertion
+        uploader: RecordingUploader(), keepAwake: sleep.assertion, billingDate: billingDate
     )
     // These service fixtures test training lifecycle without a project captioner/class-image generation.
     workspace.regularizationOn = false
@@ -393,8 +423,13 @@ func waitUntil(_ condition: () -> Bool) async throws {
 }
 
 func trainerParams(_ transport: UnreachableAgentTransport, _ trainer: String) async throws -> JSONObject {
-    let start = try #require(await transport.starts
-        .first { $0.url?.path() == "/services/trainer-\(trainer)/start" })
-    let body = try #require(start.httpBody)
-    return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    try await transport.startParams("trainer-\(trainer)")
+}
+
+extension UnreachableAgentTransport {
+    func startParams(_ service: String) throws -> JSONObject {
+        let start = try #require(starts.first { $0.url?.path() == "/services/\(service)/start" })
+        let body = try #require(start.httpBody)
+        return try #require(JSONValue(parsing: body).objectValue?["params"]?.objectValue)
+    }
 }

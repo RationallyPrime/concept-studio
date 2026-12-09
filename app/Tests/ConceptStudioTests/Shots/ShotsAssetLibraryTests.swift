@@ -62,6 +62,28 @@ struct ShotsAssetLibraryTests {
         #expect(store.frame?.entities.first { $0.id == member.id }?.formationID == squad)
     }
 
+    @Test func splittingBlockingKeepsExistingAndNewMembersInTheirSlots() throws {
+        let catalog = try ContentCatalog.bundled()
+        let store = ShotsStore(catalog: catalog, document: ShotsSamples.twoPersonWalk(), saveURL: nil)
+        let first = try #require(store.currentShot)
+        let group = try store.addLibraryAsset("person.man", asFormation: true)
+        func addMember(column: Int) throws -> EntityID {
+            let slot = FormationSlot(formationID: group, row: 1, column: column)
+            try store.addNamedMember(slot, assetID: "person.woman", name: "Member \(column)")
+            return try #require(store.currentScene?.entities.last?.id)
+        }
+        let existing = try addMember(column: 1)
+        try store.perform(.duplicateShot(first.id, newID: "shot_second"))
+        try store.perform(.giveOwnBlocking("shot_second", takeID: "take_second"))
+        let added = try addMember(column: 2)
+        for shotID in [first.id, "shot_second"] {
+            store.selectShot(shotID)
+            let frame = try #require(store.frame)
+            #expect(frame.entities.first { $0.id == existing }?.formationID == group)
+            #expect(frame.entities.first { $0.id == added }?.formationID == group)
+        }
+    }
+
     @Test func filteringRetainsStarterOrderAndMatchesNameOrCategoryIgnoringCaseAndOuterSpaces() throws {
         let catalog = try ContentCatalog.bundled()
         let store = ShotsStore(catalog: catalog, document: ShotsSamples.twoPersonWalk(), saveURL: nil)

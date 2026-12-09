@@ -21,6 +21,9 @@ podctl = "podctl.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/podctl"]
 
+[tool.hatch.build.targets.sdist.force-include]
+"../../app/Sources/ConceptStudio/Resources/Training/vetted-pod-image.pattern" = "src/podctl/vetted-pod-image.pattern"
+
 [tool.pytest.ini_options]
 addopts = "-q"
 testpaths = ["tests"]

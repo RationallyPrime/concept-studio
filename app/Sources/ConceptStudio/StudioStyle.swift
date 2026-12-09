@@ -1,8 +1,6 @@
 import SwiftUI
 
 enum StudioStyle {
-    /// Links, symbols and native controls are ink, not colour: the Instant Print accent belongs to
-    /// selection and the one primary action.
     static let accent = Color(nsColor: NSColor(name: nil) { appearance in
         if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
             NSColor(srgbRed: 0.86, green: 0.86, blue: 0.85, alpha: 1)
@@ -10,16 +8,13 @@ enum StudioStyle {
             NSColor(srgbRed: 0.149, green: 0.165, blue: 0.196, alpha: 1)
         }
     })
-    /// Filled native buttons are the screen's primary action, in developing orange with white labels.
-    static let actionTint = InstantPrint.developer
+    static let actionTint = InstantPrint.developerButton
     static let canvas = Color(nsColor: .textBackgroundColor)
     static let surface = Color(nsColor: .controlBackgroundColor)
     static let supportingText = Color.primary.opacity(0.78)
     static let contentSpacing: CGFloat = 28
 }
 
-/// A consistent heading and spacing rhythm without putting every section in a card (the owner's flat
-/// layout grammar). `paper: true` is for the rare section that is itself a document, such as a receipt.
 struct StudioSection<Content: View>: View {
     let title: String
     var subtitle: String?

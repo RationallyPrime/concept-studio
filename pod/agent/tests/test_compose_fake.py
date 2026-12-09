@@ -27,6 +27,7 @@ AGENT_PACKAGE_INPUTS = {
     "pod/agent/pyproject.toml",
     "pod/agent/README.md",
     "pod/agent/src/",
+    "pod/agent/src/podagent/checkpoint_spool.py",  # shared with the isolated publisher
     "pod/agent/src/podagent/ltx_rules.py",  # shared with the isolated wrapper
     "pod/agent/src/podagent/musubi_rules.py",  # shared with the isolated wrapper
 }

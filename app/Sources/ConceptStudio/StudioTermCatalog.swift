@@ -16,7 +16,6 @@ struct GlossaryEntry: Decodable, Sendable {
 struct GlossarySection: Decodable, Identifiable, Sendable {
     let id: String
     let title: String
-    let description: String
 }
 
 struct GlossarySource: Decodable, Identifiable, Sendable {
@@ -45,13 +44,10 @@ struct StudioGlossaryCatalog: Decodable, Sendable {
     static let operations: [GlossaryEntry] = decode("conceptstudio-operations")
     static let allEntries = supplied.entries + operations
     static let byID = Dictionary(uniqueKeysWithValues: allEntries.map { ($0.id, $0) })
-    static let allSections = supplied.sections + [GlossarySection(
-        id: "concept-types", title: "Concept types",
-        description: "What each kind of concept teaches the model, and how its captions and mapping work."
-    ), GlossarySection(
-        id: "using-conceptstudio", title: "Using ConceptStudio",
-        description: "Accounts, project settings and cloud GPUs in this application."
-    )]
+    static let allSections = supplied.sections + [
+        GlossarySection(id: "concept-types", title: "Concept types"),
+        GlossarySection(id: "using-conceptstudio", title: "Using ConceptStudio"),
+    ]
 
     private static func decode<T: Decodable>(_ name: String) -> T {
         guard let url = Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Glossary") else {
@@ -67,7 +63,6 @@ struct StudioGlossaryCatalog: Decodable, Sendable {
     }
 }
 
-/// Source IDs identify contextual help, search results and links to related entries.
 struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Sendable {
     let rawValue: String
 
@@ -84,7 +79,6 @@ struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Senda
     static let diffusionModels = Self("diffusion-model")
     static let baseModel = Self("base-model")
     static let concept = Self("concept")
-    static let trainingData = Self("dataset")
     static let caption = Self("caption")
     static let conceptBoundary = Self("concept-boundary")
     static let trigger = Self("trigger-word")
@@ -136,9 +130,45 @@ struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Senda
     static let styleConcept = Self("concept-type-style")
     static let motionConcept = Self("concept-type-motion")
     static let customConcept = Self("concept-type-custom")
+    static let promptAdherence = Self("prompt-adherence")
+    static let conceptLeakage = Self("concept-leakage")
+    static let likeness = Self("likeness")
+    static let style = Self("style")
+    static let comparisonGrid = Self("comparison-grid")
+    static let samplingSteps = Self("sampling-steps")
+    static let mask = Self("mask")
+    static let upscaling = Self("upscaling")
+    static let duplicates = Self("duplicates")
+    static let augmentation = Self("augmentation")
+    static let crop = Self("crop")
+    static let bucketing = Self("bucketing")
+    static let captionDropout = Self("caption-dropout")
+    static let gradientCheckpointing = Self("gradient-checkpointing")
+    static let optimizer = Self("optimizer")
+    static let learningRateSchedule = Self("learning-rate-schedule")
+    static let warmup = Self("warmup")
+    static let regularization = Self("regularization")
+    static let safetensors = Self("safetensors")
+    static let seedVR2 = Self("seedvr2")
+    static let sface = Self("sface")
+    static let vgg19StyleSimilarity = Self("vgg19-style-similarity")
+    static let capQwen = Self("capqwen")
+    static let tensorBoard = Self("tensorboard")
+    static let trainingAdapter = Self("training-adapter")
+    static let secureVsCommunityCloud = Self("secure-vs-community-cloud")
+    static let podDisk = Self("pod-disk")
+    static let vllm = Self("vllm")
+    static let trainer = Self("trainer")
+    static let gatedModel = Self("gated-model")
+    static let spatialSymmetries = Self("spatial-symmetries")
+    static let trainAudio = Self("train-audio")
+    static let captionSkill = Self("caption-skill")
+    static let sshPublicKey = Self("ssh-public-key")
+    static let logfireDiagnostics = Self("logfire-diagnostics")
+    static let exposureEV = Self("exposure-ev")
 
     static let introductory: [Self] = [
-        .train, .diffusionModels, .baseModel, .concept, .trainingData,
+        .train, .diffusionModels, .baseModel, .concept, .dataset,
         .caption, .conceptBoundary, .trigger, .classNoun, .lora,
     ]
     static let allCases: [Self] = StudioGlossaryCatalog.allEntries.map { Self($0.id) }
@@ -172,35 +202,37 @@ struct StudioTerm: RawRepresentable, Hashable, Identifiable, CaseIterable, Senda
     }
 
     /// The owner's original introductory prose keeps its wording while linking to canonical terms.
-    private static let introductoryNames: [String: Self] = [
-        "train": .train, "diffusion models": .diffusionModels, "training data": .trainingData,
-        "trigger": .trigger, "class noun": .classNoun,
+    private static let introductoryNames: [Self: String] = [
+        .train: "train", .diffusionModels: "diffusion models", .trigger: "trigger", .classNoun: "class noun",
     ]
 
-    static func matching(_ text: String) -> Self? {
-        if let term = introductoryNames[text.lowercased()] { return term }
-        return allCases.first { term in
-            ([term.title] + term.entry.aliases).contains { $0.localizedCaseInsensitiveCompare(text) == .orderedSame }
-        }
+    private var names: [String] {
+        var names = [title] + entry.aliases
+        if let introductoryName = Self.introductoryNames[self] { names.append(introductoryName) }
+        return names
     }
 
-    static func search(_ text: String) -> [Self] {
+    static func matching(_ text: String) -> Self? {
+        allCases.first { term in term.names.contains { $0.localizedCaseInsensitiveCompare(text) == .orderedSame } }
+    }
+
+    static func search(_ text: String, sectionID: String = "") -> [Self] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        func relevance(_ term: Self) -> Int {
-            let names = [term.title] + term.entry.aliases + introductoryNames.filter { $0.value == term }.map(\.key)
+        func rank(_ term: Self) -> Int? {
+            if query.isEmpty { return 0 }
+            let names = term.names
             if names.contains(where: { $0.localizedCaseInsensitiveCompare(query) == .orderedSame }) { return 0 }
             if names.contains(where: { $0.localizedStandardContains(query) }) { return 1 }
-            return 2
+            return [term.definition, term.technicalDefinition, term.rawValue]
+                .contains { $0.localizedStandardContains(query) } ? 2 : nil
         }
-        return allCases.filter { term in
-            query.isEmpty || relevance(term) < 2
-                || [term.definition, term.technicalDefinition, term.rawValue]
-                .contains { $0.localizedStandardContains(query) }
+        return allCases.compactMap { term -> (term: Self, rank: Int)? in
+            guard sectionID.isEmpty || term.entry.sectionId == sectionID, let rank = rank(term) else { return nil }
+            return (term, rank)
         }.sorted {
-            let left = query.isEmpty ? 0 : relevance($0)
-            let right = query.isEmpty ? 0 : relevance($1)
-            return left == right ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : left < right
-        }
+            $0.rank == $1.rank ? $0.term.title.localizedStandardCompare($1.term.title) == .orderedAscending
+                : $0.rank < $1.rank
+        }.map(\.term)
     }
 }
 

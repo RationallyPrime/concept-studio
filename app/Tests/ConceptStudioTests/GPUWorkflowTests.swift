@@ -390,7 +390,7 @@ struct GPUWorkflowTests {
         let provider = RunPodProvider(key: "runpod-key", transport: transport)
         let offer = GPUOffer(gpuID: "gpu-id", name: "GPU", memory: 80, price: 1, maxCount: 4)
         let pod = try await provider.create(PodCreation(
-            name: PodNaming.name(project: "nora"), offer: offer, count: 2, image: "own/image:verified",
+            name: PodNaming.name(project: "nora"), offer: offer, count: 2, templateID: "template",
             minCudaVersion: GPUWorkspace.minimumCUDA(trainer),
             volume: GPUVolume(id: "volume", name: "Data", size: 100, dataCenter: "EU-IS-1"),
             env: [
@@ -403,6 +403,8 @@ struct GPUWorkflowTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer runpod-key")
         let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
         #expect(body?["name"]?.stringValue == "ConceptStudio-nora")
+        #expect(body?["templateId"]?.stringValue == "template")
+        #expect(body?["image"] == nil)
         #expect(body?["gpu"]?.objectValue?["count"]?.intValue == 2)
         // Both trainer images carry CUDA 13 wheels and need an R580+ (CUDA 13.0) host driver.
         #expect(body?["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")

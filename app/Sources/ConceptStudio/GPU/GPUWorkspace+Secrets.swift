@@ -46,38 +46,42 @@ extension GPUWorkspace {
         return PodCredentials(env: env, agentSecret: agentSecret)
     }
 
-    /// The image the next computer runs: the trainer's image, with the caption server (its "-captioning"
-    /// tag) when the captioning screen asked for one or a caption model is kept running during training.
-    /// A custom image from Settings is used as entered.
-    var podImage: String {
-        let override = imageName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let captioning = rentsCaptionServer || keepCaptionServer
-            || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
-        let image = override.isEmpty
-            ? StudioSession.defaultPodImageName + (captioning ? Self.captioningTagSuffix : "")
-            : override
-        return image.replacingOccurrences(of: "{trainer}", with: trainer)
+    var podTemplateID: String {
+        get throws {
+            let captioning = rentsCaptionServer || keepCaptionServer
+                || (projectFolder != nil && exactModelRow?.hooks.generator != nil)
+            return try PodTemplates.id(trainer: trainer, captioning: captioning, production: selectedProductionTemplate)
+        }
     }
 
-    nonisolated static let captioningTagSuffix = "-captioning"
+    var selectedProductionTemplate: PodTemplates.Production? {
+        guard let productionTemplate, productionTemplate.hasPinnedImage, isH3Training, !rentsCaptionServer,
+              !keepCaptionServer,
+              gpuCount == 1, let offer = offers.first(where: { $0.id == selectedGPU }),
+              offer.cloud == .secure, offer.gpuID == productionTemplate.gpuID else { return nil }
+        return productionTemplate
+    }
+
     nonisolated static let noCaptionServer = "This cloud GPU was rented without the caption server. "
         + "Use hosted captioning, or rent a cloud GPU for captioning from the Captioning screen."
 
     /// Creates the pod. A creation that fails leaves no agent secret behind.
     func createPod(
-        _ provider: any GPUProvider, offer: GPUOffer, volume: GPUVolume?, credentials: PodCredentials
+        _ provider: any GPUProvider, offer: GPUOffer, volume: GPUVolume?, credentials: PodCredentials,
+        name: String? = nil
     ) async throws -> RentedPod {
         do {
             var env = credentials.env
             if !sshPublicKey.isEmpty { env["PUBLIC_KEY"] = sshPublicKey }
             env["PODAGENT_WORKSPACE_BYTES"] = String(Int64(volume?.size ?? RunPodProvider.podDiskGB) * 1_000_000_000)
             return try await provider.create(PodCreation(
-                name: PodNaming.name(project: projectFolder?.lastPathComponent ?? ""),
-                offer: offer, count: gpuCount, image: podImage,
-                minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env
+                name: name ?? PodNaming.name(project: projectFolder?.lastPathComponent ?? ""),
+                offer: offer, count: gpuCount, templateID: podTemplateID,
+                minCudaVersion: modelTable.minimumCUDA(trainer), volume: volume, env: env,
+                exposesComfy: selectedProductionTemplate != nil
             ))
         } catch {
-            try? await provider.deleteSecret(name: credentials.agentSecret)
+            if compute?.store.records.pending == nil { try? await provider.deleteSecret(name: credentials.agentSecret) }
             throw error
         }
     }
@@ -135,6 +139,38 @@ extension GPUWorkspace {
         }
         request["hf_token"] = .string(token)
         return request
+    }
+
+    /// Uses the existing OAuth session on the Mac, keeping its refresh token off the pod.
+    /// Credential renewal runs independently of watchdog polling and the training process.
+    func refreshCheckpointHubCredential(_ services: [AgentService], agent: any PodAgent, startRevision: Int) {
+        guard usesHubOAuth, cloudGPUHoldsHubToken, let result, result.destination == .hub,
+              let service = services.first(where: {
+                  $0.active && $0.refreshesCheckpointHFToken == true && $0.runID == result.runID
+              }),
+              checkpointHubRefreshTask == nil else { return }
+        let id = result.runID
+        let previous = checkpointHubRefresh?.runID == id ? checkpointHubRefresh : nil
+        let now = Date()
+        guard previous.map({ $0.nextAttempt <= now }) ?? true else { return }
+        checkpointHubRefresh = (id, now.addingTimeInterval(30), previous?.fingerprint)
+        checkpointHubRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            defer { checkpointHubRefreshTask = nil }
+            do {
+                let token = try await freshHubToken()
+                try requireCurrentAgentStart(startRevision)
+                guard usesHubOAuth, cloudGPUHoldsHubToken, self.result?.runID == id else { return }
+                let fingerprint = SavedPod.fingerprint(token)
+                guard fingerprint != previous?.fingerprint else { return }
+                try await agent.refreshCheckpointHubToken(token, service: service.name, runID: id)
+                try requireCurrentAgentStart(startRevision)
+                if checkpointHubRefresh?.runID == id { checkpointHubRefresh?.fingerprint = fingerprint }
+            } catch {
+                // The uploader keeps pending files and retries. A failed credential refresh
+                // must not interrupt training or the cloud GPU's spend monitor.
+            }
+        }
     }
 
     /// Whether the cloud GPU holds the Hub token: the rented one as it was created, else the one selected

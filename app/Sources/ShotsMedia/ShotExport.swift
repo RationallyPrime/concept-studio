@@ -5,9 +5,32 @@ public enum PassKind: String, Codable, Sendable, CaseIterable { case clean, pose
 
 public struct ExportOptions: Sendable, Equatable {
     public var passes: Set<PassKind>
+    /// Produce both unlabelled render keys independently of video passes.
+    public var renderKeys: Bool
+    /// Where the scene's plate images are: a project's `Shots/Plates`. A shot blocked over a plate needs it.
+    public var plateFolder: URL?
+    /// Where built reference assets live: a project's `.conceptstudio/reference-assets`.
+    public var referenceAssetFolder: URL?
 
-    public init(passes: Set<PassKind>) {
+    public init(
+        passes: Set<PassKind>,
+        plateFolder: URL? = nil,
+        referenceAssetFolder: URL? = nil,
+        renderKeys: Bool = false
+    ) {
         self.passes = passes
+        self.renderKeys = renderKeys
+        self.plateFolder = plateFolder
+        self.referenceAssetFolder = referenceAssetFolder
+    }
+
+    /// All four passes, with the plates and built reference assets of `project`.
+    public static func standard(inProject project: URL) -> ExportOptions {
+        ExportOptions(
+            passes: Set(PassKind.allCases),
+            plateFolder: PlateImages.folder(inProject: project),
+            referenceAssetFolder: ReferenceAssetCatalog.folder(inProject: project)
+        )
     }
 
     /// All four passes.

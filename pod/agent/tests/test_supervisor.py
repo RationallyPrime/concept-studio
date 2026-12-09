@@ -588,7 +588,7 @@ def test_spawn_failure_is_reported_not_swallowed(settings: Settings) -> None:
     assert CATALOG["tensorboard"].argv  # sanity: the real builder is what will be used
     with pytest.raises(AgentError) as excinfo:
         sup.start("tensorboard", [], {})
-    assert excinfo.value.code == "internal"
+    assert excinfo.value.code == "spawn_failed"
     assert "could not spawn tensorboard" in excinfo.value.message
     state = sup.state("tensorboard")
     assert state.state == "failed" and state.pid is None and state.exit_code is None
@@ -675,6 +675,9 @@ def test_child_env_function_shape(settings: Settings, monkeypatch: pytest.Monkey
     assert env["CUDA_VISIBLE_DEVICES"] == "1,2"
     assert env["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
     assert env["HF_HOME"] == str(settings.paths.hf_cache)
+    # AI Toolkit's comfy-layout weights (Qwen-Image-2.1, H3 Image) land on the volume, not the
+    # container disk, so a pod that keeps its volume downloads them once.
+    assert env["MODELS_PATH"] == str(settings.paths.models / "ai-toolkit")
 
 
 # --- orphaned process groups ----------------------------------------------------------------------------

@@ -86,6 +86,49 @@ struct PassDrawingTests {
         }
     }
 
+    @Test func namedLayoutBoxDrawsOverItsFormationInItsOriginalPaletteColour() throws {
+        var frame = try smallSampleFrame()
+        let actors = frame.entities.filter(\.isActor)
+        var member = try #require(actors.first), formation = try #require(actors.last)
+        member.formationID = formation.id
+        member.label = nil
+        formation.isFormation = true
+        formation.bounds = member.bounds
+        formation.keypoints = []
+        formation.label = nil
+        frame.entities = [member, formation]
+        let size = frame.canvas.pixelSize
+        let layout = try Pixels(PassDrawing.image(size: size) { PassDrawing.drawLayout(frame, in: $0) })
+        let box = try #require(PassDrawing.projectedBounds(member.bounds, camera: frame.camera, size: size))
+        #expect(layout.rgb(Int(box.midX), Int(box.midY)) == PassDrawing.layoutPalette[0])
+    }
+
+    @Test func everyAnonymousStandInGetsTheSameFaceAsAnIndividual() throws {
+        let frame = try smallSampleFrame()
+        var group = try #require(frame.entities.first { $0.isActor })
+        let points = Self.standingKeypoints()
+        let shifted = points.map { Keypoint(
+            name: $0.name,
+            position: Vec3($0.position.x + 1, $0.position.y, $0.position.z)
+        ) }
+        let groups = [points, shifted]
+        var noses: [Mat4] = [], visors: [Mat4] = []
+        for keypoints in groups {
+            var member = group
+            member.keypoints = keypoints
+            let visor = try #require(StandInFace.mark(&member))
+            try noses.append(#require(member.parts.last?.transform))
+            try visors.append(#require(visor.parts.first?.transform))
+        }
+        group.keypoints = []
+        group.formationPoses = groups.map { FormationPose(bounds: group.bounds, keypoints: $0) }
+        let visor = try #require(StandInFace.mark(&group))
+        #expect(group.parts.suffix(2).map(\.transform) == noses)
+        #expect(visor.parts.map(\.transform) == visors)
+        #expect(Set(visor.parts.map(\.id)).count == 2)
+        #expect(Set(group.parts.suffix(2).map(\.id)).count == 2)
+    }
+
     /// A person standing at the origin and facing the camera, with the head points spread wider than real
     /// proportions so no joint dot covers another.
     private static func standingKeypoints() -> [Keypoint] {
@@ -131,6 +174,24 @@ struct PackageNamingTests {
         #expect(await PackageValidator.problems(at: package) == ["shot.json is listed more than once."])
     }
 
+    /// A plate package of the first plate build lists roles and sizes this build never writes. It still reads, so
+    /// the validator gets as far as checking its files.
+    @Test func aManifestOfTheFirstPlateBuildStillReads() async throws {
+        let package = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: package) }
+        try Data("{}".utf8).write(to: package.appendingPathComponent("shot.json"))
+        try Data("Ada stands frame left.".utf8).write(to: package.appendingPathComponent("legend.txt"))
+        let manifest = """
+        {"format":"conceptstudio.shot-package","formatVersion":1,"createdBy":"test","frameRate":24,"frameCount":22,
+        "shot":{"id":"shot_1","name":"1A","sceneID":"scene_1","sceneRevision":0},
+        "canvas":{"width":64,"height":64},"keyCanvas":{"width":128,"height":128},"passes":[],
+        "files":[{"role":"description","path":"shot.json"},{"role":"legend","path":"legend.txt"},
+        {"role":"plate","path":"plate/c.jpg","plateID":"plate_c","pixelSize":{"width":90,"height":160}}]}
+        """
+        try Data(manifest.utf8).write(to: package.appendingPathComponent("manifest.json"))
+        #expect(await PackageValidator.problems(at: package) == ["plate/c.jpg is listed but missing."])
+    }
+
     /// The validator checks only the passes the manifest lists: layout alone needs no clean video or mattes.
     @Test @MainActor func aLayoutOnlyExportValidatesWithoutTheOtherPasses() async throws {
         let parent = try scratchFolder()
@@ -139,7 +200,8 @@ struct PackageNamingTests {
         #expect(await PackageValidator.problems(at: package.url) == [])
         #expect(package.manifest.passes == [.layout])
         let roles = Dictionary(grouping: package.manifest.files, by: \.role).mapValues(\.count)
-        #expect(roles == [.guide: 3, .control: 1, .description: 1])
+        // The staging in words and as data goes into every package, whatever its passes.
+        #expect(roles == [.guide: 3, .control: 1, .description: 1, .staging: 1, .stagingData: 1])
     }
 
     @Test(arguments: [
@@ -212,6 +274,34 @@ struct PackageTests {
         }
     }
 
+    @Test func formationMatteIncludesTheNamedMemberUntilDeparture() async throws {
+        var frame = try smallSampleFrame()
+        let actors = frame.entities.indices.filter { frame.entities[$0].isActor }
+        try #require(actors.count == 2)
+        let formation = frame.entities[actors[0]].id, member = actors[1]
+        let renderer = try ShotFrameRenderer()
+        let buffer = try renderer.pixelBuffer(frame.canvas.pixelSize)
+        func matte(_ frame: SceneFrame, _ id: EntityID) async throws -> Pixels {
+            try await renderer.render(frame, look: PrevisLook(lighting: .day), matte: id, into: buffer)
+            return try Pixels(ShotFrameRenderer.image(from: buffer))
+        }
+        frame.entities[member].formationID = formation
+        let together = try await matte(frame, formation)
+        frame.entities[member].formationID = nil
+        let departed = try await matte(frame, formation)
+        let individual = try await matte(frame, frame.entities[member].id)
+        var memberPixels = 0, wrong = 0
+        for y in 0 ..< together.height {
+            for x in 0 ..< together.width {
+                let named = individual.rgb(x, y).0, group = departed.rgb(x, y).0
+                if named == 255 { memberPixels += 1 }
+                if named + group != together.rgb(x, y).0 { wrong += 1 }
+            }
+        }
+        #expect(memberPixels > 100)
+        #expect(wrong == 0)
+    }
+
     /// IT1, the suite's one full-length export, through the command line.
     @Test func theFullSampleExportsAValidPackage() async throws {
         let out = try scratchFolder()
@@ -227,7 +317,15 @@ struct PackageTests {
         let roles = Dictionary(grouping: manifest.files, by: \.role).mapValues(\.count)
         // 3 guide frames × clean, pose, layout; pose and layout videos; the clean video; two actors' mattes with a
         // still at each guide frame; shot.json.
-        #expect(roles == [.guide: 9, .control: 2, .reference: 1, .matte: 8, .description: 1])
+        #expect(roles == [
+            .guide: 9,
+            .control: 2,
+            .reference: 1,
+            .matte: 8,
+            .description: 1,
+            .staging: 1,
+            .stagingData: 1,
+        ])
         let videos = manifest.files.filter { $0.path.hasSuffix(".mp4") }
         #expect(videos.count == 5 && videos.allSatisfy { $0.frameCount == 124 }, "video entries: \(videos)")
         try Self.expectPoseKeypoints(in: package, manifest: manifest)

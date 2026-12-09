@@ -13,6 +13,10 @@ struct ShotsShotInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             ShotsShotSettings(store: store)
             Divider()
+            ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
+            Divider()
+            ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
+            Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
                 .help("Frames exported as still pictures to steer the video. The first and last frames always are.")
             ForEach(shot.guideFrames, id: \.self) { frame in
@@ -68,6 +72,9 @@ struct ShotsShotInspector: View {
                     )
                     .shotsAttention()
                 }
+                ForEach(brokenTagWarnings(for: prompt), id: \.self) { warning in
+                    Label(warning, systemImage: "exclamationmark.triangle").shotsAttention()
+                }
             } else {
                 Text("The written description of this shot that the H3 video model reads. It goes in the shot package.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -93,17 +100,54 @@ struct ShotsShotInspector: View {
         })
     }
 
+    private func promptContext(for scene: PrevisScene, shot: Shot) throws
+        -> (scene: PrevisScene, references: ShotReferenceMap?) {
+        if store === session.sceneShots, let project = session.production {
+            return try project.renderContext(
+                scene: scene,
+                shot: shot,
+                plan: project.plan(sceneID: scene.id, shot: shot, scene: scene)
+            )
+        }
+        guard let directory = session.planningDirectory else { return (scene, nil) }
+        let map = ReferenceAssetCatalog.resolve(
+            scene: scene, shot: shot, in: ReferenceAssetCatalog.folder(inProject: directory)
+        )
+        return (scene, map.isEmpty ? nil : map)
+    }
+
+    private func brokenTagWarnings(for prompt: ShotPrompt) -> [String] {
+        guard let scene = store.currentScene else { return [] }
+        do {
+            let context = try promptContext(for: scene, shot: shot)
+            return ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
+        } catch { return [error.localizedDescription] }
+    }
+
     private func writePrompt() {
         guard promptTask == nil else { return }
         promptTask = Task { @MainActor in
             defer { promptTask = nil }
             do {
-                try await ShotsPromptAction.write(store: store) { facts in
-                    if session.demoMode || session.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return ShotPromptCompiler.template(facts)
+                try await ShotsPromptAction.write(
+                    store: store,
+                    facts: { scene, shotID, catalog in
+                        guard let target = scene.shots.first(where: { $0.id == shotID }) else {
+                            throw ShotsEditingError.missing("shot")
+                        }
+                        let context = try promptContext(for: scene, shot: target)
+                        return try ShotPromptCompiler.facts(
+                            scene: context.scene, shotID: shotID, catalog: catalog, referenceMap: context.references
+                        )
+                    },
+                    writer: { facts in
+                        if session.demoMode || session.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .isEmpty {
+                            return ShotPromptCompiler.template(facts)
+                        }
+                        return try await ShotPromptCompiler.write(facts, endpoint: session.endpoint())
                     }
-                    return try await ShotPromptCompiler.write(facts, endpoint: session.endpoint())
-                }
+                )
                 AccessibilityNotification.Announcement("H3 prompt written.").post()
             } catch is CancellationError {
                 // Cancellation intentionally leaves the previous prompt intact.

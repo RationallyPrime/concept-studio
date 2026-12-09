@@ -1,0 +1,138 @@
+name: render
+on:
+  pull_request:
+    paths: &render_paths
+      - '.github/workflows/render.yml'
+      - '.github/scripts/check-render-graph.sh'
+      - 'mise.toml'
+      - 'pyproject.toml'
+      - 'pod/agent/**'
+      - 'pod/render/**'
+      - 'pod/images/Dockerfile.render*'
+      - 'pod/images/Dockerfile.production'
+      - 'pod/images/Dockerfile.base'
+      - 'pod/images/Dockerfile.aitoolkit'
+      - 'pod/images/Dockerfile.captioning'
+      - 'pod/images/production.hcl'
+      - 'pod/images/*.py'
+      - 'pod/images/*.sh'
+      - 'pod/images/*requirements.txt'
+      - 'pod/images/patches/ai-toolkit/**'
+      - 'pod/scripts/*.py'
+      - 'src/**'
+      - 'app/Sources/ConceptStudio/Resources/Training/**'
+      - 'pod/images/render/**'
+      - 'app/Sources/ConceptStudio/Resources/Cockpit/**'
+      - '**/compute_policy.py'
+      - '**/H3CockpitGraph*.swift'
+      - '**/TakeRequest.swift'
+  push:
+    branches: [main]
+    paths: *render_paths
+env:
+  MISE_VERSION: 2026.12.4
+
+jobs:
+  render-nodes:
+    name: render node tests (CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # H3Forge's upstream tests execute selected native definitions from this revision.
+      # The render image and its graph contract below use the kit's runtime revision.
+      - uses: actions/checkout@v4
+        with:
+          repository: Comfy-Org/ComfyUI
+          ref: 250b2e9551a7bc7a8ebb5beb07e0fecd2983e04a
+          path: .comfy-fixture
+          sparse-checkout: |
+            comfy
+            comfy_extras
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: uv ruff pipx:ty
+      - name: Prepare FFmpeg for production media tests
+        run: command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Prepare Python 3.12 and CPU tensors
+        run: |
+          uv sync --directory pod/agent --locked --extra pod --python 3.12
+          uv pip install --python pod/agent/.venv/bin/python 'torch==2.8.0' --torch-backend cpu
+      - name: Lint and type-check
+        run: |
+          ruff check pod/render
+          ruff format --check pod/render
+          (cd pod/render/custom_nodes/ComfyUI-H3Forge && ty check)
+          # Comfy names packages after directories, including hyphens. Give ty a valid
+          # Python package name so it resolves ClipLoops' actual relative imports.
+          pack=pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops
+          mkdir "$RUNNER_TEMP/render-types"
+          ln -s "$PWD/$pack" "$RUNNER_TEMP/render-types/cliploops"
+          ty check --project "$RUNNER_TEMP/render-types" --config-file "$pack/ty.toml" \
+            --python pod/agent/.venv "$RUNNER_TEMP/render-types/cliploops"
+      - name: Stage the two sibling packs for the RefPacks round-trip test
+        run: |
+          while IFS='|' read -r dir repo commit; do
+            case "$dir" in
+              custom_nodes/*RefPacks)
+                mkdir -p "pod/render/$dir"
+                curl --fail --silent --show-error --location --retry 2 \
+                  "https://codeload.github.com/$repo/tar.gz/$commit" |
+                  tar -xz --strip-components=1 -C "pod/render/$dir" ;;
+            esac
+          done < pod/images/render/packs.txt
+          test -f pod/render/custom_nodes/ComfyUI-RefPacks/storage.py
+          test -f pod/render/custom_nodes/ComfyUI-MiniMax-H3-RefPacks/core.py
+      - name: Run imported behavior tests
+        env:
+          H3FORGE_COMFY_SOURCE: ${{ github.workspace }}/.comfy-fixture
+        run: |
+          python="$PWD/pod/agent/.venv/bin/python"
+          (cd pod/render/custom_nodes/ComfyUI-H3Forge && "$python" -m pytest tests -q -ra)
+          "$python" -m pytest pod/render/tests/cliploops -q -ra
+
+  render-image:
+    name: render image and graph contract (CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v5
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: uv
+      - name: Lint the Dockerfile
+        run: |
+          docker build --check --platform linux/amd64 \
+            --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
+            -f pod/images/Dockerfile.render .
+      - name: Build the render image locally
+        run: |
+          # The CUDA parent needs more disk than a default hosted runner leaves free.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          docker build --platform linux/amd64 -f pod/images/Dockerfile.render -t render:test .
+      - name: Check the image's registered nodes and inputs
+        run: |
+          docker run --detach --name render --publish 127.0.0.1:8188:8188 \
+            --entrypoint /opt/render-venv/bin/python render:test /opt/ComfyUI/main.py \
+            --cpu --offline --listen 0.0.0.0 --port 8188
+          trap 'docker logs render; docker rm -f render' EXIT
+          bash .github/scripts/check-render-graph.sh
+
+  production-image:
+    name: combined H3 image Dockerfile checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the production build graph
+        run: |
+          # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
+          # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
+          for dockerfile in render base aitoolkit captioning production; do
+            docker build --check --platform linux/amd64 \
+              --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
+              --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \
+              -f "pod/images/Dockerfile.$dockerfile" .
+          done
+      # The assembled image is about 51 GB, more than a hosted runner can build and load.
+      # The release build host runs .github/scripts/check-production-image.sh on it before publishing.

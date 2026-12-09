@@ -1,0 +1,39 @@
+import ConceptCore
+import Foundation
+
+enum ProductionGraphCapabilities {
+    /// Check the frozen workflow against the selected server. Uploaded inputs acquire their
+    /// content-addressed names during staging and cannot already be required in its file menus.
+    static func validate(_ take: TakeRecord, info: JSONObject) throws {
+        let staged = Set(take.inputs.compactMap(\.socket))
+        for kind in take.finish?.requiredNodes ?? [] where info[kind]?.objectValue == nil {
+            throw missing(kind)
+        }
+        for (id, node) in take.request.graph.pairs {
+            guard let kind = node.objectValue?["class_type"]?.stringValue,
+                  let inputs = node.objectValue?["inputs"]?.objectValue else {
+                throw StudioError.message("Restore the frozen production workflow.")
+            }
+            guard let schema = info[kind]?.objectValue?["input"]?.objectValue else { throw missing(kind) }
+            let required = schema["required"]?.objectValue ?? [:]
+            let optional = schema["optional"]?.objectValue ?? [:]
+            if let absent = required.keys.first(where: { inputs[$0] == nil }) {
+                throw StudioError.message("The installed \(kind) requires an additional input, \(absent).")
+            }
+            for (key, value) in inputs.pairs {
+                guard let field = (required[key] ?? optional[key])?.arrayValue, let type = field.first else {
+                    throw StudioError.message("The installed \(kind) does not support input \(key).")
+                }
+                if staged.contains(.init(node: id, input: key)) || H3CockpitGraph.link(value) != nil { continue }
+                let choices = type.arrayValue ?? field.dropFirst().first?.objectValue?["options"]?.arrayValue
+                if let choices, !choices.contains(where: { $0 == value || $0.objectValue?["key"] == value }) {
+                    throw StudioError.message("The selected pod does not offer the requested \(kind) \(key).")
+                }
+            }
+        }
+    }
+
+    private static func missing(_ kind: String) -> StudioError {
+        .message("The selected pod does not have the required node \(kind).")
+    }
+}

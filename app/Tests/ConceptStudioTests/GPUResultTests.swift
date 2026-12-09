@@ -190,7 +190,8 @@ struct GPUResultTests {
         defer { try? FileManager.default.removeItem(at: inputProject.directory) }
         await workspace.train(datasetRepo: "test/images")
         await transport.finish("trainer-aitoolkit", state: "exited")
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.result?.state == .training)
         #expect(workspace.hasRunningPod)
@@ -207,13 +208,15 @@ struct GPUResultTests {
         try workspace.configure(runpodKey: "test", hubToken: "test", imageName: "test")
         await workspace.refreshOffers()
         await workspace.rent()
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
         workspace.beginAppWork() // publishing the dataset this computer is waiting for
+        workspace.lastActivity = .distantPast
         for _ in 0 ..< 5 {
             await workspace.refresh()
         }
         #expect(workspace.hasRunningPod)
         workspace.endAppWork()
+        workspace.lastActivity = .distantPast
         for _ in 0 ..< 100 where workspace.hasRunningPod {
             try await Task.sleep(for: .milliseconds(10))
             await workspace.refresh()
@@ -295,7 +298,8 @@ struct GPUResultTests {
         try await waitUntil { !workspace.isBusy }
         #expect(workspace.result?.state == .pending)
         #expect(preferences.data(forKey: GPUWorkspace.pendingResultKey) != nil)
-        workspace.idleMinutes = 0
+        workspace.idleMinutes = 1
+        workspace.lastActivity = .distantPast
         await workspace.refresh()
         #expect(workspace.hasRunningPod)
         await workspace.stopEverything()
@@ -399,7 +403,9 @@ struct GPUResultTests {
         await workspace.terminate()
         #expect(deleted == ["pod.test"])
     }
+}
 
+extension GPUResultTests {
     @MainActor @Test
     func logsAndTheFullCurveComeFromTheRunAndPersist() async throws {
         let (preferences, suite) = try temporaryPreferences()
@@ -418,17 +424,13 @@ struct GPUResultTests {
         #expect(workspace.logs == "step 1 loss 0.5")
         let paths = await inner.agentRequests.compactMap { $0.url?.path() }
         #expect(paths.contains("/runs/previous-run/log"))
-        // TensorBoard was down (agent restarted), so the full curve's source is started again.
         #expect(paths.contains("/services/tensorboard/start"))
         #expect(!paths.contains { $0.hasPrefix("/services/trainer-") && $0.hasSuffix("/logs") })
         let data = try #require(preferences.data(forKey: GPUWorkspace.activePodKey))
         #expect(try JSONDecoder().decode(SavedPod.self, from: data).points.map(\.step) == [10, 20, 30])
         await workspace.stopEverything()
     }
-}
 
-/// Choosing the run artifacts to retrieve, and finding computers on launch.
-extension GPUResultTests {
     @Test
     func runArtifactsKeepTheFinalLoRAConfigAndSamples() {
         let files = [
@@ -493,5 +495,60 @@ extension GPUResultTests {
         #expect(workspace.failure?.contains("RunPod console") == true)
         #expect(workspace.message == workspace.failure)
         #expect(workspace.pod == nil)
+    }
+}
+
+@MainActor
+extension GPUResultTests {
+    @Test func budgetStopEndsOnlyTheActiveTrainingAttempt() async throws {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let spy = ReportSpy()
+        let reports = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        reports.launch()
+        reports.continueFromSheet()
+        var now = Date()
+        let wire = UnreachableAgentTransport(failFirstStop: true, agentAvailable: true, inferenceReady: true)
+        let workspace = makeWorkspace(wire, suite.defaults, billingDate: { now })
+        workspace.telemetry = reports
+        try workspace.configure(runpodKey: "fixture", hubToken: "fixture", imageName: "fixture")
+        await workspace.refreshOffers()
+        await workspace.rent()
+        workspace.monitorTask?.cancel()
+        await workspace.monitorTask?.value
+        await workspace.train(datasetRepo: "fixture/data", output: HubDestination(repo: "fixture/model"))
+        #expect(workspace.isTraining)
+        now.addTimeInterval(3600)
+        try await workspace.enforceLimits(now: now.addingTimeInterval(100 * 3600))
+        #expect(workspace.hasRunningPod)
+        #expect(!spy.bodies.contains { String(bytes: $0, encoding: .utf8)?.contains("Training run ended") == true })
+        try await workspace.enforceLimits(now: now.addingTimeInterval(100 * 3600))
+        #expect(workspace.pod?.status == "EXITED")
+        let first = try #require(spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .first { $0.contains("Training run ended") })
+        #expect(first.contains("cancelled") && first.contains("60-119"))
+
+        // Recollecting the interrupted run's checkpoint on a later lease is not a second training end.
+        await wire.finish("trainer-aitoolkit", state: "exited")
+        workspace.budget = 100
+        await workspace.startStoppedComputer()
+        workspace.monitorTask?.cancel()
+        await workspace.monitorTask?.value
+        await workspace.refresh()
+        #expect(spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .filter { $0.contains("Training run ended") }.count == 1)
+        let previous = try #require(workspace.runHistory.last)
+        now.addTimeInterval(24 * 3600)
+        workspace.budget = 1000
+        workspace.saved?.budget = 1000
+        await workspace.resumeRun(previous, totalSteps: max(previous.targetSteps + 1, previous.latestStep + 1))
+        #expect(workspace.isTraining)
+        now.addTimeInterval(120)
+        await wire.finish("trainer-aitoolkit", state: "exited")
+        await workspace.refresh()
+        let ends = spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .filter { $0.contains("Training run ended") }
+        #expect(ends.count == 2)
+        #expect(ends.last?.contains("succeeded") == true && ends.last?.contains("1-4") == true)
     }
 }

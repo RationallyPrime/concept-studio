@@ -6,11 +6,13 @@ import PrevisCore
 /// means valid.
 public enum PackageValidator {
     public static func problems(at packageURL: URL) async -> [String] {
-        guard let data = try? Data(contentsOf: packageURL.appendingPathComponent("manifest.json")),
+        let canonicalPackage = packageURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let manifestURL = confinedURL("manifest.json", in: canonicalPackage),
+              let data = try? Data(contentsOf: manifestURL),
               let manifest = try? JSONDecoder().decode(PackageManifest.self, from: data)
         else { return ["manifest.json is missing or doesn't decode."] }
         guard manifest.format == PackageManifest.formatName,
-              manifest.formatVersion == PackageManifest.currentFormatVersion
+              PackageManifest.supportedFormatVersions.contains(manifest.formatVersion)
         else {
             return [
                 "manifest.json is \(manifest.format) version \(manifest.formatVersion), "
@@ -25,36 +27,87 @@ public enum PackageValidator {
         problems += repeated.sorted().map { "\($0) is listed more than once." }
         let size = manifest.canvas.pixelSize
         for file in manifest.files {
-            let url = packageURL.appendingPathComponent(file.path)
+            guard let url = confinedURL(file.path, in: canonicalPackage) else {
+                problems.append("\(file.path) escapes the package folder.")
+                continue
+            }
             guard FileManager.default.fileExists(atPath: url.path) else {
                 problems.append("\(file.path) is listed but missing.")
                 continue
             }
-            switch url.pathExtension {
-            case "png": problems += stillProblems(url, path: file.path, size: size)
+            switch url.pathExtension.lowercased() {
+            case "png":
+                let keySized = file.variant?.isKeySized ?? false
+                // A package of the first plate build states each still's own size.
+                let expected = file.pixelSize ?? (keySized ? manifest.keyCanvas?.pixelSize ?? size : size)
+                problems += stillProblems(
+                    url, path: file.path, size: expected,
+                    kind: file.pixelSize != nil ? "manifest" : keySized ? "key" : "canvas"
+                )
             case "mp4":
                 if file.frameCount != manifest.frameCount {
                     problems.append("\(file.path) is listed without the package's frame count \(manifest.frameCount).")
                 }
                 problems += await videoProblems(url, path: file.path, frameCount: manifest.frameCount, size: size)
-            default: break
+            case "safetensors":
+                problems += safetensorsProblems(url, path: file.path)
+            default:
+                if file.role == .refpack || file.role == .refmod {
+                    problems += safetensorsProblems(url, path: file.path)
+                } else if file.role == .refmap {
+                    problems += refmapProblems(url, path: file.path)
+                }
             }
         }
         problems += guideProblems(manifest)
+        problems += plateProblems(manifest)
+        problems += referenceAssetProblems(manifest)
         if manifest.passes.contains(.matte) {
             problems += matteProblems(manifest, packageURL: packageURL)
         }
         return problems
     }
 
-    private static func stillProblems(_ url: URL, path: String, size: PixelSize) -> [String] {
+    private static func safetensorsProblems(_ url: URL, path: String) -> [String] {
+        do {
+            _ = try SafetensorsHeader.read(at: url)
+            return []
+        } catch {
+            return ["\(path) \(error.localizedDescription)"]
+        }
+    }
+
+    private static func refmapProblems(_ url: URL, path: String) -> [String] {
+        guard let data = try? Data(contentsOf: url),
+              (try? JSONDecoder().decode(ShotReferenceMap.self, from: data)) != nil
+        else { return ["\(path) isn't a readable reference map."] }
+        return []
+    }
+
+    private static func referenceAssetProblems(_ manifest: PackageManifest) -> [String] {
+        guard !manifest.referenceAssets.isEmpty else { return [] }
+        let filePaths = Set(manifest.files.map(\.path))
+        var problems: [String] = []
+        if !manifest.files.contains(where: { $0.role == .refmap }) {
+            problems.append("The package carries reference assets but has no reference map file.")
+        }
+        for asset in manifest.referenceAssets {
+            for path in [asset.refpackFile, asset.refpackAudioFile, asset.refmodFile].compactMap(\.self)
+                where !filePaths.contains(path) {
+                problems.append("Reference asset \"\(asset.slug)\" names \(path), which isn't listed in files.")
+            }
+        }
+        return problems
+    }
+
+    private static func stillProblems(_ url: URL, path: String, size: PixelSize, kind: String) -> [String] {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int
         else { return ["\(path) isn't a readable image."] }
         guard width == size.width, height == size.height else {
-            return ["\(path) is \(width) × \(height), not the canvas's \(size.width) × \(size.height)."]
+            return ["\(path) is \(width) × \(height), not the \(kind)'s \(size.width) × \(size.height)."]
         }
         return []
     }
@@ -83,15 +136,38 @@ public enum PackageValidator {
         }
     }
 
+    /// A shot blocked over a plate carries the composition guide for its first frame, at a stated key size of the
+    /// canvas's shape, and its staging in words.
+    private static func plateProblems(_ manifest: PackageManifest) -> [String] {
+        guard let plate = manifest.plate else { return [] }
+        var problems: [String] = []
+        if !manifest.files.contains(where: { $0.variant == .composition && $0.position == .first }) {
+            problems.append("The shot is blocked over the plate \"\(plate.name)\" but has no composition guide.")
+        }
+        if !manifest.files.contains(where: { $0.role == .staging }) {
+            problems.append("The shot is blocked over the plate \"\(plate.name)\" but has no staging description.")
+        }
+        if manifest.keyCanvas == nil {
+            problems.append("The shot is blocked over a plate but the manifest gives no key size.")
+        }
+        return problems
+    }
+
     /// With the matte pass, every actor in `shot.json` needs a matte video.
     private static func matteProblems(_ manifest: PackageManifest, packageURL: URL) -> [String] {
-        guard let data = try? Data(contentsOf: packageURL.appendingPathComponent("shot.json")),
+        let canonicalPackage = packageURL.resolvingSymlinksInPath().standardizedFileURL
+        guard let shotURL = confinedURL("shot.json", in: canonicalPackage),
+              let data = try? Data(contentsOf: shotURL),
               let description = try? JSONDecoder().decode(DescribedSubjects.self, from: data)
         else { return ["shot.json is missing or doesn't decode, so the actors' mattes can't be checked."] }
         return description.subjects.filter(\.isActor).compactMap { actor in
             manifest.files.contains { $0.role == .matte && $0.entityID == actor.entityID && $0.frameCount != nil }
                 ? nil : "\(actor.name) has no matte video."
         }
+    }
+
+    private static func confinedURL(_ relativePath: String, in canonicalPackage: URL) -> URL? {
+        ReferenceAssetCatalog.safeRelativeURL(relativePath, base: canonicalPackage)
     }
 }
 

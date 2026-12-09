@@ -20,12 +20,14 @@ from podagent.catalog import (
     SERVICE_NAMES,
     TRAINER_SETTINGS,
     VLLM_EXTRA_FLAGS,
+    ComfyParams,
     DrawRegularizationParams,
     GenerationParams,
     LtxRunConfig,
     MusubiRunConfig,
     PullDatasetParams,
     PushLoraParams,
+    ReferenceAssetParams,
     RunConfig,
     ServiceParams,
     TensorboardParams,
@@ -73,6 +75,7 @@ def errors_of(exc: pytest.ExceptionInfo[ValidationError]) -> list[tuple[Any, ...
 def test_catalog_contract() -> None:
     assert SERVICE_NAMES == (
         "vllm",
+        "comfy",
         "tensorboard",
         "trainer-aitoolkit",
         "trainer-ltx",
@@ -81,6 +84,7 @@ def test_catalog_contract() -> None:
         "pull-dataset",
         "draw-regularization",
         "upscale-media",
+        "build-reference-asset",
         "push-lora",
         "generate-aitoolkit",
         "generate-ltx",
@@ -88,6 +92,7 @@ def test_catalog_contract() -> None:
     )
     expected = {
         "vllm": ((1, 1), 8000, VllmParams),
+        "comfy": ((1, 1), 8188, ComfyParams),
         "tensorboard": ((0, 0), 6006, TensorboardParams),
         "trainer-aitoolkit": ((1, ANY), None, RunConfig),
         "trainer-ltx": ((1, ANY), None, LtxRunConfig),
@@ -96,6 +101,7 @@ def test_catalog_contract() -> None:
         "pull-dataset": ((0, 0), None, PullDatasetParams),
         "draw-regularization": ((1, 1), None, DrawRegularizationParams),
         "upscale-media": ((1, 1), None, UpscaleMediaParams),
+        "build-reference-asset": ((1, 1), None, ReferenceAssetParams),
         "push-lora": ((0, 0), None, PushLoraParams),
         "generate-aitoolkit": ((1, 1), None, GenerationParams),
         "generate-ltx": ((1, 1), None, GenerationParams),
@@ -464,6 +470,7 @@ def test_trainer_env(paths: Paths, agent_settings: Settings, name: str) -> None:
             },
         ),
         ("upscale-media", {"run_id": "upscale", "upload": "upscale"}),
+        ("build-reference-asset", {"run_id": "refasset", "upload": "refasset"}),
     ],
 )
 def test_fresh_hf_token_overrides_stale_environment_without_public_exposure(

@@ -10,6 +10,7 @@ enum PhotoThumbnails {
     struct Key: Hashable {
         let url: URL
         let pixels: Int
+        var time: CMTime = .zero
     }
 
     /// Sizes snap to a few buckets so tiles, rows and detail panes share cached decodes.
@@ -23,7 +24,8 @@ enum PhotoThumbnails {
     }()
 
     private static func cacheKey(_ key: Key) -> NSString {
-        "\(key.pixels)|\(key.url.absoluteString)" as NSString
+        let time = key.time == .zero ? CMTime.zero : key.time
+        return "\(key.pixels)|\(time.value)/\(time.timescale)|\(key.url.absoluteString)" as NSString
     }
 
     static func bucket(for length: CGFloat) -> Int {
@@ -43,16 +45,18 @@ enum PhotoThumbnails {
         let startedGeneration = generation
         let decoded = await Task.detached(priority: .userInitiated) {
             if Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
-                return try? await MediaEditor.frame(url: url, seconds: 0, pixels: pixels).image
+                return try? await MediaEditor.frame(url: url, at: key.time, pixels: pixels).image
             }
             return decode(url, maxPixels: pixels)
         }.value
         guard let decoded else { return nil }
         let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
-        if generation == startedGeneration {
-            cache.setObject(image, forKey: cacheKey(key), cost: decoded.bytesPerRow * decoded.height)
-        }
+        if generation == startedGeneration { store(image, for: key, cost: decoded.bytesPerRow * decoded.height) }
         return image
+    }
+
+    static func store(_ image: NSImage, for key: Key, cost: Int) {
+        cache.setObject(image, forKey: cacheKey(key), cost: cost)
     }
 
     /// Clears every thumbnail, for example after a photo file is replaced in place.
@@ -79,6 +83,7 @@ struct PhotoView: View {
     let url: URL
     var faces: [CGRect] = []
     var fill = false
+    var time: CMTime = .zero
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (key: PhotoThumbnails.Key, image: NSImage?)?
 
@@ -86,7 +91,8 @@ struct PhotoView: View {
         GeometryReader { geometry in
             let key = PhotoThumbnails.Key(
                 url: url,
-                pixels: PhotoThumbnails.bucket(for: max(geometry.size.width, geometry.size.height) * displayScale)
+                pixels: PhotoThumbnails.bucket(for: max(geometry.size.width, geometry.size.height) * displayScale),
+                time: time
             )
             content(for: key)
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -119,7 +125,15 @@ struct PhotoView: View {
                     .overlay { faceBoxes }
             }
         } else if loaded?.key == key {
-            ContentUnavailableView("Cannot read this photo", systemImage: "photo")
+            let movie = Sources.isVideo(Sources.suffix(of: url.lastPathComponent))
+            ViewThatFits {
+                ContentUnavailableView(
+                    movie ? "Cannot read this clip" : "Cannot read this photo",
+                    systemImage: movie ? "film" : "photo"
+                )
+                .frame(minWidth: 126, minHeight: 68)
+                Image(systemName: movie ? "film" : "photo").foregroundStyle(.secondary)
+            }
         } else {
             Rectangle().fill(StudioStyle.surface)
         }

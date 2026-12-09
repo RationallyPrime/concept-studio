@@ -218,3 +218,12 @@ def test_upload_write_failure_returns_existing_error_envelope(client, monkeypatc
     response = client.put("/uploads/ready/clip.mp4", content=b"data")
     assert response.status_code == 500
     assert "storage" in response.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "name", ["voice.wav", "voice.flac", "voice.mp3", "voice.m4a", "voice.ogg", "VOICE.WAV"]
+)
+def test_audio_suffixes_are_accepted_in_uploads(client, settings, name):
+    response = client.put(f"/uploads/audio-stage/{name}", content=b"audio-bytes")
+    assert response.status_code == 200
+    assert (settings.paths.uploads / "audio-stage" / name).read_bytes() == b"audio-bytes"

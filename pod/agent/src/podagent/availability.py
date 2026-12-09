@@ -98,3 +98,33 @@ def upscale(paths: Paths) -> bool:
             )
         )
     )
+
+
+def reference_asset(paths: Paths) -> bool:
+    if not script(paths, "aitoolkit", "build_reference_asset.py"):
+        return False
+    try:
+        builder = runpy.run_path(str(paths.scripts / "build_reference_asset.py"))
+        root = Path(builder["aitoolkit_directory"]())
+        return all(
+            (root / module).is_file()
+            for module in (
+                "toolkit/models/v2/_mixin.py",
+                "extensions_built_in/diffusion_models/minimax_h3/src/vae.py",
+                "extensions_built_in/diffusion_models/minimax_h3/src/audio_vae.py",
+            )
+        )
+    except (OSError, ImportError, SyntaxError, KeyError, ValueError):
+        return False
+
+
+def comfy(paths: Paths) -> bool:
+    pack = paths.prefix / "ComfyUI/custom_nodes"
+    return (
+        executable(paths.prefix / "render/start-comfy.sh")
+        and executable(paths.prefix / "render-venv/bin/python")
+        and (paths.prefix / "render/pod_watchdog.py").is_file()
+        and (paths.prefix / "ComfyUI/main.py").is_file()
+        and (pack / "ComfyUI-H3Forge/__init__.py").is_file()
+        and (pack / "ComfyUI-MMH3-ClipLoops/production.py").is_file()
+    )

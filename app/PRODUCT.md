@@ -109,7 +109,7 @@ adapter that has learned the concept, and knew what it cost before paying.
 - **Open product facts.**
   - The name is a working name and may change.
   - Distribution is open source today, with a commercial version possible later.
-  - There is no public download yet.
+  - Signed, notarised `.dmg` releases are published on GitHub Releases.
 
 ## Brand Commitments
 
@@ -142,7 +142,7 @@ adapter that has learned the concept, and knew what it cost before paying.
   - The adapter was pushed to Hugging Face and the idle computer stopped by itself.
 - **Likeness adapter on the project's GPU images (15 October 2026).** On Qwen-Image-2.1, face match
   to held-out photos went from 0.05 to 0.34 after 2,500 steps.
-- **Glossary.** 177 entries, each in a plain and a technical reading.
+- **Glossary.** 233 entries, each in a plain and a technical reading.
 - **Critique of the incumbent interface (2026-10-15).** It scored 25/40 and is saved in
   `.impeccable/critique/`.
 - **Must not be fabricated.** There are no users, testimonials, download counts, prices for a

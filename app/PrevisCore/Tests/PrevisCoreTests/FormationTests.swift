@@ -45,6 +45,63 @@ struct FormationTests {
         #expect(throws: ShotsError.self) { try ShotEvaluator(scene: scene, shotID: "shot", catalog: catalog) }
     }
 
+    @Test func aPlateBriefCanPlaceANamedMemberOnlyAfterDepartureAtFrameZero() throws {
+        let catalog = try ContentCatalog.bundled()
+        var scene = ShotsSamples.plateStaging().scenes[0]
+        let squad = sceneWithFormation()
+        scene.entities += squad.entities
+        scene.blocking[0].tracks = [Track(entityID: "cadet", marks: [mark("leave", time: 0.5, position: .zero)])]
+        let brief = BlockingBrief(shot: scene.shots[0].name, characters: [
+            .init(name: "Cadet", frameX: 0.3, relation: .behind, piece: "Long table"),
+        ])
+        let before = scene
+        #expect(throws: ShotsError.self) { try BlockingSolver.apply(brief, to: &scene, catalog: catalog) }
+        #expect(scene == before)
+        scene.blocking[0].tracks[0].marks[0].time = 0
+        let result = try BlockingSolver.apply(brief, to: &scene, catalog: catalog)
+        let frame = try ShotEvaluator(scene: scene, shotID: result.shotID, catalog: catalog).frame(0)
+        let member = try #require(frame.entities.first { $0.id == "cadet" })
+        #expect(member.formationID == nil)
+        #expect(abs(member.position.z + 4.925) < 1e-6)
+    }
+
+    @Test func layoutUsesVisibleOccupantsOnEitherSideOfAnEmptyAisle() throws {
+        let catalog = try ContentCatalog.bundled()
+        var scene = sceneWithFormation()
+        scene.blocking[0].tracks = []
+        scene.entities[0].formation?.columnSpacing = 4
+        scene.shots[0].canvas = ShotCanvas(width: 640, height: 640)
+        scene.shots[0].camera.marks[0].position = Vec3(0, 1, 10)
+        scene.shots[0].camera.marks[0].focalLength = 24
+        for (id, x) in [("left", -1.6), ("right", 1.6)] {
+            let wall = SetPiece(kind: .wall, size: Vec3(1.25, 3, 0.2), steps: 0, inPlate: true)
+            scene.entities.append(PrevisEntity(
+                id: id, assetID: wall.assetID, name: id,
+                placement: Placement(position: Vec3(x, 0, 2), heading: 0, scale: 1), setPiece: wall
+            ))
+        }
+        func staged() throws -> [StagedCharacter] {
+            let frame = try ShotEvaluator(scene: scene, shotID: "shot", catalog: catalog).frame(0)
+            return StagingAnalysis.characters(in: frame)
+        }
+        let hidden = try staged()
+        #expect(hidden.map(\.isVisible) == [false, false])
+        #expect(hidden[0].box == nil)
+        #expect(hidden[0].cut == .hidden(by: ["left", "right"]))
+
+        scene.entities.removeAll { $0.id == "right" }
+        let revealed = try staged()
+        #expect(revealed.map(\.isVisible) == [true, true])
+        let groupBox = try #require(revealed[0].box)
+        #expect(groupBox.x > 0.5)
+        #expect(revealed[0].visibleFraction == 0.5)
+
+        scene.blocking[0].tracks = [Track(entityID: "cadet", marks: [mark("exit", time: 0, position: Vec3(2, 0, 0))])]
+        let departed = try staged()
+        #expect(departed.map(\.isVisible) == [false, true])
+        #expect(departed[0].box == nil)
+    }
+
     private func sceneWithFormation() -> PrevisScene {
         var scene = PrevisScene.make(
             id: "scene",

@@ -63,8 +63,9 @@ struct CaptioningView: View {
                         if session.projectUsesAnotherSelfHostedModel { currentDefaultModelNotice }
                         if session.hasH3Clips {
                             H3AudioControls(workspace: session.gpu).disabled(session.busy)
+                            StudioTermsHelp(terms: [.trainAudio, .captionFormat])
                         }
-                        if !session.demoMode && !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
+                        if !session.demoMode, !(session.endpointKind == "openai" && session.openAIUsesChatGPT) {
                             if let modelCatalogStatus {
                                 Text(modelCatalogStatus)
                                     .font(.callout)
@@ -178,6 +179,7 @@ struct CaptioningView: View {
                                         + "and its available formats."
                                 )
                                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                                StudioTermsHelp(terms: [.captionSkill, .captionFormat, .conceptBoundary])
                             }.padding(.top, 12)
                         }.disabled(session.busy)
                         if !session.advancedUser {
@@ -219,6 +221,7 @@ struct CaptioningView: View {
                                             + "Turn this on to replace earlier model captions."
                                     )
                                     .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                                    StudioTermsHelp(terms: [.thinking, .structuredOutput, .vllm])
                                 }.formStyle(.columns).padding(.top, 12)
                             }.disabled(session.busy)
                         }
@@ -254,7 +257,6 @@ struct CaptioningView: View {
         .task(id: modelCatalogTaskID) { await refreshModels() }
     }
 
-    /// The contact sheet developing live: each print shows its first caption lines as they arrive.
     @ViewBuilder private var results: some View {
         if session.demoMode {
             Picker("Simulated outcome", selection: $session.scenario) {
@@ -307,10 +309,6 @@ struct CaptioningView: View {
     private func developingPrint(_ image: ProjectImage) -> some View {
         let partial = session.partialCaptions[image.id] ?? ""
         let state = image.captionState
-        let failed: Bool = switch state {
-        case let .outcome(status), let .importedOutcome(status): ![.written, .skipped].contains(status)
-        default: false
-        }
         return VStack(alignment: .leading, spacing: 0) {
             TrainingTargetPreview(url: image.url, fill: true)
                 .frame(maxWidth: .infinity).frame(height: 160).clipped()
@@ -329,7 +327,7 @@ struct CaptioningView: View {
                 .frame(height: 32, alignment: .topLeading)
                 if !partial.isEmpty {
                     PrintStateChip(state: .other("Writing…"))
-                } else if failed {
+                } else if state.needsAttention {
                     PrintStateChip(state: .attention(nil))
                 } else if state == .ready {
                     PrintStateChip(state: .other(session.runPendingIDs
@@ -337,14 +335,14 @@ struct CaptioningView: View {
                 } else {
                     PrintStateChip(state: .other(state.label))
                 }
-                if failed || !image.notes.isEmpty {
+                if state.needsAttention || !image.notes.isEmpty {
                     Text(([state.label] + image.notes).joined(separator: ". "))
                         .font(.system(size: 11.5)).foregroundStyle(InstantPrint.ink)
                         .lineLimit(4).fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 7).padding(.vertical, 5)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            failed ? InstantPrint.attention : InstantPrint.filterTrack,
+                            state.needsAttention ? InstantPrint.attention : InstantPrint.filterTrack,
                             in: RoundedRectangle(cornerRadius: 5)
                         )
                 }
@@ -352,7 +350,7 @@ struct CaptioningView: View {
             .padding(.horizontal, 6).padding(.top, 6).padding(.bottom, 8)
         }
         .padding([.horizontal, .top], 6)
-        .background(failed ? InstantPrint.attentionWash : InstantPrint.paper)
+        .background(state.needsAttention ? InstantPrint.attentionWash : InstantPrint.paper)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .shadow(color: .black.opacity(0.10), radius: 3, x: 0, y: 1.5)
         .environment(\.colorScheme, .light)
@@ -386,7 +384,14 @@ struct CaptioningView: View {
         }.background(InstantPrint.ground)
     }
 
-    private var captionCost: String {
+    static func profileTitle(_ profile: String) -> String {
+        if profile == "plain" { return "Plain prose" }
+        return ModelTable.shared.captionTitles[profile] ?? profile
+    }
+}
+
+private extension CaptioningView {
+    var captionCost: String {
         if session.project?.images.isEmpty != false {
             return "No images or clips are included. Include at least one on Images before captioning."
         }
@@ -397,7 +402,7 @@ struct CaptioningView: View {
         return "Uses your provider account credits. Hosted captioning needs no rented GPU."
     }
 
-    private var availableModels: [ProviderModelChoice] {
+    var availableModels: [ProviderModelChoice] {
         ProviderModelCatalog.forCaptioning(
             session.providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)] ?? [],
             includesVideo: session.project?.images.contains {
@@ -406,19 +411,11 @@ struct CaptioningView: View {
         )
     }
 
-    private var profiles: [String] {
+    var profiles: [String] {
         (try? session.selectedSkill().profiles())
             ?? [session.project?.job.profile ?? ModelTable.shared.defaultRow.captions.imageProfile]
     }
 
-    /// The title the table gives a profile, "Plain prose" for the one profile no model owns, else the profile.
-    static func profileTitle(_ profile: String) -> String {
-        if profile == "plain" { return "Plain prose" }
-        return ModelTable.shared.captionTitles[profile] ?? profile
-    }
-}
-
-private extension CaptioningView {
     var triggers: [String] {
         session.project?.job.concepts.map(\.trigger) ?? []
     }
@@ -520,7 +517,6 @@ private extension CaptioningView {
 }
 
 extension CaptioningView {
-    /// The optional cloud GPU caption server: rent a cloud GPU that carries it, then start it on GPU 0.
     var podCaptioning: some View {
         DisclosureGroup("Optional: caption on a cloud GPU") {
             VStack(alignment: .leading, spacing: 14) {
@@ -537,8 +533,11 @@ extension CaptioningView {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Start caption server and use this cloud GPU") { session.usePodCaptionServer() }
                     .disabled(session.busy || !session.gpu.hasRunningPod
-                        || !session.gpu.captionServerInstalled)
-                if session.gpu.hasRunningPod, !session.gpu.captionServerInstalled {
+                        || session.gpu.podImageRefused || !session.gpu.captionServerInstalled)
+                if session.gpu.hasRunningPod, session.gpu.podImageRefused {
+                    Text(GPUWorkspace.refusedPodImageMessage)
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                } else if session.gpu.hasRunningPod, !session.gpu.captionServerInstalled {
                     Text(GPUWorkspace.noCaptionServer)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
@@ -547,15 +546,18 @@ extension CaptioningView {
                         .font(.callout)
                 }
                 if session.usingPodCaptioner {
-                    StudioNotice(
-                        "Using your authenticated cloud GPU’s caption server.",
-                        symbol: "server.rack"
-                    )
+                    if !session.gpu.podImageRefused {
+                        StudioNotice(
+                            "Using your authenticated cloud GPU’s caption server.",
+                            symbol: "server.rack"
+                        )
+                    }
                     Button("Use my Settings server instead") {
                         session.usingPodCaptioner = false
                         session.requestBaseURL = ""
                     }
                 }
+                StudioTermsHelp(terms: [.vllm, .capQwen, .cloudGPU])
             }.padding(.top, 12)
         }.disabled(session.busy)
     }

@@ -4,20 +4,44 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// PhotosPicker's temporary video is copied while its transfer is valid; its owner removes
-/// that copy after import or cancellation. Still images keep their existing normalization path.
-final class PickedPhoto: Transferable, Sendable {
-    enum Content {
-        case image(Data)
-        case video(URL)
+struct PhotoImportSummary: Equatable, Sendable {
+    var added = 0
+    var already = 0
+    var skipped = 0
+
+    var message: String {
+        let imported = added == 1 ? "1 image or clip imported." : "\(added) images or clips imported."
+        var parts = [imported]
+        if already > 0 {
+            parts.append(already == 1 ? "1 was already in this project." : "\(already) were already in this project.")
+        }
+        if skipped > 0 {
+            parts.append(skipped == 1 ? "1 could not be imported." : "\(skipped) could not be imported.")
+        }
+        return parts.joined(separator: " ")
     }
+}
 
-    let content: Content
+enum PhotoImportOrigin {
+    static func label(albumTitle: String?) -> String {
+        guard let trimmed = albumTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return "Apple Photos"
+        }
+        return "Apple Photos · \(trimmed)"
+    }
+}
+
+/// PhotosPicker deletes its received video URL once the FileRepresentation closure returns,
+/// so the video is copied into a temporary directory owned by this instance until deinit.
+final class PickedPhoto: Transferable, Sendable {
+    let content: ImportContent
     let suggestedName: String?
+    let fallbackCaptureDate: Date?
 
-    private init(content: Content, suggestedName: String?) {
+    init(content: ImportContent, suggestedName: String?, fallbackCaptureDate: Date? = nil) {
         self.content = content
         self.suggestedName = suggestedName
+        self.fallbackCaptureDate = fallbackCaptureDate
     }
 
     deinit {
@@ -26,21 +50,48 @@ final class PickedPhoto: Transferable, Sendable {
         }
     }
 
-    static func copyVideo(from source: URL) throws -> PickedPhoto {
-        guard Sources.isVideo(Sources.suffix(of: source.lastPathComponent)) else {
+    func prepareForImport() async throws -> (name: String, content: ImportContent) {
+        switch content {
+        case let .image(bytes):
+            let captured = PhotoImportName.captureDate(bytes)
+            let (data, suffix) = try PhotoImportName.readable(bytes)
+            let name = PhotoImportName.make(
+                suggested: suggestedName,
+                captured: captured ?? PhotoImportName.captureDate(data) ?? fallbackCaptureDate,
+                hash: VisionInspector.contentHash(data),
+                suffix: suffix
+            )
+            return (name, .image(data))
+        case let .video(file):
+            let hash = try await VisionInspector.contentHash(fileURL: file)
+            let name = PhotoImportName.make(
+                suggested: suggestedName,
+                captured: fallbackCaptureDate,
+                hash: hash,
+                suffix: file.pathExtension.lowercased()
+            )
+            return (name, .video(file))
+        }
+    }
+
+    /// The transfer owns the directory as soon as it exists, including while Photos is still filling the file.
+    static func videoDestination(
+        named filename: String, captured: Date? = nil
+    ) throws -> (file: URL, photo: PickedPhoto) {
+        guard Sources.isVideo(Sources.suffix(of: filename)) else {
             throw StudioError.message("This clip format is not supported. Export an MP4 or MOV file from Photos.")
         }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ConceptStudio-Photos-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        do {
-            let target = directory.appendingPathComponent(source.lastPathComponent)
-            try FileManager.default.copyItem(at: source, to: target)
-            return PickedPhoto(content: .video(target), suggestedName: source.lastPathComponent)
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            throw error
-        }
+        let target = directory.appendingPathComponent(URL(fileURLWithPath: filename).lastPathComponent)
+        return (target, PickedPhoto(content: .video(target), suggestedName: filename, fallbackCaptureDate: captured))
+    }
+
+    static func copyVideo(from source: URL) throws -> PickedPhoto {
+        let destination = try videoDestination(named: source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: destination.file)
+        return destination.photo
     }
 
     static var transferRepresentation: some TransferRepresentation {
@@ -58,22 +109,18 @@ final class PickedPhoto: Transferable, Sendable {
     }
 }
 
-/// Readable, stable names for media imported from Apple Photos: the suggested name (or image
-/// capture date) plus a short content hash, so importing the same sample yields the same name.
 enum PhotoImportName {
     static func make(suggested: String?, captured: Date?, hash: String, suffix: String) -> String {
         let stem: String = if let readable = suggested.flatMap(readableStem) {
             readable
         } else if let captured {
-            "photo-" + dateStem(captured)
+            (Sources.isVideo("." + suffix) ? "clip-" : "photo-") + dateStem(captured)
         } else {
             Sources.isVideo("." + suffix) ? "clip" : "photo"
         }
         return "\(stem)-\(hash.prefix(8)).\(suffix)"
     }
 
-    /// The photo's bytes in a format the captioning pipeline reads, with the matching suffix.
-    /// PNG, JPEG and WebP pass through; anything else (HEIC, TIFF, ...) is converted to JPEG.
     static func readable(_ data: Data) throws -> (Data, String) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source).map({ UTType($0 as String) }) ?? nil else {
@@ -118,7 +165,6 @@ enum PhotoImportName {
         return formatter.string(from: date)
     }
 
-    /// A safe stem from a suggested file name, or nil when it carries no meaning (blank or a UUID).
     static func readableStem(_ name: String) -> String? {
         let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))

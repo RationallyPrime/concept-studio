@@ -21,6 +21,7 @@ struct DuplicateExclusionSheet: View {
                 "Keep the best of each group: the highest-resolution copy stays included. Check the copies to exclude."
             )
             .foregroundStyle(StudioStyle.supportingText)
+            StudioTermsHelp(terms: [.duplicates, .resolution])
             Button("Keep the best of each group") {
                 selection = DuplicateCuration.recommendedExclusions(groups: groups, analyses: session.analyses)
             }
@@ -59,7 +60,7 @@ struct DuplicateExclusionSheet: View {
                 }
                 .disabled(selection.isEmpty || session.busy || session.editing)
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
             }
         }.padding(28).frame(width: 720, height: 560)
     }

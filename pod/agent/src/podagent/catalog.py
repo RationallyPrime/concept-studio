@@ -1,6 +1,6 @@
 """The service catalog: fixed argv builders over validated params (POD-SPEC §3, §4.1).
 
-Thirteen services, one ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
+One ``ServiceSpec`` each. Everything a client sends arrives as ``params`` and
 passes two checks before anything is built:
 
 1. ``spec.params_model.model_validate(raw)``: shape, patterns and ranges, including the rules
@@ -46,10 +46,10 @@ from pydantic import (
 from pydantic_core import InitErrorDetails, PydanticCustomError
 from typing_extensions import TypedDict
 
-from . import availability
+from . import availability, reference_upload
 from .artifacts import resolve_run_file
 from .checkpoints import checkpoint_step, latest_checkpoint
-from .errors import AgentError
+from .errors import SECRET_FIELDS, AgentError
 from .ltx_rules import check_preprocess
 from .musubi_rules import check_extra as check_musubi_extra
 from .settings import Paths, Settings
@@ -72,7 +72,6 @@ MODEL_ID_PATTERN = r"^[\w.-]+(/[\w.-]+)?$"  # Hub id: "owner/name" or a bare "na
 EXTRA_ARG_PATTERN = r"^--[a-z0-9-]+(=[^\s]*)?$"  # shape only; the allowlist below decides
 COLUMN_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
 CAPTION_EXT_PATTERN = r"^[A-Za-z0-9]{1,16}$"
-SECRET_FIELDS: frozenset[str] = frozenset({"hf_token", "api_key"})
 ANY = -1  # upper bound meaning "any number of GPUs >= the lower bound"
 RUN_JSON = "run.json"
 MIN_RESOLUTION = 64
@@ -281,6 +280,11 @@ class ServiceParams(BaseModel):
             if data.get(key):
                 data[key] = "***"
         return data
+
+
+class ComfyParams(ServiceParams):
+    run_id: str = Field(pattern=RUN_ID_PATTERN)
+    hf_token: Secret = None
 
 
 class VllmParams(ServiceParams):
@@ -567,7 +571,7 @@ class LtxRunConfig(RunConfig):
 
     # Narrowing the inherited field is how pydantic validates `extra.preprocess` in place (errors
     # at ["extra", "preprocess"]); nothing assigns `extra` after validation.
-    extra: LtxExtra = {}  # ty: ignore[invalid-mutable-override]
+    extra: LtxExtra = {}  # ty: ignore[incompatible-mutable-override]
 
     @model_validator(mode="after")
     def _ai_toolkit_only(self) -> LtxRunConfig:
@@ -676,6 +680,14 @@ class UpscaleMediaParams(ServiceParams):
         if self.max_resolution < self.resolution:
             raise ValueError("max_resolution must be at least resolution")
         return self
+
+
+class ReferenceAssetParams(ServiceParams):
+    """Build MiniMax H3 RefPack and v5 RefMod assets from staged media (build_reference_asset.py)."""
+
+    run_id: str = Field(pattern=RUN_ID_PATTERN)
+    upload: str = Field(pattern=NAME_PATTERN)
+    hf_token: Secret = None
 
 
 class PushLoraParams(ServiceParams):
@@ -952,11 +964,19 @@ def parse_params(
         _validate_draw(params, paths)
     elif isinstance(params, UpscaleMediaParams):
         _validate_upscale(params, paths)
+    elif isinstance(params, ReferenceAssetParams):
+        _validate_reference_asset(params, paths)
     return params
 
 
 def _invalid(
-    model: RunConfig | GenerationParams | DrawRegularizationParams | UpscaleMediaParams,
+    model: (
+        RunConfig
+        | GenerationParams
+        | DrawRegularizationParams
+        | UpscaleMediaParams
+        | ReferenceAssetParams
+    ),
     reason: str,
     loc: tuple[str, ...] = ("run_id",),
 ) -> NoReturn:
@@ -1024,6 +1044,16 @@ def _validate_draw(params: DrawRegularizationParams, paths: Paths) -> None:
     row = table["exact_row"](params.base_model, "aitoolkit")
     if row is None or not table["supports_regularization"](row, "generate"):
         _invalid(params, UNSUPPORTED_REGULARIZATION, ("regularization",))
+
+
+def _validate_reference_asset(params: ReferenceAssetParams, paths: Paths) -> None:
+    if paths.run_dir(params.run_id).exists():
+        _invalid(params, "Choose a new run_id; existing outputs are kept")
+    try:
+        with STAGING_LOCK:
+            reference_upload.validated_stage(paths, params.upload)
+    except AgentError as error:
+        _invalid(params, error.message, ("upload",))
 
 
 def _validate_upscale(params: UpscaleMediaParams, paths: Paths) -> None:
@@ -1284,6 +1314,7 @@ class ServiceSpec:
     run_id: Callable[[ServiceParams], str | None]
     # Every service declares the runtime and entrypoints its image must carry.
     available: Callable[[Paths], bool]
+    capabilities: tuple[str, ...] = ()
     # Extra arguments when the pod sends traces to Logfire (telemetry.py); only vLLM exports its own.
     telemetry_args: Callable[[Telemetry], list[str]] = lambda _telemetry: []
     # The 409 message when ``available`` is false: what the person can do about it.
@@ -1641,6 +1672,23 @@ def _upscale_argv(params: ServiceParams, _gpus: list[int], paths: Paths) -> list
     ]
 
 
+def _reference_asset_prepare(params: ServiceParams, paths: Paths) -> None:
+    cfg = _as(params, ReferenceAssetParams)
+    reference_upload.prepare(
+        paths, cfg.run_id, cfg.upload, cfg.model_dump(mode="json", exclude=set(SECRET_FIELDS))
+    )
+
+
+def _reference_asset_argv(params: ServiceParams, _gpus: list[int], paths: Paths) -> list[str]:
+    p = _as(params, ReferenceAssetParams)
+    return [
+        paths.venv_bin("aitoolkit", "python"),
+        str(paths.scripts / "build_reference_asset.py"),
+        "--run",
+        str(paths.run_dir(p.run_id)),
+    ]
+
+
 def _generation_argv(trainer: str) -> Callable[[ServiceParams, list[int], Paths], list[str]]:
     def build(params: ServiceParams, _gpus: list[int], paths: Paths) -> list[str]:
         p = _as(params, GenerationParams)
@@ -1732,6 +1780,20 @@ CATALOG: dict[str, ServiceSpec] = {
         missing="This computer's image has no {name}. Rent the computer with captioning "
         "(the image tag ending in -captioning) to caption on its GPU.",
     ),
+    "comfy": ServiceSpec(
+        name="comfy",
+        params_model=ComfyParams,
+        gpus=(1, 1),
+        port=8188,
+        argv=lambda _params, _gpus, paths: [str(paths.prefix / "render/start-comfy.sh")],
+        cwd=_workspace,
+        log_path=_logs("comfy"),
+        env=_hf_env,
+        prepare=_noop_prepare,
+        run_id=_params_run_id,
+        available=availability.comfy,
+        capabilities=("comfy", "finishing"),
+    ),
     "tensorboard": ServiceSpec(
         name="tensorboard",
         params_model=TensorboardParams,
@@ -1757,6 +1819,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="aitoolkit"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "aitoolkit"),
+        capabilities=("trainer-aitoolkit",),
     ),
     "trainer-ltx": ServiceSpec(
         name="trainer-ltx",
@@ -1770,6 +1833,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="ltx"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "ltx"),
+        capabilities=("trainer-ltx",),
     ),
     "trainer-musubi": ServiceSpec(
         name="trainer-musubi",
@@ -1784,6 +1848,7 @@ CATALOG: dict[str, ServiceSpec] = {
         prepare=lambda params, paths: _trainer_prepare(params, paths, trainer="musubi"),
         run_id=_params_run_id,
         available=lambda paths: availability.trainer(paths, "musubi"),
+        capabilities=("trainer-musubi",),
     ),
     "cleanup-datasets": ServiceSpec(
         name="cleanup-datasets",
@@ -1837,6 +1902,21 @@ CATALOG: dict[str, ServiceSpec] = {
         run_id=_params_run_id,
         available=availability.upscale,
         missing="This image has no SeedVR2 GPU runtime. Rent a GPU with a current trainer image to upscale.",
+    ),
+    "build-reference-asset": ServiceSpec(
+        name="build-reference-asset",
+        params_model=ReferenceAssetParams,
+        gpus=(1, 1),
+        port=None,
+        argv=_reference_asset_argv,
+        cwd=_run_dir,
+        log_path=_trainer_log,
+        env=_trainer_env,
+        prepare=_reference_asset_prepare,
+        run_id=_params_run_id,
+        available=availability.reference_asset,
+        capabilities=("reference-builder",),
+        missing="This image has no MiniMax H3 VAE runtime. Rent a GPU with the AI Toolkit image to build reference assets.",
     ),
     "push-lora": ServiceSpec(
         name="push-lora",

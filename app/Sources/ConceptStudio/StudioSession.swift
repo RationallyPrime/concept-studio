@@ -16,13 +16,8 @@ struct MappingUndo: Equatable {
     let snapshots: [MappingSnapshot]
 }
 
-/// A question the session needs the user to answer before it continues. The session never
-/// presents UI itself: `confirm(_:)` asks through `ask(_:)` (AppLifetime.swift), which publishes
-/// `pendingPrompt` for the window's `StudioPromptPresenter`.
 enum StudioConfirmation: Equatable {
-    /// Switching project, opening the demo or closing would discard unsaved caption edits.
     case discardCaptionDrafts(count: Int)
-    /// Closing (the project, the window or the app) while work runs or a rented computer bills.
     case stopAndClose(podRunning: Bool)
 
     var title: String {
@@ -60,7 +55,6 @@ enum StudioConfirmation: Equatable {
         }
     }
 
-    /// Confirming loses work or stops something; present the confirm button as destructive.
     var isDestructive: Bool {
         true
     }
@@ -77,6 +71,11 @@ enum WorkGate {
 final class StudioSession {
     var project: StudioProject? {
         didSet {
+            if oldValue?.directory != project?.directory {
+                cockpit?.detach()
+                cockpit = nil
+                recaptionBackups = [:]
+            }
             if oldValue?.directory != project?.directory || oldValue?.job.concepts != project?.job.concepts {
                 invalidateFaceRecognition(referencesChanged: true)
             } else if oldValue?.allMedia.map(\.url) != project?.allMedia.map(\.url) {
@@ -95,19 +94,81 @@ final class StudioSession {
 
     var demoMode = false
     var workspace = StudioWorkspace.training
-    var shots: ShotsStore?
+    let compute: ComputeService
+    var cockpit: H3CockpitRun? {
+        didSet {
+            cockpit?.computeJobs = compute.jobs
+            cockpit?.managedRental = compute.rental
+        }
+    }
+
+    var cockpitPodRental: CockpitPodRental? {
+        get { compute.rental }
+        set {
+            if let newValue {
+                compute.replaceRender(newValue)
+                cockpit?.managedRental = newValue
+            }
+        }
+    }
+
+    var production: ProductionProject? {
+        didSet {
+            guard let production, production.id == oldValue?.id else {
+                sceneStores.removeAll()
+                sceneShots = nil
+                return
+            }
+            let sceneIDs = Set(production.scenes.map(\.id))
+            sceneStores = sceneStores.filter { sceneIDs.contains($0.key) }
+            if let selectedSceneID, !sceneIDs.contains(selectedSceneID) { sceneShots = nil }
+        }
+    }
+
+    var showRenderQuote = false
+    var castSelection: UUID?
+    var productionAccess: URL?
+    let adapterLibrary: AdapterLibrary
+    var adapterID: UUID?
+    var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
+    var showingNewScene = false
+    var adapterShots: ShotsStore?
+    @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
+    var sceneShots: ShotsStore?
+    var selectedSceneID: String? {
+        sceneShots?.currentSceneID
+    }
+
+    var shots: ShotsStore? {
+        get { workspace.isProduction ? sceneShots : adapterShots }
+        set {
+            if workspace.isProduction { sceneShots = newValue } else { adapterShots = newValue }
+        }
+    }
+
+    var planningDirectory: URL? {
+        workspace.isProduction ? production?.directory : project?.directory
+    }
+
+    var hasOpenFolder: Bool {
+        production != nil || project != nil
+    }
+
     var step: StudioStep? = .images {
         didSet {
             if step != oldValue, !busy, !editing { message = "" }
+            if step != oldValue, let step, let adapterID {
+                do {
+                    try adapterLibrary.saveStep(step, for: adapterID)
+                } catch { errorMessage = Self.describe(error) }
+            }
         }
     }
 
     var selectedImageID: String?
     var message = ""
     var errorMessage: String?
-    /// The run gate is occupied (see `WorkGate.run`).
     var busy = false
-    /// The edit gate is occupied (see `WorkGate.edit`).
     var editing = false
     var completed = 0
     var partialCaptions: [String: String] = [:]
@@ -115,7 +176,6 @@ final class StudioSession {
     var editTask: Task<Void, Never>?
     @ObservationIgnored var runTitle = ""
     @ObservationIgnored var editTitle = ""
-    /// Photos the current caption run has not reported yet; saving one of them waits for its result.
     var runPendingIDs: Set<String> = []
     var scenario: DemoScenario = .success
     var analyses: [String: ImageAnalysis] = [:]
@@ -155,6 +215,7 @@ final class StudioSession {
     var mappingUndo: [MappingUndo] = []
     var comparison = ""
     var captionDrafts: [String: CaptionDraft] = [:]
+    var recaptionBackups: [String: CaptionDraft] = [:]
     var usingPodCaptioner = false
     var startupRestored = false
     var recentPaths: [String] = []
@@ -182,16 +243,23 @@ final class StudioSession {
     var customBaseURL = ""
     var requestBaseURL = ""
     var criticRequestBaseURL = ""
-    /// App-only settings for the open project (`<project>/.conceptstudio/project.json`).
     var projectState = ProjectAppState()
-    var podImageName = ""
+    var podImageName: String {
+        ""
+    }
+
     var sshPublicKey = ""
     var volumeID = ""
     var projectAccess: URL?
     var gpu: GPUWorkspace {
-        didSet { followSelfHostedModel() }
+        didSet {
+            gpu.telemetry = telemetry
+            if !gpu.demoMode { compute.attachTraining(gpu) }
+            followSelfHostedModel()
+        }
     }
 
+    let telemetry: StudioTelemetry
     let inspector = VisionInspector()
     let preferences: UserDefaults
     let secrets: any SecretStore
@@ -203,16 +271,35 @@ final class StudioSession {
         openRouter: OpenRouterConnection? = nil,
         huggingFace: HuggingFaceConnection? = nil,
         secrets: any SecretStore = KeychainStore(),
-        demoDirectory: URL = DemoProject.defaultDirectory
+        demoDirectory: URL = DemoProject.defaultDirectory,
+        adapterLibrary: AdapterLibrary = AdapterLibrary(),
+        computeURL: URL? = nil,
+        telemetry: StudioTelemetry = .shared
     ) {
+        self.telemetry = telemetry
         self.preferences = preferences
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         self.secrets = secrets
         self.demoDirectory = demoDirectory
+        self.adapterLibrary = adapterLibrary
         self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
-        gpu = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        workspace.telemetry = telemetry
+        gpu = workspace
+        let store = ComputeStore(
+            preferences: preferences,
+            url: computeURL ?? ComputeStore.location(preferences: preferences)
+        )
+        let rental = CockpitPodRental(
+            preferences: preferences,
+            credentials: { try secrets.read("runpod") ?? "" },
+            transport: workspace.transport
+        )
+        compute = ComputeService(gpu: workspace, rental: rental, store: store)
+        compute.jobs.ready = { [weak self] in Task { @MainActor in self?.dispatchReadyComputeJob() } }
+        do { try adapterLibrary.load() } catch { errorMessage = Self.describe(error) }
         recentPaths = recents.paths
         loadSavedChoices()
     }
@@ -247,6 +334,7 @@ final class StudioSession {
     func setCaptionDraft(_ draft: CaptionDraft, for id: String) {
         guard let image = project?.images.first(where: { $0.id == id }) else { return }
         let saved = CaptionDraft(text: image.caption, isFinal: image.isFinal)
+        if draft != saved { recaptionBackups[id] = nil }
         captionDrafts[id] = draft == saved ? nil : draft
     }
 
@@ -257,6 +345,7 @@ final class StudioSession {
     func invalidateMediaDraft(id: String) {
         invalidateFaceRecognition()
         captionDrafts[id] = nil
+        recaptionBackups[id] = nil
         mappingProposals[id] = nil
         invalidateMappingUndo()
         comparison = ""
@@ -281,22 +370,23 @@ final class StudioSession {
 
     var needsCloseConfirmation: Bool {
         unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
-            || gpu.hasRunningPod || gpu.isBusy
+            || gpu.hasRunningPod || gpu.isBusy || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
+            .mayBeBilling == true
     }
 
     func clearSavedCaptionDraft(_ draft: CaptionDraft, for id: String) {
         // A later edit must survive completion of an earlier save.
         if captionDrafts[id] == draft { captionDrafts[id] = nil }
+        recaptionBackups[id] = nil
     }
 
     // MARK: Work gates
 
-    /// Start `operation` in the given gate and return true. When that gate is occupied the action
-    /// does not start, `errorMessage` says what it is waiting for, and the result is false.
     @discardableResult
     func perform(
         _ title: String,
         gate: WorkGate = .run,
+        reporting: TelemetryOperation = .studioWork,
         operation: @escaping @MainActor () async throws -> Void
     ) -> Bool {
         switch gate {
@@ -340,6 +430,7 @@ final class StudioSession {
                     message = "Cancelled. Your completed work is saved."
                 } else {
                     message = ""
+                    telemetry.record(.operationFailed(operation: reporting, error: TelemetryErrorKind(error)))
                     errorMessage = Self.describe(error)
                 }
             }
@@ -367,15 +458,15 @@ final class StudioSession {
 
     // MARK: - Lane ui stored state (added 2026-10-11; owned by the view layer, see AppLifetime.swift)
 
-    /// The confirmation the window is presenting, if any. Views present it; `ask(_:)` awaits the answer.
     var pendingPrompt: StudioPrompt?
     /// Set once the user has answered the quit confirmation, so the second terminate pass does not ask again.
     var quitDecision: StudioCloseDecision?
-    /// The GPU workspace whose RunPod and Hub keys were last read from the Keychain.
+    /// Quit was pressed on the first-launch sheet. The sheet steps aside so the quit can ask about running
+    /// work in the window, and comes back if the app stays open.
+    var leavingFirstLaunch = false
+    @ObservationIgnored var windowQuitApproval: StudioWindowQuitApproval?
     @ObservationIgnored weak var gpuKeysLoadedFor: GPUWorkspace?
-    /// Review's list selection; kept here so it survives moving between screens.
     var reviewSelection: Set<String> = []
-    /// The Monitor tab last shown.
     var monitorTab = MonitorTab.progress
 
     // MARK: - End lane ui stored state

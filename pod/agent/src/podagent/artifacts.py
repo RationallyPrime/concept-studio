@@ -28,6 +28,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .checkpoint_spool import CHECKPOINT_UPLOADS_DIR, staged_checkpoints
 from .errors import NotFound, Validation
 
 OUTPUT_DIR = "output"
@@ -48,6 +49,10 @@ class RunFiles(BaseModel):
     run_id: str
     root: str
     files: list[RunFile]
+
+
+class RunOutputs(RunFiles):
+    has_pending_checkpoints: bool
 
 
 class _DigestCache:
@@ -117,7 +122,7 @@ def _walk(directory: Path, root: Path) -> list[RunFile]:
     return files
 
 
-def list_run_files(run_id: str, run_dir: Path) -> RunFiles:
+def list_run_files(run_id: str, run_dir: Path) -> RunOutputs:
     root = output_root(run_dir)
     files = _walk(root, root) if root is not None else []
     for name in RUN_CONFIG_FILES:
@@ -125,7 +130,10 @@ def list_run_files(run_id: str, run_dir: Path) -> RunFiles:
         if path.is_file() and not path.is_symlink():
             files.append(_run_file(path, path.stat(), run_dir))
     files.sort(key=lambda item: item.path)
-    return RunFiles(run_id=run_id, root=str(run_dir / OUTPUT_DIR), files=files)
+    pending = next(staged_checkpoints(run_dir.resolve() / CHECKPOINT_UPLOADS_DIR), None) is not None
+    return RunOutputs(
+        run_id=run_id, root=str(run_dir / OUTPUT_DIR), files=files, has_pending_checkpoints=pending
+    )
 
 
 def list_run_logs(run_id: str, run_dir: Path) -> RunFiles:
@@ -170,6 +178,14 @@ def _real_file(root: Path | None, parts: list[str], missing: NotFound) -> Path:
     if not stat.S_ISREG(real.lstat().st_mode):
         raise missing
     return real
+
+
+def resolve_comfy_output(workspace: Path, subfolder: str, filename: str) -> Path:
+    if "/" in filename:
+        raise Validation("Supply the Comfy output filename separately from its subfolder.")
+    parts = _check_relative(f"{subfolder}/{filename}" if subfolder else filename, "Comfy output")
+    missing = NotFound("The named render output is unavailable on this volume.")
+    return _real_file(workspace.resolve(), ["outputs", "output", *parts], missing)
 
 
 def resolve_run_file(run_id: str, run_dir: Path, relative: str) -> Path:

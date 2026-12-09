@@ -54,7 +54,7 @@ extension GPUWorkspace {
                 let current = self.runHistory.first { $0.runID == runID } ?? run
                 if let cap = current.gpuBudgetUSD,
                    self.currentRunCost(current, podCost: self.estimatedPodCost) >= cap {
-                    Task { await self.stopEverything(discardingPendingResult: true) }
+                    Task { await self.stopEverything(discardingPendingResult: true, reason: .budget) }
                 }
                 throw error
             }
@@ -167,9 +167,11 @@ extension GPUWorkspace {
 extension GPUWorkspace {
     /// Resume changes this run's weights. Keep old renders in Generation history, but only
     /// outputs made after the continuation may contribute to its next report.
-    func resetReportForResumedTraining(_ runID: String) throws {
+    func startWithResetReport(_ runID: String, start: () async throws -> Void) async throws {
         guard let index = trainingReports.firstIndex(where: { $0.runID == runID }),
-              let group = reportGroups.first(where: { $0.id == trainingReports[index].groupID }) else { return }
+              let group = reportGroups.first(where: { $0.id == trainingReports[index].groupID })
+        else { return try await start() }
+        let origin = projectFolder
         let previous = trainingReports[index]
         let comparisons = generations, current = generation
         trainingReports[index] = TrainingReport(runID: runID, groupID: group.id)
@@ -181,10 +183,16 @@ extension GPUWorkspace {
             generation?.reportGroupID = nil
             generation?.reportPromptIDs = nil
         }
+        var attempting = false
         do {
             guard saveProjectRecord() else { throw StudioError.message("Save this project's report before resuming.") }
             try saveReportArtifact(runID, group: group)
+            attempting = true
+            try await start()
         } catch {
+            // A lost reply can mean new weights exist. Only restore a report when no trainer started.
+            guard !attempting || (error is AgentStartRefused && isProductionLease && projectFolder == origin),
+                  let index = trainingReports.firstIndex(where: { $0.runID == runID }) else { throw error }
             trainingReports[index] = previous
             generations = comparisons
             generation = current

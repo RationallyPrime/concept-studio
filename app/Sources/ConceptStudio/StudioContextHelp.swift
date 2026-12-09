@@ -1,16 +1,25 @@
+enum StudioContextHelp {
+    static let shotsTerms = StudioTerm.allCases.filter { $0.rawValue.hasPrefix("shots-") }
+}
+
 extension StudioStep {
-    /// Definitions follow the operation where their terms first affect a choice.
     var definitionTerms: [StudioTerm] {
         switch self {
-        case .images: [.trainingData, .caption, .resolution, .fps]
+        case .images: [.dataset, .caption, .resolution, .fps, .duplicates, .upscaling, .mask, .crop, .exposureEV]
         case .concepts: [.concept, .conceptBoundary, .trigger, .classNoun, .lora]
-        case .mapping: [.mapping, .locator, .conceptBoundary]
-        case .captioning: [.provider, .captionFormat, .reviewer, .tokens, .thinking, .structuredOutput]
+        case .mapping: [.mapping, .locator, .conceptBoundary, .sface, .comparisonGrid]
+        case .captioning: [
+                .provider, .gateway, .captionFormat, .captionSkill, .reviewer,
+                .tokens, .thinking, .structuredOutput, .vllm, .capQwen, .trainAudio,
+            ]
         case .review: [.caption, .reviewer, .conceptBoundary]
-        case .publish: [.dataset, .datasetRevision]
-        case .pods: [.cloudGPU, .gpu, .vram, .networkStorage, .containerImage, .budget]
-        case .training: [.baseModel, .lora, .trainingSteps, .learningRate, .rank, .batchSize]
-        case .monitor: [.loss, .checkpoint, .seed, .prompt, .budget]
+        case .publish: [.dataset, .datasetRevision, .keychain, .cloudGPU, .gatedModel]
+        case .pods: [
+                .cloudGPU, .secureVsCommunityCloud, .gpu, .vram,
+                .networkStorage, .podDisk, .containerImage, .trainer, .budget,
+            ]
+        case .training: [.baseModel, .trainer, .lora, .trainingSteps, .learningRate, .rank, .batchSize, .gatedModel]
+        case .monitor: [.loss, .tensorBoard, .checkpoint, .safetensors, .seed, .prompt, .budget]
         }
     }
 }

@@ -134,6 +134,45 @@ struct StudioEndpointTests {
         #expect(criticRequest.value(forHTTPHeaderField: "Authorization") == nil)
     }
 
+    @Test func aResolvedPodCaptionerRechecksBeforeItsNextRequest() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let wire = EndpointWire()
+        let workspace = makeWorkspace(wire, preferences, readAgentToken: { _ in "test-agent-key" })
+        workspace.provider = RunPodProvider(key: "test", transport: wire)
+        let pod = RentedPod(
+            id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1),
+            image: "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:v0.7.1-20261202"
+        )
+        workspace.pod = pod
+        workspace.restoreAgentToken(podID: pod.id)
+        workspace.connectAgent(pod)
+        let session = makeTestSession(preferences: preferences)
+        session.gpu = workspace
+        session.usingPodCaptioner = true
+        session.endpointKind = "vllm"
+        session.modelName = "m"
+        session.requestBaseURL = try #require(workspace.captionEndpoint?.absoluteString)
+        let resolved = try session.endpoint(transport: wire)
+        let output = OutputRequest(name: Caption.schemaName, schema: Caption.jsonSchema, mode: .native)
+        _ = try await resolved.client.request(
+            instructions: "test", messages: [.user("first")], output: output, settings: resolved.settings
+        )
+        let accepted = try #require(await wire.requests.first)
+        #expect(accepted.value(forHTTPHeaderField: "Authorization") == "Bearer test-agent-key")
+
+        var foreign = pod
+        foreign.image = "docker.io/someone/pytorch:latest"
+        workspace.recordVerifiedProviderPod(foreign, keyFingerprint: SavedPod.fingerprint("test"))
+        #expect(throws: StudioError.self) { try session.endpoint(transport: wire) }
+        await #expect(throws: ModelError.self) {
+            try await resolved.client.request(
+                instructions: "test", messages: [.user("second")], output: output, settings: resolved.settings
+            )
+        }
+        #expect(await wire.requests.count == 1)
+    }
+
     @Test func demoPodChoiceDoesNotChangeSavedLivePreferences() async throws {
         let name = "ConceptStudio.tests.\(UUID().uuidString)"
         let preferences = try #require(UserDefaults(suiteName: name))

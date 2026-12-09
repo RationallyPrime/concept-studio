@@ -34,7 +34,7 @@ struct UpscaleProgress: Equatable {
 }
 
 /// One sample to upscale: its id in the project and the file the Mac sends.
-struct UpscaleInput: Equatable {
+struct UpscaleInput: Codable, Equatable {
     let sampleID: String
     let file: URL
 }
@@ -49,6 +49,7 @@ extension GPUWorkspace {
     /// Why upscaling cannot start on this cloud GPU now, or nil when it can.
     var upscaleUnavailableReason: String? {
         if demoMode { return "The demo has no cloud GPU to upscale on. Open a project and rent one." }
+        if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             return "Upscaling runs on a cloud GPU. Rent one on the Cloud GPU screen, then come back here."
         }
@@ -66,39 +67,55 @@ extension GPUWorkspace {
     /// Uploads `inputs` under neutral names, runs `upscale-media` on one GPU and downloads each result into
     /// `folder`, checked against the SHA-256 the agent lists. The cloud GPU counts as busy throughout, so the
     /// idle stop waits and the Cloud GPU screen starts nothing else.
+    /// `record` saves the outcome into its project; the job is marked done only after it succeeds, so an
+    /// interrupted or failed save leaves the job collecting and recoverable from Compute.
     func upscale(
         _ inputs: [UpscaleInput], model: UpscaleModel, target: UpscaleTarget, into folder: URL,
+        record: @MainActor (UpscaleOutcome) throws -> Void = { _ in },
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> UpscaleOutcome {
+        guard !inputs.isEmpty else { return UpscaleOutcome() }
+        let proposedRunID = "upscale-" + UUID().uuidString.prefix(12).lowercased()
+        let job = try await beginComputeJob(
+            .upscale,
+            in: projectFolder,
+            remoteID: proposedRunID,
+            detail: inputs.map(\.sampleID)
+                .joined(separator: ", "),
+            request: .upscale(inputs: inputs, model: model, target: target, output: folder)
+        )
+        let runID = computeJobs?.records.first { $0.id == job }?.remoteID ?? proposedRunID
+        defer { finishComputePreparation(job) }
+        let revision = agentStartRevision
         guard let agent, hasRunningPod else {
             throw StudioError.message(upscaleUnavailableReason ?? "Rent a cloud GPU before upscaling.")
         }
-        try await requireServices(upscaleServices, from: agent)
+        try await confirmAvailableComputeServices(requireServices(upscaleServices, from: agent))
         if let reason = upscaleUnavailableReason { throw StudioError.message(reason) }
-        guard !inputs.isEmpty else { return UpscaleOutcome() }
         isBusy = true
         beginAppWork()
         defer {
             isBusy = false
             endAppWork()
         }
-        let runID = "upscale-" + UUID().uuidString.prefix(12).lowercased()
-        var names: [String: String] = [:] // uploaded stem -> sample id
-        for (index, input) in inputs.enumerated() {
-            try Task.checkCancellation()
-            let stem = String(format: "u%04d", index + 1)
-            let fileName = stem + "." + input.file.pathExtension.lowercased()
-            let size = try Int64(input.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            progress("Sending \(input.sampleID) to the cloud GPU (\(index + 1) of \(inputs.count)).")
-            try await agent.upload(name: runID, fileName: fileName, from: input.file, size: size)
-            names[stem] = input.sampleID
-        }
+        try await requireJobProtection(job, remoteID: runID)
+        try await uploadUpscaleInputs(inputs, runID: runID, agent: agent, progress: progress)
         let plan = try await agent.plan()
         try await prepareCaptionServerForTraining(agent, plan: plan) // a one-GPU computer frees its GPU first
-        try await agent.start("upscale-media", gpus: [plan.train?.gpus.first ?? 0], params: paramsWithFreshHubToken([
+        let params = try await paramsWithFreshHubToken([
             "run_id": .string(runID), "upload": .string(runID), "model": .string(model.rawValue),
             "resolution": .int(target.shortSide), "max_resolution": .int(target.longSideLimit),
-        ], service: "upscale-media", agent: agent))
+        ], service: "upscale-media", agent: agent)
+        try requireCurrentAgentStart(revision)
+        try await startComputeService(
+            "upscale-media",
+            agent: agent,
+            gpus: [plan.train?.gpus.first ?? 0],
+            params: params,
+            job: job
+        )
+        try requireCurrentAgentStart(revision)
+        try updateComputeJob(job, .submitted)
         progress("Upscaling on the cloud GPU. The first use downloads the model to its storage.")
         do {
             try await waitForService("upscale-media") {
@@ -110,6 +127,30 @@ extension GPUWorkspace {
             try? await agent.stop("upscale-media") // a cancelled upscale does not keep the GPU working
             throw CancellationError()
         }
+        try requireCurrentAgentStart(revision)
+        try updateComputeJob(job, .collecting)
+        let outcome = try await collectUpscale(inputs, runID: runID, into: folder, agent: agent, progress: progress)
+        try requireCurrentAgentStart(revision)
+        try record(outcome)
+        try updateComputeJob(
+            job,
+            outcome.results.isEmpty ? .failed : .done,
+            detail: StudioSession.upscaleSummary(outcome)
+        )
+        return outcome
+    }
+
+    func collectUpscale(
+        _ inputs: [UpscaleInput],
+        runID: String,
+        into folder: URL,
+        agent: any PodAgent,
+        progress: @MainActor (String) -> Void
+    ) async throws -> UpscaleOutcome {
+        let names = Dictionary(uniqueKeysWithValues: inputs.enumerated().map { (
+            upscaleStem($0.offset),
+            $0.element.sampleID
+        ) })
         let log = await (try? agent.runLog(runID: runID)) ?? ""
         let files = try await agent.runFiles(runID: runID)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -128,5 +169,25 @@ extension GPUWorkspace {
             outcome.failures[sampleID] = uploaded?.value ?? "no result came back; read the log of run \(runID)"
         }
         return outcome
+    }
+
+    private func upscaleStem(_ index: Int) -> String {
+        String(format: "u%04d", index + 1)
+    }
+
+    private func uploadUpscaleInputs(
+        _ inputs: [UpscaleInput],
+        runID: String,
+        agent: any PodAgent,
+        progress: @MainActor (String) -> Void
+    ) async throws {
+        for (index, input) in inputs.enumerated() {
+            try Task.checkCancellation()
+            let stem = upscaleStem(index)
+            let fileName = stem + "." + input.file.pathExtension.lowercased()
+            let size = try Int64(input.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            progress("Sending \(input.sampleID) to the cloud GPU (\(index + 1) of \(inputs.count)).")
+            try await agent.upload(name: runID, fileName: fileName, from: input.file, size: size)
+        }
     }
 }

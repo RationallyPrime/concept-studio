@@ -27,16 +27,10 @@ extension StudioSession {
 
     // MARK: Startup and projects
 
-    static func startupNeedsPodRecovery(_ data: Data?) -> Bool {
-        guard let data, let saved = try? JSONDecoder().decode(SavedPod.self, from: data) else { return false }
-        return saved.pod.isRunning
-    }
-
     func restoreStartupComputer() {
         guard !startupRestored else { return }
         startupRestored = true
-        guard !demoMode, Self.startupNeedsPodRecovery(preferences.data(forKey: "ConceptStudio.activePod"))
-        else { return }
+        guard !demoMode else { return }
         do {
             // Restore the known running state before credentials can fail or Welcome actions can replace it.
             try gpu.configure(runpodKey: "", hubToken: "", imageName: podImageName)
@@ -47,22 +41,29 @@ extension StudioSession {
         configureGPU()
     }
 
-    private func refuseWhileComputerBusy(_ reason: String) -> Bool {
-        guard gpu.hasRunningPod || gpu.isBusy else { return false }
+    func refuseWhileComputerBusy(_ reason: String, opensProject: Bool = false) -> Bool {
+        // Migrated jobs without a destination grant must keep their original folder through collection.
+        let hasDestination = compute.jobs.records.contains { $0.remoteID == gpu.runID && $0.bookmark != nil }
+        let canNavigate = opensProject && (gpu.runID.isEmpty || hasDestination || !gpu.resultUnsettled)
+        guard compute.isStarting || (gpu.hasRunningPod && !canNavigate) || gpu.isBusy else { return false }
         errorMessage = reason
         return true
     }
 
     func useDemo() {
         restoreStartupComputer()
-        guard !refuseWhileComputerBusy("Stop the cloud GPU before switching to the demo.") else { return }
+        guard !hasStoppableCloudWork, !gpu.isBusy else {
+            errorMessage = "Stop the cloud GPU before switching to the demo."
+            return
+        }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Opening the offline demo…") {
+            self.perform("Opening the offline demo…", reporting: .project) {
                 guard await self.releaseProject() else { return }
                 self.demoMode = true
                 self.showChatGPTPlanNotice = false
                 self.gpu = self.makeGPUWorkspace(demoMode: true)
                 self.project = try await DemoProject.create(at: self.demoDirectory)
+                self.telemetry.record(.projectOpened(.demo))
                 if let project = self.project { self.loadShots(for: project) }
                 self.gpu.projectFolder = self.project?.directory
                 self.projectState = ProjectAppState(dataset: HubDestination(repo: "demo/concept-studio"))
@@ -74,12 +75,13 @@ extension StudioSession {
         }
     }
 
-    func createProject(at url: URL, importing location: HubDatasetLocation? = nil) {
+    func createProject(at url: URL, importing location: HubDatasetLocation? = nil, keepProduction: Bool = false) {
         guard !refuseWhileComputerBusy(
-            "Finish the current cloud GPU action or Stop everything before changing projects."
+            "Finish the current cloud GPU action or Stop everything before changing projects.",
+            opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Creating your project…") {
+            self.perform("Creating your project…", reporting: .project) {
                 // Validate before closing the current project or writing into the chosen folder.
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -89,10 +91,10 @@ extension StudioSession {
                 } else {
                     try StudioProject.create(at: url)
                 }
-                guard await self.releaseProject() else { return }
+                guard await self.releaseProject(keepProduction: keepProduction) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                self.gpu = self.makeGPUWorkspace(demoMode: false)
+                if self.gpu.demoMode { self.gpu = self.compute.gpu }
                 if !existing {
                     await self.loadConnectedCaptionChoices()
                     try Task.checkCancellation()
@@ -106,7 +108,7 @@ extension StudioSession {
                 self.rememberRecent(url)
                 if existing { self.applyJobChoices(opened.job) }
                 self.selectedImageID = opened.images.first?.id
-                self.step = .images
+                self.enterAdapter(at: url, resume: false)
                 self.message = existing ? "Project opened."
                     : "Project created. Import the images or clips for your concept."
                 if existing {
@@ -119,33 +121,42 @@ extension StudioSession {
         }
     }
 
-    func openProject(url selected: URL) {
+    func openProject(
+        url selected: URL,
+        fromLibrary: Bool = false,
+        sceneID: String? = nil,
+        afterOpeningAdapter: (@MainActor () -> Void)? = nil
+    ) {
         guard selected.isFileURL else {
             errorMessage = "Open a ConceptStudio project folder from your Mac."
             return
         }
         guard !refuseWhileComputerBusy(
-            "Finish the current cloud GPU action or Stop everything before changing projects."
+            "Finish the current cloud GPU action or Stop everything before changing projects.",
+            opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Opening your project…") {
+            self.perform("Opening your project…", reporting: .project) {
                 // Invalid external opens must leave the current project and its work intact.
                 let accessed = selected.startAccessingSecurityScopedResource()
                 defer { if accessed { selected.stopAccessingSecurityScopedResource() } }
-                guard try selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
-                    throw StudioError.message("Open the project folder containing job.yaml, not an individual file.")
-                }
-                guard FileManager.default.fileExists(atPath: selected.appendingPathComponent("job.yaml").path) else {
-                    throw StudioError.message(
-                        "“\(selected.lastPathComponent)” is not a ConceptStudio project folder. "
-                            + "Open a folder containing job.yaml."
-                    )
+                switch try ProjectFolderKind.identify(at: selected) {
+                case .production:
+                    guard self.flushShots() else { return }
+                    let production = try ProductionProject.open(at: selected)
+                    guard await self.releaseProject() else { return }
+                    self.enterProduction(production)
+                    if let sceneID { self.openScene(sceneID) }
+                    return
+                case .adapter: break
+                case nil:
+                    throw StudioError.message("Open a project folder containing job.yaml or production.json.")
                 }
                 let opened = try await StudioProject.open(at: selected)
-                guard await self.releaseProject() else { return }
+                guard await self.releaseProject(keepProduction: fromLibrary) else { return }
                 self.demoMode = false
                 self.loadSavedChoices()
-                self.gpu = self.makeGPUWorkspace(demoMode: false)
+                if self.gpu.demoMode { self.gpu = self.compute.gpu }
                 self.projectAccess = selected
                 _ = selected.startAccessingSecurityScopedResource()
                 self.project = opened
@@ -155,7 +166,8 @@ extension StudioSession {
                 self.rememberRecent(selected)
                 self.applyJobChoices(opened.job)
                 self.selectedImageID = opened.images.first?.id
-                self.step = .images
+                self.enterAdapter(at: selected, resume: fromLibrary)
+                if self.adapterID != nil { afterOpeningAdapter?() }
                 self.message = "Project opened. Your saved choices and final captions are preserved."
                 self.migrateOutsideSkill()
                 self.startImageAnalysis()
@@ -164,7 +176,7 @@ extension StudioSession {
     }
 
     @discardableResult
-    func releaseProject() async -> Bool {
+    func releaseProject(keepProduction: Bool = false) async -> Bool {
         guard flushShots() else { return false }
         activePublishID = nil
         chatGPTWorkGeneration += 1
@@ -181,7 +193,13 @@ extension StudioSession {
         }
         projectAccess?.stopAccessingSecurityScopedResource()
         projectAccess = nil
-        shots = nil
+        adapterID = nil
+        adapterShots = nil
+        if !keepProduction {
+            productionAccess?.stopAccessingSecurityScopedResource()
+            productionAccess = nil
+            production = nil
+        }
         workspace = .training
         project = nil
         projectState = ProjectAppState()
@@ -209,7 +227,7 @@ extension StudioSession {
             guard await releaseProject() else { return }
             demoMode = false
             if closingDemoWorkspace {
-                gpu = makeGPUWorkspace(demoMode: false)
+                gpu = compute.gpu
                 configureGPU()
             } else {
                 // A crossed/stale demo flag must never stop or detach a real rented computer.
@@ -217,27 +235,23 @@ extension StudioSession {
             }
             return
         }
-        await stopEverything()
+        await stopTrainingWork()
         guard !gpu.hasRunningPod else { errorMessage = gpu.message; return }
         await releaseProject()
     }
 
-    func stopEverything() async {
-        chatGPTWorkGeneration += 1
-        await chatGPT.cancelAndWait()
-        await openRouter.cancelAndWait()
-        await huggingFace.cancelAndWait()
-        task?.cancel()
-        editTask?.cancel()
-        stopImageAnalysis()
-        await task?.value
-        await editTask?.value
-        await gpu.stopEverything()
+    func stopTrainingWork(discardingPendingResult: Bool = false) async {
+        await leaveComputerRunning()
+        await gpu.stopEverything(discardingPendingResult: discardingPendingResult)
     }
 
     func saveProject() {
         do {
-            try project?.save()
+            if workspace.isProduction {
+                guard flushShots() else { return }
+            } else {
+                try project?.save()
+            }
             message = unsavedCaptionCount > 0
                 ? "Project configuration saved. "
                 + "Save your \(unsavedCaptionCount) caption drafts on Review before closing."
@@ -247,24 +261,28 @@ extension StudioSession {
 
     // MARK: Photos and analysis
 
-    func importImages(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        perform("Importing training data…") {
-            guard var project = self.project else { return }
-            let projectDirectory = project.directory.standardizedFileURL
-            defer {
-                if self.project?.directory.standardizedFileURL == projectDirectory { self.project = project }
+    func importLocalFiles(_ files: [ImportFile], into directory: URL) async throws {
+        for file in files {
+            try Task.checkCancellation()
+            guard let current = project, current.directory == directory else { throw CancellationError() }
+            let image = try await current.copyImport(file)
+            guard project?.directory == directory else {
+                StudioProject.discardImport(at: image.url)
+                throw CancellationError()
             }
+            try project?.commitImport(image, origin: file.origin)
+            completed += 1
+        }
+    }
+
+    func importImages(_ urls: [URL]) {
+        guard !urls.isEmpty, let directory = project?.directory else { return }
+        perform("Importing training data…") {
             for url in urls {
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                try await project.importFiles([url], fromFolder: false)
-                try Task.checkCancellation()
-                guard self.busy, self.project?.directory.standardizedFileURL == projectDirectory else {
-                    throw CancellationError()
-                }
-                self.project = project
-                self.completed += 1
+                let files = try await StudioProject.filesForImport(at: [url], fromFolder: false)
+                try await self.importLocalFiles(files, into: directory)
             }
             self.selectedImageID = self.project?.images.first?.id
             self.startImageAnalysis()
@@ -273,24 +291,36 @@ extension StudioSession {
     }
 
     func importFolder(_ folder: URL) {
+        guard let directory = project?.directory else { return }
         perform("Importing folder contents…") {
-            guard var project = self.project else { return }
-            let projectDirectory = project.directory.standardizedFileURL
-            defer {
-                if self.project?.directory.standardizedFileURL == projectDirectory { self.project = project }
-            }
             let accessed = folder.startAccessingSecurityScopedResource()
             defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-            let files = try MediaEditor.importableFiles(in: folder)
-            try await project.importFiles(files)
-            try Task.checkCancellation()
-            guard self.busy, self.project?.directory.standardizedFileURL == projectDirectory else {
-                throw CancellationError()
-            }
-            self.project = project
+            let files = try await StudioProject.filesForImport(
+                at: MediaEditor.importableFiles(in: folder),
+                fromFolder: true
+            )
+            try await self.importLocalFiles(files, into: directory)
             self.selectedImageID = self.project?.images.first?.id
             self.startImageAnalysis()
             self.message = "Imported \(files.count) images and clips, including subfolders."
         }
+    }
+}
+
+@MainActor
+extension StudioSession {
+    func restoreCockpitRental() {
+        guard !demoMode else { return }
+        compute.rental.startMonitoring()
+    }
+
+    func h3Rental() -> CockpitPodRental {
+        let rental = compute.rental
+        if rental.receipt?.protection == nil, rental.inventory == nil {
+            rental.spendingLimit = gpu.budget.isFinite && gpu.budget > 0 ? gpu.budget : GPUWorkspace.defaultRentalBudget
+            rental.idleMinutes = GPUWorkspace.normalizedIdleMinutes(gpu.idleMinutes)
+        }
+        if !demoMode { rental.startMonitoring() }
+        return rental
     }
 }

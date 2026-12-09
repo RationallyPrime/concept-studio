@@ -6,6 +6,11 @@ import ImageIO
 import OnnxRuntimeBindings
 import Vision
 
+struct PreparedFaceReferences: Sendable {
+    let embeddings: [String: [Float]]
+    let warnings: [String: [String]]
+}
+
 /// Native, on-device identity inference. Only the public model file is downloaded;
 /// photos and embeddings stay on this Mac.
 actor SFaceRecognizer {
@@ -27,7 +32,7 @@ actor SFaceRecognizer {
         self.policy = policy
     }
 
-    func recognize(images: [URL], references: [String: URL]) async throws -> FaceRecognitionBatch {
+    func prepareReferences(_ references: [String: URL]) async throws -> PreparedFaceReferences {
         guard !references.isEmpty else {
             throw StudioError.message("Choose a reference photo for each person in Concepts first.")
         }
@@ -37,30 +42,38 @@ actor SFaceRecognizer {
         for (trigger, url) in references.sorted(by: { $0.key < $1.key }) {
             try Task.checkCancellation()
             let image = try Self.image(url)
-            let faces = try detect(image)
-            guard faces.count == 1, let face = faces.first else {
-                referenceWarnings[trigger] = ["Choose a reference with exactly one visible face."]
-                continue
+            let reference = try referenceFace(in: image)
+            referenceWarnings[trigger] = reference.warnings
+            if let face = reference.face {
+                embeddings[trigger] = try embedding(image: image, points: face.points)
             }
-            var warnings = face.referenceWarnings
-            if let reason = face.reviewReason { warnings.append(reason) }
-            referenceWarnings[trigger] = warnings
-            guard face.reviewReason == nil else { continue }
-            embeddings[trigger] = try embedding(image: image, points: face.points)
         }
         guard !embeddings.isEmpty else {
             throw StudioError.message("The reference faces need review. Choose clear, upright photos with one face.")
         }
+        return PreparedFaceReferences(embeddings: embeddings, warnings: referenceWarnings)
+    }
+
+    func recognize(images: [URL], prepared: PreparedFaceReferences) async throws -> FaceRecognitionBatch {
+        guard !prepared.embeddings.isEmpty else {
+            throw StudioError.message("The reference faces need review. Choose clear, upright photos with one face.")
+        }
+        try await prepareModel()
         var samples: [String: FaceRecognitionResult] = [:]
         for url in images {
             try Task.checkCancellation()
             if Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
-                samples[url.lastPathComponent] = try await recognizeClip(url, embeddings: embeddings)
+                samples[url.lastPathComponent] = try await recognizeClip(url, embeddings: prepared.embeddings)
             } else {
-                samples[url.lastPathComponent] = try recognize(Self.image(url), embeddings: embeddings)
+                samples[url.lastPathComponent] = try recognize(Self.image(url), embeddings: prepared.embeddings)
             }
         }
-        return FaceRecognitionBatch(samples: samples, referenceWarnings: referenceWarnings)
+        return FaceRecognitionBatch(samples: samples, referenceWarnings: prepared.warnings)
+    }
+
+    func recognize(images: [URL], references: [String: URL]) async throws -> FaceRecognitionBatch {
+        let prepared = try await prepareReferences(references)
+        return try await recognize(images: images, prepared: prepared)
     }
 
     private func recognizeClip(_ url: URL, embeddings: [String: [Float]]) async throws -> FaceRecognitionResult {
@@ -112,11 +125,16 @@ actor SFaceRecognizer {
     }
 
     func referenceWarnings(url: URL) throws -> [String] {
-        let faces = try detect(Self.image(url))
+        try referenceFace(in: Self.image(url)).warnings
+    }
+
+    private func referenceFace(in image: CGImage) throws -> (face: DetectedFace?, warnings: [String]) {
+        let faces = try detect(image)
         guard faces.count == 1, let face = faces.first else {
-            return ["Choose a reference with exactly one visible face."]
+            return (nil, ["Choose a reference with exactly one visible face."])
         }
-        return face.referenceWarnings + (face.reviewReason.map { [$0] } ?? [])
+        if let reason = face.reviewReason { return (nil, face.referenceWarnings + [reason]) }
+        return (face, face.referenceWarnings)
     }
 
     private func prepareModel() async throws {

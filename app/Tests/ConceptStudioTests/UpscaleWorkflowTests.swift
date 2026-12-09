@@ -213,6 +213,15 @@ struct UpscaleWorkflowTests {
         #expect(workspace.upscaleUnavailableReason?.contains("training") == true)
     }
 
+    @Test func targetFollowsTheChosenTrainingSize() throws {
+        let table = try ModelTable(parsing: ModelTable.bundledData())
+        let row = try #require(table.models.first { $0.resolution.choices.count > 1 })
+        let smallest = try #require(row.resolution.choices.min())
+        #expect(UpscaleTarget(row: row, chosen: [smallest]).shortSide == smallest)
+        #expect(UpscaleTarget(row: row, chosen: []).shortSide == row.resolution.defaults.max())
+        #expect(UpscaleTarget(row: row, chosen: [smallest + 1]).shortSide == row.resolution.defaults.max())
+    }
+
     @Test func belowTargetUsesTheShortSide() {
         let target = UpscaleTarget(shortSide: 1024)
         #expect(target.isBelow(ImageAnalysis(width: 1920, height: 1000)))
