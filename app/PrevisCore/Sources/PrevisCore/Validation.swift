@@ -214,6 +214,9 @@ private struct SceneChecker {
                 shot: shot.id
             ))
         }
+        if !shot.hasValidEditLength {
+            out.append(error("\(label) has an edit length outside its generated frames.", shot: shot.id))
+        }
         if !shot.canvas.isValid {
             out.append(error(
                 "\(label) has a \(shot.canvas.width) × \(shot.canvas.height) canvas; "

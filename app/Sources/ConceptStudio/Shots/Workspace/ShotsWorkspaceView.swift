@@ -39,6 +39,13 @@ private struct ShotsWorkspaceContent: View {
             // Capped so the panes above keep most of the height; lanes scroll beyond four people.
             ShotsTimelineView(store: store).frame(minHeight: 150, idealHeight: 210, maxHeight: 250)
         }
+        .onChange(of: store.playback) { _, playback in
+            if playback == .scene {
+                viewportSession.cancelActiveHandleDrag(in: store)
+                sideBySide = false
+                showsShotCamera = true
+            }
+        }
         .onKeyPress(keys: [.space]) { press in
             guard press.modifiers.isDisjoint(with: [.command, .control, .option, .shift]),
                   !ShotsTimelineView.editingText,

@@ -12,6 +12,7 @@ struct ShotsShotInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ShotsShotSettings(store: store)
+            ShotsSceneEditInspector(store: store, shot: shot)
             Divider()
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()

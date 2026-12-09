@@ -181,6 +181,58 @@ struct ShotsCommandTests {
         #expect(store.document == staged)
     }
 
+    @Test func reorderingAndTrimmingUseSceneOrderAndKeepTheGeneratedFrames() throws {
+        let store = try sampleStore()
+        let first = try #require(store.currentShot)
+        let second = try store.copyShot(first.id)
+        try store.perform(.setEditFrameCount(second, 1))
+        let trimmed = try #require(store.currentScene)
+        try store.perform(.moveShot(second, by: -1))
+
+        let scene = try #require(store.currentScene)
+        let list = try PrevisCutList(scene: scene)
+        #expect(store.currentShotID == second)
+        #expect(scene.shots.map(\.id) == [second, first.id])
+        #expect(scene.shots.map(\.frameCount) == [first.frameCount, first.frameCount])
+        #expect(list.frameCount == 1 + first.frameCount)
+        #expect(list.cut(at: -1) == nil)
+        #expect(list.cut(at: 0)?.shotID == second)
+        #expect(list.cut(at: 1)?.shotID == first.id)
+        #expect(list.cut(at: first.frameCount)?.shotID == first.id)
+        #expect(list.cut(at: list.frameCount) == nil)
+        #expect(throws: ShotsEditingError.self) { try store.perform(.moveShot(second, by: -1)) }
+        store.undo()
+        #expect(store.currentScene == trimmed)
+        store.redo()
+        #expect(store.currentScene == scene)
+    }
+
+    @Test func shorteningGeneratedFramesOnlyClearsATrimWhenItReachesTheNewLength() throws {
+        let store = try sampleStore()
+        let shot = try #require(store.currentShot)
+        try store.perform(.setEditFrameCount(shot.id, 30))
+        try store.perform(.setFrameCount(shot.id, 39))
+        #expect(store.currentShot?.editFrameCount == 30)
+        try store.perform(.setFrameCount(shot.id, 22))
+        #expect(store.currentShot?.editFrameCount == nil)
+        try store.perform(.setFrameCount(shot.id, 39))
+        #expect(store.currentShot?.editFrames == 39)
+        try store.perform(.setEditFrameCount(shot.id, 7))
+        try store.perform(.setEditFrameCount(shot.id, 39))
+        #expect(store.currentShot?.editFrameCount == nil)
+    }
+
+    @Test func invalidTrimLeavesTheDocumentAndUndoHistoryIntact() throws {
+        let store = try sampleStore()
+        let shot = try #require(store.currentShot)
+        let original = store.document
+        for length in [0, shot.frameCount + 1] {
+            #expect(throws: ShotsError.self) { try store.perform(.setEditFrameCount(shot.id, length)) }
+            #expect(store.document == original)
+            #expect(!store.canUndo)
+        }
+    }
+
     private func sampleStore() throws -> ShotsStore {
         try ShotsStore(catalog: ContentCatalog.bundled(), document: ShotsSamples.twoPersonWalk(), saveURL: nil)
     }

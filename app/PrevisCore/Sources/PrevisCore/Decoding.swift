@@ -208,7 +208,8 @@ public extension Shot {
             plateID: c.optional("plateID"),
             keyCanvas: c.optional("keyCanvas"),
             asks: c.value("asks", []),
-            referenceAssetSlugs: c.value("referenceAssetSlugs", [])
+            referenceAssetSlugs: c.value("referenceAssetSlugs", []),
+            editFrameCount: c.optional("editFrameCount")
         )
     }
 }
