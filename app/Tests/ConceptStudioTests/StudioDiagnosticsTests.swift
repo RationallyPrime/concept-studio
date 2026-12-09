@@ -137,7 +137,10 @@ struct StudioDiagnosticsTests {
                 let field = attributes.first { $0["key"] as? String == key }
                 return (field?["value"] as? [String: String])?[type]
             }
-            if (record["body"] as? [String: String])?["stringValue"] == "Crash diagnostic" {
+            let crashed = (record["body"] as? [String: String])?["stringValue"] == "Crash diagnostic"
+            // An alert on error severity must find a crash; a hang is a warning.
+            #expect(record["severityNumber"] as? Int == (crashed ? 17 : 13))
+            if crashed {
                 #expect(value("signal", "intValue") == "6")
                 #expect(value("exception_type", "intValue") == "3")
             }
