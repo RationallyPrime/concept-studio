@@ -150,7 +150,7 @@ struct ShotPage: View {
                 newIDs.removeAll()
             }
         } else if let draft {
-            let plan = Binding(get: { self.draft ?? draft }, set: save)
+            let plan = Binding(get: { self.draft ?? draft }, set: { save($0) })
             switch session.shotStep {
             case .setup:
                 ShotSetupStep(
