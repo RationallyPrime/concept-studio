@@ -120,6 +120,8 @@ struct ShotsCommandTests {
             .applyActionPath(shot.id, actor.id, pathID: "missing_path", atFrame: 24, duration: 1, speed: nil),
             .applyCameraMove(shot.id, moveID: "missing_move", subjects: [actor.id]),
             .attach(child: "missing_actor", parent: actor.id, shot: shot.id, atFrame: 24),
+            .setAttachmentHand(actor.id, .left, shot: shot.id),
+            .stageFight(shot.id, .swordExchange, actors: [actor.id, actor.id], first: 2, last: 26),
         ]
         for command in commands {
             #expect(throws: (any Error).self) { try store.perform(command) }
@@ -127,6 +129,56 @@ struct ShotsCommandTests {
             #expect(!store.canUndo)
             #expect(!store.canRedo)
         }
+    }
+
+    @Test func assigningAHandSnapsThePropAndUndoRestoresTheAttachment() throws {
+        let store = try sampleStore()
+        let scene = try #require(store.currentScene)
+        let shot = try #require(store.currentShot)
+        let actor = try #require(scene.entities.first)
+        let prop = PrevisEntity(
+            id: "blade", assetID: "prop.sword", name: "Sword",
+            placement: Placement(position: Vec3(0, 0, 2), heading: 0.5, scale: 1)
+        )
+        try store.perform(.addEntity(scene.id, prop))
+        try store.perform(.attach(child: prop.id, parent: actor.id, shot: shot.id, atFrame: 12))
+        let body = store.document
+        for hand in [AttachmentHand.left, .right] {
+            try store.perform(.setAttachmentHand(prop.id, hand, shot: shot.id))
+            let link = try #require(store.currentScene?.entities.first { $0.id == prop.id }?.attachment)
+            #expect(link == EntityAttachment(parentID: actor.id, offset: .zero, rotation: .identity, hand: hand))
+            store.undo()
+            #expect(store.document == body)
+        }
+    }
+
+    @Test func stagedMarksAreEditableAndThePairUndoesTogetherInTheChosenTake() throws {
+        let store = try sampleStore()
+        let scene = try #require(store.currentScene)
+        let originalShot = try #require(store.currentShot)
+        let actors = scene.entities.filter { FightBlocking.canStage($0, catalog: store.catalog) }.map(\.id)
+        try store.perform(.duplicateShot(originalShot.id, newID: "exchange"))
+        try store.perform(.giveOwnBlocking("exchange", takeID: "exchange-take"))
+        let before = store.document
+        try store.perform(.stageFight("exchange", .swordExchange, actors: actors, first: 2, last: 26))
+        let staged = store.document
+        let takes = staged.scenes[0].blocking
+        #expect(takes.first { $0.id == originalShot.blockingTakeID } == before.scenes[0].blocking.first)
+        let editedTake = try #require(takes.first { $0.id == "exchange-take" })
+        let tracks = editedTake.tracks.filter { actors.contains($0.entityID) }
+        let cue = FrameGrid.time(ofFrame: 14)
+        #expect(tracks.count == 2 && tracks.allSatisfy { $0.marks.contains { $0.time == cue } })
+        var mark = try #require(tracks.first?.marks.first { $0.time == cue })
+        mark.hold = 0.125
+        try store.perform(.updateActorMark("exchange", actors[0], mark))
+        #expect(store.currentScene?.blocking.first { $0.id == "exchange-take" }?.tracks.first?.marks
+            .contains(mark) == true)
+        store.undo()
+        #expect(store.document == staged)
+        store.undo()
+        #expect(store.document == before)
+        store.redo()
+        #expect(store.document == staged)
     }
 
     private func sampleStore() throws -> ShotsStore {

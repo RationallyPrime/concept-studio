@@ -16,6 +16,7 @@ struct ShotsShotInspector: View {
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
             ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
+            ShotsFightEditor(store: store, shot: shot)
             Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
                 .help("Frames exported as still pictures to steer the video. The first and last frames always are.")
