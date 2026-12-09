@@ -173,8 +173,8 @@ Observed 2026-12-09 on the B2 sheet: while it is up the app does not quit. The Q
 did nothing and a quit request from outside came back cancelled, with no rental and no
 project open, so the ways out are Continue and Force Quit. That is tolerable while the sheet
 only carries the sharing switch. Once Continue means accepting the terms, a person who does
-not accept needs an ordinary exit. Proposal for the owner: the sheet gets a Quit button
-beside Continue.
+not accept needs an ordinary exit. The owner approved a Quit button beside Continue
+(decision 7 below), and it is built on the B2 sheet.
 
 **What the terms say.** I draft the text; the owner approves every word before it ships.
 
@@ -273,6 +273,11 @@ Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0
 
 6. **The second render model is LTX-2.5** ("LTX 2.5", 2026-12-09). Its plan carries four
    further questions of its own.
+
+7. **The first-launch sheet has a Quit button beside Continue** ("Yes, add the Quit button",
+   2026-12-09). macOS does not quit an app while the sheet is up, so without the button a
+   person who does not want to continue has only Force Quit. It is built on the B2 sheet and
+   stays when B3 adds the terms.
 
 Point 4 is settled in practice: on the owner's word ("you may create the logfire token",
 2026-12-09) the write token was made in his existing `concept-studio` project. A separate

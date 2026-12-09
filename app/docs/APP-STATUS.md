@@ -117,6 +117,14 @@ with signal 11 and the crashed version and build. Its ConceptStudio frames resol
 build's archived symbols to `ConceptStudioLaunch.main()`. Not exercised live: a hang
 diagnostic, and a diagnostic delivered after an update. A crash record is sent at error
 severity and a hang at warning.
+
+**Quit on the first-launch sheet, 2026-12-09.** macOS refuses to quit while the sheet is up:
+the Quit command did nothing and an outside quit request came back cancelled. The sheet now
+has a Quit button. It closes the sheet and then asks the app to quit through the ordinary
+path, so running work or a rental still gets its question in the window; if the app stays
+open the sheet returns. Seen on screen in a sandboxed debug build: Quit ended the app, no
+choice was stored, and the sheet came back at the next launch. A test covers a cancelled
+quit with a rental running. Not checked on screen: that path, and ⌘Q on the sheet.
 The Swift debug build including test targets and the SwiftPM release product both built.
 The focused gate passed 59 tests across eight suites. It exercised actual demo and project
 opens with sharing on, off and pending, the MetricKit callback with a formatted exception,

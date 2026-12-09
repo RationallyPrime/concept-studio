@@ -461,6 +461,9 @@ final class StudioSession {
     var pendingPrompt: StudioPrompt?
     /// Set once the user has answered the quit confirmation, so the second terminate pass does not ask again.
     var quitDecision: StudioCloseDecision?
+    /// Quit was pressed on the first-launch sheet. The sheet steps aside so the quit can ask about running
+    /// work in the window, and comes back if the app stays open.
+    var leavingFirstLaunch = false
     @ObservationIgnored var windowQuitApproval: StudioWindowQuitApproval?
     @ObservationIgnored weak var gpuKeysLoadedFor: GPUWorkspace?
     var reviewSelection: Set<String> = []

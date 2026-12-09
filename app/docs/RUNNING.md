@@ -25,7 +25,9 @@ running. The update can be retried later.
 
 New installations and existing users updating to the beta see **Before you start** once.
 **Share anonymous usage and crash reports** starts on. Choose your setting and press
-**Continue**. Closing the app before Continue leaves the choice pending. You can change
+**Continue**. **Quit** leaves without choosing, and the screen returns at the next launch.
+If work or a rented GPU is running, Quit first asks what to do with it; cancel that question
+and the screen comes back. You can change
 the switch in **Accounts & settings → Beta reports**. Both screens list the event types and
 fields, including which information stays private.
 

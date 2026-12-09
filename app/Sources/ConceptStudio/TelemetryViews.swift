@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BeforeYouStartSheet: View {
     let telemetry: StudioTelemetry
+    let quit: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,6 +24,7 @@ struct BeforeYouStartSheet: View {
             Divider()
             HStack {
                 Spacer()
+                Button("Quit", action: quit).keyboardShortcut("q")
                 Button("Continue") { telemetry.continueFromSheet() }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .keyboardShortcut(.defaultAction)
