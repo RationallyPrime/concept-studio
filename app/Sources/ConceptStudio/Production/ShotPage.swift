@@ -211,7 +211,9 @@ struct ShotPage: View {
                 HStack {
                     if !issues.isEmpty {
                         Button("Edit shot plan", action: editBlocking)
-                        Button(issues.count == 1 ? "Fix 1 issue" : "Fix \(issues.count) issues") { session.errorMessage = issues.joined(separator: "\n") }
+                        Button(issues.count == 1 ? "Fix 1 issue" : "Fix \(issues.count) issues") {
+                            session.errorMessage = issues.joined(separator: "\n")
+                        }
                         if renderError != nil { Button("Check again") { renderError = nil } }
                     }
                     if needsJobCheck || !issues.isEmpty || [.queued, .preparing, .rendering]
