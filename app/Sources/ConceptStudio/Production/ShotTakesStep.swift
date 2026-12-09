@@ -42,7 +42,7 @@ struct ShotTakesStep: View {
                     Text(label(for: take)).foregroundStyle(.secondary)
                 }
                 preview(take)
-                actions(take)
+                HStack(spacing: 8) { actions(take) }
             } else {
                 Text("Render queues a take for this shot.").foregroundStyle(.secondary)
             }
