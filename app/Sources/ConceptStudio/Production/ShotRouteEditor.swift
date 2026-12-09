@@ -1,5 +1,32 @@
 import SwiftUI
 
+enum ReferenceChoice: Hashable {
+    case picture(UUID), build(String), set(String)
+}
+
+extension ShotRoute {
+    /// Reference strength is not shown, so every newly chosen reference starts at full strength.
+    /// Choosing the build already in use keeps its saved strength when that strength is valid.
+    func choosing(_ choice: ReferenceChoice) -> ShotRoute {
+        var updated = self
+        updated.setPath = nil
+        updated.buildID = nil
+        updated.pictureID = nil
+        switch choice {
+        case let .picture(id):
+            updated.pictureID = id
+            updated.strength = 1
+        case let .build(build):
+            if build != buildID || !(0 ... 1).contains(strength) { updated.strength = 1 }
+            updated.buildID = build
+        case let .set(path):
+            updated.setPath = path
+            updated.strength = 1
+        }
+        return updated
+    }
+}
+
 struct ShotRouteEditor: View {
     let session: StudioSession
     let project: ProductionProject
@@ -109,32 +136,13 @@ struct ShotRouteEditor: View {
         }
     }
 
-    private enum ReferenceChoice: Hashable {
-        case picture(UUID), build(String), set(String)
-    }
-
     private var referenceChoice: Binding<ReferenceChoice?> {
         Binding(get: {
             if let path = route.setPath { return .set(path) }
             if let build = route.buildID { return .build(build) }
             return asset?.pictures.first { $0.id == route.pictureID }.map { .picture($0.id) }
         }, set: { choice in
-            guard let choice else { return }
-            var updated = route
-            updated.setPath = nil
-            updated.buildID = nil
-            updated.pictureID = nil
-            switch choice {
-            case let .picture(id):
-                updated.pictureID = id
-                updated.strength = 1
-            case let .build(build):
-                updated.buildID = build
-            case let .set(path):
-                updated.setPath = path
-                updated.strength = 1
-            }
-            route = updated
+            if let choice { route = route.choosing(choice) }
         })
     }
 
