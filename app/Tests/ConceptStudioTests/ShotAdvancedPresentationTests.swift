@@ -230,7 +230,7 @@ extension ShotStepNavigationTests {
         case .takes:
             basicHelp = [ShotStepHelp.takes, ShotStepHelp.takePreview, ShotStepHelp.takeDetails]
             advancedHelp = []
-            // "This take" shows Speed, Frame and Seed to everyone (the Takes mockup); no receipt field is Advanced-only.
+            // "This take" shows Speed, Frame and Seed to everyone (the Takes mockup).
             advancedFields = []
         }
         for text in [ShotStepHelp.advanced] + basicHelp + (advanced ? advancedHelp : []) {
