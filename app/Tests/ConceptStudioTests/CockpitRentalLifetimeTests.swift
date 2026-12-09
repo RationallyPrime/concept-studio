@@ -1,3 +1,4 @@
+import AppKit
 @testable import ConceptStudio
 import Foundation
 import Observation
@@ -46,6 +47,31 @@ struct CockpitRentalLifetimeTests {
         session.windowQuitApproval = StudioWindowQuitApproval(keptH3: keptRental, automatic: true)
         #expect(!session.consumeAutomaticWindowQuit())
         #expect(session.windowQuitApproval == nil)
+    }
+
+    /// Sparkle sends the host an ordinary quit event. Exercise AppKit's delegate boundary,
+    /// including a second request after cancellation (Install and Relaunch can be retried).
+    @Test func updateRelaunchCanBeCancelledWithARentalRunning() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let delegate = StudioAppDelegate()
+        delegate.attach(session)
+        let rental = try await Self.rent(preferences, wire: CockpitRentalWire())
+        session.cockpitPodRental = rental
+
+        for _ in 0 ..< 2 {
+            try #require(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+            try #require(await eventually { session.pendingPrompt != nil })
+            let prompt = try #require(session.pendingPrompt)
+            guard case .stopCockpitPod(purpose: .quit, hourlyRate: _, protection: _) = prompt.kind else {
+                Issue.record("The update quit did not ask about the running rental.")
+                return
+            }
+            session.answer(prompt, .cancel)
+            #expect(session.pendingPrompt == nil)
+            #expect(rental.mayBeBilling)
+        }
     }
 
     @Test(arguments: [true, false])

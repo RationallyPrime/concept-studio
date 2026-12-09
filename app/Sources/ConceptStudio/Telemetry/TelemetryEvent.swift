@@ -64,6 +64,7 @@ enum TelemetryKind: String, CaseIterable {
     case renderSubmit = "Render submitted"
     case renderEnd = "Render ended"
     case sceneExport = "Scene exported"
+    case update = "Update installed"
     case failure = "Operation failed"
     case crash = "Crash diagnostic"
     case hang = "Hang diagnostic"
@@ -116,6 +117,11 @@ enum TelemetryKind: String, CaseIterable {
                 .text(Self.range($0, cuts: [1, 10, 30, 60, 300, 900]))
             })]
         case .sceneExport: return [outcome]
+        case .update:
+            return [
+                .init("from_build", "previous build number", v.fromBuild.map { .number($0) }),
+                .init("to_build", "installed build number", v.toBuild.map { .number($0) }),
+            ]
         case .failure:
             return [
                 .init("operation", "kind of operation", v.operation.map { .text($0.rawValue) }),
@@ -155,6 +161,8 @@ enum TelemetryKind: String, CaseIterable {
 }
 
 private struct TelemetryValues {
+    var fromBuild: Int?
+    var toBuild: Int?
     var sessionSeconds: Int?
     var previous: TelemetryExit?
     var seconds: TimeInterval?
@@ -198,6 +206,10 @@ struct TelemetryEvent {
 
     static func quit(seconds: Int) -> Self {
         Self(.quit, .init(sessionSeconds: seconds))
+    }
+
+    static func updateInstalled(from: Int, to: Int) -> Self {
+        Self(.update, .init(fromBuild: from, toBuild: to))
     }
 
     static func projectOpened(_ kind: TelemetryProjectKind) -> Self {

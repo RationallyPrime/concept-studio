@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.1
 import PackageDescription
 
 let package = Package(
@@ -9,7 +9,9 @@ let package = Package(
         .executable(name: "ConceptStudio", targets: ["ConceptStudio"]),
         .executable(name: "shots-export", targets: ["ShotsExportTool"]),
     ],
+    traits: [.trait(name: "SparkleUpdates", description: "Developer ID in-app updates")],
     dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.10.1"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "6.0.2"),
         // Mirror of Microsoft's 1.24.2 bindings and checksum-verified release archives.
         .package(url: "https://github.com/tryAGI/onnxruntime-swift-package-manager.git",
@@ -37,6 +39,7 @@ let package = Package(
         .executableTarget(
             name: "ConceptStudio",
             dependencies: [
+                .product(name: "Sparkle", package: "Sparkle", condition: .when(traits: ["SparkleUpdates"])),
                 "ConceptCore", .product(name: "Yams", package: "Yams"),
                 .product(name: "onnxruntime", package: "onnxruntime-swift-package-manager"),
                 .product(name: "PrevisCore", package: "PrevisCore"), "ShotsMedia",
