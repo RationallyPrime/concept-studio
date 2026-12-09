@@ -4,62 +4,95 @@ struct ShotRouteEditor: View {
     let session: StudioSession
     let project: ProductionProject
     @Binding var route: ShotRoute
+    let outfits: [ProductionAsset]
+    @Binding var wornOutfit: String?
     @State private var checkpoints: [String: [String]] = [:]
     @State private var builds: [String] = []
-    @State private var sets: [String] = []
+    @State private var sets: [(path: String, name: String)] = []
 
     private var asset: ProductionAsset? {
         project.assets.first { $0.slug == route.slug }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Method").font(.callout.weight(.semibold))
-            Picker("Method", selection: $route.method) {
-                ForEach(ShotRoute.Method.allCases, id: \.self) { method in
-                    Text(method.rawValue.capitalized).tag(method)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Method").font(.callout.weight(.semibold))
+                ViewThatFits(in: .horizontal) {
+                    methodPicker.controlSize(.regular)
+                    methodPicker.controlSize(.small)
+                    methodPicker.controlSize(.mini)
                 }
-            }.labelsHidden()
+            }
             switch route.method {
             case .text: TextField("Description for the prompt", text: $route.description, axis: .vertical)
             case .reference:
-                referenceMenu
-                strength.disabled(route.pictureID != nil || route.setPath != nil)
+                referencePicker
+                if route.buildID != nil { strength }
             case .adapter:
-                Picker("Run", selection: Binding(get: { route.runID }, set: { run in
-                    route.runID = run
-                    route.checkpoint = nil
-                })) {
-                    Text("Choose a retrieved run").tag(nil as String?)
-                    ForEach(checkpoints.keys.sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+                adapterSettings
+            }
+            if asset?.role == .character {
+                field("Wears", selection: $wornOutfit) {
+                    Text("None").tag(nil as String?)
+                    ForEach(outfits) { outfit in Text(outfit.name).tag(Optional(outfit.slug)) }
                 }
-                Picker("Weight", selection: $route.checkpoint) {
-                    Text("Choose a checkpoint").tag(nil as String?)
-                    ForEach(checkpoints[route.runID ?? ""] ?? [], id: \.self) { Text($0).tag(Optional($0)) }
-                }
-                if let adapter = asset?.adapterID {
-                    Button("Open training run") { session.openAdapter(adapter) }
-                }
-                strength
             }
             Button("Open asset") {
                 if session.flushShots() {
                     session.castSelection = asset?.id
                     session.selectCast()
                 }
-            }
+            }.buttonStyle(.link)
         }
         .task(id: route.method) {
             if route.method == .reference {
                 builds = project.referenceBuilds(slug: route.slug).map(\.buildDirectory.lastPathComponent)
-                sets = project.referenceSets().compactMap { try? ComputeJobRequest.relative(
-                    $0.url,
-                    within: project.directory
-                ) }
+                sets = project.referenceSets().compactMap { set in
+                    guard let path = try? ComputeJobRequest.relative(set.url, within: project.directory) else {
+                        return nil
+                    }
+                    return (path, set.slug)
+                }
             } else if route.method == .adapter, let id = asset?.adapterID,
                       let folder = try? session.adapterLibrary.resolve(id) {
                 checkpoints = ShotPlan.checkpoints(in: folder)
             }
+        }
+    }
+
+    private var methodPicker: some View {
+        Picker("Method", selection: $route.method) {
+            ForEach(ShotRoute.Method.allCases, id: \.self) { method in
+                Text(method.rawValue.capitalized).tag(method)
+            }
+        }.pickerStyle(.segmented).labelsHidden()
+    }
+
+    @ViewBuilder private var adapterSettings: some View {
+        field("Run", selection: Binding(get: { route.runID }, set: { run in
+            var updated = route
+            updated.runID = run
+            updated.checkpoint = nil
+            route = updated
+        })) {
+            Text("Choose a retrieved run").tag(nil as String?)
+            if let run = route.runID, checkpoints[run] == nil {
+                Text(run).tag(Optional(run)).disabled(true)
+            }
+            ForEach(checkpoints.keys.sorted(), id: \.self) { Text($0).tag(Optional($0)) }
+        }
+        field("Checkpoint", selection: $route.checkpoint) {
+            Text("Choose a checkpoint").tag(nil as String?)
+            let weights = checkpoints[route.runID ?? ""] ?? []
+            if let weight = route.checkpoint, !weights.contains(weight) {
+                Text(weight).tag(Optional(weight)).disabled(true)
+            }
+            ForEach(weights, id: \.self) { Text($0).tag(Optional($0)) }
+        }
+        strength
+        if let adapter = asset?.adapterID {
+            Button("Open training run") { session.openAdapter(adapter) }.buttonStyle(.link)
         }
     }
 
@@ -69,41 +102,68 @@ struct ShotRouteEditor: View {
         }
     }
 
-    private var referenceMenu: some View {
-        Menu {
-            ForEach(asset?.pictures ?? []) { picture in
-                Button(picture.name) {
-                    var updated = route
-                    updated.setPath = nil
-                    updated.buildID = nil
-                    updated.pictureID = picture.id
-                    updated.strength = 1
-                    route = updated
+    private enum ReferenceChoice: Hashable {
+        case picture(UUID), build(String), set(String)
+    }
+
+    private var referenceChoice: Binding<ReferenceChoice?> {
+        Binding(get: {
+            if let path = route.setPath { return .set(path) }
+            if let build = route.buildID { return .build(build) }
+            return asset?.pictures.first { $0.id == route.pictureID }.map { .picture($0.id) }
+        }, set: { choice in
+            guard let choice else { return }
+            var updated = route
+            updated.setPath = nil
+            updated.buildID = nil
+            updated.pictureID = nil
+            switch choice {
+            case let .picture(id):
+                updated.pictureID = id
+                updated.strength = 1
+            case let .build(build):
+                updated.buildID = build
+            case let .set(path):
+                updated.setPath = path
+                updated.strength = 1
+            }
+            route = updated
+        })
+    }
+
+    private var referencePicker: some View {
+        field("Reference pack", selection: referenceChoice) {
+            Text("Choose a reference").tag(nil as ReferenceChoice?).disabled(true)
+            if let path = route.setPath, !sets.contains(where: { $0.path == path }) {
+                Text((path as NSString).lastPathComponent).tag(ReferenceChoice.set(path)).disabled(true)
+            } else if let build = route.buildID, !builds.contains(build) {
+                Text(build).tag(ReferenceChoice.build(build)).disabled(true)
+            }
+            if let pictures = asset?.pictures, !pictures.isEmpty {
+                Section("Pictures") {
+                    ForEach(pictures) { picture in Text(picture.name).tag(ReferenceChoice.picture(picture.id)) }
                 }
             }
-            ForEach(builds, id: \.self) { build in
-                Button("RefMod · " + build) {
-                    var updated = route
-                    updated.pictureID = nil
-                    updated.setPath = nil
-                    updated.buildID = build
-                    route = updated
+            if !builds.isEmpty {
+                Section("Builds") {
+                    ForEach(builds, id: \.self) { Text($0).tag(ReferenceChoice.build($0)) }
                 }
             }
-            ForEach(sets, id: \.self) { path in
-                Button("RefPack · " + (path as NSString).lastPathComponent) {
-                    var updated = route
-                    updated.pictureID = nil
-                    updated.buildID = nil
-                    updated.setPath = path
-                    updated.strength = 1
-                    route = updated
+            if !sets.isEmpty {
+                Section("Sets") {
+                    ForEach(sets, id: \.path) { set in Text(set.name).tag(ReferenceChoice.set(set.path)) }
                 }
             }
-        } label: {
-            Text(route.setPath.map { ($0 as NSString).lastPathComponent } ?? route.buildID ?? asset?.pictures
-                .first { $0.id == route.pictureID }?
-                .name ?? "Choose a picture or build")
+        }
+    }
+
+    private func field(
+        _ title: String, selection: Binding<some Hashable>, @ViewBuilder choices: () -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout.weight(.semibold))
+            Picker(title, selection: selection, content: choices)
+                .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

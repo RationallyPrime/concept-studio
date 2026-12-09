@@ -211,7 +211,9 @@ struct ShotPage: View {
                 HStack {
                     if !issues.isEmpty {
                         Button("Edit shot plan", action: editBlocking)
-                        Button("Fix \(issues.count) issues") { session.errorMessage = issues.joined(separator: "\n") }
+                        Button(issues.count == 1 ? "Fix 1 issue" : "Fix \(issues.count) issues") {
+                            session.errorMessage = issues.joined(separator: "\n")
+                        }
                         if renderError != nil { Button("Check again") { renderError = nil } }
                     }
                     if needsJobCheck || !issues.isEmpty || [.queued, .preparing, .rendering]
@@ -247,7 +249,7 @@ struct ShotPage: View {
     private var footer: ShotPrimaryAction.Action {
         var title = "Render"
         if let draft, let estimate = ShotRenderEstimate.current(
-            takes: takes, plan: draft, shot: shot, sceneRevision: scene.revision, rental: session.compute.rental
+            takes: takes, plan: draft, shot: shot, scene: scene, project: project, rental: session.compute.rental
         ) {
             title += " · ~" + estimate.price
         }
@@ -344,7 +346,8 @@ struct ShotPage: View {
                     takes: takes,
                     plan: draft,
                     shot: shot,
-                    sceneRevision: scene.revision,
+                    scene: scene,
+                    project: project,
                     rental: session.compute.rental
                 )
                 var frozen = try await project.freezeTake(

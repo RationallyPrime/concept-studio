@@ -28,10 +28,12 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     var setPath: String?
     var runID: String?
     var checkpoint: String?
+    /// The character wearing this outfit in this shot.
+    fileprivate(set) var wornBy: String?
 }
 
 struct ShotPlan: Codable, Equatable {
-    static let currentVersion = 3
+    static let currentVersion = 4
     var version = Self.currentVersion
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
@@ -45,6 +47,23 @@ struct ShotPlan: Codable, Equatable {
     var requestedSeconds: Double?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
+
+    func outfit(wornBy character: String) -> String? {
+        routes.first { $0.wornBy == character }?.slug
+    }
+
+    mutating func assignOutfit(_ outfit: String?, to character: String, assets: [ProductionAsset]) {
+        guard routes.contains(where: { $0.slug == character }),
+              assets.contains(where: { $0.slug == character && $0.role == .character }) else { return }
+        if let outfit {
+            guard let index = routes.firstIndex(where: { $0.slug == outfit }),
+                  assets.contains(where: { $0.slug == outfit && $0.role == .outfit }) else { return }
+            routes[index].wornBy = character
+        }
+        for index in routes.indices where routes[index].wornBy == character && routes[index].slug != outfit {
+            routes[index].wornBy = nil
+        }
+    }
 
     static let style = H3CockpitFieldAddress(node: "35", input: "style")
 
@@ -176,8 +195,9 @@ extension ProductionProject {
             case 1:
                 plan.writtenShot = nil
                 fallthrough
-            case 2:
-                // Duration now determines the recipe. A render always queues one take.
+            case 2, 3:
+                // Duration determines the recipe. A render always queues one take.
+                // Earlier routes have no wearer. Codable reads their missing wornBy as nil.
                 plan.version = ShotPlan.currentVersion
             case ShotPlan.currentVersion: break
             default: throw StudioError.message("This shot plan needs a newer app.")

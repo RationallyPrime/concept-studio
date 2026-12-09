@@ -92,12 +92,13 @@ extension ShotPlan {
         id: UUID,
         seed: Int,
         inputs: [TakeInput],
-        graph: H3CockpitGraph
+        graph: H3CockpitGraph,
+        wardrobe: [ShotWardrobe] = []
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
         let lengths = try beatFrames(for: shot, graph: graph)
-        let compiled = manualPrompt(prompt)
+        let compiled = manualPrompt(prompt, wardrobe: wardrobe)
         let beats = lengths.map { TakeBeat(text: compiled.beat, frameCount: $0) }
         var effective = overrides
         var active = branches.intersection(Self.allowedBranches)
@@ -155,15 +156,30 @@ extension ShotPlan {
 
     /// MMH3ShotPrompts takes the shared Ref2VA definitions once and each beat's description,
     /// sound and score separately. Keep the complete reviewed text alongside these graph inputs.
-    private func manualPrompt(_ prompt: ShotPrompt) -> (beat: String, shared: [String]) {
-        let words = routes.filter { $0.method == .text && !prompt.text.contains($0.description) }.map(\.description)
+    private func manualPrompt(_ prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> (beat: String, shared: [String]) {
+        let worn = Set(wardrobe.map(\.outfitSlug))
+        let words = routes.filter {
+            $0.method == .text && !worn.contains($0.slug) && !prompt.text.contains($0.description)
+        }.map(\.description)
+        func action(_ text: String) -> [String] {
+            var body = text
+            var additions = words
+            for outfit in wardrobe {
+                if let original = outfit.unassignedSentence, body.contains(original) {
+                    body = body.replacingOccurrences(of: original, with: outfit.sentence)
+                } else if !body.contains(outfit.sentence) {
+                    additions.append(outfit.sentence)
+                }
+            }
+            return additions + [body]
+        }
         let sharedKeys = ["subject_definitions", "summary", "retention_analysis"]
         let shared = prompt.sections.filter { sharedKeys.contains($0.key) }.map { "\($0.key): \($0.text)" }
         if !shared.isEmpty, let detailed = prompt.sections.first(where: { $0.key == "detailed_description" }) {
-            let action = (words + [detailed.text]).joined(separator: "\n")
+            let detail = action(detailed.text).joined(separator: "\n")
             let audio = prompt.sections.filter { ["overall_soundscape", "non_diegetic_music"].contains($0.key) }
                 .map { "\($0.key): \($0.text)" }
-            return ((["integrated_multimodal_description: " + action] + audio).joined(separator: "\n\n"), shared)
+            return ((["integrated_multimodal_description: " + detail] + audio).joined(separator: "\n\n"), shared)
         }
         let description = "integrated_multimodal_description:"
         if let label = prompt.text.range(
@@ -174,9 +190,9 @@ extension ShotPlan {
             ?? prompt.text.range(of: "\n" + description) {
             let alignment = prompt.text[..<label.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
             let body = prompt.text[label.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            return (([alignment] + words + [body]).filter { !$0.isEmpty }.joined(separator: "\n"), [])
+            return (([alignment] + action(body)).filter { !$0.isEmpty }.joined(separator: "\n"), [])
         }
-        return ((words + [prompt.text]).joined(separator: "\n"), [])
+        return (action(prompt.text).joined(separator: "\n"), [])
     }
 
     private func bind(

@@ -104,3 +104,43 @@ extension ProductionProject {
         return (copy, map)
     }
 }
+
+/// The shot plan owns the relationship. Resolve its words against the very same numbered
+/// groups as the submitted picture sockets and RefPacks, after all routes have been numbered.
+struct ShotWardrobe {
+    let outfitSlug: String
+    let sentence: String
+    let unassignedSentence: String?
+}
+
+extension ProductionProject {
+    func wardrobe(for plan: ShotPlan, prompt: ShotPrompt, references: ShotReferenceMap?) -> [ShotWardrobe] {
+        let groups = references?.groups ?? []
+        func group(for asset: ProductionAsset) -> ShotReferenceMap.Group? {
+            let matches = groups.filter { $0.slug == asset.slug && $0.role == asset.role }
+            return matches.count == 1 ? matches[0] : matches.first { $0.name == asset.name || $0.name == asset.slug }
+        }
+        let definitions = prompt.sections.first { $0.key == "subject_definitions" }?.text ?? ""
+        return plan.routes.compactMap { route -> ShotWardrobe? in
+            guard let wearer = route.wornBy,
+                  let character = assets.first(where: { $0.slug == wearer }),
+                  let outfit = assets.first(where: { $0.slug == route.slug }) else { return nil }
+            let tag = group(for: character)?.subjectTag
+            // Freeform Shot text has no subject definitions. Refer to its cast by name.
+            let who = tag.flatMap { definitions.contains($0) ? $0 : nil } ?? character.name
+            if route.method == .reference, let tags = group(for: outfit)?.tags, !tags.isEmpty {
+                return ShotWardrobe(
+                    outfitSlug: route.slug,
+                    sentence: ShotPromptCompiler.outfitReference(tags: tags, wearer: who),
+                    unassignedSentence: ShotPromptCompiler.outfitReference(tags: tags)
+                )
+            }
+            let detail = route.method == .text ? ": " + route.description : "."
+            return ShotWardrobe(
+                outfitSlug: route.slug,
+                sentence: "\(who) wears \(outfit.name)" + detail,
+                unassignedSentence: nil
+            )
+        }
+    }
+}

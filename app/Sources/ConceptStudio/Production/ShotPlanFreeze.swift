@@ -37,7 +37,10 @@ extension ProductionProject {
         let guides = try await freezeGuides(scene: renderScene, shot: shot, branches: plan.branches, catalog: catalog)
         let id = UUID()
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
-        let request = try plan.request(for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph)
+        let request = try plan.request(
+            for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
+            wardrobe: wardrobe(for: plan, prompt: prompt, references: context.references)
+        )
         return TakeRecord(
             takeID: id,
             shotID: shot.id,
