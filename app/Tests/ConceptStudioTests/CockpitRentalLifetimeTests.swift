@@ -74,6 +74,22 @@ struct CockpitRentalLifetimeTests {
         }
     }
 
+    @Test func cancellingAQuitFromTheFirstLaunchSheetBringsTheSheetBack() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let delegate = StudioAppDelegate()
+        delegate.attach(session)
+        session.cockpitPodRental = try await Self.rent(preferences, wire: CockpitRentalWire())
+
+        session.leavingFirstLaunch = true
+        try #require(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
+        try #require(await eventually { session.pendingPrompt != nil })
+        #expect(session.leavingFirstLaunch)
+        try session.answer(#require(session.pendingPrompt), .cancel)
+        #expect(await eventually { !session.leavingFirstLaunch })
+    }
+
     @Test(arguments: [true, false])
     func globalStopRequestsBothComputersAndReportsH3Failure(acceptsH3Stop: Bool) async throws {
         let (preferences, suite) = try temporaryPreferences()

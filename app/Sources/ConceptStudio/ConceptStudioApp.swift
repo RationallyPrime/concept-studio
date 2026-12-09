@@ -29,10 +29,17 @@ struct ConceptStudioApp: App {
                 delegate.attach(session)
             }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
-            .sheet(isPresented: Binding(get: { !StudioTelemetry.shared.hasContinued }, set: { _ in })) {
-                BeforeYouStartSheet(telemetry: StudioTelemetry.shared)
-                    .interactiveDismissDisabled()
-            }
+            .sheet(
+                isPresented: Binding(
+                    get: { !StudioTelemetry.shared.hasContinued && !session.leavingFirstLaunch }, set: { _ in }
+                ),
+                // macOS refuses to quit an app whose window still carries a sheet.
+                onDismiss: { if session.leavingFirstLaunch { NSApplication.shared.terminate(nil) } },
+                content: {
+                    BeforeYouStartSheet(telemetry: StudioTelemetry.shared) { session.leavingFirstLaunch = true }
+                        .interactiveDismissDisabled()
+                }
+            )
         }
         .defaultSize(width: 1240, height: 820)
         .windowStyle(.hiddenTitleBar)

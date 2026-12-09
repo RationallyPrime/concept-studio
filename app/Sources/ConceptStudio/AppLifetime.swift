@@ -436,6 +436,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         let approvedWindowQuit = session.consumeAutomaticWindowQuit()
         guard session.flushShots() else {
             session.quitDecision = nil
+            session.leavingFirstLaunch = false
             return .terminateCancel
         }
         if approvedWindowQuit { return .terminateNow }
@@ -446,13 +447,17 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             session.quitDecision = nil
             Task {
                 let stopped = await session.carryOut(.stop(discardingPendingResult: discardingPendingResult))
+                if !stopped { session.leavingFirstLaunch = false }
                 sender.reply(toApplicationShouldTerminate: stopped)
             }
             return .terminateLater
         case nil:
             guard session.needsCloseConfirmation else { return .terminateNow }
             Task {
-                guard let decision = await session.decideClose(.quit) else { return }
+                guard let decision = await session.decideClose(.quit) else {
+                    session.leavingFirstLaunch = false
+                    return
+                }
                 if decision == .keepRunning { _ = await session.carryOut(.keepRunning) }
                 session.quitDecision = decision
                 sender.terminate(nil)
