@@ -50,7 +50,7 @@ the internet address the request comes from. You can turn the daily update check
 
 ## 3. What we receive
 
-Only the reports below, and only while **Share anonymous usage and crash reports** is on. It
+Only the reports below, and only while **Share usage and crash reports** is on. It
 starts on for the beta. You choose on the "Before you start" sheet, before anything is sent,
 and can change it at any time in **Accounts & settings → Beta reports**.
 
@@ -98,17 +98,26 @@ comes from.
   cancelled.
 - **Show what was sent** lists the last 12 reports this Mac uploaded, word for word.
 - **Reset install ID** gives later reports from this Mac a new random ID.
-- **Have your reports deleted:** send us your install ID, which you can read in Show what was
-  sent. [Owner to decide: the address for these requests.]
+- **Ask what we hold, or have it deleted:** write to us with your install ID, which you can
+  read in Show what was sent. [Owner to give: the address for these requests.]
 
-[Owner to decide: how long reports are kept.]
+Every report is deleted 30 days after it was sent. Once you turn sharing off, nothing from
+your Mac is left with us 30 days later.
 
 ## 5. The legal footing
 
-[Owner to decide, and worth a lawyer's read before any public release: the legal basis for the
-reports and whether the switch may start on; the rights a person has over their reports and
-where to complain; and the arrangement relied on for storing them in the United States. This
-section is written once those are settled.]
+We collect these reports because we have a legitimate interest in knowing where the app fails
+and which features are used, so that we can fix and improve it. The app works the same without
+them. You can object at any time, and switching sharing off is all it takes.
+
+The reports are stored for us by Pydantic Logfire, on Google Cloud in the United States.
+Pydantic handles them on our behalf under its data processing terms. For data sent from the
+European Economic Area to the United States, those terms rely on the European Commission's
+Standard Contractual Clauses.
+
+You can ask what reports we hold from your install and ask for them to be deleted, at the
+address in section 4. If you think we have handled your data wrongly, you can complain to the
+data protection authority in your country.
 
 ## 6. Changes
 

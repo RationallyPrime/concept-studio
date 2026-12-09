@@ -37,11 +37,11 @@ Source references are relative to `app/Sources/ConceptStudio/` unless they begin
 
 Each slice ends with something a person can do. Sizes are S/M/L as in the production plan.
 
-### B2 — Anonymous usage and crash reports (L)
+### B2 — Usage and crash reports (L)
 
 Built first, so the GPU acceptance session produces the first real traces.
 
-**What the user gets.** One switch, "Share anonymous usage and crash reports", shown on first
+**What the user gets.** One switch, "Share usage and crash reports", shown on first
 launch and in Settings. Beside it, a plain list of what is sent and a "Show what was sent"
 disclosure with the last events as they left the Mac.
 
@@ -278,6 +278,15 @@ Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0
    2026-12-09). macOS does not quit an app while the sheet is up, so without the button a
    person who does not want to continue has only Force Quit. It is built on the B2 sheet and
    stays when B3 adds the terms.
+
+8. **Sharing stays on by default, on the basis of legitimate interest, and the reports are no
+   longer called anonymous** ("Keep it on", "We obviously change the anonymous wording and we
+   state the basis as legitimate interest", 2026-12-09). The second reviewer found that a
+   switch that starts on is not valid consent under European rules and that a persistent
+   install ID makes the reports pseudonymous. The switch now reads "Share usage and crash
+   reports". Retention was left to the session ("just pick a sensible default"): the privacy
+   text says 30 days, which is what Logfire keeps on its Personal and Team plans. Decision 1
+   still holds: the default is decided again before a public release.
 
 Point 4 is settled in practice: on the owner's word ("you may create the logfire token",
 2026-12-09) the write token was made in his existing `concept-studio` project. A separate
