@@ -55,7 +55,7 @@ struct ShotTakePlayer: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(playing ? "Pause" : "Play")
                 Slider(
-                    value: Binding(get: { time.isNumeric ? time.seconds : 0 }, set: seek),
+                    value: Binding(get: { time.isNumeric ? time.seconds : 0 }, set: { seek($0) }),
                     in: 0 ... max(0.01, duration.seconds)
                 )
                 .accessibilityLabel("Playback position")
