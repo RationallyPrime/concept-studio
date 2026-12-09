@@ -12,25 +12,35 @@ struct ShotRenderEstimate {
         takes: [TakeRecord],
         plan: ShotPlan,
         shot: Shot,
-        sceneRevision: Int,
+        scene: PrevisScene,
+        project: ProductionProject,
         rental: CockpitPodRental
     ) -> Self? {
         guard let lease = rental.renderLease, let graph = try? ShotPlan.graph() else { return nil }
+        let wardrobe: [ShotWardrobe]
+        if plan.routes.contains(where: { $0.wornBy != nil }) {
+            guard let context = try? project.renderContext(scene: scene, shot: shot, plan: plan),
+                  let prompt = try? plan.renderPrompt(for: shot) else { return nil }
+            wardrobe = project.wardrobe(for: plan, prompt: prompt, references: context.references)
+        } else {
+            wardrobe = []
+        }
         return comparable(
             takes: takes,
             plan: plan,
             shot: shot,
-            sceneRevision: sceneRevision,
+            sceneRevision: scene.revision,
             podID: lease.id,
             leaseStart: lease.start,
             rate: lease.rate,
-            graph: graph
+            graph: graph,
+            wardrobe: wardrobe
         )
     }
 
     static func comparable(
         takes: [TakeRecord], plan: ShotPlan, shot: Shot, sceneRevision: Int,
-        podID: String, leaseStart: Date, rate: Double, graph: H3CockpitGraph
+        podID: String, leaseStart: Date, rate: Double, graph: H3CockpitGraph, wardrobe: [ShotWardrobe] = []
     ) -> Self? {
         let intervals = takes.compactMap { take -> Double? in
             guard take.execution.state == .done, take.execution.podID == podID,
@@ -42,7 +52,8 @@ struct ShotRenderEstimate {
                       id: take.id,
                       seed: take.request.seed,
                       inputs: take.inputs,
-                      graph: graph
+                      graph: graph,
+                      wardrobe: wardrobe
                   ),
                   draft.branches == take.request.branches, draft.expectedFrameCount == take.request.expectedFrameCount
             else { return nil }

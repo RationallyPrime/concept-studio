@@ -195,7 +195,8 @@ struct ShotSetupStep: View {
                 takes: takes,
                 plan: plan,
                 shot: shot,
-                sceneRevision: scene.revision,
+                scene: scene,
+                project: project,
                 rental: rental
             )
             let work = "1 take on the running pod"

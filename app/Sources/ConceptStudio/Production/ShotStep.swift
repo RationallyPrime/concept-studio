@@ -61,13 +61,14 @@ struct ShotColumnHeading: View {
 }
 
 struct ShotStepColumns<Left: View, Center: View, Right: View>: View {
+    var minimumSideWidth: CGFloat = 0
     @ViewBuilder let left: Left
     @ViewBuilder let center: Center
     @ViewBuilder let right: Right
 
     var body: some View {
         GeometryReader { box in
-            let side = min(300, box.size.width * 0.245)
+            let side = min(300, max(minimumSideWidth, box.size.width * 0.245))
             HStack(spacing: 0) {
                 column(left).frame(width: side)
                 Divider()

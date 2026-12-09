@@ -290,7 +290,7 @@ enum ReferencePromptTemplate {
             sentences.append("The action takes place in the location shown in \(joinTags(ref.tags)).")
         }
         for ref in facts.references where ref.role == .outfit {
-            sentences.append("Wardrobe follows the outfit in \(joinTags(ref.tags)).")
+            sentences.append(ShotPromptCompiler.outfitReference(tags: ref.tags))
         }
         for ref in facts.references where ref.role == .style {
             sentences.append("Visual rendering matches the style of \(joinTags(ref.tags)).")
@@ -369,6 +369,11 @@ enum ReferencePromptTemplate {
 }
 
 public extension ShotPromptCompiler {
+    package static func outfitReference(tags: [String], wearer: String? = nil) -> String {
+        let subject = wearer.map { "\($0) wears" } ?? "Wardrobe follows"
+        return "\(subject) the outfit in \(tags.joined(separator: " and "))."
+    }
+
     /// Recover the native fields from editable Ref2VA text so the graph can route each section.
     static func referenceSections(in text: String) -> [PromptSection] {
         let headings = text.matches(of: /(?m)^([a-z_]+):/).filter {

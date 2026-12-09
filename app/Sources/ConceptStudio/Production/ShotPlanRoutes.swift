@@ -62,13 +62,7 @@ extension ProductionProject {
         for missing in bound.subtracting(plan.routes.map(\.slug)).sorted() {
             issues.append("Choose a render route for \(missing).")
         }
-        for route in plan.routes {
-            do {
-                _ = try routeSource(route, adapterFolder: adapterFolder)
-            } catch {
-                issues.append(error.localizedDescription)
-            }
-        }
+        issues += plan.routes.compactMap { routeIssue(for: $0, adapterFolder: adapterFolder) }
         let pictures = plan.routes.filter { $0.method == .reference && $0.pictureID != nil }
         let builds = plan.routes.filter { $0.method == .reference && $0.buildID != nil }
         if pictures.count > 4 { issues.append("This graph has four picture sockets. Use a build or Text only.") }
@@ -89,6 +83,13 @@ extension ProductionProject {
             issues += ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
         }
         return issues
+    }
+
+    func routeIssue(for route: ShotRoute, adapterFolder: (UUID) throws -> URL) -> String? {
+        do {
+            _ = try routeSource(route, adapterFolder: adapterFolder)
+            return nil
+        } catch { return error.localizedDescription }
     }
 
     func routeSource(_ route: ShotRoute, adapterFolder: (UUID) throws -> URL) throws -> RouteSource? {
