@@ -33,7 +33,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
 }
 
 struct ShotPlan: Codable, Equatable {
-    static let currentVersion = 4
+    static let currentVersion = 5
     var version = Self.currentVersion
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
@@ -46,7 +46,38 @@ struct ShotPlan: Codable, Equatable {
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
+    // Absent sources mean None. Older plan versions stored endpoint choices as graph branches.
+    private(set) var firstFrameSource: ShotFrameSource?
+    private(set) var lastFrameSource: ShotFrameSource?
+    /// Before v5 the switch could explicitly enable a control movie even on an empty stage.
+    fileprivate var legacyEmptyControlRevision: Int?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
+
+    func source(for endpoint: ShotFrameEndpoint) -> ShotFrameSource {
+        (endpoint == .first ? firstFrameSource : lastFrameSource) ?? .none
+    }
+
+    mutating func setSource(_ source: ShotFrameSource, for endpoint: ShotFrameEndpoint) {
+        guard source != self.source(for: endpoint), endpoint == .first || source != .previousShot else { return }
+        legacyEmptyControlRevision = nil
+        let value: ShotFrameSource? = source == .none ? nil : source
+        switch endpoint {
+        case .first: firstFrameSource = value
+        case .last: lastFrameSource = value
+        }
+    }
+
+    var renderBranches: Set<H3CockpitGraph.Branch> {
+        branches.union(ShotFrameEndpoint.allCases.filter { source(for: $0) != .none }.map(\.branch))
+    }
+
+    func resolvingBlocking(for shot: Shot, in scene: PrevisScene) -> ShotPlan {
+        guard branches.contains(.controlVideo), !shot.hasBlocking(in: scene),
+              legacyEmptyControlRevision != scene.revision else { return self }
+        var plan = self
+        plan.branches.remove(.controlVideo)
+        return plan
+    }
 
     func outfit(wornBy character: String) -> String? {
         routes.first { $0.wornBy == character }?.slug
@@ -123,7 +154,9 @@ struct ShotPlan: Codable, Equatable {
             plan.stylePreset = nil
         }
         if shot.prompt != nil || shot.hasBlocking(in: scene) {
-            plan.branches.formUnion([.startFrame, .endFrame])
+            for endpoint in ShotFrameEndpoint.allCases {
+                plan.setSource(.blockout, for: endpoint)
+            }
         }
         if !shot.guideFrames.isEmpty { plan.branches.insert(.controlVideo) }
         return plan
@@ -157,7 +190,7 @@ struct ShotPlan: Codable, Equatable {
 
     func value(for field: H3CockpitField, graph: H3CockpitGraph) -> JSONValue? {
         if let address = field.address { return graph.value(at: address, overrides: overrides) }
-        if field.kind == .branch { return .bool(branches.contains { $0.rawValue == field.id }) }
+        if field.kind == .branch { return .bool(renderBranches.contains { $0.rawValue == field.id }) }
         if field.kind == .stage { return .string(H3CockpitGraph.Stage.generateOnly.rawValue) }
         return nil
     }
@@ -195,9 +228,16 @@ extension ProductionProject {
             case 1:
                 plan.writtenShot = nil
                 fallthrough
-            case 2, 3:
+            case 2, 3, 4:
                 // Duration determines the recipe. A render always queues one take.
                 // Earlier routes have no wearer. Codable reads their missing wornBy as nil.
+                // Through v4, each enabled frame branch supplied a Blockout key; an absent branch meant None.
+                for endpoint in ShotFrameEndpoint.allCases {
+                    plan.setSource(plan.branches.remove(endpoint.branch) == nil ? .none : .blockout, for: endpoint)
+                }
+                if let scene, plan.branches.contains(.controlVideo), !shot.hasBlocking(in: scene) {
+                    plan.legacyEmptyControlRevision = scene.revision
+                }
                 plan.version = ShotPlan.currentVersion
             case ShotPlan.currentVersion: break
             default: throw StudioError.message("This shot plan needs a newer app.")

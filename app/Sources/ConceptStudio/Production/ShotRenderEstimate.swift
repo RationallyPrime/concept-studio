@@ -27,7 +27,7 @@ struct ShotRenderEstimate {
         }
         return comparable(
             takes: takes,
-            plan: plan,
+            plan: plan.resolvingBlocking(for: shot, in: scene),
             shot: shot,
             sceneRevision: scene.revision,
             podID: lease.id,

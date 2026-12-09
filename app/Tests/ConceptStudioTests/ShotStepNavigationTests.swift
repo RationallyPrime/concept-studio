@@ -103,6 +103,16 @@ struct ShotStepNavigationTests {
             let uniqueHeading = try #require(headings[other]?.last)
             #expect(!controls.containsText(uniqueHeading))
         }
+        if step == .staging {
+            let previous = "Last frame of the previous shot"
+            try await controls.requireText(previous)
+            let option = try #require(controls.find(previous, control: true))
+            #expect(option.isAccessibilityEnabled?() == false)
+            #expect(option.accessibilityHelp?() == "This is the first shot in the scene.")
+            try await controls.press("Last frame")
+            try #require(await eventually { !controls.containsText(previous) })
+            try await controls.requireText("Choose picture for last frame")
+        }
         if step == .setup {
             let fields = ["Style", "Shot", "Soundscape", "Music"]
             for field in fields {
@@ -154,7 +164,7 @@ struct ShotStepNavigationTests {
         return value as? String
     }
 
-    private func find(_ text: String, control: Bool = false) -> AnyObject? {
+    func find(_ text: String, control: Bool = false) -> AnyObject? {
         host.layoutSubtreeIfNeeded()
         func match(_ element: AnyObject) -> AnyObject? {
             let value: Any? = element.accessibilityValue?()

@@ -77,6 +77,7 @@ import Testing
         shot.prompt = ShotPrompt(text: "The door opens.", sceneRevision: scene.revision, writtenBy: "template")
         var plan = ShotPlan.suggested(for: shot)
         plan.branches = [.manualPrompts]
+        for endpoint in ShotFrameEndpoint.allCases { plan.setSource(.none, for: endpoint) }
         let graph = try ShotPlan.graph(), id = UUID(), leaseStart = Date(timeIntervalSince1970: 100)
         var frozen = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: graph)
         if legacyLongTake {

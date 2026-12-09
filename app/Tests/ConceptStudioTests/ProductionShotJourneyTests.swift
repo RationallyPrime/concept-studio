@@ -23,6 +23,7 @@ extension CockpitComfyClientTests {
         )
         var plan = ShotPlan.suggested(for: shot)
         plan.branches = [.manualPrompts]
+        for endpoint in ShotFrameEndpoint.allCases { plan.setSource(.none, for: endpoint) }
         plan.fixedSeed = 1041
         plan.controls["35.soundscape"] = .string("Birds through the open door")
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)

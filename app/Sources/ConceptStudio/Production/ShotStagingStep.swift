@@ -1,117 +1,259 @@
 import PrevisCore
+import ShotsMedia
 import SwiftUI
 
 struct ShotStagingStep: View {
+    let session: StudioSession
+    let project: ProductionProject
+    let edit: SceneEdit
     let store: ShotsStore
     let scene: PrevisScene
     let shot: Shot
     @Binding var plan: ShotPlan
     let advanced: Bool
     let editBlocking: () -> Void
-    @State private var selected = Endpoint.first
-    @State private var keys: [Int: CGImage] = [:]
+    @State private var selected = ShotFrameEndpoint.first
 
-    private enum Endpoint: String, CaseIterable {
-        case first = "First frame"
-        case last = "Last frame"
-
-        var branch: H3CockpitGraph.Branch {
-            self == .first ? .startFrame : .endFrame
-        }
+    private var hasBlocking: Bool {
+        shot.hasBlocking(in: scene)
     }
 
-    private var frames: [Int] {
-        [0] + shot.guideFrames + [shot.frameCount - 1]
+    private var source: ShotFrameSource {
+        plan.source(for: selected)
+    }
+
+    private var previous: PreviousShotFrame {
+        PreviousShotFrame(scene: scene, shotID: shot.id, edit: edit)
     }
 
     var body: some View {
-        ShotStepColumns {
+        ShotStepColumns(minimumSideWidth: 157, sideFraction: 1 / 6) {
             ShotColumnHeading(selected.rawValue)
-            Picker("Source", selection: enabled(selected.branch)) {
-                Text("Blockout").tag(true)
-                Text("None").tag(false)
-            }
-            .pickerStyle(.radioGroup)
+            sources.disabled(store.isReadOnly)
         } center: {
             ShotColumnHeading("Staging")
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(Endpoint.allCases, id: \.self) { endpoint in
-                    frameButton(endpoint)
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(ShotFrameEndpoint.allCases, id: \.self) { endpoint in
+                    frameWell(endpoint)
                 }
             }
-            Text("Blocking").font(.headline)
-            if plan.branches.contains(.controlVideo) || shot.hasBlocking(in: scene) {
-                ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 6) {
-                        ForEach(frames, id: \.self) { frame in
-                            VStack(alignment: .leading, spacing: 3) {
-                                preview(frame: frame, enabled: true)
-                                    .frame(width: 80, height: 56)
-                                let time = Duration.seconds(Double(frame) / Double(FrameGrid.fps))
-                                Text(time.formatted(.time(pattern: .minuteSecond)))
-                                    .font(.caption.monospacedDigit())
-                            }
-                            .accessibilityLabel("Frame \(frame)")
-                        }
-                    }
-                }
-            } else {
-                Text("No blocking")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 84)
-                    .overlay { Rectangle().strokeBorder(InstantPrint.rule, style: StrokeStyle(dash: [4])) }
-            }
+            ShotBlockingStrip(store: store, scene: scene, shot: shot)
+                .padding(.top, 8)
         } right: {
             ShotColumnHeading("Blocking")
-            Toggle("Follow the blocking", isOn: enabled(.controlVideo))
-            Button("Open Blockout", action: editBlocking)
-            if advanced { ShotAdvancedControls(section: .blocking, plan: $plan) }
-        }
-        .task(id: scene) {
-            keys = [:]
-            await StoryboardFrames.drawKeys(
-                scene, shot: shot, frames: frames, catalog: store.catalog, plateFolder: store.plateFolder
-            ) { keys[$0] = $1 }
+            let followLabel = "Follow the blocking"
+            HStack(spacing: 6) {
+                Toggle(followLabel, isOn: followBlocking)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(InstantPrint.developer)
+                Text(followLabel).fixedSize(horizontal: false, vertical: true)
+                    .onTapGesture { followBlocking.wrappedValue.toggle() }
+                    .accessibilityHidden(true)
+            }.disabled(!hasBlocking || store.isReadOnly)
+            Button(action: editBlocking) { Text("Open Blockout").frame(maxWidth: .infinity) }
+            if advanced { ShotAdvancedControls(section: .blocking, plan: $plan).disabled(store.isReadOnly) }
         }
     }
 
-    private func enabled(_ branch: H3CockpitGraph.Branch) -> Binding<Bool> {
-        Binding(get: { plan.branches.contains(branch) }, set: { enabled in
-            if enabled { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+    private var followBlocking: Binding<Bool> {
+        Binding(get: { hasBlocking && plan.branches.contains(.controlVideo) }, set: { on in
+            guard !store.isReadOnly, hasBlocking else { return }
+            if on { plan.branches.insert(.controlVideo) } else { plan.branches.remove(.controlVideo) }
         })
     }
 
-    private func frameButton(_ endpoint: Endpoint) -> some View {
-        Button {
-            selected = endpoint
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(endpoint.rawValue).font(.subheadline.weight(.semibold))
-                preview(
-                    frame: endpoint == .first ? 0 : shot.frameCount - 1,
-                    enabled: plan.branches.contains(endpoint.branch)
-                )
-                .aspectRatio(4 / 3, contentMode: .fit)
-                .padding(3)
-                .overlay {
-                    if selected == endpoint { Rectangle().strokeBorder(InstantPrint.developer, lineWidth: 2) }
-                }
+    private var sources: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Source").font(.subheadline.weight(.semibold))
+            if hasBlocking || source == .blockout {
+                StagingRadio(title: "Blockout", checked: source == .blockout) {
+                    plan.setSource(.blockout, for: selected)
+                }.disabled(!hasBlocking)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            StagingRadio(title: "A picture", checked: isPicture) { if !isPicture { choosePicture(for: selected) } }
+            if selected == .first {
+                StagingRadio(
+                    title: "Last frame of the previous shot",
+                    checked: source == .previousShot,
+                    help: previous.unavailableReason
+                ) {
+                    guard previous.unavailableReason == nil else { return }
+                    plan.setSource(.previousShot, for: selected)
+                }
+                .disabled(previous.unavailableReason != nil)
+            }
+            StagingRadio(title: "None", checked: source == .none) { plan.setSource(.none, for: selected) }
+            if isPicture {
+                Button { choosePicture(for: selected) } label: {
+                    Text("Replace picture…").frame(maxWidth: .infinity)
+                }.padding(.top, 6)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected == endpoint ? .isSelected : [])
     }
 
-    private func preview(frame: Int, enabled: Bool) -> some View {
-        Rectangle().fill(.quaternary)
+    private var isPicture: Bool {
+        if case .picture = source { return true }
+        return false
+    }
+
+    private func frameWell(_ endpoint: ShotFrameEndpoint) -> some View {
+        let source = plan.source(for: endpoint)
+        return VStack(alignment: .leading, spacing: 7) {
+            Text(endpoint.rawValue).font(.subheadline.weight(.semibold))
+            Button { selected = endpoint } label: {
+                ShotKeyPreview(
+                    project: project, store: store, scene: scene, shot: shot, endpoint: endpoint,
+                    source: source, edit: edit
+                )
+                .aspectRatio(1.26, contentMode: .fit)
+                .padding(3)
+                .overlay {
+                    if selected == endpoint {
+                        RoundedRectangle(cornerRadius: 9).strokeBorder(InstantPrint.developer, lineWidth: 2)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(endpoint.rawValue)
+            .accessibilityAddTraits(selected == endpoint ? .isSelected : [])
             .overlay {
-                if enabled, let key = keys[frame] {
-                    Image(decorative: key, scale: 1).resizable().scaledToFit()
-                } else {
-                    Rectangle().strokeBorder(InstantPrint.rule, style: StrokeStyle(dash: [4]))
+                if source == .none {
+                    Button {
+                        selected = endpoint
+                        choosePicture(for: endpoint)
+                    } label: {
+                        Image(systemName: "plus").font(.title3)
+                            .frame(width: 32, height: 32).contentShape(Rectangle())
+                    }
+                    .foregroundStyle(.secondary).buttonStyle(.plain)
+                    .accessibilityLabel("Choose picture for \(endpoint.rawValue.lowercased())")
+                    .disabled(store.isReadOnly)
                 }
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func choosePicture(for endpoint: ShotFrameEndpoint) {
+        guard !store.isReadOnly, let url = ProjectAccess.chooseImages(multiple: false).first else { return }
+        do {
+            let picture = try project.importFramePicture(url)
+            plan.setSource(picture, for: endpoint)
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+}
+
+/// Individual native radio controls allow the unavailable choice to carry its own tooltip.
+private struct StagingRadio: NSViewRepresentable {
+    let title: String
+    let checked: Bool
+    var help: String?
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(
+            radioButtonWithTitle: title,
+            target: context.coordinator,
+            action: #selector(Coordinator.press)
+        )
+        button.allowsMixedState = false
+        button.cell?.wraps = true
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.radio = self
+        button.toolTip = help
+        button.setAccessibilityHelp(help)
+        button.title = title
+        button.state = checked ? .on : .off
+        button.isEnabled = context.environment.isEnabled
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context _: Context) -> CGSize? {
+        guard let width = proposal.width, let cell = nsView.cell else { return nil }
+        return cell.cellSize(forBounds: CGRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var radio: StagingRadio
+        init(_ radio: StagingRadio) {
+            self.radio = radio
+        }
+
+        @objc func press(_ sender: NSButton) {
+            // The model decides the selection, including when the picture panel is cancelled.
+            sender.state = radio.checked ? .on : .off
+            radio.action()
+        }
+    }
+}
+
+private struct ShotKeyPreview: View {
+    let project: ProductionProject
+    let store: ShotsStore
+    let scene: PrevisScene
+    let shot: Shot
+    let endpoint: ShotFrameEndpoint
+    let source: ShotFrameSource
+    let edit: SceneEdit
+    @State private var image: CGImage?
+    @State private var failure: String?
+
+    private struct Key: Equatable {
+        let scene: PrevisScene
+        let source: ShotFrameSource
+        let edit: SceneEdit
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6)
+        shape.fill(.quaternary.opacity(0.5)).overlay {
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+            } else if source == .none {
+                shape.strokeBorder(InstantPrint.rule, style: StrokeStyle(dash: [4, 3]))
+            } else if let failure {
+                Image(systemName: "exclamationmark.triangle").help(failure).accessibilityLabel(failure)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .clipShape(shape)
+        .task(id: Key(scene: scene, source: source, edit: edit)) {
+            image = nil
+            failure = nil
+            do {
+                let key = if source == .blockout {
+                    try await blockout()
+                } else {
+                    try await project.externalFrame(source, scene: scene, shot: shot)?.image
+                }
+                try Task.checkCancellation()
+                image = key
+            } catch {
+                if !Task.isCancelled { failure = StudioSession.describe(error) }
+            }
+        }
+    }
+
+    private func blockout() async throws -> CGImage {
+        let renderer = try ShotFrameRenderer()
+        let evaluator = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: store.catalog)
+        let frame = evaluator.frame(endpoint == .first ? 0 : shot.frameCount - 1)
+        let look = PrevisLook(scene: scene)
+        if let plate = frame.plate {
+            let folder = PlateImages.folder(inProject: project.directory)
+            let guide = try await ShotCompositionGuide(
+                frame: frame, scene: scene, shot: shot, plate: plate, images: PlateImages(folder: folder)
+            )
+            return try await guide.image(renderer: renderer, look: look, options: .guide)
+        }
+        return try await renderer.image(of: frame, look: look)
     }
 }

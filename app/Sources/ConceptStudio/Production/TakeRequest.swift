@@ -101,7 +101,7 @@ extension ShotPlan {
         let compiled = manualPrompt(prompt, wardrobe: wardrobe)
         let beats = lengths.map { TakeBeat(text: compiled.beat, frameCount: $0) }
         var effective = overrides
-        var active = branches.intersection(Self.allowedBranches)
+        var active = renderBranches.intersection(Self.allowedBranches)
         active.insert(.manualPrompts)
         // Timing, transport and route fields have exactly one owner, even after opening an edited plan.
         let allowed = Set(Self.advancedFields.compactMap(\.address) + [Self.megapixels, Self.steps, Self.sampler])

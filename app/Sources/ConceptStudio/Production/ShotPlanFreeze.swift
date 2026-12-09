@@ -15,6 +15,7 @@ extension ProductionProject {
         guard scene.shots.contains(shot), plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
             throw StudioError.message("Choose a planned shot and a nonnegative seed.")
         }
+        let plan = plan.resolvingBlocking(for: shot, in: scene)
         let prompt = try plan.renderPrompt(for: shot, sceneRevision: scene.revision)
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
@@ -34,7 +35,7 @@ extension ProductionProject {
         // This temporary package supplies visual guides only.
         renderScene.shots[index].dialogue = []
         renderScene.shots[index].scratchAudio = nil
-        let guides = try await freezeGuides(scene: renderScene, shot: shot, branches: plan.branches, catalog: catalog)
+        let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
         let id = UUID()
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         let request = try plan.request(
@@ -54,16 +55,67 @@ extension ProductionProject {
     private func freezeGuides(
         scene: PrevisScene,
         shot: Shot,
-        branches: Set<H3CockpitGraph.Branch>,
+        plan: ShotPlan,
         catalog: ContentCatalog
     ) async throws -> [TakeInput] {
-        var passes: Set<PassKind> = []
-        let renderKeys = !branches.isDisjoint(with: [.startFrame, .endFrame])
-        if branches.contains(.controlVideo) { passes.insert(.pose) }
-        guard !passes.isEmpty || renderKeys else { return [] }
+        let endpoints = ShotFrameEndpoint.allCases
+        let renderKeys = endpoints.contains { plan.source(for: $0) == .blockout }
+        let follow = plan.branches.contains(.controlVideo)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
+
         var inputs: [TakeInput] = []
+        var package: ExportedPackage?
+        if renderKeys || follow {
+            package = try await exportBlocking(
+                scene: scene, shot: shot, catalog: catalog, temporary: temporary,
+                passes: follow ? [.pose] : [], renderKeys: renderKeys, inputs: &inputs
+            )
+        }
+        func retainExport(_ file: PackageFile?, branch: H3CockpitGraph.Branch, socket: H3CockpitFieldAddress) throws {
+            guard let file, let package else {
+                throw StudioError.message("The blocking export lacks its \(branch.rawValue) input.")
+            }
+            try inputs.append(retainTakeInput(
+                package.url.appendingPathComponent(file.path), role: branch.rawValue, slot: branch.rawValue,
+                sourceID: "\(scene.id)/\(shot.id)/revision-\(scene.revision)/\(file.path)", socket: socket
+            ))
+        }
+        let files = package?.manifest.files ?? []
+        let variant: PackageFile.Variant = shot.plateID == nil ? .clean : .composition
+        for endpoint in endpoints {
+            let source = plan.source(for: endpoint)
+            let branch = endpoint.branch
+            let socket = H3CockpitFieldAddress(node: endpoint == .first ? "88" : "90", input: "image")
+            if source == .blockout {
+                let position: PackageFile.Position = endpoint == .first ? .first : .last
+                try retainExport(
+                    files.first { $0.role == .guide && $0.position == position && $0.variant == variant },
+                    branch: branch, socket: socket
+                )
+            } else if let frame = try await externalFrame(source, scene: scene, shot: shot) {
+                try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+                let file = temporary.appendingPathComponent("\(branch.rawValue).png")
+                try StillWriter.writePNG(frame.image, to: file)
+                try inputs.append(retainTakeInput(
+                    file, role: branch.rawValue, slot: branch.rawValue, sourceID: frame.sourceID, socket: socket
+                ))
+            }
+        }
+        if follow {
+            try retainExport(
+                files.first { $0.role == .control && $0.variant == .pose },
+                branch: .controlVideo, socket: .init(node: "100", input: "video")
+            )
+        }
+        return inputs
+    }
+
+    @MainActor
+    private func exportBlocking(
+        scene: PrevisScene, shot: Shot, catalog: ContentCatalog, temporary: URL,
+        passes: Set<PassKind>, renderKeys: Bool, inputs: inout [TakeInput]
+    ) async throws -> ExportedPackage {
         var plateFolder = PlateImages.folder(inProject: directory)
         if let plate = scene.plates.first(where: { $0.id == shot.plateID }) {
             // Composite from the retained photograph, including any calibrated auxiliary views.
@@ -82,41 +134,11 @@ extension ProductionProject {
             }
             plateFolder = frozenPlates
         }
-        let package = try await ShotExporter(catalog: catalog).export(
+        return try await ShotExporter(catalog: catalog).export(
             scene: scene, shotID: shot.id,
             options: ExportOptions(passes: passes, plateFolder: plateFolder, renderKeys: renderKeys),
             to: FolderDestination(parent: temporary), progress: { _ in }
         )
-        func retain(_ file: PackageFile?, branch: H3CockpitGraph.Branch, address: H3CockpitFieldAddress) throws {
-            guard branches.contains(branch) else { return }
-            guard let file else { throw StudioError.message("The blocking export lacks its \(branch.rawValue) input.") }
-            let source = "\(scene.id)/\(shot.id)/revision-\(scene.revision)/\(file.path)"
-            try inputs.append(retainTakeInput(
-                package.url.appendingPathComponent(file.path),
-                role: branch.rawValue,
-                slot: branch.rawValue,
-                sourceID: source,
-                socket: address
-            ))
-        }
-        let files = package.manifest.files
-        let variant: PackageFile.Variant = shot.plateID == nil ? .clean : .composition
-        try retain(
-            files.first { $0.role == .guide && $0.position == .first && $0.variant == variant },
-            branch: .startFrame,
-            address: .init(node: "88", input: "image")
-        )
-        try retain(
-            files.first { $0.role == .guide && $0.position == .last && $0.variant == variant },
-            branch: .endFrame,
-            address: .init(node: "90", input: "image")
-        )
-        try retain(
-            files.first { $0.role == .control && $0.variant == .pose },
-            branch: .controlVideo,
-            address: .init(node: "100", input: "video")
-        )
-        return inputs
     }
 
     /// Retains the original computation and verifies referenced bytes without consulting current

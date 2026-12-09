@@ -210,6 +210,32 @@ struct ShotPlanTests {
         #expect(throws: StudioError.self) { try plan.beatFrames(for: shot, graph: .bundled()) }
     }
 
+    @MainActor @Test func removingBlockingOmitsItsMovieAndPreservesAnUneditedLegacyRequest() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Doorway")
+        let shot = scene.shots[0]
+        var plan = ShotPlan(writtenShot: "The door opens.")
+        plan.branches.insert(.controlVideo)
+        let record = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        #expect(!record.request.branches.contains(.controlVideo))
+        #expect(record.inputs.isEmpty)
+        plan.version = 4
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let migrated = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+        #expect(migrated.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
+        try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
+        var edited = migrated
+        edited.setSource(.picture("inputs/frame.png"), for: .first)
+        #expect(!edited.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
+        scene.revision += 1
+        let reopened = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
+        #expect(!reopened.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
+    }
+
     @MainActor @Test func editorPromptFreezesOneTakeAndInspectorSurvivesDraftEdits() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -231,8 +257,10 @@ struct ShotPlanTests {
         let reviewed = try #require(store.currentScene)
         let shot = try #require(store.currentShot)
         var plan = try project.plan(sceneID: scene.id, shot: shot)
-        #expect(plan.branches.isSuperset(of: [.startFrame, .endFrame]))
-        plan.branches.subtract([.startFrame, .endFrame])
+        for endpoint in ShotFrameEndpoint.allCases {
+            #expect(plan.source(for: endpoint) == .blockout)
+            plan.setSource(.none, for: endpoint)
+        }
         plan.fixedSeed = 77
         plan.controls["300.sol_tau"] = .double(1.9)
         plan.controls["50.profile"] = .string("96 GB · RTX PRO 6000")
