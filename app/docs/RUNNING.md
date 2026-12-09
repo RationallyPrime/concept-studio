@@ -603,7 +603,7 @@ scripts/publish-release.sh upload "$tag" "$prepared"
 
 To exercise packaging on a development Mac, run the following from the repository root.
 The bundle checks sign temporary copies ad hoc. The publishing tests use temporary key
-files and local fixtures. The native appcast test needs working macOS Launch Services.
+files and local fixtures, and also run in CI.
 
 ```sh
 scripts/tests/test-build-app.sh
