@@ -119,8 +119,10 @@ struct StudioDiagnosticsTests {
         let payload = FixturePayload()
         let receiver = StudioDiagnostics(since: payload.begin) { telemetry.record($0) }
         receiver.didReceive([payload])
-        // The full suite keeps the main actor busy for many seconds; the wait ends as soon as both arrive.
-        let result = await XCTWaiter.fulfillment(of: [sent], timeout: 60)
+        // The records reach the transport on the main actor, which the full suite keeps busy: on the CI
+        // runner this test has taken 67 to 117 seconds. The wait ends as soon as both arrive, and the
+        // bound stays under the watchdog's five minutes so a lost record fails here, by name.
+        let result = await XCTWaiter.fulfillment(of: [sent], timeout: 240)
         #expect(result == .completed)
         let records = try spy.bodies.dropFirst(start).map { body in
             #expect(body.range(of: Data("private-fixture".utf8)) == nil)

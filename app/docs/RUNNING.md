@@ -8,6 +8,19 @@ The release is signed and notarised for macOS. Open ConceptStudio from Finder an
 Keychain access when asked to connect your saved accounts. Choose **Try the demo** to explore
 the workflow, or **New project…** to start with your own media.
 
+## App updates
+
+Copy ConceptStudio from the disk image into Applications before opening it. In a beta build
+with updates, choose **ConceptStudio → Check for Updates…** to see the latest release and
+its notes. The app also checks daily while it is running. To turn that off, open
+**Accounts & settings → App updates** and switch off **Automatically check for updates each day**.
+You can still check from the app menu. If your copy predates this menu, install the first
+update-enabled disk image by hand.
+
+**Install and Relaunch** asks the app to quit. If a cloud rental is running, the usual quit
+prompt lets you decide what to do with it. Cancel keeps ConceptStudio open and the rental
+running. The update can be retried later.
+
 ## Before you start
 
 New installations and existing users updating to the beta see **Before you start** once.
@@ -25,7 +38,7 @@ cancels outstanding requests. Previously sent reports remain visible locally.
 
 Choose **Try the demo** in Welcome to explore the complete workflow with 24 synthetic
 portraits, prepared captions and simulated cloud services. The demo simulates the model and cloud services, uses no account credentials and incurs no charges.
-To explore it entirely offline, turn beta reports off. Its Demo badge stays visible; Apple Photos import is
+To explore it entirely offline, turn off beta reports and automatic app updates. Its Demo badge stays visible; Apple Photos import is
 disabled. Close the project to return to Welcome and connect your accounts.
 
 1. **Images:** inspect the photographs. Exclude a sample and restore it with **Undo curation**.
@@ -517,9 +530,85 @@ CONCEPTSTUDIO_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
   CONCEPTSTUDIO_NOTARY_PROFILE=<profile> scripts/build-dmg.sh
 ```
 
+Release builds use the UTC build time as `yyyymmddHHMM` for the build number. A locked counter in
+`app/dist/.last-release-build` also handles two builds in one minute or a clock adjustment.
+Keep that file when moving release work to a Mac whose clock might be behind the previous
+build. `CFBundleShortVersionString` continues to come from `Version.txt`.
+
 The build copies the executable and resources into `app/dist/ConceptStudio.app`. It compiles
 `app/Packaging/ConceptStudio.icon` with `xcrun actool`, so Xcode is required in addition to the
 command-line tools.
+
+### Cut a beta release with updates
+
+Use the release Mac and the same Developer ID identity as the previous release. From the
+repository root, resolve the pinned SwiftPM dependency to get Sparkle's signing tools.
+
+```sh
+(cd app && swift package --traits SparkleUpdates resolve)
+tools=app/.build/artifacts/sparkle/Sparkle/bin
+```
+
+**Once, with the owner present**, run the following on that Mac. The first command creates
+the Ed25519 update key in the login Keychain under the ConceptStudio account. The second
+exports its private half to the owner's chosen secure backup location. Keep the private
+backup outside the checkout and release assets. On a replacement release Mac, the owner
+can restore it with `generate_keys --account is.conceptstudio.app -f "$private_backup"`.
+See [Sparkle's key setup and recovery instructions](https://sparkle-project.org/documentation/#eddsa-ed25519-signatures).
+
+```sh
+"$tools/generate_keys" --account is.conceptstudio.app
+# Set private_backup to the owner's secure backup file first.
+(umask 077 && "$tools/generate_keys" --account is.conceptstudio.app -x "${private_backup:?set private_backup}")
+```
+
+For each release, set the existing signing identity and notary profile, then build the app
+and the first-install disk image. The public key lookup below reads the same account used
+by the publishing script. The feed URL is the stable **Latest** asset in this repository.
+
+```sh
+export CONCEPTSTUDIO_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)'
+export CONCEPTSTUDIO_NOTARY_PROFILE='your-notary-profile'
+export CONCEPTSTUDIO_UPDATE_FEED_URL='https://github.com/RationallyPrime/concept-studio/releases/latest/download/appcast.xml'
+export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY="$("$tools/generate_keys" --account is.conceptstudio.app -p)"
+scripts/build-app.sh release --with-sparkle
+scripts/build-dmg.sh
+```
+
+Write short HTML release notes for the build. Use a unique GitHub release tag for each
+update, including rebuilds of the same marketing version. Set `tag` to that tag and
+`notes` to the HTML file, then prepare the assets in a new directory. Keep the matching
+app and dSYM in your release archive. The tag identifies the release URLs; preparation
+can run before the tag or release exists.
+
+```sh
+prepared="app/dist/${tag:?set tag}"
+scripts/publish-release.sh prepare app/dist/ConceptStudio.app "${notes:?set notes}" "$tag" "$prepared"
+```
+
+Inspect `appcast.xml`, `ConceptStudio.zip` and `ConceptStudio.html`. The appcast contains
+the archive's EdDSA signature, byte length and bundle version. It also embeds the HTML
+notes so the update window can display them directly. The download URL points to this
+specific release tag.
+[Sparkle's publishing guide](https://sparkle-project.org/documentation/publishing/)
+
+**When ready to publish**, create a draft GitHub Release in `RationallyPrime/concept-studio`
+for that tag. Attach the notarised disk image for first installs. Run the upload command
+below to attach the three prepared update assets. Then publish the draft as **Latest**.
+GitHub's latest-download URL requires a publicly accessible full release, even for this beta.
+
+```sh
+scripts/publish-release.sh upload "$tag" "$prepared"
+```
+
+To exercise packaging on a development Mac, run the following from the repository root.
+The bundle checks sign temporary copies ad hoc. The publishing tests use temporary key
+files and local fixtures, and also run in CI.
+
+```sh
+scripts/tests/test-build-app.sh
+python3 -m unittest discover -s scripts/tests -p test_publish_release.py -v
+```
 
 ### Build with or without beta reporting
 

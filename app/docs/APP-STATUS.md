@@ -13,6 +13,39 @@ include SeedVR2 restoration and report the services each image can run.
 [Get started](RUNNING.md), explore [captioning](CORE-STATUS.md) and
 [GPU services](../../pod/docs/POD-STATUS.md), or see [published images](../../pod/images/README.md).
 
+## Private beta B1 — Developer ID updates (2026-12-09)
+
+The opt-in Developer ID build (`build-app.sh release --with-sparkle`) uses Sparkle 2.10.1.
+The app menu offers **Check for Updates…**. The standard Sparkle window presents release
+notes and installation. Automatic checks start on and run daily while the app is open.
+**Accounts & settings → App updates** controls the same preference Sparkle uses for
+scheduling. Ordinary debug and unflagged release bundles omit the updater, its plist keys
+and its entitlement. The marketing version still comes from `Version.txt`; a release
+build's number is its UTC build time.
+
+Sparkle requests an ordinary macOS quit on relaunch. The existing quit guard can keep
+the app and rental running, or wait for a requested stop. With B2 reporting enabled, the
+first launch of a higher installed build sends **Update installed** with numeric
+`from_build` and `to_build` fields. This measures a build that actually ran, including a
+manual upgrade. The first launch with reporting establishes the baseline. Same-build
+restarts and downgrades produce no update event.
+[Quit and retry in Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/blob/2.10.1/Documentation/Installation.md)
+
+**Checked.** `scripts/tests/test-build-app.sh` built three real bundles with ad-hoc
+signatures: the flagged release links Sparkle at its bundle-relative run path and its four
+helpers, framework and app verify; the unflagged release and the debug build carry no
+updater code, plist keys or extra entitlement; build numbers rose. The publishing tests ran
+Sparkle's own `generate_appcast` and `sign_update` with a temporary key file: the archive's
+signature verifies and altered bytes are rejected. Swift tests cover two cancelled quit
+requests for one simulated rental and the update report across installed build numbers.
+
+**Not checked.** No update has been installed. Acceptance needs the owner's update key and
+two notarised builds: install the older one from the disk image, publish the newer one,
+check the feed and notes, cancel a relaunch with a rental, then install and reopen. Verify
+Gatekeeper on the app and disk image, sandbox identity, recent project bookmarks and access
+to existing Keychain items after the update.
+[Release instructions](RUNNING.md#cut-a-beta-release-with-updates)
+
 ## Private beta B2 — anonymous Mac reports (worktree, 2026-12-09)
 
 The app offers one sharing choice on first launch and in Settings. It starts on for the beta.

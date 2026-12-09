@@ -77,6 +77,7 @@ struct ConceptStudioApp: App {
                     .keyboardShortcut("w", modifiers: [.command, .shift])
                     .disabled(!session.hasOpenFolder)
             }
+            AppUpdateCommands()
             JourneyCommands(session: session)
             ShotsUndoCommands(session: session)
             CommandGroup(replacing: .help) {

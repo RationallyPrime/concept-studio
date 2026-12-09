@@ -4,7 +4,7 @@ import Foundation
 /// Only numbers and a known chip family survive persistence of a clean-quit receipt.
 struct TelemetryContext: Codable, Sendable {
     private let version: [UInt]
-    private let build: UInt
+    let build: Int
     private let system: [UInt]
     private let chip: Chip
 
@@ -26,22 +26,22 @@ struct TelemetryContext: Codable, Sendable {
         }
     }
 
-    static let current: Self = {
+    static let current = Self(bundle: .main)
+
+    init(bundle: Bundle) {
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        return Self(
-            version: StudioVersion.marketing.split(separator: ".").compactMap { UInt($0) },
-            build: UInt(build ?? "") ?? 1,
-            system: [os.majorVersion, os.minorVersion, os.patchVersion].map { UInt($0) },
-            chip: .current()
-        )
-    }()
+        let buildString = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        version = StudioVersion.marketing.split(separator: ".").compactMap { UInt($0) }
+        build = Int(clamping: UInt(buildString ?? "") ?? 1)
+        system = [os.majorVersion, os.minorVersion, os.patchVersion].map { UInt($0) }
+        chip = .current()
+    }
 
     func fields(install: UUID?, session: UUID?) -> [TelemetryAttribute] {
         [
             .init("service.name", "app name", .text("concept-studio-app")),
             .init("service.version", "app version", .text(version.map { String($0) }.joined(separator: "."))),
-            .init("app.build", "build number", .number(Int(clamping: build))),
+            .init("app.build", "build number", .number(build)),
             .init("os.version", "macOS version", .text(system.map { String($0) }.joined(separator: "."))),
             .init("chip_family", "chip family", .text(chip.rawValue)),
             .init("install_id", "resettable install ID", install.map { .text($0.uuidString) }),

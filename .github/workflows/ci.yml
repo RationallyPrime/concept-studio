@@ -46,6 +46,8 @@ jobs:
       - run: swift build --build-tests
       - name: swift test (sampled and killed if it hangs for 5 minutes)
         run: ../.github/scripts/swift-test-watchdog.sh
+      # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key.
+      - run: python3 -m unittest discover -s ../scripts/tests -p test_publish_release.py -v
       - run: swift build --build-tests --package-path PrevisCore
       - name: swift test PrevisCore (standalone package, same watchdog)
         run: ../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore

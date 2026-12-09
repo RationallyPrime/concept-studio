@@ -61,6 +61,7 @@ struct StudioSettingsView: View {
                     )
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     Divider()
+                    AppUpdateSettings()
                     TelemetrySettingsSection(telemetry: StudioTelemetry.shared)
                     Divider()
                     captioningAccounts

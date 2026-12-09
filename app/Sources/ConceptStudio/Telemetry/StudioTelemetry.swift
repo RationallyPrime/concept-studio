@@ -5,6 +5,7 @@ import Observation
 final class StudioTelemetry {
     static let shared = StudioTelemetry(preferences: .standard, transport: LogfireTransport.configured())
 
+    private let context: TelemetryContext
     private let preferences: UserDefaults
     private let transport: (any ReportTransport)?
     private(set) var sharingEnabled: Bool
@@ -30,12 +31,17 @@ final class StudioTelemetry {
         static let continued = "betaReports.continued"
         static let since = "betaReports.consentSince"
         static let active = "betaReports.launchActive"
+        static let build = "betaReports.lastBuild"
         static let quit = "betaReports.lastQuit"
         static let install = "betaReports.installID"
         static let history = "betaReports.recentBodies"
     }
 
-    init(preferences: UserDefaults, transport: (any ReportTransport)?, diagnosticsEnabled: Bool = true) {
+    init(
+        preferences: UserDefaults, transport: (any ReportTransport)?,
+        diagnosticsEnabled: Bool = true, context: TelemetryContext = .current
+    ) {
+        self.context = context
         self.preferences = preferences
         self.transport = transport
         self.diagnosticsEnabled = diagnosticsEnabled
@@ -53,7 +59,7 @@ final class StudioTelemetry {
         started = .now
         if let active = preferences.object(forKey: Key.active) as? Bool { previousExit = active ? .unclean : .clean }
         if transport == nil || !hasContinued || !sharingEnabled {
-            forgetExit()
+            clearLaunchHistory()
         }
         startReporting()
     }
@@ -73,7 +79,7 @@ final class StudioTelemetry {
             let quit = CleanQuit(
                 install: installID,
                 session: sessionID,
-                context: .current,
+                context: context,
                 time: OTLPReport.now,
                 seconds: Int(started.duration(to: .now).components.seconds)
             )
@@ -124,12 +130,17 @@ final class StudioTelemetry {
                 send(try? report.body(), id: UUID(), diagnostic: false)
             }
         }
+        let previousBuild = preferences.object(forKey: Key.build) as? Int
         registerDiagnostics()
         record(.launch(previousExit))
+        if let previousBuild, context.build > previousBuild {
+            record(.updateInstalled(from: previousBuild, to: context.build))
+        }
     }
 
     private func registerDiagnostics() {
         guard hasContinued, sharingEnabled, launchedAt != nil, transport != nil else { return }
+        preferences.set(context.build, forKey: Key.build)
         preferences.set(true, forKey: Key.active)
         preferences.set(installID.uuidString, forKey: Key.install)
         let since = preferences.object(forKey: Key.since) as? Date ?? Date()
@@ -148,7 +159,7 @@ final class StudioTelemetry {
         consentID = UUID()
         diagnostics?.stop()
         diagnostics = nil
-        forgetExit()
+        clearLaunchHistory()
         preferences.removeObject(forKey: Key.since)
         for cancel in pending.values {
             cancel()
@@ -156,15 +167,16 @@ final class StudioTelemetry {
         pending.removeAll()
     }
 
-    private func forgetExit() {
+    private func clearLaunchHistory() {
         previousExit = nil
+        preferences.removeObject(forKey: Key.build)
         preferences.removeObject(forKey: Key.active)
         preferences.removeObject(forKey: Key.quit)
     }
 
     func record(_ event: TelemetryEvent) {
         guard hasContinued, sharingEnabled, started != nil, transport != nil else { return }
-        let report = OTLPReport(event, install: installID, session: sessionID)
+        let report = OTLPReport(event, install: installID, session: sessionID, context: context)
         let id = UUID()
         if report.kind.isDiagnostic {
             let epoch = consentID

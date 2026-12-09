@@ -1,0 +1,124 @@
+#!/bin/bash
+# Exercise the real compiler, packager and codesign. Only the Developer ID identity and
+# timestamp are substituted. No working-tree dist bundle or login Keychain is touched.
+set -euo pipefail
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/scripts" "$tmp/bin" "$tmp/app"
+cp "$repo/scripts/build-app.sh" "$tmp/scripts"
+for input in Sources Packaging ConceptStudio.entitlements; do
+    ln -s "$repo/app/$input" "$tmp/app/$input"
+done
+export TEST_APP_PACKAGE="$repo/app" TEST_SWIFT="$(command -v swift)"
+export CONCEPTSTUDIO_SIGNING_IDENTITY="Developer ID Application: Local packaging test"
+unset CONCEPTSTUDIO_NOTARY_PROFILE CONCEPTSTUDIO_TELEMETRY_ENDPOINT CONCEPTSTUDIO_TELEMETRY_TOKEN
+cat > "$tmp/bin/security" <<'MOCK'
+#!/bin/bash
+[ "$1" = find-identity ] || exit 1
+echo "1) \"$CONCEPTSTUDIO_SIGNING_IDENTITY\""
+MOCK
+cat > "$tmp/bin/codesign" <<'MOCK'
+#!/bin/bash
+set -eu
+args=()
+for arg in "$@"; do
+    case "$arg" in
+        "$CONCEPTSTUDIO_SIGNING_IDENTITY") args+=(-) ;;
+        --timestamp) args+=(--timestamp=none) ;;
+        *) args+=("$arg") ;;
+    esac
+done
+exec /usr/bin/codesign "${args[@]}"
+MOCK
+cat > "$tmp/bin/swift" <<'MOCK'
+#!/bin/bash
+# Another packager must be unable to acquire the output lock even before compilation.
+# Use a separate open file description; an inherited fd would share this build's lock.
+python3 - <<'PYLOCK' || exit 1
+import fcntl
+from pathlib import Path
+
+with Path("dist/.build-app.lock").open("a") as contender:
+    try:
+        fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pass
+    else:
+        raise SystemExit("SwiftPM entered without exclusive ownership of packaging output")
+PYLOCK
+subcommand="$1"
+shift
+exec "$TEST_SWIFT" "$subcommand" --package-path "$TEST_APP_PACKAGE" "$@"
+MOCK
+chmod +x "$tmp/bin/"*
+export PATH="$tmp/bin:$PATH"
+build="$tmp/scripts/build-app.sh"
+bundle="$tmp/app/dist/ConceptStudio.app"
+exe="$bundle/Contents/MacOS/ConceptStudio"
+plist="$bundle/Contents/Info.plist"
+unset CONCEPTSTUDIO_UPDATE_FEED_URL CONCEPTSTUDIO_UPDATE_PUBLIC_KEY
+if "$build" release --with-sparkle 2>"$tmp/error"; then exit 1; fi
+grep -q CONCEPTSTUDIO_UPDATE_FEED_URL "$tmp/error"
+export CONCEPTSTUDIO_UPDATE_FEED_URL=https://example.invalid/appcast.xml
+if "$build" release --with-sparkle 2>"$tmp/error"; then exit 1; fi
+grep -q CONCEPTSTUDIO_UPDATE_PUBLIC_KEY "$tmp/error"
+# A public value for packaging only. No signing key is created or used.
+export CONCEPTSTUDIO_UPDATE_PUBLIC_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+"$build" release --with-sparkle
+framework="$bundle/Contents/Frameworks/Sparkle.framework"
+[ -L "$framework/Sparkle" ] && [ -L "$framework/Versions/Current" ] || exit 1
+otool -L "$exe" > "$tmp/linked"
+grep -q '@rpath/Sparkle.framework/' "$tmp/linked"
+otool -l "$exe" > "$tmp/load"
+grep -Fq 'path @executable_path/../Frameworks ' "$tmp/load"
+codesign --verify --strict "$framework"
+codesign -d --entitlements - --xml "$bundle" > "$tmp/entitlements" 2>/dev/null
+python3 - "$plist" "$tmp/entitlements" "$repo/app/ConceptStudio.entitlements" <<'PYTHON'
+import os
+from pathlib import Path
+import plistlib
+import sys
+
+info, actual, base = [plistlib.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
+assert {k: v for k, v in info.items() if k.startswith("SU")} == {
+    "SUFeedURL": os.environ["CONCEPTSTUDIO_UPDATE_FEED_URL"],
+    "SUPublicEDKey": os.environ["CONCEPTSTUDIO_UPDATE_PUBLIC_KEY"],
+    "SUEnableAutomaticChecks": True, "SUEnableInstallerLauncherService": True,
+}
+base["com.apple.security.temporary-exception.mach-lookup.global-name"] = [
+    "is.conceptstudio.app-spks", "is.conceptstudio.app-spki",
+]
+assert actual == base, actual
+PYTHON
+before="$(plutil -extract CFBundleVersion raw "$plist")"
+marketing="$(plutil -extract CFBundleShortVersionString raw "$plist")"
+
+check_off() {
+    otool -L "$exe" > "$tmp/linked"
+    if grep -iq Sparkle.framework "$tmp/linked"; then exit 1; fi
+    # Compiled UI text and ObjC references catch accidentally shipped updater code even
+    # when a change removes the framework from the link command.
+    if LC_ALL=C grep -aEq 'Check for Updates…|Automatically check for updates each day|SPUStandardUpdaterController' "$exe"; then
+        exit 1
+    fi
+    if find "$bundle" -iname '*sparkle*' | grep .; then exit 1; fi
+    codesign -d --entitlements - --xml "$bundle" > "$tmp/entitlements" 2>/dev/null
+    python3 - "$plist" "$tmp/entitlements" "$repo/app/ConceptStudio.entitlements" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+info, actual, base = [plistlib.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
+assert not any(key.startswith("SU") for key in info), info.keys()
+assert actual == base, actual
+PY
+}
+"$build" release
+check_off
+after="$(plutil -extract CFBundleVersion raw "$plist")"
+[ "$after" -gt "$before" ]
+[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$marketing" ]
+"$build" debug
+check_off
+echo "Verified missing feed and key, enabled release, flag-off release and debug bundles; build $before -> $after."

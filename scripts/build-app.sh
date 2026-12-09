@@ -2,7 +2,21 @@
 set -euo pipefail
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 configuration="${1:-debug}"
-case "$configuration" in debug|release) ;; *) echo "Use debug or release." >&2; exit 2 ;; esac
+if [ "$#" -gt 2 ]; then
+    echo "Usage: $0 [debug|release [--with-sparkle]]" >&2; exit 2
+fi
+sparkle=false
+build_args=(-c "$configuration")
+case "$configuration/${2:-}" in
+    debug/|release/) ;;
+    release/--with-sparkle)
+        sparkle=true
+        : "${CONCEPTSTUDIO_UPDATE_FEED_URL:?Set CONCEPTSTUDIO_UPDATE_FEED_URL to the HTTPS appcast URL.}"
+        : "${CONCEPTSTUDIO_UPDATE_PUBLIC_KEY:?Set CONCEPTSTUDIO_UPDATE_PUBLIC_KEY to the public EdDSA update key.}"
+        build_args+=(--traits SparkleUpdates -Xlinker -rpath -Xlinker '@executable_path/../Frameworks')
+        ;;
+    *) echo "Usage: $0 [debug|release [--with-sparkle]] (updates require Developer ID release)" >&2; exit 2 ;;
+esac
 signing_identity="${CONCEPTSTUDIO_SIGNING_IDENTITY:-}"
 notary_profile="${CONCEPTSTUDIO_NOTARY_PROFILE:-}"
 if [ "$configuration" = debug ] && [ -z "$signing_identity" ]; then
@@ -24,9 +38,18 @@ if [ "$configuration" = release ]; then
     fi
 fi
 cd "$repo_dir/app"
-swift build -c "$configuration" --product ConceptStudio
-bin_dir="$(swift build -c "$configuration" --show-bin-path)"
-bundle="$repo_dir/app/dist/ConceptStudio.app"
+dist="$repo_dir/app/dist"
+mkdir -p "$dist"
+# Both release variants use SwiftPM's same product path. Hold its bytes and the matching
+# dSYM stable until the finished app replaces the previous output. The shell owns fd 9.
+exec 9>"$dist/.build-app.lock"
+python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+swift build "${build_args[@]}" --product ConceptStudio
+bin_dir="$(swift build "${build_args[@]}" --show-bin-path)"
+# Assemble from scratch so a previous Developer ID build can never leak helpers into another build.
+stage="$(mktemp -d "$dist/.build-app.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+bundle="$stage/ConceptStudio.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$bin_dir/ConceptStudio" "$bundle/Contents/MacOS/ConceptStudio"
 if [ "$configuration" = release ]; then
@@ -40,12 +63,12 @@ done
 # The icon is an Icon Composer file (artwork from scripts/make-app-icon.py). actool compiles it into
 # Assets.car, which current macOS shows full size; an old-style .icns alone is shrunk onto a grey
 # plate there. The committed ConceptStudio.icns is actool's fallback for older systems.
-icon_build="$(mktemp -d)"
+icon_build="$stage/icon"
+mkdir "$icon_build"
 xcrun actool "$repo_dir/app/Packaging/ConceptStudio.icon" --compile "$icon_build" --platform macosx \
     --minimum-deployment-target 15.0 --app-icon ConceptStudio \
     --output-partial-info-plist "$icon_build/icon.plist" --output-format human-readable-text > /dev/null
 cp "$icon_build/Assets.car" "$bundle/Contents/Resources/Assets.car"
-rm -rf "$icon_build"
 cp "$repo_dir/app/Packaging/ConceptStudio.icns" "$bundle/Contents/Resources/ConceptStudio.icns"
 app_version="$(cat Sources/ConceptStudio/Resources/Version.txt)"
 cat > "$bundle/Contents/Info.plist" <<PLIST
@@ -74,28 +97,76 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>NSPhotoLibraryUsageDescription</key><string>Browse your Photos library, match faces on this Mac, and import the photos and clips you select.</string>
 </dict></plist>
 PLIST
-# Read the optional pair from the environment inside the plist writer. The write
-# token never becomes a command argument, shell trace, or unescaped XML fragment.
-python3 - "$bundle/Contents/Info.plist" <<'PY'
+entitlements="$repo_dir/app/ConceptStudio.entitlements"
+if "$sparkle"; then
+    entitlements="$stage/app.entitlements"
+    cp "$repo_dir/app/ConceptStudio.entitlements" "$entitlements"
+fi
+# Read build-machine settings inside the writer. The telemetry token never enters argv or shell traces.
+python3 - "$bundle/Contents/Info.plist" "$entitlements" "$configuration" "$sparkle" "$dist" <<'PYTHON'
+import base64
+import binascii
 import os
+from pathlib import Path
 import plistlib
 import sys
+import time
+from urllib.parse import urlsplit
 
+info_path, entitlements_path = map(Path, sys.argv[1:3])
+info = plistlib.loads(info_path.read_bytes())
 endpoint = os.environ.get("CONCEPTSTUDIO_TELEMETRY_ENDPOINT")
 token = os.environ.get("CONCEPTSTUDIO_TELEMETRY_TOKEN")
 if endpoint and token:
-    with open(sys.argv[1], "rb") as source:
-        info = plistlib.load(source)
     info["ConceptStudioTelemetryEndpoint"] = endpoint
     info["ConceptStudioTelemetryToken"] = token
-    with open(sys.argv[1], "wb") as destination:
-        plistlib.dump(info, destination, sort_keys=False)
-PY
+
+if sys.argv[4] == "true":
+    feed_url = os.environ["CONCEPTSTUDIO_UPDATE_FEED_URL"]
+    if urlsplit(feed_url).scheme != "https" or not urlsplit(feed_url).hostname:
+        sys.exit("CONCEPTSTUDIO_UPDATE_FEED_URL must be an absolute HTTPS URL.")
+    key = os.environ["CONCEPTSTUDIO_UPDATE_PUBLIC_KEY"]
+    try:
+        public_key = base64.b64decode(key, validate=True)
+    except (binascii.Error, ValueError):
+        public_key = b""
+    if len(public_key) != 32:
+        sys.exit("CONCEPTSTUDIO_UPDATE_PUBLIC_KEY must be a base64-encoded 32-byte EdDSA public key.")
+    info.update(SUFeedURL=feed_url, SUPublicEDKey=key, SUEnableInstallerLauncherService=True,
+                SUEnableAutomaticChecks=True)
+    entitlements = plistlib.loads(entitlements_path.read_bytes())
+    bundle_id = info["CFBundleIdentifier"]
+    entitlements["com.apple.security.temporary-exception.mach-lookup.global-name"] = [
+        bundle_id + "-spks", bundle_id + "-spki"
+    ]
+    entitlements_path.write_bytes(plistlib.dumps(entitlements, sort_keys=False))
+
+if sys.argv[3] == "release":
+    # The UTC build time as yyyymmddHHMM reads as a date in a report and rises across fresh
+    # checkouts. The local floor covers two builds in one minute and a clock that steps back.
+    sequence = Path(sys.argv[5]) / ".last-release-build"
+    last = int(sequence.read_text()) if sequence.exists() else 0
+    build = str(max(int(time.strftime("%Y%m%d%H%M", time.gmtime())), last + 1))
+    sequence.write_text(build)
+    info["CFBundleVersion"] = build
+info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
+PYTHON
 if [ -n "$signing_identity" ]; then
     timestamp="--timestamp"
     [ "$configuration" = debug ] && timestamp="--timestamp=none"
-    codesign --force --sign "$signing_identity" --options runtime "$timestamp" \
-        --entitlements "$repo_dir/app/ConceptStudio.entitlements" "$bundle"
+    sign=(codesign --force --sign "$signing_identity" --options runtime "$timestamp")
+    if "$sparkle"; then
+        framework="$bundle/Contents/Frameworks/Sparkle.framework"
+        mkdir -p "$bundle/Contents/Frameworks"
+        ditto "$bin_dir/Sparkle.framework" "$framework"
+        nested="$framework/Versions/Current"
+        "${sign[@]}" "$nested/XPCServices/Installer.xpc"
+        "${sign[@]}" --preserve-metadata=entitlements "$nested/XPCServices/Downloader.xpc"
+        "${sign[@]}" "$nested/Autoupdate"
+        "${sign[@]}" "$nested/Updater.app"
+        "${sign[@]}" "$framework"
+    fi
+    "${sign[@]}" --entitlements "$entitlements" "$bundle"
     codesign --verify --strict --verbose=2 "$bundle"
     if ! codesign -d --entitlements - --xml "$bundle" 2>/dev/null | grep -q "com.apple.security.app-sandbox"; then
         echo "The signed app does not carry the sandbox entitlement." >&2
@@ -105,7 +176,7 @@ fi
 if [ "$configuration" = release ] && [ -n "$notary_profile" ]; then
     # notarytool reads the Apple ID and app-specific password stored once with
     # `xcrun notarytool store-credentials <profile>`; nothing secret passes through this script.
-    archive="$repo_dir/app/dist/ConceptStudio-notarize.zip"
+    archive="$stage/ConceptStudio-notarize.zip"
     ditto -c -k --keepParent "$bundle" "$archive"
     xcrun notarytool submit "$archive" --keychain-profile "$notary_profile" --wait
     rm -f "$archive"
@@ -114,4 +185,11 @@ if [ "$configuration" = release ] && [ -n "$notary_profile" ]; then
 elif [ "$configuration" = release ]; then
     echo "warning: CONCEPTSTUDIO_NOTARY_PROFILE is not set; the release build is signed but not notarized." >&2
 fi
-echo "$bundle"
+# Publish locally only after all requested signing and notarisation steps succeed.
+rm -rf "$dist/ConceptStudio.app"
+mv "$bundle" "$dist/ConceptStudio.app"
+if [ "$configuration" = release ]; then
+    rm -rf "$dist/ConceptStudio.app.dSYM"
+    mv "$bundle.dSYM" "$dist/ConceptStudio.app.dSYM"
+fi
+echo "$dist/ConceptStudio.app"

@@ -181,6 +181,51 @@ struct StudioTelemetryTests {
         #expect(StudioTelemetry(preferences: suite.defaults, transport: nil).recentBodies == next.recentBodies)
     }
 
+    @Test func higherInstalledBundleReportsOnceWithinAConsentingInterval() throws {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spy = ReportSpy()
+
+        func launch(build: Int) throws -> StudioTelemetry {
+            let app = root.appendingPathComponent("\(UUID()).app")
+            let contents = app.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(
+                fromPropertyList: ["CFBundleVersion": String(build), "CFBundlePackageType": "APPL"],
+                format: .xml, options: 0
+            ).write(to: contents.appendingPathComponent("Info.plist"))
+            let bundle = try #require(Bundle(url: app))
+            let reports = StudioTelemetry(
+                preferences: suite.defaults, transport: spy, diagnosticsEnabled: false,
+                context: TelemetryContext(bundle: bundle)
+            )
+            reports.launch()
+            return reports
+        }
+
+        let first = try launch(build: 202_612_090_101)
+        first.continueFromSheet()
+        _ = try launch(build: 202_612_090_102)
+        let same = try launch(build: 202_612_090_102)
+        same.setSharing(false)
+        let off = try launch(build: 202_612_090_103)
+        off.setSharing(true)
+        _ = try launch(build: 202_612_090_103)
+        _ = try launch(build: 202_612_090_101)
+        let updates = try spans(spy).filter { $0.name == "Update installed" }
+        #expect(updates.count == 1)
+        let fields = try #require(updates.first).attributes
+        for (key, value) in [
+            ("from_build", "202612090101"),
+            ("to_build", "202612090102"),
+            ("app.build", "202612090102"),
+        ] {
+            #expect(fields.first { $0.key == key }?.value == ["intValue": .string(value)])
+        }
+    }
+
     @Test func abruptExitCleanQuitAndIdentityAcrossLaunches() throws {
         let suite = IsolatedDefaults()
         defer { suite.remove() }
