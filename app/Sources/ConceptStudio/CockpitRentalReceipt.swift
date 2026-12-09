@@ -103,7 +103,7 @@ extension CockpitPodRental {
             : "Idle stop after " + String(policy.idleMinutes) + " min."
         let limits = "GPU cap " + StudioMoney.format(limit) + " · " + idle
         if let id = receipt.id, lastGuardStatus?.isArmed(for: id, protection: policy, now: clock()) == true {
-            return limits + " The pod enforces both limits while the Mac is offline."
+            return limits + " The pod has confirmed these settings and can request a stop while the Mac is offline."
         }
         if receipt.guardInstalled == true {
             return limits + " Waiting for the pod to confirm protection. "

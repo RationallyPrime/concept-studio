@@ -147,6 +147,9 @@ struct ComputeView: View {
                 if let policy = status.idlePolicy { LabeledContent("Idle stop", value: policy) }
                 LabeledContent("This month", value: monthSpend)
                 retainedStorage
+                Text(ComputePresentation.spendingNotice)
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     if session.compute.rental.mayBeBilling { session.showRenderQuote = true } else {
                         openLimits = true

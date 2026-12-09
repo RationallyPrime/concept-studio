@@ -187,26 +187,11 @@ extension GPUWorkspace {
         return options
     }
 
-    /// What the picker tells the person about the selected model before they train it.
-    struct TrainingModelDisclosure: Equatable {
-        let notice: String
-        let licenseName: String
-        let licenseURL: String
-        let download: String
-    }
-
-    /// The selected model's licence notice and the size of its first download, for a model whose notice is on.
-    /// Nil for the others, which lay out as a bare picker.
-    var trainingModelDisclosure: TrainingModelDisclosure? {
-        guard let row = exactModelRow, row.license.showNotice else { return nil }
-        return TrainingModelDisclosure(
-            notice: row.license.notice, licenseName: row.license.name, licenseURL: row.license.url,
-            download: row.recipeStatus == .unverified
-                ? "Repository files total about \(String(format: "%.1f", row.source.firstDownloadGB)) GB. "
-                + row.source.downloadNote
-                : "The first run downloads about \(String(format: "%.1f", row.source.firstDownloadGB)) GB "
-                + "of model files to the cloud GPU."
-        )
+    /// A known model keeps its licence even when typed into the custom starting-model field.
+    var selectedLicenceRow: ModelRow? {
+        if let exactModelRow { return exactModelRow }
+        guard let row = modelTable.row(modelRef: baseModel), row.firstUseLicence != nil else { return nil }
+        return row
     }
 
     /// Why a comparison cannot use `frames` for this run, or nil when it can. A model without preview

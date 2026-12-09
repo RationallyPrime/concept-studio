@@ -1,5 +1,5 @@
 {
-  "originHash" : "466ec0f6257665112c4732d3da2016b9d01868cb018d7c941e1e3ce7d3656db3",
+  "originHash" : "7543c4c03b7279a2ced36ef0f10e602d53a4bb6c8385482f211c0f75f7172bb3",
   "pins" : [
     {
       "identity" : "onnxruntime-swift-package-manager",
@@ -7,15 +7,6 @@
       "location" : "https://github.com/tryAGI/onnxruntime-swift-package-manager.git",
       "state" : {
         "revision" : "39ec45a96a53b3cacbef38a6fbf0fb27fa6d5369"
-      }
-    },
-    {
-      "identity" : "sparkle",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sparkle-project/Sparkle.git",
-      "state" : {
-        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
-        "version" : "2.10.1"
       }
     },
     {

@@ -274,6 +274,9 @@ extension MediaEditorView {
                 ForEach(VideoTrainingFormat.allCases) { Text($0.title).tag($0) }
             }
             .help("Choose the diffusion model that will learn this segment; its supported durations differ.")
+            if let licence = session.gpu.modelTable.row(forProfile: format.rawValue).firstUseLicence {
+                ModelLicenceNotice(licence: licence)
+            }
             Text(format.editorIntro)
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
             if session.project?.job.profile != format.rawValue {

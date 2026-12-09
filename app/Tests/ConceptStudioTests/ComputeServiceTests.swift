@@ -190,6 +190,75 @@ struct ComputeServiceTests {
         #expect(await fixture.wire.creates == 0)
     }
 
+    @Test func firstTrainingStartUsesTheSelectedModelsOwnNotice() async throws {
+        let fixture = try fixture()
+        let gpu = fixture.compute.gpu
+        var presented: [ModelRow.License] = []
+        var answers = [false, true, false, true].makeIterator() // Cancel, then continue for each model.
+        fixture.compute.presentLicenceNotice = { presented.append($0); return answers.next() ?? false }
+
+        for id in ["minimax-h3", "minimax-h3-image"] {
+            let row = try #require(gpu.modelTable.row(id: id))
+            gpu.chooseTrainingModel(row.modelRef)
+            gpu.failure = nil
+            await gpu.train(datasetRepo: "dataset")
+            #expect(presented.last == row.license)
+            #expect(gpu.failure == nil && fixture.compute.jobs.records.isEmpty)
+
+            await gpu.train(datasetRepo: "dataset")
+            #expect(gpu.failure != nil) // Only now did the run reach its missing-pod check.
+            let count = presented.count
+            await gpu.train(datasetRepo: "dataset")
+            #expect(presented.count == count)
+        }
+        #expect(presented.count == 4)
+        gpu.chooseTrainingModel(gpu.modelTable.defaultRow.modelRef)
+        await gpu.train(datasetRepo: "dataset")
+        #expect(presented.count == 4)
+    }
+
+    @Test func referenceBuildShowsVideoLicenceOnAnUnrelatedTrainingModelBeforeQueueOrUpload() async throws {
+        let fixture = try fixture()
+        let gpu = fixture.compute.gpu
+        let h3 = try #require(gpu.modelTable.nativeRecipeRow(.minimaxH3))
+        gpu.chooseTrainingModel(gpu.modelTable.defaultRow.modelRef)
+        let folder = temporaryTestDirectory("reference-notice")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let input = folder.appendingPathComponent("reference.png")
+        try Data([0]).write(to: input)
+        let request = ReferenceAssetBuildRequest(
+            slug: "wardrobe", name: "Wardrobe", trigger: nil, config: ConceptReferenceConfig(role: .outfit),
+            visualInputs: [.init(sampleID: "picture", fileURL: input, kind: .image)], audioInput: nil
+        )
+        var presented: [ModelRow.License] = []
+        fixture.compute.presentLicenceNotice = { presented.append($0); return false }
+        await #expect(throws: CancellationError.self) {
+            _ = try await gpu.buildReferenceAsset(request, in: folder) { _ in }
+        }
+        #expect(presented == [h3.license] && fixture.compute.jobs.records.isEmpty)
+    }
+
+    @Test func renderRentalNeedsItsOwnNoticeBeforeOfferingEvenAQueuedSwap() async throws {
+        let fixture = try await ready()
+        let gpu = fixture.compute.gpu
+        let row = try #require(gpu.modelTable.nativeRecipeRow(.minimaxH3))
+        var answers = [true, false, true].makeIterator() // Continue training; cancel, then continue rendering.
+        var presented: [ModelRow.License] = []
+        fixture.compute.presentLicenceNotice = { presented.append($0); return answers.next() ?? false }
+        gpu.chooseTrainingModel(row.modelRef)
+        await gpu.rent()
+        await fixture.compute.renderStart(fixture.quote, resume: false, confirmSwapOnly: true)
+        #expect(fixture.compute.swap == nil && presented == [row.license, row.license])
+        #expect(await fixture.wire.events.isEmpty)
+        await fixture.compute.rental.rent(fixture.quote)
+        try #require(fixture.compute.swap != nil)
+        fixture.compute.keepCurrentPod()
+        await fixture.compute.rental.rent(fixture.quote)
+        #expect(presented.count == 3 && fixture.compute.swap != nil)
+        #expect(await fixture.wire.events.isEmpty)
+    }
+
     private func saved(_ id: String, status: String) -> SavedPod {
         SavedPod(
             pod: RentedPod(id: id, status: status, cost: 1, gpu: .init(count: 1), name: "ConceptStudio-" + id),

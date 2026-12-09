@@ -17,7 +17,12 @@ enum ConceptStudioLaunch {
 }
 
 struct ConceptStudioApp: App {
-    @State private var session = StudioSession()
+    @State private var session: StudioSession = {
+        let session = StudioSession()
+        session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
+        return session
+    }()
+
     @State private var showNewHub = false
     @FocusedValue(\.captionSaveAction) private var captionSaveAction
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var delegate
@@ -31,12 +36,12 @@ struct ConceptStudioApp: App {
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
             .sheet(
                 isPresented: Binding(
-                    get: { !StudioTelemetry.shared.hasContinued && !session.leavingFirstLaunch }, set: { _ in }
+                    get: { session.showsBeforeYouStart }, set: { _ in }
                 ),
                 // macOS refuses to quit an app whose window still carries a sheet.
                 onDismiss: { if session.leavingFirstLaunch { NSApplication.shared.terminate(nil) } },
                 content: {
-                    BeforeYouStartSheet(telemetry: StudioTelemetry.shared) { session.leavingFirstLaunch = true }
+                    BeforeYouStartSheet(telemetry: session.telemetry) { session.leavingFirstLaunch = true }
                         .interactiveDismissDisabled()
                 }
             )
@@ -105,6 +110,10 @@ struct ConceptStudioApp: App {
 
 @MainActor
 extension StudioSession {
+    var showsBeforeYouStart: Bool {
+        !telemetry.hasAcceptedTerms && !leavingFirstLaunch
+    }
+
     func next() {
         goForward()
     }

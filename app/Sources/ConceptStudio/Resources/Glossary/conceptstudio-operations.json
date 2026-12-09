@@ -176,7 +176,7 @@
       "Rented GPU",
       "Cloud GPUs"
     ],
-    "plain_language": "A graphics processor in a data centre that you rent by the hour to train your model. ConceptStudio rents it from RunPod, starts it for you, and stops it when it sits idle or reaches your spending limit. RunPod calls it a pod.",
+    "plain_language": "A graphics processor in a data centre that you rent by the hour to train your model. ConceptStudio rents it from RunPod, starts it for you, and tries to stop it when it sits idle or reaches your spending limit. RunPod calls it a pod.",
     "good_stuff": "A RunPod pod running ConceptStudio's container image on one or more GPUs. RunPod bills it to your RunPod account while it runs. Its graphics memory, separate from your Mac's RAM, decides which models it can train. Stopping keeps its disk and any saved storage; removing it deletes its own disk. Saved storage stays, and is billed, until you delete it in RunPod.",
     "related_terms": [
       "gpu",
@@ -229,7 +229,7 @@
     "section_id": "using-conceptstudio",
     "aliases": [],
     "plain_language": "The spending limit you set for a cloud GPU or an individual training run.",
-    "good_stuff": "A GPU spending cap. The cloud GPU's limit covers the whole rental; a training run's limit covers preparation, transfer and that run's continuations. Reaching either stops the cloud GPU. Estimates exclude separately billed storage, and checks require this Mac awake with the app open.",
+    "good_stuff": "A GPU spending cap. The cloud GPU's limit covers the whole rental; a training run's limit covers preparation, transfer and that run's continuations. ConceptStudio tries to stop the GPU at whichever cap it reaches first. Estimates exclude separately billed storage.",
     "related_terms": [
       "cloud-gpu",
       "training-run"

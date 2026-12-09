@@ -59,6 +59,9 @@ struct CockpitPodRentalSheet: View {
                 Link("RunPod console", destination: URL(string: "https://www.runpod.io/console/pods")!)
                     .foregroundStyle(StudioStyle.accent)
             }
+            if let licence = ModelTable.shared.nativeRecipeRow(.minimaxH3)?.firstUseLicence {
+                DisclosureGroup("Model licence") { ModelLicenceNotice(licence: licence) }
+            }
             if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
@@ -127,7 +130,7 @@ struct CockpitPodRentalSheet: View {
                         .keepsRunningWhenIdle ? "Keep running when idle. " :
                         "Idle stop after \(quoted.idleMinutes) minutes. ")
                     + "GPU billing starts during boot. "
-                    + "RunPod bills storage separately, including while stopped."
+                    + "RunPod bills storage separately, including while stopped. " + ComputePresentation.spendingNotice
             )
         }
         .alert("Stop the H3 pod?", isPresented: $confirmingStop) {

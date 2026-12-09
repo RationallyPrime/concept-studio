@@ -19,7 +19,7 @@ extension GPUWorkspace {
         let count = (selectedReportGroup?.prompts.count ?? 0) * (selectedReportGroup?.seeds.count ?? 1) * 2
         let rate = regularizationHourlyRate.map { " GPU time is billed at \(StudioMoney.format($0))/hour." } ?? ""
         return "\(count) renders and \(count) GPU prompt judgments share this run's \(StudioMoney.format(runBudget)) "
-            + "spending limit with training. The report stops at that limit; it has no separate allowance." + rate
+            + "spending limit with training. The report has no separate allowance." + rate
     }
 
     /// Prepare the editable group before training. The same group stays fixed across subsequent runs.

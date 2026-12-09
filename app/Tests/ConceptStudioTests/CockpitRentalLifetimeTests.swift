@@ -74,20 +74,40 @@ struct CockpitRentalLifetimeTests {
         }
     }
 
+    @Test func quitFromTheFirstLaunchSheetDoesNotRequireAcceptingTerms() throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let reports = StudioTelemetry(preferences: preferences, transport: nil)
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore(), telemetry: reports)
+        let delegate = StudioAppDelegate()
+        delegate.attach(session)
+        #expect(session.showsBeforeYouStart)
+
+        session.leavingFirstLaunch = true
+        #expect(!session.showsBeforeYouStart)
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(!reports.hasAcceptedTerms)
+    }
+
     @Test func cancellingAQuitFromTheFirstLaunchSheetBringsTheSheetBack() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let spy = ReportSpy()
+        let reports = StudioTelemetry(preferences: preferences, transport: spy, diagnosticsEnabled: false)
+        reports.launch()
+        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore(), telemetry: reports)
         let delegate = StudioAppDelegate()
         delegate.attach(session)
         session.cockpitPodRental = try await Self.rent(preferences, wire: CockpitRentalWire())
 
+        #expect(session.showsBeforeYouStart)
         session.leavingFirstLaunch = true
         try #require(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateCancel)
         try #require(await eventually { session.pendingPrompt != nil })
-        #expect(session.leavingFirstLaunch)
+        #expect(!session.showsBeforeYouStart)
         try session.answer(#require(session.pendingPrompt), .cancel)
-        #expect(await eventually { !session.leavingFirstLaunch })
+        #expect(await eventually { session.showsBeforeYouStart })
+        #expect(!reports.hasAcceptedTerms && spy.bodies.isEmpty)
     }
 
     @Test(arguments: [true, false])

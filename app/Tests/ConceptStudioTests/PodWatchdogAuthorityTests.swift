@@ -77,12 +77,15 @@ struct PodWatchdogAuthorityTests {
         let pending = try await quitWarning(for: workspace, preferences: preferences)
         #expect(!workspace.podWatchdogPolicyMatches)
         #expect(pending.message.contains("are not enforced"))
-        #expect(!pending.message.contains("keeps your spending limit and idle stop armed"))
         await gate.release()
         await correction.value
         let confirmed = try await quitWarning(for: workspace, preferences: preferences)
         #expect(workspace.podWatchdogPolicyMatches)
-        #expect(confirmed.message.contains("keeps your spending limit and idle stop armed"))
+        guard case let .stopWork(work) = confirmed.kind else {
+            Issue.record("Expected a quit warning for a running GPU")
+            return
+        }
+        #expect(work.podWatchdogProtects)
     }
 
     @Test(arguments: [true, false])
@@ -104,7 +107,11 @@ struct PodWatchdogAuthorityTests {
         await workspace.refresh()
         let afterSecond = await transport.watchdogPutBodies.count
         let prompt = try await quitWarning(for: workspace, preferences: preferences)
-        #expect(prompt.message.contains("the cloud GPU stops after its idle limit") == renewable)
+        guard case let .stopWork(work) = prompt.kind else {
+            Issue.record("Expected a quit warning for a running GPU")
+            return
+        }
+        #expect(work.podWatchdogProtects == renewable)
         if renewable {
             #expect(afterSecond > afterFirst)
             let renewed = try #require(await transport.watchdogPutBodies.last)

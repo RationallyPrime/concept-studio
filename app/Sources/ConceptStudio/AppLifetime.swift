@@ -58,7 +58,7 @@ struct StudioPrompt: Identifiable {
         case let .raiseBudget(from, to, rate):
             let hours = rate.map { $0 > 0 ? " That is about \(Self.hours((to - from) / $0)) more at this price." : "" }
                 ?? ""
-            return "The cloud GPU stops automatically at \(StudioMoney.format(to)) "
+            return "The new spending limit is \(StudioMoney.format(to)) "
                 + "instead of \(StudioMoney.format(from))." + hours
         }
     }
@@ -118,18 +118,18 @@ struct StudioPrompt: Identifiable {
             + "If the stop cannot be confirmed, ConceptStudio stays open so you can retry."
         if work.offerKeepRunning {
             if work.podWatchdogProtects, work.keepsRunningWhenIdle {
-                text += "\n\nIf you keep it running, the cloud GPU keeps billing and enforces the spending limit. "
+                text += "\n\nIf you keep it running, the cloud GPU keeps billing "
+                    + "and can request a stop at the spending limit. "
                     + "You selected Keep running while idle, so it can stay on after training finishes."
             } else if work.podWatchdogProtects {
-                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes, but its cloud-GPU "
-                    + "watchdog keeps your spending limit and idle stop armed while ConceptStudio is closed. "
-                    + "If training finishes while ConceptStudio is closed, the cloud GPU stops after its idle limit "
-                    + "and keeps your model on its disk until you reconnect. "
+                text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
+                    + "The cloud GPU can request a stop at your spending or idle limit while the app is closed. "
+                    + "Stopping keeps your model on the GPU's disk. "
                     + "Reopen ConceptStudio anytime to stop it early or collect outputs."
             } else {
                 text += "\n\nIf you keep it running, it keeps billing after ConceptStudio closes. "
                     + "Your Mac's spending and idle limits are not enforced while the app is closed. "
-                    + "ConceptStudio could not verify that the cloud GPU will stop itself. "
+                    + "ConceptStudio could not verify that the cloud GPU can stop itself. "
                     + "Reopen ConceptStudio to stop it."
             }
         }

@@ -7,6 +7,9 @@ struct ReferenceBuildOptions: View {
 
     var body: some View {
         StudioSection(title: "Export formats") {
+            if let licence = ModelTable.shared.nativeRecipeRow(.minimaxH3)?.firstUseLicence {
+                ModelLicenceNotice(licence: licence)
+            }
             Toggle(
                 "Build RefPack (.safetensors — primary for ComfyUI RefPacks & H3Forge)",
                 isOn: $config.includeRefPack

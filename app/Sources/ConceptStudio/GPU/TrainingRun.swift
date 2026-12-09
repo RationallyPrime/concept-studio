@@ -438,6 +438,7 @@ extension GPUWorkspace {
     func resumeRun(
         _ run: TrainingRun, totalSteps: Int, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async {
+        guard await reviewLicence(for: .training, model: modelTable.row(modelRef: run.baseModel)) else { return }
         await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod, self.trainer == run.trainer,
                   self.currentVolumeID == run.volumeID else {

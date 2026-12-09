@@ -1,0 +1,19 @@
+import Foundation
+import PackagePlugin
+
+/// SwiftPM resources belong inside the package. Copy the canonical files from the repository
+/// into the build products, with each source declared as an input for incremental builds.
+@main
+struct BundleBetaDocuments: BuildToolPlugin {
+    func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
+        let root = context.package.directoryURL.deletingLastPathComponent()
+        return ["TERMS.md", "PRIVACY.md", "LICENSE"].map { name in
+            let source = root.appending(path: name)
+            let output = context.pluginWorkDirectoryURL.appending(path: name)
+            return .buildCommand(
+                displayName: "Bundle \(name)", executable: URL(filePath: "/bin/cp"),
+                arguments: [source.path, output.path], inputFiles: [source], outputFiles: [output]
+            )
+        }
+    }
+}
