@@ -112,7 +112,8 @@ bound, and a failed send is dropped.
 - "Show what was sent" lists exactly what the spy saw.
 - A reported crash stack resolves to function names with the kept dSYM.
 - A Logfire dashboard shows launches, crash-free sessions, the training-step funnel and rental
-  end reasons. I build that one once data flows.
+  end reasons. Built 2026-12-09 (owner decision 10): `concept-studio-app-beta` in the
+  `concept-studio` project.
 
 Owner decisions 1 and 4 apply: on by default behind the first-launch sheet, stored in the US region.
 
@@ -287,6 +288,21 @@ Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0
    reports". Retention was left to the session ("just pick a sensible default"): the privacy
    text says 30 days, which is what Logfire keeps on its Personal and Team plans. Decision 1
    still holds: the default is decided again before a public release.
+
+9. **No further in-app warning about H3 on rented computers in excluded places** ("Nah",
+   2026-12-09). The H3 licence does not say whether its Excluded Territories are judged by
+   where the person is or by where the rented computer is. The terms say so and the licence
+   notice names the territories; the app adds nothing beyond that.
+
+10. **The Logfire dashboard is built now, not once testers are on** ("Now", 2026-12-09). It
+    reads only the app's own reports (`service.name = concept-studio-app`): launches, installs,
+    the share of sessions that ended cleanly, builds in use, the training-step funnel, why
+    rentals ended, training and render outcomes, failed operations, and crash and hang
+    reports.
+
+11. **Sample images during training come back, later** ("Yes but it can wait", 2026-12-09).
+    The closed pull request #63 had them behind Advanced; its other half, stopping the
+    tracking of a rental, is not part of this decision.
 
 Point 4 is settled in practice: on the owner's word ("you may create the logfire token",
 2026-12-09) the write token was made in his existing `concept-studio` project. A separate
