@@ -38,6 +38,7 @@ struct TakeRenderer {
         }
         let body: Data
         do {
+            try project.resolveFinishInput(&take, sceneID: sceneID)
             take.execution.state = .preparing
             take.execution.podID = admission.podID
             let lease = rental?.renderLease
@@ -141,9 +142,18 @@ struct TakeRenderer {
         guard let id = take.execution.promptID else { throw CancellationError() }
         while true {
             try Task.checkCancellation()
-            let (result, history) = try await client.reportedHistory(
-                promptID: id, outputNode: take.request.stage.outputNodeID, keepStageOutputs: true, production: true
-            )
+            let result: CockpitComfyHistory
+            let history: JSONObject?
+            do {
+                (result, history) = try await client.reportedHistory(
+                    promptID: id, outputNode: take.request.stage.outputNodeID, keepStageOutputs: true, production: true
+                )
+            } catch is MissingSubmittedTake
+                where jobs.records.first(where: { $0.id == take.id })?.stopRequested == true {
+                // Removing a pending prompt creates no history on the server.
+                try finish(&take, failure: TakeExecution.StopReason.stopped.rawValue)
+                return
+            }
             if let history { take.execution.readHistory(history, outputNode: take.request.stage.outputNodeID) }
             switch result {
             case .pending:

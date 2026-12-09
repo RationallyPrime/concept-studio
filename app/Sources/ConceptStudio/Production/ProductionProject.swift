@@ -118,6 +118,17 @@ struct ProductionProject: Identifiable {
         scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("shots.json")
     }
 
+    func isSceneWritable(_ sceneID: SceneID) -> Bool {
+        let url = shotsURL(for: sceneID)
+        return [directory, url.deletingLastPathComponent(), url].allSatisfy {
+            FileManager.default.isWritableFile(atPath: $0.path)
+        }
+    }
+
+    func requireWritableScene(_ sceneID: SceneID) throws {
+        guard isSceneWritable(sceneID) else { throw StudioError.message("This scene is read-only.") }
+    }
+
     func editURL(for sceneID: SceneID) -> URL {
         scenesDirectory.appendingPathComponent(sceneID).appendingPathComponent("scene.json")
     }

@@ -21,6 +21,12 @@ struct CockpitPromptRejection: LocalizedError {
     }
 }
 
+struct MissingSubmittedTake: LocalizedError {
+    var errorDescription: String? {
+        "The submitted take is missing from this server. Check its original pod."
+    }
+}
+
 enum CockpitComfyHistory: Sendable, Equatable {
     case pending
     case failed(String)
@@ -73,6 +79,19 @@ struct CockpitComfyClient: Sendable {
             throw CockpitPromptRejection(reason: "ComfyUI rejected the job. \(error)")
         }
         throw StudioError.message("ComfyUI did not return a prompt ID. Check its queue before sending this take again.")
+    }
+
+    func stop(promptID: String) async throws -> Bool {
+        guard Self.validPromptID(promptID) else { throw StudioError.message("This take has no valid job ID.") }
+        let url = baseURL.appendingPathComponent("api/jobs").appendingPathComponent(promptID)
+            .appendingPathComponent("cancel")
+        var command = request(to: url)
+        command.httpMethod = "POST"
+        let reply = try await json(command, action: "stop this take")
+        guard case let .bool(cancelled) = reply["cancelled"] else {
+            throw StudioError.message("The GPU did not confirm the stop request.")
+        }
+        return cancelled
     }
 
     func recoverPromptID(clientID: UUID) async throws -> String? {
@@ -255,7 +274,7 @@ extension CockpitComfyClient {
         }
         guard let entry else {
             if production {
-                throw StudioError.message("The submitted take is missing from this server. Check its original pod.")
+                throw MissingSubmittedTake()
             }
             return (.failed(
                 "ComfyUI no longer has this take in its queue or history. The render pod may have restarted."
@@ -463,7 +482,7 @@ extension CockpitComfyClient {
         let messages = status?["messages"]?.arrayValue ?? []
         for message in messages.reversed() {
             guard let event = message.arrayValue, let name = event.first?.stringValue else { continue }
-            if name == "execution_interrupted" { return "ComfyUI interrupted the take." }
+            if name == "execution_interrupted" { return TakeExecution.StopReason.interrupted.rawValue }
             if name == "execution_error", let error = event.last?.objectValue {
                 let node = error["node_id"]?.stringValue.map { " at node \($0)" } ?? ""
                 let reason = error["exception_message"]?.stringValue ?? "Read the ComfyUI log for the cause."
@@ -472,7 +491,7 @@ extension CockpitComfyClient {
         }
         let state = status?["status_str"]?.stringValue
         if state == "error" { return "ComfyUI failed to render the take. Read the ComfyUI log for the cause." }
-        if state == "interrupted" { return "ComfyUI interrupted the take." }
+        if state == "interrupted" { return TakeExecution.StopReason.interrupted.rawValue }
         return nil
     }
 
