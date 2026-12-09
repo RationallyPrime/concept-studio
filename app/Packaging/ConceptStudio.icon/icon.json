@@ -1,20 +1,20 @@
 {
-  "fill" : {
-    "solid" : "extended-srgb:0.03529,0.03137,0.08627,1.00000"
+  "fill": {
+    "solid": "extended-srgb:0.14510,0.15294,0.18824,1.00000"
   },
-  "groups" : [
+  "groups": [
     {
-      "layers" : [
+      "layers": [
         {
-          "glass" : false,
-          "image-name" : "artwork.png",
-          "name" : "artwork"
+          "glass": false,
+          "image-name": "artwork.svg",
+          "name": "artwork"
         }
       ]
     }
   ],
-  "supported-platforms" : {
-    "squares" : [
+  "supported-platforms": {
+    "squares": [
       "macOS"
     ]
   }
