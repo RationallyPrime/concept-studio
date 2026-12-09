@@ -227,14 +227,20 @@ struct Analyst {
         )
     }
 
-    /// A formation is visible through its people. Empty space between them supplies no samples.
+    /// A formation is visible through its people. Empty space between them supplies no samples. How much of the
+    /// body it shows is what its best-shown member shows, so a brief can ask a formation for a shot size.
     func formation(_ members: [FormationPose]) -> StagedCharacter {
         var visibleBounds: PlateFit.Rect?
         var fraction = 0.0
         var cuts: [Seen] = []
+        var shown: (lowest: BodyLevel, crownVisible: Bool)?
         for member in members {
             let staged = character(bounds: member.bounds, keypoints: member.keypoints)
             fraction += staged.visibleFraction
+            if staged.isVisible, let lowest = staged.lowest {
+                let better = shown.map { lowest > $0.lowest || (lowest == $0.lowest && staged.crownVisible) } ?? true
+                if better { shown = (lowest, staged.crownVisible) }
+            }
             switch staged.cut {
             case let .hidden(names): cuts += names.map(Seen.hidden)
             case let .frame(edge): cuts.append(.outside(edge))
@@ -249,13 +255,16 @@ struct Analyst {
             StagedCharacter.Box(x: $0.x / width, y: $0.y / height, width: $0.width / width, height: $0.height / height)
         }
         let middle = box.map { $0.x + $0.width / 2 }
-        return subject(
+        var group = subject(
             bounds: entity.bounds, box: box, fraction: members.isEmpty ? 0 : fraction / Double(members.count),
             cut: Self.cut(cuts), horizontal: middle.map(Self.horizontal(at:)) ?? horizontal(
                 [],
                 fallback: entity.position
             )
         )
+        group.lowest = shown?.lowest
+        group.crownVisible = shown?.crownVisible ?? true
+        return group
     }
 
     private func subject(

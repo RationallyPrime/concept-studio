@@ -124,6 +124,7 @@ public struct StagedCharacter: Sendable, Equatable {
     public var facing: Facing
     public var lowest: BodyLevel? // people: the lowest level visible in an unbroken run from the head
     public var crownVisible: Bool // people: false when the top of the head is cut
+    // (A formation carries both from the member that shows the most of itself.)
     public var cut: Cut? // what ends the visible part; nil when all of it shows
     public var visibleFraction: Double // 0...1 of the sample points
     public var headFraction: Double // the head's height as a fraction of the frame's; 0 for other things

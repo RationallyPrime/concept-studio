@@ -65,6 +65,25 @@ struct FormationTests {
         #expect(abs(member.position.z + 4.925) < 1e-6)
     }
 
+    @Test func aPlateBriefPlacesAFormationNearerForATighterShot() throws {
+        let catalog = try ContentCatalog.bundled()
+        func placed(_ show: BodyExtent) throws -> (distance: Double, staged: StagedCharacter) {
+            var scene = ShotsSamples.plateStaging().scenes[0]
+            var squad = sceneWithFormation().entities[0]
+            squad.formation?.columns = 1
+            scene.entities.append(squad)
+            let brief = BlockingBrief(shot: scene.shots[0].name, characters: [.init(name: "Squad", show: show)])
+            let result = try BlockingSolver.apply(brief, to: &scene, catalog: catalog)
+            let frame = try ShotEvaluator(scene: scene, shotID: result.shotID, catalog: catalog).frame(0)
+            let staged = try #require(StagingAnalysis.characters(in: frame).first { $0.entityID == "squad" })
+            return (staged.distance, staged)
+        }
+        let full = try placed(.headToBoots), close = try placed(.waistUp)
+        #expect(full.staged.lowest == .feet)
+        #expect(close.staged.lowest == BodyExtent.waistUp.lowest)
+        #expect(close.distance < full.distance)
+    }
+
     @Test func layoutUsesVisibleOccupantsOnEitherSideOfAnEmptyAisle() throws {
         let catalog = try ContentCatalog.bundled()
         var scene = sceneWithFormation()
