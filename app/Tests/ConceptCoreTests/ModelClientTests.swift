@@ -490,9 +490,10 @@ struct GeminiClientTests {
 @Suite("modelclient transport", .serialized)
 struct URLSessionTransportTests {
     func send(_ path: String) async throws -> (HTTPResponse, [URLRequest]) {
-        // Generous: on a three-core CI runner the redirect's async delegate can wait seconds for a pool thread
-        // while the rest of the suite starts.
-        let transport = URLSessionTransport(session: RedirectStubProtocol.session(), timeout: 30)
+        // On a three-core CI runner the redirect's async delegate waits for a pool thread while the rest of the
+        // suite runs: 30 seconds has run out there. A reply ends the wait at once, and the bound stays under the
+        // watchdog's five minutes so a lost reply fails here, by name.
+        let transport = URLSessionTransport(session: RedirectStubProtocol.session(), timeout: 240)
         var request = URLRequest(url: URL(string: "https://origin.test\(path)")!)
         for name in Self.credentialHeaders {
             request.setValue("secret", forHTTPHeaderField: name)
