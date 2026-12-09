@@ -7,6 +7,7 @@ struct ShotReviewSelection {
     let shot: Shot
     let takes: [TakeRecord]
     let selected: UUID
+    let readOnly: Bool
     var openingRepair = false
     let didChoose: (UUID) -> Void
 }

@@ -12,6 +12,7 @@ struct TakeReview: View {
     @State private var retry: TakeRecord?
     @State private var requestedChild: UUID?
     let selectedTakeID: UUID
+    var readOnly = false
     var openingRepair = false
     let onClose: () -> Void
     let onChoose: (UUID) -> Void
@@ -66,7 +67,7 @@ struct TakeReview: View {
                 TakeReviewMarks(clock: clock)
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    repairPanel.frame(maxWidth: .infinity, alignment: .leading)
+                    repairPanel.disabled(readOnly).frame(maxWidth: .infinity, alignment: .leading)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
                         title: { title($0) }, projectDirectory: project.directory
@@ -89,7 +90,7 @@ struct TakeReview: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(PrintButtonStyle(kind: .primary)).fixedSize()
-                .disabled(current == nil || clock.selected == chosen || choosing != nil)
+                .disabled(readOnly || current == nil || clock.selected == chosen || choosing != nil)
             }.padding(.horizontal, 22).frame(height: 64)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -107,7 +108,7 @@ struct TakeReview: View {
         }
         .onAppear {
             open(); focused = true
-            if openingRepair {
+            if openingRepair, !readOnly {
                 guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
                     onClose()
                     session.errorMessage = "This take must finish collecting and have a readable movie before repair."
@@ -281,7 +282,7 @@ struct TakeReview: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
         if let selected = takes.first(where: { $0.id == selectedTakeID }), let repair = selected.repair,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
-            if selected.execution.state == .failed {
+            if selected.execution.state == .failed, !readOnly {
                 aID = parent.id
                 clock.selected = parent.id
                 rebuildPair()

@@ -55,6 +55,22 @@ struct ShotFrame {
         }
     }
 
+    /// The dimensions frozen at submission, even after Setup has moved on to another canvas.
+    static func resolution(for request: TakeRequest) -> ShotCanvas? {
+        let controls = request.controls
+        guard let name = controls["18.aspect_ratio"]?.stringValue else { return nil }
+        if name == "custom" {
+            guard let width = controls["18.aspect_ratio.width"]?.intValue,
+                  let height = controls["18.aspect_ratio.height"]?.intValue,
+                  (256 ... 4096).contains(width), (256 ... 4096).contains(height) else { return nil }
+            return ShotCanvas(width: width, height: height)
+        }
+        guard let aspect = ShotAspect(rawValue: name),
+              let mp = controls[ShotPlan.megapixels.fieldID]?.doubleValue,
+              validMegapixels.contains(mp) else { return nil }
+        return gridCanvas(aspect.podShape, megapixels: mp)
+    }
+
     var choice: ShotFrameChoice {
         ShotFrameChoice(canvas: canvas, aspect: aspect, megapixels: megapixels)
     }

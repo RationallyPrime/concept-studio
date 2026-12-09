@@ -4,8 +4,10 @@ import Foundation
 import PrevisCore
 import ShotsMedia
 
-/// The approved input is one placement on its original take. Changing the cut cannot retarget its job.
+/// A finish is pinned to its original take. A placement also freezes its frame range in the cut.
 struct SceneFinish: Codable, Equatable {
+    static let missingUpscale = "Smooth motion needs the completed, doubled-size clip."
+
     enum Settings: String, Codable, CaseIterable {
         case upscale, interpolate
 
@@ -25,7 +27,9 @@ struct SceneFinish: Codable, Equatable {
         }
     }
 
-    let placementID: UUID
+    let placementID: UUID?
+    /// For a two-operation take finish, interpolation consumes this upscale job’s delivered movie.
+    let upstreamFinishID: UUID?
     let sourceTakeID: UUID
     let sourceDigest: String
     let trim: Range<Int>
@@ -47,21 +51,23 @@ struct SceneFinish: Codable, Equatable {
     }
 
     init(
-        placementID: UUID,
+        placementID: UUID?,
         sourceTakeID: UUID,
         sourceDigest: String,
         trim: Range<Int>,
         settings: Settings,
-        media: TakeMedia
+        media: TakeMedia,
+        after upscale: TakeRecord? = nil
     ) {
+        upstreamFinishID = upscale?.id
         self.placementID = placementID
         self.sourceTakeID = sourceTakeID
         self.sourceDigest = sourceDigest
         self.trim = trim
         self.settings = settings
         targetRate = settings.outputRate
-        targetWidth = media.width * settings.scale
-        targetHeight = media.height * settings.scale
+        targetWidth = (upscale?.finish?.targetWidth ?? media.width) * settings.scale
+        targetHeight = (upscale?.finish?.targetHeight ?? media.height) * settings.scale
         audioTracks = media.audioTracks
     }
 
@@ -155,29 +161,17 @@ extension ProductionProject {
             settings: settings,
             media: media
         )
-        let id = UUID()
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
-        defer { try? FileManager.default.removeItem(at: scratch) }
-        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-        let source = try await finishInput(file, placement: frozen, media: media, in: scratch)
-        let input = try retainTakeInput(
-            source,
-            role: "placement",
-            slot: "Trimmed placement",
-            sourceID: placementID.uuidString,
-            socket: .init(
-                node: H3CockpitGraph.Stage.generateOnly.outputNodeID,
-                input: "source"
-            )
+        let input = try await retainedFinishInput(
+            file, range: frozen.range, frames: trim, media: media, owner: placementID, slot: "Trimmed placement"
         )
         guard try RunArtifacts.sha256(of: file) == output.digest, try self.edit(for: scene.id) == edit else {
             throw StudioError.message("The cut or its source changed during preparation. Review it again.")
         }
         var record = TakeRecord(
-            takeID: id,
+            takeID: UUID(),
             shotID: take.shotID,
             sceneRevision: scene.revision,
-            request: finish.request(source: source.lastPathComponent),
+            request: finish.request(source: (input.retainedPath as NSString).lastPathComponent),
             inputs: [input]
         )
         record.origin = settings.rawValue
@@ -185,31 +179,45 @@ extension ProductionProject {
         return record
     }
 
+    func retainedFinishInput(
+        _ file: URL, range: CMTimeRange, frames: Range<Int>, media: TakeMedia, owner: UUID, slot: String
+    ) async throws -> TakeInput {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let source = try await finishInput(file, range: range, frames: frames, media: media, in: scratch)
+        return try retainFinishMovie(source, owner: owner, slot: slot)
+    }
+
+    func retainFinishMovie(_ source: URL, owner: UUID, slot: String) throws -> TakeInput {
+        try retainTakeInput(
+            source, role: "placement", slot: slot, sourceID: owner.uuidString,
+            socket: .init(node: H3CockpitGraph.Stage.generateOnly.outputNodeID, input: "source")
+        )
+    }
+
     private func finishInput(
-        _ file: URL,
-        placement: SceneCut.Placement,
-        media: TakeMedia,
-        in folder: URL
+        _ file: URL, range: CMTimeRange, frames: Range<Int>, media: TakeMedia, in folder: URL
     ) async throws -> URL {
         let asset = AVURLAsset(url: file)
         let video = try await asset.loadTracks(withMediaType: .video)
         guard video.count == 1, let track = video.first, try await track.load(.preferredTransform) == .identity else {
             throw StudioError.message("Finishing needs a single video track with upright stored pixels.")
         }
-        let count = placement.outFrameExclusive - placement.inFrame
+        let count = frames.count
         let staged: URL
-        if count == media.frameCount, placement.range.start == .zero,
-           try await asset.load(.duration) == placement.range.duration {
+        if count == media.frameCount, range.start == .zero,
+           try await asset.load(.duration) == range.duration {
             staged = file
         } else {
             // Independently decodable frames can be cut without generation loss. Inter-frame codecs
             // need a fresh encode so pictures outside the trim never enter an interpolation job.
             let audio = try await asset.loadTracks(withMediaType: .audio)
-            let preset = try await canCopySamples(track, range: placement.range, count: count, audio: audio)
+            let preset = try await canCopySamples(track, range: range, count: count, audio: audio)
                 ? AVAssetExportPresetPassthrough : AVAssetExportPresetAppleProRes422LPCM
             guard let export = AVAssetExportSession(asset: asset, presetName: preset)
             else { throw StudioError.message("The Mac could not extract this placement.") }
-            export.timeRange = placement.range
+            export.timeRange = range
             staged = folder.appendingPathComponent("placement.mov")
             try await export.export(to: staged, as: .mov)
             // A time-range edit can hide pre-roll packets from playback. Count the physical video
@@ -223,9 +231,9 @@ extension ProductionProject {
         let extract = try await TakeMedia.measure(staged)
         guard extract.matchesClock(count: count, fps: FrameGrid.fps),
               extract.width == media.width, extract.height == media.height, extract.audioTracks == media.audioTracks,
-              media.presentationTimes[placement.inFrame ..< placement.outFrameExclusive].enumerated()
+              media.presentationTimes[frames].enumerated()
                   .allSatisfy({ i, time in
-                      abs(time - placement.range.start.seconds - Double(i) / Double(FrameGrid.fps)) <= 0.001 })
+                      abs(time - range.start.seconds - Double(i) / Double(FrameGrid.fps)) <= 0.001 })
         else {
             throw StudioError
                 .message(
@@ -236,10 +244,10 @@ extension ProductionProject {
             let from = try await asset.loadTracks(withMediaType: .audio)
             let to = try await AVURLAsset(url: staged).loadTracks(withMediaType: .audio)
             for (original, extracted) in zip(from, to) {
-                let interval = try await original.load(.timeRange).intersection(placement.range)
+                let interval = try await original.load(.timeRange).intersection(range)
                 let actual = try await extracted.load(.timeRange)
                 guard interval.isValid, !interval.isEmpty,
-                      abs(actual.start.seconds - (interval.start - placement.range.start).seconds) <= 0.001,
+                      abs(actual.start.seconds - (interval.start - range.start).seconds) <= 0.001,
                       abs(actual.duration.seconds - interval.duration.seconds) <= 0.001 else {
                     throw StudioError.message("The Mac could not preserve the placement's audio timing.")
                 }

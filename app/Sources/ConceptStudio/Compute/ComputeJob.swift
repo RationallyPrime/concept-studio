@@ -50,7 +50,9 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var cost: Double?
     var startedAt: Date?
     var finishedAt: Date?
+    var stopRequested: Bool?
     var operationTitle: String?
+    var upstreamFinishID: UUID?
     var detail = ""
 
     var title: String {
@@ -196,6 +198,8 @@ final class ComputeJobList {
                 job.request = take.finish == nil ? .productionTake(sceneID: sceneID, shotID: take.shotID)
                     : .productionFinish(sceneID: sceneID, shotID: take.shotID)
                 job.operationTitle = take.operationTitle
+                job.upstreamFinishID = take.finish?.upstreamFinishID
+                if job.upstreamFinishID != nil { job.state = .planned }
                 job.ceiling = take.cost.operationQuote?.budget
                 job.budget = budget
                 job.bookmark = grant
@@ -221,6 +225,10 @@ final class ComputeJobList {
 
     func sceneFinishes(in project: ProductionProject, sceneID: String) throws -> [TakeRecord] {
         try recoverOrphans(project.finishes(sceneID: sceneID), in: project, sceneID: sceneID)
+    }
+
+    func takeFinishes(in project: ProductionProject, sceneID: String, shotID: String) throws -> [TakeRecord] {
+        try recoverOrphans(project.takeFinishes(sceneID: sceneID, shotID: shotID), in: project, sceneID: sceneID)
     }
 
     private func recoverOrphans(
@@ -306,13 +314,34 @@ final class ComputeJobList {
         if let spend, let baseline = job.baseline { job.cost = max(0, spend - baseline) }
         if let executionCost { job.cost = executionCost }
         if [.done, .failed, .retained].contains(state) { job.finishedAt = Date() }
-        try store(job)
+        if [.done, .failed].contains(state),
+           let next = records.firstIndex(where: { $0.upstreamFinishID == id && $0.state == .planned }),
+           let index = records.firstIndex(where: { $0.id == id }) {
+            // Publish the first job's outcome and its dependent's eligibility in the same durable queue write.
+            var updated = records
+            updated[index] = job
+            if state == .done {
+                updated[next].state = .waiting
+            } else {
+                updated[next].state = .failed
+                updated[next].detail = SceneFinish.missingUpscale
+                updated[next].finishedAt = job.finishedAt
+            }
+            try save(updated)
+            records = updated
+        } else { try store(job) }
         if job.finishedAt != nil { ready() }
+    }
+
+    func confirmStopRequest(_ id: UUID) throws {
+        guard var job = records.first(where: { $0.id == id }), job.state.occupiesGPU else { return }
+        job.stopRequested = true
+        try store(job)
     }
 
     func cancelWaiting(_ id: UUID) throws {
         guard let job = records.first(where: { $0.id == id }), job.state == .waiting else { return }
-        let detail = "Removed from queue."
+        let detail = TakeExecution.StopReason.removed.rawValue
         if let request = job.request, let sceneID = request.productionScene {
             guard let bookmark = job.bookmark else { throw StudioError.message("Restore the project folder.") }
             let folder = try resolveBookmark(bookmark)

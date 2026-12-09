@@ -171,7 +171,14 @@ struct ProductionHome: View {
             session.castSelection = id
         case let .review(scene, shot, takes, selected):
             if let review {
-                review(.init(project: project, scene: scene, shot: shot, takes: takes, selected: selected) { _ in
+                review(.init(
+                    project: project,
+                    scene: scene,
+                    shot: shot,
+                    takes: takes,
+                    selected: selected,
+                    readOnly: !project.isSceneWritable(scene.id)
+                ) { _ in
                     refreshID += 1
                 })
                 ShotTakeVisits.record(

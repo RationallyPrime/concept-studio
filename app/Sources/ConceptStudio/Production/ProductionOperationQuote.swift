@@ -71,25 +71,51 @@ extension StudioSession {
         _ original: TakeRecord, sceneID: String, in project: ProductionProject,
         quote: ProductionOperationQuote, transport: URLSession = .shared
     ) async throws {
-        var take = original
-        guard !demoMode, compute.store.failure == nil, take.operationTitle != nil,
+        try await queueOperations([original], sceneID: sceneID, in: project, quote: quote, transport: transport)
+    }
+
+    func queueTakeFinishes(
+        sceneID: String, shotID: String, takeID: UUID, in project: ProductionProject,
+        upscale: Bool, interpolate: Bool, quote: ProductionOperationQuote, transport: URLSession = .shared
+    ) async throws {
+        try project.requireWritableScene(sceneID)
+        let records = try await project.freezeTakeFinishes(
+            sceneID: sceneID, shotID: shotID, takeID: takeID, upscale: upscale, interpolate: interpolate
+        )
+        guard !records.isEmpty else { return }
+        try await queueOperations(records, sceneID: sceneID, in: project, quote: quote, transport: transport) {
+            try project.requireWritableScene(sceneID)
+            try project.requireChosenTake(takeID, shotID: shotID, sceneID: sceneID)
+        }
+    }
+
+    private func queueOperations(
+        _ originals: [TakeRecord], sceneID: String, in project: ProductionProject,
+        quote: ProductionOperationQuote, transport: URLSession, validate: () throws -> Void = {}
+    ) async throws {
+        var takes = originals
+        guard !demoMode, compute.store.failure == nil, takes.allSatisfy({ $0.operationTitle != nil }),
               let endpoint = compute.rental.renderLease?.endpoint else {
             throw StudioError.message("Review and approve a render pod in Compute first.")
         }
-        take.cost.operationQuote = quote
-        take.cost.quoteBasis = take.cost.quoteBasis ?? quote.description
-        try take.requireQuotedLease(compute.rental)
         let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
-        if compute.combinedRenderPod == nil || compute.gpu.serviceInventory?.first(where: { $0.name == "comfy" })?
-            .activity == "idle" {
-            try await client.checkProductionGraph(take)
+        for index in takes.indices {
+            takes[index].cost.operationQuote = quote
+            takes[index].cost.quoteBasis = takes[index].cost.quoteBasis ?? quote.description
+            try takes[index].requireQuotedLease(compute.rental)
+            if compute.combinedRenderPod == nil || compute.gpu.serviceInventory?.first(where: { $0.name == "comfy" })?
+                .activity == "idle" {
+                try validate()
+                try await client.checkProductionGraph(takes[index])
+            }
         }
         try Task.checkCancellation()
-        try take.requireQuotedLease(compute.rental)
+        try validate()
+        try takes.first?.requireQuotedLease(compute.rental)
         guard compute.jobs.permitsDispatch(quote.podID, nil) else {
             throw StudioError.message("Resolve the active rental in Compute before queueing.")
         }
-        try compute.jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: quote.budget)
+        try compute.jobs.enqueueTakes(takes, sceneID: sceneID, in: project, budget: quote.budget)
         compute.jobs.ready()
     }
 }
