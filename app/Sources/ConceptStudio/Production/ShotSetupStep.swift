@@ -21,7 +21,7 @@ struct ShotSetupStep: View {
 
     var body: some View {
         ShotStepColumns {
-            ShotColumnHeading("Production")
+            ShotColumnHeading("Production", help: ShotStepHelp.production)
             Text("Shot name").font(.callout.weight(.semibold))
             TextField("Shot name", text: $proposedName)
                 .disabled(store.isReadOnly)
@@ -31,17 +31,18 @@ struct ShotSetupStep: View {
                     if wasEditing, !editing { commitName() }
                 }
                 .onChange(of: shot.name, initial: true) { _, name in proposedName = name }
-            if session.advancedUser { ShotAdvancedControls(section: .production, plan: $plan) }
+            if session
+                .advancedUser { ShotAdvancedControls(section: .production, plan: $plan).disabled(store.isReadOnly) }
         } center: {
-            ShotColumnHeading("Creative Direction")
+            ShotColumnHeading("Creative Direction", help: ShotStepHelp.direction)
             creativeDirection
         } right: {
-            ShotColumnHeading("Generation")
-            Group {
-                generation
-                if session.advancedUser { ShotAdvancedControls(section: .generation, plan: $plan) }
+            ShotColumnHeading("Generation", help: ShotStepHelp.generation)
+            generation.disabled(store.isReadOnly)
+            speed
+            if session.advancedUser {
+                advancedGeneration.disabled(store.isReadOnly)
             }
-            .disabled(store.isReadOnly)
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
         }
         .textFieldStyle(.roundedBorder)
@@ -59,34 +60,10 @@ struct ShotSetupStep: View {
     @ViewBuilder private var creativeDirection: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Style").font(.callout.weight(.semibold))
-            Menu {
-                ForEach(ShotStyle.allCases, id: \.self) { style in
-                    Button {
-                        plan.stylePreset = style
-                    } label: {
-                        if style == plan.stylePreset {
-                            Label(style.rawValue, systemImage: "checkmark")
-                        } else { Text(style.rawValue) }
-                    }
-                }
-            } label: {
-                HStack {
-                    Text(styleTitle).lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.down").imageScale(.small)
-                }
-                .padding(.horizontal, 9)
-                .frame(height: 27)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+            dropdown("Style", current: styleTitle, options: ShotStyle.allCases.map(\.rawValue)) { title in
+                plan.stylePreset = ShotStyle(rawValue: title)
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .frame(maxWidth: 230, alignment: .leading)
-            .disabled(store.isReadOnly)
-            .accessibilityLabel("Style")
-            .accessibilityValue(styleTitle)
         }
         VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -108,8 +85,31 @@ struct ShotSetupStep: View {
             ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
         audioLayout {
-            audioField("Soundscape", input: "soundscape")
-            audioField("Music", input: "music")
+            writingField("Soundscape", input: "soundscape", help: ShotStepHelp.audio)
+            writingField("Music", input: "music")
+        }
+        if session.advancedUser {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 3) {
+                        Text("References").font(.callout.weight(.semibold))
+                        ShotInfo(ShotStepHelp.references)
+                    }
+                    .frame(height: 22)
+                    editor("References", input: "reference_sections")
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 4) { nagSwitch; nagStrength }
+                            .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 4) { nagSwitch; nagStrength }
+                    }
+                    .frame(minHeight: 22)
+                    editor("Negative Guidance", input: "negative")
+                        .disabled(!plan.branches.contains(.nag))
+                }
+                .containerRelativeFrame(.horizontal) { width, _ in width * 0.53 }
+            }
         }
     }
 
@@ -119,17 +119,55 @@ struct ShotSetupStep: View {
         return saved.isEmpty ? "Choose style" : saved
     }
 
-    private func audioField(_ title: String, input: String) -> some View {
+    private func writingField(_ title: String, input: String, help: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text(title).font(.callout.weight(.semibold))
+                if let help { ShotInfo(help) }
+            }
+            editor(title, input: input)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func editor(_ title: String, input: String) -> some View {
         let address = H3CockpitFieldAddress(node: "35", input: input)
         let text = Binding(get: {
             ShotAdvancedControls.graph?.value(at: address, overrides: plan.overrides)?.stringValue ?? ""
         }, set: { plan.controls[address.fieldID] = .string($0) })
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.callout.weight(.semibold))
-            ShotWritingEditor(title: title, text: text, readOnly: store.isReadOnly)
-                .field(height: session.advancedUser ? 88 : 58)
+        return ShotWritingEditor(title: title, text: text, readOnly: store.isReadOnly)
+            .field(height: session.advancedUser ? 88 : 58)
+    }
+
+    private var nagSwitch: some View {
+        HStack(spacing: 1) {
+            Text("Negative Guidance").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.negative)
+            branchSwitch(.nag, title: "NAG")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var nagStrength: some View {
+        HStack(spacing: 2) {
+            Text("Strength").font(.caption2).fixedSize()
+            weightField("Strength", id: ShotFieldSection.nagStrength).frame(width: 30)
+        }
+        .disabled(!plan.branches.contains(.nag) || store.isReadOnly)
+    }
+
+    private func branchSwitch(_ branch: H3CockpitGraph.Branch, title: String) -> some View {
+        Toggle(title, isOn: Binding(get: { plan.branches.contains(branch) }, set: { enabled in
+            if enabled { plan.branches.insert(branch) } else { plan.branches.remove(branch) }
+        }))
+        .labelsHidden().toggleStyle(.switch).controlSize(.mini).tint(InstantPrint.developer)
+        .disabled(store.isReadOnly)
+    }
+
+    @ViewBuilder private func weightField(_ title: String, id: String) -> some View {
+        if let field = ShotPlan.catalog?.fields.first(where: { $0.id == id }),
+           let graph = ShotAdvancedControls.graph {
+            ShotControlEditor(plan: $plan, graph: graph, field: field, title: title, inline: true)
+        }
     }
 
     @ViewBuilder private var generation: some View {
@@ -157,32 +195,88 @@ struct ShotSetupStep: View {
             } catch { session.errorMessage = StudioSession.describe(error) }
         }), range: 1 ... 60, step: 1, precision: .fractionLength(0 ... 3))
         Divider()
-        field(.init(node: "49", input: "preset"), title: "Speed")
-        field(ShotPlan.steps, title: "Generation steps")
-        Divider()
-        Text("Seed").font(.callout.weight(.semibold))
-        Picker("Seed", selection: Binding(
-            get: { plan.fixedSeed != nil }, set: { plan.fixedSeed = $0 ? 42 : nil }
-        )) {
-            Text("New for each take").tag(false)
-            Text("Fixed").tag(true)
-        }.labelsHidden()
-        if let seed = plan.fixedSeed {
-            TextField(
-                "Fixed seed",
-                value: Binding(get: { seed }, set: { plan.fixedSeed = max(0, $0) }),
-                format: .number.grouping(.never)
-            )
+    }
+
+    @ViewBuilder private var speed: some View {
+        let address = H3CockpitFieldAddress(node: "49", input: "preset")
+        if let graph = ShotAdvancedControls.graph,
+           let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }) {
+            let current = plan.value(for: field, graph: graph)?.stringValue ?? ""
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 3) {
+                    Text("Speed").font(.callout.weight(.semibold))
+                    ShotInfo(ShotStepHelp.speed)
+                    if session.advancedUser, current == "Custom" || !ShotAdvancedControls.fields(
+                        in: .speedModifiers,
+                        plan: plan,
+                        graph: graph
+                    ).isEmpty {
+                        Spacer(minLength: 4)
+                        ShotSpeedSettings(plan: $plan, custom: current == "Custom", readOnly: store.isReadOnly)
+                    }
+                }
+                let options = (field.options ?? []).filter { session.advancedUser || $0 != "Custom" }
+                dropdown(
+                    "Speed",
+                    current: current == "Custom" && !session.advancedUser ? "Saved speed" : current,
+                    options: options
+                ) { plan.controls[address.fieldID] = .string($0) }
+            }
         }
     }
 
-    @ViewBuilder private func field(
-        _ address: H3CockpitFieldAddress, title: String
-    ) -> some View {
-        if let graph = ShotAdvancedControls.graph,
-           let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }) {
-            ShotControlEditor(plan: $plan, graph: graph, field: field, title: title)
+    @ViewBuilder private var advancedGeneration: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 3) {
+                Text("Seed").font(.callout.weight(.semibold))
+                ShotInfo(ShotStepHelp.seed)
+            }
+            TextField("Random", text: Binding(get: { plan.fixedSeed.map(String.init) ?? "" }, set: { text in
+                if text.isEmpty {
+                    plan.fixedSeed = nil
+                } else if let value = Int(text), value >= 0 {
+                    plan.fixedSeed = value
+                }
+            }))
+            .accessibilityLabel("Seed")
         }
+        HStack(spacing: 4) {
+            Text("FETA").font(.callout.weight(.semibold)).fixedSize()
+            ShotInfo(ShotStepHelp.feta)
+            branchSwitch(.feta, title: "FETA")
+            Spacer()
+            weightField("FETA weight", id: ShotFieldSection.fetaWeight).frame(width: 54)
+                .disabled(!plan.branches.contains(.feta))
+        }
+    }
+
+    private func dropdown(
+        _ title: String,
+        current: String,
+        options: [String],
+        select: @escaping (String) -> Void
+    ) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Button { select(option) } label: {
+                    if option == current { Label(option, systemImage: "checkmark") } else { Text(option) }
+                }
+            }
+        } label: {
+            HStack {
+                Text(current).lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .disabled(store.isReadOnly)
+        .accessibilityLabel(title)
+        .accessibilityValue(current)
     }
 
     private var priceBasis: String {

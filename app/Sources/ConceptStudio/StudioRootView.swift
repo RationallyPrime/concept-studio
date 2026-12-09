@@ -125,9 +125,13 @@ struct StudioRootView: View {
                 .lineLimit(1).truncationMode(.middle)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
             if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {
-                Toggle("Advanced", isOn: $session.advancedUser)
-                    .accessibilityLabel("Advanced")
-                    .toggleStyle(.switch).controlSize(.small).foregroundStyle(InstantPrint.frameItem)
+                HStack(spacing: 4) {
+                    Toggle("Advanced", isOn: $session.advancedUser)
+                        .accessibilityLabel("Advanced")
+                        .toggleStyle(.switch).controlSize(.small)
+                    ShotInfo(ShotStepHelp.advanced)
+                }
+                .foregroundStyle(InstantPrint.frameItem)
             }
             if !definitionTerms.isEmpty {
                 Button("Definitions", systemImage: "questionmark.circle") { showingDefinitions = true }

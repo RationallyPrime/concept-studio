@@ -16,7 +16,7 @@ struct ShotCastStep: View {
 
     var body: some View {
         ShotStepColumns(minimumSideWidth: 212) {
-            ShotColumnHeading("In this shot")
+            ShotColumnHeading("In this shot", help: ShotStepHelp.cast)
             routes
             Divider()
             let unbound = project.assets.filter { asset in !plan.routes.contains { $0.slug == asset.slug } }
@@ -42,10 +42,10 @@ struct ShotCastStep: View {
                     ShotCastPictures(asset: asset, directory: project.directory, route: route)
                         .id(asset.id)
                 } else {
-                    ShotColumnHeading(route.slug)
+                    ShotColumnHeading(route.slug, help: ShotStepHelp.pictures)
                 }
             } else {
-                ShotColumnHeading("Pictures")
+                ShotColumnHeading("Pictures", help: ShotStepHelp.pictures)
             }
         } right: {
             ShotColumnHeading("Use")
@@ -153,20 +153,20 @@ private struct ShotCastPictures: View {
         PrintPanel {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(asset.name).font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 5) {
+                        Text(asset.name).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                            .accessibilityAddTraits(.isHeader)
+                        ShotInfo(ShotStepHelp.pictures)
+                    }
                     let count = asset.pictures.count
                     Text("\(asset.role.displayName) · \(count) \(count == 1 ? "picture" : "pictures")")
-                    switch route.method {
-                    case .adapter:
+                    if route.method == .adapter {
                         if let run = route.runID, let checkpoint = route.checkpoint {
-                            let label = "\(run) · \(checkpoint)"
+                            let label = "\(run) · \(ShotRoute.checkpointTitle(checkpoint))"
                             Text(label).lineLimit(1).truncationMode(.middle).help(label).textSelection(.enabled)
                         } else {
                             Text("Choose a run and checkpoint")
                         }
-                    case .text: Text("Not sent to the model; described in words.")
-                    case .reference: EmptyView()
                     }
                 }
                 .font(.callout).foregroundStyle(.secondary)

@@ -3,6 +3,7 @@ import SwiftUI
 struct TakeReviewComparison: View {
     let takes: [TakeRecord]
     let title: (UUID) -> String
+    let advanced: Bool
     let projectDirectory: URL
     @State private var settings: TakeRecord?
 
@@ -15,8 +16,10 @@ struct TakeReviewComparison: View {
             Divider()
             row("Recipe") { $0.request.recipeID.title }
             Divider()
-            row("Seed") { String($0.request.seed) }
-            Divider()
+            if advanced {
+                row("Seed") { String($0.request.seed) }
+                Divider()
+            }
             GridRow {
                 Text("Settings").foregroundStyle(InstantPrint.frameMuted)
                 ForEach(takes) { take in
@@ -31,8 +34,10 @@ struct TakeReviewComparison: View {
         }
         .font(.subheadline).monospacedDigit()
         .popover(item: $settings) { take in
-            ScrollView { TakeSettingsDetails(take: take, projectDirectory: projectDirectory).padding(18) }
-                .frame(width: 460, height: 380)
+            ScrollView {
+                TakeSettingsDetails(take: take, projectDirectory: projectDirectory, advanced: advanced).padding(18)
+            }
+            .frame(width: 460, height: 380)
         }
     }
 

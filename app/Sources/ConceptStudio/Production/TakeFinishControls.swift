@@ -28,7 +28,7 @@ struct TakeFinishControls: View {
     }
 
     var body: some View {
-        ShotColumnHeading("Finishing")
+        ShotColumnHeading("Finishing", help: ShotStepHelp.finishing)
         VStack(alignment: .leading, spacing: 5) {
             Text("Finished size").font(.callout.weight(.semibold))
             Picker("Finished size", selection: $upscale) {

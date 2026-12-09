@@ -33,14 +33,8 @@ struct ShotStepNavigationTests {
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         session.production = project
         session.openScene(scene.id)
-        let app = NSApplication.shared
-        // Ask the in-process hosting view for the same controls VoiceOver reads, without opening a window.
-        let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
-        let previous = app.accessibilityAttributeValue(enhanced) ?? false
-        app.accessibilitySetValue(true, forAttribute: enhanced)
-        defer { app.accessibilitySetValue(previous, forAttribute: enhanced) }
-        let (window, controls) = shotWindow(session)
-        defer { window.contentView = nil; window.close() }
+        let controls = ShotControls(session: session)
+        defer { controls.close() }
         try await controls.press("\(step.rawValue) \(step.title)")
         #expect(session.shotStep == step)
         try await verifyContents(of: step, controls: controls, session: session)
@@ -90,19 +84,6 @@ struct ShotStepNavigationTests {
                 shotID: shot.id
             )
         }
-    }
-
-    private func shotWindow(_ session: StudioSession) -> (NSWindow, ShotControls) {
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 1240, height: 820),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: StudioRootView(session: session).frame(width: 1240, height: 820))
-        window.contentView = host
-        return (window, ShotControls(host: host))
     }
 
     private func verifyReadOnlyTakes(
@@ -179,8 +160,37 @@ struct ShotStepNavigationTests {
     }
 }
 
-@MainActor private struct ShotControls {
+@MainActor struct ShotControls {
     let host: NSView
+    private let window: NSWindow
+    private let previous: Any
+    private let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+
+    init(session: StudioSession) {
+        self.init(content: StudioRootView(session: session))
+    }
+
+    init(content: some View, size: CGSize = CGSize(width: 1240, height: 820)) {
+        let app = NSApplication.shared
+        // Ask the in-process hosting view for the same controls VoiceOver reads, without opening a window.
+        previous = app.accessibilityAttributeValue(enhanced) ?? false
+        app.accessibilitySetValue(true, forAttribute: enhanced)
+        window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+        window.contentView = host
+    }
+
+    func close() {
+        window.contentView = nil
+        window.close()
+        NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced)
+    }
 
     func requireText(_ title: String) async throws {
         try #require(await eventually(within: 10) { find(title) != nil }, "Missing \(title)")

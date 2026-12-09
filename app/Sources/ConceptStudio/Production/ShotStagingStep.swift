@@ -31,7 +31,7 @@ struct ShotStagingStep: View {
             ShotColumnHeading(selected.rawValue)
             sources.disabled(store.isReadOnly)
         } center: {
-            ShotColumnHeading("Staging")
+            ShotColumnHeading("Staging", help: ShotStepHelp.frameWells)
             HStack(alignment: .top, spacing: 12) {
                 ForEach(ShotFrameEndpoint.allCases, id: \.self) { endpoint in
                     frameWell(endpoint)
@@ -40,7 +40,7 @@ struct ShotStagingStep: View {
             ShotBlockingStrip(store: store, scene: scene, shot: shot)
                 .padding(.top, 8)
         } right: {
-            ShotColumnHeading("Blocking")
+            ShotColumnHeading("Blocking", help: ShotStepHelp.blocking)
             let followLabel = "Follow the blocking"
             HStack(spacing: 6) {
                 Toggle(followLabel, isOn: followBlocking)
@@ -50,7 +50,10 @@ struct ShotStagingStep: View {
                     .accessibilityHidden(true)
             }.disabled(!hasBlocking || store.isReadOnly)
             Button(action: editBlocking) { Text("Open Blockout").frame(maxWidth: .infinity) }
-            if advanced { ShotAdvancedControls(section: .blocking, plan: $plan).disabled(store.isReadOnly) }
+            if advanced {
+                ShotColumnHeading("Blocking settings", help: ShotStepHelp.blockingSettings)
+                ShotAdvancedControls(section: .blocking, plan: $plan).disabled(store.isReadOnly)
+            }
         }
     }
 
@@ -63,7 +66,10 @@ struct ShotStagingStep: View {
 
     private var sources: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Source").font(.subheadline.weight(.semibold))
+            HStack(spacing: 5) {
+                Text("Source").font(.subheadline.weight(.semibold))
+                ShotInfo(ShotStepHelp.frameSource)
+            }
             if hasBlocking || source == .blockout {
                 StagingRadio(title: "Blockout", checked: source == .blockout) {
                     plan.setSource(.blockout, for: selected)

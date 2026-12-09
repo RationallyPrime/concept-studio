@@ -6,6 +6,8 @@ struct ShotControlEditor: View {
     let graph: H3CockpitGraph
     let field: H3CockpitField
     var title: String?
+    var inline = false
+    var info: String?
     private var label: String {
         title ?? field.label
     }
@@ -15,41 +17,49 @@ struct ShotControlEditor: View {
     }
 
     var body: some View {
-        Group {
-            switch field.kind {
-            case .branch, .toggle:
-                Toggle(label, isOn: Binding(get: { value?.boolValue ?? false }, set: { save(.bool($0)) }))
-            case .integer:
-                LabeledContent(label) {
-                    TextField(
-                        label,
-                        value: Binding(get: { value?.intValue ?? 0 }, set: { save(.int($0)) }),
-                        format: .number.grouping(.never)
-                    ).frame(maxWidth: 88)
-                }
-            case .decimal:
-                LabeledContent(label) {
-                    TextField(
-                        label,
-                        value: Binding(get: { value?.doubleValue ?? 0 }, set: { save(.double($0)) }),
-                        format: .number.precision(.fractionLength(0 ... 5))
-                    ).frame(maxWidth: 88)
-                }
-            case .choice:
-                Text(label).font(.callout.weight(.semibold))
-                Picker(label, selection: string) {
-                    let current = string.wrappedValue
-                    let options = field.options ?? []
-                    if !options.contains(current) { Text(current).tag(current) }
-                    ForEach(options, id: \.self) { Text(field.optionTitle($0)).tag($0) }
-                }.labelsHidden()
-            default:
-                VStack(alignment: .leading) {
-                    Text(label).font(.callout)
-                    TextField(label, text: string, axis: .vertical)
-                }
+        control.help(info ?? field.help)
+    }
+
+    @ViewBuilder private var control: some View {
+        switch field.kind {
+        case .branch, .toggle:
+            Toggle(label, isOn: Binding(get: { value?.boolValue ?? false }, set: { save(.bool($0)) }))
+        case .integer:
+            LabeledContent(label) {
+                TextField(
+                    label,
+                    value: Binding(get: { value?.intValue ?? 0 }, set: { save(.int($0)) }),
+                    format: .number.grouping(.never)
+                ).frame(maxWidth: 88)
             }
-        }.help(field.help)
+        case .decimal:
+            let number = TextField(
+                label,
+                value: Binding(get: { value?.doubleValue ?? 0 }, set: { save(.double($0)) }),
+                format: .number.precision(.fractionLength(0 ... 5))
+            ).accessibilityLabel(label)
+            if inline {
+                number.controlSize(.small)
+            } else {
+                LabeledContent(label) { number.frame(maxWidth: 88) }
+            }
+        case .choice:
+            Text(label).font(.callout.weight(.semibold))
+            Picker(label, selection: string) {
+                let current = string.wrappedValue
+                let options = field.options ?? []
+                if !options.contains(current) { Text(current).tag(current) }
+                ForEach(options, id: \.self) { Text(field.optionTitle($0)).tag($0) }
+            }.labelsHidden()
+        default:
+            VStack(alignment: .leading) {
+                HStack(spacing: 3) {
+                    Text(label).font(.callout)
+                    if let info { ShotInfo(info) }
+                }
+                TextField(label, text: string, axis: .vertical)
+            }
+        }
     }
 
     private var string: Binding<String> {
@@ -70,42 +80,87 @@ struct ShotControlEditor: View {
     }
 }
 
-/// The inspector's additional graph fields belong beside the setting they affect.
-enum ShotAdvancedSection {
-    case production, generation, references, blocking
+/// Shot-facing fields for the editor and the frozen take. Rendering keeps the complete graph.
+enum ShotFieldSection {
+    case basic, production, direction, guidance, speed, speedModifiers, references, blocking, receipt, hidden
 
-    init?(field: H3CockpitField) {
-        if let branch = H3CockpitGraph.Branch(rawValue: field.id) {
-            switch branch {
-            case .startFrame, .endFrame, .controlVideo: return nil
-            default: self = .generation
+    static let fetaWeight = "300.feta_weight_per_frame"
+    static let nagStrength = "300.nag_scale"
+
+    init(id: String) {
+        switch id {
+        case "35.style", "35.music", "35.soundscape", "18.aspect_ratio", "18.aspect_ratio.megapixels",
+             "18.aspect_ratio.width", "18.aspect_ratio.height", "49.preset": self = .basic
+        case "15.notes": self = .production
+        case "35.reference_sections", "35.negative": self = .direction
+        case Self.fetaWeight, Self.nagStrength, "300.nag", "300.feta": self = .guidance
+        case ShotPlan.steps.fieldID, ShotPlan.sampler.fieldID, "49.preset.scheduler",
+             ShotPlan.refineDenoise.fieldID: self = .speed
+        case "49.preset.strength", "49.preset.shift_video", "49.preset.shift_audio",
+             "49.preset.sigmas": self = .speedModifiers
+        case "192.labels": self = .references
+        case "102.strength", "102.start_percent", "102.end_percent", "71.anchor_offset",
+             "71.color_match", "71.color_match_strength": self = .blocking
+        case "49.preset.lora", "192.refmod_strength", "192.refmod_copies", "192.refmod_retention",
+             "192.refmods_per_beat", "140.latent_upscale.model", "140.pixel_upscale.dit", "140.pixel_upscale.vae",
+             "140.interpolation.model", "127.model", "127.download_repo", "127.quantization", "111.model":
+            self = .hidden
+        default:
+            switch id.prefix(while: { $0 != "." }) {
+            case "27", "41", "50", "52", "87", "101", "155", "190", "191", "206", "215:205", "300", "301":
+                self = .hidden
+            default: self = id.hasSuffix(".crf") ? .hidden : .receipt
             }
-            return
-        }
-        guard let address = field.address else { return nil }
-        switch (address.node, address.input) {
-        case ("49", "preset"), ("35", _), ("27", _): return nil
-        case ("15", "notes"): self = .production
-        case ("192", _): self = .references
-        case ("102", _), ("71", _): self = .blocking
-        default: self = .generation
         }
     }
 }
 
 struct ShotAdvancedControls: View {
-    let section: ShotAdvancedSection
+    let section: ShotFieldSection
     @Binding var plan: ShotPlan
 
     static let graph = try? ShotPlan.graph()
 
+    static func fields(in section: ShotFieldSection, plan: ShotPlan, graph: H3CockpitGraph) -> [H3CockpitField] {
+        ShotPlan.catalog?.fields
+            .filter { ShotFieldSection(id: $0.id) == section && plan.isVisible($0, graph: graph) } ?? []
+    }
+
     var body: some View {
         if let graph = Self.graph {
-            let fields = (ShotPlan.catalog?.fields.filter { $0.address == ShotPlan.sampler } ?? [])
-                + ShotPlan.advancedFields
-            ForEach(fields.filter { ShotAdvancedSection(field: $0) == section && plan.isVisible($0, graph: graph) }) {
-                ShotControlEditor(plan: $plan, graph: graph, field: $0)
+            ForEach(Self.fields(in: section, plan: plan, graph: graph)) { field in
+                ShotControlEditor(
+                    plan: $plan,
+                    graph: graph,
+                    field: field,
+                    info: section == .references ? ShotStepHelp.referenceLabels : nil
+                )
             }
         }
+    }
+}
+
+struct ShotSpeedSettings: View {
+    @Binding var plan: ShotPlan
+    let custom: Bool
+    let readOnly: Bool
+    @State private var presented = false
+
+    var body: some View {
+        Button("Speed settings") { presented = true }
+            .buttonStyle(.link)
+            .font(.caption)
+            .popover(isPresented: $presented) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ShotColumnHeading("Speed settings", help: ShotStepHelp.sampling)
+                    Group {
+                        if custom { ShotAdvancedControls(section: .speed, plan: $plan) }
+                        ShotAdvancedControls(section: .speedModifiers, plan: $plan)
+                    }.disabled(readOnly)
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding()
+                .frame(width: 350)
+            }
     }
 }

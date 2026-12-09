@@ -28,7 +28,7 @@ struct ShotTakesStep: View {
 
     var body: some View {
         ShotStepColumns {
-            ShotColumnHeading("Takes")
+            ShotColumnHeading("Takes", help: ShotStepHelp.takes)
             if takes.isEmpty { Text("No takes yet").foregroundStyle(.secondary) }
             ForEach(takes.indices.reversed(), id: \.self) { row in
                 takeRow(takes[row], number: row + 1)
@@ -38,7 +38,10 @@ struct ShotTakesStep: View {
             if let index {
                 let take = takes[index]
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Take \(index + 1)").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 4) {
+                        Text("Take \(index + 1)").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        ShotInfo(ShotStepHelp.takePreview)
+                    }
                     Text(label(for: take)).foregroundStyle(.secondary)
                 }
                 preview(take)
@@ -54,7 +57,7 @@ struct ShotTakesStep: View {
             )
             .id(choice?.id)
             Divider()
-            ShotColumnHeading("This take")
+            ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {
                 let take = takes[index]
                 let size = take.recordedFrame

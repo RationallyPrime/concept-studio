@@ -1,4 +1,5 @@
 import AVKit
+import ConceptCore
 import SwiftUI
 
 struct TakeChosenMark: View {
@@ -57,9 +58,20 @@ struct TakeReviewPicture: NSViewRepresentable {
 struct TakeSettingsDetails: View {
     let take: TakeRecord
     let projectDirectory: URL
+    let advanced: Bool
+
+    private var visibleControls: [String: JSONValue] {
+        let controls = take.request.controls
+        return controls.filter { key, value in
+            let section = ShotFieldSection(id: key)
+            if section == .hidden { return false }
+            if key == "49.preset", value.stringValue == "Custom" { return advanced }
+            return advanced || section == .basic
+        }
+    }
 
     var body: some View {
-        let controls = take.request.controls.filter { !$0.key.hasPrefix("27.continuity") }
+        let controls = visibleControls
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
             row("Recipe", take.request.recipeID.title)
             if let repair = take.repair {
@@ -71,13 +83,33 @@ struct TakeSettingsDetails: View {
                     row("Region", "\(region.x), \(region.y) · \(region.width) × \(region.height) source pixels")
                 }
             } else { row("Stage", take.request.stage.rawValue) }
-            row("Branches", take.request.branches.map(\.rawValue).sorted().joined(separator: ", "))
+            if advanced {
+                let visible: Set<H3CockpitGraph.Branch> = [
+                    .startFrame,
+                    .endFrame,
+                    .controlVideo,
+                    .feta,
+                    .nag,
+                    .manualPrompts,
+                    .reference1,
+                    .reference2,
+                    .reference3,
+                    .reference4,
+                    .externalAudio,
+                ]
+                row(
+                    "Branches",
+                    take.request.branches.intersection(visible).map(\.rawValue).sorted().joined(separator: ", ")
+                )
+            }
             if let seconds = take.request.requestedSeconds {
                 row("Requested duration", "\(seconds.formatted()) s")
             }
             row("Number of takes", String(take.request.batchCount))
-            row("Seed behavior", take.request.seedPolicy == .fixed ? "Fixed" : "Independent random seed")
-            row("Seed", String(take.request.seed))
+            if advanced {
+                row("Seed behavior", take.request.seedPolicy == .fixed ? "Fixed" : "Independent random seed")
+                row("Seed", String(take.request.seed))
+            }
             if let rate = take.cost.approvedHourlyRate {
                 row("Approved GPU rate", rate.formatted(.currency(code: take.cost.currency)) + "/hr")
             }
@@ -95,16 +127,22 @@ struct TakeSettingsDetails: View {
             ForEach(take.request.routes) { route in
                 row(route.slug, [
                     route.method.rawValue, route.description,
-                    route.pictureID?.uuidString, route.buildID, route.runID, route.checkpoint,
-                    route.method == .text ? nil : "Strength \(route.strength)",
+                    route.pictureID?.uuidString, route.buildID, route.runID,
+                    route.checkpoint.map(ShotRoute.checkpointTitle),
+                    advanced && route.method == .adapter ? "Strength \(route.strength)" : nil,
                 ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · "))
             }
             ForEach(take.inputs.indices, id: \.self) { index in
                 let input = take.inputs[index]
                 row(
                     "\(input.slot) · \(input.role)",
-                    [input.sourceID, input.retainedPath, input.stagedName, input.digest]
-                        .compactMap(\.self).joined(separator: "\n")
+                    (input.role == "adapter" ? [input.digest] : [
+                        input.sourceID,
+                        input.retainedPath,
+                        input.stagedName,
+                        input.digest,
+                    ])
+                    .compactMap(\.self).joined(separator: "\n")
                 )
             }
             if let path = take.request.submittedPath {

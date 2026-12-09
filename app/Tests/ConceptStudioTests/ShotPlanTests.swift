@@ -426,3 +426,22 @@ struct ShotPlanTests {
         #expect(try Data(contentsOf: root.appendingPathComponent(inputs[0].retainedPath)) == Data("cut".utf8))
     }
 }
+
+@Suite("Reference choice in the shot route editor")
+struct ShotRouteReferenceChoiceTests {
+    @Test func newRefModBuildDropsAnAdapterStrengthAboveOne() {
+        var route = ShotRoute(slug: "mara", method: .reference)
+        route.strength = 1.4
+        let chosen = route.choosing(.build("mara-refmod-2"))
+        #expect(chosen.buildID == "mara-refmod-2")
+        #expect(chosen.strength == 1)
+    }
+
+    @Test func reselectingTheSavedBuildKeepsItsValidStrength() {
+        var route = ShotRoute(slug: "mara", method: .reference)
+        route.buildID = "mara-refmod-1"
+        route.strength = 0.7
+        #expect(route.choosing(.build("mara-refmod-1")).strength == 0.7)
+        #expect(route.choosing(.build("mara-refmod-2")).strength == 1)
+    }
+}

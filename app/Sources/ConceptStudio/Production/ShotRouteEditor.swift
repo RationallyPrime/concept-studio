@@ -1,5 +1,32 @@
 import SwiftUI
 
+enum ReferenceChoice: Hashable {
+    case picture(UUID), build(String), set(String)
+}
+
+extension ShotRoute {
+    /// Reference strength is not shown, so every newly chosen reference starts at full strength.
+    /// Choosing the build already in use keeps its saved strength when that strength is valid.
+    func choosing(_ choice: ReferenceChoice) -> ShotRoute {
+        var updated = self
+        updated.setPath = nil
+        updated.buildID = nil
+        updated.pictureID = nil
+        switch choice {
+        case let .picture(id):
+            updated.pictureID = id
+            updated.strength = 1
+        case let .build(build):
+            if build != buildID || !(0 ... 1).contains(strength) { updated.strength = 1 }
+            updated.buildID = build
+        case let .set(path):
+            updated.setPath = path
+            updated.strength = 1
+        }
+        return updated
+    }
+}
+
 struct ShotRouteEditor: View {
     let session: StudioSession
     let project: ProductionProject
@@ -17,7 +44,10 @@ struct ShotRouteEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                Text("Method").font(.callout.weight(.semibold))
+                HStack(spacing: 5) {
+                    Text("Method").font(.callout.weight(.semibold))
+                    ShotInfo(ShotStepHelp.method)
+                }
                 ViewThatFits(in: .horizontal) {
                     methodPicker.controlSize(.regular)
                     methodPicker.controlSize(.small)
@@ -28,12 +58,11 @@ struct ShotRouteEditor: View {
             case .text: TextField("Description for the prompt", text: $route.description, axis: .vertical)
             case .reference:
                 referencePicker
-                if route.buildID != nil { strength }
             case .adapter:
                 adapterSettings
             }
             if asset?.role == .character {
-                field("Wears", selection: $wornOutfit) {
+                field("Wears", help: ShotStepHelp.wears, selection: $wornOutfit) {
                     Text("None").tag(nil as String?)
                     ForEach(outfits) { outfit in Text(outfit.name).tag(Optional(outfit.slug)) }
                 }
@@ -70,7 +99,7 @@ struct ShotRouteEditor: View {
     }
 
     @ViewBuilder private var adapterSettings: some View {
-        field("Run", selection: Binding(get: { route.runID }, set: { run in
+        field("Run", help: ShotStepHelp.adapter, selection: Binding(get: { route.runID }, set: { run in
             var updated = route
             updated.runID = run
             updated.checkpoint = nil
@@ -86,11 +115,16 @@ struct ShotRouteEditor: View {
             Text("Choose a checkpoint").tag(nil as String?)
             let weights = checkpoints[route.runID ?? ""] ?? []
             if let weight = route.checkpoint, !weights.contains(weight) {
-                Text(weight).tag(Optional(weight)).disabled(true)
+                Text(ShotRoute.checkpointTitle(weight)).tag(Optional(weight)).disabled(true)
             }
-            ForEach(weights, id: \.self) { Text($0).tag(Optional($0)) }
+            let titles = weights.map(ShotRoute.checkpointTitle)
+            ForEach(weights.indices, id: \.self) { index in
+                let title = titles[index]
+                let unique = titles.filter { $0 == title }.count == 1
+                Text(unique ? title : "\(title) (\(index + 1))").tag(Optional(weights[index]))
+            }
         }
-        strength
+        if session.advancedUser { strength }
         if let adapter = asset?.adapterID {
             Button("Open training run") { session.openAdapter(adapter) }.buttonStyle(.link)
         }
@@ -102,37 +136,18 @@ struct ShotRouteEditor: View {
         }
     }
 
-    private enum ReferenceChoice: Hashable {
-        case picture(UUID), build(String), set(String)
-    }
-
     private var referenceChoice: Binding<ReferenceChoice?> {
         Binding(get: {
             if let path = route.setPath { return .set(path) }
             if let build = route.buildID { return .build(build) }
             return asset?.pictures.first { $0.id == route.pictureID }.map { .picture($0.id) }
         }, set: { choice in
-            guard let choice else { return }
-            var updated = route
-            updated.setPath = nil
-            updated.buildID = nil
-            updated.pictureID = nil
-            switch choice {
-            case let .picture(id):
-                updated.pictureID = id
-                updated.strength = 1
-            case let .build(build):
-                updated.buildID = build
-            case let .set(path):
-                updated.setPath = path
-                updated.strength = 1
-            }
-            route = updated
+            if let choice { route = route.choosing(choice) }
         })
     }
 
     private var referencePicker: some View {
-        field("Reference pack", selection: referenceChoice) {
+        field("Reference pack", help: ShotStepHelp.referencePack, selection: referenceChoice) {
             Text("Choose a reference").tag(nil as ReferenceChoice?).disabled(true)
             if let path = route.setPath, !sets.contains(where: { $0.path == path }) {
                 Text((path as NSString).lastPathComponent).tag(ReferenceChoice.set(path)).disabled(true)
@@ -158,10 +173,13 @@ struct ShotRouteEditor: View {
     }
 
     private func field(
-        _ title: String, selection: Binding<some Hashable>, @ViewBuilder choices: () -> some View
+        _ title: String, help: String? = nil, selection: Binding<some Hashable>, @ViewBuilder choices: () -> some View
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.callout.weight(.semibold))
+            HStack(spacing: 5) {
+                Text(title).font(.callout.weight(.semibold))
+                if let help { ShotInfo(help) }
+            }
             Picker(title, selection: selection, content: choices)
                 .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
         }

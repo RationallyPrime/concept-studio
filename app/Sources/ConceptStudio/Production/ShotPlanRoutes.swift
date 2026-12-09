@@ -74,7 +74,7 @@ extension ProductionProject {
         if builds.count + sets
             .count > 6 { issues.append("This graph has six built reference slots. Use a picture or Text only.") }
         if Set(builds.map(\.strength)).count > 1 {
-            issues.append("This graph shares one RefMod strength. Set the built references to the same strength.")
+            issues.append("These RefMods have different saved strengths. Use a picture for one of them.")
         }
         if Set(plan.routes.map(\.slug)).count != plan.routes
             .count { issues.append("Choose one route per participant.") }
@@ -97,7 +97,7 @@ extension ProductionProject {
             throw StudioError.message("Restore \(route.slug) in Cast & World or remove its blocking binding.")
         }
         guard route.strength.isFinite, route.strength >= 0 else {
-            throw StudioError.message("Enter a valid influence for \(asset.name).")
+            throw StudioError.message("Choose a valid adapter strength or a different reference for \(asset.name).")
         }
         switch route.method {
         case .text:
@@ -114,7 +114,9 @@ extension ProductionProject {
             defer { if access { folder.stopAccessingSecurityScopedResource() } }
             guard ShotPlan.checkpoints(in: folder)[runID]?.contains(weight) == true,
                   let url = ReferenceAssetPaths.confinedURL(relativePath: "results/\(runID)/\(weight)", in: folder)
-            else { throw StudioError.message("Retrieve \(weight) from H3 run \(runID) for \(asset.name).") }
+            else {
+                throw StudioError.message("Retrieve the selected checkpoint from H3 run \(runID) for \(asset.name).")
+            }
             let run = ProjectTrainingRecord.load(from: folder).runs.first { $0.runID == runID }
             let checksum = ([run?.retrievedCheckpoint].compactMap(\.self) + (run?.checkpoints ?? []))
                 .first { $0.path == weight }?.sha256
@@ -128,7 +130,7 @@ extension ProductionProject {
     private func referenceSource(_ route: ShotRoute, asset: ProductionAsset) throws -> RouteSource {
         if let path = route.setPath {
             guard route.buildID == nil, route.pictureID == nil, route.strength == 1 else {
-                throw StudioError.message("Select just the RefPack set at its native strength.")
+                throw StudioError.message("Select the RefPack set again to use it on its own.")
             }
             return try RouteSource(
                 url: referenceSet(at: path).url,
@@ -138,7 +140,8 @@ extension ProductionProject {
         }
         if let buildID = route.buildID, route.pictureID == nil {
             guard (0 ... 1).contains(route.strength) else {
-                throw StudioError.message("Choose a RefMod strength between 0 and 1 for \(asset.name).")
+                throw StudioError
+                    .message("Choose a picture for \(asset.name). Its saved RefMod strength is out of range.")
             }
             guard let record = referenceBuilds(slug: asset.slug).first(where: {
                 $0.buildDirectory.lastPathComponent == buildID
@@ -158,7 +161,8 @@ extension ProductionProject {
         if asset.requiresCut, picture.approvedCut == nil {
             throw StudioError.message("Approve a cut without a backdrop for \(asset.name) in Cast & World.")
         }
-        guard route.strength == 1 else { throw StudioError.message("Picture sockets require strength 1.") }
+        guard route.strength == 1
+        else { throw StudioError.message("Select the picture again to use its original strength.") }
         return try RouteSource(
             url: picture.source(in: directory),
             role: "reference",

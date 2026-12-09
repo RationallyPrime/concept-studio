@@ -70,7 +70,7 @@ struct TakeReview: View {
                     repairPanel.disabled(readOnly).frame(maxWidth: .infinity, alignment: .leading)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
-                        title: { title($0) }, projectDirectory: project.directory
+                        title: { title($0) }, advanced: session.advancedUser, projectDirectory: project.directory
                     )
                 }.padding(.bottom, 10)
                 Spacer(minLength: 0)
@@ -231,7 +231,8 @@ struct TakeReview: View {
                 }
             HStack(spacing: 6) {
                 Text(title(reel.id)).bold()
-                Text("· \(take.request.recipeID.title) · seed \(String(take.request.seed))").lineLimit(1)
+                Text("· \(take.request.recipeID.title)").lineLimit(1)
+                if session.advancedUser { Text("· seed \(String(take.request.seed))").lineLimit(1) }
                 Spacer(minLength: chosen == reel.id ? 64 : 0)
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
                 .padding(.horizontal, 3).padding(.vertical, 9)
