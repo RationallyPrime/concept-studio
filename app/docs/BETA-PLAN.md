@@ -14,7 +14,7 @@ owner has picked the model.
 
 The owner's rulings of 2026-12-08 are recorded verbatim as ADR-0007 (`docs/ADR-LOG.md`).
 **Proposal** applies to everything else here: file names, event names, wording, order.
-Five questions for the owner are at the end; B1 and B2 each wait on one of them.
+The owner answered the plan's five questions on 2026-12-09; the answers are at the end.
 
 Source references are relative to `app/Sources/ConceptStudio/` unless they begin with `app/`,
 `pod/`, `scripts/` or `docs/`, and describe `main` at `14928a0`.
@@ -45,11 +45,12 @@ Built first, so the GPU acceptance session produces the first real traces.
 launch and in Settings. Beside it, a plain list of what is sent and a "Show what was sent"
 disclosure with the last events as they left the Mac.
 
-**Where it goes.** A new Logfire project used for nothing else, not the existing
-`concept-studio` project that holds the owner's own pod traces. A write-only token for that
-project is put into release builds at build time from the build machine's environment. It is
-not committed. It can still be extracted from the app, which is why the project is separate
-and the token can only write. Debug builds send nothing unless that variable is set.
+**Where it goes.** A Logfire project in the US region. The proposal is a project used for
+nothing else, not the existing `concept-studio` project that holds the owner's own pod traces;
+owner decision 4 leaves that choice open. Either way a write-only token is put into release
+builds at build time from the build machine's environment. It is not committed. It can still be
+extracted from the app, which is the reason for proposing a separate project. Debug builds
+send nothing unless that variable is set.
 
 **How.** The official `opentelemetry-swift` SDK with its OTLP/HTTP exporter, traces and logs,
 to Logfire's OTLP endpoint for the project's region. Start with a short spike: the SDK builds
@@ -108,7 +109,7 @@ bound, and a failed send is dropped.
 - A Logfire dashboard shows launches, crash-free sessions, the training-step funnel and rental
   end reasons. I build that one once data flows.
 
-Waits on owner question 1 (on or off by default) and question 4 (the Logfire project).
+Owner decisions 1 and 4 apply: on by default behind the first-launch sheet, stored in the US region.
 
 ### B1 — Updates with Sparkle (M)
 
@@ -154,7 +155,7 @@ while the app restarts.
 - With a rental running, "Install and Relaunch" shows the quit prompt first.
 - The disk image and the app both pass notarisation and `spctl` with the framework inside.
 
-Waits on owner question 2 (ADR-0005) and question 3 (where the feed lives).
+Owner decisions 2 and 3 apply: Developer ID build only behind a build flag, feed on GitHub Releases.
 
 ### B3 — Terms, licence notices and the spending disclaimer (M)
 
@@ -191,7 +192,7 @@ Continue. It carries a version and comes back when the terms change. The full te
 **Done when** a new user sees the sheet once, can read both full texts from Help, and meets
 the H3 notice before their first H3 rental; and the owner has approved the texts.
 
-Waits on owner question 5 (how the terms are accepted). A reading by someone legally trained
+Owner decision 5 applies: Continue on the sheet is the acceptance. A reading by someone legally trained
 before any public release is worth its small cost; it is not needed for a beta among friends.
 
 ### B4 — Guard checks in the GPU acceptance session (S)
@@ -232,40 +233,29 @@ needs its own GPU test and does not block the first beta build for testers who m
 
 B2 and B1 both change `build-app.sh`, so they run one after the other, not side by side.
 
-## Open owner decisions
+## Owner decisions
 
-1. **Is telemetry on or off until the user chooses?** On by default means the first-launch
-   sheet shows the switch already on, and nothing is sent until the user has pressed Continue
-   on that sheet. Off by default means the user must turn it on. On by default gets data from
-   nearly every tester, and the sheet makes it hard to miss; its cost is that a careless
-   click-through shares data the person did not think about. Off by default is the stricter
-   reading of European privacy rules and the more modest stance; its cost is that few people
-   turn such switches on, and five testers may yield one. In October I suggested off by
-   default for public releases, before there was a first-launch sheet to put the switch on.
-   **Recommendation: on by default for the beta, shown on the sheet, and decide again before a
-   public release.**
-2. **Sparkle and ADR-0005.** That decision keeps the app sandbox-compatible so the Mac App
-   Store stays possible, and says "no subprocesses". Apple does not accept Sparkle in App
-   Store apps, and Sparkle installs updates with its own helper programs inside the app
-   bundle. The app's own code still starts no process, and the sandbox stays on.
-   **Recommendation:** allow Sparkle in the Developer ID build only, behind a build flag in
-   one file, so an App Store build leaves it out; record that in ADR-0005 as a clarification.
-   The alternative is no automatic updates, with every fix sent by hand.
-3. **Where the update feed lives.** The address is written into every shipped build.
-   **Recommendation:** GitHub Releases in this repository, which already holds the releases
-   and costs nothing. Its weakness is that the address depends on the repository's name and
-   on GitHub. A domain the owner controls would be independent of both, but there is none for
-   ConceptStudio today. Moving later is possible: one last update on the old feed points
-   builds at the new one.
-4. **The Logfire project for app telemetry.** It needs a new project and a write-only token in
-   the owner's Logfire organisation, in whichever region that organisation is in.
-   **Recommendation:** a project named `concept-studio-app`. Creating it and its token is the
-   owner's to do or to approve; if the organisation is in the US region, the privacy text says
-   the data is stored there.
-5. **How the terms are accepted.** **Recommendation:** the single first-launch sheet, where
-   Continue is the acceptance, shown again only when the terms change. The alternative, a
-   link in Help with no sheet, is lighter but leaves no moment at which the user was told
-   about spending and licences.
+Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0005).
+
+1. **Telemetry is on by default for the beta.** The first-launch sheet shows the switch
+   already on, and nothing is sent until the user has pressed Continue on that sheet. The
+   default is decided again before a public release.
+2. **Sparkle ships in the Developer ID build only,** behind a build flag in one file, so an App
+   Store build leaves it out. ADR-0005 carries this as a clarification and is otherwise
+   unchanged: the app stays sandboxed and its own code starts no process.
+3. **The update feed is on GitHub Releases in this repository.** Moving later is possible: one
+   last update on the old feed points builds at the new one.
+4. **Logfire: US region; the project is the one open point.** The owner pointed at his existing
+   `concept-studio` project ("one already exists"), which is in the US region, so the privacy
+   text says the data is stored in the United States. This plan recommended a project used for
+   nothing else, because the write token can be extracted from the app and would otherwise
+   let anyone write into the project that holds his own pod traces. Which of the two it is
+   goes back to him once. No code depends on it: a release build is given an endpoint and a
+   token from the build machine's environment.
+5. **The terms are accepted on the single first-launch sheet,** where Continue is the
+   acceptance, shown again only when the terms change.
+
+Still open: the second render model (B5).
 
 ## Not in this plan
 
