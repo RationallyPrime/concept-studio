@@ -47,8 +47,8 @@ struct ShotPage: View {
             reasons.append("Write the prompt again on the stage to include the current blocking.")
         }
         if let draft {
-            if !draft.recipeID.accepts(seconds: draft.duration(for: shot)) {
-                reasons.append("Choose the recipe that covers this shot duration.")
+            if !draft.hasValidDuration(for: shot) {
+                reasons.append(ShotPlan.durationError)
             }
             reasons += project.routeIssues(
                 scene: scene,
@@ -117,6 +117,15 @@ struct ShotPage: View {
         }
         .onDisappear { live.stop() }
         .onChange(of: jobs, initial: true) { _, _ in refreshTakes() }
+        .onChange(of: store.historyRestores) { _, _ in followHistory() }
+    }
+
+    private func followHistory() {
+        guard var updated = draft, !store.isReadOnly,
+              let restored = store.document.scenes.first(where: { $0.id == scene.id })?.shots
+                  .first(where: { $0.id == shot.id }),
+              updated.followHistory(to: restored) else { return }
+        save(updated)
     }
 
     private var livePrompt: ShotLivePrompt? {
@@ -160,7 +169,8 @@ struct ShotPage: View {
                     scene: scene,
                     shot: shot,
                     takes: takes,
-                    plan: plan
+                    plan: plan,
+                    changeFrame: changeFrame
                 )
             case .cast:
                 ShotCastStep(session: session, project: project, store: store, shot: shot, plan: plan)
@@ -225,7 +235,8 @@ struct ShotPage: View {
     }
 
     private var canRender: Bool {
-        guard !session.busy, draft?.hasShotText(for: shot) == true, issues.isEmpty else { return false }
+        guard !store.isReadOnly, !session.busy, draft?.hasShotText(for: shot) == true,
+              issues.isEmpty else { return false }
         switch presentation.state {
         case .planned, .failed, .arrived, .chosen: return true
         case .queued, .preparing, .rendering, .blocked: return !playable.isEmpty
@@ -234,7 +245,7 @@ struct ShotPage: View {
     }
 
     private var footer: ShotPrimaryAction.Action {
-        var title = draft.map { $0.takeCount > 1 ? "Render \($0.takeCount) takes" : "Render" } ?? "Render"
+        var title = "Render"
         if let draft, let estimate = ShotRenderEstimate.current(
             takes: takes, plan: draft, shot: shot, sceneRevision: scene.revision, rental: session.compute.rental
         ) {
@@ -303,9 +314,23 @@ struct ShotPage: View {
         ) { _ in refreshTakes() })
     }
 
-    func save(_ changed: ShotPlan) {
+    private func persist(_ plan: ShotPlan) throws {
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+    }
+
+    private func changeFrame(aspect: ShotAspect?, megapixels: Double?) {
+        guard var updated = draft else { return }
         do {
-            try project.savePlan(changed, sceneID: scene.id, shotID: shot.id)
+            try updated.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store, persist: persist)
+            draft = updated
+            renderError = nil
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    func save(_ changed: ShotPlan) {
+        guard !store.isReadOnly else { return }
+        do {
+            try persist(changed)
             draft = changed
             renderError = nil
         } catch { session.errorMessage = StudioSession.describe(error) }
@@ -322,7 +347,7 @@ struct ShotPage: View {
                     sceneRevision: scene.revision,
                     rental: session.compute.rental
                 )
-                var frozen = try await project.freezeTakes(
+                var frozen = try await project.freezeTake(
                     scene: scene,
                     shot: shot,
                     plan: draft,
@@ -330,17 +355,12 @@ struct ShotPage: View {
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let estimate {
-                    let count = Double(frozen.count)
-                    for index in frozen.indices {
-                        frozen[index].cost
-                            .quotedJobUSD = (estimate.dollars.lowerBound / count) ...
-                            (estimate.dollars.upperBound / count)
-                        frozen[index].cost.quoteBasis = estimate.description
-                    }
+                    frozen.cost.quotedJobUSD = estimate.dollars
+                    frozen.cost.quoteBasis = estimate.description
                 }
                 try Task.checkCancellation()
                 try session.compute.jobs.enqueueTakes(
-                    frozen,
+                    [frozen],
                     sceneID: scene.id,
                     in: project,
                     budget: session.compute.rental.renderLease?.cap ?? session.compute.rental.spendingLimit
@@ -351,8 +371,7 @@ struct ShotPage: View {
                 renderError = StudioSession.describe(error)
                 throw error
             }
-            let noun = draft.takeCount == 1 ? "take" : "takes"
-            session.message = "Queued \(draft.takeCount) \(noun) for \(shot.name)."
+            session.message = "Queued 1 take for \(shot.name)."
             if session.compute.rental.renderLease == nil, !session.compute.rental.mayBeBilling {
                 session.showRenderQuote = true
                 session.workspace = .compute

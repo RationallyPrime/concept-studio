@@ -13,7 +13,7 @@ struct TakeReviewComparison: View {
                 ForEach(takes) { take in Text(title(take.id)).bold() }
             }
             Divider()
-            row("Recipe") { "\($0.request.recipeID.title) v\($0.request.recipeVersion)" }
+            row("Recipe") { $0.request.recipeID.title }
             Divider()
             row("Seed") { String($0.request.seed) }
             Divider()

@@ -63,7 +63,8 @@ import Testing
         #expect(!ShotRenderEstimate.coldBasis(rates: [], requestedCap: 10).contains("/hour"))
     }
 
-    @Test func quoteUsesComparableRemoteIntervalsAndOmitsUnmeasuredTime() throws {
+    @Test(arguments: [false, true])
+    func quoteUsesComparableRemoteIntervalsAndOmitsUnmeasuredTime(legacyLongTake: Bool) throws {
         let scene = PrevisScene.make(
             id: "scene",
             name: "Scene",
@@ -72,12 +73,19 @@ import Testing
             cameraMarkID: "mark"
         )
         var shot = try #require(scene.shots.first)
+        if legacyLongTake { shot.frameCount = ShotPlan.frameCount(seconds: 15) }
         shot.prompt = ShotPrompt(text: "The door opens.", sceneRevision: scene.revision, writtenBy: "template")
         var plan = ShotPlan.suggested(for: shot)
         plan.branches = [.manualPrompts]
-        plan.takeCount = 3
         let graph = try ShotPlan.graph(), id = UUID(), leaseStart = Date(timeIntervalSince1970: 100)
-        let frozen = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: graph)
+        var frozen = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: graph)
+        if legacyLongTake {
+            // This request was labeled Long take before automatic selection. Its submitted graph is identical.
+            var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(frozen)) as? [String: Any])
+            saved["recipeID"] = "longTake"
+            saved["recipeVersion"] = 1
+            frozen = try JSONDecoder().decode(TakeRequest.self, from: JSONSerialization.data(withJSONObject: saved))
+        }
         var take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: scene.revision, request: frozen, inputs: [])
         take.execution.podID = "render-pod"
         take.execution.state = .done
@@ -98,8 +106,8 @@ import Testing
         take.execution.remoteFinishedAt = leaseStart.addingTimeInterval(720)
         take = try JSONDecoder().decode(TakeRecord.self, from: JSONEncoder().encode(take))
         let quote = try #require(estimate(take, plan))
-        #expect(quote.seconds == 360 ... 360)
-        #expect(quote.dollars.lowerBound == 0.30)
+        #expect(quote.seconds == 120 ... 120)
+        #expect(quote.dollars.lowerBound == 0.10)
         plan.controls[ShotPlan.steps.fieldID] = .int(9)
         #expect(estimate(take, plan) == nil)
         plan.controls = [:]

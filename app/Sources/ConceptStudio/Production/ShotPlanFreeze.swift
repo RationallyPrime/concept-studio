@@ -5,16 +5,15 @@ import ShotsMedia
 
 extension ProductionProject {
     @MainActor
-    func freezeTakes(
+    func freezeTake(
         scene: PrevisScene,
         shot: Shot,
         plan: ShotPlan,
         catalog: ContentCatalog,
         adapterFolder: (UUID) throws -> URL
-    ) async throws -> [TakeRecord] {
-        guard scene.shots.contains(shot), ShotPlan.takeCountRange.contains(plan.takeCount),
-              plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
-            throw StudioError.message("Choose a planned shot, 1–100 takes and a nonnegative seed.")
+    ) async throws -> TakeRecord {
+        guard scene.shots.contains(shot), plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
+            throw StudioError.message("Choose a planned shot and a nonnegative seed.")
         }
         let prompt = try plan.renderPrompt(for: shot, sceneRevision: scene.revision)
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
@@ -36,18 +35,16 @@ extension ProductionProject {
         renderScene.shots[index].dialogue = []
         renderScene.shots[index].scratchAudio = nil
         let guides = try await freezeGuides(scene: renderScene, shot: shot, branches: plan.branches, catalog: catalog)
-        return try (0 ..< plan.takeCount).map { _ in
-            let id = UUID()
-            let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
-            let request = try plan.request(for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph)
-            return TakeRecord(
-                takeID: id,
-                shotID: shot.id,
-                sceneRevision: scene.revision,
-                request: request,
-                inputs: inputs + guides
-            )
-        }
+        let id = UUID()
+        let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
+        let request = try plan.request(for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph)
+        return TakeRecord(
+            takeID: id,
+            shotID: shot.id,
+            sceneRevision: scene.revision,
+            request: request,
+            inputs: inputs + guides
+        )
     }
 
     @MainActor

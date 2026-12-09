@@ -43,9 +43,8 @@ the navigation shell around the existing shot plan, stage, render queue, take re
   Within a shot, a bound adapter's **Open training run** leads directly to its journey. Settings stays at the bottom.
 - **Shot title strip and footer.** The breadcrumb reads project › scene › shot › step. **Advanced** uses
   the app-wide Advanced user preference. The footer shows the shot, step, compute status and **Render**.
-  A saved batch larger than one shows its take count on Render. A measured estimate adds its price. All four steps submit the same saved plan under the same
-  render conditions. **Takes per render** stays at its saved value (one by default) because it controls
-  how many take requests the renderer freezes and queues. The plan also records its random or fixed seed policy.
+  Each press of **Render** queues one take from the saved plan with its random or fixed seed policy.
+  A measured estimate adds the price of that take. All four steps use the same render action.
 
 - **Production:** resume only. The newest result as a large print, a short "waiting on you" list, a thin strip of
   the scene so far. It does not repeat the Cast, Shots or Scene screens.
@@ -56,14 +55,18 @@ the navigation shell around the existing shot plan, stage, render queue, take re
 
   | Step | Left | Centre | Right |
   | --- | --- | --- | --- |
-  | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction holds **Style**, **Shot**, **Soundscape** and **Music** in both modes. The Shot editor marks cast names and adapter triggers. It follows the Blockout draft until the user edits it. **Use Blockout draft** restores that link. Advanced places the two audio editors side by side. | Generation holds canvas shape and dimensions, megapixels, recipe, duration, speed, steps, take count, seeds, the cost basis and advanced generation settings. |
+  | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction holds **Style**, **Shot**, **Soundscape** and **Music** in both modes. The Shot editor marks cast names and adapter triggers. It follows the Blockout draft until the user edits it. **Use Blockout draft** restores that link. Advanced places the two audio editors side by side. | Generation shows five aspect buttons, megapixels, read-only resolution, duration in seconds, speed, steps, seed and the cost basis. New production shots start at 9:16 and 0.50 MP. Durations over 15 seconds use the long-take recipe automatically. |
   | **Cast & References** | **In this shot** groups bound assets and adds available assets from Cast & World. | The selected asset's pictures appear as a large print and a thumbnail strip. Browsing a picture only changes the preview. | **Use** selects Adapter, Reference or Text. It holds the applicable run, checkpoint, picture, reference build or pack, description, strength, asset links and advanced reference settings. |
   | **Staging** | Choose the selected frame's source, **Blockout** or **None**. | Select the first or last frame. The blocking strip below shows the stage's key frames and times when available. Each well shows its Blockout frame when enabled and available. With both sources set to None and no blocking, both wells are empty and the strip reads **No blocking**. | **Follow the blocking** uses the existing control-video branch. **Open Blockout** opens the stage. Advanced includes control-video and anchor settings. |
   | **Takes** | The newest take appears first. Rows identify selected, new and chosen takes. | The selected attempt shows its received live preview and progress while rendering, then the delivered movie. Its actions open comparison or repair, choose a take or add the choice to the scene. | **This take** shows its recorded settings and links to delivered files. |
 
-  The mockup's manual run identity, output resolution readout,
+  Setup saves the selected aspect and megapixels in the production shot plan and writes a grid-aligned
+  canvas for Blockout. If Blockout or a plate changes that canvas, Setup and Render use the current
+  canvas ratio. Exact named ratios use the pod's sizing rule and custom ratios use explicit dimensions.
+
+  The mockup's manual run identity,
   outfit assignment, imported or previous-shot frame sources, blocking playback, per-take stop and per-take
-  finishing are outside this slice. Run identity comes from submission, and finishing lives in the scene edit. The frame picker uses the existing stage canvases.
+  finishing are outside this slice. Run identity comes from submission, and finishing lives in the scene edit.
 
 - **Take review (full window, dark):** two takes side by side locked to shot time, frame counter, a scrub bar
   with a marked span, Choose, and Repair (span, region such as a face, or a line of dialogue) that makes a new

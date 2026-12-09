@@ -3,20 +3,14 @@ import Foundation
 import PrevisCore
 import ShotsMedia
 
-enum ShotRecipe: String, Codable, CaseIterable {
+enum ShotRecipe: String, Codable {
     case clip, longTake
 
     var title: String {
         self == .clip ? "Clip" : "Long take"
     }
 
-    static func suggested(seconds: Double) -> Self {
-        seconds <= 15 ? .clip : .longTake
-    }
-
-    func accepts(seconds: Double) -> Bool {
-        seconds.isFinite && (self == .clip ? seconds > 0 && seconds <= 15 : (15 ... 60).contains(seconds))
-    }
+    static let clipLimit = 15.0
 }
 
 struct ShotRoute: Codable, Equatable, Identifiable {
@@ -37,13 +31,15 @@ struct ShotRoute: Codable, Equatable, Identifiable {
 }
 
 struct ShotPlan: Codable, Equatable {
-    static let currentVersion = 2
+    static let currentVersion = 3
     var version = Self.currentVersion
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
-    var recipeID: ShotRecipe
     var routes: [ShotRoute] = []
-    var takeCount = 1
+    var namedAspect: ShotAspect?
+    /// The frames Setup has written, keyed by the Blockout canvas each produced. Undo and redo restore only the
+    /// canvas, so Setup and Render recover the aspect and megapixels that belong to it from here.
+    var frameHistory: [ShotFrameChoice]?
     var fixedSeed: Int?
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
@@ -57,7 +53,6 @@ struct ShotPlan: Codable, Equatable {
         set { controls[Self.style.fieldID] = newValue.map { .string($0.tag) } }
     }
 
-    static let takeCountRange = 1 ... 100
     static let megapixels = H3CockpitFieldAddress(node: "18", input: "aspect_ratio.megapixels")
     static let steps = H3CockpitFieldAddress(node: "49", input: "preset.steps")
     static let sampler = H3CockpitFieldAddress(node: "49", input: "preset.sampler")
@@ -85,14 +80,25 @@ struct ShotPlan: Codable, Equatable {
     func duration(for shot: Shot) -> Double {
         if let requestedSeconds,
            Self.frameCount(seconds: requestedSeconds) == shot.frameCount { return requestedSeconds }
-        if shot.frameCount == Self.frameCount(seconds: 15) { return 15 }
+        if shot.frameCount == Self.frameCount(seconds: ShotRecipe.clipLimit) { return ShotRecipe.clipLimit }
         if shot.frameCount == Self.frameCount(seconds: 60) { return 60 }
         return shot.duration
     }
 
+    func recipe(for shot: Shot) -> ShotRecipe {
+        duration(for: shot) <= ShotRecipe.clipLimit ? .clip : .longTake
+    }
+
+    static let durationError = "Set Duration to more than 0 and at most 60 seconds."
+
+    func hasValidDuration(for shot: Shot) -> Bool {
+        let seconds = duration(for: shot)
+        return seconds > 0 && seconds <= 60 && FrameGrid.isValid(shot.frameCount)
+            && shot.frameCount <= Self.frameCount(seconds: 60)
+    }
+
     static func suggested(for shot: Shot, in scene: PrevisScene? = nil) -> Self {
-        var plan = Self(recipeID: .clip)
-        plan.recipeID = .suggested(seconds: plan.duration(for: shot))
+        var plan = Self()
         if shot.prompt != nil {
             // An existing Blockout-only shot may never have saved a plan.
             plan.stylePreset = nil
@@ -169,6 +175,9 @@ extension ProductionProject {
             switch plan.version {
             case 1:
                 plan.writtenShot = nil
+                fallthrough
+            case 2:
+                // Duration now determines the recipe. A render always queues one take.
                 plan.version = ShotPlan.currentVersion
             case ShotPlan.currentVersion: break
             default: throw StudioError.message("This shot plan needs a newer app.")

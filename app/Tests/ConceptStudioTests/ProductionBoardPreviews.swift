@@ -234,7 +234,7 @@ extension PreviewRenderTests {
                 var shot = template
                 shot.id = UUID().uuidString
                 shot.name = name
-                shot.canvas = ShotCanvas(width: 1280, height: 720)
+                shot.canvas = ShotCanvas(width: 1024, height: 576)
                 if scene.name != "The station", name != "Café window" {
                     shot.referenceAssetSlugs = index == 1 ? [
                         person.slug,
@@ -257,8 +257,7 @@ extension PreviewRenderTests {
             try project.reloadScenes()
             for shot in scene.shots where scene.name != "The station" {
                 try project.addToScene(shotID: shot.id, sceneID: scene.id)
-                var plan = try project.plan(sceneID: scene.id, shot: shot)
-                plan.takeCount = 3
+                let plan = try project.plan(sceneID: scene.id, shot: shot)
                 try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
                 for (index, source) in Self.movies(for: shot.name).enumerated() {
                     let take = try await Self.previewTake(

@@ -30,6 +30,12 @@ struct TakeRequest: Codable {
     var submittedPath: String?
     var submittedDigest: String?
 
+    /// Version 1 allowed either recipe at exactly 15 s. Preserve its delivery contract
+    /// on frozen receipts, and require the complete movie for either path under automatic selection.
+    var requiresContinuousMovie: Bool {
+        recipeID == .longTake || (recipeVersion >= 2 && requestedSeconds == ShotRecipe.clipLimit)
+    }
+
     var controls: [String: JSONValue] {
         var result: [String: JSONValue] = [:]
         for (node, entry) in graph.pairs {
@@ -43,26 +49,28 @@ struct TakeRequest: Codable {
 }
 
 extension ShotPlan {
+    private static let coverageError = "The saved timing settings cannot cover this duration. Shorten the shot."
+
     /// MMH3LongTake gives every beat its own window on a single latent. Its window cap rounds
     /// down to an H3 grid point; window size rounds up to a multiple of five video latents.
     func beatFrames(for shot: Shot, graph: H3CockpitGraph) throws -> [Int] {
-        guard recipeID.accepts(seconds: duration(for: shot)), FrameGrid.isValid(shot.frameCount),
-              shot.frameCount <= Self.frameCount(seconds: 60) else {
-            throw StudioError.message("Use Clip up to 15 s or Long take from 15 to 60 s.")
+        guard hasValidDuration(for: shot) else {
+            throw StudioError.message(Self.durationError)
         }
         let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
         let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
         guard let cap = graph.value(at: capAddress, overrides: overrides)?.doubleValue,
               let overlap = graph.value(at: overlapAddress, overrides: overrides)?.doubleValue,
               cap.isFinite, overlap.isFinite, cap >= 1, cap <= 150, (0 ... cap).contains(overlap) else {
-            throw StudioError.message("Set a valid generation window and overlap in Advanced.")
+            throw StudioError.message("This shot’s saved timing settings are invalid.")
         }
         let latents = (shot.frameCount - 5) / 17 * 5 + 2
         let capLatents = (Int((cap * 24).rounded(.down)) - 5) / 17 * 5 + 2
         let overlapLatents = max(1, Int((overlap * 24 * 5 / 17).rounded(.toNearestOrEven)))
         if latents <= capLatents { return [shot.frameCount] }
-        guard recipeID == .longTake, capLatents > overlapLatents + 2 else {
-            throw StudioError.message("Increase the generation window or reduce its overlap in Advanced.")
+        // Older plans could select Long take at exactly 15 s and use a shorter saved window.
+        guard duration(for: shot) >= ShotRecipe.clipLimit, capLatents > overlapLatents + 2 else {
+            throw StudioError.message(Self.coverageError)
         }
         for count in 2 ... min(shot.frameCount, H3CockpitGraph.manualShotCountRange.upperBound) {
             let required = latents + (count - 1) * overlapLatents
@@ -71,13 +79,12 @@ extension ShotPlan {
                 let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
                 guard Self.windowsCoverBeats(beats, latents: latents, window: roundedWindow, overlap: overlapLatents)
                 else {
-                    throw StudioError
-                        .message("The windows do not each own one beat. Increase the window or reduce its overlap.")
+                    throw StudioError.message(Self.coverageError)
                 }
                 return beats
             }
         }
-        throw StudioError.message("These windows cannot cover this take. Increase their maximum length.")
+        throw StudioError.message(Self.coverageError)
     }
 
     func request(
@@ -114,7 +121,7 @@ extension ShotPlan {
             effective[address] = .string(([effective[address]?.stringValue].compactMap(\.self) + compiled.shared)
                 .joined(separator: "\n\n"))
         }
-        try applyCanvas(shot.canvas, to: &effective)
+        try applyCanvas(shot, to: &effective)
         try bind(inputs, overrides: &effective, branches: &active)
         let form = H3CockpitGraph.Inputs(
             scene: reviewed,
@@ -124,7 +131,7 @@ extension ShotPlan {
         )
         let nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
         var request = TakeRequest(
-            recipeID: recipeID,
+            recipeID: recipe(for: shot),
             seed: seed,
             expectedFrameCount: shot.frameCount,
             graph: nodes,
@@ -134,8 +141,8 @@ extension ShotPlan {
             beats: beats,
             reviewedPrompt: reviewed
         )
+        request.recipeVersion = 2
         request.requestedSeconds = duration(for: shot)
-        request.batchCount = takeCount
         request.seedPolicy = fixedSeed == nil ? .independentRandom : .fixed
         request.automaticVRAMProfile = !self.controls.keys
             .contains { $0 == "50.profile" || $0.hasPrefix("50.profile.") }
@@ -170,31 +177,6 @@ extension ShotPlan {
             return (([alignment] + words + [body]).filter { !$0.isEmpty }.joined(separator: "\n"), [])
         }
         return ((words + [prompt.text]).joined(separator: "\n"), [])
-    }
-
-    private func applyCanvas(_ canvas: ShotCanvas, to effective: inout H3CockpitGraph.Overrides) throws {
-        let ratios: [(String, Double)] = [
-            ("1:1", 1), ("16:9", 16.0 / 9), ("9:16", 9.0 / 16), ("4:3", 4.0 / 3), ("3:4", 3.0 / 4), ("21:9", 21.0 / 9),
-        ]
-        guard canvas.isValid else { throw StudioError.message("Choose a valid shot canvas.") }
-        if let shape = ratios.first(where: { abs($0.1 - canvas.aspect) < 1e-9 }) {
-            effective[.init(node: "18", input: "aspect_ratio")] = .string(shape.0)
-        } else {
-            // Preserve a custom plan's shape on H3's 32-pixel canvas grid at its chosen resolution.
-            let mp = effective[Self.megapixels]?.doubleValue ?? 0.5
-            guard mp.isFinite,
-                  (0.0625 ... 16).contains(mp) else { throw StudioError.message("Choose a valid resolution.") }
-            let height = sqrt(mp * 1_000_000 / canvas.aspect)
-            let width = height * canvas.aspect
-            let dimensions = [width, height].map { Int(($0 / 32).rounded()) * 32 }
-            guard dimensions.allSatisfy({ (256 ... 4096).contains($0) }) else {
-                throw StudioError.message("This canvas and resolution exceed the H3 custom size range.")
-            }
-            effective[.init(node: "18", input: "aspect_ratio")] = .string("custom")
-            effective[.init(node: "18", input: "aspect_ratio.width")] = .int(dimensions[0])
-            effective[.init(node: "18", input: "aspect_ratio.height")] = .int(dimensions[1])
-            effective.removeValue(forKey: Self.megapixels)
-        }
     }
 
     private func bind(

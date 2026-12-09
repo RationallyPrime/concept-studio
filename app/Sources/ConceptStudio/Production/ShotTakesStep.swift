@@ -134,7 +134,7 @@ struct ShotTakesStep: View {
     }
 
     private func metadata(_ take: TakeRecord) -> String {
-        let receipt = "\(take.request.recipeID.title) v\(take.request.recipeVersion) · seed \(take.request.seed)"
+        let receipt = "\(take.request.recipeID.title) · seed \(take.request.seed)"
         let time = take.execution.deliveredAt ?? take.playableOutput?.downloadedAt ?? take.execution.queuedAt
         return receipt + " · " + time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }

@@ -59,9 +59,9 @@ struct TakeSettingsDetails: View {
     let projectDirectory: URL
 
     var body: some View {
-        let controls = take.request.controls
+        let controls = take.request.controls.filter { !$0.key.hasPrefix("27.continuity") }
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-            row("Recipe", "\(take.request.recipeID.title) v\(take.request.recipeVersion)")
+            row("Recipe", take.request.recipeID.title)
             if let repair = take.repair {
                 row("Repair", repair.title)
                 row("Parent take", take.parentTakeID?.uuidString ?? "")

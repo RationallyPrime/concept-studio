@@ -138,10 +138,11 @@ struct ProductionProject: Identifiable {
     mutating func createScene(named name: String) throws -> PrevisScene {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw StudioError.message("Enter a scene name.") }
-        let scene = PrevisScene.make(
+        var scene = PrevisScene.make(
             id: UUID().uuidString, name: title, takeID: UUID().uuidString,
             shotID: UUID().uuidString, cameraMarkID: UUID().uuidString
         )
+        scene.shots[0].canvas = .portrait9x16
         let files = FileManager.default
         let staging = scenesDirectory.appendingPathComponent(".\(scene.id)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: true)

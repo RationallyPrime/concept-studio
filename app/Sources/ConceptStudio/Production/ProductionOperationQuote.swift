@@ -62,7 +62,7 @@ extension TakeRecord {
     func accepts(_ media: TakeMedia) -> Bool {
         if let repair { return repair.accepts(media) }
         if let finish { return finish.accepts(media) }
-        return request.recipeID != .longTake || media.covers(request: request)
+        return !request.requiresContinuousMovie || media.covers(request: request)
     }
 }
 
