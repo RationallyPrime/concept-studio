@@ -185,10 +185,10 @@
         "follows_project_profile": true
       },
       "license": {
-        "id": "ltx-2.x-community-license-agreement",
-        "name": "LTX-2.x Community License Agreement",
-        "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
-        "notice": "LTX-2.3 and LTX-2.5 are released under the LTX-2.x Community License Agreement. Read its terms before using these models, a LoRA trained on them, or their outputs commercially.",
+        "id": "ltx-2-community-license-agreement",
+        "name": "LTX-2 Community License Agreement",
+        "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2",
+        "notice": "LTX-2.3 is released under the LTX-2 Community License Agreement. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
         "show_notice": false
       },
       "default_trainer": "ltx",
@@ -344,7 +344,7 @@
         "id": "ltx-2.x-community-license-agreement",
         "name": "LTX-2.x Community License Agreement",
         "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
-        "notice": "LTX-2.3 and LTX-2.5 are released under the LTX-2.x Community License Agreement. Read its terms before using these models, a LoRA trained on them, or their outputs commercially.",
+        "notice": "LTX-2.5 is released under the LTX-2.x Community License Agreement. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
         "show_notice": true
       },
       "usage_note": "Gated on Hugging Face: before renting, sign in at huggingface.co/Lightricks/LTX-2.5 with the account whose token is in Settings and accept the licence. Without it the first download fails before training starts.",
@@ -509,7 +509,7 @@
         "id": "minimax-h3-community-license-agreement",
         "name": "MiniMax H3 Community License Agreement",
         "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
-        "notice": "MiniMax H3 and the Circlestone training adapter are released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
+        "notice": "MiniMax H3 and the Circlestone training adapter are released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
         "show_notice": false
       },
       "default_trainer": "aitoolkit",
@@ -652,7 +652,7 @@
         "id": "minimax-h3-community-license-agreement",
         "name": "MiniMax H3 Community License Agreement",
         "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
-        "notice": "MiniMax H3 Image is released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
+        "notice": "MiniMax H3 Image is released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
         "show_notice": false
       },
       "default_trainer": "aitoolkit",
