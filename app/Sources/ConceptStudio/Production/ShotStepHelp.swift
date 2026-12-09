@@ -40,6 +40,8 @@ enum ShotStepHelp {
     static let takes = "Each take is one attempt at this shot. Select one to see its progress or watch its movie."
     static let takePreview = "Watch the selected take to decide whether to use it in the scene, compare it with "
         + "another attempt or repair a section."
+    static let finishing = "Finish the chosen take after you pick it. Finished size doubles its width and height, "
+        + "and Smooth motion adds in-between frames so it plays at 48 frames per second."
     static let takeDetails = "See the settings, inputs and files for this take to trace how it was made."
 }
 

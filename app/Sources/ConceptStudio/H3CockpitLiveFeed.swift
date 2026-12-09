@@ -6,6 +6,7 @@ import ImageIO
 @MainActor @Observable
 final class H3CockpitLiveFeed {
     private(set) var progress: String?
+    private(set) var fraction: Double?
     private(set) var preview: NSImage?
     private(set) var previewVideo: URL?
     private(set) var previewAnimation: Animation?
@@ -38,6 +39,7 @@ final class H3CockpitLiveFeed {
                     self?.socket = nil
                     self?.reader = nil
                     self?.progress = nil
+                    self?.fraction = nil
                 }
             }
             var events = H3CockpitLiveEvents(promptID: promptID)
@@ -47,7 +49,10 @@ final class H3CockpitLiveFeed {
                     let message = try await socket.receive()
                     guard let self, self.socket === socket, !Task.isCancelled else { return }
                     guard let update = events.read(message) else { continue }
-                    if let progress = update.progress { self.progress = progress }
+                    if let progress = update.progress {
+                        self.progress = progress
+                        fraction = update.fraction
+                    }
                     if let frame = update.frame { show(frame) }
                 }
             } catch {
@@ -56,13 +61,14 @@ final class H3CockpitLiveFeed {
         }
     }
 
-    func stop() {
+    func stop(keepingPreview: Bool = false) {
         reader?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
         reader = nil
         socket = nil
         progress = nil
-        clearPreview()
+        fraction = nil
+        if !keepingPreview { clearPreview() }
     }
 
     private func clearPreview() {
@@ -110,6 +116,7 @@ final class H3CockpitLiveFeed {
 struct H3CockpitLiveEvents {
     struct Update: Equatable {
         var progress: String?
+        var fraction: Double?
         var frame: Frame?
     }
 
@@ -155,7 +162,7 @@ struct H3CockpitLiveEvents {
             return nil
         case "progress" where id == promptID || executing:
             executing = true
-            return Self.steps(value: data["value"], total: data["max"], node: node).map { Update(progress: $0) }
+            return Self.steps(value: data["value"], total: data["max"], node: node)
         case "progress_state" where id == promptID:
             let active = data["nodes"]?.objectValue?.pairs.first {
                 $0.value.objectValue?["state"]?.stringValue == "running"
@@ -163,7 +170,6 @@ struct H3CockpitLiveEvents {
             guard let active, let state = active.value.objectValue else { return nil }
             executing = true
             return Self.steps(value: state["value"], total: state["max"], node: active.key)
-                .map { Update(progress: $0) }
         case "kj_preview_override" where id == promptID || executing:
             return Self.kjPreview(data)
         default:
@@ -172,19 +178,18 @@ struct H3CockpitLiveEvents {
     }
 
     private static func kjPreview(_ data: JSONObject) -> Update? {
-        let progress = Self.steps(value: data["step"], total: data["total"], node: data["node_id"]?.stringValue)
+        var update = Self
+            .steps(value: data["step"], total: data["total"], node: data["node_id"]?.stringValue) ?? Update()
         let image = data["image"]?.stringValue.flatMap { Data(base64Encoded: $0) }
-        var frame: Frame?
         if let image, !image.isEmpty {
             switch data["mime"]?.stringValue {
-            case "video/mp4": frame = .mp4(image)
-            case "image/webp": frame = .webp(image)
-            case nil, "image/jpeg", "image/png": frame = .still(image)
+            case "video/mp4": update.frame = .mp4(image)
+            case "image/webp": update.frame = .webp(image)
+            case nil, "image/jpeg", "image/png": update.frame = .still(image)
             default: break
             }
         }
-        guard progress != nil || frame != nil else { return nil }
-        return Update(progress: progress, frame: frame)
+        return update.progress == nil && update.frame == nil ? nil : update
     }
 
     private func readBinary(_ data: Data) -> Update? {
@@ -208,12 +213,15 @@ struct H3CockpitLiveEvents {
         bytes.reduce(0) { ($0 << 8) | Int($1) }
     }
 
-    private static func steps(value: JSONValue?, total: JSONValue?, node: String?) -> String? {
+    private static func steps(value: JSONValue?, total: JSONValue?, node: String?) -> Update? {
         guard let value = value?.doubleValue, let total = total?.doubleValue,
               value.isFinite, total.isFinite, value >= 0, total > 0 else { return nil }
         let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0 ... 1))
         let step = min(value, total).formatted(format)
-        return "\(phase(node) ?? "Sampling") · \(step) of \(total.formatted(format))"
+        return Update(
+            progress: "\(phase(node) ?? "Sampling") · \(step) of \(total.formatted(format))",
+            fraction: min(value, total) / total
+        )
     }
 
     private static func phase(_ node: String?) -> String? {

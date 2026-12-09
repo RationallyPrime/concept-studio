@@ -5,7 +5,7 @@ import Testing
 
 /// Use the actual production queue entry point. Both the rental provider and Comfy are local scripts.
 @MainActor
-private struct OperationFixture {
+struct OperationFixture {
     let project: ProductionProject
     let scene: String
     let studio: StudioSession

@@ -109,6 +109,12 @@ extension TakeExecution {
         return beats.isEmpty ? nil : beats.joined(separator: "\n\n")
     }
 
+    enum StopReason: String {
+        case removed = "Removed from queue."
+        case interrupted = "ComfyUI interrupted the take."
+        case stopped = "Stopped."
+    }
+
     mutating func readHistory(_ history: JSONObject, outputNode: String) {
         for row in history["status"]?.objectValue?["messages"]?.arrayValue ?? [] {
             guard let entry = row.arrayValue, let name = entry.first?.stringValue,
@@ -240,6 +246,23 @@ extension ProductionProject {
     }
 
     func finishes(sceneID: String) throws -> [TakeRecord] {
+        try finishRecords(sceneID: sceneID).filter { $0.finish?.placementID != nil }
+    }
+
+    func takeFinishes(sceneID: String, shotID: String) throws -> [TakeRecord] {
+        var attempts = try finishRecords(sceneID: sceneID)
+            .filter { $0.finish?.placementID == nil && $0.shotID == shotID }
+        let failed = Set(attempts.filter { $0.execution.state == .failed }.map(\.id))
+        for index in attempts.indices where attempts[index].execution.state == .waiting {
+            if let upstream = attempts[index].finish?.upstreamFinishID, failed.contains(upstream) {
+                attempts[index].execution.state = .failed
+                attempts[index].execution.failure = SceneFinish.missingUpscale
+            }
+        }
+        return attempts
+    }
+
+    private func finishRecords(sceneID: String) throws -> [TakeRecord] {
         let folder = try finishFolder(sceneID: sceneID, id: UUID()).deletingLastPathComponent()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)

@@ -12,6 +12,7 @@ struct TakeReview: View {
     @State private var retry: TakeRecord?
     @State private var requestedChild: UUID?
     let selectedTakeID: UUID
+    var readOnly = false
     var openingRepair = false
     let onClose: () -> Void
     let onChoose: (UUID) -> Void
@@ -23,10 +24,6 @@ struct TakeReview: View {
     @State private var operation = TakeRepair.Operation.span
     @FocusState private var focused: Bool
     @FocusState private var repairFocused: Bool
-
-    private var readOnly: Bool {
-        session.sceneStores[scene.id]?.isReadOnly == true
-    }
 
     var body: some View {
         @Bindable var clock = clock
@@ -70,7 +67,7 @@ struct TakeReview: View {
                 TakeReviewMarks(clock: clock)
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    repairPanel.frame(maxWidth: .infinity, alignment: .leading).disabled(readOnly)
+                    repairPanel.disabled(readOnly).frame(maxWidth: .infinity, alignment: .leading)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
                         title: { title($0) }, advanced: session.advancedUser, projectDirectory: project.directory
@@ -111,7 +108,7 @@ struct TakeReview: View {
         }
         .onAppear {
             open(); focused = true
-            if openingRepair {
+            if openingRepair, !readOnly {
                 guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
                     onClose()
                     session.errorMessage = "This take must finish collecting and have a readable movie before repair."

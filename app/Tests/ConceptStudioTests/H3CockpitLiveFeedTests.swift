@@ -30,7 +30,11 @@ struct H3CockpitLiveFeedTests {
         let image = #"""
         {"type":"kj_preview_override","data":{"node_id":"191","step":3,"total":6,"image":"Yg==","mime":"image/webp"}}
         """#
-        #expect(events.read(.string(image)) == .init(progress: "Enhancing · 3 of 6", frame: .webp(Data("b".utf8))))
+        #expect(events.read(.string(image)) == .init(
+            progress: "Enhancing · 3 of 6",
+            fraction: 0.5,
+            frame: .webp(Data("b".utf8))
+        ))
         let first = #"{"type":"kj_preview_override","data":{"node_id":"191","step":0,"total":6,"image":"Yw=="}}"#
         #expect(events.read(.string(first))?.frame == .still(Data("c".utf8)))
         _ = events.read(.string(#"{"type":"execution_success","data":{"prompt_id":"take-one"}}"#))

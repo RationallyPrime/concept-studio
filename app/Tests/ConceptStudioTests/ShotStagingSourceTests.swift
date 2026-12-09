@@ -128,6 +128,11 @@ struct ShotStagingSourceTests {
         var shot = Shot.make(id: "next", name: "Inside", takeID: previous.blockingTakeID, cameraMarkID: "camera")
         shot.canvas = ShotCanvas(width: 128, height: 64)
         scene.shots.append(shot)
+        // Rendering reads the shot's earlier takes, so the shot must be saved like any shot in the app.
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
         let take = try await ProductionMovieFixture.deliver(
             in: project, sceneID: scene.id, shotID: previous.id, frames: 4
         )

@@ -51,7 +51,7 @@ struct ShotStepNavigationTests {
         }
         #expect(controls.value(of: "Wide") == "No takes")
         try await controls.press("Render")
-        await session.task?.value
+        await session.editTask?.value
         #expect(session.errorMessage == nil)
         let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
         #expect(takes.map(\.id) == session.compute.jobs.records.map(\.id))
@@ -68,19 +68,63 @@ struct ShotStepNavigationTests {
         #expect(session.compute.jobs.records.count == 1)
         session.openScene(scene.id)
         try #require(await eventually { controls.value(of: "Wide") == "Has takes" })
+        try await controls.press("\(step.rawValue) \(step.title)")
+        // A render already in flight holds the run lane. Queue another without disturbing it.
+        session.busy = true
+        try await controls.press("Render")
+        await session.editTask?.value
+        session.busy = false
+        #expect(session.errorMessage == nil)
+        let queued = try project.takes(sceneID: scene.id, shotID: shot.id)
+        #expect(queued.count == 2)
+        #expect(Set(queued.map(\.id)) == Set(session.compute.jobs.records.map(\.id)))
+        session.openScene(scene.id)
+        try await verifyNewShot(controls: controls, session: session, sceneID: scene.id, shotID: shot.id)
         if step == .takes {
-            try await controls.press("\(step.rawValue) \(step.title)")
-            try await controls.requireText("A run name could not be generated for this take.")
+            try await verifyReadOnlyTakes(
+                controls,
+                session: session,
+                project: project,
+                sceneID: scene.id,
+                shotID: shot.id
+            )
         }
+    }
+
+    private func verifyReadOnlyTakes(
+        _ controls: ShotControls, session: StudioSession, project: ProductionProject, sceneID: SceneID, shotID: ShotID
+    ) async throws {
+        let file = project.shotsURL(for: sceneID)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let permissions = try #require(attributes[.posixPermissions])
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: file.path) }
+        session.sceneStores[sceneID] = nil
+        session.openScene(sceneID, shotID: shotID)
+        try #require(session.sceneShots?.isReadOnly == true)
+        session.showShotStep(.takes)
+        try await controls.requireText("Queued")
+        // No language model is reachable in tests, so naming fails and the take says so.
+        try await controls.requireText("A run name could not be generated for this take.")
+        for title in ["Render", "Stop", "Finish chosen take"] {
+            let action = try #require(controls.find(title, control: true), "Missing \(title)")
+            #expect(action.isAccessibilityEnabled?() == false)
+        }
+        #expect(session.compute.jobs.records.count == 2)
+    }
+
+    private func verifyNewShot(
+        controls: ShotControls, session: StudioSession, sceneID: SceneID, shotID: ShotID
+    ) async throws {
         try await controls.press("New shot")
         let added = try #require(session.sceneShots?.currentShot)
-        #expect(added.id != shot.id && session.shotStep == .setup)
-        #expect(try session.production?.takes(sceneID: scene.id, shotID: added.id).isEmpty == true)
-        #expect(!session.showsSteps(for: shot.id, in: scene.id))
-        #expect(session.showsSteps(for: added.id, in: scene.id))
+        #expect(added.id != shotID && session.shotStep == .setup)
+        #expect(try session.production?.takes(sceneID: sceneID, shotID: added.id).isEmpty == true)
+        #expect(!session.showsSteps(for: shotID, in: sceneID))
+        #expect(session.showsSteps(for: added.id, in: sceneID))
         try await controls.press("Wide")
-        #expect(session.showsSteps(for: shot.id, in: scene.id))
-        #expect(!session.showsSteps(for: added.id, in: scene.id))
+        #expect(session.showsSteps(for: shotID, in: sceneID))
+        #expect(!session.showsSteps(for: added.id, in: sceneID))
     }
 
     private func verifyContents(of step: ShotStep, controls: ShotControls, session: StudioSession) async throws {
@@ -88,7 +132,7 @@ struct ShotStepNavigationTests {
             .setup: ["Production", "Run Name", "Run Number", "Creative Direction", "Generation"],
             .cast: ["In this shot", "Pictures", "Use"],
             .staging: ["Source", "Blocking", "No blocking", "Open Blockout"],
-            .takes: ["No takes", "This take"],
+            .takes: ["No takes yet", "Render queues a take for this shot.", "Finishing"],
         ]
         for heading in try #require(headings[step]) {
             try await controls.requireText(heading)

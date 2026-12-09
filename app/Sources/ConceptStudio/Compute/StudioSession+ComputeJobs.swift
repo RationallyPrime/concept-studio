@@ -97,6 +97,7 @@ extension StudioSession {
 
     private func runProductionTake(_ job: ComputeJob, sceneID: String, origin: URL) async throws {
         let project = try ProductionProject.open(at: origin)
+        try project.requireWritableScene(sceneID)
         guard let request = job.request else { throw CancellationError() }
         let take = try request.productionAttempt(job.id, in: project)
         if take.execution.state == .failed {
