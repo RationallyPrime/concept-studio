@@ -38,6 +38,11 @@ updater code, plist keys or extra entitlement; build numbers rose. The publishin
 Sparkle's own `generate_appcast` and `sign_update` with a temporary key file: the archive's
 signature verifies and altered bytes are rejected. Swift tests cover two cancelled quit
 requests for one simulated rental and the update report across installed build numbers.
+On screen, 2026-12-09, in a Developer ID signed flagged build: **Check for Updates…** sits
+under About in the application menu, and Settings shows **App updates** with its daily-check
+switch, which turned off and on. A manual check showed Sparkle's update error; no feed is
+published yet, so the feed address answers 404. The first-launch sheet lists **Update
+installed**.
 
 **Not checked.** No update has been installed. Acceptance needs the owner's update key and
 two notarised builds: install the older one from the disk image, publish the newer one,
