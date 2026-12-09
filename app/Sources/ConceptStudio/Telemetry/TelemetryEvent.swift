@@ -127,8 +127,16 @@ enum TelemetryKind: String, CaseIterable {
                 "stack frame addresses, binary IDs and offsets",
                 v.stack.map { .text($0.encoded) }
             )
-            if self == .hang { return [stack] }
-            return [
+            let origin: [TelemetryAttribute] = [
+                .init("origin_version", "app version that crashed or hung", v.origin.flatMap { origin in
+                    origin.version.isEmpty ? nil : .text(origin.version.map { String($0) }.joined(separator: "."))
+                }),
+                .init("origin_build", "build number that crashed or hung", v.origin?.build.map {
+                    .number(Int(clamping: $0))
+                }),
+            ]
+            if self == .hang { return origin + [stack] }
+            return origin + [
                 .init("signal", "signal number", v.signal.map { .number($0) }),
                 .init("exception_type", "exception type number", v.exception.map { .number($0) }),
                 stack,
@@ -169,6 +177,7 @@ private struct TelemetryValues {
     var stack: DiagnosticStack?
     var signal: Int?
     var exception: Int?
+    var origin: DiagnosticOrigin?
 }
 
 struct TelemetryEvent {
@@ -237,12 +246,12 @@ struct TelemetryEvent {
         Self(.failure, .init(operation: operation, error: error))
     }
 
-    static func crash(stack: DiagnosticStack?, signal: Int?, exception: Int?) -> Self {
-        Self(.crash, .init(stack: stack, signal: signal, exception: exception))
+    static func crash(stack: DiagnosticStack?, signal: Int?, exception: Int?, origin: DiagnosticOrigin?) -> Self {
+        Self(.crash, .init(stack: stack, signal: signal, exception: exception, origin: origin))
     }
 
-    static func hang(stack: DiagnosticStack?) -> Self {
-        Self(.hang, .init(stack: stack))
+    static func hang(stack: DiagnosticStack?, origin: DiagnosticOrigin?) -> Self {
+        Self(.hang, .init(stack: stack, origin: origin))
     }
 }
 

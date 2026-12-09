@@ -22,7 +22,22 @@ private final class FixtureExceptionReason: MXCrashDiagnosticObjectiveCException
     }
 }
 
+/// The build that crashed, which differs from the build running the test.
+private final class FixtureMetaData: MXMetaData {
+    override var applicationBuildVersion: String {
+        "41"
+    }
+}
+
 private final class FixtureCrash: MXCrashDiagnostic {
+    override var applicationVersion: String {
+        "0.8.private-fixture.2"
+    }
+
+    override var metaData: MXMetaData {
+        FixtureMetaData()
+    }
+
     override var exceptionReason: MXCrashDiagnosticObjectiveCExceptionReason? {
         FixtureExceptionReason()
     }
@@ -41,6 +56,14 @@ private final class FixtureCrash: MXCrashDiagnostic {
 }
 
 private final class FixtureHang: MXHangDiagnostic {
+    override var applicationVersion: String {
+        "0.8.private-fixture.2"
+    }
+
+    override var metaData: MXMetaData {
+        FixtureMetaData()
+    }
+
     override var callStackTree: MXCallStackTree {
         FixtureTree()
     }
@@ -118,6 +141,9 @@ struct StudioDiagnosticsTests {
                 #expect(value("signal", "intValue") == "6")
                 #expect(value("exception_type", "intValue") == "3")
             }
+            // The crashed build travels with the diagnostic; non-numeric parts of its version do not.
+            #expect(value("origin_version", "stringValue") == "0.8.2")
+            #expect(value("origin_build", "intValue") == "41")
             let tree = try #require(value("call_stack_tree", "stringValue"))
             let stack = try #require(JSONSerialization.jsonObject(with: Data(tree.utf8)) as? [String: Any])
             let thread = try #require((stack["callStacks"] as? [[String: Any]])?.first)

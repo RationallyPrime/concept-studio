@@ -39,6 +39,22 @@ struct DiagnosticStack: Sendable {
     }
 }
 
+/// The version and build that crashed or hung. MetricKit can deliver a diagnostic after an
+/// update, so the reporting process's own version would misattribute it. Only numbers survive.
+struct DiagnosticOrigin: Sendable {
+    let version: [UInt]
+    let build: UInt?
+
+    init(version: String, build: String) {
+        self.version = version.split(separator: ".").compactMap { UInt($0) }
+        self.build = UInt(build)
+    }
+
+    init(_ diagnostic: MXDiagnostic) {
+        self.init(version: diagnostic.applicationVersion, build: diagnostic.metaData.applicationBuildVersion)
+    }
+}
+
 final class StudioDiagnostics: NSObject, MXMetricManagerSubscriber {
     private let since: Date
     private let receive: @MainActor @Sendable (TelemetryEvent) -> Void
@@ -66,11 +82,12 @@ final class StudioDiagnostics: NSObject, MXMetricManagerSubscriber {
                 TelemetryEvent.crash(
                     stack: DiagnosticStack(crash.callStackTree),
                     signal: crash.signal?.intValue,
-                    exception: crash.exceptionType?.intValue
+                    exception: crash.exceptionType?.intValue,
+                    origin: DiagnosticOrigin(crash)
                 )
             }
             let hangs = (payload.hangDiagnostics ?? []).map { hang in
-                TelemetryEvent.hang(stack: DiagnosticStack(hang.callStackTree))
+                TelemetryEvent.hang(stack: DiagnosticStack(hang.callStackTree), origin: DiagnosticOrigin(hang))
             }
             Task { @MainActor [receive] in
                 for report in crashes + hangs {

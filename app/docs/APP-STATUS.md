@@ -37,7 +37,8 @@ or redirect. The app starts no process for reporting.
 
 MetricKit crash and hang callbacks produce one log per accepted diagnostic. The entire
 OS reporting interval must fall after the latest consent or ID reset. An interval that
-began earlier is dropped unread. Stack trees are reconstructed from typed
+began earlier is dropped unread. Each carries the version and build
+that crashed or hung, as numbers, because macOS can deliver it after an update. Stack trees are reconstructed from typed
 frame addresses, binary UUIDs, offsets and child frames. Formatted exception messages,
 binary names and symbolic text have no field. The release script retains the matching
 dSYM. See [building and symbolication](RUNNING.md#build-with-or-without-beta-reporting).
