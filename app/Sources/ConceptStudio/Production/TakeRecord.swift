@@ -166,10 +166,11 @@ struct TakeRecord: Codable, Identifiable {
         takeID
     }
 
+    /// The prompt H3 encoded, from the execution receipt; until that arrives, the beats the take sent.
     var submittedPrompt: String? {
-        let beats = request.beats
-        guard execution.submittedAt != nil, !beats.isEmpty else { return execution.submittedPrompt }
-        return beats.map(\.text).joined(separator: "\n\n")
+        if let resolved = execution.submittedPrompt { return resolved }
+        guard execution.submittedAt != nil, !request.beats.isEmpty else { return nil }
+        return request.beats.map(\.text).joined(separator: "\n\n")
     }
 
     var playableOutput: TakeOutput? {

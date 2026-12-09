@@ -78,6 +78,9 @@ extension CockpitComfyClientTests {
         #expect(take.request.branches.contains(.manualPrompts))
         let saved = try f.read(take)
         #expect(saved.submittedPrompt == expected)
+        var resolved = saved
+        resolved.execution.resolvedClip = ["prompt": .string("Style: film. " + expected)]
+        #expect(resolved.submittedPrompt == "Style: film. " + expected)
         #expect(saved.request.promptRewriteFailed == (outcome == "off" ? nil : outcome != "on"))
         #expect(saved.request.reviewedPrompt == authored)
         let message = await model.scene
