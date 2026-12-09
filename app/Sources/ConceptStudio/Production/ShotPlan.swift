@@ -47,10 +47,11 @@ struct ShotPlan: Codable, Equatable {
     var requestedSeconds: Double?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
     // Absent sources mean None. Older plan versions stored endpoint choices as graph branches.
-    private(set) var firstFrameSource: ShotFrameSource?
-    private(set) var lastFrameSource: ShotFrameSource?
+    // Set them through setSource(_:for:). Plain vars keep the memberwise initializer internal on every compiler.
+    var firstFrameSource: ShotFrameSource?
+    var lastFrameSource: ShotFrameSource?
     /// Before v5 the switch could explicitly enable a control movie even on an empty stage.
-    fileprivate var legacyEmptyControlRevision: Int?
+    var legacyEmptyControlRevision: Int?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     func source(for endpoint: ShotFrameEndpoint) -> ShotFrameSource {
