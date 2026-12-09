@@ -29,6 +29,12 @@ struct ShotsTimelineView: View {
                                     marks: shot.camera.marks.map { .camera(shot.id, $0) },
                                     geometry: geometry
                                 )
+                                ForEach(Array(shot.audioClips.enumerated()), id: \.offset) { index, clip in
+                                    audioLane(
+                                        shot.scratchAudio != nil && index == 0 ? "Shot audio" : "Line audio",
+                                        recording: clip.recording, at: clip.startFrame, geometry: geometry
+                                    )
+                                }
                                 if let take = scene.blocking.first(where: { $0.id == shot.blockingTakeID }) {
                                     ForEach(take.tracks, id: \.entityID) { track in
                                         if let entity = scene.entities.first(where: { $0.id == track.entityID }) {
@@ -167,6 +173,33 @@ struct ShotsTimelineView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(spokenName) marks")
+    }
+
+    private func audioLane(
+        _ name: String, recording: ScratchRecording, at frame: Int, geometry: ShotsTimelineGeometry
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(.caption).frame(width: 112, alignment: .leading)
+            Canvas { context, size in
+                let time = FrameGrid.time(ofFrame: frame)
+                var waveform = Path()
+                for (index, peak) in recording.peaks.enumerated() {
+                    let sample = time + Double(index) / Double(recording.peaks.count) * recording.duration
+                    let x = geometry.position(atTime: sample)
+                    if x >= size.width { break }
+                    let y = max(1, peak * size.height * 0.45)
+                    waveform.move(to: CGPoint(x: x, y: size.height / 2 - y))
+                    waveform.addLine(to: CGPoint(x: x, y: size.height / 2 + y))
+                }
+                context.stroke(waveform, with: .color(.secondary))
+            }
+            .frame(height: 24)
+            .overlay(alignment: .leading) { playhead(geometry: geometry).allowsHitTesting(false) }
+            .background(Color.primary.opacity(0.04))
+            .clipped()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), frame \(frame), \(recording.duration, specifier: "%.2f") seconds")
     }
 
     private func pill(_ mark: ShotsTimelineDrag.Mark, name: String, geometry: ShotsTimelineGeometry) -> some View {

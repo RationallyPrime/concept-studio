@@ -90,13 +90,15 @@ struct ShotsExportView: View {
                     if let folder {
                         url = try await ShotExporter(catalog: store.catalog).export(
                             scene: snapshot.scene, shotID: snapshot.shotID,
-                            options: .standard(inProject: projectDirectory), to: FolderDestination(parent: folder.url)
+                            options: .standard(inProject: projectDirectory, audioDirectory: store.audioDirectory),
+                            to: FolderDestination(parent: folder.url)
                         ) { progress = $0 }.url
                         success = "Shot package exported."
                     } else {
                         url = try await AnimaticExporter(catalog: store.catalog).export(
                             scene: snapshot.scene, burnIn: burnIn,
-                            to: ShotsExportFolders.projectFolder(in: projectDirectory)
+                            to: ShotsExportFolders.projectFolder(in: projectDirectory),
+                            audioDirectory: store.audioDirectory
                         ) { progress = $0 }
                         success = "Scene animatic exported."
                     }

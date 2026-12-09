@@ -24,6 +24,8 @@ import PrevisCore
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else {
             throw ShotsMediaError("Scene \"\(scene.name)\" has no shot \(shotID).")
         }
+        let errors = ShotsValidation.dialogueProblems(for: shot, in: scene).filter { $0.severity == .error }
+        guard errors.isEmpty else { throw ShotsError.invalid(errors) }
         let passes = PassKind.allCases.filter(options.passes.contains)
         let plate = shot.plateID.flatMap { id in scene.plates.first { $0.id == id } }
         let plateImages = try plate.map { plate in
@@ -55,11 +57,10 @@ import PrevisCore
                 frames: (0 ..< evaluator.frameCount).map { evaluator.frame($0) },
                 folder: staging,
                 renderer: renderer,
-                promptFacts: shot.prompt.map { _ in
-                    try ShotPromptCompiler.facts(
-                        scene: scene, shotID: shotID, catalog: catalog, referenceMap: referenceMap
-                    )
-                },
+                promptFacts: shot.prompt != nil || !shot.dialogue.isEmpty ? ShotPromptCompiler.facts(
+                    scene: scene, shotID: shotID, catalog: catalog, referenceMap: referenceMap
+                ) : nil,
+                audioDirectory: options.audioDirectory,
                 plateImages: plateImages,
                 staged: evaluator.staging(),
                 warnings: evaluator.warnings().map(\.message),

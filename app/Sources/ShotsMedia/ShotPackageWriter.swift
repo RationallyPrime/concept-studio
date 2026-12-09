@@ -11,6 +11,7 @@ import PrevisCore
     private let folder: URL
     private let renderer: ShotFrameRenderer?
     private let promptFacts: PromptFacts?
+    private let audioDirectory: URL?
     private let plate: LocationPlate?
     private let plateImages: PlateImages?
     private let staged: Staging?
@@ -31,6 +32,7 @@ import PrevisCore
         folder: URL,
         renderer: ShotFrameRenderer?,
         promptFacts: PromptFacts? = nil,
+        audioDirectory: URL? = nil,
         plateImages: PlateImages? = nil,
         staged: Staging? = nil,
         warnings: [String] = [],
@@ -45,6 +47,7 @@ import PrevisCore
         self.referenceMap = referenceMap
         self.referenceRecords = referenceRecords
         self.promptFacts = promptFacts
+        self.audioDirectory = audioDirectory
         self.scene = scene
         self.shot = shot
         self.frames = frames
@@ -99,8 +102,16 @@ import PrevisCore
         try writeStaging()
         try writeDescription()
         let referenceAssets = try writeReferenceAssets()
-        if let prompt = shot.prompt, let promptFacts {
-            try writePrompt(prompt, facts: promptFacts)
+        if let promptFacts {
+            try writePrompt(shot.prompt ?? ShotPromptCompiler.template(promptFacts), facts: promptFacts)
+        }
+        if !shot.audioClips.isEmpty {
+            let path = "audio/scratch.m4a"
+            if try await ScratchAudioMix.write(
+                shots: [(shot, 0, shot.frameCount)], sourceDirectory: audioDirectory, to: prepare(path)
+            ) {
+                files.append(PackageFile(role: .scratchAudio, path: path))
+            }
         }
         let manifest = PackageManifest(
             format: PackageManifest.formatName,

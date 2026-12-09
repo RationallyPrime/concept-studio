@@ -31,6 +31,9 @@ extension ProductionProject {
         // The exporter supplies media only; the recipe resolves the exact selected reference versions
         // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
         renderScene.shots[index].prompt = nil
+        // This temporary package supplies visual guides only.
+        renderScene.shots[index].dialogue = []
+        renderScene.shots[index].scratchAudio = nil
         let guides = try await freezeGuides(scene: renderScene, shot: shot, branches: plan.branches, catalog: catalog)
         return try (0 ..< plan.takeCount).map { _ in
             let id = UUID()

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PrevisCore
+import ShotsMedia
 
 enum ShotsEditingError: Error, LocalizedError {
     case readOnly
@@ -44,7 +45,11 @@ final class ShotsStore {
     var onError: (@MainActor (String) -> Void)?
     /// Where the project keeps its plate images (`Shots/Plates`); nil when the store has no project folder.
     var plateFolder: URL?
+    var audioDirectory: URL? {
+        saveURL.map { ScratchAudio.folder(beside: $0) }
+    }
 
+    @ObservationIgnored var scratchImports: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let saveURL: URL?
     private var undoDocuments: [ShotsDocument] = []
     private var redoDocuments: [ShotsDocument] = []
@@ -117,8 +122,10 @@ final class ShotsStore {
         return ShotsValidation.problems(in: candidate, catalog: catalog) + (evaluator?.warnings() ?? [])
     }
 
-    func perform(_ command: ShotsCommand, coalescing: Bool = false) throws {
-        try perform([command], coalescingKey: command.coalescingKey, coalescing: coalescing)
+    func perform(
+        _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {}
+    ) throws {
+        try perform([command], coalescingKey: command.coalescingKey, coalescing: coalescing, beforeCommit: beforeCommit)
     }
 
     func perform(_ commands: [ShotsCommand]) throws {
@@ -128,7 +135,8 @@ final class ShotsStore {
     private func perform(
         _ commands: [ShotsCommand],
         coalescingKey key: ShotsCoalescingKey?,
-        coalescing: Bool
+        coalescing: Bool,
+        beforeCommit: () throws -> Void = {}
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
         guard !commands.isEmpty else { return }
@@ -138,6 +146,7 @@ final class ShotsStore {
         guard candidate != before else { preview = []; return }
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
+        try beforeCommit()
         let hasSceneMutation = commands.contains { command in
             if case .setPrompt = command { return false }
             return true
@@ -264,7 +273,7 @@ final class ShotsStore {
 enum ShotsCoalescingKey: Equatable {
     case placement(EntityID), formation(EntityID), label(EntityID), entityName(EntityID), lighting(SceneID)
     case frames(ShotID), editFrames(ShotID), canvas(ShotID), notes(ShotID), cameraRig(ShotID)
-    case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID)
+    case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID), dialogue(ShotID)
     case actorMark(ShotID, EntityID, MarkID), cameraMark(ShotID, MarkID)
 }
 
@@ -280,6 +289,7 @@ extension ShotsCommand {
         case let .setEditFrameCount(id, _): .editFrames(id)
         case let .setCanvas(id, _): .canvas(id)
         case let .setNotes(id, _): .notes(id)
+        case let .setDialogue(id, _): .dialogue(id)
         case let .setCameraRig(id, _, _, _): .cameraRig(id)
         case let .updateActorMark(shot, entity, mark): .actorMark(shot, entity, mark.id)
         case let .updateCameraMark(shot, mark): .cameraMark(shot, mark.id)
