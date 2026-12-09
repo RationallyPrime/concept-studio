@@ -145,6 +145,20 @@ struct TakeRunNamerTests {
         #expect(try JSONValue(parsing: post).objectValue?["model"] == .string("gpt-6-luna"))
     }
 
+    @Test(arguments: [#"{"models":[]}"#, nil])
+    func chatGPTThatCannotNameFallsThroughToConfiguredKeys(planModels: String?) async throws {
+        let text = #"{\"name\":\"Hallway Crossing\"}"#
+        let transport = RunNameTestTransport([
+            planModels.map { RunNameTestTransport.reply($0) } ?? HTTPResponse(status: 500),
+            RunNameTestTransport.reply(#"{"data":[{"id":"claude-haiku-5-5"}]}"#),
+            RunNameTestTransport.reply(#"{"content":[{"type":"text","text":"\#(text)"}],"stop_reason":"end_turn"}"#),
+        ])
+        let namer = try transport.namer(keys: StaticKeyStore([.anthropic: "anthropic-key"]), signedIn: true)
+        #expect(await namer.name(for: "Shot: The figure crosses the hall.") == "Hallway Crossing")
+        let posts = await transport.requests.filter { $0.httpMethod == "POST" }
+        #expect(posts.compactMap { $0.url?.host() } == ["api.anthropic.com"])
+    }
+
     @Test func catalogMustListRequestedModelBeforeSendingShotText() async throws {
         let transport = RunNameTestTransport([
             RunNameTestTransport.reply(#"{"data":[{"id":"claude-haiku-4-5"}]}"#),

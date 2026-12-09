@@ -90,7 +90,9 @@ extension ShotPlan {
         try applyCanvas(shot, to: &effective)
         try bind(inputs, overrides: &effective, branches: &active)
         let form = H3CockpitGraph.Inputs(
-            scene: reviewed,
+            // The writer gets the cast descriptions and wardrobe a clip's manual prompt would carry.
+            scene: recipe == .clip ? reviewed : withCast(reviewed, prompt: prompt, wardrobe: wardrobe)
+                .joined(separator: "\n"),
             seconds: Double(lengths[0]) / Double(FrameGrid.fps),
             shotCount: lengths.count,
             seed: seed
@@ -154,22 +156,27 @@ extension ShotPlan {
 
     /// MMH3ShotPrompts takes the shared Ref2VA definitions once and each beat's description,
     /// sound and score separately. Keep the complete reviewed text alongside these graph inputs.
-    private func manualPrompt(_ prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> (beat: String, shared: [String]) {
+    /// Text-only cast descriptions and resolved wardrobe sentences that the shot text does not already carry,
+    /// followed by the text with each unassigned outfit sentence replaced by its assigned one.
+    private func withCast(_ text: String, prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> [String] {
         let worn = Set(wardrobe.map(\.outfitSlug))
-        let words = routes.filter {
+        var additions = routes.filter {
             $0.method == .text && !worn.contains($0.slug) && !prompt.text.contains($0.description)
         }.map(\.description)
-        func action(_ text: String) -> [String] {
-            var body = text
-            var additions = words
-            for outfit in wardrobe {
-                if let original = outfit.unassignedSentence, body.contains(original) {
-                    body = body.replacingOccurrences(of: original, with: outfit.sentence)
-                } else if !body.contains(outfit.sentence) {
-                    additions.append(outfit.sentence)
-                }
+        var body = text
+        for outfit in wardrobe {
+            if let original = outfit.unassignedSentence, body.contains(original) {
+                body = body.replacingOccurrences(of: original, with: outfit.sentence)
+            } else if !body.contains(outfit.sentence) {
+                additions.append(outfit.sentence)
             }
-            return additions + [body]
+        }
+        return additions + [body]
+    }
+
+    private func manualPrompt(_ prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> (beat: String, shared: [String]) {
+        func action(_ text: String) -> [String] {
+            withCast(text, prompt: prompt, wardrobe: wardrobe)
         }
         let sharedKeys = ["subject_definitions", "summary", "retention_analysis"]
         let shared = prompt.sections.filter { sharedKeys.contains($0.key) }.map { "\($0.key): \($0.text)" }

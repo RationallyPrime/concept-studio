@@ -57,10 +57,10 @@ struct TakeRunNamer: Sendable {
     }
 
     private func endpoint() async throws -> ResolvedEndpoint? {
-        if let account = try await chatGPT.accountForRunNaming(), account.isSignedIn {
-            guard account.hasPlanPermission else { return nil }
-            let models = try await chatGPT.listModels(accountID: account.id)
-            guard let model = Self.smallestGPT(models.map(\.slug)) else { return nil }
+        // A ChatGPT sign-in that cannot name (no plan usage, no model list, no suitable GPT) falls through to the keys.
+        if let account = try? await chatGPT.accountForRunNaming(), account.isSignedIn, account.hasPlanPermission,
+           let models = try? await chatGPT.listModels(accountID: account.id),
+           let model = Self.smallestGPT(models.map(\.slug)) {
             return await ResolvedEndpoint(client: ChatGPTModelClient(
                 model: model, accessToken: chatGPT.tokenProvider(accountID: account.id), transport: transport
             ))

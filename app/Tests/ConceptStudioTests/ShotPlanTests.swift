@@ -447,6 +447,23 @@ extension ShotPlanTests {
         #expect(request.controls["27.shot_count"] == .int(4))
     }
 
+    @Test func longTakeWriterSceneCarriesTextCastAndWardrobe() throws {
+        var shot = shot(seconds: 24)
+        shot.prompt = ShotPrompt(text: "The reader turns.", sceneRevision: 0, writtenBy: "template")
+        let plan = ShotPlan(routes: [ShotRoute(slug: "reader", description: "Red coat.")])
+        let wardrobe = [ShotWardrobe(
+            outfitSlug: "scarf",
+            sentence: "The reader wears a grey scarf.",
+            unassignedSentence: nil
+        )]
+        let request = try plan.request(
+            for: shot, id: UUID(), seed: 12, inputs: [], graph: .bundled(), wardrobe: wardrobe
+        )
+        let scene = request.graph["127"]?.objectValue?["inputs"]?.objectValue?["scene"]?.stringValue
+        #expect(scene == "Red coat.\nThe reader wears a grey scarf.\nThe reader turns.")
+        #expect(request.reviewedPrompt == "The reader turns.")
+    }
+
     @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() {
         #expect(!ShotPlan.windowsCoverBeats(Array(repeating: 66, count: 6), latents: 117, window: 40, overlap: 21))
     }
