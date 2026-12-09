@@ -42,7 +42,8 @@ private struct SceneChecker {
     }
 
     func problems() -> [ShotsProblem] {
-        entityProblems() + attachmentCycles() + takeProblems() + plateProblems() + scene.shots.flatMap(shotProblems)
+        entityProblems() + scene.formationProblems(catalog: catalog) + attachmentCycles() + takeProblems()
+            + plateProblems() + scene.shots.flatMap(shotProblems)
     }
 
     // MARK: Plates and set pieces
@@ -130,6 +131,11 @@ private struct SceneChecker {
                             + "detach it or pick another parent.",
                         entity: entity.id
                     ))
+                }
+                if attachment.hand != nil,
+                   let parent = scene.entities.first(where: { $0.id == attachment.parentID }),
+                   !Attachments.canHold(entity, parent: parent, catalog: catalog) {
+                    out.append(error("A hand attachment needs a static prop and a person.", entity: entity.id))
                 }
                 if !attachment.offset.isFinite {
                     out.append(error(

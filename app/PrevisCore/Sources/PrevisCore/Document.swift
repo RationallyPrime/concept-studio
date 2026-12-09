@@ -80,6 +80,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
     public var label: EntityLabel?
     public var placement: Placement // pose before the first mark, and always if there are none
     public var attachment: EntityAttachment? // rides the parent until its own first mark
+    public var formation: Formation?
+    public var formationSlot: FormationSlot?
     public var setPiece: SetPiece? // a sized piece of the set; its asset is `set.<kind>`
     public var referenceAssetSlug: String? // built reference asset bound to this entity
 
@@ -90,6 +92,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         label: EntityLabel? = nil,
         placement: Placement,
         attachment: EntityAttachment? = nil,
+        formation: Formation? = nil,
+        formationSlot: FormationSlot? = nil,
         setPiece: SetPiece? = nil,
         referenceAssetSlug: String? = nil
     ) {
@@ -99,6 +103,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         self.label = label
         self.placement = placement
         self.attachment = attachment
+        self.formation = formation
+        self.formationSlot = formationSlot
         self.setPiece = setPiece
         self.referenceAssetSlug = referenceAssetSlug
     }
@@ -126,15 +132,22 @@ public struct EntityLabel: Codable, Sendable, Equatable {
     }
 }
 
+public enum AttachmentHand: String, Codable, Sendable, CaseIterable {
+    case left, right
+}
+
 public struct EntityAttachment: Codable, Sendable, Equatable {
     public var parentID: EntityID
     public var offset: Vec3 // in the parent's frame
     public var rotation: Quat // relative to the parent: a full transform, not yaw only
 
-    public init(parentID: EntityID, offset: Vec3, rotation: Quat) {
+    public var hand: AttachmentHand?
+
+    public init(parentID: EntityID, offset: Vec3, rotation: Quat, hand: AttachmentHand? = nil) {
         self.parentID = parentID
         self.offset = offset
         self.rotation = rotation
+        self.hand = hand
     }
 }
 

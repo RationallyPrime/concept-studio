@@ -323,3 +323,19 @@ struct SetSurfaces: Sendable {
         }?.entityID
     }
 }
+
+extension SetPiece {
+    /// The surfaces an explicit “on” mark can use, each with its size: a wall panel or merlon's actual top,
+    /// including its yaw, or the piece's whole top.
+    func tops() -> [(Mat4, Vec3)] {
+        guard kind == .curvedWall || kind == .crenellatedWall else {
+            return [(.translation(Vec3(0, size.y, 0)), size)]
+        }
+        return parts().compactMap { part in
+            guard case let .box(box) = part.shape else { return nil }
+            let top = part.position + Vec3(0, box.y / 2, 0)
+            guard abs(top.y - size.y) < 1e-9 else { return nil }
+            return (.node(top, part.rotation), box)
+        }
+    }
+}

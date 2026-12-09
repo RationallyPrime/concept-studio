@@ -59,7 +59,7 @@ import RealityKit
     }
 
     /// Renders into an IOSurface-backed BGRA buffer, the shape `AVAssetWriter` takes directly (B2). With `matte`,
-    /// that actor is white and everything else black, unlit, on black: its visible silhouette.
+    /// the actor and its current formation members are white on black: their visible silhouette.
     func render(
         _ frame: SceneFrame,
         look: PrevisLook,
@@ -68,8 +68,11 @@ import RealityKit
         matte: EntityID? = nil,
         into buffer: CVPixelBuffer
     ) async throws {
+        let actors = matte.map { id in
+            Set(frame.entities.filter { $0.formationID == id }.map(\.id)).union([id])
+        }
         try await render(
-            frame, look: look, camera: camera, overlay: overlay, matte: matte.map { [$0] }, softMatte: false,
+            frame, look: look, camera: camera, overlay: overlay, matte: actors, softMatte: false,
             tints: [:], into: buffer
         )
     }

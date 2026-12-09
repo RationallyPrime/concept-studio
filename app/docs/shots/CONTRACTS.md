@@ -9,7 +9,8 @@ Read with: [README.md](README.md) (lanes, schedule), [../SHOTS-PLAN.md](../SHOTS
 
 **Blocking over the real location** (the brief of 2026-11-13) added sections 5.7 to 5.9, the plate
 commands in section 7, `Shots/Plates` in section 8.1, and the composition guides and staging files in
-section 8.3. The Shots document is version 2. The package manifest is version 3. Both readers still read version 1.
+section 8.3. New documents use version 2 and the reader accepts versions 1 and 2. The package writer
+uses format version 3 for reference assets. Its validator accepts versions 1 through 3.
 
 ## 1. Ground rules
 
@@ -240,7 +241,10 @@ public struct Mat4: Hashable, Sendable {
     public func transform(_ point: Vec3) -> Vec3
     public var inverse: Mat4 { get }
 }
-public struct Box3: Hashable, Sendable { public var min: Vec3, max: Vec3 }
+public struct Box3: Hashable, Sendable {
+    public var min: Vec3, max: Vec3
+    public func projectedRect(camera: CameraFrame, size: PixelSize) -> PlateFit.Rect?
+}
 public struct RGB: Codable, Hashable, Sendable {
     public var r: Double, g: Double, b: Double   // 0...1, quantised to n/255
     public init(r: Double, g: Double, b: Double)
@@ -309,7 +313,22 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
     public var label: EntityLabel?
     public var placement: Placement         // pose before the first mark, and always if there are none
     public var attachment: EntityAttachment? // rides the parent until its own first mark
+    public var formation: Formation?
+    public var formationSlot: FormationSlot?
     public var setPiece: SetPiece?          // section 5.7; a sized piece of the set, asset `set.<kind>`
+    public var referenceAssetSlug: String?  // built reference asset bound to this entity
+}
+public struct Formation: Codable, Sendable, Equatable {
+    public var rows: Int
+    public var columns: Int
+    public var rowSpacing: Double
+    public var columnSpacing: Double
+    public static let dimensionRange: ClosedRange<Int>
+}
+public struct FormationSlot: Codable, Sendable, Equatable, Hashable {
+    public var formationID: EntityID
+    public var row: Int
+    public var column: Int
 }
 public struct Placement: Codable, Sendable, Equatable {
     public var position: Vec3
@@ -317,10 +336,12 @@ public struct Placement: Codable, Sendable, Equatable {
     public var scale: Double                // uniform; also scales gait stride
 }
 public struct EntityLabel: Codable, Sendable, Equatable { public var text: String; public var color: RGB }
+public enum AttachmentHand: String, Codable, Sendable, CaseIterable { case left, right }
 public struct EntityAttachment: Codable, Sendable, Equatable {
     public var parentID: EntityID
-    public var offset: Vec3                 // in the parent's frame
-    public var rotation: Quat               // relative to the parent: a full transform, not yaw only
+    public var offset: Vec3                 // in the attachment frame
+    public var rotation: Quat               // relative to that frame
+    public var hand: AttachmentHand?        // absent in older documents: use the parent’s root
 }
 
 public struct BlockingTake: Codable, Sendable, Equatable, Identifiable {
@@ -363,6 +384,7 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var plateID: PlateID?            // the plate the shot is blocked over; nil = the grey stage
     public var keyCanvas: ShotCanvas?       // the key's size; nil = the plate's own, or the canvas
     public var asks: [FramingAsk]           // section 5.8; how much of each character the shot shows
+    public var referenceAssetSlugs: [String] // built reference assets bound to the shot
     public var editFrameCount: Int?         // leading frames to use in the scene edit; absent = full shot
     public var editFrames: Int { get }      // editFrameCount ?? frameCount
     public var duration: Double { get }     // Double(frameCount - 1) / 24
@@ -536,8 +558,15 @@ public struct EntityFrame: Sendable, Equatable {
     public var parts: [PosedPart]
     public var keypoints: [Keypoint]        // COCO-18 world positions; empty unless rig == .person
     public var bounds: Box3
+    public var formationID: EntityID?       // the named member’s group until departure
+    public var isFormation: Bool            // true for the group, including when all its occupants have left
+    public var formationPoses: [FormationPose]
     public var setPiece: SetPiece?          // set for a piece of the set; never an actor
     public var isInPlate: Bool { get }      // a set piece the plate already shows
+}
+public struct FormationPose: Sendable, Equatable {
+    public var bounds: Box3
+    public var keypoints: [Keypoint]
 }
 public struct PosedPart: Sendable, Equatable {
     public var id: String                   // stable within the entity across frames
@@ -779,6 +808,7 @@ public struct StagedCharacter: Sendable, Equatable {
     public var visibleFraction: Double, headFraction: Double, bodyFraction: Double
     public var distance: Double             // metres from the camera along its view
     public var box: Box?                    // the visible part, in fractions of the canvas
+    public func layoutRect(bounds: Box3, camera: CameraFrame, size: PixelSize) -> PlateFit.Rect?
     public var extentPhrase: String { get } // "from head to mid-thigh"
 }
 public struct Staging: Sendable, Equatable {
@@ -862,11 +892,13 @@ public extension PrevisScene {
 ```
 
 - **A shot's own blocking.** A scene may hold several takes. `giveOwnBlocking` copies the shot's take when
-  another shot shares it, after pinning every unmarked actor where it stands: its placement becomes a
-  standing mark at time 0, in the shared take and so in the copy. The copy's mark ids are made from
-  `takeID`. An attached entity is not pinned. Once a scene has more than one take, an added actor is
-  pinned in each (`pinActorsWhenTakesDiffer`), so its moves stay in the shot they are made in. The solver
-  gives a brief's shot its own blocking.
+  another shot shares it, after pinning every independently placed, unmarked actor where it stands. Its
+  placement becomes a standing mark at time 0 in the shared take and in the copy. The copy's mark ids are made from
+  `takeID`. Attached entities and slotted formation members follow their parent. Once a scene has more than
+  one take, a newly added independent actor is pinned in each (`pinActorsWhenTakesDiffer`). The solver
+  gives a brief's shot its own blocking. A brief can stage a formation together; on open floor its
+  shot size is judged by the member that shows the most of itself. To place a named member
+  independently, that member must already have departed at frame 0 in the shot's take.
 - `Shot.block(over:)` puts a shot on a plate: the plate's sensor and the first camera mark on its match. A
   canvas of another shape than a 9:16 plate becomes 576 × 1024.
 - The solver needs a matched plate. "Behind" is the side of the piece away from the camera. On open floor
@@ -910,8 +942,11 @@ public struct PrevisLook: Sendable, Equatable {     // the one canonical look fo
 public enum PassKind: String, Codable, Sendable, CaseIterable { case clean, pose, layout, matte }
 public struct ExportOptions: Sendable, Equatable {
     public var passes: Set<PassKind>
+    public var renderKeys: Bool                     // produce both unlabelled render keys independently of video passes
     public var plateFolder: URL?                    // the project's Shots/Plates; a plate shot needs it
-    public init(passes: Set<PassKind>, plateFolder: URL? = nil)
+    public var referenceAssetFolder: URL?           // the project's built reference assets
+    public init(passes: Set<PassKind>, plateFolder: URL? = nil, referenceAssetFolder: URL? = nil,
+                renderKeys: Bool = false)
     public static let standard: ExportOptions       // all four passes
     public static func standard(inProject project: URL) -> ExportOptions
 }
@@ -1049,17 +1084,22 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case setNotes(ShotID, ShotNotes)
     case setReference(ShotID, ShotReference?)       // does not bump the revision
     case setPrompt(ShotID, ShotPrompt?)             // does not bump the revision
+    case setShotReferenceAssets(ShotID, [String])
     case importScenes([PrevisScene])                // refused if any id already exists
     // Entities
     case addEntity(SceneID, PrevisEntity)
     case setPlacement(EntityID, Placement)
+    case setFormation(EntityID, Formation)
     case renameEntity(EntityID, name: String)
     case setLabel(EntityID, EntityLabel?)
+    case setEntityReferenceAsset(EntityID, String?)
     case deleteEntities([EntityID])                 // removes tracks, notes and camera references; detaches children
+    case setAttachmentHand(EntityID, AttachmentHand, shot: ShotID)
     case attach(child: EntityID, parent: EntityID?, shot: ShotID, atFrame: Int)   // nil detaches, keeping the world pose
     // Actor marks (the take used by the shot)
     case addActorMark(ShotID, EntityID, ActorMark)
     case updateActorMark(ShotID, EntityID, ActorMark)   // matched by id
+    case stageFight(ShotID, FightBlocking, actors: [EntityID], first: Int, last: Int)
     case applyMotion(ShotID, EntityID, motionID: String, atFrame: Int)
     case overlayMotion(ShotID, EntityID, motionID: String)
     case applyActionPath(ShotID, EntityID, pathID: String, atFrame: Int, duration: Double, speed: Double?)
@@ -1089,6 +1129,32 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
 struct ShotsViewport: View { init(store: ShotsStore) }   // Lane D: free editor camera and interaction
 struct ShotCameraView: View { init(store: ShotsStore) }  // Lane D: the shot camera, rendered as exported
 ```
+
+**Formations.** A person entity with `formation` owns one blocking track. Rows and columns are 1–32,
+with positive spacing in metres. Row 1 faces forward (local −Z). The centred grid follows the entity's
+position, elevation and orientation, including when it stands on a set piece. Each occupant shares the parent gait
+with a deterministic stride-phase offset.
+An ordinary person entity with `formationSlot` occupies the named one-based cell until its first actor
+mark. That mark starts independent blocking and leaves the cell empty. A slot is unique within the scene.
+Formation membership and a separate attachment on the same member are mutually exclusive. Deleting the
+formation clears its members' slot references. The Library adds a formation of the chosen person asset.
+The inspector names individual members and records a departure mark at the current evaluated position.
+
+**Held props.** An attachment can name the left or right hand of a person. Selecting a hand in
+the entity inspector places the static prop at the wrist with zero offset and identity rotation.
+The socket follows the posed forearm, with local +Y pointing from elbow to wrist. Offset and
+rotation are relative to this socket until the prop's own first mark. Choosing Body captures the
+current position relative to the parent's root. Older attachments without a hand keep their root
+offset and rotation. The starter library includes the Sword, whose hilt is at the attachment origin.
+
+**Timed fight blocking.** The shot inspector stages one of seven paired catalog motions on two
+distinct individual people in the shot's blocking take. The exchange starts at the playhead and
+spans at least three frames, including both endpoints. For frames `first...last`, both motions
+reach their authored cue at `first + (last - first) / 2` using integer division. Their keyframes
+retain their catalog joints and root travel. One undoable command replaces both performers’ marks
+inside that interval and keeps all marks outside it. A formation member with no marks of its
+own starts the exchange from its slot's position and heading at the first frame. The result is ordinary editable blocking,
+evaluated by the same path in the viewport and export.
 
 **Scene playback and animatic.** The order of `PrevisScene.shots` defines the edit. Each shot contributes
 its first `editFrames` frames. Any integer from one through the generated length is valid. A missing
@@ -1208,6 +1274,9 @@ the app never falls back to `<project>/Shots` on its own. Plates stay in the pro
   mattes/<entity-slug>.mp4
   mattes/<entity-slug>-f<frame:04>.png
   reference/clean.mp4
+  references/reference-map.json      when reference state is included
+  references/refpack/*.safetensors
+  references/refmod/*.safetensors
 ```
 
 `<entity-slug>` is the entity name in lowercase ASCII with dashes. When two entities share a slug, they
@@ -1226,6 +1295,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {   // ShotsMedia
     public var files: [PackageFile]
     public var keyCanvas: ShotCanvas?       // the composition guides' size; set for a plate shot
     public var plate: PlateRef?             // the plate the shot is blocked over
+    public var referenceAssets: [ReferenceAssetRef] // one entry per deduplicated built reference asset
 }
 public struct PlateRef: Codable, Sendable, Equatable {
     public var id: PlateID, name: String, file: String
@@ -1240,6 +1310,8 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case guide, control, matte, reference, prompt, description, staging
         case promptSections = "prompt-sections"
         case stagingData = "staging-data"
+        case refpack, refmod, refmap
+        case composition, legend, plate     // read-only legacy plate roles
     }
     public enum Position: String, Codable, Sendable { case first, middle, last }
     public enum Variant: String, Codable, Sendable {
@@ -1261,12 +1333,18 @@ public struct PackageFile: Codable, Sendable, Equatable {
 **Contents,** for the passes listed in `passes` (the standard export has all four):
 - **Guides:** first (frame 0), last (frame N−1) and every `guideFrames` entry, in the variant of each
   included clean, pose and layout pass.
-- **Mattes** (matte pass): a video and a still at every guide frame, for each actor.
+- **Mattes** (matte pass): a video and a still at every guide frame, for each actor. A formation matte
+  covers its anonymous occupants and any named members still in the formation at that frame. Named members
+  also get their own actor matte.
 - **Controls:** a video for each included pose and layout pass.
 - **Reference** (clean pass): the clean video.
 - **Composition guides** (a shot blocked over a plate, whatever the passes): the plate with a coloured
   stand-in per actor, `composition`, and the same with name tags, `composition-labelled`, for the first
   frame. A matched plate also gets both last-frame variants when the camera view or actor blocking has changed.
+- With `renderKeys`, the package includes both first and last keys even without a clean video. Plate shots
+  use composition guides for those keys.
+- **Built reference assets:** the reference map and available artifacts from the configured reference folder,
+  deduplicated across entity and shot bindings. A package without bindings has an empty `referenceAssets` list.
 - **Staging:** `staging.txt` and `staging.json`, always.
 - **Description:** `shot.json`, always.
 - **Prompt:** the prompt files, when the shot has a prompt.
@@ -1279,17 +1357,21 @@ public struct PackageFile: Codable, Sendable, Equatable {
   of set pieces marked as present in the plate. A checker marks missing coverage. Each actor is the
   grey-box figure in one flat `StandInPalette` colour, in actor order, with a nose and a dark band across
   the eyes, so it shows position, size and facing and nothing of a person's look. No text. A set piece the plate already shows is not drawn and hides the
-  stand-ins behind it.
+  stand-ins behind it. Anonymous occupants share the formation’s stand-in colour and label. Each has
+  its own facing cues. Named members keep their own colour and label.
 - **Videos:** MP4, H.264, 8-bit 4:2:0, BT.709 tags, canvas size, exactly `frameCount` frames at a constant
   24 fps with presentation time i/24, no audio. MP4 is the v1 choice; PNG sequences could follow if Phase 0
   shows a need.
 - **clean:** the canonical `PrevisLook`, with no labels, editor chrome or selection highlight.
 - **pose:** black background, OpenPose COCO-18 colours, limbs and joint dots per person, limbs about
   canvas.width/160 wide. Keypoints behind the camera are left out, and so is whatever a set piece or prop
-  hides: a limb is drawn only along the stretches the camera sees.
+  hides: a limb is drawn only along the stretches the camera sees. Draw one skeleton per formation occupant whose
+  projected bounds, clipped to the canvas, are at least 32 pixels high. A named member that departs
+  is drawn under the ordinary person rules.
 - **layout:** white background, one filled box per actor covering its projected bounds clipped to the
   canvas, and cut where a set piece or prop hides the rest of the actor. The colour comes from the label,
-  or else a fixed palette in entity order.
+  or else a fixed palette in actor order. A formation contributes the union of its visible occupants’ boxes. A fully hidden
+  or empty formation has no box. Named members still in formation draw over the group box in their own colour.
 - **Frame 0 of the controls agrees with the composition guide:** all come from one evaluation through one
   camera, and the canvas and the key have the plate's shape.
 - **matte:** black background, with the actor's *visible* silhouette in white; other entities occlude it.

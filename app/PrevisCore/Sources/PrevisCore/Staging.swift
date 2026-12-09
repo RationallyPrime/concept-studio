@@ -124,6 +124,7 @@ public struct StagedCharacter: Sendable, Equatable {
     public var facing: Facing
     public var lowest: BodyLevel? // people: the lowest level visible in an unbroken run from the head
     public var crownVisible: Bool // people: false when the top of the head is cut
+    // (A formation carries both from the member that shows the most of itself.)
     public var cut: Cut? // what ends the visible part; nil when all of it shows
     public var visibleFraction: Double // 0...1 of the sample points
     public var headFraction: Double // the head's height as a fraction of the frame's; 0 for other things
@@ -263,11 +264,17 @@ public enum StagingAnalysis {
         let occluders = frame.entities.filter { !$0.isActor }.flatMap(Occluder.all)
         let view = frame.camera.viewMatrix()
         let toCamera = frame.camera.orientation.conjugate
+        let members = Dictionary(grouping: frame.entities.filter { $0.formationID != nil }, by: \.formationID)
         return frame.entities.filter(\.isActor).enumerated().map { index, entity in
-            Analyst(
+            let analyst = Analyst(
                 entity: entity, standIn: StandInPalette.standIn(index).name, camera: frame.camera, view: view,
                 toCamera: toCamera, size: size, occluders: occluders
-            ).character()
+            )
+            if entity.isFormation {
+                let named = (members[entity.id] ?? []).map { FormationPose(bounds: $0.bounds, keypoints: $0.keypoints) }
+                return analyst.formation(entity.formationPoses + named)
+            }
+            return analyst.character()
         }
     }
 
@@ -325,9 +332,12 @@ public enum StagingAnalysis {
     static func problems(shot: Shot, staging: Staging, frame: SceneFrame, surfaces: SetSurfaces) -> [String] {
         var out: [String] = []
         let label = "Shot \"\(shot.name)\""
-        for character in staging.characters where character.isPerson {
-            guard let entity = frame.entities.first(where: { $0.id == character.entityID }) else { continue }
-            if let blockerID = surfaces.blocker(x: entity.position.x, y: entity.position.y, z: entity.position.z),
+        for character in staging.characters {
+            // A formation is asked for a shot size like a person. Where its people stand is its slots' business.
+            guard let entity = frame.entities.first(where: { $0.id == character.entityID }),
+                  character.isPerson || entity.isFormation else { continue }
+            if character.isPerson,
+               let blockerID = surfaces.blocker(x: entity.position.x, y: entity.position.y, z: entity.position.z),
                let blocker = frame.entities.first(where: { $0.id == blockerID }) {
                 out.append(
                     "\(character.name) stands inside the \(blocker.name). Move \(character.name) in front of it, "
@@ -338,7 +348,8 @@ public enum StagingAnalysis {
             guard character.isVisible else {
                 // Someone the shot asks nothing of may well be out of frame.
                 if ask != nil {
-                    out.append("\(label) doesn't show \(character.name): \(Self.reason(character.cut)).")
+                    let subject = entity.isFormation ? "the formation" : "the character"
+                    out.append("\(label) doesn't show \(character.name): \(Self.reason(character.cut, subject)).")
                 }
                 continue
             }
@@ -394,11 +405,11 @@ public enum StagingAnalysis {
         return []
     }
 
-    private static func reason(_ cut: StagedCharacter.Cut?) -> String {
+    private static func reason(_ cut: StagedCharacter.Cut?, _ subject: String) -> String {
         switch cut {
         case let .hidden(names)?: "\(Staging.list(names)) \(names.count == 1 ? "is" : "are") in front"
-        case let .frame(edge)?: "the character is past the \(edge) edge of the frame"
-        case nil: "the character is outside the frame"
+        case let .frame(edge)?: "\(subject) is past the \(edge) edge of the frame"
+        case nil: "\(subject) is outside the frame"
         }
     }
 }

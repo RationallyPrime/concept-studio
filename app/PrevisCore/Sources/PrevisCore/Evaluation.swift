@@ -140,6 +140,9 @@ public struct EntityFrame: Sendable, Equatable {
     public var parts: [PosedPart]
     public var keypoints: [Keypoint] // COCO-18 world positions; empty unless rig == .person
     public var bounds: Box3
+    public var formationID: EntityID? // only while a named member is in formation
+    public var isFormation: Bool // also true for a formation whose last member has departed
+    public var formationPoses: [FormationPose]
     public var setPiece: SetPiece? // set for a piece of the set
 
     /// A piece of the set that the plate already shows: it hides stand-ins behind it, and guides show the plate
@@ -163,6 +166,9 @@ public struct EntityFrame: Sendable, Equatable {
         parts: [PosedPart] = [],
         keypoints: [Keypoint] = [],
         bounds: Box3,
+        formationID: EntityID? = nil,
+        isFormation: Bool = false,
+        formationPoses: [FormationPose] = [],
         setPiece: SetPiece? = nil
     ) {
         self.setPiece = setPiece
@@ -180,6 +186,9 @@ public struct EntityFrame: Sendable, Equatable {
         self.parts = parts
         self.keypoints = keypoints
         self.bounds = bounds
+        self.formationID = formationID
+        self.isFormation = isFormation
+        self.formationPoses = formationPoses
     }
 
     /// The entity's body at the evaluated pose: a rig, static parts or a grey box (see Bodies.swift).
@@ -201,6 +210,7 @@ public struct EntityFrame: Sendable, Equatable {
             parts: body.parts,
             keypoints: body.keypoints,
             bounds: body.bounds,
+            formationID: state.formationID,
             setPiece: entity.setPiece
         )
     }
@@ -217,6 +227,7 @@ struct EntityPose {
     var time = 0.0
     /// Set by the attachment graph for an entity riding something; otherwise the orientation is the heading's yaw.
     var orientation: Quat?
+    var formationID: EntityID?
 
     var frame: Quat {
         orientation ?? .yaw(heading)

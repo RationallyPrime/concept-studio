@@ -124,6 +124,8 @@ public extension PrevisEntity {
             label: c.optional("label"),
             placement: c.value("placement", Placement(position: .zero, heading: 0, scale: 1)),
             attachment: c.optional("attachment"),
+            formation: c.optional("formation"),
+            formationSlot: c.optional("formationSlot"),
             setPiece: c.optional("setPiece"),
             referenceAssetSlug: c.optional("referenceAssetSlug")
         )
@@ -150,7 +152,8 @@ public extension EntityAttachment {
         try self.init(
             parentID: c.require("parentID"),
             offset: c.value("offset", .zero),
-            rotation: c.value("rotation", .identity)
+            rotation: c.value("rotation", .identity),
+            hand: c.optional("hand")
         )
     }
 }

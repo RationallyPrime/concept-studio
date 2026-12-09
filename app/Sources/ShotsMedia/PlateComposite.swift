@@ -140,11 +140,12 @@ public extension ShotFrameRenderer {
         }
         // Each person gets a nose and a dark visor, so the picture shows which way they face.
         var marked = sized
-        for visor in actors.compactMap(StandInFace.visor) {
-            marked.entities.append(visor)
-            tints[visor.id] = StandInFace.visorColor
+        for index in sized.entities.indices {
+            if let visor = StandInFace.mark(&marked.entities[index]) {
+                marked.entities.append(visor)
+                tints[visor.id] = StandInFace.visorColor
+            }
         }
-        marked.entities = marked.entities.map(StandInFace.withNose)
         let drawn = Set(marked.entities.filter { !$0.isInPlate }.map(\.id))
         let inPlate = Set(frame.entities.filter(\.isInPlate).map(\.id))
         if options.setPieceOpacity > 0 {
@@ -177,9 +178,9 @@ enum StandInFace {
     static let visorColor = RGB(hex: "#14161a")
 
     /// The head's centre, radius and axes from the rig's face keypoints; nil for anything without a face.
-    private static func head(of entity: EntityFrame) -> (centre: Vec3, radius: Double, axes: (Vec3, Vec3, Vec3))? {
+    private static func head(of keypoints: [Keypoint]) -> (centre: Vec3, radius: Double, axes: (Vec3, Vec3, Vec3))? {
         let points = Dictionary(
-            entity.keypoints.map { ($0.name, $0.position) },
+            keypoints.map { ($0.name, $0.position) },
             uniquingKeysWith: { first, _ in first }
         )
         guard let nose = points[.nose], let earL = points[.leftEar], let earR = points[.rightEar] else { return nil }
@@ -218,30 +219,29 @@ enum StandInFace {
         return matrix
     }
 
-    /// The entity with a nose on its head, in its own colour.
-    static func withNose(_ entity: EntityFrame) -> EntityFrame {
-        guard let head = head(of: entity) else { return entity }
-        var entity = entity
-        let r = head.radius
-        entity.parts.append(PosedPart(
-            id: "standInNose", shape: .box(size: Vec3(0.36 * r, 0.4 * r, 0.6 * r)),
-            transform: place(head, forward: 1.12, up: -0.12), color: entity.parts.first?.color ?? visorColor
-        ))
-        return entity
-    }
-
-    /// A dark band across the eyes, as an entity of its own so it keeps its colour beside the stand-in's.
-    static func visor(_ entity: EntityFrame) -> EntityFrame? {
-        guard let head = head(of: entity) else { return nil }
-        let r = head.radius
-        let part = PosedPart(
-            id: "standInVisor", shape: .box(size: Vec3(1.7 * r, 0.34 * r, 0.9 * r)),
-            transform: place(head, forward: 0.62, up: 0.24), color: visorColor
-        )
+    /// Noses share their stand-in's colour. All the dark visors of an actor share a separate entity so its
+    /// tint leaves them dark, including a formation with several heads.
+    static func mark(_ entity: inout EntityFrame) -> EntityFrame? {
+        var visors: [PosedPart] = []
+        let color = entity.parts.first?.color ?? visorColor
+        let bodies = [entity.keypoints] + entity.formationPoses.map(\.keypoints)
+        for (index, points) in bodies.enumerated() {
+            guard let head = head(of: points) else { continue }
+            let r = head.radius, suffix = index == 0 ? "" : "-\(index)"
+            entity.parts.append(PosedPart(
+                id: "standInNose" + suffix, shape: .box(size: Vec3(0.36 * r, 0.4 * r, 0.6 * r)),
+                transform: place(head, forward: 1.12, up: -0.12), color: color
+            ))
+            visors.append(PosedPart(
+                id: "standInVisor" + suffix, shape: .box(size: Vec3(1.7 * r, 0.34 * r, 0.9 * r)),
+                transform: place(head, forward: 0.62, up: 0.24), color: visorColor
+            ))
+        }
+        guard entity.isActor, !visors.isEmpty else { return nil }
         return EntityFrame(
             id: entity.id + "#visor", assetID: entity.assetID, name: entity.name, isActor: false,
             position: entity.position, heading: entity.heading, gait: entity.gait, speed: 0, distanceTravelled: 0,
-            parts: [part], bounds: entity.bounds
+            parts: visors, bounds: entity.bounds
         )
     }
 }

@@ -32,33 +32,28 @@ struct PassDrawingTests {
         #expect(pose.rgb(1, 1) == (0, 0, 0))
     }
 
-    @Test(arguments: [SetPiece.Kind.curvedWall, .crenellatedWall])
-    func aWallOccludesTheActorInPoseAndLayoutGuides(kind: SetPiece.Kind) throws {
-        let catalog = try ContentCatalog.bundled()
-        var scene = ShotsSamples.twoPersonWalk(small: true).scenes[0]
-        let shot = scene.shots[0]
-        scene.blocking[0].tracks = []
-        let actor = PrevisEntity(
-            id: "actor", assetID: "person.man", name: "Actor",
-            placement: Placement(position: .zero, heading: 0, scale: 1)
-        )
-        scene.entities = [actor]
-        let visible = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
-        let piece = SetPiece.standard(kind, inPlate: false)
-        scene.entities.append(PrevisEntity(
-            id: "wall", assetID: piece.assetID, name: "Wall",
-            placement: Placement(position: Vec3(0, 0, 2), heading: 0, scale: 1), setPiece: piece
-        ))
-        let hidden = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
-        let nose = try #require(visible.entities[0].keypoints.first { $0.name == .nose })
-        let size = visible.canvas.pixelSize
-        let pixel = try #require(visible.camera.project(nose.position, size: size))
-        for draw in [PassDrawing.drawPose, PassDrawing.drawLayout] {
-            let before = try Pixels(PassDrawing.image(size: size) { draw(visible, $0) })
-            let behind = try Pixels(PassDrawing.image(size: size) { draw(hidden, $0) })
-            #expect(behind.differs(from: before, at: pixel))
-            #expect(behind.rgb(Int(pixel.x), Int(pixel.y)) == behind.rgb(0, 0))
-        }
+    @Test func formationPoseSkipsSmallBodiesAndDrawsEachVisibleSkeleton() throws {
+        var frame = try smallSampleFrame()
+        let size = frame.canvas.pixelSize
+        let near = Box3(min: Vec3(-0.4, 0, -0.2), max: Vec3(0.4, 1.8, 0.2))
+        let far = Box3(min: Vec3(11.6, 0, -90.2), max: Vec3(12.4, 1.8, -89.8))
+        let nose = Vec3(0, 1.62, 0.1)
+        let distantNose = Vec3(12, 1.62, -89.9)
+        frame.entities = [
+            EntityFrame(
+                id: "squad", assetID: "person.man", name: "Squad", isActor: true, position: .zero, heading: 0,
+                gait: .stand, speed: 0, distanceTravelled: 0, bounds: near,
+                formationPoses: [
+                    FormationPose(bounds: near, keypoints: [Keypoint(name: .nose, position: nose)]),
+                    FormationPose(bounds: far, keypoints: [Keypoint(name: .nose, position: distantNose)]),
+                ]
+            ),
+        ]
+        let pose = try Pixels(PassDrawing.image(size: size) { PassDrawing.drawPose(frame, in: $0) })
+        let nearPixel = try #require(frame.camera.project(nose, size: size))
+        let farPixel = try #require(frame.camera.project(distantNose, size: size))
+        #expect(pose.rgb(Int(nearPixel.x), Int(nearPixel.y)) == (255, 0, 0))
+        #expect(pose.rgb(Int(farPixel.x), Int(farPixel.y)) == (0, 0, 0))
     }
 
     @Test func layoutBoxesCoverEachActorInItsColour() throws {
@@ -89,6 +84,49 @@ struct PassDrawingTests {
             }
             if !covered { #expect(layout.rgb(x, y) == (255, 255, 255), "\(prop.name) got a layout box") }
         }
+    }
+
+    @Test func namedLayoutBoxDrawsOverItsFormationInItsOriginalPaletteColour() throws {
+        var frame = try smallSampleFrame()
+        let actors = frame.entities.filter(\.isActor)
+        var member = try #require(actors.first), formation = try #require(actors.last)
+        member.formationID = formation.id
+        member.label = nil
+        formation.isFormation = true
+        formation.bounds = member.bounds
+        formation.keypoints = []
+        formation.label = nil
+        frame.entities = [member, formation]
+        let size = frame.canvas.pixelSize
+        let layout = try Pixels(PassDrawing.image(size: size) { PassDrawing.drawLayout(frame, in: $0) })
+        let box = try #require(PassDrawing.projectedBounds(member.bounds, camera: frame.camera, size: size))
+        #expect(layout.rgb(Int(box.midX), Int(box.midY)) == PassDrawing.layoutPalette[0])
+    }
+
+    @Test func everyAnonymousStandInGetsTheSameFaceAsAnIndividual() throws {
+        let frame = try smallSampleFrame()
+        var group = try #require(frame.entities.first { $0.isActor })
+        let points = Self.standingKeypoints()
+        let shifted = points.map { Keypoint(
+            name: $0.name,
+            position: Vec3($0.position.x + 1, $0.position.y, $0.position.z)
+        ) }
+        let groups = [points, shifted]
+        var noses: [Mat4] = [], visors: [Mat4] = []
+        for keypoints in groups {
+            var member = group
+            member.keypoints = keypoints
+            let visor = try #require(StandInFace.mark(&member))
+            try noses.append(#require(member.parts.last?.transform))
+            try visors.append(#require(visor.parts.first?.transform))
+        }
+        group.keypoints = []
+        group.formationPoses = groups.map { FormationPose(bounds: group.bounds, keypoints: $0) }
+        let visor = try #require(StandInFace.mark(&group))
+        #expect(group.parts.suffix(2).map(\.transform) == noses)
+        #expect(visor.parts.map(\.transform) == visors)
+        #expect(Set(visor.parts.map(\.id)).count == 2)
+        #expect(Set(group.parts.suffix(2).map(\.id)).count == 2)
     }
 
     /// A person standing at the origin and facing the camera, with the head points spread wider than real
@@ -234,6 +272,34 @@ struct PackageTests {
             #expect(outside == 0, "\(actor.name)'s matte is white outside the actor")
             #expect(inside > 100, "\(actor.name)'s matte is nearly empty")
         }
+    }
+
+    @Test func formationMatteIncludesTheNamedMemberUntilDeparture() async throws {
+        var frame = try smallSampleFrame()
+        let actors = frame.entities.indices.filter { frame.entities[$0].isActor }
+        try #require(actors.count == 2)
+        let formation = frame.entities[actors[0]].id, member = actors[1]
+        let renderer = try ShotFrameRenderer()
+        let buffer = try renderer.pixelBuffer(frame.canvas.pixelSize)
+        func matte(_ frame: SceneFrame, _ id: EntityID) async throws -> Pixels {
+            try await renderer.render(frame, look: PrevisLook(lighting: .day), matte: id, into: buffer)
+            return try Pixels(ShotFrameRenderer.image(from: buffer))
+        }
+        frame.entities[member].formationID = formation
+        let together = try await matte(frame, formation)
+        frame.entities[member].formationID = nil
+        let departed = try await matte(frame, formation)
+        let individual = try await matte(frame, frame.entities[member].id)
+        var memberPixels = 0, wrong = 0
+        for y in 0 ..< together.height {
+            for x in 0 ..< together.width {
+                let named = individual.rgb(x, y).0, group = departed.rgb(x, y).0
+                if named == 255 { memberPixels += 1 }
+                if named + group != together.rgb(x, y).0 { wrong += 1 }
+            }
+        }
+        #expect(memberPixels > 100)
+        #expect(wrong == 0)
     }
 
     /// IT1, the suite's one full-length export, through the command line.

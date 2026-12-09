@@ -27,7 +27,8 @@ enum AttachmentCycles {
         for entity in entities {
             var chain = [entity.id]
             var current = entity
-            while let parent = current.attachment?.parentID, let next = entities.first(where: { $0.id == parent }) {
+            while let parent = current.formationSlot?.formationID ?? current.attachment?.parentID,
+                  let next = entities.first(where: { $0.id == parent }) {
                 if let start = chain.firstIndex(of: parent) {
                     let cycle = Array(chain[start...])
                     if seen.insert(Set(cycle)).inserted { found.append(cycle) }
@@ -45,6 +46,7 @@ enum AttachmentCycles {
 struct Mounting: Sendable {
     var offset: Vec3
     var rotation: Quat
+    var hand: AttachmentHand?
 }
 
 /// One boarding mark: from `time` on the rider rides `target`, standing at the offset captured at that moment.
@@ -61,19 +63,29 @@ struct BoardingMark: Sendable {
 /// time: its boarded vehicle once a boarding mark is reached, else the parent it is attached to until its own first
 /// mark. Entities are resolved parents first, so any chain lands whatever its order in the document.
 struct AttachmentGraph: Sendable {
+    let resolved: [ShotEvaluator.Resolved]
     let attached: [Int: (parent: Int, mounting: Mounting)]
+    let formationSlots: [Int: FormationSlot]
     let firstMark: [Int: Double]
     let boardings: [Int: [BoardingMark]]
     private(set) var captured: [MarkID: Mounting] = [:]
 
-    init(entities: [PrevisEntity], tracks: [EntityID: ActorPlan]) {
+    init(resolved: [ShotEvaluator.Resolved], tracks: [EntityID: ActorPlan]) {
+        let entities = resolved.map(\.entity)
+        self.resolved = resolved
         let index = Dictionary(entities.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         var attached: [Int: (parent: Int, mounting: Mounting)] = [:]
+        var formationSlots: [Int: FormationSlot] = [:]
         var firstMark: [Int: Double] = [:]
         var boardings: [Int: [BoardingMark]] = [:]
         for (child, entity) in entities.enumerated() {
-            if let link = entity.attachment, let parent = index[link.parentID] {
-                attached[child] = (parent, Mounting(offset: link.offset, rotation: link.rotation))
+            if let slot = entity.formationSlot, let parent = index[slot.formationID],
+               let formation = entities[parent].formation {
+                let offset = formation.offset(row: slot.row, column: slot.column) * entities[parent].placement.scale
+                attached[child] = (parent, Mounting(offset: offset, rotation: .yaw(0)))
+                formationSlots[child] = slot
+            } else if let link = entity.attachment, let parent = index[link.parentID] {
+                attached[child] = (parent, Mounting(offset: link.offset, rotation: link.rotation, hand: link.hand))
             }
             guard let plan = tracks[entity.id] else { continue }
             firstMark[child] = plan.firstTime
@@ -87,6 +99,7 @@ struct AttachmentGraph: Sendable {
             if !marks.isEmpty { boardings[child] = marks }
         }
         self.attached = attached
+        self.formationSlots = formationSlots
         self.firstMark = firstMark
         self.boardings = boardings
     }
@@ -171,9 +184,21 @@ struct AttachmentGraph: Sendable {
                 state[child] = true
                 return
             }
-            let parent = poses[edge.parent]
-            poses[child].position = parent.position + parent.frame.rotate(edge.mounting.offset)
-            let orientation = parent.frame * edge.mounting.rotation
+            var parent = poses[edge.parent]
+            parent.time = time
+            let socket: (position: Vec3, rotation: Quat)? = edge.mounting.hand.flatMap { hand in
+                let person = resolved[edge.parent]
+                guard person.asset.rig == .person else { return nil }
+                return PersonRig.handFrame(
+                    hand,
+                    asset: person.asset,
+                    scale: person.entity.placement.scale,
+                    state: parent
+                )
+            }
+            let frame = socket?.rotation ?? parent.frame
+            poses[child].position = (socket?.position ?? parent.position) + frame.rotate(edge.mounting.offset)
+            let orientation = frame * edge.mounting.rotation
             poses[child].orientation = orientation
             poses[child].heading = orientation.heading ?? poses[child].heading
             poses[child].speed = parent.speed
@@ -181,6 +206,11 @@ struct AttachmentGraph: Sendable {
             if let boarding = edge.boarding {
                 poses[child].gait = .stand
                 if !boarding.joints.isEmpty { poses[child].joints = boarding.joints }
+            } else if let slot = formationSlots[child] {
+                poses[child].formationID = slot.formationID
+                poses[child].gait = parent.gait
+                poses[child].joints = parent.joints
+                poses[child].distanceTravelled += Formation.strideVariation(row: slot.row, column: slot.column)
             }
             state[child] = true
         }
