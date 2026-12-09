@@ -98,8 +98,8 @@ comes from.
   cancelled.
 - **Show what was sent** lists the last 12 reports this Mac uploaded, word for word.
 - **Reset install ID** gives later reports from this Mac a new random ID.
-- **Ask what we hold, or have it deleted:** write to us with your install ID, which you can
-  read in Show what was sent. [Owner to give: the address for these requests.]
+- **Ask what we hold, or have it deleted:** write to <privacy@sokrates.is> with your install
+  ID, which you can read in Show what was sent.
 
 Every report is deleted 30 days after it was sent. Once you turn sharing off, nothing from
 your Mac is left with us 30 days later.
