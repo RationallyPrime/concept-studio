@@ -18,7 +18,7 @@ enum ShotsDocumentFile {
             .appendingPathComponent("shots.json")
     }
 
-    static func load(from url: URL) throws -> Loaded {
+    static func load(from url: URL, recoverUnreadable: Bool = true) throws -> Loaded {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return Loaded(document: emptyDocument(), readOnly: false, notice: nil)
         }
@@ -41,6 +41,7 @@ enum ShotsDocumentFile {
                 notice: nil
             )
         } catch {
+            guard recoverUnreadable else { throw error }
             let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
             let backup = url.deletingLastPathComponent()
                 .appendingPathComponent("shots.json.unreadable-\(timestamp)")
