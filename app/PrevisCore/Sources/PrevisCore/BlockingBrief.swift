@@ -143,6 +143,15 @@ public enum BlockingSolver {
         // Everyone the brief names exists before the takes part, so a new character is pinned in each take like
         // the rest, and a later brief for another shot can't move them in this one.
         let ids = try characters(of: brief, in: &working, near: match, catalog: catalog)
+        if working.entities.contains(where: { $0.formationSlot != nil && ids.contains($0.id) }) {
+            let start = try ShotEvaluator(scene: working, shotID: shotID, catalog: catalog).frame(0)
+            if let member = start.entities.first(where: { $0.formationID != nil && ids.contains($0.id) }) {
+                throw problem(
+                    "“\(member.name)” is in formation at frame 0. Place the formation in the brief, "
+                        + "or add a departure mark at frame 0 to place this member independently."
+                )
+            }
+        }
         // A brief stages people for this shot alone, so the shot gets its own blocking when it shares one.
         let takeID = working.giveOwnBlocking(to: shotID, takeID: PrevisIDs.make("take")) ?? take.id
         working.pinActorsWhenTakesDiffer()

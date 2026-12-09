@@ -80,6 +80,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
     public var label: EntityLabel?
     public var placement: Placement // pose before the first mark, and always if there are none
     public var attachment: EntityAttachment? // rides the parent until its own first mark
+    public var formation: Formation?
+    public var formationSlot: FormationSlot?
     public var setPiece: SetPiece? // a sized piece of the set; its asset is `set.<kind>`
     public var referenceAssetSlug: String? // built reference asset bound to this entity
 
@@ -90,6 +92,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         label: EntityLabel? = nil,
         placement: Placement,
         attachment: EntityAttachment? = nil,
+        formation: Formation? = nil,
+        formationSlot: FormationSlot? = nil,
         setPiece: SetPiece? = nil,
         referenceAssetSlug: String? = nil
     ) {
@@ -99,6 +103,8 @@ public struct PrevisEntity: Codable, Sendable, Equatable, Identifiable {
         self.label = label
         self.placement = placement
         self.attachment = attachment
+        self.formation = formation
+        self.formationSlot = formationSlot
         self.setPiece = setPiece
         self.referenceAssetSlug = referenceAssetSlug
     }

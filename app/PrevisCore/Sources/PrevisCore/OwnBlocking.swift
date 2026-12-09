@@ -14,8 +14,8 @@ public extension PrevisScene {
 
     /// Gives a shot its own take, `takeID`, when it shares one with another shot; otherwise changes nothing.
     /// Every actor without marks is first pinned where it stands, in the shared take and so in the copy: its
-    /// placement becomes a standing mark at time 0. An attached entity is left to ride its parent. The copy's marks
-    /// get ids made from `takeID`, so the same call always gives the same scene.
+    /// placement becomes a standing mark at time 0. Attachments and slotted members stay with their parents. The
+    /// copied marks get ids made from `takeID`, so the same call always gives the same scene.
     @discardableResult
     mutating func giveOwnBlocking(to shotID: ShotID, takeID: TakeID) -> TakeID? {
         guard let shotIndex = shots.firstIndex(where: { $0.id == shotID }) else { return nil }
@@ -47,10 +47,10 @@ public extension PrevisScene {
         }
     }
 
-    /// Writes each unmarked actor's placement into the take as a standing mark at time 0.
+    /// Pins independently placed actors. A slotted member's first mark would release it from its formation.
     internal mutating func pinActors(inTake takeIndex: Int) {
         let takeID = blocking[takeIndex].id
-        for entity in entities where entity.setPiece == nil && entity.attachment == nil {
+        for entity in entities where entity.setPiece == nil && entity.attachment == nil && entity.formationSlot == nil {
             let pin = ActorMark(
                 id: "\(takeID)_\(entity.id)_pin", time: 0, hold: 0, easeIn: 0, easeOut: 0,
                 position: entity.placement.position, gait: .stand, arriveHeading: entity.placement.heading

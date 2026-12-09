@@ -90,14 +90,18 @@ struct Analyst {
     }
 
     func character() -> StagedCharacter {
+        character(bounds: entity.bounds, keypoints: entity.keypoints)
+    }
+
+    private func character(bounds: Box3, keypoints: [Keypoint]) -> StagedCharacter {
         let points = Dictionary(
-            entity.keypoints.map { ($0.name, $0.position) },
+            keypoints.map { ($0.name, $0.position) },
             uniquingKeysWith: { first, _ in first }
         )
         if let levels = Self.levels(points) {
             return person(levels: levels, points: points)
         }
-        return thing()
+        return thing(bounds)
     }
 
     /// Sample points at each height of a person, from the rig's keypoints.
@@ -201,8 +205,8 @@ struct Analyst {
     }
 
     /// Anything that isn't a person: a dragon, a horse, a labelled prop. Its bounds are sampled instead.
-    private func thing() -> StagedCharacter {
-        let low = entity.bounds.min, high = entity.bounds.max
+    private func thing(_ bounds: Box3) -> StagedCharacter {
+        let low = bounds.min, high = bounds.max
         var samples: [Vec3] = []
         for x in [0.0, 0.5, 1.0] {
             for y in [0.0, 0.5, 1.0] {
@@ -217,6 +221,57 @@ struct Analyst {
         let pixels = results.compactMap { seen -> Point2? in
             if case let .visible(pixel) = seen { pixel } else { nil }
         }
+        return subject(
+            bounds: bounds, box: box(pixels, pad: 0), fraction: Double(pixels.count) / Double(results.count),
+            cut: Self.cut(results), horizontal: horizontal(pixels, fallback: (low + high) * 0.5)
+        )
+    }
+
+    /// A formation is visible through its people. Empty space between them supplies no samples. How much of the
+    /// body it shows is what its best-shown member shows, so a brief can ask a formation for a shot size.
+    func formation(_ members: [FormationPose]) -> StagedCharacter {
+        var visibleBounds: PlateFit.Rect?
+        var fraction = 0.0
+        var cuts: [Seen] = []
+        var shown: (lowest: BodyLevel, crownVisible: Bool)?
+        for member in members {
+            let staged = character(bounds: member.bounds, keypoints: member.keypoints)
+            fraction += staged.visibleFraction
+            if staged.isVisible, let lowest = staged.lowest {
+                let better = shown.map { lowest > $0.lowest || (lowest == $0.lowest && staged.crownVisible) } ?? true
+                if better { shown = (lowest, staged.crownVisible) }
+            }
+            switch staged.cut {
+            case let .hidden(names): cuts += names.map(Seen.hidden)
+            case let .frame(edge): cuts.append(.outside(edge))
+            case nil: break
+            }
+            if let visible = staged.layoutRect(bounds: member.bounds, camera: camera, size: size) {
+                visibleBounds = visibleBounds?.union(visible) ?? visible
+            }
+        }
+        let width = Double(size.width), height = Double(size.height)
+        let box = visibleBounds.map {
+            StagedCharacter.Box(x: $0.x / width, y: $0.y / height, width: $0.width / width, height: $0.height / height)
+        }
+        let middle = box.map { $0.x + $0.width / 2 }
+        var group = subject(
+            bounds: entity.bounds, box: box, fraction: members.isEmpty ? 0 : fraction / Double(members.count),
+            cut: Self.cut(cuts), horizontal: middle.map(Self.horizontal(at:)) ?? horizontal(
+                [],
+                fallback: entity.position
+            )
+        )
+        group.lowest = shown?.lowest
+        group.crownVisible = shown?.crownVisible ?? true
+        return group
+    }
+
+    private func subject(
+        bounds: Box3, box: StagedCharacter.Box?, fraction: Double, cut: StagedCharacter.Cut?,
+        horizontal: StagedCharacter.Horizontal
+    ) -> StagedCharacter {
+        let low = bounds.min, high = bounds.max
         let centre = (low + high) * 0.5
         let depth = max(-view.transform(centre).z, 1e-6)
         let span = 2 * depth * tan(camera.verticalFOV / 2)
@@ -226,20 +281,18 @@ struct Analyst {
             name: entity.name,
             standIn: standIn,
             isPerson: false,
-            isVisible: !pixels.isEmpty,
-            horizontal: horizontal(pixels, fallback: centre),
+            isVisible: box != nil,
+            horizontal: horizontal,
             depth: height / span >= 1 ? .foreground : height / span >= 0.45 ? .midground : .background,
             facing: facing(),
             lowest: nil,
             crownVisible: true,
-            cut: pixels.count == results.count ? nil : Self.cut(results.filter {
-                if case .visible = $0 { false } else { true }
-            }),
-            visibleFraction: Double(pixels.count) / Double(results.count),
+            cut: cut,
+            visibleFraction: fraction,
             headFraction: 0,
             bodyFraction: height / span,
             distance: depth,
-            box: box(pixels, pad: 0)
+            box: box
         )
     }
 
@@ -263,8 +316,11 @@ struct Analyst {
         let width = Double(size.width)
         var x = camera.project(fallback, size: size)?.x ?? width / 2
         if let low = pixels.map(\.x).min(), let high = pixels.map(\.x).max() { x = (low + high) / 2 }
-        let fraction = x / width
-        return fraction < 0.38 ? .left : fraction > 0.62 ? .right : .centre
+        return Self.horizontal(at: x / width)
+    }
+
+    private static func horizontal(at fraction: Double) -> StagedCharacter.Horizontal {
+        fraction < 0.38 ? .left : fraction > 0.62 ? .right : .centre
     }
 
     private func box(_ pixels: [Point2], pad: Double) -> StagedCharacter.Box? {
@@ -291,5 +347,65 @@ struct Analyst {
         case ..<155: return right ? .awayRight : .awayLeft
         default: return .away
         }
+    }
+}
+
+public extension StagedCharacter {
+    /// Projected pixel bounds, clipped to visible rows wherever the set hides the actor.
+    func layoutRect(bounds: Box3, camera: CameraFrame, size: PixelSize) -> PlateFit.Rect? {
+        guard let full = bounds.projectedRect(camera: camera, size: size) else { return nil }
+        guard case .hidden = cut else { return full }
+        guard isVisible, let seen = box else { return nil }
+        let height = Double(size.height)
+        let top = max(full.y, seen.y * height)
+        let bottom = min(full.y + full.height, seen.y * height + seen.height * height)
+        guard bottom > top else { return nil }
+        return PlateFit.Rect(x: full.x, y: top, width: full.width, height: bottom - top)
+    }
+}
+
+public extension Box3 {
+    /// Canvas-clipped pixel bounds, including edges that cross the camera's near plane.
+    func projectedRect(camera: CameraFrame, size: PixelSize) -> PlateFit.Rect? {
+        let view = camera.viewMatrix(), near = CameraFrame.near
+        // Corner i takes max x, y or z where bit 0, 1 or 2 is set; edges join corners one bit apart.
+        let corners = (0 ..< 8).map { index in
+            view.transform(Vec3(
+                index & 1 == 0 ? min.x : max.x,
+                index & 2 == 0 ? min.y : max.y,
+                index & 4 == 0 ? min.z : max.z
+            ))
+        }
+        // In camera space the view runs down −Z, so a point's depth is −z.
+        var visible = corners.filter { -$0.z >= near }
+        for index in 0 ..< 8 {
+            for bit in [1, 2, 4] where index & bit == 0 {
+                let from = corners[index], to = corners[index | bit]
+                guard (-from.z >= near) != (-to.z >= near) else { continue }
+                let t = (near + from.z) / (from.z - to.z)
+                visible.append(Vec3(
+                    from.x + t * (to.x - from.x), from.y + t * (to.y - from.y), from.z + t * (to.z - from.z)
+                ))
+            }
+        }
+        let toWorld = view.inverse
+        let pixels = visible.compactMap { camera.project(toWorld.transform($0), size: size) }
+        guard let minX = pixels.map(\.x).min(), let maxX = pixels.map(\.x).max(),
+              let minY = pixels.map(\.y).min(), let maxY = pixels.map(\.y).max()
+        else { return nil }
+        let left = Swift.max(0, minX), top = Swift.max(0, minY)
+        let right = Swift.min(Double(size.width), maxX), bottom = Swift.min(Double(size.height), maxY)
+        guard right > left, bottom > top else { return nil }
+        return PlateFit.Rect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+}
+
+private extension PlateFit.Rect {
+    func union(_ other: Self) -> Self {
+        let left = min(x, other.x), top = min(y, other.y)
+        return Self(
+            x: left, y: top, width: max(x + width, other.x + other.width) - left,
+            height: max(y + height, other.y + other.height) - top
+        )
     }
 }
