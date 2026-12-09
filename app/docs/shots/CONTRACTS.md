@@ -1138,6 +1138,13 @@ struct ShotsViewport: View { init(store: ShotsStore) }   // Lane D: free editor 
 struct ShotCameraView: View { init(store: ShotsStore) }  // Lane D: the shot camera, rendered as exported
 ```
 
+**Command files.** `ConceptStudio --shots-commands <project folder> <commands.json>` reads a JSON array
+in the native `ShotsCommand` Codable format. It runs before telemetry and the SwiftUI lifecycle.
+The editor and CLI accept the same writable document versions. The CLI leaves unreadable and newer
+documents in place. It applies the entire array through `ShotsStore.perform(_:)` before creating a
+native project if `job.yaml` is absent and atomically saving `.conceptstudio/shots.json`.
+See [Command line](COMMAND-LINE.md) for the accepted commands and a runnable example.
+
 **Formations.** A person entity with `formation` owns one blocking track. Rows and columns are 1–32,
 with positive spacing in metres. Row 1 faces forward (local −Z). The centred grid follows the entity's
 position, elevation and orientation, including when it stands on a set piece. Each occupant shares the parent gait

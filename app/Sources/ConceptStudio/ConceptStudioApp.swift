@@ -2,12 +2,16 @@ import AppKit
 import ShotsMedia
 import SwiftUI
 
-/// Keep the sandbox probe ahead of session construction and the SwiftUI app lifecycle.
+/// Headless commands exit before telemetry, session construction and the SwiftUI lifecycle.
 @main
 enum ConceptStudioLaunch {
     @MainActor
     static func main() async {
-        if ProcessInfo.processInfo.arguments.contains("--shots-self-test") {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == "--shots-commands" {
+            exit(ShotsCommandFile.run(Array(arguments.dropFirst())))
+        }
+        if arguments.contains("--shots-self-test") {
             let code = await ShotsSelfTest.run()
             exit(code)
         }
