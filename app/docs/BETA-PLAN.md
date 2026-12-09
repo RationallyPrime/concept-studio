@@ -173,8 +173,8 @@ Observed 2026-12-09 on the B2 sheet: while it is up the app does not quit. The Q
 did nothing and a quit request from outside came back cancelled, with no rental and no
 project open, so the ways out are Continue and Force Quit. That is tolerable while the sheet
 only carries the sharing switch. Once Continue means accepting the terms, a person who does
-not accept needs an ordinary exit. Proposal for the owner: the sheet gets a Quit button
-beside Continue.
+not accept needs an ordinary exit. The owner approved a Quit button beside Continue
+(decision 7 below), and it is built on the B2 sheet.
 
 **What the terms say.** I draft the text; the owner approves every word before it ships.
 
