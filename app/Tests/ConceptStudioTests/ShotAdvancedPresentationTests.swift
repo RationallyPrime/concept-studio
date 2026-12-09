@@ -230,7 +230,8 @@ extension ShotStepNavigationTests {
         case .takes:
             basicHelp = [ShotStepHelp.takes, ShotStepHelp.takePreview, ShotStepHelp.takeDetails]
             advancedHelp = []
-            advancedFields = ["Run number", "Branches", "Seed behavior", "Seed", "Generation steps"]
+            // "This take" shows Speed, Frame and Seed to everyone (the Takes mockup); no receipt field is Advanced-only.
+            advancedFields = []
         }
         for text in [ShotStepHelp.advanced] + basicHelp + (advanced ? advancedHelp : []) {
             try await controls.requireInfo(text)

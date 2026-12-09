@@ -114,12 +114,10 @@ extension StudioSession {
         do {
             if sceneStores[id] == nil {
                 let shotsURL = production.shotsURL(for: id)
-                let writable = [production.directory, shotsURL.deletingLastPathComponent(), shotsURL]
-                    .allSatisfy { FileManager.default.isWritableFile(atPath: $0.path) }
                 let store = try ShotsStore(
                     catalog: .bundled(),
                     document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
-                    saveURL: shotsURL, readOnly: !writable
+                    saveURL: shotsURL, readOnly: !production.isSceneWritable(id)
                 )
                 store.onError = { [weak self] in self?.errorMessage = $0 }
                 store.plateFolder = PlateImages.folder(inProject: production.directory)

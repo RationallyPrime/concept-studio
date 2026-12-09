@@ -301,6 +301,34 @@ extension CockpitComfyClientTests {
         #expect(f.jobs.records.last?.state == .waiting)
     }
 
+    @Test func stoppingOneSubmittedTakeReconcilesItsRemovalWithoutAffectingTheNext() async throws {
+        let f = try ExecutionFixture()
+        defer { f.clean() }
+        var take = f.take()
+        let next = f.take()
+        try f.admit(take)
+        try f.jobs.enqueueTakes([next], sceneID: f.scene, in: f.project, budget: 2)
+        take.execution.submittedAt = Date()
+        take.execution.server = f.endpoint
+        take.execution.promptID = "one"
+        take.execution.state = .submitted
+        try f.project.saveTake(take, sceneID: f.scene)
+        try f.jobs.update(take.id, state: .submitted, remoteID: "one")
+        let wire = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"cancelled":true}"#), .init("{}"), .init(#"{"queue_running":[],"queue_pending":[]}"#), .init("{}"),
+        ])
+        defer { wire.invalidateAndCancel() }
+        let renderer = try f.renderer(wire)
+        try #require(await renderer.client.stop(promptID: "one"))
+        try f.jobs.confirmStopRequest(take.id)
+        try await renderer.resume(take)
+        let requests = CockpitComfyTestProtocol.script.withLock { $0.requests }
+        #expect(requests.filter { $0.httpMethod == "POST" }.map { $0.url?.path() } == ["/api/jobs/one/cancel"])
+        #expect(try f.read(take).execution.failure == "Stopped.")
+        #expect(try f.read(next).execution.state == .waiting)
+        #expect(f.jobs.records.map(\.state) == [.failed, .waiting])
+    }
+
     @Test func productionQueueRollsBackBatchWhenComputeCannotSave() throws {
         let f = try ExecutionFixture()
         defer { f.clean() }

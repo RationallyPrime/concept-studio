@@ -58,15 +58,15 @@ the navigation shell around the existing shot plan, stage, render queue, take re
   | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction holds **Style**, **Shot**, **Soundscape** and **Music** in both modes. The Shot editor marks cast names and adapter triggers. It follows the Blockout draft until the user edits it. **Use Blockout draft** restores that link. Advanced places the two audio editors side by side. | Generation shows five aspect buttons, megapixels, read-only resolution, duration in seconds, speed, steps, seed and the cost basis. New production shots start at 9:16 and 0.50 MP. Durations over 15 seconds use the long-take recipe automatically. |
   | **Cast & References** | **In this shot** groups bound assets and adds available assets from Cast & World. | The selected asset's pictures appear as a large print and a thumbnail strip. Browsing a picture only changes the preview. Adapter names the run and checkpoint. Text dims the pictures. | **Use** selects one method per participant. **Reference pack** selects a picture, RefMod build or RefPack set. **Wears** assigns a bound outfit to a character, independently of either participant’s method. The submitted prompt identifies the wearer. |
   | **Staging** | Choose **Blockout** when the shot has blocking, **A picture**, or **None**. The first frame can also use **Last frame of the previous shot** from its chosen take. | Select the first or last frame. Each well previews the key sent to Render. The plus in an empty well imports a picture into the project. The blocking strip below plays and scrubs the shot, or reads **No blocking**. | **Follow the blocking** uses the existing control-video branch and is disabled for an empty stage. **Open Blockout** opens the stage. Advanced includes control-video and anchor settings. |
-  | **Takes** | The newest take appears first. Rows identify selected, new and chosen takes. | The selected attempt shows its received live preview and progress while rendering, then the delivered movie. Its actions open comparison or repair, choose a take or add the choice to the scene. | **This take** shows its recorded settings and links to delivered files. |
+  | **Takes** | Newest first, with a thumbnail and number. A rendering row shows progress. The chosen take has a check. | The selected take’s live preview becomes its delivered movie. Stop acts on that take. A finished take plays by default, with its original available. Comparison, repair, choosing and adding to the scene remain here. | **Finishing** sets the chosen take’s finished size and motion. **This take** shows the selected take’s speed, frame size and seed. |
 
   Setup saves the selected aspect and megapixels in the production shot plan and writes a grid-aligned
   canvas for Blockout. If Blockout or a plate changes that canvas, Setup and Render use the current
   canvas ratio. Exact named ratios use the pod's sizing rule and custom ratios use explicit dimensions.
 
-  The mockup's manual run identity,
-  per-take stop and per-take
-  finishing are outside this slice. Run identity comes from submission, and finishing lives in the scene edit.
+  Run identity comes from submission. Takes can finish the whole chosen take at its original size or
+  twice its size, and at 24 or 48 fps. When both operations are selected, interpolation uses the
+  delivered upscale. Edit finishes each trimmed placement independently.
 
 - **Take review (full window, dark):** two takes side by side locked to shot time, frame counter, a scrub bar
   with a marked span, Choose, and Repair (span, region such as a face, or a line of dialogue) that makes a new

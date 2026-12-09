@@ -22,7 +22,8 @@ struct StudioRootView: View {
             if let review = reviewingTake {
                 TakeReview(
                     session: session, project: review.project, scene: review.scene, shot: review.shot,
-                    takes: review.takes, selectedTakeID: review.selected, openingRepair: review.openingRepair,
+                    takes: review.takes, selectedTakeID: review.selected, readOnly: review.readOnly,
+                    openingRepair: review.openingRepair,
                     onClose: {
                         reviewingTake = nil
                         if case .production = session.workspace { session.openScene(

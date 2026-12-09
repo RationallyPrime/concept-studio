@@ -13,12 +13,14 @@ struct ShotPage: View {
     let review: (ShotReviewSelection) -> Void
     @State private var draft: ShotPlan?
     @State private var takes: [TakeRecord] = []
+    @State private var finishes: [TakeRecord] = []
     @State private var edit = SceneEdit()
     @State private var selected: UUID?
     @State private var choosing: UUID?
     @State private var loadError: String?
     @State private var cockpitIssue: String?
     @State private var live = H3CockpitLiveFeed()
+    @State private var previewTakeID: UUID?
     @State private var renderError: String?
 
     private var jobs: [ComputeJob] {
@@ -26,6 +28,13 @@ struct ShotPage: View {
             guard case let .productionTake(sceneID, shotID) = $0.request else { return false }
             return sceneID == scene.id && shotID == shot.id && $0.originPath == project.directory.standardizedFileURL
                 .path
+        }
+    }
+
+    private var finishJobs: [ComputeJob] {
+        session.compute.jobs.records.filter {
+            $0.request == .productionFinish(sceneID: scene.id, shotID: shot.id)
+                && $0.originPath == project.directory.standardizedFileURL.path
         }
     }
 
@@ -112,11 +121,17 @@ struct ShotPage: View {
         }
         .onChange(of: livePrompt, initial: true) { _, prompt in
             if let prompt {
+                previewTakeID = prompt.client
                 live.start(server: prompt.server, clientID: prompt.client, promptID: prompt.prompt)
-            } else { live.stop() }
+            } else {
+                // Keep the last received frame during download, until the movie replaces it.
+                let collecting = jobs.contains { $0.id == previewTakeID && $0.state == .collecting }
+                live.stop(keepingPreview: collecting)
+                if !collecting { previewTakeID = nil }
+            }
         }
         .onDisappear { live.stop() }
-        .onChange(of: jobs, initial: true) { _, _ in refreshTakes() }
+        .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
         .onChange(of: store.historyRestores) { _, _ in followHistory() }
     }
 
@@ -129,7 +144,7 @@ struct ShotPage: View {
     }
 
     private var livePrompt: ShotLivePrompt? {
-        guard session.busy else { return nil }
+        guard !store.isReadOnly else { return nil }
         let rental = session.compute.rental
         return ShotLivePrompt(
             job: jobs.first(where: { $0.state.occupiesGPU }),
@@ -138,15 +153,15 @@ struct ShotPage: View {
         )
     }
 
-    @State private var newIDs: Set<UUID> = []
-
     @ViewBuilder private var stepContent: some View {
         if session.shotStep == .takes {
             ShotTakesStep(
-                project: project, takes: takes, selected: $selected, chosen: chosen, placed: placed,
-                newIDs: newIDs, live: live, liveTakeID: livePrompt?.client, choosing: choosing != nil,
-                advanced: session.advancedUser, readOnly: store.isReadOnly, nextShot: nextShot,
-                choose: chooseTake, review: { reviewTake($0) }, repair: { reviewTake($0, openingRepair: true) }
+                session: session, project: project, scene: scene, takes: takes, finishes: finishes,
+                selected: $selected, chosen: chosen, placed: placed, readOnly: store.isReadOnly, live: live,
+                liveTakeID: previewTakeID, choosing: choosing != nil,
+                nextShot: nextShot,
+                choose: chooseTake, review: { reviewTake($0) }, repair: { reviewTake($0, openingRepair: true) },
+                stop: stopTake
             )
             .onDisappear {
                 ShotTakeVisits.record(
@@ -156,7 +171,6 @@ struct ShotPage: View {
                     shotID: shot.id,
                     defaults: session.preferences
                 )
-                newIDs.removeAll()
             }
         } else if let draft {
             let plan = Binding(get: { self.draft ?? draft }, set: { save($0) })
@@ -192,7 +206,18 @@ struct ShotPage: View {
     }
 
     @ViewBuilder private var status: some View {
-        if draft?.hasShotText(for: shot) == false || !issues.isEmpty || [
+        if session.shotStep == .takes {
+            if needsJobCheck || !issues.isEmpty {
+                Divider()
+                HStack {
+                    if !issues.isEmpty {
+                        Button("Review shot issues") { session.errorMessage = issues.joined(separator: "\n") }
+                    }
+                    if renderError != nil { Button("Check again") { renderError = nil } }
+                    if needsJobCheck { Button("Check job") { session.workspace = .compute } }
+                }.padding(10)
+            }
+        } else if draft?.hasShotText(for: shot) == false || !issues.isEmpty || [
             .queued,
             .preparing,
             .rendering,
@@ -208,7 +233,7 @@ struct ShotPage: View {
                     Text(ShotPlan.emptyShotMessage).font(.callout)
                 }
                 ForEach(issues, id: \.self) { Text($0).font(.callout) }
-                if session.shotStep != .takes, presentation.state == .rendering, let progress = live.progress {
+                if presentation.state == .rendering, let progress = live.progress {
                     Text(progress).font(.callout.bold()).monospacedDigit()
                 }
                 HStack {
@@ -240,13 +265,7 @@ struct ShotPage: View {
     }
 
     private var canRender: Bool {
-        guard !store.isReadOnly, !session.busy, draft?.hasShotText(for: shot) == true,
-              issues.isEmpty else { return false }
-        switch presentation.state {
-        case .planned, .failed, .arrived, .chosen: return true
-        case .queued, .preparing, .rendering, .blocked: return !playable.isEmpty
-        case .empty: return false
-        }
+        !store.isReadOnly && !session.editing && draft?.hasShotText(for: shot) == true && issues.isEmpty
     }
 
     private var footer: ShotPrimaryAction.Action {
@@ -266,6 +285,7 @@ struct ShotPage: View {
     }
 
     private func chooseTake(_ take: TakeRecord) {
+        guard !store.isReadOnly else { return }
         if take.id.uuidString != chosen {
             choosing = take.id
         } else if placed {
@@ -274,6 +294,27 @@ struct ShotPage: View {
             do {
                 try project.addToScene(shotID: shot.id, sceneID: scene.id)
                 refreshTakes()
+            } catch { session.errorMessage = StudioSession.describe(error) }
+        }
+    }
+
+    private func stopTake(_ take: TakeRecord) {
+        guard !store.isReadOnly, let job = jobs.first(where: { $0.id == take.id }) else { return }
+        Task {
+            do {
+                if job.state == .waiting {
+                    try session.compute.jobs.cancelWaiting(job.id)
+                } else if let prompt = livePrompt, prompt.client == take.id {
+                    let client = try CockpitComfyClient(baseURL: prompt.server)
+                    if try await client.stop(promptID: prompt.prompt) {
+                        try session.compute.jobs.confirmStopRequest(job.id)
+                    }
+                    if !session.busy, let current = jobs.first(where: { $0.id == take.id }) {
+                        session.checkComputeJob(current)
+                    }
+                } else {
+                    throw StudioError.message("Open Compute to reconnect to this take’s GPU.")
+                }
             } catch { session.errorMessage = StudioSession.describe(error) }
         }
     }
@@ -288,19 +329,23 @@ struct ShotPage: View {
         do {
             if !store.isReadOnly, session.compute.store.failure == nil {
                 takes = try session.compute.jobs.shotTakes(in: project, sceneID: scene.id, shotID: shot.id)
+                finishes = try session.compute.jobs.takeFinishes(in: project, sceneID: scene.id, shotID: shot.id)
             } else {
+                finishes = try project.takeFinishes(sceneID: scene.id, shotID: shot.id)
                 takes = try project.takes(sceneID: scene.id, shotID: shot.id)
             }
+            // The queue can report GPU activity before the collection loop updates the take receipt.
+            for index in takes.indices {
+                if let job = jobs.first(where: { $0.id == takes[index].id }), job.state.occupiesGPU {
+                    takes[index].execution.state = job.state
+                }
+            }
+            if livePrompt == nil, let previewTakeID,
+               !jobs.contains(where: { $0.id == previewTakeID && $0.state == .collecting }) {
+                live.stop()
+                self.previewTakeID = nil
+            }
             edit = try project.edit(for: scene.id)
-            newIDs = Set(ShotTakeVisits.newTakes(
-                in: takes,
-                projectID: project.id,
-                sceneID: scene.id,
-                shotID: shot.id,
-                chosen: chosen,
-                defaults: session.preferences
-            )
-            .map(\.id))
         } catch { loadError = StudioSession.describe(error) }
         do {
             try project.checkPendingCockpitTake()
@@ -315,6 +360,7 @@ struct ShotPage: View {
             shot: shot,
             takes: takes,
             selected: id,
+            readOnly: store.isReadOnly,
             openingRepair: openingRepair
         ) { _ in refreshTakes() })
     }
@@ -342,8 +388,8 @@ struct ShotPage: View {
     }
 
     func enqueue() {
-        guard let draft, session.flushShots(), issues.isEmpty else { return }
-        session.perform("Preparing \(shot.name) for Compute…") {
+        guard canRender, let draft, session.flushShots() else { return }
+        session.perform("Preparing \(shot.name) for Compute…", gate: .edit) {
             do {
                 let estimate = ShotRenderEstimate.current(
                     takes: takes,

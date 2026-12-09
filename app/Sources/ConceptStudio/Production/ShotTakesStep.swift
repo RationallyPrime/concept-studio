@@ -1,23 +1,26 @@
+import PrevisCore
 import ShotsMedia
 import SwiftUI
 
 struct ShotTakesStep: View {
-    @Environment(\.isEnabled) private var isEnabled
+    let session: StudioSession
     let project: ProductionProject
+    let scene: PrevisScene
     let takes: [TakeRecord]
+    let finishes: [TakeRecord]
     @Binding var selected: UUID?
     let chosen: String?
     let placed: Bool
-    let newIDs: Set<UUID>
+    let readOnly: Bool
     let live: H3CockpitLiveFeed
     let liveTakeID: UUID?
     let choosing: Bool
-    let advanced: Bool
-    let readOnly: Bool
     let nextShot: () -> Void
     let choose: (TakeRecord) -> Void
     let review: (UUID) -> Void
     let repair: (UUID) -> Void
+    let stop: (TakeRecord) -> Void
+    @State private var showOriginal = false
 
     private var index: Int? {
         takes.firstIndex { $0.id == selected } ?? takes.firstIndex { $0.id == liveTakeID } ?? takes.indices.last
@@ -26,103 +29,156 @@ struct ShotTakesStep: View {
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading("Takes", help: ShotStepHelp.takes)
-            if !newIDs.isEmpty {
-                Text("\(newIDs.count) new since you last looked").font(.subheadline).foregroundStyle(.secondary)
-            }
-            if takes.isEmpty { Text("No takes").foregroundStyle(.secondary) }
+            if takes.isEmpty { Text("No takes yet").foregroundStyle(.secondary) }
             ForEach(takes.indices.reversed(), id: \.self) { row in
                 takeRow(takes[row], number: row + 1)
             }
             if placed { Button("Next shot", action: nextShot) }
         } center: {
-            ShotColumnHeading(index.map { "Take \($0 + 1)" } ?? "Take", help: ShotStepHelp.takePreview)
             if let index {
                 let take = takes[index]
-                Text(take.execution.state.label).font(.subheadline).foregroundStyle(.secondary)
-                if isEnabled { preview(take) }
-                if let failure = take.execution.failure { Text(failure).foregroundStyle(InstantPrint.attentionText) }
-                Text(metadata(take)).font(.caption).foregroundStyle(.secondary)
-                actions(take)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text("Take \(index + 1)").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        ShotInfo(ShotStepHelp.takePreview)
+                    }
+                    Text(label(for: take)).foregroundStyle(.secondary)
+                }
+                preview(take)
+                HStack(spacing: 8) { actions(take) }
+            } else {
+                Text("Render queues a take for this shot.").foregroundStyle(.secondary)
             }
         } right: {
+            let choice = takes.first { $0.id.uuidString == chosen }
+            TakeFinishControls(
+                session: session, project: project, sceneID: scene.id, take: choice,
+                finishes: finishes, readOnly: readOnly
+            )
+            .id(choice?.id)
+            Divider()
             ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {
                 let take = takes[index]
-                if !take.outputs.isEmpty {
-                    Text("Delivered files").font(.headline)
-                    ForEach(take.outputs, id: \.relativePath) { output in
-                        if let url = ReferenceAssetCatalog.safeRelativeURL(
-                            output.relativePath,
-                            base: project.directory
-                        ) {
-                            Button(url.lastPathComponent) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                                .help(output.role.rawValue + " · SHA-256 " + output.digest)
-                        }
-                    }
-                    Divider()
+                let size = take.recordedFrame
+                VStack(spacing: 6) {
+                    detail("Speed", take.recordedSpeed)
+                    detail("Frame", size.map { "\($0.width) × \($0.height)" } ?? "—")
+                    detail("Seed", String(take.request.seed))
                 }
-                TakeSettingsDetails(take: take, projectDirectory: project.directory, advanced: advanced)
+                .font(.callout)
             }
         }
+        .onChange(of: index.map { takes[$0].id }) { showOriginal = false }
         .onChange(of: liveTakeID) { old, _ in
-            // Keep the same attempt on screen when its live feed closes and its movie arrives.
+            // Keep this attempt in view when its live feed closes and its movie lands.
             if selected == nil, let old { selected = old }
         }
     }
 
-    private func movieURL(_ take: TakeRecord) -> URL? {
-        take.completedMovie.flatMap { ReferenceAssetCatalog.safeRelativeURL($0.relativePath, base: project.directory) }
+    private func detail(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(value).multilineTextAlignment(.trailing).monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func movieURL(_ output: TakeOutput?) -> URL? {
+        output.flatMap { ReferenceAssetCatalog.safeRelativeURL($0.relativePath, base: project.directory) }
+    }
+
+    private func isRendering(_ take: TakeRecord) -> Bool {
+        take.execution.state == .running || (take.execution.state == .submitted
+            && take.id == liveTakeID && (live.progress != nil || live.hasPreview))
+    }
+
+    private func label(for take: TakeRecord) -> String {
+        if isRendering(take) { return "Rendering" }
+        if take.execution.state == .failed, let reason = take.execution.failure,
+           TakeExecution.StopReason(rawValue: reason) != nil { return "Stopped" }
+        switch take.execution.state {
+        case .waiting, .submitted: return "Queued"
+        case .collecting: return "Downloading"
+        case .retained: return "Waiting for download"
+        default: return take.execution.state.label
+        }
     }
 
     private func takeRow(_ take: TakeRecord, number: Int) -> some View {
         let current = index.map { takes[$0].id == take.id } == true
-        let isChosen = take.id.uuidString == chosen
+        let rendering = isRendering(take)
+        let fraction = liveTakeID == take.id ? live.fraction : nil
         return Button { selected = take.id } label: {
             HStack(spacing: 8) {
-                Group {
-                    if let movie = movieURL(take) {
-                        PhotoView(url: movie, fill: true)
-                    } else { Image(systemName: "film") }
-                }
-                .frame(width: 54, height: 44).background(.quaternary).clipped()
+                thumbnail(take)
+                    .frame(width: 52, height: 40).background(.quaternary)
+                    .clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Take \(number)").font(.subheadline.bold())
-                    if isChosen {
-                        Label(placed ? "In the scene" : "Chosen", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(InstantPrint.developerButton)
-                    } else { Text(newIDs.contains(take.id) ? "New" : take.execution.state.label) }
+                    HStack(spacing: 3) {
+                        Text("Take \(number)").font(.subheadline.bold())
+                        Spacer(minLength: 0)
+                        if rendering, let fraction {
+                            Text(fraction, format: .percent.precision(.fractionLength(0)))
+                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    if rendering {
+                        ProgressView(value: fraction).progressViewStyle(.linear)
+                            .controlSize(.small).tint(InstantPrint.developerButton)
+                            .accessibilityLabel("Rendering")
+                    } else if take.id.uuidString == chosen {
+                        Label("Chosen", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(InstantPrint.developerButton).font(.caption)
+                    }
                 }
-                .font(.caption)
             }
-            .padding(5)
+            .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(current ? StudioStyle.accent.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 4))
+            .background(current ? Color.secondary.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(current ? .isSelected : [])
     }
 
-    @ViewBuilder private func preview(_ take: TakeRecord) -> some View {
-        if let url = movieURL(take), let media = take.completedMovie?.media {
-            screen { GeneratedVideo(url: url).id(url) }
-            Text(Duration.seconds(media.durationSeconds).formatted(.time(pattern: .minuteSecond)))
-                .font(.caption.monospacedDigit())
-        } else if take.id == liveTakeID {
-            if live.hasPreview { screen { H3CockpitLivePreview(feed: live) } }
-            if let progress = live.progress { Text(progress).font(.callout.bold()).monospacedDigit() }
+    @ViewBuilder private func thumbnail(_ take: TakeRecord) -> some View {
+        if let url = movieURL(take.finishedMovie(in: finishes) ?? take.playableOutput) {
+            PhotoView(url: url, fill: true)
+        } else if take.id == liveTakeID, let still = live.preview {
+            Image(nsImage: still).resizable().scaledToFill()
+        } else if take.id == liveTakeID, let url = live.previewVideo {
+            PhotoView(url: url, fill: true)
+        } else if take.id == liveTakeID, let animation = live.previewAnimation {
+            H3CockpitLivePreview(feed: live).id(animation.id)
+        } else {
+            Image(systemName: "film").foregroundStyle(.secondary)
         }
     }
 
-    /// One box for the live preview and the clip that replaces it. Its height comes from the column, never from
-    /// its own width: a player whose height follows its width inside a scroll view makes the scroll bar come and
-    /// go, and AppKit ends that loop by raising an exception.
-    private func screen(@ViewBuilder _ content: () -> some View) -> some View {
-        Color.black.containerRelativeFrame(.vertical) { height, _ in height * 0.6 }.overlay(content: content)
+    @ViewBuilder private func preview(_ take: TakeRecord) -> some View {
+        let finished = take.finishedMovie(in: finishes)
+        let output = (showOriginal ? nil : finished) ?? take.playableOutput
+        let liveFeed = take.id == liveTakeID ? live : nil
+        ShotTakePlayer(
+            movie: movieURL(output), media: output?.media,
+            live: liveFeed, requestedSeconds: take.request.requestedSeconds ??
+                Double(take.request.expectedFrameCount) / Double(max(take.request.fps, 1))
+        )
+        if finished != nil {
+            Picker("Playback", selection: $showOriginal) {
+                Text("Finished").tag(false)
+                Text("Original").tag(true)
+            }.pickerStyle(.segmented).fixedSize().labelsHidden()
+        }
     }
 
     @ViewBuilder private func actions(_ take: TakeRecord) -> some View {
-        if movieURL(take) != nil {
+        if [.waiting, .submitted, .running].contains(take.execution.state) {
+            Button("Stop") { stop(take) }.disabled(readOnly)
+        }
+        if take.completedMovie != nil {
             Button(chosen == take.id.uuidString ? (placed ? "Open in scene" : "Add to scene") : "Choose") {
                 choose(take)
             }.disabled(choosing || readOnly)
@@ -134,10 +190,20 @@ struct ShotTakesStep: View {
             Button("Compare in Take review") { review(playable.id) }
         }
     }
+}
 
-    private func metadata(_ take: TakeRecord) -> String {
-        let receipt = take.request.recipeID.title + (advanced ? " · seed \(take.request.seed)" : "")
-        let time = take.execution.deliveredAt ?? take.playableOutput?.downloadedAt ?? take.execution.queuedAt
-        return receipt + " · " + time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+private extension TakeRecord {
+    var recordedSpeed: String {
+        if let preset = request.controls["49.preset"]?.stringValue { return preset }
+        if repair?.operation == .dialogue { return "Audio only" }
+        if repair != nil, let steps = request.controls["30.steps"]?.intValue { return "\(steps) steps" }
+        return "—"
+    }
+
+    var recordedFrame: ShotCanvas? {
+        if let media = playableOutput?.media ?? repair?.sourceMedia {
+            return ShotCanvas(width: media.width, height: media.height)
+        }
+        return ShotFrame.resolution(for: request)
     }
 }
