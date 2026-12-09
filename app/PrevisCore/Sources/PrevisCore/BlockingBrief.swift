@@ -248,7 +248,7 @@ public enum BlockingSolver {
         guard let piece = entity.setPiece else { return entity.placement.position }
         let placement = entity.placement
         let scale = placement.scale
-        let half = Vec3(piece.size.x * scale / 2, piece.size.y * scale, piece.size.z * scale / 2)
+        let world = Mat4.node(placement.position, Vec3(0, placement.heading, 0)) * Mat4.scale(scale)
         // The piece's own X and Z axes in the world.
         let axisX = Vec3(cos(placement.heading), 0, -sin(placement.heading))
         let axisZ = Vec3(sin(placement.heading), 0, cos(placement.heading))
@@ -263,17 +263,30 @@ public enum BlockingSolver {
         var candidates: [Vec3] = []
         switch relation {
         case .on:
-            let top = centre.y + half.y
-            for u in stride(from: -1.0, through: 1.0, by: 0.05) {
-                for v in stride(from: -0.8, through: 0.8, by: 0.2) {
-                    let inset = Vec3(max(half.x - 0.3, 0) * u, 0, max(half.z - 0.3, 0) * v)
-                    candidates.append(Vec3(
-                        centre.x + axisX.x * inset.x + axisZ.x * inset.z, top,
-                        centre.z + axisX.z * inset.x + axisZ.z * inset.z
-                    ))
+            for (surface, size) in tops(of: piece) {
+                let top = world * surface
+                for u in stride(from: -1.0, through: 1.0, by: 0.05) {
+                    for v in stride(from: -0.8, through: 0.8, by: 0.2) {
+                        candidates.append(top.transform(Vec3(
+                            max(size.x / 2 - 0.3 / scale, 0) * u, 0, max(size.z / 2 - 0.3 / scale, 0) * v
+                        )))
+                    }
                 }
             }
         case .behind, .inFrontOf:
+            // The thickness of an arc is smaller than the footprint swept out by its ends.
+            let bounds: Box3
+            if piece.kind == .curvedWall {
+                let parts = piece.parts().map {
+                    PosedPart(id: $0.id, shape: $0.shape, transform: .node($0.position, $0.rotation), color: $0.color)
+                }
+                bounds = Bodies.bounds(of: parts, fallback: .zero)
+            } else {
+                bounds = Box3(min: piece.size * -0.5, max: piece.size * 0.5)
+            }
+            let half = (bounds.max - bounds.min) * (scale / 2)
+            let middle = (bounds.min + bounds.max) * 0.5
+            let centre = world.transform(Vec3(middle.x, 0, middle.z))
             let away = Vec3(centre.x - camera.position.x, 0, centre.z - camera.position.z).normalized
             let sign = relation == .behind ? 1.0 : -1.0
             // The side whose outward direction points most away from the camera, or most toward it.
@@ -291,6 +304,19 @@ public enum BlockingSolver {
             }
         }
         return candidates.min { miss($0) < miss($1) } ?? centre
+    }
+
+    /// An explicit “on” mark uses a wall panel or merlon's actual top, including its yaw.
+    private static func tops(of piece: SetPiece) -> [(Mat4, Vec3)] {
+        guard piece.kind == .curvedWall || piece.kind == .crenellatedWall else {
+            return [(.translation(Vec3(0, piece.size.y, 0)), piece.size)]
+        }
+        return piece.parts().compactMap { part in
+            guard case let .box(size) = part.shape else { return nil }
+            let top = part.position + Vec3(0, size.y / 2, 0)
+            guard abs(top.y - piece.size.y) < 1e-9 else { return nil }
+            return (.node(top, part.rotation), size)
+        }
     }
 
     /// The shot a character is being placed in: its take, and the plate's camera on its canvas.

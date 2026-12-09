@@ -9,7 +9,7 @@ Read with: [README.md](README.md) (lanes, schedule), [../SHOTS-PLAN.md](../SHOTS
 
 **Blocking over the real location** (the brief of 2026-11-13) added sections 5.7 to 5.9, the plate
 commands in section 7, `Shots/Plates` in section 8.1, and the composition guides and staging files in
-section 8.3. The document is version 2 and the package format version 2; both readers still read version 1.
+section 8.3. The Shots document is version 2. The package manifest is version 3. Both readers still read version 1.
 
 ## 1. Ground rules
 
@@ -289,7 +289,7 @@ public struct ShotsDocument: Codable, Sendable, Equatable {
 public struct PrevisScene: Codable, Sendable, Equatable, Identifiable {
     public var id: SceneID
     public var name: String
-    public var revision: Int                // bumped by the store on every edit except setPrompt
+    public var revision: Int                // prompt-only and camera-reference-only edits keep the revision
     public var lighting: LightingPreset
     public var entities: [PrevisEntity]
     public var blocking: [BlockingTake]     // one take shared by the scene's shots, until a shot gets its own (5.9)
@@ -359,6 +359,7 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var notes: ShotNotes
     public var prompt: ShotPrompt?
     public var results: [ShotResult]        // reserved for later destinations; empty in v1
+    public var reference: ShotReference?     // editor-only image for the shot-camera view
     public var plateID: PlateID?            // the plate the shot is blocked over; nil = the grey stage
     public var keyCanvas: ShotCanvas?       // the key's size; nil = the plate's own, or the canvas
     public var asks: [FramingAsk]           // section 5.8; how much of each character the shot shows
@@ -367,6 +368,11 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var duration: Double { get }     // Double(frameCount - 1) / 24
     public mutating func block(over plate: LocationPlate)   // section 5.9
     public static func make(id: ShotID, name: String, takeID: TakeID, cameraMarkID: MarkID) -> Shot
+}
+public struct ShotReference: Codable, Sendable, Equatable {
+    public var fileName: String
+    public var opacity: Double
+    public var isValid: Bool { get }
 }
 public struct ShotCamera: Codable, Sendable, Equatable {
     public var sensor: Sensor
@@ -704,10 +710,11 @@ A **set piece** is a sized stand-in for part of the set. Its asset is `set.<kind
 ```swift
 public struct SetPiece: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case block, plinth, dais, stairs, table, bench, throne, wall, parapet, arch, column
+        case block, plinth, dais, stairs, table, bench, throne, wall, curvedWall, crenellatedWall, parapet, arch, column
     }
     public var kind: Kind
     public var size: Vec3                   // width (its X), height, depth (its Z), metres at scale 1
+    public var wallSweep: Double            // curved wall's centre-line angle, radians
     public var steps: Int                   // dais: steps down its front; stairs: steps in the flight
     public var inPlate: Bool                // the plate already shows it
     public static func standard(_ kind: Kind, inPlate: Bool) -> SetPiece
@@ -717,6 +724,16 @@ public struct SetPiece: Codable, Sendable, Equatable {
 }
 ```
 
+- The library adds `set.curvedWall` and `set.crenellatedWall` at the straight wall's 4 × 3 × 0.4 m.
+  A curved wall's width is the length along its centre line and its depth is its thickness. Its ends
+  bend toward local +Z. The inspector edits the sweep in degrees, from straight (0°) to a semicircle
+  (180°). A missing `wallSweep` defaults to π/2 on a curved wall and zero on every other kind.
+  A crenellated wall is straight and its height includes its merlons. Its crown uses the smaller of a
+  quarter of its height and 0.6 m. The merlons occupy half of each interval across the width. The existing
+  parapet measures height to the base of its merlons.
+- Both walls use their individual boxes for drawing, occlusion and staging collisions. Their tops
+  provide no automatic walkable support. An explicit `on` placement in a blocking brief can put
+  a character on a panel or merlon top.
 - A person or animal whose position is over a walkable piece stands on its top: the evaluator raises them
   to it. Nothing else is raised.
 - A set piece is never an actor. It hides the actors behind it in the pose and layout passes and in the
@@ -1003,7 +1020,7 @@ enum ShotsTool: Equatable, Sendable { case select, place(assetID: String), dropM
     var canUndo: Bool { get }
     var canRedo: Bool { get }
     func perform(_ command: ShotsCommand, coalescing: Bool = false) throws
-    // Applies, bumps the scene revision (not for setPrompt), records one undo step and schedules a save.
+    // Applies one undoable edit and schedules a save. setPrompt and setReference keep the revision.
     // coalescing: true merges into the previous step when that was the same command kind and target and
     // came within 0.8 s (inspector slider bursts). False, the default, is always its own step.
     func perform(_ commands: [ShotsCommand]) throws   // all or none, in order, as one undo step; never coalesces
@@ -1030,6 +1047,7 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case setCanvas(ShotID, ShotCanvas)
     case setGuideFrames(ShotID, [Int])
     case setNotes(ShotID, ShotNotes)
+    case setReference(ShotID, ShotReference?)       // does not bump the revision
     case setPrompt(ShotID, ShotPrompt?)             // does not bump the revision
     case importScenes([PrevisScene])                // refused if any id already exists
     // Entities
@@ -1062,7 +1080,7 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case setShotPlate(ShotID, PlateID?)             // Shot.block(over:)
     case setKeyCanvas(ShotID, ShotCanvas?)
     case setAsks(ShotID, [FramingAsk])
-    case setSetPiece(EntityID, SetPiece)            // size, steps, inPlate; the kind stays
+    case setSetPiece(EntityID, SetPiece)            // size, sweep, steps and inPlate; the kind stays
     case replaceScene(PrevisScene)                  // blocking from a description, as one step
     case giveOwnBlocking(ShotID, takeID: TakeID)    // PrevisScene.giveOwnBlocking; a used take id is refused
 }
@@ -1103,6 +1121,12 @@ scene timecode in `HH:MM:SS:FF` at 24 fps.
   stand-in under it, and a drag slides the selected one along the floor it stands on, previewed through
   `store.preview` and committed once.
 
+**Camera reference.** The shot inspector can attach one image to a shot for visual alignment, including
+on the grey stage. `ShotCameraView` fits the whole image inside the camera canvas over the rendered frame.
+Opacity starts at 0.5 and ranges from 0 to 1. The director can replace or remove the image and undo
+either edit. The copy stays on disk for undo. The camera, plate match and exported imagery are independent
+of this overlay. Older shots open with no camera reference.
+
 **Gestures.** While dragging, the viewport sets `store.preview` to the commands it would perform: usually
 one, or a batch when one gesture edits several things (dragging an actor that has marks moves its placement
 and every mark in the shot's take). On mouse-up it calls `run` once, with the one command or the batch, so
@@ -1130,6 +1154,7 @@ the gesture is one undo step, and sets `preview` back to empty. Inspector fields
 | `<project>/.conceptstudio/shots.json` | `ShotsDocument` JSON (section 4), written with `AtomicFile` | C writes, A defines |
 | `<export folder>/<shot-slug>/<YYYYMMDD-HHMMSS>-<N>f-<W>x<H>/` | one exported package | B |
 | `<project>/Shots/<scene-slug>-animatic-<YYYYMMDD-HHMMSS>/` | scene animatic and its cut list; repeat exports get a suffix when needed | B |
+| `<shots.json directory>/shots-references/reference_<12 hex digits>` | the imported camera reference image, copied byte for byte | C |
 | `<project>/Shots/Plates/<plate id>.<ext>` | a plate's image, copied byte for byte from the file the user chose | C |
 | `<export folder>/<scene-slug>-framing.md` | a scene's framing table and each shot's staging in words | C |
 
@@ -1191,7 +1216,7 @@ get `-2`, `-3`, … in entity order.
 ```swift
 public struct PackageManifest: Codable, Sendable, Equatable {   // ShotsMedia
     public var format: String               // "conceptstudio.shot-package"
-    public var formatVersion: Int           // 2; version 1 packages are still valid
+    public var formatVersion: Int           // 3; version 1 and 2 packages are still valid
     public var createdBy: String            // "ConceptStudio <version>"
     public var shot: ShotRef
     public var frameRate: Int               // 24
@@ -1285,9 +1310,13 @@ public struct PackageFile: Codable, Sendable, Equatable {
                 "marks": [{"id": "…", "time": 0, "frame": 0, "position": {"x": 0, "y": 0, "z": 0},
                            "gait": "walk"}],
                 "boxes": [{"frame": 0, "x": 0.31, "y": 0.22, "width": 0.18, "height": 0.61}]}],
-  "scene": {"…": "the PrevisScene exactly as stored in shots.json"}
+  "scene": {"…": "the stored PrevisScene with editor-only shot references omitted"}
 }
 ```
+
+Set-piece kinds and dimensions travel in `scene.entities[].setPiece`. The package omits every shot's
+editor-only `reference` and the corresponding image files. The project document and package manifest
+keep their existing versions.
 
 `camera.track` has one entry per frame. `boxes` are normalised to the canvas, at the guide frames.
 

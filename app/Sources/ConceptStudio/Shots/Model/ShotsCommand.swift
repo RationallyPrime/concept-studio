@@ -15,6 +15,7 @@ enum ShotsCommand: Codable, Sendable, Equatable {
     case setCanvas(ShotID, ShotCanvas)
     case setGuideFrames(ShotID, [Int])
     case setNotes(ShotID, ShotNotes)
+    case setReference(ShotID, ShotReference?)
     case setPrompt(ShotID, ShotPrompt?)
     case setShotReferenceAssets(ShotID, [String])
     case importScenes([PrevisScene])

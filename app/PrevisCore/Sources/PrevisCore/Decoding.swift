@@ -202,6 +202,7 @@ public extension Shot {
             notes: c.value("notes", ShotNotes(description: "", sound: "", music: "")),
             prompt: c.optional("prompt"),
             results: c.value("results", []),
+            reference: c.optional("reference"),
             plateID: c.optional("plateID"),
             keyCanvas: c.optional("keyCanvas"),
             asks: c.value("asks", []),

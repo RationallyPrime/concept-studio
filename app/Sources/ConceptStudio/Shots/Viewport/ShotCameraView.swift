@@ -215,6 +215,7 @@ struct ShotCameraView: View {
     @State private var ownedLiveSession = ViewportLiveSession()
     /// Selecting a stand-in and sliding it along the floor, straight on the picture.
     @State private var floorDrag = ShotCameraFloorDrag()
+    @State private var referenceImage: NSImage?
 
     init(
         store: ShotsStore,
@@ -341,6 +342,9 @@ struct ShotCameraView: View {
         .onAppear {
             session.requestRender(currentRequest, onError: store.onError)
         }
+        .onChange(of: store.currentShot?.reference.flatMap(store.referenceURL), initial: true) { _, url in
+            referenceImage = url.flatMap(NSImage.init(contentsOf:))
+        }
         .onChange(of: currentRequest) { _, updated in
             session.requestRender(updated, onError: store.onError)
         }
@@ -362,15 +366,31 @@ struct ShotCameraView: View {
         return rendered
     }
 
+    static func cameraImage(_ image: CGImage, reference: NSImage?, opacity: Double, size: CGSize) -> some View {
+        Image(decorative: image, scale: 1.0, orientation: .up)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size.width, height: size.height)
+            .overlay {
+                if let reference {
+                    Image(nsImage: reference)
+                        .resizable()
+                        .scaledToFit()
+                        .opacity(opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
     @ViewBuilder
     private func canvasSurface(size: CGSize) -> some View {
         if let image = session.renderedImage,
            activeRenderedRequest != nil {
             ZStack(alignment: .bottomLeading) {
-                Image(decorative: image, scale: 1.0, orientation: .up)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: size.width, height: size.height)
+                Self.cameraImage(
+                    image, reference: referenceImage, opacity: store.currentShot?.reference?.opacity ?? 0, size: size
+                )
 
                 Text(captionText)
                     .font(.system(size: 11, weight: .medium))

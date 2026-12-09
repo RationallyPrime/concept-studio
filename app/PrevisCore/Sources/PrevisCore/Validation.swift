@@ -87,6 +87,12 @@ private struct SceneChecker {
                     entity: entity.id
                 ))
             }
+            if piece.kind == .curvedWall, !(0 ... Double.pi).contains(piece.wallSweep) {
+                out.append(error(
+                    "Give the curve of \"\(entity.name)\" an angle from 0 to 180 degrees.",
+                    entity: entity.id
+                ))
+            }
             if piece.steps < 0 || piece.steps > 60 {
                 out.append(error("\"\(entity.name)\" has \(piece.steps) steps; use 0 to 60.", entity: entity.id))
             }
@@ -236,6 +242,9 @@ private struct SceneChecker {
                 shot: shot.id,
                 entity: ask.entityID
             ))
+        }
+        if shot.reference?.isValid == false {
+            out.append(error("\(label) has an invalid reference image or opacity.", shot: shot.id))
         }
         out += cameraProblems(shot, label)
         out += guideProblems(shot, label)

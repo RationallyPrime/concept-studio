@@ -16,6 +16,7 @@ struct ShotsShotInspector: View {
             Divider()
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
+            ShotsReferenceEditor(store: store, shot: shot)
             ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
