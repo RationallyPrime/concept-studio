@@ -16,6 +16,7 @@ extension ProductionProject {
               plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
             throw StudioError.message("Choose a planned shot, 1–100 takes and a nonnegative seed.")
         }
+        let prompt = try plan.renderPrompt(for: shot, sceneRevision: scene.revision)
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         let graph = try ShotPlan.graph()
@@ -23,8 +24,8 @@ extension ProductionProject {
         let inputs = try freezeRoutes(plan.routes, adapterFolder: adapterFolder)
         let context = try renderContext(scene: scene, shot: shot, plan: plan)
         var renderScene = context.scene
-        guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }), let prompt = shot.prompt else {
-            throw StudioError.message("Write and review a prompt in the blocking editor.")
+        guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
+            throw StudioError.message("Choose a shot in this scene.")
         }
         let problems = ShotPromptCompiler.problems(prompt, scene: renderScene, referenceMap: context.references)
         guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }

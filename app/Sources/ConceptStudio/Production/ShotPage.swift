@@ -43,7 +43,7 @@ struct ShotPage: View {
 
     private var issues: [String] {
         var reasons = [loadError, renderError, cockpitIssue].compactMap(\.self)
-        if let prompt = shot.prompt, prompt.sceneRevision != scene.revision {
+        if let draft, draft.writtenShot == nil, let prompt = shot.prompt, prompt.sceneRevision != scene.revision {
             reasons.append("Write the prompt again on the stage to include the current blocking.")
         }
         if let draft {
@@ -77,7 +77,7 @@ struct ShotPage: View {
 
     private var presentation: ShotPresentation {
         ShotPresentation(
-            planned: !(shot.prompt?.text.isEmpty ?? true),
+            planned: draft?.hasShotText(for: shot) == true,
             jobs: jobs,
             issues: issues,
             startup: renderStartup,
@@ -107,7 +107,7 @@ struct ShotPage: View {
         ))
         .onAppear {
             do {
-                draft = try project.plan(sceneID: scene.id, shot: shot)
+                draft = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
             } catch { loadError = StudioSession.describe(error) }
         }
         .onChange(of: livePrompt, initial: true) { _, prompt in
@@ -160,8 +160,7 @@ struct ShotPage: View {
                     scene: scene,
                     shot: shot,
                     takes: takes,
-                    plan: plan,
-                    editBlocking: editBlocking
+                    plan: plan
                 )
             case .cast:
                 ShotCastStep(session: session, project: project, store: store, shot: shot, plan: plan)
@@ -180,11 +179,20 @@ struct ShotPage: View {
     }
 
     @ViewBuilder private var status: some View {
-        if !issues.isEmpty || [.queued, .preparing, .rendering, .failed, .blocked].contains(presentation.state) {
+        if draft?.hasShotText(for: shot) == false || !issues.isEmpty || [
+            .queued,
+            .preparing,
+            .rendering,
+            .failed,
+            .blocked,
+        ].contains(presentation.state) {
             Divider()
             VStack(alignment: .leading, spacing: 5) {
                 if presentation.state != .blocked || issues.isEmpty || needsJobCheck {
                     Text(presentation.detail).font(.callout)
+                }
+                if draft?.hasShotText(for: shot) == false, presentation.state != .empty {
+                    Text(ShotPlan.emptyShotMessage).font(.callout)
                 }
                 ForEach(issues, id: \.self) { Text($0).font(.callout) }
                 if session.shotStep != .takes, presentation.state == .rendering, let progress = live.progress {
@@ -217,7 +225,7 @@ struct ShotPage: View {
     }
 
     private var canRender: Bool {
-        guard !session.busy, draft != nil, issues.isEmpty, shot.prompt != nil else { return false }
+        guard !session.busy, draft?.hasShotText(for: shot) == true, issues.isEmpty else { return false }
         switch presentation.state {
         case .planned, .failed, .arrived, .chosen: return true
         case .queued, .preparing, .rendering, .blocked: return !playable.isEmpty

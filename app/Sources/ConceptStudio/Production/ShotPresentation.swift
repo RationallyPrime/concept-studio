@@ -75,7 +75,7 @@ struct ShotPresentation {
                 detail = "Compare these takes at the same shot frame."
             } else {
                 state = planned ? .planned : .empty
-                detail = planned ? "Ready to queue in Compute." : "Plan the keys and write the prompt on the stage."
+                detail = planned ? "Ready to queue in Compute." : ShotPlan.emptyShotMessage
             }
         }
     }

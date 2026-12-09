@@ -367,3 +367,21 @@ enum ReferencePromptTemplate {
         tags.joined(separator: " and ")
     }
 }
+
+public extension ShotPromptCompiler {
+    /// Recover the native fields from editable Ref2VA text so the graph can route each section.
+    static func referenceSections(in text: String) -> [PromptSection] {
+        let headings = text.matches(of: /(?m)^([a-z_]+):/).filter {
+            referenceSectionKeys.contains(String($0.output.1))
+        }
+        guard let first = headings.first,
+              text[..<first.range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              headings.contains(where: { $0.output.1 == "detailed_description" }) else { return [] }
+        return zip(headings, headings.dropFirst().map(\.range.lowerBound) + [text.endIndex]).map { heading, end in
+            PromptSection(
+                key: String(heading.output.1),
+                text: text[heading.range.upperBound ..< end].trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+    }
+}

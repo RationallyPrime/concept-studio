@@ -84,7 +84,8 @@ extension ProductionProject {
         }
         if Set(plan.routes.map(\.slug)).count != plan.routes
             .count { issues.append("Choose one route per participant.") }
-        if let prompt = shot.prompt, let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
+        if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),
+           let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
             issues += ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: context.references)
         }
         return issues

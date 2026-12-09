@@ -60,6 +60,85 @@ struct ShotPlanTests {
         #expect(request.beats.first?.text == alignment + "\nRed coat.\nThe reader turns.\n\noverall_soundscape: Rain.")
     }
 
+    @MainActor @Test func writtenShotSurvivesReopeningAndBlockoutChangesUntilTheDraftIsRestored() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "The hall")
+        var plan = try project.plan(sceneID: scene.id, shot: scene.shots[0])
+        scene.shots[0].prompt = ShotPrompt(
+            text: "A figure waits.",
+            sceneRevision: scene.revision,
+            writtenBy: "template"
+        )
+        #expect(plan.shotText(for: scene.shots[0]) == "A figure waits.")
+        let own = "The figure opens the window."
+        plan.writtenShot = own
+        try project.savePlan(plan, sceneID: scene.id, shotID: scene.shots[0].id)
+        plan = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: scene.shots[0])
+        scene.shots[0].prompt?.text = "Light fills the hall."
+        scene.revision += 1
+        let shot = scene.shots[0]
+        #expect(plan.shotText(for: shot) == own)
+        let frozen = try await project.freezeTakes(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        #expect(frozen.first?.request.reviewedPrompt == own)
+        #expect(frozen.first?.request.beats.first?.text == own)
+
+        plan.writtenShot = " \n"
+        #expect(plan.shotText(for: shot) == " \n")
+        await #expect {
+            try await project.freezeTakes(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+                throw CancellationError()
+            }
+        } throws: { $0.localizedDescription == "The Shot field is empty." }
+
+        plan.writtenShot = nil
+        #expect(plan.shotText(for: shot) == "Light fills the hall.")
+        let restored = try plan.request(for: shot, id: UUID(), seed: 1, inputs: [], graph: .bundled())
+        #expect(restored.beats.first?.text == "Light fills the hall.")
+    }
+
+    @Test(arguments: ["", "Tinted archival film"])
+    func openingAndSavingVersionOnePreservesItsNativeRenderFields(legacyStyle: String) throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Rain")
+        var shot = scene.shots[0]
+        let text = "Picture 1 aligns with the opening.\n\nintegrated_multimodal_description: The rain stops."
+        shot.prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "template")
+        let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let style = legacyStyle.isEmpty ? "" : #""35.style":"\#(legacyStyle)","#
+        let legacy = """
+        {"version":1,"recipeID":"clip","routes":[],"takeCount":3,"fixedSeed":41,"branches":["manualPrompts"],
+        "controls":{\(style)"35.soundscape":"A last drop falls.","35.music":"Quiet cello."}}
+        """
+        let url = folder.appendingPathComponent("plan.json")
+        try Data(legacy.utf8).write(to: url)
+
+        let migrated = try project.plan(sceneID: scene.id, shot: shot)
+        #expect(migrated.version == 2)
+        #expect(migrated.shotText(for: shot) == text)
+        try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
+        #expect(try JSONValue(parsing: Data(contentsOf: url)).objectValue?["version"]?.intValue == 2)
+        let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
+        let request = try reopened.request(for: shot, id: UUID(), seed: 41, inputs: [], graph: .bundled())
+        #expect(request.reviewedPrompt == text)
+        #expect(request.batchCount == 3 && request.seedPolicy == .fixed)
+        #expect(request.controls["35.style"]?.stringValue == legacyStyle)
+        #expect(request.controls["35.soundscape"]?.stringValue == "A last drop falls.")
+        #expect(request.controls["35.music"]?.stringValue == "Quiet cello.")
+        let raw = try #require(request.controls["35.shots_json"]?.stringValue)
+        let box = try #require(JSONValue(parsing: raw).arrayValue?.first?.objectValue)
+        #expect(box["text"]?.stringValue == "Picture 1 aligns with the opening.\nThe rain stops.")
+
+        shot.prompt?.text = "Fresh blocking."
+        #expect(reopened.shotText(for: shot) == "Fresh blocking.")
+    }
+
     @Test func invalidOverlapStopsBeforeCompilingLongGraph() throws {
         var plan = ShotPlan(recipeID: .longTake)
         plan.controls["27.continuity.max_window_seconds"] = .double(5)
@@ -261,6 +340,14 @@ struct ShotPlanTests {
         #expect(request.controls["35.reference_sections"]?.stringValue?.contains("subject_definitions:") == true)
         #expect(request.reviewedPrompt == prompt.text)
         #expect(!request.beats[0].text.contains("subject_definitions:"))
+        var editedPlan = plan
+        let action = try #require(prompt.sections.first { $0.key == "detailed_description" }?.text)
+        let edited = "The reader steps through the door."
+        editedPlan.writtenShot = prompt.text.replacingOccurrences(of: action, with: edited)
+        let changed = try editedPlan.request(for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled())
+        #expect(changed.reviewedPrompt == editedPlan.writtenShot)
+        #expect(changed.controls["35.reference_sections"] == request.controls["35.reference_sections"])
+        #expect(changed.beats[0].text == request.beats[0].text.replacingOccurrences(of: action, with: edited))
         #expect(try Data(contentsOf: root.appendingPathComponent(inputs[0].retainedPath)) == Data("cut".utf8))
     }
 }
