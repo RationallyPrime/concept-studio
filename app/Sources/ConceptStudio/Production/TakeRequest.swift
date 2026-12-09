@@ -49,44 +49,6 @@ struct TakeRequest: Codable {
 }
 
 extension ShotPlan {
-    private static let coverageError = "The saved timing settings cannot cover this duration. Shorten the shot."
-
-    /// MMH3LongTake gives every beat its own window on a single latent. Its window cap rounds
-    /// down to an H3 grid point; window size rounds up to a multiple of five video latents.
-    func beatFrames(for shot: Shot, graph: H3CockpitGraph) throws -> [Int] {
-        guard hasValidDuration(for: shot) else {
-            throw StudioError.message(Self.durationError)
-        }
-        let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
-        let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
-        guard let cap = graph.value(at: capAddress, overrides: overrides)?.doubleValue,
-              let overlap = graph.value(at: overlapAddress, overrides: overrides)?.doubleValue,
-              cap.isFinite, overlap.isFinite, cap >= 1, cap <= 150, (0 ... cap).contains(overlap) else {
-            throw StudioError.message("This shot’s saved timing settings are invalid.")
-        }
-        let latents = (shot.frameCount - 5) / 17 * 5 + 2
-        let capLatents = (Int((cap * 24).rounded(.down)) - 5) / 17 * 5 + 2
-        let overlapLatents = max(1, Int((overlap * 24 * 5 / 17).rounded(.toNearestOrEven)))
-        if latents <= capLatents { return [shot.frameCount] }
-        // Older plans could select Long take at exactly 15 s and use a shorter saved window.
-        guard duration(for: shot) >= ShotRecipe.clipLimit, capLatents > overlapLatents + 2 else {
-            throw StudioError.message(Self.coverageError)
-        }
-        for count in 2 ... min(shot.frameCount, H3CockpitGraph.manualShotCountRange.upperBound) {
-            let required = latents + (count - 1) * overlapLatents
-            let roundedWindow = (required + count * 5 - 1) / (count * 5) * 5
-            if roundedWindow <= capLatents, roundedWindow - overlapLatents >= 3 {
-                let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
-                guard Self.windowsCoverBeats(beats, latents: latents, window: roundedWindow, overlap: overlapLatents)
-                else {
-                    throw StudioError.message(Self.coverageError)
-                }
-                return beats
-            }
-        }
-        throw StudioError.message(Self.coverageError)
-    }
-
     func request(
         for shot: Shot,
         id: UUID,
@@ -97,12 +59,13 @@ extension ShotPlan {
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
-        let lengths = try beatFrames(for: shot, graph: graph)
-        let compiled = manualPrompt(prompt, wardrobe: wardrobe)
-        let beats = lengths.map { TakeBeat(text: compiled.beat, frameCount: $0) }
+        let recipe = recipe(for: shot)
+        let lengths = try beatFrames(for: shot)
+        let compiled = recipe == .clip ? manualPrompt(prompt, wardrobe: wardrobe) : (beat: "", shared: [])
+        let beats = recipe == .clip ? [TakeBeat(text: compiled.beat, frameCount: shot.frameCount)] : []
         var effective = overrides
         var active = renderBranches.intersection(Self.allowedBranches)
-        active.insert(.manualPrompts)
+        if recipe == .clip { active.insert(.manualPrompts) }
         // Timing, transport and route fields have exactly one owner, even after opening an edited plan.
         let allowed = Set(Self.advancedFields.compactMap(\.address) + [Self.megapixels, Self.steps, Self.sampler])
         effective = effective.filter { allowed.contains($0.key) }
@@ -110,13 +73,15 @@ extension ShotPlan {
         effective[.init(node: "15", input: "next_free")] = .bool(false)
         effective[.init(node: "71", input: "if_exists")] = .string("error")
         effective[.init(node: "27", input: "continuity")] = .string("one take")
-        effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(beats.map { beat in
-            .object([
-                "text": .string(beat.text),
-                "seconds": .double(Double(beat.frameCount) / Double(FrameGrid.fps)),
+        applyWindowSettings(recipe: recipe, frames: shot.frameCount, graph: graph, overrides: &effective)
+        let boxes = lengths.map { frames in
+            JSONValue.object([
+                "text": .string(compiled.beat),
+                "seconds": .double(Double(frames) / Double(FrameGrid.fps)),
                 "seed_offset": .int(0),
             ])
-        }).pythonDumps())
+        }
+        effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
         if !compiled.shared.isEmpty, !inputs.contains(where: { $0.role == "refpack" }) {
             let address = H3CockpitFieldAddress(node: "35", input: "reference_sections")
             effective[address] = .string(([effective[address]?.stringValue].compactMap(\.self) + compiled.shared)
@@ -130,9 +95,12 @@ extension ShotPlan {
             shotCount: lengths.count,
             seed: seed
         )
-        let nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
+        var nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
+        if recipe == .longTake {
+            nodes = Self.writerBeats(in: nodes, count: lengths.count, pictures: active.contains(.reference1))
+        }
         var request = TakeRequest(
-            recipeID: recipe(for: shot),
+            recipeID: recipe,
             seed: seed,
             expectedFrameCount: shot.frameCount,
             graph: nodes,
@@ -152,6 +120,36 @@ extension ShotPlan {
             if let key = field.address?.fieldID, controls[key] != nil { request.labels[key] = field.label }
         }
         return request
+    }
+
+    private static func writerBeats(in nodes: JSONObject, count: Int, pictures: Bool) -> JSONObject {
+        var draft = H3CockpitGraph.Draft(nodes)
+        // The writer's draft replaces shared audio. Link just its action beats to the composer
+        // whose timing, style, soundscape, music and negative guidance the plan already owns.
+        draft.set("162", "any_01", nil)
+        draft.set("163", "any_01", nil)
+        draft.nodes["236"] = nil
+        for index in 0 ..< count {
+            draft.connect("35", "text_\(index + 1)", from: "127", output: index)
+        }
+
+        if pictures {
+            // Read the captioned pictures through MMH3References so the writer uses Ref2VA.
+            draft.removeInputs(on: "127", prefix: "reference_")
+            let referenceOutput = H3CockpitGraph.shotCountRange.upperBound + 3
+            if let saved = draft.input("35", "reference_sections")?.stringValue, !saved.isEmpty {
+                draft.connect("171", "string_a", from: "127", output: referenceOutput)
+                draft.set("171", "string_b", .string(saved))
+                draft.set("171", "delimiter", .string("\n\n"))
+                draft.connect("35", "reference_sections", from: "171")
+            } else {
+                draft.connect("35", "reference_sections", from: "127", output: referenceOutput)
+                draft.nodes["171"] = nil
+            }
+        } else {
+            draft.nodes["171"] = nil
+        }
+        return draft.nodes
     }
 
     /// MMH3ShotPrompts takes the shared Ref2VA definitions once and each beat's description,
@@ -222,7 +220,7 @@ extension ShotPlan {
                 guard pictureLabels.count < pictureBranches.count
                 else { throw StudioError.message("Use at most four pictures.") }
                 branches.insert(pictureBranches[pictureLabels.count])
-                pictureLabels.append("<Picture \(pictureLabels.count + 1)> depicts \(input.slot).")
+                pictureLabels.append(input.slot)
                 overrides[socket] = .string(file)
             default:
                 overrides[socket] = .string(file)
@@ -230,8 +228,13 @@ extension ShotPlan {
         }
         if !weights.isEmpty { overrides[CockpitLoRAValues.rows] = .array(weights) }
         if !pictureLabels.isEmpty {
-            let address = H3CockpitFieldAddress(node: "35", input: "reference_sections")
-            overrides[address] = .string(([overrides[address]?.stringValue].compactMap(\.self) + pictureLabels)
+            let manual = branches.contains(.manualPrompts)
+            let address = manual ? H3CockpitFieldAddress(node: "35", input: "reference_sections")
+                : H3CockpitFieldAddress(node: "192", input: "labels")
+            let labels = pictureLabels.enumerated().map { index, label in
+                manual ? "<Picture \(index + 1)> depicts \(label)." : "Picture \(index + 1): \(label)"
+            }
+            overrides[address] = .string(([overrides[address]?.stringValue].compactMap(\.self) + labels)
                 .joined(separator: "\n"))
         }
     }

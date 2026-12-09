@@ -48,6 +48,9 @@ struct ShotTakesStep: View {
             ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {
                 let take = takes[index]
+                if take.runName == "" {
+                    Text("A run name could not be generated for this take.").foregroundStyle(.secondary)
+                }
                 if !take.outputs.isEmpty {
                     Text("Delivered files").font(.headline)
                     ForEach(take.outputs, id: \.relativePath) { output in
@@ -60,6 +63,13 @@ struct ShotTakesStep: View {
                         }
                     }
                     Divider()
+                }
+                if let prompt = take.execution.submittedPrompt {
+                    DisclosureGroup("Submitted prompts") {
+                        Text(prompt).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .id(take.id)
                 }
                 TakeSettingsDetails(take: take, projectDirectory: project.directory, advanced: advanced)
             }

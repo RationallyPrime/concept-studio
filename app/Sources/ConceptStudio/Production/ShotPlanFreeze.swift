@@ -10,6 +10,7 @@ extension ProductionProject {
         shot: Shot,
         plan: ShotPlan,
         catalog: ContentCatalog,
+        runNamer: TakeRunNamer? = nil,
         adapterFolder: (UUID) throws -> URL
     ) async throws -> TakeRecord {
         guard scene.shots.contains(shot), plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
@@ -20,7 +21,7 @@ extension ProductionProject {
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         let graph = try ShotPlan.graph()
-        _ = try plan.beatFrames(for: shot, graph: graph)
+        _ = try plan.beatFrames(for: shot)
         let inputs = try freezeRoutes(plan.routes, adapterFolder: adapterFolder)
         let context = try renderContext(scene: scene, shot: shot, plan: plan)
         var renderScene = context.scene
@@ -42,13 +43,32 @@ extension ProductionProject {
             for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
             wardrobe: wardrobe(for: plan, prompt: prompt, references: context.references)
         )
-        return TakeRecord(
+        var take = TakeRecord(
             takeID: id,
             shotID: shot.id,
             sceneRevision: scene.revision,
             request: request,
             inputs: inputs + guides
         )
+        if let name = plan.runName, !name.isEmpty {
+            take.runName = name
+        } else {
+            let overrides = plan.overrides
+            func field(_ input: String) -> String {
+                let address = H3CockpitFieldAddress(node: "35", input: input)
+                return graph.value(at: address, overrides: overrides)?.stringValue ?? ""
+            }
+            let text = """
+            Style: \(field("style"))
+            Shot: \(prompt.text)
+            Soundscape: \(field("soundscape"))
+            Music: \(field("music"))
+            """
+            take.runName = await runNamer?.name(for: text) ?? ""
+        }
+        try Task.checkCancellation()
+        take.runNumber = try plan.runNumber(after: takes(sceneID: scene.id, shotID: shot.id))
+        return take
     }
 
     @MainActor

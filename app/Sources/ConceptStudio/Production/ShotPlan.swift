@@ -42,6 +42,9 @@ struct ShotPlan: Codable, Equatable {
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
     var routes: [ShotRoute] = []
+    var runName: String?
+    // An edit shifts the next render ordinal. Later queued renders advance it automatically.
+    var runNumberOffset: Int?
     var namedAspect: ShotAspect?
     /// The frames Setup has written, keyed by the Blockout canvas each produced. Undo and redo restore only the
     /// canvas, so Setup and Render recover the aspect and megapixels that belong to it from here.
@@ -57,6 +60,19 @@ struct ShotPlan: Codable, Equatable {
     /// Before v5 the switch could explicitly enable a control movie even on an empty stage.
     var legacyEmptyControlRevision: Int?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
+
+    func runNumber(after takes: [TakeRecord]) -> Int {
+        let ordinal = Self.renderOrdinal(after: takes)
+        return max(1, ordinal + min(runNumberOffset ?? 0, Int.max - ordinal))
+    }
+
+    mutating func setRunNumber(_ number: Int, after takes: [TakeRecord]) {
+        runNumberOffset = max(1, number) - Self.renderOrdinal(after: takes)
+    }
+
+    private static func renderOrdinal(after takes: [TakeRecord]) -> Int {
+        takes.count(where: { $0.origin == "render" }) + 1
+    }
 
     func source(for endpoint: ShotFrameEndpoint) -> ShotFrameSource {
         (endpoint == .first ? firstFrameSource : lastFrameSource) ?? .none
@@ -174,8 +190,7 @@ struct ShotPlan: Codable, Equatable {
             || field.address.map(isAdvanced) == true
     } ?? []
 
-    /// Generate only. Model-owned settings (the run identity, timing, participant bindings and shot
-    /// prompt) come from the plan. A paid prompt writer or image generator cannot enter this recipe.
+    /// Generation branches the plan can select. The recipe owns the prompt path.
     static let allowedBranches: Set<H3CockpitGraph.Branch> = [
         .sparseAttention, .sageAttention, .flexAttention, .feta, .nag, .int8Backend, .generationPreview,
         .startFrame, .endFrame, .controlVideo,

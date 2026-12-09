@@ -20,7 +20,7 @@ struct ShotPlanTests {
         return shot
     }
 
-    @Test(arguments: [14.99, 15.0, 15.01, 24, 60])
+    @Test(arguments: [14.99, 15.0, 15.01, 24, 40, 60])
     func durationSelectsRecipeBeforeSnapAndCompilesOneContinuousTake(seconds: Double) throws {
         let shot = shot(seconds: seconds), graph = try ShotPlan.graph()
         var plan = ShotPlan()
@@ -31,19 +31,22 @@ struct ShotPlanTests {
         #expect(request.requestedSeconds == seconds)
         #expect(request.seedPolicy == .independentRandom)
         #expect(request.controls["27.continuity"]?.stringValue == "one take")
-        #expect(request.controls["27.shot_count"]?.intValue == request.beats.count)
-        #expect(request.beats.map(\.frameCount).reduce(0, +) == shot.frameCount)
-        #expect(request.beats.allSatisfy { $0.text == shot.prompt?.text })
+        let count = try #require(request.controls["27.shot_count"]?.intValue)
+        let clip = seconds <= 15
+        #expect(request.branches.contains(.manualPrompts) == clip)
+        #expect((request.graph["127"] == nil) == clip)
+        #expect(request.beats.map(\.text) == (clip ? [shot.prompt?.text ?? ""] : []))
         let raw = try #require(request.controls["35.shots_json"]?.stringValue)
         let windows = try #require(JSONValue(parsing: raw).arrayValue)
         let lengths = try windows.map { try #require($0.objectValue?["seconds"]?.doubleValue) }
         #expect(Int((lengths.reduce(0, +) * 24).rounded()) == request.expectedFrameCount)
+        #expect(windows.count == count)
         #expect(request.automaticVRAMProfile)
-        #expect(request.graph["127"] == nil)
         #expect(request.graph["86"] == nil)
-        if seconds == 60 { #expect(request.beats.count > 1) }
-        if seconds == 24 { #expect(request.beats.count == 1) }
-        #expect(request.controls["27.continuity.max_window_seconds"]?.doubleValue == 33)
+        if clip { #expect(count == 1) }
+        if seconds == 24 { #expect(count == 2) }
+        if seconds == 40 { #expect(count == 4) }
+        #expect(request.controls["27.continuity.max_window_seconds"]?.doubleValue == (clip ? 33 : 15))
         #expect(request.controls["27.continuity.overlap_seconds"]?.doubleValue == 3)
         #expect(request.controls["27.continuity.refine_window_seconds"]?.doubleValue == 15.5)
         #expect(request.controls["27.continuity.stagger"]?.boolValue == true)
@@ -141,7 +144,7 @@ struct ShotPlanTests {
         #expect(reopened.shotText(for: shot) == "Fresh blocking.")
     }
 
-    @MainActor @Test func versionTwoLongTakeAtFifteenSecondsKeepsItsGraphAndQueuesOneTake() async throws {
+    @MainActor @Test func versionTwoLongTakeAtFifteenSecondsUsesOneWindowAndQueuesOneTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -161,13 +164,15 @@ struct ShotPlanTests {
         let plan = try project.plan(sceneID: scene.id, shot: shot)
         let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
         let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
-        #expect(request.recipeID == .clip && request.beats.map(\.frameCount) == [181, 181])
+        #expect(request.recipeID == .clip && request.beats.map(\.frameCount) == [362])
+        #expect(request.controls["27.shot_count"] == .int(1))
         #expect(request.requiresContinuousMovie)
-        // The complete node graph from d16e152 for this saved plan, with the same run ID and seed.
+        // The saved 15 s plan now needs a single window big enough for its snapped frame count.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        #expect(try sha256(encoder.encode(request.graph)) ==
-            "c395018bff4516abcfdf92fb6ec5a0d4939c6039189176feec8fc8cc108f0a34")
+        let graphDigest = try sha256(encoder.encode(request.graph))
+        #expect(graphDigest ==
+            "56d12c719e493d23d77a6e647abc7ab8843d50577d5493596e172ad7fe3899e2")
 
         let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
@@ -192,22 +197,6 @@ struct ShotPlanTests {
         #expect(request.beats.count == 1 && !take.accepts(truncated))
         take.request.recipeVersion = 1
         #expect(take.accepts(truncated))
-    }
-
-    @Test func invalidOverlapStopsBeforeCompilingLongGraph() throws {
-        var plan = ShotPlan()
-        plan.controls["27.continuity.max_window_seconds"] = .double(5)
-        plan.controls["27.continuity.overlap_seconds"] = .double(5)
-        #expect(throws: StudioError.self) { try plan.beatFrames(for: shot(seconds: 60), graph: .bundled()) }
-    }
-
-    @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() throws {
-        var shot = shot(seconds: 16.5)
-        shot.frameCount = 396
-        var plan = ShotPlan()
-        plan.controls["27.continuity.max_window_seconds"] = .double(6)
-        plan.controls["27.continuity.overlap_seconds"] = .double(3)
-        #expect(throws: StudioError.self) { try plan.beatFrames(for: shot, graph: .bundled()) }
     }
 
     @MainActor @Test func removingBlockingOmitsItsMovieAndPreservesAnUneditedLegacyRequest() async throws {
@@ -424,5 +413,79 @@ struct ShotPlanTests {
         #expect(changed.controls["35.reference_sections"] == request.controls["35.reference_sections"])
         #expect(changed.beats[0].text == request.beats[0].text.replacingOccurrences(of: action, with: edited))
         #expect(try Data(contentsOf: root.appendingPathComponent(inputs[0].retainedPath)) == Data("cut".utf8))
+    }
+}
+
+extension ShotPlanTests {
+    /// POST bodies from 69931f8, with fixed run ID, seed and authored text.
+    @Test(arguments: [
+        (0.01, "146789cb051b38ff1282aa88173514506fe52cc24e707f153eccb2ca68571dab"),
+        (1, "1c78727a3661b546d74f70f022159791e4c87cd04a799a01527d74f23a715a83"),
+        (5, "f8ffe84d3e13db3cc95a6cd05acd645d58fe403db95eafb5aa82c2e568a13aa8"),
+        (10, "bf447d8f55205b0f01dab66f577eb50b7177685b774819b9ad4d97d6b9a2fa85"),
+        (14.99, "451cb66cb25c7475a3e25b61a8e4194e09f2cbb373b408eaf28c26f7b3e56160"),
+        (15, "451cb66cb25c7475a3e25b61a8e4194e09f2cbb373b408eaf28c26f7b3e56160"),
+    ])
+    func shortClipKeepsItsFrozenPostBytes(seconds: Double, expectedDigest: String) throws {
+        let shot = shot(seconds: seconds)
+        let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
+        var plan = ShotPlan(writtenShot: "The rain stops.", requestedSeconds: seconds)
+        plan.controls["35.soundscape"] = .string("A last drop falls.")
+        plan.controls["35.music"] = .string("Quiet cello.")
+        plan.controls["15.notes"] = .string("Keep the wide shot.")
+        let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
+        #expect(sha256(CockpitComfyClient.body(graph: request.graph, clientID: id)) == expectedDigest)
+    }
+
+    @Test func longTakeUsesTheWindowCapAndOverlapEvenWithSavedTimingControls() throws {
+        var plan = ShotPlan(requestedSeconds: 40)
+        plan.controls["27.continuity.max_window_seconds"] = .double(5)
+        plan.controls["27.continuity.overlap_seconds"] = .double(5)
+        let request = try plan.request(for: shot(seconds: 40), id: UUID(), seed: 7, inputs: [], graph: .bundled())
+        #expect(request.controls["27.continuity.max_window_seconds"] == .double(15))
+        #expect(request.controls["27.continuity.overlap_seconds"] == .double(3))
+        #expect(request.controls["27.shot_count"] == .int(4))
+    }
+
+    @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() {
+        #expect(!ShotPlan.windowsCoverBeats(Array(repeating: 66, count: 6), latents: 117, window: 40, overlap: 21))
+    }
+
+    @MainActor @Test func queuedTakesKeepTheirTypedNameAndPerShotRunNumber() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Hall")
+        let shot = scene.shots[0]
+        let jobs = ComputeJobList()
+        jobs.makeBookmark = { Data($0.path.utf8) }
+        var plan = ShotPlan(writtenShot: "The lamps go out.")
+        let catalog = try ContentCatalog.bundled()
+        func queue(_ plan: ShotPlan) async throws -> TakeRecord {
+            let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: catalog) { _ in
+                throw CancellationError()
+            }
+            try jobs.enqueueTakes([take], sceneID: scene.id, in: project, budget: 1)
+            return try project.take(sceneID: scene.id, shotID: shot.id, id: take.id)
+        }
+
+        let first = try await queue(plan)
+        #expect(first.runName == "" && first.runNumber == 1)
+        let name = "  Lamps · corridor  "
+        plan.runName = name
+        let second = try await queue(plan)
+        #expect(second.runName == name && second.runNumber == 2)
+        #expect(second.request.controls["15.run_name"] == .string(second.id.uuidString))
+        #expect(second.request.controls["15.run_number"] == first.request.controls["15.run_number"])
+
+        let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
+        plan.setRunNumber(7, after: takes)
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
+        let third = try await queue(reopened)
+        let fourth = try await queue(reopened)
+        #expect(third.runNumber == 7 && fourth.runNumber == 8)
+        #expect(fourth.runName == name)
+        #expect(try project.plan(sceneID: scene.id, shot: shot) == reopened)
     }
 }

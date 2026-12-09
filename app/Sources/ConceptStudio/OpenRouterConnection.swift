@@ -13,6 +13,12 @@ struct OpenRouterKeyInfo: Decodable, Equatable {
     let usageMonthly: Double?
     let isFreeTier: Bool
 
+    static func request(for key: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/key")!)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
     enum CodingKeys: String, CodingKey {
         case creatorUserID = "creator_user_id"
         case limit, usage
@@ -118,9 +124,7 @@ final class OpenRouterConnection {
             guard let key = try self.savedKey() else {
                 throw OpenRouterConnectionError("Connect OpenRouter or save an API key before refreshing usage.")
             }
-            var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/key")!)
-            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            let response = try await self.transport.send(request)
+            let response = try await self.transport.send(OpenRouterKeyInfo.request(for: key))
             try Task.checkCancellation()
             guard response.status == 200 else {
                 if response.status == 401 { self.isConnected = false; self.info = nil; self.lastRefreshed = nil }

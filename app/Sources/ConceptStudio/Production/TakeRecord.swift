@@ -98,6 +98,17 @@ struct TakeExecution: Codable {
 }
 
 extension TakeExecution {
+    var submittedBeatPrompts: [String] {
+        let beats = resolvedClip?["take"]?.objectValue?["beats"]?.arrayValue ?? []
+        return beats.compactMap { $0.objectValue?["prompt"]?.stringValue }
+    }
+
+    var submittedPrompt: String? {
+        if let prompt = resolvedClip?["prompt"]?.stringValue, !prompt.isEmpty { return prompt }
+        let beats = submittedBeatPrompts
+        return beats.isEmpty ? nil : beats.joined(separator: "\n\n")
+    }
+
     mutating func readHistory(_ history: JSONObject, outputNode: String) {
         for row in history["status"]?.objectValue?["messages"]?.arrayValue ?? [] {
             guard let entry = row.arrayValue, let name = entry.first?.stringValue,
@@ -133,6 +144,8 @@ struct TakeRecord: Codable, Identifiable {
     let takeID: UUID
     let shotID: String
     let sceneRevision: Int
+    var runName: String?
+    var runNumber: Int?
     var finish: SceneFinish?
     var origin = "render"
     var parentTakeID: UUID?

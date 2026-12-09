@@ -74,6 +74,8 @@ struct TakeSettingsDetails: View {
         let controls = visibleControls
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
             row("Recipe", take.request.recipeID.title)
+            if let name = take.runName, !name.isEmpty { row("Run Name", name) }
+            if let number = take.runNumber { row("Run Number", String(number)) }
             if let repair = take.repair {
                 row("Repair", repair.title)
                 row("Parent take", take.parentTakeID?.uuidString ?? "")

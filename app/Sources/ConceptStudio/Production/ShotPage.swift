@@ -342,7 +342,7 @@ struct ShotPage: View {
     }
 
     func enqueue() {
-        guard let draft, session.flushShots(), issues.isEmpty else { return }
+        guard !store.isReadOnly, let draft, session.flushShots(), issues.isEmpty else { return }
         session.perform("Preparing \(shot.name) for Compute…") {
             do {
                 let estimate = ShotRenderEstimate.current(
@@ -358,6 +358,7 @@ struct ShotPage: View {
                     shot: shot,
                     plan: draft,
                     catalog: store.catalog,
+                    runNamer: session.demoMode ? nil : TakeRunNamer(keys: session.keyStore, chatGPT: session.chatGPT),
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let estimate {
