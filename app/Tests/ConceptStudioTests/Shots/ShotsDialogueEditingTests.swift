@@ -38,7 +38,7 @@ struct ShotsDialogueEditingTests {
     }
 
     @Test func editingDialogueKeepsTheWrittenPromptAndMarksItOlderThanTheShot() throws {
-        let store = try ShotsStore(catalog: .bundled(), document: ShotsSamples.twoPersonWalk())
+        let store = try ShotsStore(catalog: .bundled(), document: ShotsSamples.twoPersonWalk(), saveURL: nil)
         let shot = try #require(store.currentShot)
         let speaker = try #require(store.currentScene?.entities.first)
         let revision = try #require(store.currentScene?.revision)
