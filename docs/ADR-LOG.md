@@ -31,6 +31,7 @@ record repairs without erasing that snapshot or changing the accepted decision t
 | [ADR-0003](#adr-0003--money-safety-and-running-computers) | Price, budget, idle, quit, stop, wake and reconciliation controls | Accepted |
 | [ADR-0004](#adr-0004--delivery-of-the-trained-lora) | Private publication or local delivery, with result preservation | Accepted |
 | [ADR-0005](#adr-0005--sandbox-compatibility-and-callback-lifetime) | Sandbox-compatible architecture and bounded sign-in listeners | Accepted |
+| [ADR-0007](#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry) | H3 licence handled by a second render model and the terms; the spending guard is a convenience; anonymous telemetry to Logfire | Accepted |
 
 ## ADR-0001 — Project files and custom skills
 
@@ -266,3 +267,22 @@ remains in force.
 ### Implementation snapshot
 
 P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
+
+## ADR-0007 — Sharing the app: licences, the spending guard and telemetry
+
+**Status: Accepted. Decision date: 2026-12-08.**
+
+### Decision (verbatim)
+
+- **Owner quotation.** On the MiniMax H3 licence, which excludes the EU, the UK, South Korea and the USA: "We will add rendering support for at least one model other than H3 with a more permissive licence where anyone is allowed non-commercial use, stick a warning/notice about the H3 license in the ToS saying the user is responsible for their own actions and not us and call it a fine day." *(Owner decision, 2026-12-08.)*
+- **Owner quotation.** On the spending guard (ADR-0003): "I also want us to be very clear that we are offering a convenience to the user, not a guarantee. We don't control the RunPod backend, the users network connection or can guarantee they configure the spending parameters in a way that matches their intent. Accordingly, the threshold to clear before launching is not a 100% certainty it will work under any and all circumstances." *(Owner decision, 2026-12-08.)*
+- **Owner quotation.** On knowing what testers hit: "Wire up anon usage and crash data that goes to logfire through OTel!" *(Owner decision, 2026-12-08.)*
+- **Summary with owner quotations.** On automatic updates: told that the app has no update mechanism, the owner asked "How hard is it to add Sparkle?" and answered "Yes, plan it" to planning Sparkle, telemetry and the terms together. Planning is approved; adopting Sparkle waits on the ADR-0005 question below. *(Owner decision, 2026-12-08.)*
+
+### Implementation snapshot
+
+Nothing is built. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md): telemetry (B2), Sparkle (B1), terms and notices (B3), guard checks for the GPU session (B4), and the next step towards a second render model (B5).
+
+This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. It does not change ADR-0005 either. The plan asks the owner whether Sparkle, which Apple does not accept in Mac App Store apps and which installs updates with helper programs in the app bundle, may ship in the Developer ID build only. Until he answers, ADR-0005 stands as written.
+
+Which second render model, whether telemetry is on or off until the user chooses, where the update feed lives, the Logfire project, and how the terms are accepted are open owner decisions listed in the plan.
