@@ -227,25 +227,28 @@ extension StudioSession {
         baseURL: String? = nil,
         keys: (any KeyStore)? = nil,
         transport: any HTTPTransport = URLSessionTransport(),
-        streamingTransport: any HTTPStreamingTransport = URLSessionTransport()
+        forShotPrompt: Bool = false
     ) throws -> ResolvedEndpoint {
         if demoMode { return ResolvedEndpoint(client: DemoModelClient(scenario: scenario)) }
-        let selectedKind = kind ?? endpointKind
+        let choice = kind ?? endpointKind
+        let selectedKind = forShotPrompt && choice == "chatgpt" ? "openai" : choice
         let selectedModel = model ?? modelName
         let targetURL = baseURL ?? vllmTargetURL
+        let usesChatGPT = forShotPrompt ? choice == "chatgpt" : selectedKind == "openai" && openAIUsesChatGPT
+        let effort = thinking ?? modelThinking
         let spec = try EndpointSpec(
             kind: selectedKind,
             model: selectedModel,
             baseURL: selectedKind == "vllm" ? targetURL : nil,
-            outputMode: outputMode,
+            outputMode: forShotPrompt ? .native : outputMode,
             settings: ProviderChoices.captionSettings(
                 kind: selectedKind, model: selectedModel,
                 settings: settings ?? project?.job.endpoints?.captioner.settings ?? [:]
             ),
             concurrency: concurrency
         )
-        if selectedKind == "openai", openAIUsesChatGPT {
-            let requestSettings = try RequestSettings(settings: spec.settings, thinking: thinking ?? modelThinking)
+        if usesChatGPT {
+            let requestSettings = try RequestSettings(settings: spec.settings, thinking: effort)
             try ChatGPTModelClient.validate(settings: requestSettings, outputMode: spec.outputMode)
             guard let account = chatGPT.selectedAccount, account.isSignedIn, account.hasPlanPermission else {
                 throw StudioError
@@ -259,12 +262,11 @@ extension StudioSession {
                     model: spec.model,
                     accessToken: chatGPT.tokenProvider(accountID: account.id),
                     onUsageLimit: { [weak self] error in
-                        await self?.stopForChatGPTUsageLimit(error)
+                        if !forShotPrompt { await self?.stopForChatGPTUsageLimit(error) }
                     },
                     prepareVideo: { data, mediaType in
                         try await ChatGPTClipSheet.prepare(data: data, mediaType: mediaType).content
-                    },
-                    transport: streamingTransport
+                    }
                 ),
                 settings: requestSettings,
                 outputMode: spec.outputMode,
@@ -272,7 +274,7 @@ extension StudioSession {
                 concurrency: spec.concurrency
             )
         }
-        if selectedKind == "vllm", usingPodCaptioner {
+        if selectedKind == "vllm", usingPodCaptioner, !forShotPrompt {
             if gpu.podImageRefused { throw StudioError.message(GPUWorkspace.refusedPodImageMessage) }
             guard let trustedURL = gpu.captionEndpoint,
                   !gpu.agentToken.isEmpty else {
@@ -281,7 +283,7 @@ extension StudioSession {
             }
             return try Endpoints.resolve(
                 spec,
-                thinking: thinking ?? modelThinking,
+                thinking: effort,
                 keys: StaticKeyStore(
                     [.vllm: gpu.agentToken],
                     vllmBaseURL: trustedURL.absoluteString
@@ -291,7 +293,7 @@ extension StudioSession {
         }
         return try Endpoints.resolve(
             spec,
-            thinking: thinking ?? modelThinking,
+            thinking: effort,
             keys: keys ?? keyStore,
             transport: transport
         )

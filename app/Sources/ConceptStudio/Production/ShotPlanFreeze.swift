@@ -11,8 +11,10 @@ extension ProductionProject {
         plan: ShotPlan,
         catalog: ContentCatalog,
         runNamer: TakeRunNamer? = nil,
+        writePrompts: ShotPromptWriter.Write? = nil,
         adapterFolder: (UUID) throws -> URL
     ) async throws -> TakeRecord {
+        try requireWritableScene(scene.id)
         guard scene.shots.contains(shot), plan.fixedSeed.map({ $0 >= 0 }) ?? true else {
             throw StudioError.message("Choose a planned shot and a nonnegative seed.")
         }
@@ -21,7 +23,7 @@ extension ProductionProject {
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         let graph = try ShotPlan.graph()
-        _ = try plan.beatFrames(for: shot)
+        let timing = try plan.promptTiming(for: shot)
         let inputs = try freezeRoutes(plan.routes, adapterFolder: adapterFolder)
         let context = try renderContext(scene: scene, shot: shot, plan: plan)
         var renderScene = context.scene
@@ -30,6 +32,22 @@ extension ProductionProject {
         }
         let problems = ShotPromptCompiler.problems(prompt, scene: renderScene, referenceMap: context.references)
         guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
+        let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
+        let writtenPrompts: [String]?
+        do {
+            let input = ShotPromptWriter.Input(
+                scene: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
+                beatFrames: timing.beatFrames,
+                windowSeconds: timing.windowSeconds
+            )
+            writtenPrompts = try await writePrompts?(input)
+        } catch {
+            try Task.checkCancellation()
+            writtenPrompts = nil
+        }
+        if writtenPrompts == nil, plan.recipe(for: shot) == .longTake {
+            throw StudioError.message(ShotPromptWriter.longTakeFailure)
+        }
         // The exporter supplies media only; the recipe resolves the exact selected reference versions
         // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
         renderScene.shots[index].prompt = nil
@@ -39,10 +57,11 @@ extension ProductionProject {
         let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
         let id = UUID()
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
-        let request = try plan.request(
+        var request = try plan.request(
             for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-            wardrobe: wardrobe(for: plan, prompt: prompt, references: context.references)
+            wardrobe: wardrobe, writtenPrompts: writtenPrompts
         )
+        request.promptRewriteFailed = writePrompts.map { _ in writtenPrompts == nil }
         var take = TakeRecord(
             takeID: id,
             shotID: shot.id,

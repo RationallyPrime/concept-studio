@@ -43,8 +43,10 @@ struct ShotRenderEstimate {
         podID: String, leaseStart: Date, rate: Double, graph: H3CockpitGraph, wardrobe: [ShotWardrobe] = []
     ) -> Self? {
         let intervals = takes.compactMap { take -> Double? in
+            let written = take.request.promptRewriteFailed == false ? take.request.beats.map(\.text) : nil
             guard take.execution.state == .done, take.execution.podID == podID,
                   take.sceneRevision == sceneRevision, take.request.routes == plan.routes,
+                  written == nil || take.request.reviewedPrompt == plan.shotText(for: shot),
                   let start = take.execution.remoteStartedAt,
                   let finish = take.execution.remoteFinishedAt, start >= leaseStart, finish > start,
                   var draft = try? plan.request(
@@ -53,7 +55,8 @@ struct ShotRenderEstimate {
                       seed: take.request.seed,
                       inputs: take.inputs,
                       graph: graph,
-                      wardrobe: wardrobe
+                      wardrobe: wardrobe,
+                      writtenPrompts: written
                   ),
                   draft.branches == take.request.branches, draft.expectedFrameCount == take.request.expectedFrameCount
             else { return nil }

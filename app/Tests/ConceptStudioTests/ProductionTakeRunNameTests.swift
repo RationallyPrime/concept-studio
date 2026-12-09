@@ -4,7 +4,7 @@ import Foundation
 import PrevisCore
 import Testing
 
-/// Run names and long-take writer beats at submit.
+/// Run names and app-written long-take beats at submit.
 @MainActor
 extension CockpitComfyClientTests {
     @Test(arguments: ["typed", "generated", "failed", "timeout", "unavailable"])
@@ -77,9 +77,19 @@ extension CockpitComfyClientTests {
         plan.controls["35.music"] = .string("Low strings.")
         plan.controls["15.notes"] = .string("Keep the wide composition.")
         try f.project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-        let take = try await f.project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
-            throw CancellationError()
-        }
+        let count = seconds == 24 ? 2 : 4
+        let beats = (1 ... count).map { "Beat \($0)." }
+        let model = ShotPromptModelStub(beats)
+        let defaults = IsolatedDefaults()
+        defer { defaults.remove() }
+        let session = makeTestSession(preferences: defaults.defaults)
+        session.rewriteShortShotPrompts = false
+        let writer = session.shotPromptWriter(
+            for: plan.recipe(for: shot), waitForDeadline: ShotPromptWriter.neverExpires
+        ) { ResolvedEndpoint(client: model) }
+        let take = try await f.project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
+        ) { _ in throw CancellationError() }
         try f.admit(take)
         let wire = CockpitComfyTestProtocol.session(replies: [
             .init(#"{"prompt_id":"p"}"#), f.history([], failure: true),
@@ -89,22 +99,26 @@ extension CockpitComfyClientTests {
         let post = try #require(CockpitComfyTestProtocol.script.withLock { $0.requests.first?.httpBody })
         let nodes = try #require(JSONValue(parsing: post).objectValue?["prompt"]?.objectValue)
         let draft = H3CockpitGraph.Draft(nodes)
-        let count = seconds == 24 ? 2 : 4
         #expect(draft.input("27", "shot_count") == .int(count))
-        #expect(draft.input("127", "scene") == .string(direction))
-        #expect(draft.input("127", "backend") == .string("OpenRouter"))
-        #expect(draft.input("127", "openrouter_model") == .string("anthropic/claude-sonnet-5.5"))
-        #expect(draft.input("127", "options") == .array([.string("140"), .int(0)]))
+        #expect(take.request.branches.contains(.manualPrompts))
+        #expect(nodes["127"] == nil)
         #expect(draft.input("35", "soundscape") == .string("Footsteps echo."))
         #expect(draft.input("35", "music") == .string("Low strings."))
         #expect(draft.input("15", "notes") == .string("Keep the wide composition."))
         #expect(draft.input("15", "run_name") == .string(take.id.uuidString))
         #expect(nodes["236"] == nil && draft.input("162", "any_02") == .array([.string("35"), .int(0)]))
-        #expect(try draft.reachable(from: ["71"])["127"] != nil)
         let inputs = try #require(nodes["35"]?.objectValue?["inputs"]?.objectValue)
-        #expect(inputs.keys.filter { $0.hasPrefix("text_") }.count == count)
-        for index in 0 ..< count {
-            #expect(draft.input("35", "text_\(index + 1)") == .array([.string("127"), .int(index)]))
+        #expect(!inputs.keys.contains { $0.hasPrefix("text_") })
+        let boxes = try JSONValue(parsing: #require(inputs["shots_json"]?.stringValue)).arrayValue
+        #expect(boxes?.compactMap { $0.objectValue?["text"]?.stringValue } == beats)
+        #expect(try f.read(take).submittedPrompt == beats.joined(separator: "\n\n"))
+        let message = try #require(await model.scene)
+        let timing = try plan.promptTiming(for: shot)
+        #expect(message.hasPrefix("Window count: \(count)\n"))
+        for (index, frames) in timing.beatFrames.enumerated() {
+            let expected = "Window \(index + 1): \(timing.windowSeconds) seconds, "
+                + "action beat \(Double(frames) / Double(FrameGrid.fps)) seconds."
+            #expect(message.contains(expected))
         }
         #expect(try f.project.plan(sceneID: scene.id, shot: shot) == plan)
     }

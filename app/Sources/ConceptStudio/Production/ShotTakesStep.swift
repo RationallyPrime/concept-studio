@@ -76,7 +76,11 @@ struct ShotTakesStep: View {
                 if take.runName == "" {
                     Text("A run name could not be generated for this take.").font(.callout).foregroundStyle(.secondary)
                 }
-                if let prompt = take.execution.submittedPrompt {
+                if take.request.promptRewriteFailed == true {
+                    Text("The prompt rewrite did not happen. This take used your shot text.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let prompt = take.submittedPrompt {
                     DisclosureGroup("Submitted prompts") {
                         Text(prompt).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)

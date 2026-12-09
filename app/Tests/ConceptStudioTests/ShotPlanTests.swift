@@ -25,17 +25,25 @@ struct ShotPlanTests {
         let shot = shot(seconds: seconds), graph = try ShotPlan.graph()
         var plan = ShotPlan()
         plan.requestedSeconds = seconds
-        let request = try plan.request(for: shot, id: UUID(), seed: 999, inputs: [], graph: graph)
+        let clip = seconds <= 15
+        let prompts = clip ? nil : try plan.promptTiming(for: shot).beatFrames.indices.map { "Beat \($0 + 1)." }
+        let request = try plan.request(
+            for: shot,
+            id: UUID(),
+            seed: 999,
+            inputs: [],
+            graph: graph,
+            writtenPrompts: prompts
+        )
         #expect(request.recipeID == (seconds <= 15 ? .clip : .longTake))
         #expect(request.expectedFrameCount == shot.frameCount)
         #expect(request.requestedSeconds == seconds)
         #expect(request.seedPolicy == .independentRandom)
         #expect(request.controls["27.continuity"]?.stringValue == "one take")
         let count = try #require(request.controls["27.shot_count"]?.intValue)
-        let clip = seconds <= 15
-        #expect(request.branches.contains(.manualPrompts) == clip)
-        #expect((request.graph["127"] == nil) == clip)
-        #expect(request.beats.map(\.text) == (clip ? [shot.prompt?.text ?? ""] : []))
+        #expect(request.branches.contains(.manualPrompts))
+        #expect(request.graph["127"] == nil)
+        #expect(request.beats.map(\.text) == (prompts ?? [shot.prompt?.text ?? ""]))
         let raw = try #require(request.controls["35.shots_json"]?.stringValue)
         let windows = try #require(JSONValue(parsing: raw).arrayValue)
         let lengths = try windows.map { try #require($0.objectValue?["seconds"]?.doubleValue) }
@@ -441,27 +449,42 @@ extension ShotPlanTests {
         var plan = ShotPlan(requestedSeconds: 40)
         plan.controls["27.continuity.max_window_seconds"] = .double(5)
         plan.controls["27.continuity.overlap_seconds"] = .double(5)
-        let request = try plan.request(for: shot(seconds: 40), id: UUID(), seed: 7, inputs: [], graph: .bundled())
+        let request = try plan.request(
+            for: shot(seconds: 40), id: UUID(), seed: 7, inputs: [], graph: .bundled(),
+            writtenPrompts: ["First", "Second", "Third", "Fourth"]
+        )
         #expect(request.controls["27.continuity.max_window_seconds"] == .double(15))
         #expect(request.controls["27.continuity.overlap_seconds"] == .double(3))
         #expect(request.controls["27.shot_count"] == .int(4))
     }
 
-    @Test func longTakeWriterSceneCarriesTextCastAndWardrobe() throws {
-        var shot = shot(seconds: 24)
-        shot.prompt = ShotPrompt(text: "The reader turns.", sceneRevision: 0, writtenBy: "template")
-        let plan = ShotPlan(routes: [ShotRoute(slug: "reader", description: "Red coat.")])
-        let wardrobe = [ShotWardrobe(
-            outfitSlug: "scarf",
-            sentence: "The reader wears a grey scarf.",
-            unassignedSentence: nil
-        )]
-        let request = try plan.request(
-            for: shot, id: UUID(), seed: 12, inputs: [], graph: .bundled(), wardrobe: wardrobe
+    @MainActor @Test func longTakeWriterSceneCarriesTextCastAndWardrobe() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Hall")
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 24)
+        let shot = scene.shots[0]
+        let reader = project.newAsset(name: "The reader", role: .character)
+        let scarf = project.newAsset(name: "a grey scarf", role: .outfit)
+        try project.storeAsset(reader)
+        try project.storeAsset(scarf)
+        var plan = ShotPlan(writtenShot: "The reader turns.", routes: [
+            ShotRoute(slug: reader.slug, description: "Red coat."),
+            ShotRoute(slug: scarf.slug, description: "Knitted wool."),
+        ], requestedSeconds: 24)
+        plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
+        let model = ShotPromptModelStub(["Turns to the window.", "The reader sits."])
+        let take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(),
+            writePrompts: { input in try await ShotPromptWriter.write(
+                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
+            ) },
+            adapterFolder: { _ in throw CancellationError() }
         )
-        let scene = request.graph["127"]?.objectValue?["inputs"]?.objectValue?["scene"]?.stringValue
-        #expect(scene == "Red coat.\nThe reader wears a grey scarf.\nThe reader turns.")
-        #expect(request.reviewedPrompt == "The reader turns.")
+        let message = try #require(await model.scene)
+        #expect(message.hasSuffix("Scene:\nRed coat.\nThe reader wears a grey scarf: Knitted wool.\nThe reader turns."))
+        #expect(take.request.reviewedPrompt == "The reader turns.")
     }
 
     @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() {

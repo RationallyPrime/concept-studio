@@ -386,7 +386,9 @@ struct ShotPage: View {
             renderError = nil
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
+}
 
+extension ShotPage {
     func enqueue() {
         guard canRender, let draft, session.flushShots() else { return }
         session.perform("Preparing \(shot.name) for Compute…", gate: .edit) {
@@ -405,6 +407,7 @@ struct ShotPage: View {
                     plan: draft,
                     catalog: store.catalog,
                     runNamer: session.demoMode ? nil : TakeRunNamer(keys: session.keyStore, chatGPT: session.chatGPT),
+                    writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let estimate {

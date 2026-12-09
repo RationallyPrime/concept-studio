@@ -18,6 +18,7 @@ struct TakeRequest: Codable {
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []
     var beats: [TakeBeat] = []
+    var promptRewriteFailed: Bool?
     var reviewedPrompt = ""
     var labels: [String: String] = [:]
     var requestedSeconds: Double?
@@ -55,17 +56,22 @@ extension ShotPlan {
         seed: Int,
         inputs: [TakeInput],
         graph: H3CockpitGraph,
-        wardrobe: [ShotWardrobe] = []
+        wardrobe: [ShotWardrobe] = [],
+        writtenPrompts: [String]? = nil
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
         let recipe = recipe(for: shot)
-        let lengths = try beatFrames(for: shot)
-        let compiled = recipe == .clip ? manualPrompt(prompt, wardrobe: wardrobe) : (beat: "", shared: [])
-        let beats = recipe == .clip ? [TakeBeat(text: compiled.beat, frameCount: shot.frameCount)] : []
+        let lengths = try promptTiming(for: shot).beatFrames
+        let compiled = manualPrompt(prompt, wardrobe: wardrobe)
+        guard recipe == .clip || writtenPrompts?.count == lengths.count else {
+            throw StudioError.message(ShotPromptWriter.longTakeFailure)
+        }
+        let texts = writtenPrompts ?? [compiled.beat]
+        let beats = zip(texts, lengths).map { TakeBeat(text: $0, frameCount: $1) }
         var effective = overrides
         var active = renderBranches.intersection(Self.allowedBranches)
-        if recipe == .clip { active.insert(.manualPrompts) }
+        active.insert(.manualPrompts)
         // Timing, transport and route fields have exactly one owner, even after opening an edited plan.
         let allowed = Set(Self.advancedFields.compactMap(\.address) + [Self.megapixels, Self.steps, Self.sampler])
         effective = effective.filter { allowed.contains($0.key) }
@@ -74,10 +80,10 @@ extension ShotPlan {
         effective[.init(node: "71", input: "if_exists")] = .string("error")
         effective[.init(node: "27", input: "continuity")] = .string("one take")
         applyWindowSettings(recipe: recipe, frames: shot.frameCount, graph: graph, overrides: &effective)
-        let boxes = lengths.map { frames in
+        let boxes = beats.map { beat in
             JSONValue.object([
-                "text": .string(compiled.beat),
-                "seconds": .double(Double(frames) / Double(FrameGrid.fps)),
+                "text": .string(beat.text),
+                "seconds": .double(Double(beat.frameCount) / Double(FrameGrid.fps)),
                 "seed_offset": .int(0),
             ])
         }
@@ -90,17 +96,12 @@ extension ShotPlan {
         try applyCanvas(shot, to: &effective)
         try bind(inputs, overrides: &effective, branches: &active)
         let form = H3CockpitGraph.Inputs(
-            // The writer gets the cast descriptions and wardrobe a clip's manual prompt would carry.
-            scene: recipe == .clip ? reviewed : withCast(reviewed, prompt: prompt, wardrobe: wardrobe)
-                .joined(separator: "\n"),
+            scene: reviewed,
             seconds: Double(lengths[0]) / Double(FrameGrid.fps),
             shotCount: lengths.count,
             seed: seed
         )
-        var nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
-        if recipe == .longTake {
-            nodes = Self.writerBeats(in: nodes, count: lengths.count, pictures: active.contains(.reference1))
-        }
+        let nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
         var request = TakeRequest(
             recipeID: recipe,
             seed: seed,
@@ -124,41 +125,9 @@ extension ShotPlan {
         return request
     }
 
-    private static func writerBeats(in nodes: JSONObject, count: Int, pictures: Bool) -> JSONObject {
-        var draft = H3CockpitGraph.Draft(nodes)
-        // The writer's draft replaces shared audio. Link just its action beats to the composer
-        // whose timing, style, soundscape, music and negative guidance the plan already owns.
-        draft.set("162", "any_01", nil)
-        draft.set("163", "any_01", nil)
-        draft.nodes["236"] = nil
-        for index in 0 ..< count {
-            draft.connect("35", "text_\(index + 1)", from: "127", output: index)
-        }
-
-        if pictures {
-            // Read the captioned pictures through MMH3References so the writer uses Ref2VA.
-            draft.removeInputs(on: "127", prefix: "reference_")
-            let referenceOutput = H3CockpitGraph.shotCountRange.upperBound + 3
-            if let saved = draft.input("35", "reference_sections")?.stringValue, !saved.isEmpty {
-                draft.connect("171", "string_a", from: "127", output: referenceOutput)
-                draft.set("171", "string_b", .string(saved))
-                draft.set("171", "delimiter", .string("\n\n"))
-                draft.connect("35", "reference_sections", from: "171")
-            } else {
-                draft.connect("35", "reference_sections", from: "127", output: referenceOutput)
-                draft.nodes["171"] = nil
-            }
-        } else {
-            draft.nodes["171"] = nil
-        }
-        return draft.nodes
-    }
-
-    /// MMH3ShotPrompts takes the shared Ref2VA definitions once and each beat's description,
-    /// sound and score separately. Keep the complete reviewed text alongside these graph inputs.
     /// Text-only cast descriptions and resolved wardrobe sentences that the shot text does not already carry,
     /// followed by the text with each unassigned outfit sentence replaced by its assigned one.
-    private func withCast(_ text: String, prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> [String] {
+    func withCast(_ text: String, prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> [String] {
         let worn = Set(wardrobe.map(\.outfitSlug))
         var additions = routes.filter {
             $0.method == .text && !worn.contains($0.slug) && !prompt.text.contains($0.description)

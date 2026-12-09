@@ -8,9 +8,11 @@ extension ShotPlan {
     private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
     private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
 
-    func beatFrames(for shot: Shot) throws -> [Int] {
+    func promptTiming(for shot: Shot) throws -> (beatFrames: [Int], windowSeconds: Double) {
         guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError) }
-        guard recipe(for: shot) == .longTake else { return [shot.frameCount] }
+        let framesPerSecond = Double(FrameGrid.fps)
+        guard recipe(for: shot) == .longTake
+        else { return ([shot.frameCount], Double(shot.frameCount) / framesPerSecond) }
 
         // Match MMH3LongTake: the cap rounds down to the H3 grid, and the window rounds up
         // to a multiple of five video latents.
@@ -22,7 +24,9 @@ extension ShotPlan {
             let window = (required + count * 5 - 1) / (count * 5) * 5
             if window > capLatents { continue }
             let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
-            if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) { return beats }
+            if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) {
+                return (beats, Double(window) * 17 / 5 / framesPerSecond)
+            }
         }
         throw StudioError.message("The saved timing settings cannot cover this duration. Shorten the shot.")
     }

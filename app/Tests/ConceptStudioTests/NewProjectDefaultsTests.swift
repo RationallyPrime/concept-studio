@@ -69,6 +69,27 @@ struct NewProjectDefaultsTests {
         await session.closeProject()
     }
 
+    @Test(arguments: [false, true])
+    func shotPromptResolvesChatGPTFromColdSession(independent: Bool) async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let manager = try chatGPT(preferences: preferences.defaults)
+        let session = makeTestSession(preferences: preferences.defaults, chatGPT: manager)
+        if independent {
+            session.endpointKind = "anthropic"
+            session.shotPromptProvider = "chatgpt"
+            session.shotPromptModel = "plan-model"
+        } else {
+            session.endpointKind = "openai"
+            session.openAIUsesChatGPT = true
+            session.modelName = "plan-model"
+        }
+        #expect(manager.accounts.isEmpty && manager.availableModels.isEmpty)
+        let endpoint = try await session.promptEndpoint()
+        #expect(endpoint.client is ChatGPTModelClient)
+        #expect(endpoint.requested == "plan-model")
+    }
+
     @Test(arguments: ["anthropic", "openai"])
     func newProjectKeepsRememberedConnectedAPIProvider(kind: String) async throws {
         let preferences = IsolatedDefaults()
