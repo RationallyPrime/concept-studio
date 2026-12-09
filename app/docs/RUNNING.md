@@ -24,7 +24,7 @@ running. The update can be retried later.
 ## Before you start
 
 New installations and existing users updating to the beta see **Before you start** once.
-**Share anonymous usage and crash reports** starts on. Choose your setting and press
+**Share usage and crash reports** starts on. Choose your setting and press
 **Continue**. **Quit** leaves without choosing, and the screen returns at the next launch.
 If work or a rented GPU is running, Quit first asks what to do with it; cancel that question
 and the screen comes back. You can change

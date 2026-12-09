@@ -79,7 +79,7 @@ private struct SharingSwitch: View {
     let telemetry: StudioTelemetry
 
     var body: some View {
-        Toggle("Share anonymous usage and crash reports", isOn: Binding(
+        Toggle("Share usage and crash reports", isOn: Binding(
             get: { telemetry.sharingEnabled }, set: { telemetry.setSharing($0) }
         ))
         .toggleStyle(.switch).tint(StudioStyle.accent)
