@@ -48,8 +48,9 @@ extension CockpitComfyClientTests {
         if outcome == "typed" || outcome == "unavailable" {
             #expect(requests.isEmpty)
         } else {
-            #expect(requests.map(\.httpMethod) == ["GET", "POST"])
-            let post = try JSONValue(parsing: #require(requests.last?.httpBody))
+            // A failed call hands over to the next access: here the OpenAI key's model list is checked next.
+            #expect(requests.map(\.httpMethod) == (outcome == "failed" ? ["GET", "POST", "GET"] : ["GET", "POST"]))
+            let post = try JSONValue(parsing: #require(requests.first { $0.httpMethod == "POST" }?.httpBody))
             let messages = try #require(post.objectValue?["messages"]?.arrayValue)
             #expect(messages.count == 1)
             #expect(messages.first?.objectValue?["content"]?.arrayValue == [

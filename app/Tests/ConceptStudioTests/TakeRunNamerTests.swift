@@ -159,6 +159,21 @@ struct TakeRunNamerTests {
         #expect(posts.compactMap { $0.url?.host() } == ["api.anthropic.com"])
     }
 
+    @Test func failedCallHandsOverToTheNextAccess() async throws {
+        let text = #"{\"name\":\"Hallway Crossing\"}"#
+        let transport = RunNameTestTransport([
+            HTTPResponse(status: 200), // OpenRouter key check
+            RunNameTestTransport.reply(#"{"data":[{"id":"anthropic/claude-haiku-5.5"}]}"#),
+            RunNameTestTransport.reply(#"{"error":{"message":"Rate limited"}}"#, status: 429),
+            RunNameTestTransport.reply(#"{"data":[{"id":"claude-haiku-5-5"}]}"#),
+            RunNameTestTransport.reply(#"{"content":[{"type":"text","text":"\#(text)"}],"stop_reason":"end_turn"}"#),
+        ])
+        let namer = try transport.namer(keys: StaticKeyStore([.openrouter: "router-key", .anthropic: "anthropic-key"]))
+        #expect(await namer.name(for: "Shot: The figure crosses the hall.") == "Hallway Crossing")
+        let posts = await transport.requests.filter { $0.httpMethod == "POST" }
+        #expect(posts.compactMap { $0.url?.host() } == ["openrouter.ai", "api.anthropic.com"])
+    }
+
     @Test func catalogMustListRequestedModelBeforeSendingShotText() async throws {
         let transport = RunNameTestTransport([
             RunNameTestTransport.reply(#"{"data":[{"id":"claude-haiku-4-5"}]}"#),

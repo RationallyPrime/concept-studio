@@ -42,8 +42,21 @@ struct TakeRunNamer: Sendable {
         return await iterator.next() ?? nil
     }
 
+    /// Tries each access in the owner's order until one returns a name: an access that is unavailable,
+    /// or whose call fails or returns no usable name, hands over to the next within the same deadline.
     private func generate(for shotText: String) async throws -> String? {
-        guard let endpoint = try await endpoint() else { return nil }
+        if let endpoint = await chatGPTEndpoint(), let name = try? await name(for: shotText, using: endpoint) {
+            return name
+        }
+        for route in Self.providers {
+            try Task.checkCancellation()
+            guard let endpoint = await keyEndpoint(route) else { continue }
+            if let name = try? await name(for: shotText, using: endpoint) { return name }
+        }
+        return nil
+    }
+
+    private func name(for shotText: String, using endpoint: ResolvedEndpoint) async throws -> String? {
         try Task.checkCancellation()
         let stage = StructuredStage<RunName>(
             name: "Run Name", endpoint: endpoint, schemaName: "RunName", schema: RunName.schema, retries: 0
@@ -56,36 +69,31 @@ struct TakeRunNamer: Sendable {
         return (1 ... 5).contains(words.count) ? words.joined(separator: " ") : nil
     }
 
-    private func endpoint() async throws -> ResolvedEndpoint? {
-        // A ChatGPT sign-in that cannot name (no plan usage, no model list, no suitable GPT) falls through to the keys.
-        if let account = try? await chatGPT.accountForRunNaming(), account.isSignedIn, account.hasPlanPermission,
-           let models = try? await chatGPT.listModels(accountID: account.id),
-           let model = Self.smallestGPT(models.map(\.slug)) {
-            return await ResolvedEndpoint(client: ChatGPTModelClient(
-                model: model, accessToken: chatGPT.tokenProvider(accountID: account.id), transport: transport
-            ))
-        }
-        for route in Self.providers {
-            try Task.checkCancellation()
-            guard let key = try? keys.apiKey(for: route.provider)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !key.isEmpty else { continue }
-            // OpenRouter's public catalog also answers requests carrying a rejected key.
-            if route.provider == .openrouter,
-               await (try? transport.send(OpenRouterKeyInfo.request(for: key)).status) != 200 { continue }
-            guard let models = try? await ProviderModelCatalog.list(for: route.kind, apiKey: key, transport: transport),
-                  let model = route.model ?? Self.smallestGPT(models.map(\.id)),
-                  models.contains(where: { $0.id == model }) else { continue }
-            let gemini = route.provider == .google
-            let spec = try EndpointSpec(
-                kind: route.kind,
-                model: model,
-                settings: ["max_tokens": .int(gemini ? 1024 : 256)]
-            )
-            return try Endpoints.resolve(
-                spec, thinking: gemini ? .low : .none, keys: StaticKeyStore([route.provider: key]), transport: transport
-            )
-        }
-        return nil
+    private func chatGPTEndpoint() async -> ResolvedEndpoint? {
+        guard let account = try? await chatGPT.accountForRunNaming(), account.isSignedIn, account.hasPlanPermission,
+              let models = try? await chatGPT.listModels(accountID: account.id),
+              let model = Self.smallestGPT(models.map(\.slug)) else { return nil }
+        return await ResolvedEndpoint(client: ChatGPTModelClient(
+            model: model, accessToken: chatGPT.tokenProvider(accountID: account.id), transport: transport
+        ))
+    }
+
+    private func keyEndpoint(_ route: (provider: Provider, kind: String, model: String?)) async -> ResolvedEndpoint? {
+        guard let key = try? keys.apiKey(for: route.provider)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else { return nil }
+        // OpenRouter's public catalog also answers requests carrying a rejected key.
+        if route.provider == .openrouter,
+           await (try? transport.send(OpenRouterKeyInfo.request(for: key)).status) != 200 { return nil }
+        guard let models = try? await ProviderModelCatalog.list(for: route.kind, apiKey: key, transport: transport),
+              let model = route.model ?? Self.smallestGPT(models.map(\.id)),
+              models.contains(where: { $0.id == model }) else { return nil }
+        let gemini = route.provider == .google
+        guard let spec = try? EndpointSpec(
+            kind: route.kind, model: model, settings: ["max_tokens": .int(gemini ? 1024 : 256)]
+        ) else { return nil }
+        return try? Endpoints.resolve(
+            spec, thinking: gemini ? .low : .none, keys: StaticKeyStore([route.provider: key]), transport: transport
+        )
     }
 
     private static func smallestGPT(_ models: [String]) -> String? {
@@ -93,8 +101,7 @@ struct TakeRunNamer: Sendable {
         let specialized: Set<Substring> = ["codex", "cyber", "oss", "rosalind", "computer", "live"]
         let candidates = models.compactMap { id -> (id: String, rank: Int)? in
             let parts = Set(id.lowercased().split(separator: "-"))
-            guard id.hasPrefix("gpt-"), ProviderModelCatalog.mayAcceptImages(openAIModel: id),
-                  parts.isDisjoint(with: specialized) else { return nil }
+            guard id.hasPrefix("gpt-"), parts.isDisjoint(with: specialized) else { return nil }
             let rank = tiers.firstIndex { parts.contains(Substring($0)) } ?? tiers.count
             return (id, rank)
         }
