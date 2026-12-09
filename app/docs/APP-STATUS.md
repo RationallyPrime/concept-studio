@@ -13,6 +13,72 @@ include SeedVR2 restoration and report the services each image can run.
 [Get started](RUNNING.md), explore [captioning](CORE-STATUS.md) and
 [GPU services](../../pod/docs/POD-STATUS.md), or see [published images](../../pod/images/README.md).
 
+## Private beta B2 — anonymous Mac reports (worktree, 2026-12-09)
+
+The app offers one sharing choice on first launch and in Settings. It starts on for the beta.
+The sender requires both Continue and a valid build configuration. The Settings disclosure
+reads the fields from the event definitions. Its history keeps the exact UTF-8 OTLP bodies
+for the last 12 completed uploads, including a body for which the server returned an error.
+
+Usage events cover app launch and quit, project kind, the nine training screens, caption
+batches, rental starts and ends, training completion, render submission and completion,
+scene export and typed operation failures. Call sites project custom models, GPU labels,
+routes and errors onto known values or omit the field. No error description is passed to the
+sender. Each report names the app (`service.name` `concept-studio-app` in the OTLP resource) and includes app version/build, macOS version, chip family, a resettable
+install ID and a session ID. Resetting the install ID also rotates the current session ID.
+
+The app marks a reporting session active and clears the flag on confirmed termination,
+after the cloud-work quit guard. A clean quit saves one typed receipt. The next eligible
+launch consumes it once with the original time, context, session and duration. This also
+lets a first-ever launch omit the previous-exit field. A standalone POST at termination
+reached a loopback receiver in 0 of 20 process exits, including ten with a warm connection.
+Regular events use an ephemeral URLSession, a five-second resource timeout and no retry
+or redirect. The app starts no process for reporting.
+
+MetricKit crash and hang callbacks produce one log per accepted diagnostic. The entire
+OS reporting interval must fall after the latest consent or ID reset. An interval that
+began earlier is dropped unread. Each carries the version and build
+that crashed or hung, as numbers, because macOS can deliver it after an update. Stack trees are reconstructed from typed
+frame addresses, binary UUIDs, offsets and child frames. Formatted exception messages,
+binary names and symbolic text have no field. The release script retains the matching
+dSYM. See [building and symbolication](RUNNING.md#build-with-or-without-beta-reporting).
+
+### Transport spike
+
+Isolated arm64 SwiftPM executables sent one span to a loopback receiver. Both used Swift 6
+language mode and Apple Swift 6.4 with four build jobs. Compilation measurements used
+clean per-configuration outputs and warm system modules.
+
+| Local measurement | Foundation OTLP/HTTP JSON | Official opentelemetry-swift 3.0.0 OTLP/HTTP exporter |
+| --- | ---: | ---: |
+| Extra remote packages | 0 | 3, including Swift Atomics 1.3.1 and SwiftProtobuf 1.43.0 |
+| Extra package checkout size | 0 | 76 MiB |
+| Cold dependency resolution | No extra dependencies | 63.90 s |
+| Debug build after resolution | 4.03 s | 11.16 s |
+| Release build after resolution | 6.47 s | 26.87 s |
+| Release executable | 64,264 bytes | 11,243,544 bytes |
+| Extra resource bundle | 0 | 1,524 bytes |
+
+Direct OTLP/HTTP saves 11,180,804 bytes in these probe payloads. It also gives the
+disclosure the bytes the sender submits and avoids the SDK batch exporter's failed-batch
+queue. The app adds no package dependency. The figures estimate the effect on a cold CI job.
+The hosted Swift 6.3.3 job and the size of a signed app DMG were not measured.
+
+An official OpenTelemetry Collector 0.166.0 decoded a usage span and a crash log from the
+app encoder. A loopback receiver verified the two paths, raw Authorization header,
+content type, byte equality, single attempt on HTTP 503 and refusal to follow a redirect.
+Both development-signed probe bundles passed signature verification and aborted before
+reaching loopback within the nested sandbox. Signed execution on the desktop, US Logfire
+ingestion and queryability, OS delivery timing after a real crash or hang, and matching
+a real report against its archived release symbols remain acceptance checks.
+The Swift debug build including test targets and the SwiftPM release product both built.
+The focused gate passed 59 tests across eight suites. It exercised actual demo and project
+opens with sharing on, off and pending, the MetricKit callback with a formatted exception,
+quit vetoes, interrupted training, and partial render recovery. Strict SwiftLint passed.
+SwiftFormat reported 0 of 683 files requiring changes. A fixture frame from the release
+binary resolved to a Swift function and source line using the dSYM staged beside the app.
+The owner chooses the destination project and approves the token; the dashboard follows once data flows.
+
 ## Pod-side spending watchdog and native Apple Photos browser (v0.6.0), 2026-11-30
 
 **Spending caps and idle stops now run directly on watchdog-capable cloud GPUs, custom training

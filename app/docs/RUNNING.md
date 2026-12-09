@@ -8,11 +8,24 @@ The release is signed and notarised for macOS. Open ConceptStudio from Finder an
 Keychain access when asked to connect your saved accounts. Choose **Try the demo** to explore
 the workflow, or **New project…** to start with your own media.
 
+## Before you start
+
+New installations and existing users updating to the beta see **Before you start** once.
+**Share anonymous usage and crash reports** starts on. Choose your setting and press
+**Continue**. Closing the app before Continue leaves the choice pending. You can change
+the switch in **Accounts & settings → Beta reports**. Both screens list the event types and
+fields, including which information stays private.
+
+**Show what was sent** shows the last 12 complete request bodies uploaded by this Mac.
+You can select and copy their original JSON. An upload can reach a receiver that rejects it.
+**Reset install ID** creates new identifiers for subsequent reports. Turning sharing off
+cancels outstanding requests. Previously sent reports remain visible locally.
+
 ## First run: the offline demo
 
 Choose **Try the demo** in Welcome to explore the complete workflow with 24 synthetic
-portraits, prepared captions and simulated cloud services. The demo stays offline, uses no
-credentials and incurs no charges. Its Demo badge stays visible; Apple Photos import is
+portraits, prepared captions and simulated cloud services. The demo simulates the model and cloud services, uses no account credentials and incurs no charges.
+To explore it entirely offline, turn beta reports off. Its Demo badge stays visible; Apple Photos import is
 disabled. Close the project to return to Welcome and connect your accounts.
 
 1. **Images:** inspect the photographs. Exclude a sample and restore it with **Undo curation**.
@@ -507,6 +520,42 @@ CONCEPTSTUDIO_SIGNING_IDENTITY='Developer ID Application: Your Name (TEAMID)' \
 The build copies the executable and resources into `app/dist/ConceptStudio.app`. It compiles
 `app/Packaging/ConceptStudio.icon` with `xcrun actool`, so Xcode is required in addition to the
 command-line tools.
+
+### Build with or without beta reporting
+
+The commands above work without either telemetry variable. To explicitly build with
+reporting disabled even when your shell has a configuration, use the following command.
+The existing release-signing requirements still apply.
+
+```sh
+env -u CONCEPTSTUDIO_TELEMETRY_ENDPOINT -u CONCEPTSTUDIO_TELEMETRY_TOKEN scripts/build-app.sh release
+```
+
+For a reporting-enabled release, set `CONCEPTSTUDIO_TELEMETRY_ENDPOINT` to
+`https://logfire-us.pydantic.dev` and inject `CONCEPTSTUDIO_TELEMETRY_TOKEN` from the
+build machine's secret store. Then run `scripts/build-app.sh release`. The script embeds
+the pair before signing. The token is a project write credential and can be extracted
+from a distributed app. The destination project and token still need to be supplied by
+the owner. A missing half of the pair disables sending. The sender accepts only the US base URL above.
+
+A SwiftPM debug run can read the same two variables from its environment. A bundled
+debug build can also use the pair embedded by the script. To run an unconfigured
+SwiftPM debug copy, from `app/` use
+`env -u CONCEPTSTUDIO_TELEMETRY_ENDPOINT -u CONCEPTSTUDIO_TELEMETRY_TOKEN swift run ConceptStudio`.
+The user’s own **Logfire diagnostics token** in Advanced settings configures the pod only.
+
+Archive `app/dist/ConceptStudio.app.dSYM` beside the matching release app. To read a crash
+or hang report, copy one complete JSON request body from **Show what was sent** into a file.
+On a Mac with Xcode command-line tools run the following command.
+
+```sh
+scripts/symbolicate-stack.py app/dist/ConceptStudio.app.dSYM report.json
+```
+
+The script matches binary UUIDs and resolves image-relative offsets using the matching
+architecture’s symbols. Frames from images outside that dSYM keep their UUID and offset.
+
+### Signing and distribution
 
 Debug builds use an available **Apple Development** identity automatically, or the identity
 you supply. Without a signing identity they are unsigned and run without the sandbox.

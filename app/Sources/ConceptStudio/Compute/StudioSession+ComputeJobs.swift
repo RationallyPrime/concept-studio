@@ -35,7 +35,7 @@ extension StudioSession {
             errorMessage = "Run the first waiting job, or remove it from the queue."
             return
         }
-        perform("Preparing " + next.title) {
+        perform("Preparing " + next.title, reporting: next.telemetryOperation) {
             self.compute.jobs.scheduledOn = approved
             defer { self.compute.jobs.scheduledOn = nil }
             let origin = try self.compute.jobs.resolveBookmark(grant)
@@ -122,7 +122,7 @@ extension StudioSession {
             sceneID: sceneID,
             endpoint: endpoint,
             jobs: compute.jobs,
-            compute: compute
+            compute: compute, telemetry: telemetry
         )
         try await execution.submit(take, rental: compute.rental, approve: {
             try await guardRun.approveRender(job.id, at: endpoint)

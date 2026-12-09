@@ -54,7 +54,7 @@ extension GPUWorkspace {
                 let current = self.runHistory.first { $0.runID == runID } ?? run
                 if let cap = current.gpuBudgetUSD,
                    self.currentRunCost(current, podCost: self.estimatedPodCost) >= cap {
-                    Task { await self.stopEverything(discardingPendingResult: true) }
+                    Task { await self.stopEverything(discardingPendingResult: true, reason: .budget) }
                 }
                 throw error
             }

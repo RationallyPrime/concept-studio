@@ -29,6 +29,10 @@ bin_dir="$(swift build -c "$configuration" --show-bin-path)"
 bundle="$repo_dir/app/dist/ConceptStudio.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$bin_dir/ConceptStudio" "$bundle/Contents/MacOS/ConceptStudio"
+if [ "$configuration" = release ]; then
+    # SwiftPM emits the matching dSYM at link time. Archive this sibling with the app.
+    ditto "$bin_dir/ConceptStudio.dSYM" "$bundle.dSYM"
+fi
 for resource in "$bin_dir"/*.bundle; do
     [ -d "$resource" ] || continue
     ditto "$resource" "$bundle/Contents/Resources/${resource##*/}"
@@ -70,6 +74,23 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>NSPhotoLibraryUsageDescription</key><string>Browse your Photos library, match faces on this Mac, and import the photos and clips you select.</string>
 </dict></plist>
 PLIST
+# Read the optional pair from the environment inside the plist writer. The write
+# token never becomes a command argument, shell trace, or unescaped XML fragment.
+python3 - "$bundle/Contents/Info.plist" <<'PY'
+import os
+import plistlib
+import sys
+
+endpoint = os.environ.get("CONCEPTSTUDIO_TELEMETRY_ENDPOINT")
+token = os.environ.get("CONCEPTSTUDIO_TELEMETRY_TOKEN")
+if endpoint and token:
+    with open(sys.argv[1], "rb") as source:
+        info = plistlib.load(source)
+    info["ConceptStudioTelemetryEndpoint"] = endpoint
+    info["ConceptStudioTelemetryToken"] = token
+    with open(sys.argv[1], "wb") as destination:
+        plistlib.dump(info, destination, sort_keys=False)
+PY
 if [ -n "$signing_identity" ]; then
     timestamp="--timestamp"
     [ "$configuration" = debug ] && timestamp="--timestamp=none"

@@ -272,7 +272,12 @@ struct StudioRootView: View {
         case .adapterLibrary: AdapterLibraryView(session: session)
         case .references: ReferencesView(session: session).id(session.project?.directory)
         case .shots: ShotsWorkspaceView(session: session)
-        case .training, .adapter: trainingScreen
+        case .training, .adapter:
+            trainingScreen.onChange(of: TrainingScreenVisit(session: session), initial: true) { _, visit in
+                guard let visit else { return }
+                let row = ModelTable.shared.row(modelRef: session.gpu.baseModel)
+                session.telemetry.record(.trainingStep(visit.step, model: TelemetryModel(row: row)))
+            }
         }
     }
 
@@ -289,6 +294,18 @@ struct StudioRootView: View {
         case .training:
             GPUJourneyView(session: session, step: .training, showsSpendControls: false)
         }
+    }
+}
+
+/// The directory distinguishes two consecutive projects opened to the same step. It stays in the view.
+private struct TrainingScreenVisit: Equatable {
+    let directory: URL
+    let step: StudioStep
+
+    @MainActor init?(session: StudioSession) {
+        guard let project = session.project else { return nil }
+        directory = project.directory
+        step = session.step ?? .images
     }
 }
 

@@ -10,7 +10,8 @@ extension ComputeService {
                 if let token = try gpu.readAgentToken("pending." + pending.name) {
                     try gpu.saveAgentToken(token, "pod." + current.id)
                 }
-                let saved = store.records.training.flatMap { $0.pod.id == current.id ? $0 : nil } ?? SavedPod(
+                let tracked = store.records.training.flatMap { $0.pod.id == current.id ? $0 : nil }
+                let saved = tracked ?? SavedPod(
                     pod: current, started: pending.started, accruedGPUCostUSD: store.records.replacementSpendFloor ?? 0,
                     approvedHourlyRate: pending.rate, hourlyRate: max(pending.rate, current.cost),
                     budget: pending.cap, templateID: pending.templateID, trainer: pending.trainer,
@@ -24,6 +25,7 @@ extension ComputeService {
                 try store.update { $0.training = saved; $0.pending = nil; $0.replacementSpendFloor = nil }
                 gpu.saved = saved
                 gpu.pod = current
+                if tracked == nil { gpu.recordRentalStart(current) }
                 gpu.budget = pending.cap
                 gpu.trainer = pending.trainer
                 gpu.rentsCaptionServer = pending.rentsCaptionServer

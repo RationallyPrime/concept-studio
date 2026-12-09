@@ -435,7 +435,7 @@ extension StudioSession {
             return
         }
         let pending = (only ?? Set(project?.images.map(\.id) ?? [])).subtracting(projectState.notSure.keys)
-        let started = perform("Writing captions…") {
+        let started = perform("Writing captions…", reporting: .captioning) {
             defer { self.runPendingIDs = []; self.partialCaptions = [:] }
             guard var project = self.project else { return }
             try project.update(job: self.jobForCaptioning())
@@ -460,10 +460,21 @@ extension StudioSession {
             )
             let source = try LocalFolderSource(directory: project.imagesDirectory)
             let sink = try SidecarSink(directory: project.imagesDirectory)
+            let provider = self.demoMode ? nil : Provider(rawValue: self.endpointKind)
+            var counts: [SampleStatus: Int] = [:]
+            defer {
+                self.telemetry.record(.captioningRun(
+                    provider: provider, images: pending.count,
+                    written: counts[.written, default: 0], failed: counts[.failed, default: 0], critic: critic != nil
+                ))
+            }
             _ = try await runner.run(
                 source: source, sink: sink, only: pending,
                 onPartialCaption: { id, text in await self.receivePartialCaption(id: id, text: text) },
-                onOutcome: { outcome in await self.receive(outcome, keepUndo: keepUndo) }
+                onOutcome: { @MainActor outcome in
+                    counts[outcome.status, default: 0] += 1
+                    self.receive(outcome, keepUndo: keepUndo)
+                }
             )
             self.message = "Captioning finished. Review each caption against its image or clip."
         }

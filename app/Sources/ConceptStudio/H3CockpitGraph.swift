@@ -217,7 +217,7 @@ struct H3CockpitGraph: Sendable {
     }
 
     /// What an API export ran: it holds only the nodes that were not bypassed.
-    private static func branches(in export: JSONObject, guidance: JSONValue?) -> Set<Branch> {
+    static func branches(in export: JSONObject, guidance: JSONValue?) -> Set<Branch> {
         let ran: [(Branch, String)] = [
             (.flexAttention, "52"), (.sageAttention, "215:205"), (.int8Backend, "206"), (.startFrame, "88"),
             (.endFrame, "90"), (.reference1, "92"), (.reference2, "94"), (.reference3, "96"), (.reference4, "98"),
@@ -441,8 +441,8 @@ struct H3CockpitGraph: Sendable {
     }
 }
 
-private extension H3CockpitGraph {
-    func configureEngine(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
+extension H3CockpitGraph {
+    private func configureEngine(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
         if branches.contains(.int8Backend) {
             prompt.connect("206", "model", from: "155")
             prompt.connect("192", "model", from: "206")
@@ -482,7 +482,7 @@ private extension H3CockpitGraph {
         (.reference1, "92"), (.reference2, "94"), (.reference3, "96"), (.reference4, "98"),
     ]
 
-    func configureMedia(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
+    private func configureMedia(in prompt: inout Draft, stage: Stage, branches: Set<Branch>) {
         if stage.generates {
             // MMH3 • References carries the scene's frames and pictures to Generate and the prompt writer.
             // As in the v4 workflow, the writer and Generate also take them on their own sockets.
@@ -503,7 +503,7 @@ private extension H3CockpitGraph {
         if branches.contains(.externalAudio) { prompt.connect(Self.assemblyNodeID, "external_audio", from: "106") }
     }
 
-    func validateMedia(in prompt: Draft, reachable: JSONObject) throws {
+    private func validateMedia(in prompt: Draft, reachable: JSONObject) throws {
         let media = [
             ("88", "image", "Choose a Start frame on the ComfyUI server."),
             ("90", "image", "Choose an End frame on the ComfyUI server."),
@@ -525,7 +525,7 @@ private extension H3CockpitGraph {
         }
     }
 
-    func configurePrompts(in prompt: inout Draft, branches: Set<Branch>, overrides: Overrides) throws {
+    private func configurePrompts(in prompt: inout Draft, branches: Set<Branch>, overrides: Overrides) throws {
         let manual = branches.contains(.manualPrompts)
         guard let form = Self.form(in: prompt.nodes)
         else { throw StudioError.message("Check the Cockpit run settings.") }
@@ -563,7 +563,7 @@ private extension H3CockpitGraph {
         }
     }
 
-    static func validateManual(_ boxes: String, startingAt first: Int, count: Int) throws {
+    private static func validateManual(_ boxes: String, startingAt first: Int, count: Int) throws {
         guard let shots = (try? JSONValue(parsing: boxes))?.arrayValue,
               shots.allSatisfy({ $0.objectValue != nil }) else {
             throw StudioError.message("Check the manual shot prompts.")

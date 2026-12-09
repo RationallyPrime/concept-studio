@@ -8,7 +8,7 @@ extension GPUWorkspace {
     }
 
     func createTrainingPod() async {
-        await perform {
+        await perform(operation: .rental) {
             guard !self.hasRunningPod else {
                 throw StudioError.message("Stop your running cloud GPU before renting another. Its files will be kept.")
             }
@@ -77,6 +77,7 @@ extension GPUWorkspace {
             self.recordVerifiedProviderPod(created, keyFingerprint: rentingKey)
             self.saved?.templateID = template
             self.saved?.networkVolume = volume
+            self.recordRentalStart(created)
             self.connectAgent(created)
             self.lastActivity = Date()
             self.watch()
@@ -147,7 +148,7 @@ extension GPUWorkspace {
         guard stopped.id == current.id, stopped.status == "EXITED", account == runpodKeyFingerprint,
               stopped.id == pod?.id
         else { throw StudioError.message("The GPU exceeded its quote. Stop is unconfirmed.") }
-        freezePodCost(stoppedRate: current.cost)
+        freezePodCost(stoppedRate: current.cost, reason: .error)
         saved?.stopAwaitingReadback = false
         pod = stopped
         persist()

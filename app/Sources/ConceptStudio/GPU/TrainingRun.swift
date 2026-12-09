@@ -438,7 +438,7 @@ extension GPUWorkspace {
     func resumeRun(
         _ run: TrainingRun, totalSteps: Int, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async {
-        await perform {
+        await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod, self.trainer == run.trainer,
                   self.currentVolumeID == run.volumeID else {
                 throw StudioError.message("Resume needs the same trainer and this run's saved storage.")
@@ -505,8 +505,7 @@ extension GPUWorkspace {
                     service, agent: agent, gpus: plan.train?.gpus ?? [], params: startParams, job: job, previousRun: run
                 )
             }
-            try self.requireCurrentAgentStart(revisionAtStart)
-            try self.updateComputeJob(job, .submitted)
+            try self.confirmTrainerStart(revision: revisionAtStart, job: job)
             self.trainingState = "running"; self.lastActivity = Date()
             await self.recordNewTrainingRun(
                 agent, datasetRepo: run.datasetRepo, params: params, localInputDigest: run.localInputDigest

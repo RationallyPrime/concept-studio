@@ -66,7 +66,7 @@ extension GPUWorkspace {
         regularizationCaptioning: (@MainActor ([String]) throws -> RegularizationCaptioning)? = nil
     ) async {
         if await queueTrainingSwap(datasetRepo: datasetRepo, output: output, captureLocal: captureLocal) { return }
-        await perform {
+        await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU first, then return here.")
             }
@@ -134,8 +134,7 @@ extension GPUWorkspace {
                 params: startParams,
                 job: computeJob
             )
-            try self.requireCurrentAgentStart(revisionAtStart)
-            try self.updateComputeJob(computeJob, .submitted)
+            try self.confirmTrainerStart(revision: revisionAtStart, job: computeJob)
             self.persist(); self.persistResult()
             await self.recordNewTrainingRun(
                 agent, datasetRepo: local == nil ? repo : "", params: params, localInputDigest: local?.digest
@@ -168,6 +167,12 @@ extension GPUWorkspace {
             throw StudioError.message("The training model changed during input preparation. "
                 + "Check the selected model and start again; no training was submitted.")
         }
+    }
+
+    func confirmTrainerStart(revision: Int, job: UUID?) throws {
+        try requireCurrentAgentStart(revision)
+        result?.reportedAttempt = .started(billingDate())
+        try updateComputeJob(job, .submitted)
     }
 
     private func startRunMonitor(_ agent: any PodAgent) async throws {
@@ -415,7 +420,7 @@ extension GPUWorkspace {
 
     func startCaptioning() async -> Bool {
         var ready = false
-        await perform {
+        await perform(operation: .captioning) {
             if self.podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU before starting its caption model.")
