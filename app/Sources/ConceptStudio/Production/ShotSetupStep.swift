@@ -22,6 +22,7 @@ struct ShotSetupStep: View {
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading("Production", help: ShotStepHelp.production)
+            runFields.disabled(store.isReadOnly)
             Text("Shot name").font(.callout.weight(.semibold))
             TextField("Shot name", text: $proposedName)
                 .disabled(store.isReadOnly)
@@ -48,6 +49,34 @@ struct ShotSetupStep: View {
         .textFieldStyle(.roundedBorder)
         .task(id: bound.compactMap(\.adapterID)) {
             triggers = bound.compactMap(\.adapterID).flatMap { (try? session.adapterLibrary.triggers(for: $0)) ?? [] }
+        }
+    }
+
+    private var runFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Run Name").font(.callout.weight(.semibold))
+                TextField(
+                    "Run Name",
+                    text: Binding(get: { plan.runName ?? "" }, set: { plan.runName = $0 }),
+                    prompt: Text("Named automatically")
+                )
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Run Number").font(.callout.weight(.semibold))
+                let number = Binding(
+                    get: { plan.runNumber(after: takes) },
+                    set: { plan.setRunNumber($0, after: takes) }
+                )
+                HStack(spacing: 4) {
+                    TextField("Run Number", value: number, format: .number.grouping(.never))
+                        .textFieldStyle(.plain)
+                    Stepper("Run Number", value: number, in: 1 ... Int.max).labelsHidden()
+                }
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
+            }
         }
     }
 

@@ -34,7 +34,7 @@ struct H3CockpitGraphTests {
             .init(scene: "Platform", seconds: 1.9, shotCount: 2, seed: 42),
             .init(scene: "Platform", seconds: 33.1, shotCount: 2, seed: 42),
             .init(scene: "Platform", seconds: 10, shotCount: 0, seed: 42),
-            .init(scene: "Platform", seconds: 10, shotCount: 4, seed: 42),
+            .init(scene: "Platform", seconds: 10, shotCount: 9, seed: 42),
             .init(scene: "Platform", seconds: 10, shotCount: 2, seed: -1),
         ]
         for inputs in invalidInputs {

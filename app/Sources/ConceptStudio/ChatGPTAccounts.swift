@@ -88,10 +88,23 @@ final class ChatGPTAccounts {
         _ = await run {
             self.accounts = try await self.session.accounts()
             if self.selectedAccountID == nil {
-                let saved = self.preferences.string(forKey: "chatgpt.selectedAccount")
-                self.selectedAccountID = self.accounts.contains { $0.id == saved } ? saved : self.accounts.first?.id
+                self.selectedAccountID = self.preferredAccount(in: self.accounts)?.id
             }
         }
+    }
+
+    private func preferredAccount(in accounts: [ChatGPTAccount]) -> ChatGPTAccount? {
+        if let selectedAccountID { return accounts.first { $0.id == selectedAccountID } }
+        let saved = preferences.string(forKey: "chatgpt.selectedAccount")
+        return accounts.first { $0.id == saved } ?? accounts.first
+    }
+
+    func accountForRunNaming() async throws -> ChatGPTAccount? {
+        try await preferredAccount(in: session.accounts())
+    }
+
+    func listModels(accountID: String) async throws -> [ChatGPTAvailableModel] {
+        try await session.models(accountID: accountID)
     }
 
     @discardableResult
@@ -136,7 +149,7 @@ final class ChatGPTAccounts {
         guard let id = selectedAccountID else { return }
         _ = await run {
             self.availableModels = []
-            let models = try await self.session.models(accountID: id)
+            let models = try await self.listModels(accountID: id)
             try Task.checkCancellation()
             guard self.selectedAccountID == id else { return }
             self.accounts = try await self.session.accounts()

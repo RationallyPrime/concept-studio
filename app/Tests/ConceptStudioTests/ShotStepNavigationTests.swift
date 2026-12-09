@@ -13,8 +13,12 @@ struct ShotStepNavigationTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
+        let chatGPT = ChatGPTAccounts(
+            preferences: preferences.defaults, transport: RunNameTestTransport(),
+            loadCredentials: { nil }, saveCredentials: { _ in }
+        )
         let session = StudioSession(
-            preferences: preferences.defaults, secrets: MemorySecretStore(),
+            preferences: preferences.defaults, chatGPT: chatGPT, secrets: MemorySecretStore(),
             computeURL: directory.appendingPathComponent("compute.json")
         )
         session.compute.jobs.makeBookmark = { Data($0.path.utf8) }
@@ -51,6 +55,7 @@ struct ShotStepNavigationTests {
         #expect(session.errorMessage == nil)
         let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
         #expect(takes.map(\.id) == session.compute.jobs.records.map(\.id))
+        #expect(takes.first?.runName == "")
         #expect(takes.first?.request.reviewedPrompt == direction)
         #expect(takes.first?.request.beats.first?.text == direction)
         #expect(takes.first?.inputs.isEmpty == true)
@@ -99,6 +104,8 @@ struct ShotStepNavigationTests {
         try #require(session.sceneShots?.isReadOnly == true)
         session.showShotStep(.takes)
         try await controls.requireText("Queued")
+        // No language model is reachable in tests, so naming fails and the take says so.
+        try await controls.requireText("A run name could not be generated for this take.")
         for title in ["Render", "Stop", "Finish chosen take"] {
             let action = try #require(controls.find(title, control: true), "Missing \(title)")
             #expect(action.isAccessibilityEnabled?() == false)
@@ -122,7 +129,7 @@ struct ShotStepNavigationTests {
 
     private func verifyContents(of step: ShotStep, controls: ShotControls, session: StudioSession) async throws {
         let headings: [ShotStep: [String]] = [
-            .setup: ["Creative Direction", "Generation"],
+            .setup: ["Production", "Run Name", "Run Number", "Creative Direction", "Generation"],
             .cast: ["In this shot", "Pictures", "Use"],
             .staging: ["Source", "Blocking", "No blocking", "Open Blockout"],
             .takes: ["No takes yet", "Render queues a take for this shot.", "Finishing"],

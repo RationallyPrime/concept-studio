@@ -1,10 +1,11 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import PrevisCore
 import Testing
 
 @MainActor
-private struct ExecutionFixture {
+struct ExecutionFixture {
     let folder: URL
     let project: ProductionProject
     let scene: String
@@ -473,8 +474,10 @@ extension CockpitComfyClientTests {
         {"filename":"take.mp4","subfolder":"runs/one","type":"output"}],"mmh3_run":[{"run":"one","number":4}]}}}}
         """
         let runtime = """
-        {"clips":{"1":{"video":"take.mp4","seed":7531,
-        "take":{"beats":[{"prompt":"resolved prompt"}]}}}}
+        {"clips":{"1":{"video":"other.mp4","prompt":"another clip"},
+        "2":{"video":"take.mp4","seed":7531,"prompt":"The exact encoded prompt.",
+        "take":{"beats":[{"index":2,"text":"draft","prompt":"first resolved beat"},
+                          {"index":3,"text":"draft","prompt":"second resolved beat"}]}}}}
         """
         let wire = try CockpitComfyTestProtocol.session(replies: [
             .init(#"{"prompt_id":"p"}"#), .init(history),
@@ -490,6 +493,8 @@ extension CockpitComfyClientTests {
         let saved = try f.read(take)
         #expect(saved.request.seed == 123 && saved.execution.resolvedClip?["seed"] == .int(7531))
         #expect(saved.execution.runNumber == 4)
+        #expect(saved.execution.submittedBeatPrompts == ["first resolved beat", "second resolved beat"])
+        #expect(saved.execution.submittedPrompt == "The exact encoded prompt.")
         #expect(saved.outputs.map(\.server.filename) == ["take.mp4", "manifest.json", "prompts.txt"])
     }
 }

@@ -74,7 +74,7 @@ struct H3CockpitGraph: Sendable {
         .sparseAttention, .feta, .nag, .notifications, .generationPreview, .enhancementPreview,
     ]
     static let secondsRange = 2.0 ... 33.0
-    static let shotCountRange = 1 ... 3
+    static let shotCountRange = 1 ... 8 // MMH3ShotPromptWriter.MAX_SHOTS
     static let manualSecondsRange = 0.2 ... 150.0
     static let manualShotCountRange = 1 ... 999
     static let seedRange = 0 ... Int.max

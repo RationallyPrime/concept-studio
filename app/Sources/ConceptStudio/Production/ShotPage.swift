@@ -404,6 +404,7 @@ struct ShotPage: View {
                     shot: shot,
                     plan: draft,
                     catalog: store.catalog,
+                    runNamer: session.demoMode ? nil : TakeRunNamer(keys: session.keyStore, chatGPT: session.chatGPT),
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let estimate {

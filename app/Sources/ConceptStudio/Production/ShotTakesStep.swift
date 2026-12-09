@@ -62,11 +62,28 @@ struct ShotTakesStep: View {
                 let take = takes[index]
                 let size = take.recordedFrame
                 VStack(spacing: 6) {
+                    if let number = take.runNumber {
+                        detail(
+                            "Run",
+                            [take.runName ?? "", "#\(number)"].filter { !$0.isEmpty }.joined(separator: " · ")
+                        )
+                    }
                     detail("Speed", take.recordedSpeed)
                     detail("Frame", size.map { "\($0.width) × \($0.height)" } ?? "—")
                     detail("Seed", String(take.request.seed))
                 }
                 .font(.callout)
+                if take.runName == "" {
+                    Text("A run name could not be generated for this take.").font(.callout).foregroundStyle(.secondary)
+                }
+                if let prompt = take.execution.submittedPrompt {
+                    DisclosureGroup("Submitted prompts") {
+                        Text(prompt).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.callout)
+                    .id(take.id)
+                }
             }
         }
         .onChange(of: index.map { takes[$0].id }) { showOriginal = false }

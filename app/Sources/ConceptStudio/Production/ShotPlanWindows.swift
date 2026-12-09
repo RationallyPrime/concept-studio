@@ -1,6 +1,47 @@
+import ConceptCore
 import Foundation
+import PrevisCore
 
 extension ShotPlan {
+    private static let windowCap = ShotRecipe.clipLimit
+    private static let windowOverlap = 3.0
+    private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
+    private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
+
+    func beatFrames(for shot: Shot) throws -> [Int] {
+        guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError) }
+        guard recipe(for: shot) == .longTake else { return [shot.frameCount] }
+
+        // Match MMH3LongTake: the cap rounds down to the H3 grid, and the window rounds up
+        // to a multiple of five video latents.
+        let latents = (shot.frameCount - 5) / 17 * 5 + 2
+        let capLatents = (Int(Self.windowCap * Double(FrameGrid.fps)) - 5) / 17 * 5 + 2
+        let overlap = Int((Self.windowOverlap * Double(FrameGrid.fps) * 5 / 17).rounded(.toNearestOrEven))
+        for count in 2 ... H3CockpitGraph.shotCountRange.upperBound {
+            let required = latents + (count - 1) * overlap
+            let window = (required + count * 5 - 1) / (count * 5) * 5
+            if window > capLatents { continue }
+            let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
+            if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) { return beats }
+        }
+        throw StudioError.message("The saved timing settings cannot cover this duration. Shorten the shot.")
+    }
+
+    func applyWindowSettings(
+        recipe: ShotRecipe, frames: Int, graph: H3CockpitGraph, overrides: inout H3CockpitGraph.Overrides
+    ) {
+        if recipe == .longTake {
+            overrides[Self.capAddress] = .double(Self.windowCap)
+            overrides[Self.overlapAddress] = .double(Self.windowOverlap)
+        } else {
+            // A saved clip cap can be shorter than its single window, including the snapped 15 s clip.
+            let seconds = Double(frames) / Double(FrameGrid.fps)
+            if let cap = graph.value(at: Self.capAddress, overrides: overrides)?.doubleValue, cap < seconds {
+                overrides[Self.capAddress] = .double(seconds.nextUp)
+            }
+        }
+    }
+
     /// H3Forge assigns each window to the beat with the most shared video latents, with an
     /// earlier beat winning a tie. A staggered run can use the even or the cadence-snapped
     /// phase-zero layout. Admit a plan only when both give every beat exactly one window.

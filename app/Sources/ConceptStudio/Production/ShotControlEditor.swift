@@ -103,11 +103,11 @@ enum ShotFieldSection {
              "71.color_match", "71.color_match_strength": self = .blocking
         case "49.preset.lora", "192.refmod_strength", "192.refmod_copies", "192.refmod_retention",
              "192.refmods_per_beat", "140.latent_upscale.model", "140.pixel_upscale.dit", "140.pixel_upscale.vae",
-             "140.interpolation.model", "127.model", "127.download_repo", "127.quantization", "111.model":
+             "140.interpolation.model", "111.model":
             self = .hidden
         default:
             switch id.prefix(while: { $0 != "." }) {
-            case "27", "41", "50", "52", "87", "101", "155", "190", "191", "206", "215:205", "300", "301":
+            case "27", "41", "50", "52", "87", "101", "127", "155", "190", "191", "206", "215:205", "300", "301":
                 self = .hidden
             default: self = id.hasSuffix(".crf") ? .hidden : .receipt
             }
