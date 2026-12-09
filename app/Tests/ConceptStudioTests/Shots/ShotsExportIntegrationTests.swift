@@ -8,6 +8,42 @@ import Testing
 @Suite("Shots saved-project export integration")
 @MainActor
 struct ShotsExportIntegrationTests {
+    @Test(arguments: [SetPiece.Kind.curvedWall, .crenellatedWall])
+    func libraryWallEditsSurviveReopeningAndExport(kind: SetPiece.Kind) async throws {
+        let directory = temporaryTestDirectory("Shots-wall")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = ShotsDocumentFile.url(in: directory)
+        let catalog = try ContentCatalog.bundled()
+        let store = ShotsStore(catalog: catalog, document: ShotsSamples.twoPersonWalk(small: true), saveURL: url)
+        let assetID = "set.\(kind.rawValue)"
+        #expect(store.libraryAssets(matching: "wall").contains { $0.id == assetID })
+        let id = try store.addLibraryAsset(assetID)
+        var edited = try #require(store.currentScene?.entities.first { $0.id == id }?.setPiece)
+        edited.size = Vec3(6, 4, 0.75)
+        edited.inPlate = true
+        if kind == .curvedWall { edited.wallSweep = .pi / 3 }
+        try store.perform(.setSetPiece(id, edited))
+        try store.flush()
+        let loaded = try ShotsDocumentFile.load(from: url)
+        #expect(!loaded.readOnly && loaded.notice == nil)
+        let reopened = ShotsStore(catalog: catalog, document: loaded.document, saveURL: url)
+        #expect(reopened.currentScene?.entities.first { $0.id == id }?.setPiece == edited)
+        let wall = try #require(reopened.frame?.entities.first { $0.id == id })
+        #expect(wall.isInPlate && !wall.isActor && wall.parts.count > 1)
+        let snapshot = try reopened.exportSnapshot()
+        // A device-backed run exercises all four passes. A headless run still exports the evaluated shot.
+        let options = ShotFrameRenderer.isAvailable ? ExportOptions.standard : ExportOptions(passes: [])
+        let package = try await ShotExporter(catalog: catalog).export(
+            scene: snapshot.scene, shotID: snapshot.shotID, options: options,
+            to: FolderDestination(parent: directory), progress: { _ in }
+        )
+        #expect(Set(package.manifest.passes) == options.passes)
+        struct Description: Decodable { let scene: PrevisScene }
+        let bytes = try Data(contentsOf: package.url.appendingPathComponent("shot.json"))
+        let exported = try JSONDecoder().decode(Description.self, from: bytes)
+        #expect(exported.scene.entities.first { $0.id == id }?.setPiece == edited)
+    }
+
     @Test(.enabled(if: ShotFrameRenderer.isAvailable))
     func editedProjectReopensAndExportsAValidTwentyTwoFramePackage() async throws {
         let defaults = IsolatedDefaults()

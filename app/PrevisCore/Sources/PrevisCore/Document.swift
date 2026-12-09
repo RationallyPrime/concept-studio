@@ -23,7 +23,7 @@ public struct ShotsDocument: Codable, Sendable, Equatable {
 public struct PrevisScene: Codable, Sendable, Equatable, Identifiable {
     public var id: SceneID
     public var name: String
-    public var revision: Int // bumped by the store on every edit except setPrompt
+    public var revision: Int // bumped by the store on edits to blocking and export inputs
     public var lighting: LightingPreset
     public var entities: [PrevisEntity]
     public var blocking: [BlockingTake] // one take shared by the scene's shots, until a shot gets its own
@@ -233,6 +233,7 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var notes: ShotNotes
     public var prompt: ShotPrompt?
     public var results: [ShotResult] // reserved for later destinations; empty in v1
+    public var reference: ShotReference? // editor-only camera overlay
     public var plateID: PlateID? // the plate this shot is blocked over; nil = the grey stage
     public var keyCanvas: ShotCanvas? // the size of the key the image model makes; nil = the plate's, or the canvas
     public var asks: [FramingAsk] // how much of each character the shot is meant to show
@@ -264,6 +265,7 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         notes: ShotNotes,
         prompt: ShotPrompt? = nil,
         results: [ShotResult] = [],
+        reference: ShotReference? = nil,
         plateID: PlateID? = nil,
         keyCanvas: ShotCanvas? = nil,
         asks: [FramingAsk] = [],
@@ -272,6 +274,7 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         dialogue: [DialogueLine] = [],
         scratchAudio: ScratchRecording? = nil
     ) {
+        self.reference = reference
         self.plateID = plateID
         self.keyCanvas = keyCanvas
         self.asks = asks
@@ -321,6 +324,24 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
             ),
             notes: ShotNotes(description: "", sound: "", music: "")
         )
+    }
+}
+
+/// An editor-only image stored beside the Shots document.
+public struct ShotReference: Codable, Sendable, Equatable {
+    public var fileName: String
+    public var opacity: Double
+
+    public init(fileName: String, opacity: Double) {
+        self.fileName = fileName
+        self.opacity = opacity
+    }
+
+    public var isValid: Bool {
+        let id = fileName.dropFirst("reference_".count)
+        return fileName.hasPrefix("reference_") && id.count == 12
+            && id.allSatisfy { $0.isASCII && $0.isHexDigit }
+            && (0 ... 1).contains(opacity)
     }
 }
 

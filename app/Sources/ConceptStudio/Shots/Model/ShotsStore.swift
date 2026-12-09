@@ -50,7 +50,7 @@ final class ShotsStore {
     }
 
     @ObservationIgnored var scratchImports: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private let saveURL: URL?
+    @ObservationIgnored let saveURL: URL?
     private var undoDocuments: [ShotsDocument] = []
     private var redoDocuments: [ShotsDocument] = []
     @ObservationIgnored private var lastEdit: (key: ShotsCoalescingKey, time: ContinuousClock.Instant)?
@@ -148,13 +148,25 @@ final class ShotsStore {
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
         try beforeCommit()
         let hasSceneMutation = commands.contains { command in
-            if case .setPrompt = command { return false }
-            return true
+            switch command {
+            case .setPrompt, .setReference: false
+            default: true
+            }
         }
         if hasSceneMutation {
+            // Compare mixed batches against the original with just the explicit reference edits applied.
+            // A reference for a newly added shot has no counterpart in the original.
+            var revisionBaseline = before
+            for case let .setReference(id, reference) in commands {
+                try? ShotsCommandApplication.apply(
+                    .setReference(id, reference),
+                    to: &revisionBaseline,
+                    catalog: catalog
+                )
+            }
             for index in candidate.scenes.indices {
                 let scene = candidate.scenes[index]
-                if let previous = before.scenes.first(where: { $0.id == scene.id }) {
+                if let previous = revisionBaseline.scenes.first(where: { $0.id == scene.id }) {
                     if previous != scene { candidate.scenes[index].revision = previous.revision + 1 }
                 } else {
                     candidate.scenes[index].revision += 1
@@ -273,7 +285,7 @@ final class ShotsStore {
 enum ShotsCoalescingKey: Equatable {
     case placement(EntityID), formation(EntityID), label(EntityID), entityName(EntityID), lighting(SceneID)
     case frames(ShotID), editFrames(ShotID), canvas(ShotID), notes(ShotID), cameraRig(ShotID)
-    case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID), dialogue(ShotID)
+    case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID), reference(ShotID), dialogue(ShotID)
     case actorMark(ShotID, EntityID, MarkID), cameraMark(ShotID, MarkID)
 }
 
@@ -289,6 +301,7 @@ extension ShotsCommand {
         case let .setEditFrameCount(id, _): .editFrames(id)
         case let .setCanvas(id, _): .canvas(id)
         case let .setNotes(id, _): .notes(id)
+        case let .setReference(id, _): .reference(id)
         case let .setDialogue(id, _): .dialogue(id)
         case let .setCameraRig(id, _, _, _): .cameraRig(id)
         case let .updateActorMark(shot, entity, mark): .actorMark(shot, entity, mark.id)

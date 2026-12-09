@@ -6,20 +6,24 @@ import Foundation
 
 public struct SetPiece: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case block, plinth, dais, stairs, table, bench, throne, wall, parapet, arch, column
+        case block, plinth, dais, stairs, table, bench, throne, wall, curvedWall, crenellatedWall, parapet, arch, column
     }
 
     public var kind: Kind
-    /// Width along the piece's own X, height, and depth along its Z, in metres at scale 1. Its front faces −Z.
+    /// Width along the piece's own X, height, and depth along its Z, in metres at scale 1.
+    /// For a curved wall X measures centre-line length and Z measures thickness.
     public var size: Vec3
+    /// Bend of a curved wall along its centre line, in radians from 0 to π.
+    public var wallSweep: Double
     public var steps: Int // dais: steps down its front; stairs: steps in the flight; otherwise unused
     /// True when the plate already shows this piece. It then hides stand-ins behind it, and guides over the plate
     /// show the plate there. False for a piece the plate lacks, which is drawn as a grey box.
     public var inPlate: Bool
 
-    public init(kind: Kind, size: Vec3, steps: Int, inPlate: Bool) {
+    public init(kind: Kind, size: Vec3, steps: Int, inPlate: Bool, wallSweep: Double? = nil) {
         self.kind = kind
         self.size = size
+        self.wallSweep = wallSweep ?? (kind == .curvedWall ? .pi / 2 : 0)
         self.steps = steps
         self.inPlate = inPlate
     }
@@ -32,7 +36,8 @@ public struct SetPiece: Codable, Sendable, Equatable {
             kind: kind,
             size: c.value("size", standard.size),
             steps: c.value("steps", standard.steps),
-            inPlate: c.value("inPlate", false)
+            inPlate: c.value("inPlate", false),
+            wallSweep: c.optional("wallSweep")
         )
     }
 
@@ -46,7 +51,7 @@ public struct SetPiece: Codable, Sendable, Equatable {
         case .table: (Vec3(3.2, 0.78, 0.95), 0)
         case .bench: (Vec3(1.8, 0.46, 0.4), 0)
         case .throne: (Vec3(1.2, 2.3, 1.1), 0)
-        case .wall: (Vec3(4, 3, 0.4), 0)
+        case .wall, .curvedWall, .crenellatedWall: (Vec3(4, 3, 0.4), 0)
         case .parapet: (Vec3(4, 1.1, 0.6), 0)
         case .arch: (Vec3(3, 4, 0.8), 0)
         case .column: (Vec3(0.7, 4, 0.7), 0)
@@ -63,7 +68,7 @@ public struct SetPiece: Codable, Sendable, Equatable {
     public var isWalkable: Bool {
         switch kind {
         case .block, .plinth, .dais, .stairs: true
-        case .table, .bench, .throne, .wall, .parapet, .arch, .column: false
+        case .table, .bench, .throne, .wall, .curvedWall, .crenellatedWall, .parapet, .arch, .column: false
         }
     }
 
@@ -72,6 +77,8 @@ public struct SetPiece: Codable, Sendable, Equatable {
         var list = PartList(width: max(size.x, 0.02), height: max(size.y, 0.02), depth: max(size.z, 0.02))
         switch kind {
         case .block, .plinth, .wall: list.box("body", Vec3(list.width, list.height, list.depth), y: 0)
+        case .curvedWall: list.curvedWall(sweep: wallSweep)
+        case .crenellatedWall: list.crenellatedWall()
         case .column: list.column()
         case .dais: list.dais(steps: max(steps, 0))
         case .stairs: list.stairs(steps: max(steps, 1))
@@ -93,11 +100,41 @@ private struct PartList {
     let width: Double, height: Double, depth: Double
     var parts: [PartSpec] = []
 
-    mutating func box(_ id: String, _ size: Vec3, x: Double = 0, y: Double, z: Double = 0) {
+    mutating func box(_ id: String, _ size: Vec3, x: Double = 0, y: Double, z: Double = 0, yaw: Double = 0) {
         parts.append(PartSpec(
-            id: id, shape: .box(size: size), position: Vec3(x, y + size.y / 2, z), rotation: .zero,
+            id: id, shape: .box(size: size), position: Vec3(x, y + size.y / 2, z), rotation: Vec3(0, yaw, 0),
             color: SetPiece.grey
         ))
+    }
+
+    /// The centre line bends back toward +Z from the midpoint. Adjacent boxes meet across their full thickness.
+    mutating func curvedWall(sweep: Double) {
+        guard (0 ... Double.pi).contains(sweep), sweep > 1e-9 else {
+            box("wall-0", Vec3(width, height, depth), y: 0)
+            return
+        }
+        let count = Int(ceil(sweep / (.pi / 24)))
+        let turn = sweep / Double(count)
+        let length = width / Double(count)
+        let segmentWidth = (2 * length / turn + depth) * tan(turn / 2)
+        for index in 0 ..< count {
+            let distance = (Double(index) + 0.5) * length - width / 2
+            let angle = (Double(index) + 0.5) * turn - sweep / 2
+            let x = angle == 0 ? distance : distance * (sin(angle) / angle)
+            box("wall-\(index)", Vec3(segmentWidth, height, depth), x: x, y: 0, z: x * tan(angle / 2), yaw: -angle)
+        }
+    }
+
+    /// The crown fits within the authored height. A gap alternates with each merlon.
+    mutating func crenellatedWall() {
+        let crown = min(height / 4, 0.6)
+        let count = Int(max(2, min(width / 1.5, 40)))
+        let period = width / Double(count)
+        box("body", Vec3(width, height - crown, depth), y: 0)
+        for index in 0 ..< count {
+            let x = (Double(index) + 0.5) * period - width / 2
+            box("crown-\(index)", Vec3(period / 2, crown, depth), x: x, y: height - crown)
+        }
     }
 
     mutating func column() {
@@ -204,6 +241,8 @@ enum StudioAssets {
         case .bench: ("Bench", "a bench")
         case .throne: ("Throne", "a throne")
         case .wall: ("Wall", "a wall")
+        case .curvedWall: ("Curved wall", "a curved wall")
+        case .crenellatedWall: ("Crenellated wall", "a crenellated wall")
         case .parapet: ("Parapet", "a battlement parapet")
         case .arch: ("Arch", "an archway")
         case .column: ("Column", "a column")
@@ -218,26 +257,22 @@ enum StudioAssets {
 /// The tops of the walkable set pieces in a scene: where the floor is higher than the ground.
 struct SetSurfaces: Sendable {
     private struct Slab: Sendable {
-        var origin: Vec3, cosine: Double, sine: Double, scale: Double
         var centre: Vec3, half: Vec3
+        var cosine: Double, sine: Double
         var walkable: Bool
         var entityID: EntityID
-        var partID: String
 
-        /// The point in the slab's own frame, or nil when it is outside the slab's footprint.
-        func local(x: Double, z: Double) -> (x: Double, z: Double)? {
-            let dx = x - origin.x, dz = z - origin.z
-            let lx = (dx * cosine - dz * sine) / scale - centre.x
-            let lz = (dx * sine + dz * cosine) / scale - centre.z
-            return abs(lx) <= half.x && abs(lz) <= half.z ? (lx, lz) : nil
+        func contains(x: Double, z: Double) -> Bool {
+            let dx = x - centre.x, dz = z - centre.z
+            return abs(dx * cosine - dz * sine) <= half.x && abs(dx * sine + dz * cosine) <= half.z
         }
 
         var top: Double {
-            origin.y + (centre.y + half.y) * scale
+            centre.y + half.y
         }
 
         var bottom: Double {
-            origin.y + (centre.y - half.y) * scale
+            centre.y - half.y
         }
     }
 
@@ -247,12 +282,14 @@ struct SetSurfaces: Sendable {
         slabs = entities.flatMap { entity -> [Slab] in
             guard let piece = entity.setPiece else { return [] }
             let placement = entity.placement
+            let scale = max(placement.scale, 1e-6)
+            let rotation = Quat.yaw(placement.heading)
             return piece.parts().compactMap { part in
                 guard case let .box(size) = part.shape else { return nil }
                 return Slab(
-                    origin: placement.position, cosine: cos(placement.heading), sine: sin(placement.heading),
-                    scale: max(placement.scale, 1e-6), centre: part.position, half: size * 0.5,
-                    walkable: piece.isWalkable, entityID: entity.id, partID: part.id
+                    centre: placement.position + rotation.rotate(part.position * scale), half: size * (scale / 2),
+                    cosine: cos(placement.heading + part.rotation.y), sine: sin(placement.heading + part.rotation.y),
+                    walkable: piece.isWalkable, entityID: entity.id
                 )
             }
         }
@@ -265,14 +302,14 @@ struct SetSurfaces: Sendable {
     /// The height of the floor at a point: the highest walkable top there, or the ground.
     func floor(x: Double, z: Double) -> Double {
         slabs.reduce(0) { height, slab in
-            slab.walkable && slab.local(x: x, z: z) != nil ? max(height, slab.top) : height
+            slab.walkable && slab.contains(x: x, z: z) ? max(height, slab.top) : height
         }
     }
 
     /// The walkable piece whose top is the floor at a point, and that top's height; nil on the ground.
     func support(x: Double, z: Double) -> (entityID: EntityID, top: Double)? {
         var best: (entityID: EntityID, top: Double)?
-        for slab in slabs where slab.walkable && slab.local(x: x, z: z) != nil && slab.top > (best?.top ?? 0) {
+        for slab in slabs where slab.walkable && slab.contains(x: x, z: z) && slab.top > (best?.top ?? 0) {
             best = (slab.entityID, slab.top)
         }
         return best
@@ -282,7 +319,23 @@ struct SetSurfaces: Sendable {
     /// rises above the feet and starts below head height (an arch's lintel overhead is not in the way).
     func blocker(x: Double, y: Double, z: Double) -> EntityID? {
         slabs.first { slab in
-            !slab.walkable && slab.local(x: x, z: z) != nil && slab.top > y + 0.3 && slab.bottom < y + 1.5
+            !slab.walkable && slab.contains(x: x, z: z) && slab.top > y + 0.3 && slab.bottom < y + 1.5
         }?.entityID
+    }
+}
+
+extension SetPiece {
+    /// The surfaces an explicit “on” mark can use, each with its size: a wall panel or merlon's actual top,
+    /// including its yaw, or the piece's whole top.
+    func tops() -> [(Mat4, Vec3)] {
+        guard kind == .curvedWall || kind == .crenellatedWall else {
+            return [(.translation(Vec3(0, size.y, 0)), size)]
+        }
+        return parts().compactMap { part in
+            guard case let .box(box) = part.shape else { return nil }
+            let top = part.position + Vec3(0, box.y / 2, 0)
+            guard abs(top.y - size.y) < 1e-9 else { return nil }
+            return (.node(top, part.rotation), box)
+        }
     }
 }

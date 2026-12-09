@@ -25,6 +25,9 @@ enum ShotsCommandApplication {
             try document.scenes[sceneIndex(id, in: document)].name = name
         case let .moveShot(id, offset):
             try moveShot(id, by: offset, in: &document)
+        case let .deleteShot(id):
+            let index = try shotIndex(id, in: document)
+            document.scenes[index.scene].shots.remove(at: index.shot)
         case let .deleteScene(id):
             try document.scenes.remove(at: sceneIndex(id, in: document))
         case let .importScenes(scenes):
@@ -86,9 +89,6 @@ enum ShotsCommandApplication {
             try duplicateShot(id, as: newID, in: &document)
         case let .renameShot(id, name):
             try editShot(id, in: &document) { $0.name = name }
-        case let .deleteShot(id):
-            let index = try shotIndex(id, in: document)
-            document.scenes[index.scene].shots.remove(at: index.shot)
         case let .setFrameCount(id, count):
             try editShot(id, in: &document) {
                 $0.frameCount = FrameGrid.snap(count)
@@ -104,6 +104,8 @@ enum ShotsCommandApplication {
             try editShot(id, in: &document) { $0.guideFrames = Array(Set(frames)).sorted() }
         case let .setNotes(id, notes):
             try editShot(id, in: &document) { $0.notes = notes }
+        case let .setReference(id, reference):
+            try editShot(id, in: &document) { $0.reference = reference }
         case let .setPrompt(id, prompt):
             try editShot(id, in: &document) { $0.prompt = prompt }
         case let .setShotReferenceAssets(id, slugs):

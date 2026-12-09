@@ -250,9 +250,22 @@ struct ShotsSetPieceFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Set piece").font(.headline).accessibilityAddTraits(.isHeader)
-            size("Width (m)", \.x, "How wide it is, left to right as it faces you, in metres.")
+            size(
+                "Width (m)",
+                \.x,
+                piece.kind == .curvedWall
+                    ? "Length along the wall’s centre line, in metres."
+                    : "How wide it is, left to right as it faces you, in metres."
+            )
             size("Height (m)", \.y, "How tall it is, in metres. People stand on a dais, steps, a plinth or a block.")
             size("Depth (m)", \.z, "How deep it is, front to back, in metres.")
+            if piece.kind == .curvedWall {
+                ShotsNumberField(title: "Curve (°)", value: Binding(get: { piece.wallSweep * 180 / .pi }, set: {
+                    var changed = piece
+                    changed.wallSweep = $0 * .pi / 180
+                    store.run(.setSetPiece(entity.id, changed), coalescing: true)
+                }), range: 0 ... 180, explanation: "Bend the wall along its width. Zero makes a straight wall.")
+            }
             if piece.kind == .dais || piece.kind == .stairs {
                 Stepper("Steps: \(piece.steps)", value: Binding(get: { piece.steps }, set: { steps in
                     var changed = piece
