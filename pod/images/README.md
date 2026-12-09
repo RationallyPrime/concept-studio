@@ -1,48 +1,27 @@
 # images
 
-Current release: `ghcr.io/rationallyprime/concept-captioner-pod-{base,aitoolkit,ltx,musubi}:v0.3.16-20261025`
-and the trainers’ `-captioning` tags. All seven are published and resolve anonymously. This release
-includes the v2 model/trainer table, Krea 2 AI Toolkit regularisation and Turbo sampling, comparison
-checkpoint selection within the chosen published run, and optional key-only SSH with rsync.
-The [release receipt](releases/v0.3.16-20261025.json) records the exact source archive, immutable
-runtime parents, registry and built-image identities, compressed sizes and per-image checks.
+Current release: `ghcr.io/rationallyprime/concept-captioner-pod-{base,aitoolkit,ltx,musubi}:v0.3.17-20261026`
+and the trainers’ `-captioning` tags. All seven are published and resolve anonymously. Each is the
+v0.3.16 image of the same name with one patch layer (about 21 KB) carrying two files from `461bb37`:
+`generate_results.py`, whose AI Toolkit comparisons now build the model in the trainer's dtype (Krea 2's
+report failed in the VAE decode with bf16 latents against an fp16 VAE), and the model table, whose
+Krea 2 download note no longer names a trainer. No other image input changed since v0.3.16's source.
+The [release receipt](releases/v0.3.17-20261026.json) records the parents by digest, the file hashes,
+the patch Dockerfile and the checks.
 
-| tag | index digest | compressed download |
-| --- | --- | --- |
-| `base:v0.3.16-20261025` | `sha256:af31df3726d03fb0d5cc59601e2f9e4e03ff25621296a0bddb9eb1db6b1a6680` | 3.57 GB |
-| `aitoolkit:v0.3.16-20261025` | `sha256:2719eb7eafc854dbd51ffb583ed9eeb008fcde9efe2866021156188474e687d1` | 7.79 GB |
-| `ltx:v0.3.16-20261025` | `sha256:ebf143f9a4540e174fef75d81ca6486d695da7cad4cab85ba0acbdfc2d244ab7` | 7.54 GB |
-| `musubi:v0.3.16-20261025` | `sha256:fc2e31dbbec7369641b3ddaf619961b179fb5f47ca5682d6e13839ea40844248` | 6.98 GB |
-| `aitoolkit:v0.3.16-20261025-captioning` | `sha256:97c8d6d75c9f9054c0fb2f83a39c22d034a0d66c41308b1b1fc3033693ec89d0` | 14.73 GB |
-| `ltx:v0.3.16-20261025-captioning` | `sha256:b5443ab0422cdbce3ad6ac916b4692fd5bdef767f81a575b7565eb8ee00071dc` | 14.48 GB |
-| `musubi:v0.3.16-20261025-captioning` | `sha256:fc67ebcaf2e7142e09e3ce8e766b6cb42f2573daa728bafdbce4997ed007ab76` | 13.92 GB |
+| tag | index digest |
+| --- | --- |
+| `base:v0.3.17-20261026` | `sha256:442a4771332f78ddc6fca9c0c7503b9430ac94fef9837c6d1ba2eb0abd1d9074` |
+| `aitoolkit:v0.3.17-20261026` | `sha256:443429ca297689d0d59e85ea126fcc2c7c9913394a17c7bae75128e087ae23b3` |
+| `ltx:v0.3.17-20261026` | `sha256:40494408c6fe1e62c1c2e59468bd11405f9233280b04a8ba3c07dc804320d5e6` |
+| `musubi:v0.3.17-20261026` | `sha256:ff304cef3e9a5c02a9da2ce7fcc35358a125a5c181b1f7bd3dd84c6469b177ac` |
+| `aitoolkit:v0.3.17-20261026-captioning` | `sha256:262f5aaa2128858b4e1c4c62122a3330e9762cf685ae575aafa5f439d0290c44` |
+| `ltx:v0.3.17-20261026-captioning` | `sha256:0f1e556975f29e8416054fe644e013ea5bb680cb0bd22d4f3327a05df4f87837` |
+| `musubi:v0.3.17-20261026-captioning` | `sha256:00341e96d97013c60fb784623ff5944626e6ba827778f3e91fa389782d2d4cee` |
 
-The base was built from an exact archive of `86561c47b74d225b656850f1cb996e22b40dce81`.
-The six runtime variants replace the complete agent environment, source packages and shared
-program trees on digest-pinned v0.3.14 parents. Their Python GPU packages, trainer, CUDA,
-SeedVR2 and vLLM inputs are inherited unchanged; AI Toolkit additionally receives patch `0004`
-for Krea 2 Turbo sampling and restoration of training weights. All variants install OpenSSH
-and rsync, carry the fresh entrypoint, and omit baked SSH private host keys. Every inherited
-parent layer was verified byte for byte. The replacement adds about 189 MB compressed per
-runtime variant; the earlier agent layer remains underneath the deleted and replaced files.
-
-All seven real containers passed CPU checks for bearer authentication, workspace storage,
-exact service availability, current Hugging Face token precedence and redaction, and the installed
-v2 table’s 25 unique models and Krea pairing settings. The AI Toolkit variants contain the exact
-reviewed Turbo patch; all three captioning variants passed the **24-flag vLLM check**.
-Each image also passed actual SSH and bidirectional rsync checks from the cx53 host to its
-local container: no key means no SSH listener, the configured key logs in, a wrong key fails,
-the server offers only `publickey`, three files round-trip with matching SHA-256 hashes, and
-an unchanged checksum dry run transfers nothing. These checks used CPU containers on builder
-loopback ports. GPU training, generation, publication and RunPod-to-Mac transfer acceptance
-for this release are left to the owner’s live run; the historical measurements below retain
-their original image tags.
-
-The task registry login was removed after publication. Preexisting containers and images were
-preserved, no image or build cache was pruned, and no RunPod resources or GPUs were used.
-The earlier v0.3.15 publication stopped after four tags when review found checkpoint selection
-and report-budget defects. Those four tags remain untouched; the receipt records their digests
-and the reason for completing the repaired seven-image set under v0.3.16.
+Compressed downloads are v0.3.16's below plus the patch layer. Checks: every image carries both files
+with the source hashes and loads the table; the pinned toolkit in the AI Toolkit image gives the VAE
+fp16 without the train dtype and bf16 with it. Not yet covered: a GPU render of the Krea 2 comparison.
 
 ## Combined H3 production image (P6, unpublished)
 
@@ -158,6 +137,51 @@ huggingface.co as the operator. Model access and use are subject to the publishe
   and placing pointers in the original repositories remain owner acceptance steps.
 
 ## Earlier releases
+
+Previous release: `ghcr.io/rationallyprime/concept-captioner-pod-{base,aitoolkit,ltx,musubi}:v0.3.16-20261025`
+and the trainers’ `-captioning` tags. All seven are published and resolve anonymously. This release
+includes the v2 model/trainer table, Krea 2 AI Toolkit regularisation and Turbo sampling, comparison
+checkpoint selection within the chosen published run, and optional key-only SSH with rsync.
+The [release receipt](releases/v0.3.16-20261025.json) records the exact source archive, immutable
+runtime parents, registry and built-image identities, compressed sizes and per-image checks.
+
+| tag | index digest | compressed download |
+| --- | --- | --- |
+| `base:v0.3.16-20261025` | `sha256:af31df3726d03fb0d5cc59601e2f9e4e03ff25621296a0bddb9eb1db6b1a6680` | 3.57 GB |
+| `aitoolkit:v0.3.16-20261025` | `sha256:2719eb7eafc854dbd51ffb583ed9eeb008fcde9efe2866021156188474e687d1` | 7.79 GB |
+| `ltx:v0.3.16-20261025` | `sha256:ebf143f9a4540e174fef75d81ca6486d695da7cad4cab85ba0acbdfc2d244ab7` | 7.54 GB |
+| `musubi:v0.3.16-20261025` | `sha256:fc2e31dbbec7369641b3ddaf619961b179fb5f47ca5682d6e13839ea40844248` | 6.98 GB |
+| `aitoolkit:v0.3.16-20261025-captioning` | `sha256:97c8d6d75c9f9054c0fb2f83a39c22d034a0d66c41308b1b1fc3033693ec89d0` | 14.73 GB |
+| `ltx:v0.3.16-20261025-captioning` | `sha256:b5443ab0422cdbce3ad6ac916b4692fd5bdef767f81a575b7565eb8ee00071dc` | 14.48 GB |
+| `musubi:v0.3.16-20261025-captioning` | `sha256:fc67ebcaf2e7142e09e3ce8e766b6cb42f2573daa728bafdbce4997ed007ab76` | 13.92 GB |
+
+The base was built from an exact archive of `86561c47b74d225b656850f1cb996e22b40dce81`.
+The six runtime variants replace the complete agent environment, source packages and shared
+program trees on digest-pinned v0.3.14 parents. Their Python GPU packages, trainer, CUDA,
+SeedVR2 and vLLM inputs are inherited unchanged; AI Toolkit additionally receives patch `0004`
+for Krea 2 Turbo sampling and restoration of training weights. All variants install OpenSSH
+and rsync, carry the fresh entrypoint, and omit baked SSH private host keys. Every inherited
+parent layer was verified byte for byte. The replacement adds about 189 MB compressed per
+runtime variant; the earlier agent layer remains underneath the deleted and replaced files.
+
+All seven real containers passed CPU checks for bearer authentication, workspace storage,
+exact service availability, current Hugging Face token precedence and redaction, and the installed
+v2 table’s 25 unique models and Krea pairing settings. The AI Toolkit variants contain the exact
+reviewed Turbo patch; all three captioning variants passed the **24-flag vLLM check**.
+Each image also passed actual SSH and bidirectional rsync checks from the cx53 host to its
+local container: no key means no SSH listener, the configured key logs in, a wrong key fails,
+the server offers only `publickey`, three files round-trip with matching SHA-256 hashes, and
+an unchanged checksum dry run transfers nothing. These checks used CPU containers on builder
+loopback ports. GPU training, generation, publication and RunPod-to-Mac transfer acceptance
+for this release are left to the owner’s live run; the historical measurements below retain
+their original image tags.
+
+The task registry login was removed after publication. Preexisting containers and images were
+preserved, no image or build cache was pruned, and no RunPod resources or GPUs were used.
+The earlier v0.3.15 publication stopped after four tags when review found checkpoint selection
+and report-budget defects. Those four tags remain untouched; the receipt records their digests
+and the reason for completing the repaired seven-image set under v0.3.16.
+
 
 These entries preserve each release’s build and acceptance record.
 
