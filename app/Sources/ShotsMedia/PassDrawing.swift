@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 
 /// The passes drawn in 2D from evaluated frames: pose skeletons and layout boxes (CONTRACTS section 8.3).
 enum PassDrawing {
+    static let formationPoseMinimumHeight = 32.0
+
     /// OpenPose's COCO-18 colours, in keypoint order. Limb i takes colour i too.
     static let openPoseColors: [(Int, Int, Int)] = [
         (255, 0, 0), (255, 85, 0), (255, 170, 0), (255, 255, 0), (170, 255, 0), (85, 255, 0), (0, 255, 0),
@@ -41,8 +43,8 @@ enum PassDrawing {
         // A set piece or prop in front hides what is behind it, so the control never asks for a leg in front of
         // the table it stands behind.
         let sight = SightLines(frame: frame)
-        let bodies = frame.entities.map { entity in
-            Dictionary(entity.keypoints.map { ($0.name, $0.position) }, uniquingKeysWith: { first, _ in first })
+        let bodies = poseKeypoints(in: frame).map { keypoints in
+            Dictionary(keypoints.map { ($0.name, $0.position) }, uniquingKeysWith: { first, _ in first })
         }
         let people = bodies.map { body in
             body.filter { !sight.isHidden($0.value) }.compactMapValues { frame.camera.project($0, size: size) }
@@ -104,15 +106,35 @@ enum PassDrawing {
         }
     }
 
+    private static func poseKeypoints(in frame: SceneFrame) -> [[Keypoint]] {
+        frame.entities.flatMap { entity -> [[Keypoint]] in
+            var groups = entity.formationPoses.compactMap { member in
+                isLargeEnough(member.bounds, in: frame) ? member.keypoints : nil
+            }
+            if !entity.keypoints.isEmpty,
+               entity.formationID == nil || isLargeEnough(entity.bounds, in: frame) {
+                groups.append(entity.keypoints)
+            }
+            return groups
+        }
+    }
+
+    private static func isLargeEnough(_ bounds: Box3, in frame: SceneFrame) -> Bool {
+        let height = projectedBounds(bounds, camera: frame.camera, size: frame.canvas.pixelSize)?.height ?? 0
+        return height >= formationPoseMinimumHeight
+    }
+
     /// On white, one filled box per actor covering its projected bounds, in entity order. The colour is the label's,
-    /// or else the palette's in actor order.
+    /// or else the palette's in actor order. Named members draw over the formation they currently occupy.
     static func drawLayout(_ frame: SceneFrame, in context: CGContext) {
         let size = frame.canvas.pixelSize
         context.setShouldAntialias(false)
         context.setFillColor(color((255, 255, 255)))
         context.fill(CGRect(x: 0, y: 0, width: size.width, height: size.height))
         let staged = StagingAnalysis.characters(in: frame)
-        for (index, entity) in frame.entities.filter(\.isActor).enumerated() {
+        let actors = Array(frame.entities.filter(\.isActor).enumerated())
+        let layers = actors.filter { $0.element.formationID == nil } + actors.filter { $0.element.formationID != nil }
+        for (index, entity) in layers {
             guard let box = layoutRect(of: entity, staged: staged[index], camera: frame.camera, size: size)
             else { continue }
             if let label = entity.label {
@@ -134,14 +156,12 @@ enum PassDrawing {
     static func layoutRect(
         of entity: EntityFrame, staged: StagedCharacter, camera: CameraFrame, size: PixelSize
     ) -> CGRect? {
-        guard let full = projectedBounds(entity.bounds, camera: camera, size: size) else { return nil }
-        guard case .hidden = staged.cut else { return full }
-        guard staged.isVisible, let seen = staged.box else { return nil }
-        let rows = CGRect(
-            x: full.minX, y: seen.y * Double(size.height), width: full.width, height: seen.height * Double(size.height)
-        )
-        let cut = full.intersection(rows)
-        return cut.isNull || cut.isEmpty ? nil : cut
+        guard entity.isFormation else {
+            return staged.layoutRect(bounds: entity.bounds, camera: camera, size: size).map(cgRect)
+        }
+        guard let box = staged.box else { return nil }
+        let width = Double(size.width), height = Double(size.height)
+        return CGRect(x: box.x * width, y: box.y * height, width: box.width * width, height: box.height * height)
     }
 
     static func mix(_ a: Vec3, _ b: Vec3, _ t: Double) -> Vec3 {
@@ -152,38 +172,12 @@ enum PassDrawing {
         Point2(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
     }
 
-    /// The pixel rectangle covering a box's visible part, clipped to the canvas; nil when nothing is left. Edges that
-    /// cross the camera's near plane are cut there, so a box reaching behind the camera still covers all it shows.
     static func projectedBounds(_ box: Box3, camera: CameraFrame, size: PixelSize) -> CGRect? {
-        let view = camera.viewMatrix(), near = CameraFrame.near
-        // Corner i takes max x, y or z where bit 0, 1 or 2 is set; edges join corners one bit apart.
-        let corners = (0 ..< 8).map { index in
-            view.transform(Vec3(
-                index & 1 == 0 ? box.min.x : box.max.x,
-                index & 2 == 0 ? box.min.y : box.max.y,
-                index & 4 == 0 ? box.min.z : box.max.z
-            ))
-        }
-        // In camera space the view runs down −Z, so a point's depth is −z.
-        var visible = corners.filter { -$0.z >= near }
-        for index in 0 ..< 8 {
-            for bit in [1, 2, 4] where index & bit == 0 {
-                let from = corners[index], to = corners[index | bit]
-                guard (-from.z >= near) != (-to.z >= near) else { continue }
-                let t = (near + from.z) / (from.z - to.z)
-                visible.append(Vec3(
-                    from.x + t * (to.x - from.x), from.y + t * (to.y - from.y), from.z + t * (to.z - from.z)
-                ))
-            }
-        }
-        let toWorld = view.inverse
-        let pixels = visible.compactMap { camera.project(toWorld.transform($0), size: size) }
-        guard let minX = pixels.map(\.x).min(), let maxX = pixels.map(\.x).max(),
-              let minY = pixels.map(\.y).min(), let maxY = pixels.map(\.y).max()
-        else { return nil }
-        let clipped = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-            .intersection(CGRect(x: 0, y: 0, width: size.width, height: size.height))
-        return clipped.isNull || clipped.isEmpty ? nil : clipped
+        box.projectedRect(camera: camera, size: size).map(cgRect)
+    }
+
+    private static func cgRect(_ rect: PlateFit.Rect) -> CGRect {
+        CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     }
 
     static func pose(_ frame: SceneFrame, into buffer: CVPixelBuffer) throws {

@@ -42,7 +42,8 @@ private struct SceneChecker {
     }
 
     func problems() -> [ShotsProblem] {
-        entityProblems() + attachmentCycles() + takeProblems() + plateProblems() + scene.shots.flatMap(shotProblems)
+        entityProblems() + scene.formationProblems(catalog: catalog) + attachmentCycles() + takeProblems()
+            + plateProblems() + scene.shots.flatMap(shotProblems)
     }
 
     // MARK: Plates and set pieces
