@@ -38,7 +38,11 @@ extension StudioSession {
     func newProductionShot(in sceneID: SceneID) {
         guard let store = sceneShots, store.currentSceneID == sceneID, !store.isReadOnly else { return }
         do {
-            let shotID = try store.createShot(in: sceneID)
+            let shotID = store.newID("shot")
+            try store.perform([
+                .addShot(sceneID, id: shotID, name: "New shot", cameraMarkID: store.newID("camera")),
+                .setCanvas(shotID, .portrait9x16),
+            ])
             openScene(sceneID, shotID: shotID)
         } catch { errorMessage = Self.describe(error) }
     }

@@ -34,8 +34,8 @@ struct ShotRenderEstimate {
     ) -> Self? {
         let intervals = takes.compactMap { take -> Double? in
             guard take.execution.state == .done, take.execution.podID == podID,
-                  take.sceneRevision == sceneRevision, take.request.recipeID == plan.recipeID,
-                  take.request.routes == plan.routes, let start = take.execution.remoteStartedAt,
+                  take.sceneRevision == sceneRevision, take.request.routes == plan.routes,
+                  let start = take.execution.remoteStartedAt,
                   let finish = take.execution.remoteFinishedAt, start >= leaseStart, finish > start,
                   var draft = try? plan.request(
                       for: shot,
@@ -60,17 +60,16 @@ struct ShotRenderEstimate {
                   expected == submitted else { return nil }
             return finish.timeIntervalSince(start)
         }
-        return measured(intervals: intervals, count: plan.takeCount, rate: rate)
+        return measured(intervals: intervals, rate: rate)
     }
 
-    static func measured(intervals: [Double], count: Int, rate: Double) -> Self? {
+    static func measured(intervals: [Double], rate: Double) -> Self? {
         guard let low = intervals.min(), let high = intervals.max(), low > 0, high.isFinite,
               rate.isFinite, rate > 0 else { return nil }
-        let count = Double(count)
         return Self(
             samples: intervals.count,
-            seconds: (low * count) ... (high * count),
-            dollars: (low * count * rate / 3600) ... (high * count * rate / 3600)
+            seconds: low ... high,
+            dollars: (low * rate / 3600) ... (high * rate / 3600)
         )
     }
 
@@ -91,7 +90,7 @@ struct ShotRenderEstimate {
     }
 
     var description: String {
-        description(for: "this batch", sample: samples == 1 ? "take" : "takes")
+        description(for: "this take", sample: samples == 1 ? "take" : "takes")
     }
 
     func description(for work: String, sample: String) -> String {

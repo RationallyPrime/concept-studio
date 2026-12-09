@@ -32,7 +32,7 @@ struct ShotInputReplayTests {
             method: .reference,
             setPath: ComputeJobRequest.relative(file, within: root)
         )
-        var plan = ShotPlan(recipeID: .clip, routes: [route])
+        var plan = ShotPlan(routes: [route])
         let context = try project.renderContext(scene: scene, shot: scene.shots[0], plan: plan)
         #expect(context.references?.allValidNativeTags == ["<Picture 1>", "<Audio 1>", "<Subject 1>"])
         let inputs = try project.freezeRoutes(plan.routes, adapterFolder: { _ in throw CancellationError() })
@@ -122,7 +122,7 @@ struct ShotInputReplayTests {
         #expect(inputs[0].sourceID == "\(adapterID)/chosen/\(name)")
         #expect(inputs[0].checkpointVerified == true)
         let originalID = UUID()
-        let request = try ShotPlan(recipeID: .clip, routes: routes)
+        let request = try ShotPlan(routes: routes)
             .request(for: shot, id: originalID, seed: 114, inputs: inputs, graph: .bundled())
         var original = TakeRecord(
             takeID: originalID,

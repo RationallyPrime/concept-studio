@@ -230,8 +230,7 @@ struct TakeReview: View {
                 }
             HStack(spacing: 6) {
                 Text(title(reel.id)).bold()
-                let recipe = "\(take.request.recipeID.title) v\(take.request.recipeVersion)"
-                Text("· \(recipe) · seed \(String(take.request.seed))").lineLimit(1)
+                Text("· \(take.request.recipeID.title) · seed \(String(take.request.seed))").lineLimit(1)
                 Spacer(minLength: chosen == reel.id ? 64 : 0)
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
                 .padding(.horizontal, 3).padding(.vertical, 9)

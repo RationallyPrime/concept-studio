@@ -93,7 +93,7 @@ struct SceneFinish: Codable, Equatable {
                   end > start else { return nil }
             return end.timeIntervalSince(start)
         }
-        return ShotRenderEstimate.measured(intervals: intervals, count: 1, rate: quote.hourlyRate)
+        return ShotRenderEstimate.measured(intervals: intervals, rate: quote.hourlyRate)
     }
 
     func request(source: String) -> TakeRequest {

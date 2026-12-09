@@ -1,0 +1,159 @@
+import ConceptCore
+import Foundation
+import PrevisCore
+
+enum ShotAspect: CaseIterable, RawRepresentable, Codable {
+    case cinema, landscape, standard, square, portrait, tall
+
+    static let choices: [Self] = [.cinema, .landscape, .standard, .square, .portrait]
+
+    fileprivate var shape: ShotCanvas {
+        switch self {
+        case .cinema: .init(width: 21, height: 9)
+        case .landscape: .init(width: 16, height: 9)
+        case .standard: .init(width: 4, height: 3)
+        case .square: .init(width: 1, height: 1)
+        case .portrait: .init(width: 9, height: 16)
+        case .tall: .init(width: 3, height: 4)
+        }
+    }
+
+    init?(rawValue: String) {
+        guard let aspect = Self.allCases.first(where: { $0.rawValue == rawValue }) else { return nil }
+        self = aspect
+    }
+
+    var rawValue: String {
+        "\(shape.width):\(shape.height)"
+    }
+
+    var ratio: Double {
+        shape.aspect
+    }
+
+    /// The pod names its 1536 × 640 nominal canvas "21:9".
+    fileprivate var podShape: ShotCanvas {
+        self == .cinema ? .init(width: 1536, height: 640) : shape
+    }
+}
+
+struct ShotFrame {
+    private let canvas: ShotCanvas
+    let aspect: ShotAspect?
+    let megapixels: Double
+
+    init(shot: Shot, plan: ShotPlan) {
+        canvas = shot.canvas
+        megapixels = plan.controls[ShotPlan.megapixels.fieldID]?.doubleValue ?? 0.5
+        if let choice = plan.namedAspect, Self.validMegapixels.contains(megapixels),
+           Self.documentCanvas(for: choice, megapixels: megapixels) == shot.canvas {
+            aspect = choice
+        } else {
+            aspect = ShotAspect.allCases.first { abs($0.ratio - shot.canvas.aspect) < 1e-9 }
+        }
+    }
+
+    var title: String {
+        if let aspect { return aspect.rawValue }
+        let shape = reducedShape
+        return "\(shape.width):\(shape.height)"
+    }
+
+    private var reducedShape: ShotCanvas {
+        var a = canvas.width, b = canvas.height
+        while b > 0 {
+            (a, b) = (b, a % b)
+        }
+        let divisor = max(1, a)
+        return .init(width: canvas.width / divisor, height: canvas.height / divisor)
+    }
+
+    private static let validMegapixels = 0.0625 ... 16.0
+
+    func resolution() throws -> ShotCanvas {
+        try resolution(at: megapixels)
+    }
+
+    private func resolution(at megapixels: Double) throws -> ShotCanvas {
+        guard canvas.isValid else { throw StudioError.message("Choose a valid shot canvas.") }
+        guard Self.validMegapixels.contains(megapixels) else { throw StudioError.message("Choose a valid resolution.") }
+        if let aspect { return Self.gridCanvas(aspect.podShape, megapixels: megapixels) }
+        // Saved custom canvases round each continuous axis independently.
+        let height = sqrt(megapixels * 1_000_000 / canvas.aspect)
+        let size = ShotCanvas(width: Self.roundGrid(height * canvas.aspect), height: Self.roundGrid(height))
+        guard [size.width, size.height].allSatisfy({ (256 ... 4096).contains($0) }) else {
+            throw StudioError.message("This canvas and resolution exceed the H3 custom size range.")
+        }
+        return size
+    }
+
+    fileprivate func editedCanvas(aspect choice: ShotAspect?, megapixels: Double) throws -> ShotCanvas {
+        guard Self.validMegapixels.contains(megapixels) else { throw StudioError.message("Choose a valid resolution.") }
+        if let choice { return Self.documentCanvas(for: choice, megapixels: megapixels) }
+        _ = try resolution(at: megapixels)
+        // Without a Setup aspect the document itself must keep the exact ratio, even at a new MP.
+        let shape = reducedShape
+        let unit = ShotCanvas(width: 32 * shape.width, height: 32 * shape.height)
+        let nearest = Int(sqrt(megapixels * 1_000_000 / Double(unit.width * unit.height)).rounded())
+        let minimum = (64 + min(unit.width, unit.height) - 1) / min(unit.width, unit.height)
+        let multiple = min(2048 / max(unit.width, unit.height), max(minimum, nearest))
+        return .init(width: unit.width * multiple, height: unit.height * multiple)
+    }
+
+    private static func documentCanvas(for aspect: ShotAspect, megapixels: Double) -> ShotCanvas {
+        gridCanvas(aspect.podShape, megapixels: megapixels, maximumSide: 2048)
+    }
+
+    private static func roundGrid(_ pixels: Double) -> Int {
+        max(1, Int((pixels / 32).rounded())) * 32
+    }
+
+    /// Mirrors canvas.py grid_canvas, including rounding the long side before deriving the short side.
+    private static func gridCanvas(_ shape: ShotCanvas, megapixels: Double, maximumSide: Int = .max) -> ShotCanvas {
+        let long = Double(max(shape.width, shape.height)), short = Double(min(shape.width, shape.height))
+        let longSide = min(maximumSide, roundGrid(sqrt(megapixels * 1_000_000 * long / short)))
+        let shortSide = roundGrid(Double(longSide) * short / long)
+        return shape.width >= shape.height ? .init(width: longSide, height: shortSide)
+            : .init(width: shortSide, height: longSide)
+    }
+}
+
+extension ShotPlan {
+    @MainActor
+    mutating func setFrame(
+        for shot: Shot, aspect: ShotAspect? = nil, megapixels: Double? = nil, in store: ShotsStore,
+        persist: (ShotPlan) throws -> Void = { _ in }
+    ) throws {
+        let frame = ShotFrame(shot: shot, plan: self)
+        let mp = megapixels ?? frame.megapixels
+        let choice = (aspect ?? frame.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
+        let canvas = try frame.editedCanvas(aspect: choice, megapixels: mp)
+        var updated = self
+        updated.namedAspect = choice
+        updated.controls[Self.megapixels.fieldID] = .double(mp)
+        var persisted = false
+        try store.perform(.setCanvas(shot.id, canvas)) {
+            try persist(updated)
+            persisted = true
+        }
+        // An equal canvas skips the store's commit, but the plan can still have a new MP or aspect.
+        if !persisted { try persist(updated) }
+        self = updated
+    }
+
+    func applyCanvas(_ shot: Shot, to effective: inout H3CockpitGraph.Overrides) throws {
+        guard shot.canvas.isValid else {
+            throw StudioError.message("Choose a valid shot canvas.")
+        }
+        let frame = ShotFrame(shot: shot, plan: self)
+        if let aspect = frame.aspect {
+            effective[.init(node: "18", input: "aspect_ratio")] = .string(aspect.rawValue)
+        } else {
+            let size = try frame.resolution()
+            effective[.init(node: "18", input: "aspect_ratio")] = .string("custom")
+            effective[.init(node: "18", input: "aspect_ratio.width")] = .int(size.width)
+            effective[.init(node: "18", input: "aspect_ratio.height")] = .int(size.height)
+            effective.removeValue(forKey: Self.megapixels)
+        }
+    }
+}

@@ -84,7 +84,7 @@ enum ShotAdvancedSection {
         }
         guard let address = field.address else { return nil }
         switch (address.node, address.input) {
-        case ("49", "preset"), ("35", _): return nil
+        case ("49", "preset"), ("35", _), ("27", _): return nil
         case ("15", "notes"): self = .production
         case ("192", _): self = .references
         case ("102", _), ("71", _): self = .blocking

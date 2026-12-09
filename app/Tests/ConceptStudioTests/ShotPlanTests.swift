@@ -20,14 +20,13 @@ struct ShotPlanTests {
         return shot
     }
 
-    @Test(arguments: [15.0, 15.01, 60])
+    @Test(arguments: [14.99, 15.0, 15.01, 24, 60])
     func durationSelectsRecipeBeforeSnapAndCompilesOneContinuousTake(seconds: Double) throws {
         let shot = shot(seconds: seconds), graph = try ShotPlan.graph()
-        var plan = ShotPlan(recipeID: .suggested(seconds: seconds))
+        var plan = ShotPlan()
         plan.requestedSeconds = seconds
-        #expect(plan.recipeID == (seconds <= 15 ? .clip : .longTake))
-        if seconds == 15 { #expect(ShotRecipe.longTake.accepts(seconds: seconds)) }
         let request = try plan.request(for: shot, id: UUID(), seed: 999, inputs: [], graph: graph)
+        #expect(request.recipeID == (seconds <= 15 ? .clip : .longTake))
         #expect(request.expectedFrameCount == shot.frameCount)
         #expect(request.requestedSeconds == seconds)
         #expect(request.seedPolicy == .independentRandom)
@@ -43,10 +42,12 @@ struct ShotPlanTests {
         #expect(request.graph["127"] == nil)
         #expect(request.graph["86"] == nil)
         if seconds == 60 { #expect(request.beats.count > 1) }
-        if seconds > 15 {
-            plan.recipeID = .clip
-            #expect(throws: StudioError.self) { try plan.beatFrames(for: shot, graph: graph) }
-        }
+        if seconds == 24 { #expect(request.beats.count == 1) }
+        #expect(request.controls["27.continuity.max_window_seconds"]?.doubleValue == 33)
+        #expect(request.controls["27.continuity.overlap_seconds"]?.doubleValue == 3)
+        #expect(request.controls["27.continuity.refine_window_seconds"]?.doubleValue == 15.5)
+        #expect(request.controls["27.continuity.stagger"]?.boolValue == true)
+        #expect(request.controls["27.continuity.freenoise"]?.boolValue == true)
     }
 
     @Test func manualBoxCarriesReviewedAlignmentAndTextRouteThroughNativeFieldParsing() throws {
@@ -54,7 +55,7 @@ struct ShotPlanTests {
         let alignment = "How the reference pictures align with the target video."
         let text = alignment + "\n\nintegrated_multimodal_description: The reader turns.\n\noverall_soundscape: Rain."
         shot.prompt = ShotPrompt(text: text, sceneRevision: 0, writtenBy: "template")
-        let plan = ShotPlan(recipeID: .clip, routes: [ShotRoute(slug: "reader", description: "Red coat.")])
+        let plan = ShotPlan(routes: [ShotRoute(slug: "reader", description: "Red coat.")])
         let request = try plan.request(for: shot, id: UUID(), seed: 12, inputs: [], graph: .bundled())
         #expect(request.reviewedPrompt == text)
         #expect(request.beats.first?.text == alignment + "\nRed coat.\nThe reader turns.\n\noverall_soundscape: Rain.")
@@ -80,16 +81,16 @@ struct ShotPlanTests {
         scene.revision += 1
         let shot = scene.shots[0]
         #expect(plan.shotText(for: shot) == own)
-        let frozen = try await project.freezeTakes(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+        let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
         }
-        #expect(frozen.first?.request.reviewedPrompt == own)
-        #expect(frozen.first?.request.beats.first?.text == own)
+        #expect(frozen.request.reviewedPrompt == own)
+        #expect(frozen.request.beats.first?.text == own)
 
         plan.writtenShot = " \n"
         #expect(plan.shotText(for: shot) == " \n")
         await #expect {
-            try await project.freezeTakes(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
                 throw CancellationError()
             }
         } throws: { $0.localizedDescription == "The Shot field is empty." }
@@ -120,14 +121,15 @@ struct ShotPlanTests {
         try Data(legacy.utf8).write(to: url)
 
         let migrated = try project.plan(sceneID: scene.id, shot: shot)
-        #expect(migrated.version == 2)
+        #expect(migrated.version == ShotPlan.currentVersion)
         #expect(migrated.shotText(for: shot) == text)
         try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
-        #expect(try JSONValue(parsing: Data(contentsOf: url)).objectValue?["version"]?.intValue == 2)
+        #expect(try JSONValue(parsing: Data(contentsOf: url)).objectValue?["version"]?.intValue == ShotPlan
+            .currentVersion)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
         let request = try reopened.request(for: shot, id: UUID(), seed: 41, inputs: [], graph: .bundled())
         #expect(request.reviewedPrompt == text)
-        #expect(request.batchCount == 3 && request.seedPolicy == .fixed)
+        #expect(request.batchCount == 1 && request.seedPolicy == .fixed)
         #expect(request.controls["35.style"]?.stringValue == legacyStyle)
         #expect(request.controls["35.soundscape"]?.stringValue == "A last drop falls.")
         #expect(request.controls["35.music"]?.stringValue == "Quiet cello.")
@@ -139,8 +141,61 @@ struct ShotPlanTests {
         #expect(reopened.shotText(for: shot) == "Fresh blocking.")
     }
 
+    @MainActor @Test func versionTwoLongTakeAtFifteenSecondsKeepsItsGraphAndQueuesOneTake() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Rain")
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 15)
+        scene.shots[0].canvas = ShotCanvas(width: 768, height: 1024)
+        let shot = scene.shots[0]
+        let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let legacy = """
+        {"version":2,"writtenShot":"The rain stops.","recipeID":"longTake","takeCount":3,"requestedSeconds":15,
+        "fixedSeed":41,"routes":[],"branches":["manualPrompts"],"controls":{"27.continuity.max_window_seconds":10,
+        "27.continuity.overlap_seconds":2,"27.continuity.refine_window_seconds":9,"27.continuity.freenoise":false,
+        "27.continuity.stagger":false,"18.aspect_ratio.megapixels":1.25}}
+        """
+        try Data(legacy.utf8).write(to: folder.appendingPathComponent("plan.json"))
+        let plan = try project.plan(sceneID: scene.id, shot: shot)
+        let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
+        let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
+        #expect(request.recipeID == .clip && request.beats.map(\.frameCount) == [181, 181])
+        #expect(request.requiresContinuousMovie)
+        // The complete node graph from d16e152 for this saved plan, with the same run ID and seed.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        #expect(try sha256(encoder.encode(request.graph)) ==
+            "c395018bff4516abcfdf92fb6ec5a0d4939c6039189176feec8fc8cc108f0a34")
+
+        let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
+            throw CancellationError()
+        }
+        let jobs = ComputeJobList()
+        jobs.makeBookmark = { Data($0.path.utf8) }
+        try jobs.enqueueTakes([frozen], sceneID: scene.id, in: project, budget: 1)
+        #expect(jobs.records.map(\.id) == [frozen.id])
+        #expect(frozen.request.batchCount == 1 && frozen.request.seed == 41)
+    }
+
+    @Test func aNewFifteenSecondTakeRequiresTheCompleteMovieAndFrozenClipsKeepTheirDeliveryRule() throws {
+        let shot = shot(seconds: 15)
+        let plan = ShotPlan(branches: [.manualPrompts])
+        let id = UUID()
+        let request = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: .bundled())
+        var take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: 0, request: request, inputs: [])
+        let truncated = TakeMedia(
+            startSeconds: 0, frameCount: 1, frameRateNumerator: 24, frameRateDenominator: 1,
+            durationSeconds: 1.0 / 24, presentationTimes: [0], width: 1024, height: 1024, audioTracks: 0
+        )
+        #expect(request.beats.count == 1 && !take.accepts(truncated))
+        take.request.recipeVersion = 1
+        #expect(take.accepts(truncated))
+    }
+
     @Test func invalidOverlapStopsBeforeCompilingLongGraph() throws {
-        var plan = ShotPlan(recipeID: .longTake)
+        var plan = ShotPlan()
         plan.controls["27.continuity.max_window_seconds"] = .double(5)
         plan.controls["27.continuity.overlap_seconds"] = .double(5)
         #expect(throws: StudioError.self) { try plan.beatFrames(for: shot(seconds: 60), graph: .bundled()) }
@@ -149,13 +204,13 @@ struct ShotPlanTests {
     @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() throws {
         var shot = shot(seconds: 16.5)
         shot.frameCount = 396
-        var plan = ShotPlan(recipeID: .longTake)
+        var plan = ShotPlan()
         plan.controls["27.continuity.max_window_seconds"] = .double(6)
         plan.controls["27.continuity.overlap_seconds"] = .double(3)
         #expect(throws: StudioError.self) { try plan.beatFrames(for: shot, graph: .bundled()) }
     }
 
-    @MainActor @Test func editorPromptFreezesDistinctBatchAndInspectorSurvivesDraftEdits() async throws {
+    @MainActor @Test func editorPromptFreezesOneTakeAndInspectorSurvivesDraftEdits() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -178,39 +233,33 @@ struct ShotPlanTests {
         var plan = try project.plan(sceneID: scene.id, shot: shot)
         #expect(plan.branches.isSuperset(of: [.startFrame, .endFrame]))
         plan.branches.subtract([.startFrame, .endFrame])
-        plan.takeCount = 2
         plan.fixedSeed = 77
         plan.controls["300.sol_tau"] = .double(1.9)
         plan.controls["50.profile"] = .string("96 GB · RTX PRO 6000")
         plan.controls[ShotPlan.steps.fieldID] = .int(12)
         plan.controls["15.next_free"] = .bool(true)
         plan.branches.insert(.gptImage)
-        let records = try await project.freezeTakes(
+        let record = try await project.freezeTake(
             scene: reviewed,
             shot: shot,
             plan: plan,
             catalog: catalog,
             adapterFolder: { _ in throw CancellationError() }
         )
-        #expect(Set(records.map(\.takeID)).count == 2)
-        for record in records {
-            #expect(!record.request.automaticVRAMProfile)
-            #expect(record.request.graph["111"] == nil)
-            #expect(record.request.controls["15.run_name"]?.stringValue == record.takeID.uuidString)
-            #expect(record.request.controls["15.next_free"]?.boolValue == false)
-            #expect(record.request.controls["27.shot_count"]?.intValue == 1)
-            try project.saveTake(record, sceneID: scene.id)
-        }
-        plan.takeCount = 5
+        #expect(!record.request.automaticVRAMProfile)
+        #expect(record.request.graph["111"] == nil)
+        #expect(record.request.controls["15.run_name"]?.stringValue == record.takeID.uuidString)
+        #expect(record.request.controls["15.next_free"]?.boolValue == false)
+        #expect(record.request.controls["27.shot_count"]?.intValue == 1)
+        try project.saveTake(record, sceneID: scene.id)
         plan.fixedSeed = nil
         plan.controls["300.sol_tau"] = .double(0.7)
-        plan.recipeID = .longTake
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root)
         #expect(try reopened.plan(sceneID: scene.id, shot: shot) == plan)
         for receipt in try reopened.takes(sceneID: scene.id, shotID: shot.id) {
             #expect(receipt.request.seed == 77)
-            #expect(receipt.request.batchCount == 2)
+            #expect(receipt.request.batchCount == 1)
             #expect(receipt.request.seedPolicy == .fixed)
             #expect(receipt.request.requestedSeconds == shot.duration)
             #expect(receipt.request.recipeID == .clip)
@@ -222,10 +271,10 @@ struct ShotPlanTests {
         try store.perform(.setFrameCount(shotID, shot.frameCount + 17))
         let edited = try #require(store.currentScene), changedShot = try #require(store.currentShot)
         await #expect(throws: StudioError.self) {
-            try await project.freezeTakes(
+            try await project.freezeTake(
                 scene: edited,
                 shot: changedShot,
-                plan: ShotPlan(recipeID: .clip),
+                plan: ShotPlan(),
                 catalog: catalog,
                 adapterFolder: { _ in throw CancellationError() }
             )
@@ -253,7 +302,7 @@ struct ShotPlanTests {
         var route = ShotRoute(slug: asset.slug, method: .reference, strength: 0.5, buildID: "v1")
         let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
         let shot = shot(seconds: 10)
-        let original = try ShotPlan(recipeID: .clip, routes: [route])
+        let original = try ShotPlan(routes: [route])
             .request(for: shot, id: UUID(), seed: 77, inputs: inputs, graph: .bundled())
         #expect(original.controls["192.item_1"]?.stringValue == "refmod: room.safetensors")
         #expect(original.controls["192.refmod_strength"]?.doubleValue == 0.5)
@@ -261,7 +310,6 @@ struct ShotPlanTests {
         var bound = scene
         bound.shots[0].referenceAssetSlugs = [asset.slug]
         let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(
-            recipeID: .clip,
             routes: [route]
         ))
         #expect(context.scene.shots[0].notes.description.contains("Room at v1"))
@@ -273,7 +321,6 @@ struct ShotPlanTests {
         route.method = .text
         route.description = "A room with rain against the windows."
         let textContext = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(
-            recipeID: .clip,
             routes: [route]
         ))
         #expect(textContext.scene.shots[0].referenceAssetSlugs.isEmpty)
@@ -283,13 +330,13 @@ struct ShotPlanTests {
         #expect(project.routeIssues(
             scene: bound,
             shot: stale,
-            plan: .init(recipeID: .clip, routes: [route]),
+            plan: .init(routes: [route]),
             adapterFolder: { _ in throw CancellationError() }
         )
         .contains { $0.contains("<Picture 1>") })
         let textInputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
         #expect(textInputs.isEmpty)
-        let textRequest = try ShotPlan(recipeID: .clip, routes: [route])
+        let textRequest = try ShotPlan(routes: [route])
             .request(for: shot, id: UUID(), seed: 77, inputs: textInputs, graph: .bundled())
         #expect(textRequest.controls["192.item_1"]?.stringValue == "(none)")
         #expect(textRequest.beats.allSatisfy { $0.text.contains(route.description) })
@@ -313,7 +360,7 @@ struct ShotPlanTests {
         try Data("original".utf8).write(to: root.appendingPathComponent(picture.original))
         let scene = try project.createScene(named: "Station")
         let route = ShotRoute(slug: actor.slug, method: .reference, pictureID: picture.id)
-        let plan = ShotPlan(recipeID: .clip, routes: [route])
+        let plan = ShotPlan(routes: [route])
         #expect(project.routeIssues(
             scene: scene,
             shot: scene.shots[0],

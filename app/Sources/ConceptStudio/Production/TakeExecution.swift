@@ -297,8 +297,8 @@ struct TakeRenderer {
             take.outputs.append(output)
             try project.saveTake(take, sceneID: sceneID)
         }
-        let missing = take.request.recipeID == .longTake
-            ? "The Long take did not deliver one continuous movie at the requested frame count and timing."
+        let missing = take.request.requiresContinuousMovie
+            ? "The take did not deliver one continuous movie at the requested frame count and timing."
             : "The movie has no readable video frames."
         let mismatch = take.operationTitle.map { $0 + " did not deliver the approved media dimensions and timing." }
         let reason = failure ?? (take.playableOutput == nil ? (mismatch ?? missing) : nil)

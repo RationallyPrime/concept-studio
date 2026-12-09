@@ -10,6 +10,7 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
+    let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
     @State private var proposedName = ""
     @FocusState private var editingName: Bool
@@ -36,8 +37,11 @@ struct ShotSetupStep: View {
             creativeDirection
         } right: {
             ShotColumnHeading("Generation")
-            generation
-            if session.advancedUser { ShotAdvancedControls(section: .generation, plan: $plan) }
+            Group {
+                generation
+                if session.advancedUser { ShotAdvancedControls(section: .generation, plan: $plan) }
+            }
+            .disabled(store.isReadOnly)
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
         }
         .textFieldStyle(.roundedBorder)
@@ -129,37 +133,33 @@ struct ShotSetupStep: View {
     }
 
     @ViewBuilder private var generation: some View {
-        Text("Aspect Ratio").font(.callout.weight(.semibold))
-        Picker("Aspect Ratio", selection: Binding(get: { shot.canvas }, set: { store.run(.setCanvas(shot.id, $0)) })) {
-            ForEach(canvasChoices, id: \.self) { canvas in
-                Text("\(canvas.width) × \(canvas.height) · \(Self.aspectTitle(canvas))").tag(canvas)
-            }
-        }.labelsHidden()
-        field(ShotPlan.megapixels, title: "Megapixels")
-        Text("Recipe").font(.callout.weight(.semibold))
-        Picker("Recipe", selection: $plan.recipeID) {
-            ForEach(ShotRecipe.allCases, id: \.self) { recipe in
-                Text(recipe == .clip ? "Clip · to 15 s" : "Long take · 15–60 s").tag(recipe)
-            }
-        }.labelsHidden()
-        LabeledContent("Duration") {
-            TextField("Seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
-                guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
-                store.run(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds)))
-                var updated = plan
-                updated.requestedSeconds = seconds
-                if !updated.recipeID.accepts(seconds: seconds) { updated.recipeID = .suggested(seconds: seconds) }
-                plan = updated
-            }), format: .number.precision(.fractionLength(0 ... 3)))
-            Text("s")
+        let frame = ShotFrame(shot: shot, plan: plan)
+        aspectPicker(frame)
+        if let field = ShotPlan.catalog?.fields.first(where: { $0.address == ShotPlan.megapixels }),
+           let minimum = field.minimum, let maximum = field.maximum, let step = field.step {
+            numberField("Megapixels", unit: "MP", value: Binding(get: { frame.megapixels }, set: { value in
+                guard value != frame.megapixels, (minimum ... maximum).contains(value) else { return }
+                changeFrame(nil, value)
+            }), range: minimum ... maximum, step: step, precision: .fractionLength(2 ... 5))
         }
-        let movieSeconds = Double(shot.frameCount) / Double(FrameGrid.fps)
-        Text("\(shot.frameCount) snapped frames · \(FrameGrid.fps) fps · \(movieSeconds, specifier: "%.2f") s of movie")
-            .font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Resolution").font(.callout.weight(.semibold))
+            switch Result(catching: frame.resolution) {
+            case let .success(canvas): Text("\(String(canvas.width)) × \(String(canvas.height)) px")
+            case let .failure(error): Text(error.localizedDescription)
+            }
+        }
+        numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
+            guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
+            do {
+                try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds)))
+                plan.requestedSeconds = seconds
+            } catch { session.errorMessage = StudioSession.describe(error) }
+        }), range: 1 ... 60, step: 1, precision: .fractionLength(0 ... 3))
+        Divider()
         field(.init(node: "49", input: "preset"), title: "Speed")
         field(ShotPlan.steps, title: "Generation steps")
         Divider()
-        Stepper("Takes per render · \(plan.takeCount)", value: $plan.takeCount, in: ShotPlan.takeCountRange)
         Text("Seed").font(.callout.weight(.semibold))
         Picker("Seed", selection: Binding(
             get: { plan.fixedSeed != nil }, set: { plan.fixedSeed = $0 ? 42 : nil }
@@ -198,7 +198,7 @@ struct ShotSetupStep: View {
                 sceneRevision: scene.revision,
                 rental: rental
             )
-            let work = "\(plan.takeCount) \(plan.takeCount == 1 ? "take" : "takes") on the running pod"
+            let work = "1 take on the running pod"
             let timing = estimate.map { $0.description(for: work, sample: $0.samples == 1 ? "take" : "takes") }
                 ?? "Render duration not measured."
             return timing + " "
@@ -209,22 +209,65 @@ struct ShotSetupStep: View {
         return ShotRenderEstimate.coldBasis(rates: rates, requestedCap: rental.spendingLimit)
     }
 
-    private var canvasChoices: [ShotCanvas] {
-        let choices = [
-            ShotCanvas(width: 1024, height: 576),
-            .portrait9x16,
-            ShotCanvas(width: 768, height: 768),
-            ShotCanvas(width: 1024, height: 768),
-            ShotCanvas(width: 768, height: 1024),
-        ]
-        return choices.contains(shot.canvas) ? choices : choices + [shot.canvas]
+    private func aspectPicker(_ frame: ShotFrame) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Aspect Ratio").font(.callout.weight(.semibold))
+                if !ShotAspect.choices.contains(where: { $0 == frame.aspect }) {
+                    Text(frame.title).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 1) {
+                ForEach(ShotAspect.choices, id: \.self) { aspect in
+                    let selected = frame.aspect == aspect
+                    Button {
+                        changeFrame(aspect, nil)
+                    } label: {
+                        VStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .strokeBorder(lineWidth: 1.2)
+                                .frame(width: min(22, 15 * aspect.ratio), height: min(15, 22 / aspect.ratio))
+                                .frame(height: 16)
+                            Text(aspect.rawValue).font(.caption)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: .controlBackgroundColor))
+                                    .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(aspect.rawValue)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+        }
     }
 
-    private static func aspectTitle(_ canvas: ShotCanvas) -> String {
-        func gcd(_ a: Int, _ b: Int) -> Int {
-            b == 0 ? a : gcd(b, a % b)
+    private func numberField(
+        _ title: String, unit: String, value: Binding<Double>, range: ClosedRange<Double>,
+        step: Double, precision: FloatingPointFormatStyle<Double>.Configuration.Precision
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout.weight(.semibold))
+            HStack(spacing: 4) {
+                TextField(title, value: value, format: .number.precision(precision))
+                    .textFieldStyle(.plain)
+                    .fixedSize()
+                Text(unit).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                Spacer(minLength: 2)
+                Stepper(title, value: value, in: range, step: step)
+                    .labelsHidden()
+            }
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
         }
-        let divisor = max(1, gcd(canvas.width, canvas.height))
-        return "\(canvas.width / divisor):\(canvas.height / divisor)"
     }
 }
