@@ -93,7 +93,8 @@ motion-data file.
 | UI panels (inspector, timeline, library, rail) | about 3,700 lines | **Rebuild natively** | Keep the interaction ideas: mark pills, drag to retime, stretch for hold, a take bar, a look-through camera |
 | Populate-from-image (one vision call) | 313 lines | **Defer** | Cheap later on ConceptCore's model clients |
 | Live puppeteering and camera recording | about 200 lines | **Defer** | Useful once marks work |
-| Gaussian splat scans, glTF/Blender handoff, animatic, contact sheet | | **Defer** | Splats are already excluded from Blockout's exports |
+| Animatic | | **Implemented in Shots** | Play the shots in scene order at their edit lengths and export the same 24 fps cuts as `animatic.mp4` and `cut-list.json`, with optional shot name and timecode |
+| Gaussian splat scans, glTF/Blender handoff, contact sheet | | **Defer** | Splats are already excluded from Blockout's exports |
 | Generator profiles (9), prompt compiler, Comfy exporter, normal pass, FFmpeg, Electron, Windows/Linux packaging | | **Discard** | The Comfy exporter writes neither of ComfyUI's two graph formats. The prompt contradicts MiniMax's official prompt structures. AVFoundation replaces FFmpeg |
 
 ## 4. Hard problems borrowed from Blockout, and the corrections they need

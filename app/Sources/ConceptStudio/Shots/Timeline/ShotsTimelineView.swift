@@ -76,9 +76,7 @@ struct ShotsTimelineView: View {
             cancelDrag()
             return .handled
         }
-        .task(id: store.isPlaying ? "\(store.currentShotID ?? "")/\(store.currentShot?.frameCount ?? 0)" : nil) {
-            await play()
-        }
+        .task(id: store.playbackTaskID) { await store.playTimeline() }
         .onChange(of: store.currentShotID) { cancelDrag() }
         .onChange(of: pointerDragging) {
             if !pointerDragging {
@@ -100,7 +98,11 @@ struct ShotsTimelineView: View {
             Button(store.isPlaying ? "Pause" : "Play", systemImage: store.isPlaying ? "pause.fill" : "play.fill") {
                 store.toggleShotsPlayback()
             }
-            .disabled(store.currentShot == nil)
+            .disabled(store.currentShot == nil || store.playback == .scene)
+            Button(store.playback == .scene ? "Pause scene" : "Play scene", systemImage: "film") {
+                store.playback = store.playback == .scene ? nil : .scene
+            }
+            .disabled((store.currentScene?.shots.count ?? 0) < 2)
             Text("Frame \(store.playhead) of \(count) · \(seconds, specifier: "%.2f") s")
                 .monospacedDigit().font(.callout)
             Spacer(minLength: 4)
@@ -234,23 +236,6 @@ struct ShotsTimelineView: View {
 
     private func cancelDrag() {
         if drag.isActive { store.preview = []; drag.cancel() }
-    }
-
-    @MainActor private func play() async {
-        guard store.isPlaying, let shot = store.currentShot, shot.frameCount > 0 else { return }
-        let start = ContinuousClock.now, first = store.playhead
-        do {
-            while store.isPlaying, !Task.isCancelled, store.currentShotID == shot.id {
-                try await Task.sleep(for: .nanoseconds(1_000_000_000 / 24))
-                let elapsed = start.duration(to: .now).components
-                let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-                store.playhead = ShotsTimelinePlayback.frame(
-                    startingAt: first,
-                    count: shot.frameCount,
-                    elapsed: seconds
-                )
-            }
-        } catch is CancellationError {} catch { store.onError?(error.localizedDescription) }
     }
 
     static var editingText: Bool {

@@ -35,7 +35,7 @@ struct CleanVideoTests {
     }
 
     /// Frame `index` of `url`, decoded to BGRA with no colour management: a plain YCbCr-to-RGB conversion.
-    private static func decodedFrame(_ url: URL, at index: Int) async throws -> CGImage {
+    static func decodedFrame(_ url: URL, at index: Int) async throws -> CGImage {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .video)
         let track = try #require(tracks.first)

@@ -33,7 +33,12 @@ final class ShotsStore {
         set { playheadIndex = min(max(0, newValue), max(0, (currentShot?.frameCount ?? 1) - 1)) }
     }
 
-    var isPlaying = false
+    var playback: ShotsTimelinePlayback?
+    var isPlaying: Bool {
+        get { playback != nil }
+        set { playback = newValue ? playback ?? .shot : nil }
+    }
+
     /// Drawn in order, never saved or undoable; empty between gestures (`CONTRACTS.md` section 7).
     var preview: [ShotsCommand] = []
     var onError: (@MainActor (String) -> Void)?
@@ -258,7 +263,7 @@ final class ShotsStore {
 
 enum ShotsCoalescingKey: Equatable {
     case placement(EntityID), label(EntityID), entityName(EntityID), lighting(SceneID)
-    case frames(ShotID), canvas(ShotID), notes(ShotID), cameraRig(ShotID)
+    case frames(ShotID), editFrames(ShotID), canvas(ShotID), notes(ShotID), cameraRig(ShotID)
     case setPiece(EntityID), plate(PlateID), keyCanvas(ShotID)
     case actorMark(ShotID, EntityID, MarkID), cameraMark(ShotID, MarkID)
 }
@@ -271,6 +276,7 @@ extension ShotsCommand {
         case let .renameEntity(id, _): .entityName(id)
         case let .setLighting(id, _): .lighting(id)
         case let .setFrameCount(id, _): .frames(id)
+        case let .setEditFrameCount(id, _): .editFrames(id)
         case let .setCanvas(id, _): .canvas(id)
         case let .setNotes(id, _): .notes(id)
         case let .setCameraRig(id, _, _, _): .cameraRig(id)
