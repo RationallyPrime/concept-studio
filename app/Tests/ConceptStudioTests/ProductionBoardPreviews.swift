@@ -172,14 +172,17 @@ extension PreviewRenderTests {
             settleFor: .milliseconds(500)
         )
         session.openScene(scene.id, shotID: scene.shots[1].id)
-        try await capture(
-            "production-shot",
-            view: StudioRootView(session: session),
-            output: output,
-            filter: filter,
-            captures: &captures,
-            settleFor: .milliseconds(600)
-        )
+        let screens: [(ShotStep, String)] = [
+            (.setup, "production-shot"), (.cast, "production-shot-cast"),
+            (.staging, "production-shot-staging"), (.takes, "production-shot-takes"),
+        ]
+        for (step, screen) in screens {
+            session.showShotStep(step)
+            try await capture(
+                screen, view: StudioRootView(session: session), output: output, filter: filter,
+                captures: &captures, settleFor: .milliseconds(600)
+            )
+        }
         session.openScene(scene.id, shotID: scene.shots[2].id, edit: true)
         try await capture(
             "production-edit",

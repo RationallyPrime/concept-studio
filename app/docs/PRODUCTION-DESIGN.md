@@ -1,11 +1,12 @@
 # Design brief: ConceptStudio as a production platform
 
-Status: confirmed by the owner, 2026-12-05, with the decisions at the end. Screen mockups are on the owner's design canvas. Shaped with /impeccable shape; consulted Gemini 4
-and gpt-6.2-astra. Proposal only: the owner decides.
+The owner confirmed the original production brief on 2026-12-05. The four-step shot shell below records
+the redesign of 2026-12-09. The original canvas decisions are preserved at the end.
 
 ## 1. Feature summary
 ConceptStudio grows from "train an adapter" into "make a scene": train adapters, prepare reference pictures,
-plan and render shots, choose takes, cut them into a scene, all on one rented GPU at a time. It is for one
+plan and render shots, choose takes, cut them into a scene, all on one rented GPU at a time. A shot is what
+one generation produces, a take is one attempt at a shot, and a scene is a sequence of shots. It is for one
 creator at a MacBook on factory settings who pays by the hour and works across several evenings.
 
 ## 2. Primary user action
@@ -25,23 +26,46 @@ footer always says what is running and what it costs.
 - **Anchors:** Final Cut Pro's viewer and timeline (frame-accurate, dark surround); a photographer's contact
   sheet and grease pencil (the print and the chosen mark); Linear's quiet lists (Production's "waiting on you").
 
-## 4. Scope (decided today)
-High-fidelity window mockups at 1240×820, light and dark as above, on a shareable design canvas, clickable
-between screens, plus the footer's compute states and the Shot page's states. Not Swift.
+## 4. Scope
 
-## 5. Layout strategy (decided today)
-- **Sidebar, two groups.** "Make a scene": Production, Cast & World, Shots, Scene. "Train an adapter": the
-  adapters in progress; opening one shows the nine steps with their current names, order and ⌘1–⌘9, scoped to
-  that adapter. Adapters live in a library usable from any project. Settings at the bottom.
-- **Title strip:** project switcher. **Footer:** screen context on the left, the compute line in the middle
-  (always present), the screen's one primary action on the right.
+The original canvas covers the production journey at 1240×820. The first shot redesign slice implements
+the navigation shell around the existing shot plan, stage, render queue, take review and scene edit.
+
+## 5. Layout strategy
+
+- **Sidebar.** The project switcher, Production and Cast & World sit above the scene list. Opening a scene
+  widens the sidebar. Its shots appear in scene order, followed by **New shot**, a divider and **Edit** with
+  its timeline icon. The selected shot expands to **1 Setup**, **2 Cast & References**, **3 Staging** and
+  **4 Takes**. Selecting another shot opens Setup and collapses the previous shot. A hollow dot means zero
+  take records, a filled dot means at least one. The numbered badges identify destinations, including after a render.
+- **Adapter training.** Outside the scene workspace, the **Train an adapter** menu still opens the adapter
+  library or starts a new adapter. The launcher and Cast & World's linked training runs also lead to training.
+  Within a shot, a bound adapter's **Open training run** leads directly to its journey. Settings stays at the bottom.
+- **Shot title strip and footer.** The breadcrumb reads project › scene › shot › step. **Advanced** uses
+  the app-wide Advanced user preference. The footer shows the shot, step, compute status and **Render**.
+  A saved batch larger than one shows its take count on Render. A measured estimate adds its price. All four steps submit the same saved plan under the same
+  render conditions. **Takes per render** stays at its saved value (one by default) because it controls
+  how many take requests the renderer freezes and queues. The plan also records its random or fixed seed policy.
+
 - **Production:** resume only. The newest result as a large print, a short "waiting on you" list, a thin strip of
   the scene so far. It does not repeat the Cast, Shots or Scene screens.
 - **Cast & World:** people, outfits, items, places, styles. One page each: its adapter (link into the training
   journey), its reference pictures (cut on white, token cost, audit warnings with the fix), the shots that use it.
-- **Shot (combined, decided today):** keys and prompt in a short strip, the takes as large prints (chosen one
-  marked in orange), and an inspector with who-and-where (Adapter / Reference / Text only per cast member), the
-  recipe (Clip up to 15 s, Long take 15 to 60 s), about 7 visible settings plus Advanced, and the cost estimate.
+- **Shot steps.** Each step has two narrow side columns and a wider centre. The additional graph controls
+  appear beside the settings they affect when Advanced is on.
+
+  | Step | Left | Centre | Right |
+  | --- | --- | --- | --- |
+  | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction shows the reviewed prompt with asset names and trigger words marked. **Edit on the stage** opens the prompt-writing workflow. Shared soundscape and music are editable here, alongside advanced style and prompt fields. | Generation holds canvas shape and dimensions, megapixels, recipe, duration, speed, steps, take count, seeds, the cost basis and advanced generation settings. |
+  | **Cast & References** | **In this shot** groups bound assets and adds available assets from Cast & World. | The selected asset's pictures appear as a large print and a thumbnail strip. Browsing a picture only changes the preview. | **Use** selects Adapter, Reference or Text. It holds the applicable run, checkpoint, picture, reference build or pack, description, strength, asset links and advanced reference settings. |
+  | **Staging** | Choose the selected frame's source, **Blockout** or **None**. | Select the first or last frame. The blocking strip below shows the stage's key frames and times when available. Each well shows its Blockout frame when enabled and available. With both sources set to None and no blocking, both wells are empty and the strip reads **No blocking**. | **Follow the blocking** uses the existing control-video branch. **Open Blockout** opens the stage. Advanced includes control-video and anchor settings. |
+  | **Takes** | The newest take appears first. Rows identify selected, new and chosen takes. | The selected attempt shows its received live preview and progress while rendering, then the delivered movie. Its actions open comparison or repair, choose a take or add the choice to the scene. | **This take** shows its recorded settings and links to delivered files. |
+
+  The mockup's manual run identity, inline shot-prompt editor, style preset menu, output resolution readout,
+  outfit assignment, imported or previous-shot frame sources, blocking playback, per-take stop and per-take
+  finishing are outside this shell. Run identity comes from submission, prompt writing lives on the stage,
+  and finishing lives in the scene edit. The frame picker uses the existing stage canvases.
+
 - **Take review (full window, dark):** two takes side by side locked to shot time, frame counter, a scrub bar
   with a marked span, Choose, and Repair (span, region such as a face, or a line of dialogue) that makes a new
   linked take. Each take shows the exact recipe and seed it was made with.
@@ -56,9 +80,10 @@ between screens, plus the footer's compute states and the Shot page's states. No
 - Footer compute line: no GPU; preparing (billing, not yet working); running a job; idle (pink dot, "stops in
   N min"); stopping (until RunPod confirms); stopped (spend kept, storage price shown); status unknown (when
   the agent was last heard from).
-- Shot: empty (Plan shot) → planned (Render takes, with cost) → queued / preparing / rendering (actual agent
-  state) → takes arrived (Review takes) → chosen (Add to scene / Next shot); failed (reason and spend, Retry);
-  blocked (pink: missing adapter, reference picture with a backdrop, over the cap) with "Fix N issues".
+- **Shot.** Write an empty shot's prompt on the stage. For a planned shot, Render is available from any step.
+  Queued, preparing and rendering shots show the actual job state. Issues and recovery actions appear with
+  their status, including Open Compute, Check job and Retry. In Takes, review or repair a delivered attempt,
+  choose it, add it to the scene and open it in Edit. A shot with empty staging can render when its plan is ready.
 - A new render never unchooses the chosen take. Replacing a take that is already trimmed in the scene asks first.
 - Production on a new project: a short checklist instead of the resume view.
 
@@ -71,7 +96,7 @@ safe default; quitting with a running pod offers Keep running with the price.
 Synthetic demo media (the bundled NORA7 practice photos) stands in for footage. Copy for each screen's one-line
 explanation (from the consultants, edited):
 - Production: "Pick up where you left off."
-- Shot: "Plan one generation, compare the takes it gives you, and choose the one the scene uses."
+- Shot steps use column headings, control labels, current values and status in place of explanation paragraphs.
 - Scene: "Put the chosen takes in order, trim them, and export the finished scene."
 
 ## 9. References for the build

@@ -1,0 +1,85 @@
+import PrevisCore
+import SwiftUI
+
+enum ShotStep: Int, CaseIterable {
+    case setup = 1, cast, staging, takes
+
+    var title: String {
+        switch self {
+        case .setup: "Setup"
+        case .cast: "Cast & References"
+        case .staging: "Staging"
+        case .takes: "Takes"
+        }
+    }
+}
+
+extension StudioWorkspace {
+    var isOpenScene: Bool {
+        switch self {
+        case .sceneEdit, .sceneShots: true
+        default: false
+        }
+    }
+}
+
+extension StudioSession {
+    func showsSteps(for shotID: ShotID, in sceneID: SceneID) -> Bool {
+        guard case let .sceneShots(_, openSceneID) = workspace else { return false }
+        return sceneID == openSceneID && sceneShots?.currentShotID == shotID
+    }
+
+    func showShotStep(_ step: ShotStep) {
+        guard !editingBlockout || flushShots() else { return }
+        editingBlockout = false
+        shotStep = step
+    }
+
+    func newProductionShot(in sceneID: SceneID) {
+        guard let store = sceneShots, store.currentSceneID == sceneID, !store.isReadOnly else { return }
+        do {
+            let shotID = try store.createShot(in: sceneID)
+            openScene(sceneID, shotID: shotID)
+        } catch { errorMessage = Self.describe(error) }
+    }
+}
+
+struct ShotColumnHeading: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct ShotStepColumns<Left: View, Center: View, Right: View>: View {
+    @ViewBuilder let left: Left
+    @ViewBuilder let center: Center
+    @ViewBuilder let right: Right
+
+    var body: some View {
+        GeometryReader { box in
+            let side = min(300, box.size.width * 0.245)
+            HStack(spacing: 0) {
+                column(left).frame(width: side)
+                Divider()
+                column(center)
+                Divider()
+                column(right).frame(width: side)
+            }
+        }
+        .background(InstantPrint.ground)
+    }
+
+    private func column(_ content: some View) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) { content }
+                .frame(maxWidth: .infinity, alignment: .topLeading).padding(14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}

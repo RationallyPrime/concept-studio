@@ -10,6 +10,7 @@ struct SceneDurationLabel: PreferenceKey {
 
 struct StudioSidebar: View {
     let session: StudioSession
+    static let sceneWidth: CGFloat = 252
     var editDuration: String?
     @State private var showFolderMaterial = false
 
@@ -50,38 +51,7 @@ struct StudioSidebar: View {
                     } else if !journey {
                         sceneHeading
                     }
-                    Divider().padding(.vertical, 9)
-                    HStack(spacing: 4) {
-                        libraryMenu
-                        Spacer(minLength: 0)
-                        if journey { Text("⌘1–⌘9").font(.caption2).foregroundStyle(InstantPrint.frameMuted) }
-                    }.padding(.horizontal, 10)
-                    if journey, let project = session.project {
-                        HStack(spacing: 6) {
-                            if let concept = project.job.concepts.first {
-                                SidebarTrigger(name: concept.trigger)
-                                Text(concept.classNoun).font(.caption)
-                            } else {
-                                Text(project.directory.lastPathComponent).font(.headline)
-                            }
-                        }.padding(.horizontal, 10).padding(.vertical, 5)
-                        journeySteps
-                        DisclosureGroup("Adapter folder material", isExpanded: $showFolderMaterial) {
-                            folderMaterial
-                        }.font(.caption).padding(.horizontal, 10).padding(.top, 7)
-                    } else {
-                        AdapterProgressLinks(session: session) { entry in
-                            SidebarAdapter(session: session, entry: entry)
-                        }
-                        if session.adapterID == nil, let project = session.project {
-                            row(
-                                project.job.concepts.first?.trigger ?? project.directory.lastPathComponent,
-                                "photo.stack",
-                                detail: session.step?.title ?? ""
-                            ) { session.showTraining() }
-                        }
-                        row("New adapter…", "plus") { newAdapter() }
-                    }
+                    if !session.workspace.isOpenScene { trainingLinks }
                 }.padding(.horizontal, 10).padding(.top, 14)
             }
             Spacer(minLength: 0)
@@ -89,8 +59,43 @@ struct StudioSidebar: View {
                 .buttonStyle(.plain).help("Accounts and settings (⌘,)")
                 .padding(.horizontal, 10).padding(.vertical, 10)
         }
-        .frame(width: 212).foregroundStyle(InstantPrint.frameItem)
+        .frame(width: session.workspace.isOpenScene ? Self.sceneWidth : 212).foregroundStyle(InstantPrint.frameItem)
         .background(InstantPrint.frame).environment(\.colorScheme, .dark)
+    }
+
+    @ViewBuilder private var trainingLinks: some View {
+        Divider().padding(.vertical, 9)
+        HStack(spacing: 4) {
+            libraryMenu
+            Spacer(minLength: 0)
+            if journey { Text("⌘1–⌘9").font(.caption2).foregroundStyle(InstantPrint.frameMuted) }
+        }.padding(.horizontal, 10)
+        if journey, let project = session.project {
+            HStack(spacing: 6) {
+                if let concept = project.job.concepts.first {
+                    SidebarTrigger(name: concept.trigger)
+                    Text(concept.classNoun).font(.caption)
+                } else {
+                    Text(project.directory.lastPathComponent).font(.headline)
+                }
+            }.padding(.horizontal, 10).padding(.vertical, 5)
+            journeySteps
+            DisclosureGroup("Adapter folder material", isExpanded: $showFolderMaterial) {
+                folderMaterial
+            }.font(.caption).padding(.horizontal, 10).padding(.top, 7)
+        } else {
+            AdapterProgressLinks(session: session) { entry in
+                SidebarAdapter(session: session, entry: entry)
+            }
+            if session.adapterID == nil, let project = session.project {
+                row(
+                    project.job.concepts.first?.trigger ?? project.directory.lastPathComponent,
+                    "photo.stack",
+                    detail: session.step?.title ?? ""
+                ) { session.showTraining() }
+            }
+            row("New adapter…", "plus") { newAdapter() }
+        }
     }
 
     private var projectSwitcher: some View {
@@ -251,15 +256,13 @@ private struct SidebarScene: View {
                 )
             }
             if shots || edit {
-                Button { session.openScene(scene.id) } label: {
-                    SidebarLabel(
-                        title: "Shots",
-                        symbol: "video",
-                        detail: "\(scene.shots.count)",
-                        selected: shots,
-                        height: 30
-                    )
-                }.padding(.leading, 16)
+                ForEach(scene.shots) { shot in
+                    shotRow(shot)
+                }
+                Button { session.newProductionShot(in: scene.id) } label: {
+                    SidebarLabel(title: "New shot", symbol: "plus", height: 30)
+                }.disabled(session.sceneShots?.isReadOnly == true).padding(.leading, 16)
+                Divider().padding(.leading, 22).padding(.vertical, 5)
                 Button { session.openScene(scene.id, edit: true) } label: {
                     SidebarLabel(
                         title: "Edit",
@@ -271,10 +274,68 @@ private struct SidebarScene: View {
                 }.padding(.leading, 16)
             }
         }.buttonStyle(.plain)
+            .task(id: shots || edit ? savedShotIDs : []) {
+                guard shots || edit else { return }
+                refreshMarks()
+            }
+            .onChange(of: session.compute.jobs.records.map(\.id)) { _, _ in
+                if shots || edit { refreshMarks() }
+            }
             .task(id: RowInput(scene: scene, expanded: shots || edit)) {
                 let result = try? await project.sceneRowSummary(scene, includeDuration: shots || edit)
                 if !Task.isCancelled { summary = result }
             }
+    }
+
+    @State private var shotsWithTakes: Set<ShotID> = []
+
+    private var savedShotIDs: [ShotID] {
+        project.scenes.first { $0.id == scene.id }?.shots.map(\.id) ?? []
+    }
+
+    private func refreshMarks() {
+        do {
+            shotsWithTakes = try Set(savedShotIDs.filter {
+                try !project.takeIDs(sceneID: scene.id, shotID: $0).isEmpty
+            })
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    @ViewBuilder private func shotRow(_ shot: Shot) -> some View {
+        let expanded = session.showsSteps(for: shot.id, in: scene.id)
+        Button { session.openScene(scene.id, shotID: shot.id) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "video").frame(width: 17)
+                Text(shot.name).lineLimit(1)
+                Spacer()
+                Image(systemName: shotsWithTakes.contains(shot.id) ? "circle.fill" : "circle")
+                    .font(.system(size: 8)).foregroundStyle(InstantPrint.frameMuted)
+            }
+            .padding(.horizontal, 10).frame(height: 30).contentShape(Rectangle())
+        }
+        .accessibilityLabel(shot.name)
+        .accessibilityValue(shotsWithTakes.contains(shot.id) ? "Has takes" : "No takes")
+        .padding(.leading, 16)
+        if expanded {
+            ForEach(ShotStep.allCases, id: \.self) { step in
+                let selected = step == session.shotStep && !session.editingBlockout
+                Button { session.showShotStep(step) } label: {
+                    HStack(spacing: 8) {
+                        Text(String(step.rawValue)).font(.caption.bold())
+                            .frame(width: 19, height: 19)
+                            .background(InstantPrint.frameRule, in: Circle())
+                        Text(step.title)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8).frame(height: 30)
+                    .background(selected ? InstantPrint.selectedStep : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(step.rawValue) \(step.title)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .padding(.leading, 35)
+            }
+        }
     }
 
     private struct RowInput: Equatable {

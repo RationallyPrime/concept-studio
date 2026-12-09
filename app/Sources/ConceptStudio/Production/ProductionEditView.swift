@@ -41,7 +41,7 @@ private struct SceneEditView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 24) {
                     SceneCutViewer(cut: cut, player: player, takeNumbers: takeNumbers, time: $time, playing: $playing)
-                    exportSettings.frame(idealWidth: 250, maxWidth: 260)
+                    exportSettings.frame(idealWidth: 236, maxWidth: 240)
                 }
                 .foregroundStyle(InstantPrint.frameText)
                 .padding(.horizontal, 24).padding(.vertical, 18).background(InstantPrint.frame)

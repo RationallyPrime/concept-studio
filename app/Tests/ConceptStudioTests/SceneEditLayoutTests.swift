@@ -29,7 +29,7 @@ struct SceneEditLayoutTests {
                     Color.clear.onAppear { footerTitle = action.title }
                 }
             }
-            .frame(width: size.width - 212, height: size.height - 102)
+            .frame(width: size.width - StudioSidebar.sceneWidth, height: size.height - 102)
         _ = NSApplication.shared
         let window = NSWindow(
             contentRect: CGRect(origin: .zero, size: size),
@@ -52,7 +52,7 @@ struct SceneEditLayoutTests {
         let duration = try await item.asset.load(.duration)
         #expect(duration == TakeReviewTiming.shotTime(2 * shot.frameCount))
         let frame = viewer.convert(viewer.bounds, to: host)
-        #expect(frame.width >= 260 && frame.height >= 180)
+        #expect(frame.width >= 260 && frame.height >= 180, "viewer is \(frame.size)")
         #expect(!window.isVisible)
     }
 
