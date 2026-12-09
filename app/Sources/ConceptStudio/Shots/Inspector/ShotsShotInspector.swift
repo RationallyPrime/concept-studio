@@ -17,6 +17,7 @@ struct ShotsShotInspector: View {
             Divider()
             ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             Divider()
+            ShotsReferenceEditor(store: store, shot: shot)
             ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
             ShotsFightEditor(store: store, shot: shot)
             Divider()

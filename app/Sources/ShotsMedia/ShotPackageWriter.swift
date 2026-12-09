@@ -316,6 +316,10 @@ import PrevisCore
     private func writeDescription() throws {
         let size = shot.canvas.pixelSize
         let take = scene.blocking.first { $0.id == shot.blockingTakeID }
+        var exportedScene = scene
+        for index in exportedScene.shots.indices {
+            exportedScene.shots[index].reference = nil
+        }
         let description = ShotDescription(
             shot: ShotDescription.ShotInfo(
                 id: shot.id, name: shot.name, sceneID: scene.id, sceneRevision: scene.revision,
@@ -356,7 +360,7 @@ import PrevisCore
                     }
                 )
             },
-            scene: scene
+            scene: exportedScene
         )
         try writeJSON(description, to: "shot.json")
         files.append(PackageFile(role: .description, path: "shot.json"))
