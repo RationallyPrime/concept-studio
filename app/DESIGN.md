@@ -75,10 +75,13 @@ film back around them. Tokens live in `InstantPrint.swift`.
   of demo prints that opens the demo, and recent projects.
 - **Sections stay flat** under the owner's layout grammar below; paper is for prints and for the
   training plan, which is a receipt. Notices sit on a light grey slip.
-- **App icon** (owner's choice, 2026-10-20). A glowing eight-petalled flower, blue outer petals around
-  an orange-gold centre, on a near-black indigo rounded-square plate with a faint lighter rim.
-  `scripts/make-app-icon.py` composes it from `Packaging/icon-art.png` into the Icon Composer file
-  `Packaging/ConceptStudio.icon`, which `scripts/build-app.sh` compiles into the app.
+- **App icon** (owner's choice, 2026-12-09; it replaces the flower of 2026-10-20). A brass loupe
+  seen from above, resting on a cream print with crop marks at its corners, on a graphite
+  rounded-square plate. The artwork is one vector file, `Packaging/ConceptStudio.icon/Assets/artwork.svg`:
+  a full-bleed 1024 square that macOS masks to its rounded square. `scripts/build-app.sh`
+  compiles the Icon Composer file `Packaging/ConceptStudio.icon` into the app. After changing the
+  artwork, copy the `ConceptStudio.icns` that the same `actool` call writes over
+  `Packaging/ConceptStudio.icns`, the fallback for older macOS and the disk image's volume icon.
 
 ## Interface rules (fix round 2026-10-11)
 

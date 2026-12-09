@@ -60,7 +60,7 @@ for resource in "$bin_dir"/*.bundle; do
     [ -d "$resource" ] || continue
     ditto "$resource" "$bundle/Contents/Resources/${resource##*/}"
 done
-# The icon is an Icon Composer file (artwork from scripts/make-app-icon.py). actool compiles it into
+# The icon is an Icon Composer file with one vector layer (see app/DESIGN.md). actool compiles it into
 # Assets.car, which current macOS shows full size; an old-style .icns alone is shrunk onto a grey
 # plate there. The committed ConceptStudio.icns is actool's fallback for older systems.
 icon_build="$stage/icon"
