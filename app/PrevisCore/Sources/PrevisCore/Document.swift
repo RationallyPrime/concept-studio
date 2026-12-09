@@ -230,7 +230,16 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var keyCanvas: ShotCanvas? // the size of the key the image model makes; nil = the plate's, or the canvas
     public var asks: [FramingAsk] // how much of each character the shot is meant to show
     public var referenceAssetSlugs: [String] // shot-level reference assets (location, outfit, item, style, motion,
-    /// audio)
+    // audio)
+    public var editFrameCount: Int?
+    public var editFrames: Int {
+        editFrameCount ?? frameCount
+    }
+
+    var hasValidEditLength: Bool {
+        editFrames > 0 && editFrames <= frameCount
+    }
+
     public var duration: Double {
         Double(frameCount - 1) / Double(FrameGrid.fps)
     }
@@ -249,12 +258,14 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
         plateID: PlateID? = nil,
         keyCanvas: ShotCanvas? = nil,
         asks: [FramingAsk] = [],
-        referenceAssetSlugs: [String] = []
+        referenceAssetSlugs: [String] = [],
+        editFrameCount: Int? = nil
     ) {
         self.plateID = plateID
         self.keyCanvas = keyCanvas
         self.asks = asks
         self.referenceAssetSlugs = referenceAssetSlugs
+        self.editFrameCount = editFrameCount
         self.id = id
         self.name = name
         self.frameCount = frameCount

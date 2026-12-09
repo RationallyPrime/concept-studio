@@ -147,7 +147,7 @@ There are no new SwiftPM dependencies. Shots uses only these:
 | Swift standard library, Foundation, Observation, Synchronization, `os.Logger` (subsystem `is.conceptstudio.app`, category `shots`) | all |
 | SwiftUI; AppKit only where SwiftUI cannot do it (event modifiers, scroll wheel) | C, D |
 | RealityKit | B (rendering), D (viewport) |
-| Metal (resources RealityKit needs; no `.metal` shader files), CoreVideo, CoreMedia, AVFoundation, CoreGraphics, CoreText (name tags), ImageIO, UniformTypeIdentifiers | B |
+| Metal (resources RealityKit needs; no `.metal` shader files), CoreVideo, CoreMedia, AVFoundation, CoreGraphics, CoreText (name tags and animatic burn-in), ImageIO, UniformTypeIdentifiers | B |
 | ConceptCore: model clients, `StructuredStage`, Agent Skills loader, `AtomicFile`, `JSONValue` | B (prompt), C (persistence) |
 | bun (pinned in `mise.toml`) | `scripts/blockout/` only; never at app runtime |
 
@@ -382,6 +382,8 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var keyCanvas: ShotCanvas?       // the key's size; nil = the plate's own, or the canvas
     public var asks: [FramingAsk]           // section 5.8; how much of each character the shot shows
     public var referenceAssetSlugs: [String] // built reference assets bound to the shot
+    public var editFrameCount: Int?         // leading frames to use in the scene edit; absent = full shot
+    public var editFrames: Int { get }      // editFrameCount ?? frameCount
     public var duration: Double { get }     // Double(frameCount - 1) / 24
     public mutating func block(over plate: LocationPlate)   // section 5.9
     public static func make(id: ShotID, name: String, takeID: TakeID, cameraMarkID: MarkID) -> Shot
@@ -1054,8 +1056,10 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case addShot(SceneID, id: ShotID, name: String, cameraMarkID: MarkID)
     case duplicateShot(ShotID, newID: ShotID)       // the copy's camera marks get new ids
     case renameShot(ShotID, name: String)
+    case moveShot(ShotID, by: Int)
     case deleteShot(ShotID)
     case setFrameCount(ShotID, Int)                 // snapped; drops guide frames that fall outside
+    case setEditFrameCount(ShotID, Int?)
     case setCanvas(ShotID, ShotCanvas)
     case setGuideFrames(ShotID, [Int])
     case setNotes(ShotID, ShotNotes)
@@ -1114,6 +1118,26 @@ Formation membership and a separate attachment on the same member are mutually e
 formation clears its members' slot references. The Library adds a formation of the chosen person asset.
 The inspector names individual members and records a departure mark at the current evaluated position.
 
+**Scene playback and animatic.** The order of `PrevisScene.shots` defines the edit. Each shot contributes
+its first `editFrames` frames. Any integer from one through the generated length is valid. A missing
+`editFrameCount` uses the full shot, including in older documents. Setting the full length clears the
+trim. Shortening the generated shot to or below its trim also clears it. Shot packages use the full
+generated length.
+
+In scenes with two or more shots, **Play scene** starts at the first shot, switches to the shot camera,
+and plays the edit once at 24 fps. At each cut the shot-local playhead starts at zero. At the end it
+stays on the last included frame. Playback and export use the same `PrevisCore.PrevisCutList`.
+Production's `ShotsMedia.SceneCut` resolves a different input, the in/out points and source media
+of rendered takes.
+
+`AnimaticExporter(catalog:).export(scene:burnIn:to:progress:)` publishes `animatic.mp4` and
+`cut-list.json` together in a new folder. The JSON records `frameRate` and an ordered `cuts` array.
+Each `PrevisCut` carries `shotID`, inclusive `startFrame`, and exclusive `endFrame` in scene frames.
+The first cut starts at zero and the last ends at the movie's frame count. Each frame uses the
+shot package's clean 3D pass. The first shot sets the movie canvas. Shots of another aspect ratio
+fit inside it with black margins. Optional burn-in (on by default) shows the shot name and
+scene timecode in `HH:MM:SS:FF` at 24 fps.
+
 **C0 makes `evaluator` and `frame` work from day 1.** They wrap PrevisCore, and the viewport draws
 `store.frame`.
 
@@ -1151,6 +1175,7 @@ the gesture is one undo step, and sets `preview` back to empty. Inspector fields
 |---|---|---|
 | `<project>/.conceptstudio/shots.json` | `ShotsDocument` JSON (section 4), written with `AtomicFile` | C writes, A defines |
 | `<export folder>/<shot-slug>/<YYYYMMDD-HHMMSS>-<N>f-<W>x<H>/` | one exported package | B |
+| `<project>/Shots/<scene-slug>-animatic-<YYYYMMDD-HHMMSS>/` | scene animatic and its cut list; repeat exports get a suffix when needed | B |
 | `<project>/Shots/Plates/<plate id>.<ext>` | a plate's image, copied byte for byte from the file the user chose | C |
 | `<export folder>/<scene-slug>-framing.md` | a scene's framing table and each shot's staging in words | C |
 
