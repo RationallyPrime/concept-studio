@@ -19,6 +19,10 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         slug
     }
 
+    static func checkpointTitle(_ path: String) -> String {
+        RunArtifacts.checkpointStep(in: path).map { "Step \($0)" } ?? "Saved checkpoint"
+    }
+
     var slug: String
     var method: Method = .text
     var description = ""
@@ -107,6 +111,7 @@ struct ShotPlan: Codable, Equatable {
     static let megapixels = H3CockpitFieldAddress(node: "18", input: "aspect_ratio.megapixels")
     static let steps = H3CockpitFieldAddress(node: "49", input: "preset.steps")
     static let sampler = H3CockpitFieldAddress(node: "49", input: "preset.sampler")
+    static let refineDenoise = H3CockpitFieldAddress(node: "49", input: "preset.refine_denoise")
 
     var overrides: H3CockpitGraph.Overrides {
         get {
@@ -181,7 +186,8 @@ struct ShotPlan: Codable, Equatable {
         case "35": ["style", "music", "soundscape", "negative", "reference_sections"].contains(address.input)
         case "27": address.input.hasPrefix("continuity.") || address.input == "frozen_steps"
         case "15": ["notes", "crf"].contains(address.input)
-        case "49": address != steps && address != sampler && !address.input.hasPrefix("preset.refine")
+        case "49": address == refineDenoise ||
+            (address != steps && address != sampler && !address.input.hasPrefix("preset.refine"))
         case "192": ["refmod_copies", "refmod_retention", "refmods_per_beat", "labels"].contains(address.input)
         case "71": ["anchor_offset", "color_match", "color_match_strength"].contains(address.input)
         case "41", "50", "52", "102", "190", "206", "215:205", "300": true

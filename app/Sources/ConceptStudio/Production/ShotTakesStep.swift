@@ -12,6 +12,8 @@ struct ShotTakesStep: View {
     let live: H3CockpitLiveFeed
     let liveTakeID: UUID?
     let choosing: Bool
+    let advanced: Bool
+    let readOnly: Bool
     let nextShot: () -> Void
     let choose: (TakeRecord) -> Void
     let review: (UUID) -> Void
@@ -23,7 +25,7 @@ struct ShotTakesStep: View {
 
     var body: some View {
         ShotStepColumns {
-            ShotColumnHeading("Takes")
+            ShotColumnHeading("Takes", help: ShotStepHelp.takes)
             if !newIDs.isEmpty {
                 Text("\(newIDs.count) new since you last looked").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -33,7 +35,7 @@ struct ShotTakesStep: View {
             }
             if placed { Button("Next shot", action: nextShot) }
         } center: {
-            ShotColumnHeading(index.map { "Take \($0 + 1)" } ?? "Take")
+            ShotColumnHeading(index.map { "Take \($0 + 1)" } ?? "Take", help: ShotStepHelp.takePreview)
             if let index {
                 let take = takes[index]
                 Text(take.execution.state.label).font(.subheadline).foregroundStyle(.secondary)
@@ -43,7 +45,7 @@ struct ShotTakesStep: View {
                 actions(take)
             }
         } right: {
-            ShotColumnHeading("This take")
+            ShotColumnHeading("This take", help: ShotStepHelp.takeDetails)
             if let index {
                 let take = takes[index]
                 if !take.outputs.isEmpty {
@@ -59,7 +61,7 @@ struct ShotTakesStep: View {
                     }
                     Divider()
                 }
-                TakeSettingsDetails(take: take, projectDirectory: project.directory)
+                TakeSettingsDetails(take: take, projectDirectory: project.directory, advanced: advanced)
             }
         }
         .onChange(of: liveTakeID) { old, _ in
@@ -123,10 +125,10 @@ struct ShotTakesStep: View {
         if movieURL(take) != nil {
             Button(chosen == take.id.uuidString ? (placed ? "Open in scene" : "Add to scene") : "Choose") {
                 choose(take)
-            }.disabled(choosing)
-            Button("Repair") { repair(take.id) }
+            }.disabled(choosing || readOnly)
+            Button("Repair") { repair(take.id) }.disabled(readOnly)
         } else if take.repair != nil, take.execution.state == .failed {
-            Button("Retry repair…") { review(take.id) }
+            Button("Retry repair…") { review(take.id) }.disabled(readOnly)
         }
         if let playable = take.completedMovie == nil ? takes.last(where: { $0.completedMovie != nil }) : take {
             Button("Compare in Take review") { review(playable.id) }
@@ -134,7 +136,7 @@ struct ShotTakesStep: View {
     }
 
     private func metadata(_ take: TakeRecord) -> String {
-        let receipt = "\(take.request.recipeID.title) · seed \(take.request.seed)"
+        let receipt = take.request.recipeID.title + (advanced ? " · seed \(take.request.seed)" : "")
         let time = take.execution.deliveredAt ?? take.playableOutput?.downloadedAt ?? take.execution.queuedAt
         return receipt + " · " + time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
     }

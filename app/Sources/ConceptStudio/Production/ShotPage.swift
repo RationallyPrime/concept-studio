@@ -145,7 +145,7 @@ struct ShotPage: View {
             ShotTakesStep(
                 project: project, takes: takes, selected: $selected, chosen: chosen, placed: placed,
                 newIDs: newIDs, live: live, liveTakeID: livePrompt?.client, choosing: choosing != nil,
-                nextShot: nextShot,
+                advanced: session.advancedUser, readOnly: store.isReadOnly, nextShot: nextShot,
                 choose: chooseTake, review: { reviewTake($0) }, repair: { reviewTake($0, openingRepair: true) }
             )
             .onDisappear {
@@ -225,7 +225,7 @@ struct ShotPage: View {
                     }
                     if presentation.state == .failed {
                         if let failed = takes.last(where: { $0.execution.state == .failed }), failed.repair != nil {
-                            Button("Retry repair…") { reviewTake(failed.id) }
+                            Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {
                             Button("Retry", action: enqueue).disabled(!canRender)
                         }

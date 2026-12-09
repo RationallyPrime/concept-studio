@@ -85,24 +85,24 @@ enum RunArtifacts {
 
     /// Newest by modification time (the agent's `modified_at`); on a tie, or when a time is
     /// missing, the un-numbered final file beats a checkpoint and a later step beats an earlier one.
-    /// Run ids end in hex digits (`concept-1a2b3c4d-567`), so only an `_`-separated run of digits
-    /// (ai-toolkit's `<name>_000001750`) counts as a step number.
     static func newest(_ weights: [RunFile]) -> RunFile? {
         let timed = weights.allSatisfy { $0.modifiedAt != nil }
+        func rank(_ path: String) -> (Int, Int) {
+            checkpointStep(in: path).map { (0, $0) } ?? (1, 0)
+        }
         return weights.max { left, right in
             if timed, left.modifiedAt != right.modifiedAt { return left.modifiedAt! < right.modifiedAt! }
-            return rank(left) < rank(right)
+            return rank(left.path) < rank(right.path)
         }
     }
 
-    /// `(1, 0)` for an un-numbered file, `(0, step)` for `<name>_<step>` with three or more digits.
-    private static func rank(_ file: RunFile) -> (Int, Int) {
-        let stem = ((file.path as NSString).lastPathComponent as NSString).deletingPathExtension
-        guard let separator = stem.lastIndex(of: "_") else { return (1, 0) }
+    /// AI Toolkit appends an underscore and a numeric step. A run ID’s trailing hex digits are part of its name.
+    static func checkpointStep(in path: String) -> Int? {
+        let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        guard let separator = stem.lastIndex(of: "_") else { return nil }
         let digits = stem[stem.index(after: separator)...]
         let isStep = digits.count >= 3 && digits.allSatisfy { $0.isASCII && $0.isNumber }
-        guard isStep, let step = Int(digits) else { return (1, 0) }
-        return (0, step)
+        return isStep ? Int(digits) : nil
     }
 
     static func sha256(of url: URL) throws -> String {

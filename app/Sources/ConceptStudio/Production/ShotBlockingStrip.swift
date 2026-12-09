@@ -20,7 +20,7 @@ struct ShotBlockingStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Blocking").font(.headline)
+            ShotColumnHeading("Blocking", help: ShotStepHelp.blockingPreview)
             if shot.hasBlocking(in: scene) {
                 strip
                 transport

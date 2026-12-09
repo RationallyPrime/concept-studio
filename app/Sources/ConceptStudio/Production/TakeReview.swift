@@ -24,6 +24,10 @@ struct TakeReview: View {
     @FocusState private var focused: Bool
     @FocusState private var repairFocused: Bool
 
+    private var readOnly: Bool {
+        session.sceneStores[scene.id]?.isReadOnly == true
+    }
+
     var body: some View {
         @Bindable var clock = clock
         return VStack(alignment: .leading, spacing: 0) {
@@ -66,10 +70,10 @@ struct TakeReview: View {
                 TakeReviewMarks(clock: clock)
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    repairPanel.frame(maxWidth: .infinity, alignment: .leading)
+                    repairPanel.frame(maxWidth: .infinity, alignment: .leading).disabled(readOnly)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
-                        title: { title($0) }, projectDirectory: project.directory
+                        title: { title($0) }, advanced: session.advancedUser, projectDirectory: project.directory
                     )
                 }.padding(.bottom, 10)
                 Spacer(minLength: 0)
@@ -89,7 +93,7 @@ struct TakeReview: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(PrintButtonStyle(kind: .primary)).fixedSize()
-                .disabled(current == nil || clock.selected == chosen || choosing != nil)
+                .disabled(readOnly || current == nil || clock.selected == chosen || choosing != nil)
             }.padding(.horizontal, 22).frame(height: 64)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -230,7 +234,8 @@ struct TakeReview: View {
                 }
             HStack(spacing: 6) {
                 Text(title(reel.id)).bold()
-                Text("· \(take.request.recipeID.title) · seed \(String(take.request.seed))").lineLimit(1)
+                Text("· \(take.request.recipeID.title)").lineLimit(1)
+                if session.advancedUser { Text("· seed \(String(take.request.seed))").lineLimit(1) }
                 Spacer(minLength: chosen == reel.id ? 64 : 0)
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
                 .padding(.horizontal, 3).padding(.vertical, 9)
@@ -281,7 +286,7 @@ struct TakeReview: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
         if let selected = takes.first(where: { $0.id == selectedTakeID }), let repair = selected.repair,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
-            if selected.execution.state == .failed {
+            if selected.execution.state == .failed, !readOnly {
                 aID = parent.id
                 clock.selected = parent.id
                 rebuildPair()

@@ -51,12 +51,18 @@ extension StudioSession {
 struct ShotColumnHeading: View {
     let title: String
 
-    init(_ title: String) {
+    let help: String?
+
+    init(_ title: String, help: String? = nil) {
         self.title = title
+        self.help = help
     }
 
     var body: some View {
-        Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+        HStack(spacing: 4) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            if let help { ShotInfo(help) }
+        }
     }
 }
 
