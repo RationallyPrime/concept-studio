@@ -28,6 +28,8 @@ are responsible for what your RunPod account is charged either way.
 Know these limits before you rent:
 
 - A stopped pod still costs a storage fee until you remove it.
+- A network volume you rent separately stays after its pod is removed, and keeps costing until
+  you delete the volume in RunPod.
 - On RunPod's Community Cloud the automatic stop only works while ConceptStudio is open and
   online. On Secure Cloud, running one of ConceptStudio's own images, the rented computer can
   also stop itself.
@@ -39,27 +41,40 @@ Know these limits before you rent:
 ## 3. Model licences are yours to follow
 
 ConceptStudio does not contain the image and video models you train and render with. It
-downloads the ones you choose from their publishers onto the computer you rent. Each model has
-its own licence, written by its publisher and linked in the app where you choose the model.
-You accept that licence yourself, and you are responsible for following it.
+downloads the ones you choose from Hugging Face onto the computer you rent. Each model has its
+own licence, written by its publisher and linked in the app where you choose the model. You
+accept that licence yourself, and you are responsible for following it.
 
-In particular:
+The points below are reminders of conditions that are easy to miss. They are not the licences
+and do not replace reading them.
 
-- **MiniMax H3 and MiniMax H3 Image** are published under the MiniMax H3 Community License
-  Agreement. That licence does not permit use in the European Union, the United Kingdom, the
-  Republic of Korea or the United States of America. If you are in one of those places, do not
-  use these models.
-- **LTX-2.3 and LTX-2.5** are published under Lightricks' LTX-2 community licences. Use is
-  free for people and businesses earning under 10 million US dollars a year; a larger business
-  needs a paid licence from Lightricks. Do not remove watermarks or provenance marks from what
-  LTX-2.5 produces.
+- **MiniMax H3** (video) is published under the MiniMax H3 Community License Agreement. It does
+  not permit using the model, adapters made from it, or what they produce in the European
+  Union, the United Kingdom, the Republic of Korea or the United States of America. The
+  licence does not say whether that is judged by where you are or by where the rented computer
+  is, so count both: do not use the model if you are in one of those places, and do not rent a
+  computer there to run it. A business whose products earn more than 20 million US dollars a
+  year needs MiniMax's written permission.
+- **MiniMax H3 Image** has its own agreement, the MiniMax-H3-Image Community License Agreement.
+  It excludes the same places in the same way. You need MiniMax's written permission if you
+  and your affiliates earn more than 1 million US dollars a year, or if you offer the model to
+  others as a hosted service.
+- **LTX-2.3** is published under Lightricks' LTX-2 Community License Agreement and **LTX-2.5**
+  under its LTX-2.x Community License Agreement. Among their conditions:
+  - A business that earns 10 million US dollars or more a year, counted together with its
+    affiliates, needs a paid licence. The LTX-2.5 licence leaves such a business only testing,
+    evaluation and non-commercial research without one.
+  - Whatever you earn, you need a separate commercial licence from Lightricks to use LTX in a
+    product or service that directly competes with Lightricks' own, or is made to replace it.
+  - Do not remove watermarks or provenance marks from what LTX-2.5 produces.
 - Several other models allow non-commercial use only, or set conditions on commercial use.
 - An adapter trained on a model is covered by that model's licence, including when you share
-  it. Some licences also set rules for what you render.
-- Several licences forbid using the model to impersonate a person without that person's
-  consent.
+  it.
+- Publishers generally claim no ownership of what you render, but their licences still set
+  conditions on how it is used. Several forbid using the model to impersonate a person without
+  that person's consent.
 
-We do not check where you are or what you use a model for.
+We do not check where you are, where the computer you rent is, or what you use a model for.
 
 ## 4. What you make is yours, and your responsibility
 
@@ -75,7 +90,10 @@ Captioning uses the model provider you choose (for example Google, Anthropic, Op
 OpenRouter), and adapters can be stored in your Hugging Face account. Each of these is your
 account, under that service's terms and prices. Your keys and sign-ins are stored in your Mac's
 Keychain. They are sent to the service they belong to and, where a job needs one, to the
-computer you rent for that job. We never receive them.
+computer you rent for that job. For rentals on RunPod's Secure Cloud, your Hugging Face token,
+and your Logfire token if you saved one, are also stored as secrets in your RunPod account, so
+that the rented computer can read them. Those copies stay in your RunPod account after the pod
+is removed, until you delete them there. We never receive any of them.
 
 ## 6. Your data
 

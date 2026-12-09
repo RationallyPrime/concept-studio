@@ -3,8 +3,8 @@
 *Draft of 2026-12-09, not yet approved by the owner. Version 1.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
-receive is a small set of anonymous usage and crash reports, and only while you leave sharing
-switched on.
+receive is a small set of usage and crash reports, and only while you leave sharing switched
+on. The reports carry a random install ID, not your name or your accounts.
 
 "We" is Hákon Freyr Gunnarsson, who makes ConceptStudio.
 
@@ -20,14 +20,24 @@ Your keys and sign-ins are stored in your Mac's Keychain.
 ConceptStudio sends your material only to services you connect yourself. Each receives it
 under its own terms, in your account.
 
-- **The captioning provider you choose** (for example Google, Anthropic, OpenAI or OpenRouter)
-  receives the pictures and clip frames you ask it to caption, together with the captioning
-  instructions and your trigger words.
+- **The AI provider you choose** (for example Google, Anthropic, OpenAI or OpenRouter) receives
+  the material needed for the feature you ask it to run:
+  - *Captioning* sends each picture or clip you caption, with the captioning instructions, your
+    concept descriptions and your trigger words. A clip is sent as the whole video file, which
+    can carry its sound and the file's metadata.
+  - *Dataset advice* sends a sample of your pictures at reduced size, or a few frames of each
+    sampled clip, with your concept descriptions, the samples' file names and the app's own
+    warnings about them.
+  - *Concept drafting* sends the description you type.
+  - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
   **The computer you rent** receives the pictures, clips and captions of the job you start on
   it, and the sign-ins that job needs, such as your Hugging Face token to download a model.
   On Secure Cloud, running one of ConceptStudio's own images, it may also receive your RunPod
-  key so that it can stop itself.
+  key so that it can stop itself. For Secure Cloud rentals your Hugging Face token, and your
+  Logfire token if you saved one, are also stored as secrets in your RunPod account so that the
+  rented computer can read them. Those copies stay there after the pod is removed, until you
+  delete them in RunPod.
 - **Hugging Face** receives the datasets and adapters you choose to publish, in your account.
   New repositories are private unless you choose otherwise.
 - **Your own Logfire project,** only if you save a Logfire token in Settings: rented computers
@@ -77,8 +87,10 @@ the code that writes the reports, so if this page and the app ever differ, the a
 
 The install ID is a random number made on your Mac. It lets us count installs and tell one
 install's reports from another's. It is not linked to your name, your accounts or your Mac's
-serial number. The reports do not contain your internet address, though Logfire's servers,
-like any, see the address a report comes from.
+serial number. That makes the reports pseudonymous rather than anonymous: they do not say who
+you are, but one install's reports can be told apart from another's. The reports do not
+contain your internet address, though Logfire's servers, like any, see the address a report
+comes from.
 
 ## 4. Your controls
 
@@ -91,6 +103,13 @@ like any, see the address a report comes from.
 
 [Owner to decide: how long reports are kept.]
 
-## 5. Changes
+## 5. The legal footing
+
+[Owner to decide, and worth a lawyer's read before any public release: the legal basis for the
+reports and whether the switch may start on; the rights a person has over their reports and
+where to complain; and the arrangement relied on for storing them in the United States. This
+section is written once those are settled.]
+
+## 6. Changes
 
 If this page changes in a way that matters, the app shows the "Before you start" sheet again.

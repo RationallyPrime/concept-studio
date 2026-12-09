@@ -509,7 +509,7 @@
         "id": "minimax-h3-community-license-agreement",
         "name": "MiniMax H3 Community License Agreement",
         "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
-        "notice": "MiniMax H3 and the Circlestone training adapter are released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
+        "notice": "MiniMax H3 and the Circlestone training adapter are released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use of the model, adapters made from it or what they produce in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
         "show_notice": false
       },
       "default_trainer": "aitoolkit",
@@ -649,10 +649,10 @@
         "follows_project_profile": false
       },
       "license": {
-        "id": "minimax-h3-community-license-agreement",
-        "name": "MiniMax H3 Community License Agreement",
-        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
-        "notice": "MiniMax H3 Image is released under the MiniMax H3 Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
+        "id": "minimax-h3-image-community-license-agreement",
+        "name": "MiniMax-H3-Image Community License Agreement",
+        "url": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE",
+        "notice": "MiniMax H3 Image is released under the MiniMax-H3-Image Community License Agreement; the Ostris adapter's repository names no licence of its own. Read its terms before using this model, a LoRA trained on it, or their outputs commercially. The licence does not permit use of the model, adapters made from it or what they produce in the European Union, the United Kingdom, the Republic of Korea or the United States of America.",
         "show_notice": false
       },
       "default_trainer": "aitoolkit",
