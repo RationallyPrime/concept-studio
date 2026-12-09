@@ -210,10 +210,14 @@ final class ShotsStore {
         }
     }
 
+    /// Counts undo and redo steps, so state kept beside the document (a production shot plan) can follow them.
+    private(set) var historyRestores = 0
+
     func undo() {
         guard canUndo, let previous = undoDocuments.popLast() else { return }
         redoDocuments.append(document)
         document = previous
+        historyRestores += 1
         historyDidChange()
     }
 
@@ -221,6 +225,7 @@ final class ShotsStore {
         guard canRedo, let next = redoDocuments.popLast() else { return }
         undoDocuments.append(document)
         document = next
+        historyRestores += 1
         historyDidChange()
     }
 

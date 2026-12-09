@@ -117,6 +117,15 @@ struct ShotPage: View {
         }
         .onDisappear { live.stop() }
         .onChange(of: jobs, initial: true) { _, _ in refreshTakes() }
+        .onChange(of: store.historyRestores) { _, _ in followHistory() }
+    }
+
+    private func followHistory() {
+        guard var updated = draft, !store.isReadOnly,
+              let restored = store.document.scenes.first(where: { $0.id == scene.id })?.shots
+                  .first(where: { $0.id == shot.id }),
+              updated.followHistory(to: restored) else { return }
+        save(updated)
     }
 
     private var livePrompt: ShotLivePrompt? {

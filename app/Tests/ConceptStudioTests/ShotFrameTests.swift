@@ -271,4 +271,46 @@ struct ShotFrameTests {
             }
         }
     }
+
+    @MainActor @Test func undoAndRedoOfASetupFrameEditRestoreItsMegapixelsAndAspect() throws {
+        let store = try store(with: ShotCanvas(width: 704, height: 704))
+        let graph = try ShotPlan.graph()
+        var plan = ShotPlan(writtenShot: "Dust in the hall.")
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.5)
+        let original = try #require(store.currentShot)
+        #expect(ShotFrame(shot: original, plan: plan).aspect == .square)
+        try plan.setFrame(for: original, megapixels: 1, in: store)
+        let edited = try #require(store.currentShot)
+        #expect(try ShotFrame(shot: edited, plan: plan).resolution() == .init(width: 992, height: 992))
+
+        store.undo()
+        #expect(store.historyRestores == 1)
+        let undone = try #require(store.currentShot)
+        let followed1 = plan.followHistory(to: undone)
+        #expect(followed1)
+        let restored = ShotFrame(shot: undone, plan: plan)
+        #expect(undone.canvas == original.canvas)
+        #expect(restored.aspect == .square && restored.megapixels == 0.5)
+        #expect(try restored.resolution() == .init(width: 704, height: 704))
+        let request = try plan.request(for: undone, id: UUID(), seed: 7, inputs: [], graph: graph)
+        #expect(request.controls["18.aspect_ratio"]?.stringValue == "1:1")
+        #expect(request.controls[ShotPlan.megapixels.fieldID]?.doubleValue == 0.5)
+
+        store.redo()
+        let redone = try #require(store.currentShot)
+        let followed2 = plan.followHistory(to: redone)
+        #expect(followed2)
+        let again = ShotFrame(shot: redone, plan: plan)
+        #expect(again.aspect == .square && again.megapixels == 1)
+
+        store.undo()
+        let followed3 = try plan.followHistory(to: #require(store.currentShot))
+        #expect(followed3)
+        try plan.setFrame(for: #require(store.currentShot), aspect: .cinema, in: store)
+        store.undo()
+        let followed4 = try plan.followHistory(to: #require(store.currentShot))
+        #expect(followed4)
+        let back = try ShotFrame(shot: #require(store.currentShot), plan: plan)
+        #expect(back.aspect == .square && back.megapixels == 0.5)
+    }
 }
