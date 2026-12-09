@@ -126,6 +126,11 @@ private struct SceneChecker {
                         entity: entity.id
                     ))
                 }
+                if attachment.hand != nil,
+                   let parent = scene.entities.first(where: { $0.id == attachment.parentID }),
+                   !Attachments.canHold(entity, parent: parent, catalog: catalog) {
+                    out.append(error("A hand attachment needs a static prop and a person.", entity: entity.id))
+                }
                 if !attachment.offset.isFinite {
                     out.append(error(
                         "The attachment of \"\(entity.name)\" has an offset that is not a number; reset it.",

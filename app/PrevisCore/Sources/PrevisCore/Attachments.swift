@@ -6,6 +6,11 @@
 import Foundation
 
 public enum Attachments {
+    public static func canHold(_ prop: PrevisEntity, parent: PrevisEntity, catalog: ContentCatalog) -> Bool {
+        catalog.asset(parent.assetID)?.rig == .person && catalog.asset(prop.assetID)?.motion == "static"
+            && prop.formation == nil
+    }
+
     /// The attachment that keeps `child` exactly where it stands at frame `atFrame`, riding `parent` from then on: the
     /// child's offset in the parent's frame and its rotation relative to the parent's.
     public static func attachment(
