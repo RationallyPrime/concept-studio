@@ -87,9 +87,7 @@ extension ShotPlan {
         inputs: [TakeInput],
         graph: H3CockpitGraph
     ) throws -> TakeRequest {
-        guard let prompt = shot.prompt, !prompt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw StudioError.message("Write and review a prompt in the blocking editor.")
-        }
+        let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
         let lengths = try beatFrames(for: shot, graph: graph)
         let compiled = manualPrompt(prompt)

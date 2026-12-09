@@ -1,6 +1,44 @@
 import PrevisCore
 import ShotsMedia
 
+enum ShotStyle: String, CaseIterable {
+    case photorealistic = "Photorealistic"
+    case cgCinematic = "CG Cinematic"
+    case threeDCinematic = "3d Cinematic"
+    case easternRealism = "Eastern Realism"
+
+    var tag: String {
+        switch self {
+        case .photorealistic: "Photorealistic live-action, cinematic"
+        case .cgCinematic: "Cinematic CG animation"
+        case .threeDCinematic: "Cinematic 3D animation"
+        case .easternRealism: "East Asian realist live-action cinema"
+        }
+    }
+}
+
+extension ShotPlan {
+    static let emptyShotMessage = "The Shot field is empty."
+
+    func shotText(for shot: Shot) -> String {
+        writtenShot ?? shot.prompt?.text ?? ""
+    }
+
+    func hasShotText(for shot: Shot) -> Bool {
+        !shotText(for: shot).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func renderPrompt(for shot: Shot, sceneRevision: Int = 0) throws -> ShotPrompt {
+        guard hasShotText(for: shot) else { throw StudioError.message(Self.emptyShotMessage) }
+        if writtenShot == nil, let draft = shot.prompt { return draft }
+        let text = shotText(for: shot)
+        return ShotPrompt(
+            sections: ShotPromptCompiler.referenceSections(in: text), text: text,
+            sceneRevision: sceneRevision, writtenBy: "user"
+        )
+    }
+}
+
 extension ProductionProject {
     /// Planning entity bindings identify participants. The production route decides which of them
     /// actually own a picture socket, contribute words, or condition the model with a named build.

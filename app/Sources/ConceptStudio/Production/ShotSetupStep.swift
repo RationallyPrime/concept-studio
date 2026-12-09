@@ -10,7 +10,6 @@ struct ShotSetupStep: View {
     let shot: Shot
     let takes: [TakeRecord]
     @Binding var plan: ShotPlan
-    let editBlocking: () -> Void
     @State private var triggers: [String] = []
     @State private var proposedName = ""
     @FocusState private var editingName: Bool
@@ -34,18 +33,7 @@ struct ShotSetupStep: View {
             if session.advancedUser { ShotAdvancedControls(section: .production, plan: $plan) }
         } center: {
             ShotColumnHeading("Creative Direction")
-            if session.advancedUser {
-                field(.init(node: "35", input: "style"), title: "Style", requiringVisibility: true)
-            }
-            Text("Shot").font(.callout.weight(.semibold))
-            PrintPanel(padding: 12) {
-                Text(markedPrompt).font(.system(size: 13)).lineSpacing(3).textSelection(.enabled)
-                    .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-            }
-            CastLink("Edit on the stage", action: editBlocking)
-            field(.init(node: "35", input: "soundscape"), title: "Soundscape")
-            field(.init(node: "35", input: "music"), title: "Music")
-            if session.advancedUser { ShotAdvancedControls(section: .creative, plan: $plan) }
+            creativeDirection
         } right: {
             ShotColumnHeading("Generation")
             generation
@@ -64,17 +52,80 @@ struct ShotSetupStep: View {
         store.run(.renameShot(shot.id, name: name))
     }
 
-    private var markedPrompt: AttributedString {
-        var text = AttributedString(shot.prompt?.text ?? "No shot prompt")
-        for word in Set(bound.map(\.name) + triggers) where !word.isEmpty {
-            var start = text.startIndex
-            while let range = text[start...].range(of: word) {
-                text[range].font = .system(size: 13, weight: .bold)
-                if triggers.contains(word) { text[range].backgroundColor = InstantPrint.triggerMark }
-                start = range.upperBound
+    @ViewBuilder private var creativeDirection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Style").font(.callout.weight(.semibold))
+            Menu {
+                ForEach(ShotStyle.allCases, id: \.self) { style in
+                    Button {
+                        plan.stylePreset = style
+                    } label: {
+                        if style == plan.stylePreset {
+                            Label(style.rawValue, systemImage: "checkmark")
+                        } else { Text(style.rawValue) }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(styleTitle).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 27)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
             }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .frame(maxWidth: 230, alignment: .leading)
+            .disabled(store.isReadOnly)
+            .accessibilityLabel("Style")
+            .accessibilityValue(styleTitle)
         }
-        return text
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Shot").font(.callout.weight(.semibold))
+                Spacer()
+                if !store.isReadOnly, plan.writtenShot != nil, let draft = shot.prompt, !draft.text.isEmpty {
+                    Button("Use Blockout draft") { plan.writtenShot = nil }
+                        .buttonStyle(.link).font(.caption)
+                }
+            }
+            ShotWritingEditor(
+                title: "Shot",
+                text: Binding(get: { plan.shotText(for: shot) }, set: { plan.writtenShot = $0 }),
+                readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers
+            )
+            .field(height: 174)
+        }
+        let audioLayout = session.advancedUser
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+        audioLayout {
+            audioField("Soundscape", input: "soundscape")
+            audioField("Music", input: "music")
+        }
+    }
+
+    private var styleTitle: String {
+        if let preset = plan.stylePreset { return preset.rawValue }
+        let saved = plan.controls[ShotPlan.style.fieldID]?.stringValue ?? ""
+        return saved.isEmpty ? "Choose style" : saved
+    }
+
+    private func audioField(_ title: String, input: String) -> some View {
+        let address = H3CockpitFieldAddress(node: "35", input: input)
+        let text = Binding(get: {
+            ShotAdvancedControls.graph?.value(at: address, overrides: plan.overrides)?.stringValue ?? ""
+        }, set: { plan.controls[address.fieldID] = .string($0) })
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout.weight(.semibold))
+            ShotWritingEditor(title: title, text: text, readOnly: store.isReadOnly)
+                .field(height: session.advancedUser ? 88 : 58)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var generation: some View {
@@ -126,11 +177,10 @@ struct ShotSetupStep: View {
     }
 
     @ViewBuilder private func field(
-        _ address: H3CockpitFieldAddress, title: String, requiringVisibility: Bool = false
+        _ address: H3CockpitFieldAddress, title: String
     ) -> some View {
         if let graph = ShotAdvancedControls.graph,
-           let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }),
-           !requiringVisibility || plan.isVisible(field, graph: graph) {
+           let field = ShotPlan.catalog?.fields.first(where: { $0.address == address }) {
             ShotControlEditor(plan: $plan, graph: graph, field: field, title: title)
         }
     }

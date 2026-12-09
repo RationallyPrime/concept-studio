@@ -24,14 +24,6 @@ struct ShotStagingStep: View {
         [0] + shot.guideFrames + [shot.frameCount - 1]
     }
 
-    private var hasBlocking: Bool {
-        if plan.branches.contains(.controlVideo) || !scene.entities.isEmpty || shot.plateID != nil
-            || !shot.guideFrames.isEmpty { return true }
-        guard let mark = shot.camera.marks.first else { return false }
-        let initial = Shot.make(id: shot.id, name: shot.name, takeID: shot.blockingTakeID, cameraMarkID: mark.id)
-        return shot.camera != initial.camera
-    }
-
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading(selected.rawValue)
@@ -48,7 +40,7 @@ struct ShotStagingStep: View {
                 }
             }
             Text("Blocking").font(.headline)
-            if hasBlocking {
+            if plan.branches.contains(.controlVideo) || shot.hasBlocking(in: scene) {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 6) {
                         ForEach(frames, id: \.self) { frame in

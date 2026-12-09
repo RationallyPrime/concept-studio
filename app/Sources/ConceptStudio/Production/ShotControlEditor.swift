@@ -72,7 +72,7 @@ struct ShotControlEditor: View {
 
 /// The inspector's additional graph fields belong beside the setting they affect.
 enum ShotAdvancedSection {
-    case production, creative, generation, references, blocking
+    case production, generation, references, blocking
 
     init?(field: H3CockpitField) {
         if let branch = H3CockpitGraph.Branch(rawValue: field.id) {
@@ -84,9 +84,8 @@ enum ShotAdvancedSection {
         }
         guard let address = field.address else { return nil }
         switch (address.node, address.input) {
-        case ("49", "preset"), ("35", "style"), ("35", "soundscape"), ("35", "music"): return nil
+        case ("49", "preset"), ("35", _): return nil
         case ("15", "notes"): self = .production
-        case ("35", _): self = .creative
         case ("192", _): self = .references
         case ("102", _), ("71", _): self = .blocking
         default: self = .generation

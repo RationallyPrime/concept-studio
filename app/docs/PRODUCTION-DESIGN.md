@@ -56,15 +56,14 @@ the navigation shell around the existing shot plan, stage, render queue, take re
 
   | Step | Left | Centre | Right |
   | --- | --- | --- | --- |
-  | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction shows the reviewed prompt with asset names and trigger words marked. **Edit on the stage** opens the prompt-writing workflow. Shared soundscape and music are editable here, alongside advanced style and prompt fields. | Generation holds canvas shape and dimensions, megapixels, recipe, duration, speed, steps, take count, seeds, the cost basis and advanced generation settings. |
+  | **Setup** | Production holds the shot name and advanced run notes. | Creative Direction holds **Style**, **Shot**, **Soundscape** and **Music** in both modes. The Shot editor marks cast names and adapter triggers. It follows the Blockout draft until the user edits it. **Use Blockout draft** restores that link. Advanced places the two audio editors side by side. | Generation holds canvas shape and dimensions, megapixels, recipe, duration, speed, steps, take count, seeds, the cost basis and advanced generation settings. |
   | **Cast & References** | **In this shot** groups bound assets and adds available assets from Cast & World. | The selected asset's pictures appear as a large print and a thumbnail strip. Browsing a picture only changes the preview. | **Use** selects Adapter, Reference or Text. It holds the applicable run, checkpoint, picture, reference build or pack, description, strength, asset links and advanced reference settings. |
   | **Staging** | Choose the selected frame's source, **Blockout** or **None**. | Select the first or last frame. The blocking strip below shows the stage's key frames and times when available. Each well shows its Blockout frame when enabled and available. With both sources set to None and no blocking, both wells are empty and the strip reads **No blocking**. | **Follow the blocking** uses the existing control-video branch. **Open Blockout** opens the stage. Advanced includes control-video and anchor settings. |
   | **Takes** | The newest take appears first. Rows identify selected, new and chosen takes. | The selected attempt shows its received live preview and progress while rendering, then the delivered movie. Its actions open comparison or repair, choose a take or add the choice to the scene. | **This take** shows its recorded settings and links to delivered files. |
 
-  The mockup's manual run identity, inline shot-prompt editor, style preset menu, output resolution readout,
+  The mockup's manual run identity, output resolution readout,
   outfit assignment, imported or previous-shot frame sources, blocking playback, per-take stop and per-take
-  finishing are outside this shell. Run identity comes from submission, prompt writing lives on the stage,
-  and finishing lives in the scene edit. The frame picker uses the existing stage canvases.
+  finishing are outside this slice. Run identity comes from submission, and finishing lives in the scene edit. The frame picker uses the existing stage canvases.
 
 - **Take review (full window, dark):** two takes side by side locked to shot time, frame counter, a scrub bar
   with a marked span, Choose, and Repair (span, region such as a face, or a line of dialogue) that makes a new
@@ -80,10 +79,10 @@ the navigation shell around the existing shot plan, stage, render queue, take re
 - Footer compute line: no GPU; preparing (billing, not yet working); running a job; idle (pink dot, "stops in
   N min"); stopping (until RunPod confirms); stopped (spend kept, storage price shown); status unknown (when
   the agent was last heard from).
-- **Shot.** Write an empty shot's prompt on the stage. For a planned shot, Render is available from any step.
+- **Shot.** Write an empty shot’s prompt on Setup. An unstaged shot can queue directly from written text. For a planned shot, Render is available from any step.
   Queued, preparing and rendering shots show the actual job state. Issues and recovery actions appear with
   their status, including Open Compute, Check job and Retry. In Takes, review or repair a delivered attempt,
-  choose it, add it to the scene and open it in Edit. A shot with empty staging can render when its plan is ready.
+  choose it, add it to the scene and open it in Edit.
 - A new render never unchooses the chosen take. Replacing a take that is already trimmed in the scene asks first.
 - Production on a new project: a short checklist instead of the resume view.
 

@@ -44,6 +44,24 @@ struct ProductionHomeSummaryTests {
         ShotTakeVisits.record([take], projectID: project.id, sceneID: rooftop.id, shotID: shot.id, defaults: defaults)
         let after = try await ProductionHomeSummary.load(project, defaults: defaults)
         #expect(after.waiting.map(\.link) == ["Plan shot", "Review pictures"])
+
+        let marketShot = market.shots[0]
+        var marketPlan = try project.plan(sceneID: market.id, shot: marketShot)
+        marketPlan.writtenShot = "A vendor rolls up the awning."
+        try project.savePlan(marketPlan, sceneID: market.id, shotID: marketShot.id)
+        let planned = try await ProductionHomeSummary.load(project, defaults: defaults)
+        #expect(!planned.waiting.contains { $0.link == "Plan shot" })
+        marketPlan.version = ShotPlan.currentVersion + 1
+        try project.savePlan(marketPlan, sceneID: market.id, shotID: marketShot.id)
+        let futurePlan = try await ProductionHomeSummary.load(project, defaults: defaults)
+        #expect(futurePlan.newest?.url == home.newest?.url)
+        #expect(futurePlan.waiting.map(\.link) == ["Review pictures"])
+
+        var rooftopPlan = try project.plan(sceneID: rooftop.id, shot: shot)
+        rooftopPlan.writtenShot = ""
+        try project.savePlan(rooftopPlan, sceneID: rooftop.id, shotID: shot.id)
+        let updated = try await ProductionHomeSummary.load(project, defaults: defaults)
+        #expect(updated.waiting.filter { $0.link == "Plan shot" }.map(\.area) == [rooftop.name])
     }
 
     @Test func repeatedPlacementsDoNotDoubleCountTheChosenShot() {

@@ -80,13 +80,14 @@ struct ProductionHomeSummary {
                         action: .review(scene, shot, takes, latest.id)
                     ))
                 }
-                if plan == nil, (shot.prompt?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if plan == nil, let shotPlan = try? project.plan(sceneID: scene.id, shot: shot, scene: scene),
+                   !shotPlan.hasShotText(for: shot) {
                     let placed = edit.placements.contains { $0.shotID == shot.id }
                     plan = Waiting(
                         area: scene.name,
                         title: "“\(shot.name)” has no plan yet",
                         reason: placed ? "It holds its place in the scene as a storyboard card."
-                            : "Set its keys and write the shot prompt on the stage.",
+                            : ShotPlan.emptyShotMessage,
                         link: "Plan shot",
                         action: .plan(scene.id, shot.id)
                     )

@@ -37,7 +37,10 @@ struct ShotRoute: Codable, Equatable, Identifiable {
 }
 
 struct ShotPlan: Codable, Equatable {
-    var version = 1
+    static let currentVersion = 2
+    var version = Self.currentVersion
+    // nil follows the current Blockout draft. An empty string is an intentional edit.
+    var writtenShot: String?
     var recipeID: ShotRecipe
     var routes: [ShotRoute] = []
     var takeCount = 1
@@ -45,7 +48,14 @@ struct ShotPlan: Codable, Equatable {
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
-    var controls: [String: JSONValue] = [:]
+    var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
+
+    static let style = H3CockpitFieldAddress(node: "35", input: "style")
+
+    var stylePreset: ShotStyle? {
+        get { ShotStyle.allCases.first { $0.tag == controls[Self.style.fieldID]?.stringValue } }
+        set { controls[Self.style.fieldID] = newValue.map { .string($0.tag) } }
+    }
 
     static let takeCountRange = 1 ... 100
     static let megapixels = H3CockpitFieldAddress(node: "18", input: "aspect_ratio.megapixels")
@@ -80,10 +90,16 @@ struct ShotPlan: Codable, Equatable {
         return shot.duration
     }
 
-    static func suggested(for shot: Shot) -> Self {
+    static func suggested(for shot: Shot, in scene: PrevisScene? = nil) -> Self {
         var plan = Self(recipeID: .clip)
         plan.recipeID = .suggested(seconds: plan.duration(for: shot))
-        plan.branches.formUnion([.startFrame, .endFrame])
+        if shot.prompt != nil {
+            // An existing Blockout-only shot may never have saved a plan.
+            plan.stylePreset = nil
+        }
+        if shot.prompt != nil || shot.hasBlocking(in: scene) {
+            plan.branches.formUnion([.startFrame, .endFrame])
+        }
         if !shot.guideFrames.isEmpty { plan.branches.insert(.controlVideo) }
         return plan
     }
@@ -129,6 +145,14 @@ struct ShotPlan: Codable, Equatable {
     }
 }
 
+extension Shot {
+    func hasBlocking(in scene: PrevisScene?) -> Bool {
+        if scene?.entities.isEmpty == false || plateID != nil || !guideFrames.isEmpty { return true }
+        guard let mark = camera.marks.first else { return false }
+        return camera != Shot.make(id: id, name: name, takeID: blockingTakeID, cameraMarkID: mark.id).camera
+    }
+}
+
 extension H3CockpitFieldAddress {
     var fieldID: String {
         "\(node).\(input)"
@@ -138,14 +162,21 @@ extension H3CockpitFieldAddress {
 extension ProductionProject {
     func plan(sceneID: String, shot: Shot, scene currentScene: PrevisScene? = nil) throws -> ShotPlan {
         let url = try planURL(sceneID: sceneID, shotID: shot.id)
+        let scene = currentScene ?? scenes.first { $0.id == sceneID }
         var plan: ShotPlan
         do {
             plan = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: url))
-            guard plan.version == 1 else { throw StudioError.message("This shot plan needs a newer app.") }
+            switch plan.version {
+            case 1:
+                plan.writtenShot = nil
+                plan.version = ShotPlan.currentVersion
+            case ShotPlan.currentVersion: break
+            default: throw StudioError.message("This shot plan needs a newer app.")
+            }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            plan = .suggested(for: shot)
+            plan = .suggested(for: shot, in: scene)
         }
-        if let scene = currentScene ?? scenes.first(where: { $0.id == sceneID }) {
+        if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
                 let asset = assets.first { $0.slug == slug }

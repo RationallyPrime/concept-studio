@@ -21,19 +21,15 @@ struct ShotStepNavigationTests {
         var project = try ProductionProject.create(at: directory)
         var scene = try project.createScene(named: "Doorway")
         scene.shots[0].name = "Wide"
-        scene.shots[0].prompt = ShotPrompt(
-            text: "The door opens.",
-            sceneRevision: scene.revision,
-            writtenBy: "template"
-        )
         try ShotsDocumentFile.save(
             .init(version: ShotsDocument.currentVersion, scenes: [scene]),
             to: project.shotsURL(for: scene.id)
         )
         try project.reloadScenes()
         let shot = scene.shots[0]
-        var plan = ShotPlan.suggested(for: shot)
-        plan.branches = [.manualPrompts]
+        var plan = try project.plan(sceneID: scene.id, shot: shot)
+        let direction = "The latch turns.\nThe door opens."
+        if step != .setup { plan.writtenShot = direction }
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         session.production = project
         session.openScene(scene.id)
@@ -57,12 +53,28 @@ struct ShotStepNavigationTests {
         try await controls.press("\(step.rawValue) \(step.title)")
         #expect(session.shotStep == step)
         try await verifyContents(of: step, controls: controls, session: session)
+        if step == .setup {
+            try await controls.requireText("The Shot field is empty.")
+            try await controls.write(direction, in: "Shot")
+            try await controls.write("The hinges creak.", in: "Soundscape")
+            try await controls.write("A low cello note.", in: "Music")
+            try #require(await eventually { !controls.containsText("The Shot field is empty.") })
+        }
         #expect(controls.value(of: "Wide") == "No takes")
         try await controls.press("Render")
         await session.task?.value
         #expect(session.errorMessage == nil)
-        #expect(try project.takes(sceneID: scene.id, shotID: shot.id).map(\.id) == session.compute.jobs.records
-            .map(\.id))
+        let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
+        #expect(takes.map(\.id) == session.compute.jobs.records.map(\.id))
+        #expect(takes.first?.request.reviewedPrompt == direction)
+        #expect(takes.first?.request.beats.first?.text == direction)
+        #expect(takes.first?.inputs.isEmpty == true)
+        if step == .setup {
+            let fields = try #require(takes.first?.request.controls)
+            #expect(fields["35.style"]?.stringValue == "Photorealistic live-action, cinematic")
+            #expect(fields["35.soundscape"]?.stringValue == "The hinges creak.")
+            #expect(fields["35.music"]?.stringValue == "A low cello note.")
+        }
         #expect(session.compute.jobs.records.count == 1)
         session.openScene(scene.id)
         try #require(await eventually { controls.value(of: "Wide") == "Has takes" })
@@ -81,7 +93,7 @@ struct ShotStepNavigationTests {
         let headings: [ShotStep: [String]] = [
             .setup: ["Creative Direction", "Generation"],
             .cast: ["In this shot", "Pictures", "Use"],
-            .staging: ["Source", "Blocking", "Open Blockout"],
+            .staging: ["Source", "Blocking", "No blocking", "Open Blockout"],
             .takes: ["No takes", "This take"],
         ]
         for heading in try #require(headings[step]) {
@@ -92,12 +104,17 @@ struct ShotStepNavigationTests {
             #expect(!controls.containsText(uniqueHeading))
         }
         if step == .setup {
-            #expect(!controls.containsText("Style"))
+            let fields = ["Style", "Shot", "Soundscape", "Music"]
+            for field in fields {
+                try await controls.requireText(field)
+            }
             try await controls.press("Advanced")
-            try await controls.requireText("Style")
+            for field in fields {
+                try await controls.requireText(field)
+            }
             #expect(session.advancedUser)
             try await controls.press("Advanced")
-            try #require(await eventually { !controls.containsText("Style") })
+            #expect(!session.advancedUser)
         }
     }
 }
@@ -115,6 +132,17 @@ struct ShotStepNavigationTests {
         if let toggle = element as? NSSwitch {
             toggle.performClick(nil)
         } else { try #require(element.accessibilityPerformPress?() == true, "Could not press \(label)") }
+    }
+
+    func write(_ text: String, in label: String) async throws {
+        try await requireText(label)
+        func editor(in view: NSView) -> NSTextView? {
+            if let textView = view as? NSTextView, textView.accessibilityLabel() == label { return textView }
+            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+        }
+        let target = try #require(editor(in: host), "Missing editor for \(label)")
+        #expect(target.isEditable)
+        target.insertText(text, replacementRange: target.selectedRange())
     }
 
     func containsText(_ text: String) -> Bool {
