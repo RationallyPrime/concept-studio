@@ -303,4 +303,4 @@ This record does not change ADR-0003's requirements; it sets the bar for accepti
 
 The second render model's build plan is [LTX-RENDER-PLAN](../app/docs/LTX-RENDER-PLAN.md); its scope and its four owner questions are proposals until he answers them.
 
-Still open: which Logfire project receives app telemetry.
+The Logfire project: after the trade-off was put to him once more, the owner wrote "And you may create the logfire token" (2026-12-09). He authorised a token and not a new project, and had pointed at his existing `concept-studio` project twice, so the write token was created there. App records are told apart from his pod traces by `service.name = concept-studio-app`. Moving to a project of its own later needs only a new token in a later build.

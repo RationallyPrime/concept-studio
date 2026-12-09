@@ -88,8 +88,11 @@ struct OTLPReport: Sendable {
         let fields = encode(attributes.filter { !$0.key.hasPrefix("service.") })
         let wire: [String: Any]
         if kind.isDiagnostic {
+            // A crash is an error and a hang a warning, so an alert on severity finds them.
             let log: [String: Any] = [
                 "timeUnixNano": time,
+                "severityNumber": kind == .crash ? 17 : 13,
+                "severityText": kind == .crash ? "ERROR" : "WARN",
                 "body": ["stringValue": kind.rawValue],
                 "attributes": fields,
             ]

@@ -545,7 +545,8 @@ SwiftPM debug copy, from `app/` use
 The user’s own **Logfire diagnostics token** in Advanced settings configures the pod only.
 
 Archive `app/dist/ConceptStudio.app.dSYM` beside the matching release app. To read a crash
-or hang report, copy one complete JSON request body from **Show what was sent** into a file.
+or hang report, copy one complete JSON request body from **Show what was sent** into a file,
+or the `call_stack_tree` value of the record in Logfire.
 On a Mac with Xcode command-line tools run the following command.
 
 ```sh

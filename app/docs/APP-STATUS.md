@@ -68,9 +68,17 @@ An official OpenTelemetry Collector 0.166.0 decoded a usage span and a crash log
 app encoder. A loopback receiver verified the two paths, raw Authorization header,
 content type, byte equality, single attempt on HTTP 503 and refusal to follow a redirect.
 Both development-signed probe bundles passed signature verification and aborted before
-reaching loopback within the nested sandbox. Signed execution on the desktop, US Logfire
-ingestion and queryability, OS delivery timing after a real crash or hang, and matching
-a real report against its archived release symbols remain acceptance checks.
+reaching loopback within the nested sandbox.
+
+**Live check, 2026-12-09.** A Developer ID signed, sandboxed release build of `1cd5f30`, run on
+the desktop with sharing on, sent to the US Logfire project and each record was read back by
+query: launch, a clean quit reported at the next launch with its session length and its own
+time, and the next launch's clean or unclean previous exit. After a deliberate `SIGSEGV`,
+macOS delivered the crash diagnostic about one second into the next launch, and it arrived
+with signal 11 and the crashed version and build. Its ConceptStudio frames resolved against the
+build's archived symbols to `ConceptStudioLaunch.main()`. Not exercised live: a hang
+diagnostic, and a diagnostic delivered after an update. A crash record is sent at error
+severity and a hang at warning.
 The Swift debug build including test targets and the SwiftPM release product both built.
 The focused gate passed 59 tests across eight suites. It exercised actual demo and project
 opens with sharing on, off and pending, the MetricKit callback with a formatted exception,
