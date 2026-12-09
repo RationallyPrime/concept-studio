@@ -134,6 +134,8 @@ final class StudioSession {
     var showingNewScene = false
     var adapterShots: ShotsStore?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
+    var shotStep = ShotStep.setup
+    var editingBlockout = false
     var sceneShots: ShotsStore?
     var selectedSceneID: String? {
         sceneShots?.currentSceneID

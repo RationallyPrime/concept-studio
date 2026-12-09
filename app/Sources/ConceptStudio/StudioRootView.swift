@@ -90,12 +90,14 @@ struct StudioRootView: View {
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                     .background(InstantPrint.ground)
+                    if session.workspace.isOpenScene { Color.clear.frame(height: 64) }
                 }
             }
-            Color.clear.frame(height: 64)
+            if !session.workspace.isOpenScene { Color.clear.frame(height: 64) }
         }
         .overlayPreferenceValue(ShotPrimaryAction.self, alignment: .bottom) { action in
             footer(action: action)
+                .padding(.leading, session.workspace.isOpenScene ? StudioSidebar.sceneWidth : 0)
         }
         .onPreferenceChange(SceneDurationLabel.self) { editDuration = $0 }
         .ignoresSafeArea(.container, edges: .top)
@@ -116,10 +118,16 @@ struct StudioRootView: View {
         return HStack(spacing: 16) {
             Text("ConceptStudio").font(.system(size: 14, weight: .bold)).foregroundStyle(InstantPrint.frameText)
                 .padding(.leading, 78)
+                .frame(width: session.workspace.isOpenScene ? StudioSidebar.sceneWidth - 16 : nil, alignment: .leading)
             if trailingBreadcrumb { Spacer(minLength: 0) }
             Text(breadcrumb).font(.system(size: 13)).foregroundStyle(InstantPrint.frameMuted)
                 .lineLimit(1).truncationMode(.middle)
             if !trailingBreadcrumb { Spacer(minLength: 0) }
+            if case .sceneShots = session.workspace, session.sceneShots?.currentShot != nil, !session.editingBlockout {
+                Toggle("Advanced", isOn: $session.advancedUser)
+                    .accessibilityLabel("Advanced")
+                    .toggleStyle(.switch).controlSize(.small).foregroundStyle(InstantPrint.frameItem)
+            }
             if !definitionTerms.isEmpty {
                 Button("Definitions", systemImage: "questionmark.circle") { showingDefinitions = true }
                     .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(InstantPrint.frameItem)
@@ -150,8 +158,10 @@ struct StudioRootView: View {
         switch session.workspace {
         case .training, .adapter, .adapterLibrary: return "Adapter library · usable in every project"
         case .compute: return "Compute · shared by every project"
-        case .sceneShots: return [project, scene, session.sceneShots?.currentShot?.name].compactMap(\.self)
-            .joined(separator: " › ")
+        case .sceneShots:
+            let shot = session.sceneShots?.currentShot
+            let step = session.editingBlockout || shot == nil ? nil : session.shotStep.title
+            return [project, scene, shot?.name, step].compactMap(\.self).joined(separator: " › ")
         case .sceneEdit: return [project, scene].compactMap(\.self).joined(separator: " › ")
         case .production: return project ?? "Production"
         case .castWorld: return [project, "Cast & World"].compactMap(\.self).joined(separator: " › ")

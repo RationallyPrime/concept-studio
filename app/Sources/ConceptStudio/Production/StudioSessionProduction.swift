@@ -122,6 +122,8 @@ extension StudioSession {
                 store.plateFolder = PlateImages.folder(inProject: production.directory)
                 sceneStores[id] = store
             }
+            editingBlockout = false
+            shotStep = .setup
             sceneShots = sceneStores[id]
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)

@@ -43,17 +43,16 @@ struct ShotFooterButton: View {
 struct ProductionShotWorkspace: View {
     let session: StudioSession
     let review: (ShotReviewSelection) -> Void
-    @State private var blocking = false
 
     var body: some View {
         if let project = session.production, let store = session.sceneShots, let scene = store.currentScene {
-            if blocking || store.currentShot == nil {
+            if session.editingBlockout || store.currentShot == nil {
                 ShotsWorkspaceView(session: session)
                     .environment(\.productionCast, project.assets)
                     .preference(key: ShotPrimaryAction.self, value: .init(
                         title: "Return to shot", disabled: store.currentShot == nil
                     ) {
-                        if session.flushShots() { blocking = false }
+                        if session.flushShots() { session.editingBlockout = false }
                     })
             } else if let shot = store.currentShot {
                 ShotPage(
@@ -62,7 +61,7 @@ struct ProductionShotWorkspace: View {
                     store: store,
                     scene: scene,
                     shot: shot,
-                    editBlocking: { blocking = true },
+                    editBlocking: { session.editingBlockout = true },
                     review: review
                 )
                 .id(shot.id)

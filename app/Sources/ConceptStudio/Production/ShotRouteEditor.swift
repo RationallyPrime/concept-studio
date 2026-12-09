@@ -4,7 +4,6 @@ struct ShotRouteEditor: View {
     let session: StudioSession
     let project: ProductionProject
     @Binding var route: ShotRoute
-    @State private var editing = false
     @State private var checkpoints: [String: [String]] = [:]
     @State private var builds: [String] = []
     @State private var sets: [String] = []
@@ -14,54 +13,12 @@ struct ShotRouteEditor: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            let picture = asset?.pictures.first { $0.id == route.pictureID } ?? asset?.pictures.first
-            if let url = try? picture?.source(in: project.directory) {
-                PhotoView(url: url, fill: true).frame(width: 30, height: 30).clipped()
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(asset?.name ?? route.slug).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
-            }
-            Spacer(minLength: 4)
-            Button { editing = true } label: {
-                HStack(spacing: 3) {
-                    Text(route.method == .text ? "Text only" : route.method.rawValue.capitalized)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }
-            }.controlSize(.small)
-                .popover(isPresented: $editing) { controls.padding(14).frame(width: 300) }
-        }
-    }
-
-    private var detail: String {
-        let kind = asset?.role.rawValue ?? ""
-        let source: String = switch route.method {
-        case .text: route.description
-        case .adapter: [route.runID, route.checkpoint.map { ($0 as NSString).lastPathComponent }]
-            .compactMap(\.self).joined(separator: ", ")
-        case .reference: route.setPath.map { ($0 as NSString).lastPathComponent } ?? route.buildID
-            ?? asset?.pictures.first { $0.id == route.pictureID }?.name ?? ""
-        }
-        return [kind, source].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(asset?.name ?? route.slug).font(.subheadline.bold())
-                Spacer()
-                Button("Open asset") {
-                    if session.flushShots() {
-                        session.castSelection = asset?.id
-                        session.selectCast()
-                    }
-                }.controlSize(.small)
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Method").font(.callout.weight(.semibold))
             Picker("Method", selection: $route.method) {
-                Text("Text only").tag(ShotRoute.Method.text)
-                Text("Reference").tag(ShotRoute.Method.reference)
-                Text("Adapter").tag(ShotRoute.Method.adapter)
+                ForEach(ShotRoute.Method.allCases, id: \.self) { method in
+                    Text(method.rawValue.capitalized).tag(method)
+                }
             }.labelsHidden()
             switch route.method {
             case .text: TextField("Description for the prompt", text: $route.description, axis: .vertical)
@@ -84,6 +41,12 @@ struct ShotRouteEditor: View {
                     Button("Open training run") { session.openAdapter(adapter) }
                 }
                 strength
+            }
+            Button("Open asset") {
+                if session.flushShots() {
+                    session.castSelection = asset?.id
+                    session.selectCast()
+                }
             }
         }
         .task(id: route.method) {

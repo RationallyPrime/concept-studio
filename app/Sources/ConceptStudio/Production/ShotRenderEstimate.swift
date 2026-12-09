@@ -79,10 +79,10 @@ struct ShotRenderEstimate {
         if let low = rates.min(), let high = rates.max() {
             let range = low == high ? StudioMoney.perHour(low) : StudioMoney.format(low) + "–" + StudioMoney
                 .perHour(high)
-            price = "Last available GPU quote " + range + ". Compute checks the price again before rental."
-        } else { price = "Compute shows the hourly price before rental." }
-        return price + " Requested ceiling " + StudioMoney.format(requestedCap)
-            + ". Render duration not measured. Startup and storage are separate."
+            price = "Last available GPU quote " + range
+        } else { price = "Hourly price awaiting quote" }
+        return price + " · Requested ceiling " + StudioMoney.format(requestedCap)
+            + " · Render duration not measured · Startup and storage separate"
     }
 
     var price: String {

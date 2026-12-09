@@ -248,11 +248,15 @@ extension ProductionProject {
         return take
     }
 
-    func takes(sceneID: String, shotID: String) throws -> [TakeRecord] {
+    func takeIDs(sceneID: String, shotID: String) throws -> [UUID] {
         let folder = try takeFolder(sceneID: sceneID, shotID: shotID, id: UUID()).deletingLastPathComponent()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        return try names.compactMap(UUID.init(uuidString:)).map { try take(sceneID: sceneID, shotID: shotID, id: $0) }
+        return names.compactMap(UUID.init(uuidString:))
+    }
+
+    func takes(sceneID: String, shotID: String) throws -> [TakeRecord] {
+        try takeIDs(sceneID: sceneID, shotID: shotID).map { try take(sceneID: sceneID, shotID: shotID, id: $0) }
             .sorted { ($0.execution.queuedAt, $0.id.uuidString) < ($1.execution.queuedAt, $1.id.uuidString) }
     }
 }
