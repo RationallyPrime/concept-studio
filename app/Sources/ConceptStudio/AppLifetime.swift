@@ -461,6 +461,10 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_: Notification) {
+        StudioTelemetry.shared.quit()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         session?.windowQuitApproval?.automatic = true
         return true

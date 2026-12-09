@@ -506,7 +506,7 @@ extension GPUWorkspace {
         let stopForIdle = reason == "idle_timeout_reached" && !keepsRunningWhenIdle
             && !isBusy && appWorkInFlight == 0 && !hasPendingOutputsCustody
         guard stopForBudget || stopForIdle else { return }
-        await stopEverything(discardingPendingResult: stopForBudget)
+        await stopEverything(discardingPendingResult: stopForBudget, reason: stopForBudget ? .budget : .idle)
         if !hasRunningPod {
             confirmWatchdogStoppedIfTriggered()
             if let trigger = lastWatchdogTrigger { message = trigger.summary }

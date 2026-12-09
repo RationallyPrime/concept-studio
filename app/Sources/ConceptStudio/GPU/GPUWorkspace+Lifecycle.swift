@@ -4,7 +4,10 @@ import Foundation
 // MARK: - Cost guards and stopping
 
 extension GPUWorkspace {
-    func perform(_ action: @escaping @MainActor () async throws -> Void) async {
+    func perform(
+        operation: TelemetryOperation = .studioWork,
+        _ action: @escaping @MainActor () async throws -> Void
+    ) async {
         guard !isBusy, !isStopping else { return }
         operationRevision += 1
         isBusy = true
@@ -24,6 +27,7 @@ extension GPUWorkspace {
             } catch {
                 // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
                 guard !Task.isCancelled else { self.message = ""; return }
+                self.telemetry.record(.operationFailed(operation: operation, error: TelemetryErrorKind(error)))
                 self.message = error.localizedDescription
                 if !self.restartBlockedByHost { self.failure = self.message }
             }
@@ -130,6 +134,7 @@ extension GPUWorkspace {
         guard saved?.resumeUnconfirmed == true else { return false }
         if status.isRunning {
             saved?.resumeUnconfirmed = nil
+            recordRentalStart(status)
             return false
         }
         try? await enforceLimits()
@@ -176,7 +181,7 @@ extension GPUWorkspace {
               !keepsRunningWhenIdle, !isBusy, appWorkInFlight == 0, !hasPendingOutputsCustody,
               Date().timeIntervalSince(lastActivity) >= Double(Self.normalizedIdleMinutes(idleMinutes) * 60)
         else { return }
-        await stopEverything()
+        await stopEverything(reason: .idle)
         if !hasRunningPod { message = "Stopped the idle cloud GPU to avoid further GPU charges." }
     }
 
@@ -206,7 +211,7 @@ extension GPUWorkspace {
         let exceededJob = activeComputeServiceJob?.ceiling.map { elapsedCost >= $0 } == true
         if elapsedCost >= saved.budget || exceededRun || exceededJob {
             let stranded = resultNeedsSaving || resultUnsettled
-            await stopEverything(discardingPendingResult: true)
+            await stopEverything(discardingPendingResult: true, reason: .budget)
             if !hasRunningPod {
                 let reason = exceededJob ? "This job's budget was reached."
                     : "Your cloud GPU's spending limit was reached."
@@ -241,7 +246,7 @@ extension GPUWorkspace {
         return true
     }
 
-    func stopEverything(discardingPendingResult: Bool = false) async {
+    func stopEverything(discardingPendingResult: Bool = false, reason: TelemetryEndReason = .user) async {
         guard !isStopping else { return }
         if !discardingPendingResult, resultNeedsSaving {
             if let result, result.state == .pending, result.localFolder != nil, resultIsOnThisPod(result) {
@@ -289,7 +294,7 @@ extension GPUWorkspace {
                 if !(compute != nil ? updated.mayBeBilling : updated.isRunning) {
                     saved?.stopAwaitingReadback = nil
                     saved?.resumeUnconfirmed = nil
-                    freezePodCost(stoppedRate: updated.cost)
+                    freezePodCost(stoppedRate: updated.cost, reason: reason)
                     confirmWatchdogStoppedIfTriggered()
                 }
                 self.pod = updated
@@ -305,6 +310,7 @@ extension GPUWorkspace {
             }
             message = "Stop was requested, but RunPod has not confirmed it. Keep this window open and retry Stop."
         } catch {
+            telemetry.record(.operationFailed(operation: .rental, error: TelemetryErrorKind(error)))
             message = "Could not confirm the cloud GPU is stopped. Retry Stop or stop it in your RunPod account."
         }
     }

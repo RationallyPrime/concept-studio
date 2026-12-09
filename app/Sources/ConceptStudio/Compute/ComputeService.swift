@@ -291,6 +291,9 @@ final class ComputeService {
             admittedAccount = account
             await request.start()
         } catch {
+            if !(error is CancellationError) {
+                StudioTelemetry.shared.record(.operationFailed(operation: .rental, error: .init(error)))
+            }
             problem = error.localizedDescription
             if request.render {
                 rental.showComputeProblem(error.localizedDescription)

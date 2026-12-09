@@ -5,6 +5,7 @@ import Observation
 @MainActor @Observable
 final class GPUWorkspace {
     @ObservationIgnored var computeJobs: ComputeJobList?
+    @ObservationIgnored var telemetry: StudioTelemetry = .shared
     let billingDate: () -> Date
     let demoMode: Bool
     var offers: [GPUOffer] = []
@@ -50,6 +51,9 @@ final class GPUWorkspace {
 
     var pod: RentedPod? {
         didSet {
+            if oldValue?.id == pod?.id, oldValue?.mayBeBilling == true, pod?.mayBeBilling == false {
+                recordInterruptedTraining(at: billingDate())
+            }
             if oldValue?.id != pod?.id || oldValue?.isRunning != pod?.isRunning {
                 agentStartRevision += 1
                 agentReadyAt = nil

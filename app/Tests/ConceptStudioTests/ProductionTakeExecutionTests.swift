@@ -47,8 +47,15 @@ private struct ExecutionFixture {
         try project.take(sceneID: scene, shotID: shot, id: take.id)
     }
 
-    func renderer(_ wire: URLSession) throws -> TakeRenderer {
-        try TakeRenderer(project: project, sceneID: scene, endpoint: endpoint, jobs: jobs, session: wire)
+    func renderer(_ wire: URLSession, telemetry: StudioTelemetry = .shared) throws -> TakeRenderer {
+        try TakeRenderer(
+            project: project,
+            sceneID: scene,
+            endpoint: endpoint,
+            jobs: jobs,
+            session: wire,
+            telemetry: telemetry
+        )
     }
 
     func history(_ names: [String], failure: Bool = false) -> CockpitComfyTestProtocol.Reply {
@@ -191,7 +198,20 @@ extension CockpitComfyClientTests {
             .init(status: 200, headers: ["Content-Type": "image/png"], body: Data([1])),
         ])
         defer { wire.invalidateAndCancel() }
-        try await f.renderer(wire).submit(take, rental: nil, approve: {})
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let spy = ReportSpy()
+        let reports = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        reports.launch()
+        reports.continueFromSheet()
+        let renderer = try f.renderer(wire, telemetry: reports)
+        try await renderer.submit(take, rental: nil, approve: {})
+        try await renderer.resume(take)
+        let bodies = spy.bodies.dropFirst().compactMap { String(bytes: $0, encoding: .utf8) }
+        #expect(bodies.count == 2)
+        #expect(bodies.first?.contains("Render submitted") == true)
+        #expect(bodies.last?.contains("Render ended") == true && bodies.last?.contains("failed") == true)
+        #expect(bodies.allSatisfy { !$0.contains("Out of memory") && !$0.contains("result.png") })
         let saved = try f.read(take)
         #expect(saved.execution.failure?.contains("Out of memory") == true)
         #expect(saved.outputs.map(\.role) == [.partial])

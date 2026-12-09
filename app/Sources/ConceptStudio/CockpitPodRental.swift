@@ -220,7 +220,7 @@ final class CockpitPodRental {
                 }
                 return
             }
-            try await stop(current, provider: provider)
+            try await stop(current, provider: provider, reason: .user)
         }
         return completed && !mayBeBilling
     }
@@ -303,7 +303,7 @@ final class CockpitPodRental {
         pod.status == "EXITED" || pod.status == "ERROR"
     }
 
-    private func stop(_ current: RentedPod, provider: RunPodProvider) async throws {
+    private func stop(_ current: RentedPod, provider: RunPodProvider, reason: TelemetryEndReason) async throws {
         var matched = try match(current)
         if matched.id == nil {
             matched.id = current.id
@@ -329,7 +329,7 @@ final class CockpitPodRental {
                 matched.resumeUnconfirmed = nil
                 matched.accountForRunningTime(until: clock())
                 try save(matched, forStop: true)
-                try await confirm(updated, provider: provider, forStop: true)
+                try await confirm(updated, provider: provider, forStop: true, reason: reason)
                 return
             }
             if attempt < 7 { try await Task.sleep(for: .seconds(2)) }
@@ -378,6 +378,10 @@ final class CockpitPodRental {
                 reportProblem("Stopping H3 Lab was interrupted. Check the pod and try Stop again.", background: false)
             }
         } catch {
+            if !background { StudioTelemetry.shared.record(.operationFailed(
+                operation: .rental,
+                error: TelemetryErrorKind(error)
+            )) }
             let detail = error.localizedDescription
             reportProblem(isStop ? "RunPod did not confirm the stop. \(detail)" : detail, background: background)
         }
@@ -456,38 +460,31 @@ extension CockpitPodRental {
 
 extension CockpitPodRental {
     static let guardStartupAllowance: TimeInterval = 15 * 60
-    private func accountForRunningPod(_ current: RentedPod, receipt: inout Receipt, at now: Date) {
-        if receipt.protection == nil {
-            let started = current.startedAt.flatMap {
-                (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0))
-                    ?? (try? Date.ISO8601FormatStyle().parse($0))
-            }
-            receipt.protection = CockpitPodProtection(
-                spendingLimitUSD: spendingLimit, hourlyRateUSD: receipt.approvedRate, idleMinutes: idleMinutes,
-                startsAt: min(started ?? now, now)
-            )
-        }
-        receipt.accountForRunningTime(until: now)
-    }
-
-    private func confirm(_ current: RentedPod, provider: RunPodProvider, forStop: Bool = false) async throws {
+    private func confirm(
+        _ current: RentedPod, provider: RunPodProvider, forStop: Bool = false, reason: TelemetryEndReason? = nil
+    ) async throws {
         guard try SavedPod.fingerprint(currentProvider().key) == SavedPod.fingerprint(provider.key) else {
             throw StudioError.message("Restore the RunPod account that owns this GPU.")
         }
         var receipt = try match(current)
+        let previous = receipt
         receipt.lastProviderAt = clock()
         if receipt.resumeUnconfirmed == true {
             guard current.isRunning else {
                 let elapsed = receipt.protection.map { max(0, clock().timeIntervalSince($0.startsAt)) } ?? 0
                 if let policy = receipt.protection,
                    policy.minimumSpentUSD + elapsed * receipt.approvedRate / 3600 >= policy.spendingLimitUSD {
-                    try await stop(current, provider: provider)
+                    try await stop(current, provider: provider, reason: .budget)
                 }
                 return
             }
             receipt.resumeUnconfirmed = nil
         }
-        if current.status == "TERMINATED" { try save(nil, forStop: forStop); return }
+        if current.status == "TERMINATED" {
+            try save(nil, forStop: forStop)
+            previous.reportTransition(to: current, at: clock(), reason: reason)
+            return
+        }
         receipt.id = current.id
         receipt.stopped = compute == nil ? Self.retainsStoppedDisk(current) : !current.mayBeBilling
         if receipt.stopped { receipt.stopAwaitingReadback = nil }
@@ -498,13 +495,14 @@ extension CockpitPodRental {
             receipt.idleSince = nil
         }
         try save(receipt, forStop: forStop)
+        previous.reportTransition(to: current, at: now, reason: reason)
         pod = current
         if current.isRunning, compute?.store.records.replacementSpendFloor != nil {
             try compute?.store.update { $0.replacementSpendFloor = nil }
         }
         guard current.isRunning else { readyURL = nil; lastGuardStatus = nil; return }
         if current.cost > receipt.approvedRate {
-            try await stop(current, provider: provider)
+            try await stop(current, provider: provider, reason: .error)
             throw StudioError.message("RunPod assigned a higher rate than approved. The pod was stopped.")
         }
         guard let policy = receipt.protection else { return }
@@ -515,7 +513,7 @@ extension CockpitPodRental {
         _ current: RentedPod, provider: RunPodProvider, policy: CockpitPodProtection, receipt: inout Receipt, now: Date
     ) async throws {
         if receipt.observedSpendUSD ?? 0 >= effectiveSpendingLimit(for: current.id, policy: policy) {
-            try await stop(current, provider: provider)
+            try await stop(current, provider: provider, reason: .budget)
             throw StudioError.message("H3 Lab reached its spending cap and was stopped.")
         }
         let url = provider.url(for: current, port: CockpitPodInventory.port)
@@ -527,7 +525,7 @@ extension CockpitPodRental {
                 .map { Date(timeIntervalSince1970: Double($0.observedAtMilliseconds) / 1000) }
                 ?? policy.startsAt
             if receipt.guardInstalled == true, now.timeIntervalSince(lastVerified) >= Self.guardStartupAllowance {
-                try await stop(current, provider: provider)
+                try await stop(current, provider: provider, reason: .error)
                 throw StudioError
                     .message(
                         "H3 Lab did not confirm its protection within the startup grace period. The pod was stopped."
@@ -552,7 +550,7 @@ extension CockpitPodRental {
                 return
             }
             guard let heartbeat, heartbeat.isArmed(for: current.id, protection: policy, now: clock()) else {
-                try await stop(current, provider: provider)
+                try await stop(current, provider: provider, reason: .error)
                 throw StudioError
                     .message("H3 Lab could not confirm its spending and idle protection. The pod was stopped.")
             }
@@ -561,14 +559,14 @@ extension CockpitPodRental {
             receipt.observedSpendUSD = max(receipt.observedSpendUSD ?? 0, heartbeat.spentUSD)
             if heartbeat.activity == "idle", policy.keepsRunningWhenIdle != true,
                let idle = heartbeat.watchdog?.idleSeconds, idle >= Double(policy.idleMinutes * 60) {
-                try await stop(current, provider: provider)
+                try await stop(current, provider: provider, reason: .idle)
                 throw StudioError.message("H3 Lab reached its idle limit and was stopped.")
             }
         } else if let busy = await queuedWork(url) {
             receipt.idleSince = busy ? nil : receipt.idleSince ?? now
             if policy.keepsRunningWhenIdle != true, let idleSince = receipt.idleSince,
                now.timeIntervalSince(idleSince) >= Double(policy.idleMinutes * 60) {
-                try await stop(current, provider: provider)
+                try await stop(current, provider: provider, reason: .idle)
                 throw StudioError.message("H3 Lab reached its idle limit and was stopped.")
             }
         } else {

@@ -129,9 +129,12 @@ extension GPUWorkspace {
     }
 
     @discardableResult
-    func freezePodCost(stoppedRate: Double? = nil, now suppliedDate: Date? = nil) -> Bool {
+    func freezePodCost(
+        stoppedRate: Double? = nil, now suppliedDate: Date? = nil, reason: TelemetryEndReason? = nil
+    ) -> Bool {
         let now = suppliedDate ?? billingDate()
         guard hasRunningPod, var saved else { return false }
+        recordRentalEnd(saved, at: now, reason: reason)
         let lastRunning = min(now, max(saved.started, saved.lastObservedRunningAt ?? saved.started))
         let observed = max(saved.lastObservedGPUCostUSD ?? 0, estimatedPodCost(at: lastRunning))
         let gap = max(0, now.timeIntervalSince(lastRunning))
@@ -264,7 +267,7 @@ extension GPUWorkspace {
         forPodID id: String? = nil,
         approval: ComputeResumeApproval? = nil
     ) async {
-        await perform {
+        await perform(operation: .rental) {
             guard let provider = self.provider, let pod = self.pod, !pod.isRunning,
                   id == nil || id == pod.id else {
                 throw StudioError.message("Choose the stopped cloud GPU before starting it.")
@@ -328,6 +331,7 @@ extension GPUWorkspace {
             if let receipt {
                 self.recordVerifiedProviderPod(receipt, keyFingerprint: fingerprint)
                 self.updateHourlyRate(receipt)
+                self.recordRentalStart(receipt)
             }
             self.connectAgent(current)
             self.lastActivity = Date()

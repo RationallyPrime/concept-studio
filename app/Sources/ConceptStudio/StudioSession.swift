@@ -253,11 +253,13 @@ final class StudioSession {
     var projectAccess: URL?
     var gpu: GPUWorkspace {
         didSet {
+            gpu.telemetry = telemetry
             if !gpu.demoMode { compute.attachTraining(gpu) }
             followSelfHostedModel()
         }
     }
 
+    let telemetry: StudioTelemetry
     let inspector = VisionInspector()
     let preferences: UserDefaults
     let secrets: any SecretStore
@@ -271,8 +273,10 @@ final class StudioSession {
         secrets: any SecretStore = KeychainStore(),
         demoDirectory: URL = DemoProject.defaultDirectory,
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
-        computeURL: URL? = nil
+        computeURL: URL? = nil,
+        telemetry: StudioTelemetry = .shared
     ) {
+        self.telemetry = telemetry
         self.preferences = preferences
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         self.secrets = secrets
@@ -282,6 +286,7 @@ final class StudioSession {
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
         let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
+        workspace.telemetry = telemetry
         gpu = workspace
         let store = ComputeStore(
             preferences: preferences,
@@ -381,6 +386,7 @@ final class StudioSession {
     func perform(
         _ title: String,
         gate: WorkGate = .run,
+        reporting: TelemetryOperation = .studioWork,
         operation: @escaping @MainActor () async throws -> Void
     ) -> Bool {
         switch gate {
@@ -424,6 +430,7 @@ final class StudioSession {
                     message = "Cancelled. Your completed work is saved."
                 } else {
                     message = ""
+                    telemetry.record(.operationFailed(operation: reporting, error: TelemetryErrorKind(error)))
                     errorMessage = Self.describe(error)
                 }
             }

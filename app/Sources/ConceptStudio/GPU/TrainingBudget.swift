@@ -66,7 +66,7 @@ extension GPUWorkspace {
         updateResult(previousResult?.state ?? .failed)
         trainingState = "Preparation failed"
         if reachedCap {
-            Task { await self.stopEverything(discardingPendingResult: true) }
+            Task { await self.stopEverything(discardingPendingResult: true, reason: .budget) }
         }
     }
 

@@ -159,3 +159,19 @@ extension CockpitPodRental {
         }
     }
 }
+
+extension CockpitPodRental {
+    func accountForRunningPod(_ current: RentedPod, receipt: inout Receipt, at now: Date) {
+        if receipt.protection == nil {
+            let started = current.startedAt.flatMap {
+                (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0))
+                    ?? (try? Date.ISO8601FormatStyle().parse($0))
+            }
+            receipt.protection = CockpitPodProtection(
+                spendingLimitUSD: spendingLimit, hourlyRateUSD: receipt.approvedRate, idleMinutes: idleMinutes,
+                startsAt: min(started ?? now, now)
+            )
+        }
+        receipt.accountForRunningTime(until: now)
+    }
+}

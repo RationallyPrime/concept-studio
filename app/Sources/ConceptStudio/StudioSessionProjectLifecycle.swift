@@ -57,12 +57,13 @@ extension StudioSession {
             return
         }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Opening the offline demo…") {
+            self.perform("Opening the offline demo…", reporting: .project) {
                 guard await self.releaseProject() else { return }
                 self.demoMode = true
                 self.showChatGPTPlanNotice = false
                 self.gpu = self.makeGPUWorkspace(demoMode: true)
                 self.project = try await DemoProject.create(at: self.demoDirectory)
+                self.telemetry.record(.projectOpened(.demo))
                 if let project = self.project { self.loadShots(for: project) }
                 self.gpu.projectFolder = self.project?.directory
                 self.projectState = ProjectAppState(dataset: HubDestination(repo: "demo/concept-studio"))
@@ -80,7 +81,7 @@ extension StudioSession {
             opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Creating your project…") {
+            self.perform("Creating your project…", reporting: .project) {
                 // Validate before closing the current project or writing into the chosen folder.
                 let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -135,7 +136,7 @@ extension StudioSession {
             opensProject: true
         ) else { return }
         whenConfirmed(discardDraftsConfirmation) {
-            self.perform("Opening your project…") {
+            self.perform("Opening your project…", reporting: .project) {
                 // Invalid external opens must leave the current project and its work intact.
                 let accessed = selected.startAccessingSecurityScopedResource()
                 defer { if accessed { selected.stopAccessingSecurityScopedResource() } }

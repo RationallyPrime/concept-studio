@@ -134,10 +134,18 @@ struct SceneExportSheet: View {
                 let output = try await SceneExport.write(
                     cut, mode: mode, codec: codec, gainDB: measure.gainDB, allowGaps: allowGaps, to: folder
                 )
+                session.telemetry.record(.sceneExported(outcome: .succeeded))
                 didExport(output)
                 dismiss()
             } catch {
-                if Task.isCancelled { dismiss() } else { fail(error) }
+                session.telemetry.record(.sceneExported(outcome: Task.isCancelled ? .cancelled : .failed))
+                if Task.isCancelled { dismiss() } else {
+                    session.telemetry.record(.operationFailed(
+                        operation: .sceneExport,
+                        error: TelemetryErrorKind(error)
+                    ))
+                    fail(error)
+                }
             }
         }
     }

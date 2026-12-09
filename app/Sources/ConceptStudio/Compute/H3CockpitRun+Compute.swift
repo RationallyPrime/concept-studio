@@ -9,6 +9,8 @@ struct CockpitReceipt: Codable {
     var movieExtension: String?
     var outputExtensions: [String]?
     var stage: H3CockpitGraph.Stage?
+    var telemetryRoute: TelemetryRoute?
+    var attemptedAt: Date?
     var validating: Bool?
     var notify: Bool?
     var chime: Bool?
@@ -16,6 +18,20 @@ struct CockpitReceipt: Codable {
     var submissionWarning: String?
     var imageDigest: String?
     var componentVersions: [String: String]?
+
+    @MainActor static func attempt(
+        _ id: UUID, at server: URL, stage: H3CockpitGraph.Stage, prompt: JSONObject, lease: ManagedRenderLease?
+    ) -> Self {
+        let graph = H3CockpitGraph.Draft(prompt)
+        return Self(
+            takeID: id, server: server, stage: stage,
+            telemetryRoute: H3CockpitRun.telemetryRoute(stage: stage, prompt: prompt), attemptedAt: Date(),
+            validating: graph.input("15", "validate_only")?.boolValue,
+            notify: graph.input("87", "browser_notification")?.boolValue,
+            chime: graph.input("87", "sound")?.boolValue,
+            imageDigest: lease?.imageDigest, componentVersions: lease?.componentVersions
+        )
+    }
 
     static func fileURL(in project: URL) -> URL {
         project.appendingPathComponent(".conceptstudio/cockpit/latest.json")

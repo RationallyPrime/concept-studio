@@ -30,6 +30,10 @@ struct TrainingResult: Codable, Equatable {
     /// The network volume holding `/workspace/runs/<run-id>`.
     let volumeID: String
     var state: State
+    // A stopped GPU keeps its result pending for later checkpoint retrieval.
+    // Keep the training attempt separate so retrieval cannot report its end twice.
+    enum ReportedAttempt: Codable, Equatable { case started(Date), ended }
+    var reportedAttempt: ReportedAttempt?
     /// A verified Mac copy saved while the intended Hub publication is still pending.
     var localFolder: String?
 
@@ -308,7 +312,7 @@ extension GPUWorkspace {
                 ?? saved?.run.flatMap { $0.runID == result.runID ? $0 : nil }
             if own?.state == "exited", result.destination == .hub,
                run?.params["hub"]?.objectValue?["push_on_finish"]?.boolValue == true {
-                updateResult(.pushed(repo: result.outputRepo))
+                endTraining(run, .pushed(repo: result.outputRepo), service: own)
                 message = "Training finished and the LoRA was published to \(result.outputRepo)."
                 return
             }
@@ -317,11 +321,11 @@ extension GPUWorkspace {
                 try await agent.hasPendingCheckpoints(runID: result.runID) == true
             } else { false }
             guard hasWeights || hasPendingCheckpoints else {
-                updateResult(.failed)
+                endTraining(run, .failed, service: own)
                 message = "The training run ended without a trained model. Read its log for the cause."
                 return
             }
-            updateResult(.pending)
+            endTraining(run, .pending, service: own)
             message = "Training finished. Saving the LoRA before the cloud GPU can be stopped."
             startAutomaticRetrieval()
         case .pending:

@@ -11,6 +11,7 @@ enum ConceptStudioLaunch {
             let code = await ShotsSelfTest.run()
             exit(code)
         }
+        StudioTelemetry.shared.launch()
         ConceptStudioApp.main()
     }
 }
@@ -28,6 +29,10 @@ struct ConceptStudioApp: App {
                 delegate.attach(session)
             }
             .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
+            .sheet(isPresented: Binding(get: { !StudioTelemetry.shared.hasContinued }, set: { _ in })) {
+                BeforeYouStartSheet(telemetry: StudioTelemetry.shared)
+                    .interactiveDismissDisabled()
+            }
         }
         .defaultSize(width: 1240, height: 820)
         .windowStyle(.hiddenTitleBar)

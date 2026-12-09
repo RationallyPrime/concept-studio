@@ -4,6 +4,7 @@ import ShotsMedia
 
 extension StudioSession {
     func enterAdapter(at directory: URL, resume: Bool) {
+        telemetry.record(.projectOpened(.adapter))
         do {
             let entry = try adapterLibrary.register(directory)
             step = resume && journeySteps.contains(entry.lastStep) ? entry.lastStep : .images
@@ -52,6 +53,7 @@ extension StudioSession {
         loadSavedChoices()
         if opened.directory.startAccessingSecurityScopedResource() { productionAccess = opened.directory }
         production = opened
+        telemetry.record(.projectOpened(.production))
         workspace = .production(opened.id)
         rememberRecent(opened.directory)
         message = ""
@@ -73,7 +75,7 @@ extension StudioSession {
         let startedFromSheet = showingNewScene && sceneName != nil
         whenConfirmed(same ? nil : discardDraftsConfirmation) {
             guard !startedFromSheet || self.showingNewScene else { return }
-            self.perform(sceneName == nil ? "Creating your production…" : "Starting your scene…") {
+            self.perform(sceneName == nil ? "Creating your production…" : "Starting your scene…", reporting: .project) {
                 let scoped = directory.startAccessingSecurityScopedResource()
                 defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
                 guard self.flushShots() else { return }

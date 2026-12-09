@@ -11,6 +11,7 @@ struct TakeRenderer {
     let jobs: ComputeJobList
     let client: CockpitComfyClient
     let compute: ComputeService?
+    let telemetry: StudioTelemetry
 
     init(
         project: ProductionProject,
@@ -18,13 +19,14 @@ struct TakeRenderer {
         endpoint: URL,
         jobs: ComputeJobList,
         compute: ComputeService? = nil,
-        session: URLSession = .shared
+        session: URLSession = .shared, telemetry: StudioTelemetry = .shared
     ) throws {
         self.project = project
         self.sceneID = sceneID
         self.endpoint = endpoint
         self.jobs = jobs
         self.compute = compute
+        self.telemetry = telemetry
         client = try CockpitComfyClient(baseURL: endpoint, session: session)
     }
 
@@ -108,6 +110,7 @@ struct TakeRenderer {
         take.execution.warning = submission.warning
         take.execution.state = .submitted
         try project.saveTake(take, sceneID: sceneID)
+        telemetry.record(.renderSubmitted(route: take.telemetryRoute))
         try jobs.update(take.id, state: .submitted, remoteID: submission.id)
     }
 
@@ -198,6 +201,12 @@ struct TakeRenderer {
             take.cost.basis = "Estimated from ComfyUI execution timestamps and the approved hourly rate."
         }
         try project.saveTake(take, sceneID: sceneID)
+        if let submitted = take.execution.submittedAt {
+            telemetry.record(.renderEnded(
+                route: take.telemetryRoute, outcome: failure == nil ? .succeeded : .failed,
+                seconds: (take.execution.observedCompletionAt ?? Date()).timeIntervalSince(submitted)
+            ))
+        }
         try jobs.update(
             take.id,
             state: take.execution.state,

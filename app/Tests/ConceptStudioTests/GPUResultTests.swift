@@ -497,3 +497,58 @@ extension GPUResultTests {
         #expect(workspace.pod == nil)
     }
 }
+
+@MainActor
+extension GPUResultTests {
+    @Test func budgetStopEndsOnlyTheActiveTrainingAttempt() async throws {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let spy = ReportSpy()
+        let reports = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        reports.launch()
+        reports.continueFromSheet()
+        var now = Date()
+        let wire = UnreachableAgentTransport(failFirstStop: true, agentAvailable: true, inferenceReady: true)
+        let workspace = makeWorkspace(wire, suite.defaults, billingDate: { now })
+        workspace.telemetry = reports
+        try workspace.configure(runpodKey: "fixture", hubToken: "fixture", imageName: "fixture")
+        await workspace.refreshOffers()
+        await workspace.rent()
+        workspace.monitorTask?.cancel()
+        await workspace.monitorTask?.value
+        await workspace.train(datasetRepo: "fixture/data", output: HubDestination(repo: "fixture/model"))
+        #expect(workspace.isTraining)
+        now.addTimeInterval(3600)
+        try await workspace.enforceLimits(now: now.addingTimeInterval(100 * 3600))
+        #expect(workspace.hasRunningPod)
+        #expect(!spy.bodies.contains { String(bytes: $0, encoding: .utf8)?.contains("Training run ended") == true })
+        try await workspace.enforceLimits(now: now.addingTimeInterval(100 * 3600))
+        #expect(workspace.pod?.status == "EXITED")
+        let first = try #require(spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .first { $0.contains("Training run ended") })
+        #expect(first.contains("cancelled") && first.contains("60-119"))
+
+        // Recollecting the interrupted run's checkpoint on a later lease is not a second training end.
+        await wire.finish("trainer-aitoolkit", state: "exited")
+        workspace.budget = 100
+        await workspace.startStoppedComputer()
+        workspace.monitorTask?.cancel()
+        await workspace.monitorTask?.value
+        await workspace.refresh()
+        #expect(spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .filter { $0.contains("Training run ended") }.count == 1)
+        let previous = try #require(workspace.runHistory.last)
+        now.addTimeInterval(24 * 3600)
+        workspace.budget = 1000
+        workspace.saved?.budget = 1000
+        await workspace.resumeRun(previous, totalSteps: max(previous.targetSteps + 1, previous.latestStep + 1))
+        #expect(workspace.isTraining)
+        now.addTimeInterval(120)
+        await wire.finish("trainer-aitoolkit", state: "exited")
+        await workspace.refresh()
+        let ends = spy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+            .filter { $0.contains("Training run ended") }
+        #expect(ends.count == 2)
+        #expect(ends.last?.contains("succeeded") == true && ends.last?.contains("1-4") == true)
+    }
+}

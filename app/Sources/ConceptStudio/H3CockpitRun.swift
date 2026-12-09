@@ -174,17 +174,7 @@ final class H3CockpitRun {
             let id = try queueRender()
             try admitRender(id, at: url)
             let lease = managedRental?.readyForManagedRender(url) == true ? managedRental?.renderLease : nil
-            let attempt = CockpitReceipt(
-                takeID: id,
-                server: url,
-                stage: stage,
-                validating: prompt["15"]?.objectValue?["inputs"]?
-                    .objectValue?["validate_only"]?.boolValue,
-                notify: prompt["87"]?.objectValue?["inputs"]?
-                    .objectValue?["browser_notification"]?.boolValue,
-                chime: prompt["87"]?.objectValue?["inputs"]?.objectValue?["sound"]?.boolValue,
-                imageDigest: lease?.imageDigest, componentVersions: lease?.componentVersions
-            )
+            let attempt = CockpitReceipt.attempt(id, at: url, stage: stage, prompt: prompt, lease: lease)
             do { try save(attempt) } catch {
                 try updateRender(id, .failed, detail: error.localizedDescription)
                 throw error
@@ -212,6 +202,7 @@ final class H3CockpitRun {
                     try self.requireCurrent(attempt)
                     try self.updateRender(id, .failed, detail: rejection.localizedDescription)
                     try self.removeReceipt()
+                    attempt.recordEnd(.failed)
                     throw rejection
                 } catch {
                     guard !self.detached, !Task.isCancelled else { throw error }
@@ -263,6 +254,7 @@ final class H3CockpitRun {
             job.promptID = submission.id
             job.submissionWarning = submission.warning
             try save(job)
+            StudioTelemetry.shared.record(.renderSubmitted(route: job.telemetryRoute ?? .other))
             if let stage = job.stage { advanceCounters(for: stage) }
         }
         try updateRender(job.takeID, .submitted, promptID: job.promptID)
@@ -290,7 +282,9 @@ final class H3CockpitRun {
             }
             do { try await action() } catch {
                 status = ""
-                if !Task.isCancelled { problem = error.localizedDescription }
+                guard !Task.isCancelled else { return }
+                StudioTelemetry.shared.record(.operationFailed(operation: .render, error: .init(error)))
+                problem = error.localizedDescription
             }
         }
     }
@@ -314,13 +308,14 @@ final class H3CockpitRun {
             ) {
             case .pending: try await Task.sleep(for: .seconds(3))
             case let .partial(files, reason, runNumber):
-                try await finish(job, files: files, summary: reason, client: client, runNumber: runNumber)
+                try await finish(job, .failed, files: files, summary: reason, client: client, runNumber: runNumber)
                 problem = [reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n")
                 return
             case let .failed(reason):
                 try requireCurrent(job)
                 try updateRender(job.takeID, .failed, detail: reason)
                 try removeReceipt()
+                job.recordEnd(.failed)
                 throw StudioError.message([reason, job.submissionWarning].compactMap(\.self).joined(separator: "\n"))
             case let .completed(output):
                 try await finish(job, files: [output], summary: "", client: client)
@@ -333,7 +328,7 @@ final class H3CockpitRun {
     }
 
     private func finish(
-        _ job: CockpitReceipt,
+        _ job: CockpitReceipt, _ outcome: TelemetryOutcome = .succeeded,
         files: [CockpitComfyMovie],
         summary: String,
         client: CockpitComfyClient,
@@ -366,6 +361,7 @@ final class H3CockpitRun {
             setValue(.int(runNumber), for: field)
         }
         try save(finished)
+        job.recordEnd(outcome)
         receipt = finished
         try updateRender(job.takeID, .done, detail: finished.summary ?? "Saved in renders/cockpit.")
         status = extensions.isEmpty ? "Stage finished on the pod." : "Saved in renders/cockpit."
