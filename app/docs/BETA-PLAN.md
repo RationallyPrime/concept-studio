@@ -52,9 +52,12 @@ builds at build time from the build machine's environment. It is not committed. 
 extracted from the app, which is the reason for proposing a separate project. Debug builds
 send nothing unless that variable is set.
 
-**How.** The official `opentelemetry-swift` SDK with its OTLP/HTTP exporter, traces and logs,
-to Logfire's OTLP endpoint for the project's region. Start with a short spike: the SDK builds
-under our SwiftPM script, runs in the sandbox, and one span arrives in Logfire.
+**How.** OpenTelemetry's protocol (OTLP over HTTP, JSON) sent directly with `URLSession`: usage
+events as spans, crash and hang diagnostics as log records, to Logfire's OTLP endpoint for the US
+region. The plan first proposed the official `opentelemetry-swift` SDK. The spike built both; the
+SDK added three packages, about a minute of dependency resolution and about 11 MB to a release
+executable for a small closed set of events, so the direct route was built. The measurements
+are in `APP-STATUS.md`.
 
 **Privacy by construction.** Call sites cannot pass free text. Events are a closed set of
 cases, and their attributes are enums, counts, booleans and durations. No API on the telemetry
@@ -87,6 +90,8 @@ Hugging Face repository names.
 
 - An unclean-exit flag: set at launch, cleared on a clean quit. The next launch reports it, so
   the crash rate is known at once.
+- A clean quit is saved and reported at the next launch, because a request started while the app
+  is quitting does not get out. A quit after which the app is never opened again is not reported.
 - MetricKit crash and hang diagnostics (available on macOS 12 and later), forwarded as one log
   record each on a later launch: signal, exception type and the call-stack tree, which is
   addresses and binary UUIDs. Formatted exception messages are dropped, because they can hold
