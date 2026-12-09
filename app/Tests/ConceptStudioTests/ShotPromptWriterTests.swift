@@ -54,7 +54,10 @@ extension CockpitComfyClientTests {
         #expect(session.rewriteShortShotPrompts)
         if outcome == "off" { session.rewriteShortShotPrompts = false }
         let plan = ShotPlan(writtenShot: authored, fixedSeed: 123)
-        let writer = session.shotPromptWriter(for: plan.recipe(for: shot)) {
+        let writer = session.shotPromptWriter(
+            for: plan.recipe(for: shot),
+            waitForDeadline: ShotPromptWriter.neverExpires
+        ) {
             #expect(session.message == "Writing shot prompts…")
             return ResolvedEndpoint(client: model)
         }
@@ -111,7 +114,9 @@ extension CockpitComfyClientTests {
             do {
                 let take = try await f.project.freezeTake(
                     scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-                    writePrompts: { input in try await ShotPromptWriter.write(input, using: { .init(client: model) }) },
+                    writePrompts: { input in try await ShotPromptWriter.write(
+                        input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
+                    ) },
                     adapterFolder: { _ in throw CancellationError() }
                 )
                 try f.admit(take)
@@ -142,7 +147,9 @@ extension CockpitComfyClientTests {
         await #expect(throws: StudioError.self) {
             _ = try await f.project.freezeTake(
                 scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-                writePrompts: { input in try await ShotPromptWriter.write(input, using: { .init(client: model) }) },
+                writePrompts: { input in try await ShotPromptWriter.write(
+                    input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
+                ) },
                 adapterFolder: { _ in throw CancellationError() }
             )
         }
@@ -186,5 +193,12 @@ struct ShotPromptModelSettingsTests {
                 #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
             })
         }
+    }
+}
+
+extension ShotPromptWriter {
+    /// Tests that expect the model to answer must not race the 60 s wall clock on a loaded CI runner.
+    static let neverExpires: @Sendable (ContinuousClock.Instant) async throws -> Void = { _ in
+        try await Task.sleep(for: .seconds(86400))
     }
 }

@@ -84,7 +84,9 @@ extension CockpitComfyClientTests {
         defer { defaults.remove() }
         let session = makeTestSession(preferences: defaults.defaults)
         session.rewriteShortShotPrompts = false
-        let writer = session.shotPromptWriter(for: plan.recipe(for: shot)) { ResolvedEndpoint(client: model) }
+        let writer = session.shotPromptWriter(
+            for: plan.recipe(for: shot), waitForDeadline: ShotPromptWriter.neverExpires
+        ) { ResolvedEndpoint(client: model) }
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), writePrompts: writer
         ) { _ in throw CancellationError() }

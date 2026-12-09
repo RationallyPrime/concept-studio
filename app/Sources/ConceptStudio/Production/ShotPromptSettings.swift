@@ -28,14 +28,20 @@ extension StudioSession {
     }
 
     func shotPromptWriter(
-        for recipe: ShotRecipe, using endpoint: (@MainActor () async throws -> ResolvedEndpoint)? = nil
+        for recipe: ShotRecipe,
+        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
+            try await Task.sleep(until: deadline, clock: .continuous)
+        },
+        using endpoint: (@MainActor () async throws -> ResolvedEndpoint)? = nil
     ) -> ShotPromptWriter.Write? {
         guard rewriteShortShotPrompts || recipe == .longTake else { return nil }
         return { input in
             let previous = self.message
             self.message = "Writing shot prompts…"
             defer { self.message = previous }
-            return try await ShotPromptWriter.write(input, using: endpoint ?? self.promptEndpoint)
+            return try await ShotPromptWriter.write(
+                input, using: endpoint ?? self.promptEndpoint, waitForDeadline: waitForDeadline
+            )
         }
     }
 }

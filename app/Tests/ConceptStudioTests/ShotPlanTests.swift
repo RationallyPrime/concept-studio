@@ -477,7 +477,9 @@ extension ShotPlanTests {
         let model = ShotPromptModelStub(["Turns to the window.", "The reader sits."])
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-            writePrompts: { input in try await ShotPromptWriter.write(input, using: { .init(client: model) }) },
+            writePrompts: { input in try await ShotPromptWriter.write(
+                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
+            ) },
             adapterFolder: { _ in throw CancellationError() }
         )
         let message = try #require(await model.scene)
