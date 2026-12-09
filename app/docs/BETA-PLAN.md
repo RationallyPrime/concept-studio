@@ -267,7 +267,9 @@ Decided 2026-12-09 ("Recommendation on all five"; recorded in ADR-0007 and ADR-0
 6. **The second render model is LTX-2.5** ("LTX 2.5", 2026-12-09). Its plan carries four
    further questions of its own.
 
-Still open: which Logfire project (point 4).
+Point 4 is settled in practice: on the owner's word ("you may create the logfire token",
+2026-12-09) the write token was made in his existing `concept-studio` project. A separate
+project later needs only a new token.
 
 ## Not in this plan
 
