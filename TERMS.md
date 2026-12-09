@@ -102,3 +102,6 @@ What leaves your Mac, and what we receive, is described in [PRIVACY.md](PRIVACY.
 ## 7. Contact
 
 Questions and problems: <https://github.com/RationallyPrime/concept-studio/issues>.
+
+To report someone using ConceptStudio against a model's licence or use policy, or for anything
+you would rather not post in public, write to <privacy@sokrates.is>.
