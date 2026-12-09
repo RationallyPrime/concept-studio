@@ -66,6 +66,8 @@ struct StudioSettingsView: View {
                     Divider()
                     captioningAccounts
                     Divider()
+                    ShotPromptSettings(session: session, failure: $failure)
+                    Divider()
                     publishingAndTrainingAccounts
                     Divider()
                     if !session.advancedUser, !session.advancedAccountOverrides.isEmpty {
@@ -106,6 +108,7 @@ struct StudioSettingsView: View {
         .task(id: session.demoMode) {
             guard !session.demoMode else { return }
             await session.chatGPT.load()
+            if session.shotPromptProvider == "chatgpt" { await session.loadShotPromptChatGPTModels() }
             if !session.demoMode, !Task.isCancelled { await session.openRouter.load() }
         }
         .alert("You’re using your ChatGPT plan", isPresented: $session.showChatGPTPlanNotice) {

@@ -228,6 +228,18 @@ final class StudioSession {
 
     var criticKind = ""
     var criticModel = ""
+    var rewriteShortShotPrompts: Bool {
+        didSet { preferences.set(rewriteShortShotPrompts, forKey: "rewriteShortShotPrompts") }
+    }
+
+    var shotPromptProvider: String {
+        didSet { preferences.set(shotPromptProvider, forKey: "shotPromptProvider") }
+    }
+
+    var shotPromptModel: String {
+        didSet { preferences.set(shotPromptModel, forKey: "shotPromptModel") }
+    }
+
     var openAIUsesChatGPT = false
     var chatGPT: ChatGPTAccounts
     var openRouter: OpenRouterConnection
@@ -280,6 +292,9 @@ final class StudioSession {
     ) {
         self.telemetry = telemetry
         self.preferences = preferences
+        rewriteShortShotPrompts = preferences.object(forKey: "rewriteShortShotPrompts") as? Bool ?? true
+        shotPromptProvider = preferences.string(forKey: "shotPromptProvider") ?? ""
+        shotPromptModel = preferences.string(forKey: "shotPromptModel") ?? ""
         advancedUser = preferences.bool(forKey: "ConceptStudio.advancedUser")
         self.secrets = secrets
         self.demoDirectory = demoDirectory

@@ -166,6 +166,12 @@ struct TakeRecord: Codable, Identifiable {
         takeID
     }
 
+    var submittedPrompt: String? {
+        let beats = request.beats
+        guard execution.submittedAt != nil, !beats.isEmpty else { return execution.submittedPrompt }
+        return beats.map(\.text).joined(separator: "\n\n")
+    }
+
     var playableOutput: TakeOutput? {
         outputs.first { $0.role == .playable && $0.media != nil }
     }
