@@ -55,6 +55,7 @@ Each element in the JSON array is a single object keyed by its `ShotsCommand` ca
 | `setCanvas` | `_0: ShotID`, `_1: ShotCanvas` |
 | `setGuideFrames` | `_0: ShotID`, `_1: [Int]` |
 | `setNotes` | `_0: ShotID`, `_1: ShotNotes` |
+| `setReference` | `_0: ShotID`, `_1: ShotReference?` |
 | `setDialogue` | `_0: ShotID`, `_1: [DialogueLine]` |
 | `setScratchAudio` | `_0: ShotID`, `_1: ScratchRecording?` |
 | `setPrompt` | `_0: ShotID`, `_1: ShotPrompt?` |
@@ -93,6 +94,6 @@ Each element in the JSON array is a single object keyed by its `ShotsCommand` ca
 | `replaceScene` | `_0: PrevisScene` |
 | `giveOwnBlocking` | `_0: ShotID`, `takeID: TakeID` |
 
-Omit a dialogue line’s `speakerID` for an off-screen speaker, or use an entity ID from the scene. `setScratchAudio` and recorded dialogue refer to audio already in `.conceptstudio/shots-audio/` by file name. The command file edits recording metadata. Use the editor to import audio.
+Omit a dialogue line’s `speakerID` for an off-screen speaker, or use an entity ID from the scene. `setScratchAudio` and recorded dialogue refer to audio already in `.conceptstudio/shots-audio/` by file name. The command file edits recording metadata. Use the editor to import audio. `setReference` likewise names a camera reference image already in `.conceptstudio/shots-references/`, with an opacity from 0 to 1; use the editor to import the image.
 
 For help, run `ConceptStudio --shots-commands --help`. The command exits with 0 on success, 1 on a file or edit error, and 2 for invalid arguments.
