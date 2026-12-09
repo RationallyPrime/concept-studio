@@ -250,6 +250,18 @@ do not prove signed sandbox behavior or an elapsed live timeout. The
 remain open. Signing work is deferred at the owner's request; the architectural decision
 remains in force.
 
+### Clarification, 2026-12-09
+
+- **Summary with owner quotation.** [BETA-PLAN](../app/docs/BETA-PLAN.md) put this question to
+  the owner: Apple does not accept Sparkle in Mac App Store apps, and Sparkle installs updates
+  with its own helper programs inside the app bundle, so may it ship? The recommendation read:
+  "allow Sparkle in the Developer ID build only, behind a build flag in one file, so an App
+  Store build leaves it out; record that in ADR-0005 as a clarification." The owner answered
+  "Recommendation on all five". *(Owner decision, 2026-12-09.)*
+
+The decision above is unchanged: the app stays sandboxed, its own code starts no process, and
+a build without Sparkle must remain possible so the Mac App Store stays an option.
+
 ## ADR-0006 — Production platform: projects, scenes, Cast & World and one Compute
 
 **Status: Accepted. Decision date: 2026-12-05.**
@@ -279,10 +291,13 @@ P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute)
 - **Owner quotation.** On knowing what testers hit: "Wire up anon usage and crash data that goes to logfire through OTel!" *(Owner decision, 2026-12-08.)*
 - **Summary with owner quotations.** On automatic updates: told that the app has no update mechanism, the owner asked "How hard is it to add Sparkle?" and answered "Yes, plan it" to planning Sparkle, telemetry and the terms together. Planning is approved; adopting Sparkle waits on the ADR-0005 question below. *(Owner decision, 2026-12-08.)*
 
+- **Summary with owner quotation.** On the plan's five open questions, each of which carried a recommendation, the owner answered "Recommendation on all five". That decides: (1) telemetry is on by default for the beta, the switch is shown on the first-launch sheet, nothing is sent before the user presses Continue, and the default is decided again before a public release; (2) Sparkle ships in the Developer ID build only, behind a build flag (recorded under ADR-0005); (3) the update feed is on GitHub Releases in this repository; (5) the terms are accepted on a single first-launch sheet, shown again only when the terms change. *(Owner decision, 2026-12-09.)*
+- **Summary with owner quotation.** On question 4, the Logfire project: the plan recommended a new project used for nothing else. In the same message the owner linked his existing `concept-studio` project, which is in Logfire's US region, and wrote "one already exists". The region is thereby settled: app telemetry is stored in the US and the privacy text says so. Whether app telemetry shares that project with the owner's own pod traces or gets its own is put to him once more, because the two statements point in different directions. No code depends on the answer; the project is chosen by the token given to a release build. *(Owner statement, 2026-12-09.)*
+
 ### Implementation snapshot
 
 Nothing is built. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md): telemetry (B2), Sparkle (B1), terms and notices (B3), guard checks for the GPU session (B4), and the next step towards a second render model (B5).
 
-This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. It does not change ADR-0005 either. The plan asks the owner whether Sparkle, which Apple does not accept in Mac App Store apps and which installs updates with helper programs in the app bundle, may ship in the Developer ID build only. Until he answers, ADR-0005 stands as written.
+This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
 
-Which second render model, whether telemetry is on or off until the user chooses, where the update feed lives, the Logfire project, and how the terms are accepted are open owner decisions listed in the plan.
+Still open: which second render model, and which Logfire project receives app telemetry.
