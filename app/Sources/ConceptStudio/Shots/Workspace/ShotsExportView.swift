@@ -10,14 +10,23 @@ struct ShotsExportView: View {
     @State private var exportTask: Task<Void, Never>?
     @State private var progress: ExportProgress?
     @State private var summary: String?
+    @State private var burnIn = true
     @State private var chosenFolder: String?
 
     var body: some View {
-        ShotsExportControls(
-            running: exportTask != nil, progress: progress, summary: summary,
-            unavailableReason: unavailableReason, export: beginExport, cancel: { exportTask?.cancel() },
-            folder: folderControls
-        )
+        VStack(alignment: .leading, spacing: 8) {
+            ShotsExportControls(
+                running: exportTask != nil, progress: progress, summary: summary,
+                unavailableReason: unavailableReason, export: { beginExport(animatic: false) },
+                cancel: { exportTask?.cancel() }, folder: folderControls
+            )
+            if exportTask == nil, unavailableReason == nil {
+                Toggle("Shot name and timecode", isOn: $burnIn)
+                    .help("Burn the shot name and scene timecode into the animatic.")
+                Button("Export scene animatic…", systemImage: "film") { beginExport(animatic: true) }
+                    .help("Export the scene's cuts as an MP4 with a frame-accurate cut list.")
+            }
+        }
         .onDisappear { exportTask?.cancel() }
         .task(id: store.currentSceneID) { readChosenFolder() }
     }
@@ -61,30 +70,40 @@ struct ShotsExportView: View {
         return nil
     }
 
-    private func beginExport() {
+    private func beginExport(animatic: Bool) {
         guard exportTask == nil, let projectDirectory else { return }
         do {
             let snapshot = try store.exportSnapshot()
             try store.flush()
-            let exporter = try ShotExporter(catalog: store.catalog)
-            let folder = try folders.open(forScene: snapshot.scene.id, inProject: projectDirectory)
-            let destination = FolderDestination(parent: folder.url)
-            progress = nil
+            let folder = animatic ? nil : try folders.open(forScene: snapshot.scene.id, inProject: projectDirectory)
+            let burnIn = burnIn
+            progress = animatic ? ExportProgress(step: "Preparing", fractionCompleted: 0) : nil
             summary = nil
             exportTask = Task { @MainActor in
                 defer {
+                    folder?.close()
                     exportTask = nil
-                    folder.close()
                 }
                 do {
-                    let package = try await exporter.export(
-                        scene: snapshot.scene, shotID: snapshot.shotID,
-                        options: .standard(inProject: projectDirectory), to: destination
-                    ) { progress = $0 }
+                    let url: URL
+                    let success: String
+                    if let folder {
+                        url = try await ShotExporter(catalog: store.catalog).export(
+                            scene: snapshot.scene, shotID: snapshot.shotID,
+                            options: .standard(inProject: projectDirectory), to: FolderDestination(parent: folder.url)
+                        ) { progress = $0 }.url
+                        success = "Shot package exported."
+                    } else {
+                        url = try await AnimaticExporter(catalog: store.catalog).export(
+                            scene: snapshot.scene, burnIn: burnIn,
+                            to: ShotsExportFolders.projectFolder(in: projectDirectory)
+                        ) { progress = $0 }
+                        success = "Scene animatic exported."
+                    }
                     try Task.checkCancellation()
-                    summary = "Shot package exported."
-                    AccessibilityNotification.Announcement("Shot package exported. Showing it in Finder.").post()
-                    NSWorkspace.shared.activateFileViewerSelecting([package.url])
+                    summary = success
+                    AccessibilityNotification.Announcement(success + " Showing it in Finder.").post()
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 } catch is CancellationError {
                     summary = "Export cancelled."
                     AccessibilityNotification.Announcement("Export cancelled.").post()
