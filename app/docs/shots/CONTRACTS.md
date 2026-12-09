@@ -336,10 +336,12 @@ public struct Placement: Codable, Sendable, Equatable {
     public var scale: Double                // uniform; also scales gait stride
 }
 public struct EntityLabel: Codable, Sendable, Equatable { public var text: String; public var color: RGB }
+public enum AttachmentHand: String, Codable, Sendable, CaseIterable { case left, right }
 public struct EntityAttachment: Codable, Sendable, Equatable {
     public var parentID: EntityID
-    public var offset: Vec3                 // in the parent's frame
-    public var rotation: Quat               // relative to the parent: a full transform, not yaw only
+    public var offset: Vec3                 // in the attachment frame
+    public var rotation: Quat               // relative to that frame
+    public var hand: AttachmentHand?        // absent in older documents: use the parent’s root
 }
 
 public struct BlockingTake: Codable, Sendable, Equatable, Identifiable {
@@ -1082,10 +1084,12 @@ enum ShotsCommand: Codable, Sendable, Equatable {  // Lane C
     case setLabel(EntityID, EntityLabel?)
     case setEntityReferenceAsset(EntityID, String?)
     case deleteEntities([EntityID])                 // removes tracks, notes and camera references; detaches children
+    case setAttachmentHand(EntityID, AttachmentHand, shot: ShotID)
     case attach(child: EntityID, parent: EntityID?, shot: ShotID, atFrame: Int)   // nil detaches, keeping the world pose
     // Actor marks (the take used by the shot)
     case addActorMark(ShotID, EntityID, ActorMark)
     case updateActorMark(ShotID, EntityID, ActorMark)   // matched by id
+    case stageFight(ShotID, FightBlocking, actors: [EntityID], first: Int, last: Int)
     case applyMotion(ShotID, EntityID, motionID: String, atFrame: Int)
     case overlayMotion(ShotID, EntityID, motionID: String)
     case applyActionPath(ShotID, EntityID, pathID: String, atFrame: Int, duration: Double, speed: Double?)
@@ -1125,6 +1129,22 @@ mark. That mark starts independent blocking and leaves the cell empty. A slot is
 Formation membership and a separate attachment on the same member are mutually exclusive. Deleting the
 formation clears its members' slot references. The Library adds a formation of the chosen person asset.
 The inspector names individual members and records a departure mark at the current evaluated position.
+
+**Held props.** An attachment can name the left or right hand of a person. Selecting a hand in
+the entity inspector places the static prop at the wrist with zero offset and identity rotation.
+The socket follows the posed forearm, with local +Y pointing from elbow to wrist. Offset and
+rotation are relative to this socket until the prop's own first mark. Choosing Body captures the
+current position relative to the parent's root. Older attachments without a hand keep their root
+offset and rotation. The starter library includes the Sword, whose hilt is at the attachment origin.
+
+**Timed fight blocking.** The shot inspector stages one of seven paired catalog motions on two
+distinct individual people in the shot's blocking take. The exchange starts at the playhead and
+spans at least three frames, including both endpoints. For frames `first...last`, both motions
+reach their authored cue at `first + (last - first) / 2` using integer division. Their keyframes
+retain their catalog joints and root travel. One undoable command replaces both performers’ marks
+inside that interval and keeps all marks outside it. A formation member with no marks of its
+own starts the exchange from its slot's position and heading at the first frame. The result is ordinary editable blocking,
+evaluated by the same path in the viewport and export.
 
 **Timed dialogue.** Each line stores its `id`, shot-local `startFrame`, exact `text`, optional
 `speakerID` and optional `recording`. An absent speaker means off-screen. The inspector adds a line
