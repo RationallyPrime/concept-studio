@@ -138,7 +138,7 @@ import PrevisCore
 
     /// The size of the key the image model makes: the shot's own, or else the plate's, or else the canvas.
     private var keyCanvas: ShotCanvas {
-        shot.keyCanvas ?? plate.map { ShotCanvas(width: $0.size.width, height: $0.size.height) } ?? shot.canvas
+        ShotCompositionGuide.canvas(shot: shot, plate: plate)
     }
 
     /// The plate with neutral stand-ins at the key's size, for the image model to compose from, and the same with
@@ -159,21 +159,14 @@ import PrevisCore
         }
         for guide in wanted {
             try Task.checkCancellation()
-            var frame = frames[guide.frame]
-            let camera = frame.camera
-            frame.camera.verticalFOV = CameraFrame.make(
-                position: camera.position, pan: camera.pan, tilt: camera.tilt, roll: camera.roll,
-                focalLength: camera.focalLength, sensor: shot.camera.sensor, aspect: keyCanvas.pixelSize.aspect
-            ).verticalFOV
-            let background = try await compositionBackground(for: frame, plate: plate, images: plateImages)
+            let composition = try await ShotCompositionGuide(
+                frame: frames[guide.frame], scene: scene, shot: shot, plate: plate, images: plateImages
+            )
             for (variant, options) in [
                 (PackageFile.Variant.composition, StandInOptions.guide),
                 (.compositionLabelled, .labelledGuide),
             ] {
-                let image = try await renderer.image(
-                    of: frame, over: background, look: look, options: options,
-                    sensor: shot.camera.sensor, size: keyCanvas.pixelSize
-                )
+                let image = try await composition.image(renderer: renderer, look: look, options: options)
                 let file = PackageFile(
                     role: .guide,
                     path: "guides/\(guide.position.rawValue)-f\(Self.frameTag(guide.frame))-\(variant.rawValue).png",
@@ -183,29 +176,6 @@ import PrevisCore
                 files.append(file)
             }
         }
-    }
-
-    /// At a matched viewpoint, keep the original photograph, including details outside the modeled set.
-    /// For a different viewpoint only photographed surfaces visible from a source camera supply pixels.
-    private func compositionBackground(
-        for frame: SceneFrame,
-        plate: LocationPlate,
-        images: PlateImages
-    ) async throws -> CGImage {
-        func matchesView(_ source: LocationPlate) -> Bool {
-            source.match?.sensor == shot.camera.sensor && source.match?.agrees(with: frame.camera) == true
-        }
-        let activeImage = try images.image(for: plate)
-        guard plate.match != nil, !matchesView(plate) else { return activeImage }
-        let auxiliary = scene.plates.filter { $0.id != plate.id && $0.match != nil }
-        for source in auxiliary where matchesView(source) {
-            if let image = try? images.image(for: source) { return image }
-        }
-        var sources = [(plate: plate, image: activeImage)]
-        for source in auxiliary where !matchesView(source) {
-            if let image = try? images.image(for: source) { sources.append((source, image)) }
-        }
-        return try await PlateReprojection.image(for: frame, size: keyCanvas.pixelSize, sources: sources)
     }
 
     /// Whether anyone stands, faces or is posed differently in two frames, beyond a standing figure's idle sway.

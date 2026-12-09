@@ -239,8 +239,8 @@ enum PassDrawing {
 }
 
 /// Stills as external tools expect them: 8-bit RGB PNG in sRGB, with no alpha, exactly the image's size.
-enum StillWriter {
-    static func writePNG(_ image: CGImage, to url: URL) throws {
+package enum StillWriter {
+    package static func writePNG(_ image: CGImage, to url: URL) throws {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                   data: nil,

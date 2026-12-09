@@ -176,6 +176,9 @@ struct ShotPage: View {
                 ShotCastStep(session: session, project: project, store: store, shot: shot, plan: plan)
             case .staging:
                 ShotStagingStep(
+                    session: session,
+                    project: project,
+                    edit: edit,
                     store: store,
                     scene: scene,
                     shot: shot,
@@ -283,7 +286,7 @@ struct ShotPage: View {
 
     func refreshTakes() {
         do {
-            if session.compute.store.failure == nil {
+            if !store.isReadOnly, session.compute.store.failure == nil {
                 takes = try session.compute.jobs.shotTakes(in: project, sceneID: scene.id, shotID: shot.id)
             } else {
                 takes = try project.takes(sceneID: scene.id, shotID: shot.id)
