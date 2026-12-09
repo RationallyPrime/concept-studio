@@ -877,7 +877,8 @@ public extension PrevisScene {
   placement becomes a standing mark at time 0 in the shared take and in the copy. The copy's mark ids are made from
   `takeID`. Attached entities and slotted formation members follow their parent. Once a scene has more than
   one take, a newly added independent actor is pinned in each (`pinActorsWhenTakesDiffer`). The solver
-  gives a brief's shot its own blocking. A brief can stage a formation together. To place a named member
+  gives a brief's shot its own blocking. A brief can stage a formation together; on open floor its
+  shot size is judged by the member that shows the most of itself. To place a named member
   independently, that member must already have departed at frame 0 in the shot's take.
 - `Shot.block(over:)` puts a shot on a plate: the plate's sensor and the first camera mark on its match. A
   canvas of another shape than a 9:16 plate becomes 576 × 1024.
