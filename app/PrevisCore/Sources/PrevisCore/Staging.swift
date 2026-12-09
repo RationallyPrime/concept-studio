@@ -332,9 +332,12 @@ public enum StagingAnalysis {
     static func problems(shot: Shot, staging: Staging, frame: SceneFrame, surfaces: SetSurfaces) -> [String] {
         var out: [String] = []
         let label = "Shot \"\(shot.name)\""
-        for character in staging.characters where character.isPerson {
-            guard let entity = frame.entities.first(where: { $0.id == character.entityID }) else { continue }
-            if let blockerID = surfaces.blocker(x: entity.position.x, y: entity.position.y, z: entity.position.z),
+        for character in staging.characters {
+            // A formation is asked for a shot size like a person. Where its people stand is its slots' business.
+            guard let entity = frame.entities.first(where: { $0.id == character.entityID }),
+                  character.isPerson || entity.isFormation else { continue }
+            if character.isPerson,
+               let blockerID = surfaces.blocker(x: entity.position.x, y: entity.position.y, z: entity.position.z),
                let blocker = frame.entities.first(where: { $0.id == blockerID }) {
                 out.append(
                     "\(character.name) stands inside the \(blocker.name). Move \(character.name) in front of it, "
@@ -345,7 +348,8 @@ public enum StagingAnalysis {
             guard character.isVisible else {
                 // Someone the shot asks nothing of may well be out of frame.
                 if ask != nil {
-                    out.append("\(label) doesn't show \(character.name): \(Self.reason(character.cut)).")
+                    let subject = entity.isFormation ? "the formation" : "the character"
+                    out.append("\(label) doesn't show \(character.name): \(Self.reason(character.cut, subject)).")
                 }
                 continue
             }
@@ -401,11 +405,11 @@ public enum StagingAnalysis {
         return []
     }
 
-    private static func reason(_ cut: StagedCharacter.Cut?) -> String {
+    private static func reason(_ cut: StagedCharacter.Cut?, _ subject: String) -> String {
         switch cut {
         case let .hidden(names)?: "\(Staging.list(names)) \(names.count == 1 ? "is" : "are") in front"
-        case let .frame(edge)?: "the character is past the \(edge) edge of the frame"
-        case nil: "the character is outside the frame"
+        case let .frame(edge)?: "\(subject) is past the \(edge) edge of the frame"
+        case nil: "\(subject) is outside the frame"
         }
     }
 }

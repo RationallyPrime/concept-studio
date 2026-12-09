@@ -84,6 +84,22 @@ struct FormationTests {
         #expect(close.distance < full.distance)
     }
 
+    @Test func aShotThatAsksForAFormationWarnsWhenItIsOutOfFrame() throws {
+        let catalog = try ContentCatalog.bundled()
+        var scene = sceneWithFormation()
+        scene.blocking[0].tracks = []
+        scene.shots[0].camera.marks[0].position = Vec3(0, 1, 10)
+        scene.shots[0].camera.marks[0].focalLength = 24
+        scene.shots[0].asks = [FramingAsk(entityID: "squad", extent: .headToBoots)]
+        func warnings() throws -> [String] {
+            try ShotEvaluator(scene: scene, shotID: "shot", catalog: catalog).stagingWarnings().map(\.message)
+        }
+        #expect(try !warnings().contains { $0.contains("doesn't show Squad") })
+        scene.entities[0].placement.position = Vec3(60, 0, 0)
+        scene.entities.removeAll { $0.id == "cadet" }
+        #expect(try warnings().contains { $0.contains("doesn't show Squad") && $0.contains("the formation") })
+    }
+
     @Test func layoutUsesVisibleOccupantsOnEitherSideOfAnEmptyAisle() throws {
         let catalog = try ContentCatalog.bundled()
         var scene = sceneWithFormation()
