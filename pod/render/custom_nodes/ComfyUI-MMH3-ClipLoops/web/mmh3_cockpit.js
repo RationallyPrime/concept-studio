@@ -772,7 +772,6 @@ function migrateReferenceInputs(graph) {
     for (const node of nodes) {
       const values = node.widgets_values;
       const oldBridge = ["refmod_strength", "refmod_copies", "refmod_retention", "refmods_per_beat"];
-      // Only a graph saved before the new layout loses these; in a migrated graph they are sockets worth keeping.
       const legacy = !node.properties?.[REFERENCE_LAYOUT];
       let removed;
       if (node.type === "MMH3ShotPrompts") {
@@ -790,7 +789,6 @@ function migrateReferenceInputs(graph) {
         removed = ["reference_sections"];
       } else continue;
       (node.properties ??= {})[REFERENCE_LAYOUT] = 1;
-      if (!legacy) continue;
       for (const name of removed) {
         if (node.widgets_values_named) delete node.widgets_values_named[name];
         const slot = node.inputs?.findIndex((input) => input.name === name) ?? -1;

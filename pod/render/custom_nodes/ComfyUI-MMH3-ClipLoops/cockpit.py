@@ -383,16 +383,7 @@ class MMH3ShotPrompts:
                     "prompt_set": prompt_set,
                     "first_shot": first_shot,
                     "draft": draft,
-                    # An explicit socket wins. A writer draft from the plain-picture (legacy Ref2VA) path carries
-                    # its own sections for its <Subject N> beats; a draft with modern reference blocks does not.
-                    "reference_sections": (
-                        (reference_sections or "").strip()
-                        or (
-                            (draft.get("reference_sections") or "").strip()
-                            if draft and not draft.get("reference_blocks")
-                            else ""
-                        )
-                    ),
+                    "reference_sections": (reference_sections or "").strip(),
                 },
                 "\n\n".join(preview) or "(no shot prompts yet)",
             ),

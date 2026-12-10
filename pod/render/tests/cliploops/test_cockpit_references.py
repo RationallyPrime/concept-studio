@@ -366,18 +366,3 @@ def test_scene_writer_draft_is_reused_only_until_text_or_cast_changes(monkeypatc
     )
     writer.reference_prompts_for(shots, shots["shots"], cast, "one take")
     assert stitch.call_count == 2
-
-
-def test_a_legacy_writer_draft_keeps_its_sections_and_a_modern_one_does_not():
-    compose = load_cockpit().MMH3ShotPrompts().compose
-    legacy = {
-        "id": "d1",
-        "shots": ["<Subject 1> walks."],
-        "reference_sections": " <Subject 1> is a man. ",
-    }
-    shots = compose(1, "", "", "", "[]", draft=legacy)["result"][0]
-    assert shots["reference_sections"] == "<Subject 1> is a man."
-    modern = {**legacy, "reference_blocks": {"sections": ["x"]}}
-    assert compose(1, "", "", "", "[]", draft=modern)["result"][0]["reference_sections"] == ""
-    explicit = compose(1, "", "", "", "[]", draft=legacy, reference_sections="Mine.")["result"][0]
-    assert explicit["reference_sections"] == "Mine."
