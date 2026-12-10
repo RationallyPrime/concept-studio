@@ -179,10 +179,10 @@ struct CockpitComfyClient: Sendable {
         var catalog = CockpitPodCatalog(info, classes: classes)
         // LoraManager's structured widget does not carry the server's file menu.
         if let (data, response) = try? await session.data(
-            for: request(to: baseURL.appendingPathComponent("models/loras")),
-            delegate: NoRedirect()
-        ),
-            (response as? HTTPURLResponse)?.statusCode == 200 {
+               for: request(to: baseURL.appendingPathComponent("models/loras")),
+               delegate: NoRedirect()
+           ),
+           (response as? HTTPURLResponse)?.statusCode == 200 {
             catalog.loras = (try? JSONValue(parsing: data).arrayValue?.compactMap(\.stringValue)) ?? []
         }
         return catalog
@@ -455,7 +455,8 @@ extension CockpitComfyClient {
             throw StudioError.message("ComfyUI did not return an HTTP response.")
         }
         guard (200 ..< 300).contains(http.statusCode) else {
-            DevTrace.shared.event("ComfyUI HTTP \(http.statusCode): \(action)", trace: http.url?.host(), level: .warn, [
+            let name = "ComfyUI HTTP \(http.statusCode): \(action)"
+            DevTrace.shared.event(name, trace: http.url?.host(), level: .warn, [
                 "action": action, "http.status": http.statusCode, "http.path": http.url?.path(), "detail": detail,
             ])
             let recovery = detail ?? (
