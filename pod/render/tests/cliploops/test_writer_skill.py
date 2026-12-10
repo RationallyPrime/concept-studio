@@ -174,6 +174,22 @@ class OverlapFromTheGraph(unittest.TestCase):
         self.assertEqual(read({"1": long_take("one take")}), 2.0)
         self.assertEqual(read(None), 2.0)
 
+    def test_the_resolved_options_overlap_wins_then_the_graph_context(self):
+        writer = load_writer()
+        linked = {
+            "1": {
+                "class_type": "MMH3LongTake",
+                "inputs": {"continuity": {"overlap_seconds": ["9", 0]}},
+            }
+        }
+        self.assertEqual(
+            writer.run_overlap({"take": {"overlap_seconds": 5.0}}, {"overlap": 3.0}, linked), 5.0
+        )
+        self.assertEqual(writer.run_overlap({}, {"overlap": 3.0}, linked), 3.0)
+        self.assertEqual(writer.run_overlap(None, None, linked), 2.0)
+        view = writer.graph_view(json.dumps({"continuity": "one take", "overlap": 4.5}), None)
+        self.assertEqual(view["overlap"], 4.5)
+
 
 def long_take(continuity):
     return {"class_type": "MMH3LongTake", "inputs": {"continuity": continuity, "shot_count": 3}}

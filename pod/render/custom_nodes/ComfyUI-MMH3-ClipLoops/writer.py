@@ -483,10 +483,12 @@ def graph_view(graph_context, prompt, continuity=AUTO):
             "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
         }
     if isinstance(view, dict) and view.get("continuity") in CONTINUITY:
+        overlap = seconds_or_none(view.get("overlap"))
         return {
             "continuity": view["continuity"],
             "take_references": view.get("take_references"),
             "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
+            **({"overlap": overlap} if overlap is not None else {}),
         }
     # An explicit continuity is never inferred: reading it can fail (a linked or split Long take), and the error's own
     # advice is to set it on the writer.
@@ -495,6 +497,21 @@ def graph_view(graph_context, prompt, continuity=AUTO):
         "take_references": long_take_has_references(prompt),
         "refmods": refmods_in_graph(prompt),
     }
+
+
+def seconds_or_none(value):
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def run_overlap(options, view, prompt):
+    """The overlap the take will use: the Long take's resolved setting on the options wire, then the frontend's graph
+    context (which also keys ComfyUI's cache), then the hidden prompt, then the node default."""
+    take = (options or {}).get("take")
+    resolved = seconds_or_none(take.get("overlap_seconds")) if isinstance(take, dict) else None
+    if resolved is not None:
+        return resolved
+    from_view = seconds_or_none((view or {}).get("overlap"))
+    return from_view if from_view is not None else overlap_in_graph(prompt)
 
 
 def overlap_in_graph(prompt):
@@ -1434,7 +1451,7 @@ class MMH3ShotPromptWriter:
                 explicit,
                 picture_lines,
                 refmod_text,
-                overlap_in_graph(prompt),
+                run_overlap(options, view, prompt),
             )
             report(
                 f"Writing {shots} shots ({continuity}{', Ref2VA' if ref2va else ''}{', RefMods' if refmod_text else ''})."
