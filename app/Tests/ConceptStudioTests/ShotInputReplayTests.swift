@@ -41,6 +41,9 @@ struct ShotInputReplayTests {
         shot.prompt = ShotPrompt(text: "The reader enters.", sceneRevision: scene.revision, writtenBy: "test")
         let request = try plan.request(for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled())
         #expect(request.controls["192.item_1"]?.stringValue == "refpack: " + file.lastPathComponent)
+        #expect(request.controls["41.unet_name"]?.stringValue == ShotPlan.referenceCheckpoint)
+        let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
+        #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
         plan.routes.append(ShotRoute(slug: "another", method: .reference, pictureID: UUID()))
         #expect(project.routeIssues(
             scene: scene,

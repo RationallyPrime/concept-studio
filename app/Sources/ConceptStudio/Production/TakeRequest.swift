@@ -169,6 +169,10 @@ extension ShotPlan {
         return (action(prompt.text).joined(separator: "\n"), [])
     }
 
+    /// The Ref2VA checkpoint a take loads whenever it carries a reference (RefPack, RefMod or picture); every
+    /// other take keeps the graph's FL2VA checkpoint. Both are in the h3-pod-kit's default pull.
+    static let referenceCheckpoint = "Minimax-h3_Singularity_ref2va_v2_pruned_bf16_was_r2.safetensors"
+
     private func bind(
         _ inputs: [TakeInput],
         overrides: inout H3CockpitGraph.Overrides,
@@ -201,6 +205,9 @@ extension ShotPlan {
             default:
                 overrides[socket] = .string(file)
             }
+        }
+        if inputs.contains(where: { ["refpack", "refmod", "reference"].contains($0.role) }) {
+            overrides[.init(node: "41", input: "unet_name")] = .string(Self.referenceCheckpoint)
         }
         if !weights.isEmpty { overrides[CockpitLoRAValues.rows] = .array(weights) }
         if !pictureLabels.isEmpty {
