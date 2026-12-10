@@ -778,6 +778,15 @@ def _context_optional_inputs():
     }
 
 
+def _normalize_window_spans(window_spans):
+    if window_spans is None:
+        return None
+    spans = tuple((int(start), int(end)) for start, end in window_spans)
+    if not spans:
+        raise ValueError("window_spans must not be empty")
+    return spans
+
+
 def _install_context(
     model,
     window_frames,
@@ -789,13 +798,21 @@ def _install_context(
     audio_context="auto",
     handoff="off",
     lead=0.5,
+    window_spans=None,
 ):
     """Validate a context policy and return the model clone carrying its wrappers."""
     diffusion = _require_h3(model)
-    if overlap_frames >= window_frames:
-        raise ValueError("overlap_frames must be smaller than window_frames")
-    if stagger and window_frames - overlap_frames < 3:
-        raise ValueError("stagger requires a window stride of at least 3")
+    spans = _normalize_window_spans(window_spans)
+    if spans is None:
+        if overlap_frames >= window_frames:
+            raise ValueError("overlap_frames must be smaller than window_frames")
+        if stagger and window_frames - overlap_frames < 3:
+            raise ValueError("stagger requires a window stride of at least 3")
+    else:
+        if len(spans) > 1 and overlap_frames >= min(e - s for s, e in spans):
+            raise ValueError("overlap_frames must be smaller than every window")
+        if stagger and len(spans) > 2 and min(e - s for s, e in spans[:-1]) - overlap_frames < 3:
+            raise ValueError("stagger requires a window stride of at least 3")
     try:
         policy = ContextPolicy(
             window_frames=window_frames,
@@ -807,6 +824,7 @@ def _install_context(
             audio_context=audio_context,
             handoff=handoff,
             lead=lead,
+            window_spans=spans,
         )
     except ValueError as exc:
         raise ValueError(f"{LOG} {exc}") from exc
@@ -852,6 +870,7 @@ class H3ForgeContextWindows:
         audio_context="auto",
         handoff="off",
         lead=0.5,
+        window_spans=None,
     ):
         return (
             _install_context(
@@ -865,6 +884,7 @@ class H3ForgeContextWindows:
                 audio_context,
                 handoff,
                 lead,
+                window_spans=window_spans,
             ),
         )
 

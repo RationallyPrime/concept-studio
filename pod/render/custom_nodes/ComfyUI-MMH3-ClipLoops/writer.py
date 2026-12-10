@@ -402,6 +402,7 @@ def run_message(
 
 
 LONG_TAKE = "MMH3LongTake"
+SHOT_PROMPTS = "MMH3ShotPrompts"
 REFMOD_LOADER = "MiniMaxH3RefModsLoader"
 REFMOD_BRIDGE = "MiniMaxH3RefModContinuumBridge"
 NO_REFMOD = "(none)"  # MiniMaxH3RefModsLoader.NONE
@@ -478,11 +479,19 @@ def graph_view(graph_context, prompt, continuity=AUTO):
         }
     if isinstance(view, dict) and view.get("continuity") in CONTINUITY:
         overlap = seconds_or_none(view.get("overlap"))
+        extra = {}
+        if overlap is not None:
+            extra["overlap"] = overlap
+        if isinstance(view.get("window_per_beat"), bool):
+            extra["window_per_beat"] = view["window_per_beat"]
+        raw_beats = view.get("beat_seconds")
+        if isinstance(raw_beats, list) and all(seconds_or_none(v) is not None for v in raw_beats):
+            extra["beat_seconds"] = [float(v) for v in raw_beats]
         return {
             "continuity": view["continuity"],
             "take_references": view.get("take_references"),
             "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
-            **({"overlap": overlap} if overlap is not None else {}),
+            **extra,
         }
     # An explicit continuity is never inferred: reading it can fail (a linked or split Long take), and the error's own
     # advice is to set it on the writer.
@@ -508,6 +517,29 @@ def run_overlap(options, view, prompt):
     return from_view if from_view is not None else overlap_in_graph(prompt)
 
 
+def run_window_per_beat(options, view, prompt):
+    """Whether window-per-beat is active: options wire first, then graph context, then the hidden prompt."""
+    take = (options or {}).get("take")
+    if isinstance(take, dict) and "window_per_beat" in take:
+        return bool(take["window_per_beat"])
+    if isinstance(view, dict) and isinstance(view.get("window_per_beat"), bool):
+        return view["window_per_beat"]
+    return window_per_beat_in_graph(prompt)
+
+
+def run_beat_seconds(view, prompt, shots, default_seconds):
+    """Per-beat durations in seconds (falling back to default_seconds for any beat without its own)."""
+    if isinstance(view, dict) and isinstance(view.get("beat_seconds"), list):
+        raw = view["beat_seconds"]
+        if len(raw) >= shots:
+            return [
+                float(value) if value and value > 0 else float(default_seconds)
+                for value in raw[:shots]
+            ]
+    from_graph = beat_seconds_in_graph(prompt, shots, default_seconds)
+    return from_graph if from_graph is not None else [float(default_seconds)] * shots
+
+
 TAKE_DEFAULTS = {"max_window_seconds": 33.0, "stagger": True, "freenoise": True}
 
 
@@ -516,37 +548,55 @@ def latent_frame(latent):
     return latent // 5 * 17 + (0, 1, 5, 9, 13)[latent % 5]
 
 
-def hand_over_reach(plan, max_phase):
+def hand_over_reach(plan, max_phase=0):
     """Seconds into each later beat that the window before still covers, at most. Under handoff=lead that window
     owns the sound there. Windows round up to the latent cadence, and a staggered inner window starts up to
     max_phase latents later than planned (H3 Forge context.window_starts), so its end moves as far."""
     reach = 0.0
+    if plan.get("windows"):
+        max_ends = plan.get("max_ends")
+        for index, window in enumerate(plan["windows"][:-1]):
+            if max_ends is not None:
+                end = max_ends[index]
+            else:
+                end = window["start"] + window["length"] + (max_phase if index else 0)
+            reach = max(reach, (latent_frame(end) - plan["frame_cuts"][index + 1]) / 24)
+        return reach
     for index, start in enumerate(plan["starts"][:-1]):
         end = start + plan["window"] + (max_phase if index else 0)
         reach = max(reach, (latent_frame(end) - plan["frame_cuts"][index + 1]) / 24)
     return reach
 
 
-def hand_over_seconds(shots, seconds, take):
+def hand_over_seconds(shots, seconds, take, beat_seconds=None):
     """The writer's no-line zone at the start of every later beat: the take's planned hand-over, rounded up to a
     tenth of a second and never under the overlap setting. Falls back to the setting when the take can't be planned
     here (no H3 Forge, or windows past the maximum), which Generate then refuses anyway."""
     overlap = seconds_or_none(take.get("overlap_seconds")) or DEFAULT_OVERLAP
     if shots < 2:
         return overlap
+    lengths = (
+        [float(value) if value and value > 0 else float(seconds) for value in beat_seconds[:shots]]
+        if beat_seconds and len(beat_seconds) >= shots
+        else [float(seconds)] * shots
+    )
     try:
         from . import takes
 
-        frames = max(5, round(shots * seconds * 24))
+        frames = max(5, round(sum(lengths) * 24))
         while frames % 17 != 5:
             frames += 1
         settings = {**TAKE_DEFAULTS, **take, "overlap_seconds": overlap}
-        plan = takes.plan_take(frames, [seconds] * shots, settings)
-        phase = (
-            takes.forge_module("context").max_stagger_phase(plan["window"], plan["overlap"])
-            if plan["stagger"]
-            else 0
-        )
+        plan = takes.plan_take(frames, lengths, settings)
+        if plan.get("window_per_beat"):
+            # plan["max_ends"] already captures the exact furthest staggered end per window.
+            phase = 0
+        else:
+            phase = (
+                takes.forge_module("context").max_stagger_phase(plan["window"], plan["overlap"])
+                if plan["stagger"]
+                else 0
+            )
     except Exception:
         return overlap
     return max(overlap, math.ceil(hand_over_reach(plan, phase) * 10) / 10)
@@ -565,6 +615,45 @@ def overlap_in_graph(prompt):
         if isinstance(seconds, int | float) and not isinstance(seconds, bool):
             found.append(float(seconds))
     return max(found, default=DEFAULT_OVERLAP)
+
+
+def window_per_beat_in_graph(prompt):
+    """Whether the graph's Long take node enables window_per_beat."""
+    for inputs in nodes_of(prompt, LONG_TAKE):
+        value = inputs.get("window_per_beat")
+        if isinstance(value, bool):
+            return value
+        continuity = inputs.get("continuity")
+        if isinstance(continuity, dict) and isinstance(continuity.get("window_per_beat"), bool):
+            return continuity["window_per_beat"]
+    return False
+
+
+def beat_seconds_in_graph(prompt, shots, default_seconds):
+    """Per-beat lengths from Shot prompts' shots_json, or None when none is readable."""
+    for inputs in nodes_of(prompt, SHOT_PROMPTS):
+        raw = inputs.get("shots_json")
+        if not isinstance(raw, str):
+            continue
+        try:
+            entries = json.loads(raw or "[]")
+        except ValueError:
+            continue
+        if not isinstance(entries, list):
+            continue
+        first = inputs.get("first_shot", 1)
+        start = (
+            max(1, int(first)) - 1 if isinstance(first, int) and not isinstance(first, bool) else 0
+        )
+        lengths = []
+        for index in range(start, start + shots):
+            entry = (
+                entries[index] if index < len(entries) and isinstance(entries[index], dict) else {}
+            )
+            own = seconds_or_none(entry.get("seconds"))
+            lengths.append(own if own and own > 0 else float(default_seconds))
+        return lengths
+    return None
 
 
 def long_take_has_references(prompt):
@@ -1655,7 +1744,9 @@ class MMH3ShotPromptWriter:
                     {
                         **((options or {}).get("take") or {}),
                         "overlap_seconds": run_overlap(options, view, prompt),
+                        "window_per_beat": run_window_per_beat(options, view, prompt),
                     },
+                    run_beat_seconds(view, prompt, shots, seconds),
                 ),
             )
             report(

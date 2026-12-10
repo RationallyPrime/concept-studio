@@ -1271,6 +1271,17 @@ class MMH3LongTake(io.ComfyNode):
                         "hand-over redone, nothing extra when every hand-over reads smooth."
                     ),
                 ),
+                # Last, so graphs saved before it keep their widget values in place.
+                io.Boolean.Input(
+                    "window_per_beat",
+                    default=False,
+                    optional=True,
+                    tooltip=(
+                        "One take only. Size each context window to its own beat (the beat's length plus the overlap "
+                        "it shares with its neighbours) instead of spreading equal windows across the take. Lets "
+                        "uneven beats run in one take; any window past 15 s (362 frames) is refused before sampling."
+                    ),
+                ),
             ],
             outputs=[
                 Options.Output(display_name="options"),
@@ -1289,7 +1300,13 @@ class MMH3LongTake(io.ComfyNode):
 
     @classmethod
     def execute(
-        cls, options, continuity, shot_count=3, frozen_steps=-1, **references
+        cls,
+        options,
+        continuity,
+        shot_count=3,
+        frozen_steps=-1,
+        window_per_beat=False,
+        **references,
     ) -> io.NodeOutput:
         options = {
             key: value for key, value in options.items() if key not in ("take", "take_references")
@@ -1315,6 +1332,8 @@ class MMH3LongTake(io.ComfyNode):
             )
         }
         take["frozen_steps"] = frozen_steps
+        if window_per_beat:
+            take["window_per_beat"] = True
         # The images ride beside the settings, which are saved in the manifest.
         return io.NodeOutput(
             {**options, "take": take, **({"take_references": images} if images else {})},

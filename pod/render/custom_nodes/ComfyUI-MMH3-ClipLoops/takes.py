@@ -21,6 +21,8 @@ from comfy_extras.nodes_minimax_h3 import (
 
 FPS = 24
 FRAMES_PER_CYCLE, LATENTS_PER_CYCLE = 17, 5
+# 362 frames / 107 latents is the top of H3's trained 4-15 s range (H3Forge timeline.TRAINED_MAX_SECONDS).
+TRAINED_MAX_SECONDS = 15.5
 
 
 def forge_module(name):
@@ -44,6 +46,14 @@ def latent_seconds(latents):
     return latents * FRAMES_PER_CYCLE / LATENTS_PER_CYCLE / FPS
 
 
+def latent_frame(latent):
+    """Decoded frame at the start of video latent `latent` on H3's 1,4,4,4,4 cadence."""
+    return (
+        latent // LATENTS_PER_CYCLE * FRAMES_PER_CYCLE
+        + (0, 1, 5, 9, 13)[latent % LATENTS_PER_CYCLE]
+    )
+
+
 def window_size(latent_t, count, overlap):
     """The shortest window that lets `count` evenly spread windows overlap by at least `overlap` latents."""
     if count == 1:
@@ -56,9 +66,77 @@ def overlap_latents(settings):
     return max(1, round(settings["overlap_seconds"] * FPS * LATENTS_PER_CYCLE / FRAMES_PER_CYCLE))
 
 
+def _plan_per_beat(frames, seconds, settings):
+    """Size each context window to its own beat plus the overlap it shares with its neighbours."""
+    context, prompt = forge_module("context"), forge_module("prompt")
+    if not hasattr(context, "plan_beat_windows"):
+        raise ValueError(
+            "Window per beat needs a newer ComfyUI-H3Forge with per-beat context windows."
+        )
+    latent_t, count = video_latent_t(frames), len(seconds)
+    overlap = overlap_latents(settings) if count > 1 else 0
+    max_seconds = min(float(settings["max_window_seconds"]), TRAINED_MAX_SECONDS)
+    cap = cap_latents(max_seconds)
+    limit_label = (
+        "15 s"
+        if float(settings["max_window_seconds"]) >= TRAINED_MAX_SECONDS
+        else f"{settings['max_window_seconds']:g} s"
+    )
+    ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
+    stagger = bool(settings["stagger"]) and count > 1
+    try:
+        spans, overlaps, max_ends = context.plan_beat_windows(
+            latent_t, ranges, overlap, cap, stagger=stagger
+        )
+    except context.BeatWindowTooLongError as error:
+        if len(error.offenders) == 1:
+            beat, length = error.offenders[0]
+            raise ValueError(
+                f"Beat {beat} would need a {latent_seconds(length):.1f} s window, past the "
+                f"{limit_label} maximum. Shorten beat {beat} or split it into two beats."
+            ) from error
+        named = ", ".join(
+            f"beat {beat} ({latent_seconds(length):.1f} s)" for beat, length in error.offenders
+        )
+        raise ValueError(
+            f"Beats past the {limit_label} maximum: {named}. Shorten those beats or split them "
+            "into two beats."
+        ) from error
+    windows = [
+        {
+            "start": start,
+            "length": end - start,
+            "overlap_before": overlaps[i - 1] if i > 0 else 0,
+            "overlap_after": overlaps[i] if i < count - 1 else 0,
+        }
+        for i, (start, end) in enumerate(spans)
+    ]
+    plan = {
+        "frames": frames,
+        "latent_t": latent_t,
+        "count": count,
+        "window": max(end - start for start, end in spans),
+        "overlap": overlap,
+        "stagger": stagger,
+        "freenoise": bool(settings["freenoise"]),
+        "ranges": [list(r) for r in ranges],
+        "frame_cuts": cuts,
+        "starts": [start for start, _ in spans],
+        "window_per_beat": True,
+        "windows": windows,
+        "overlaps": overlaps,
+        "max_ends": max_ends,
+    }
+    if count > 1:
+        plan["shared"] = min(overlaps)
+    return plan
+
+
 def plan_take(frames, seconds, settings):
     """Windows for a take: one per beat, sized from the take and the overlap, checked so every beat owns its
     window. `seconds` are the beats' lengths; only their proportions matter to the prompt cuts."""
+    if settings.get("window_per_beat"):
+        return _plan_per_beat(frames, seconds, settings)
     context, prompt = forge_module("context"), forge_module("prompt")
     latent_t, count = video_latent_t(frames), len(seconds)
     overlap = overlap_latents(settings)
@@ -103,8 +181,10 @@ def plan_take(frames, seconds, settings):
 def refine_plan(plan, settings):
     """Refinement runs at the upscaled size, so its windows stay short enough to fit, however long the take's are."""
     cap, count = cap_latents(settings["refine_window_seconds"]), plan["count"]
+    strip = ("window_per_beat", "windows", "overlaps", "max_ends", "starts", "shared")
     if plan["latent_t"] <= cap and count == 1:
-        return {**plan, "window": plan["latent_t"], "overlap": 0, "stagger": False}
+        cleaned = {key: value for key, value in plan.items() if key not in strip}
+        return {**cleaned, "window": plan["latent_t"], "overlap": 0, "stagger": False}
     overlap = overlap_latents(settings)
     # Windows must exceed the overlap they share; if even the smallest such window is past the cap, no count helps.
     if -(-(overlap + 1) // LATENTS_PER_CYCLE) * LATENTS_PER_CYCLE > cap:
@@ -112,12 +192,37 @@ def refine_plan(plan, settings):
             f"Refinement windows of at most {settings['refine_window_seconds']:g} s cannot overlap by "
             f"{settings['overlap_seconds']:g} s. Raise the refinement window or lower the overlap."
         )
+    if plan.get("window_per_beat") and plan.get("windows") and count > 1:
+        windows = plan["windows"]
+        overlaps = plan.get("overlaps") or [
+            a["start"] + a["length"] - b["start"] for a, b in itertools.pairwise(windows)
+        ]
+        lengths = [w["length"] for w in windows]
+        last_end = windows[-1]["start"] + windows[-1]["length"]
+        if (
+            last_end == plan["latent_t"]
+            and all(length <= cap for length in lengths)
+            and all(ov >= overlap for ov in overlaps)
+            and all(length > overlap for length in lengths)
+        ):
+            stagger = bool(settings["stagger"]) and (
+                count <= 2 or min(length - overlap for length in lengths[:-1]) >= 3
+            )
+            return {
+                **plan,
+                "count": count,
+                "window": max(lengths),
+                "overlap": overlap,
+                "stagger": stagger,
+                "overlaps": overlaps,
+            }
+    cleaned = {key: value for key, value in plan.items() if key not in strip}
     count = max(count, 2)
     while window_size(plan["latent_t"], count, overlap) > cap:
         count += 1
     window = window_size(plan["latent_t"], count, overlap)
     return {
-        **plan,
+        **cleaned,
         "count": count,
         "window": window,
         "overlap": overlap,
@@ -130,16 +235,39 @@ def seam_frames(plan):
     return [cut - 1 for cut in plan["frame_cuts"][1:-1]] + [plan["frames"] - 1]
 
 
+def manifest_plan(plan):
+    """The window plan saved into manifest.json under take['plan']."""
+    saved = {
+        key: plan[key]
+        for key in ("count", "window", "overlap", "stagger", "freenoise", "frame_cuts")
+    }
+    if plan.get("window_per_beat") and plan.get("windows"):
+        saved["window_per_beat"] = True
+        saved["windows"] = plan["windows"]
+        saved["overlaps"] = plan.get("overlaps", [])
+    return saved
+
+
 def describe(plan, width, height, refine=None, scale=None, frozen=None, steps=30):
     count, window, overlap = plan["count"], plan["window"], plan.get("shared", plan["overlap"])
-    lines = [
-        f"One take: {plan['frames']} frames ({plan['frames'] / FPS:.1f} s) at {width}×{height}, "
-        + (
+    per_beat = bool(plan.get("window_per_beat") and plan.get("windows") and count > 1)
+    if per_beat:
+        lengths = ", ".join(f"{latent_seconds(w['length']):.1f} s" for w in plan["windows"])
+        overlaps = ", ".join(f"{latent_seconds(ov):.1f} s" for ov in plan["overlaps"])
+        summary = (
+            f"{count} per-beat windows ({lengths}) overlapping {overlaps}"
+            f"{', staggered' if plan['stagger'] else ''}{', FreeNoise' if plan['freenoise'] else ''}."
+        )
+    elif count > 1:
+        summary = (
             f"{count} windows of {latent_seconds(window):.1f} s overlapping {latent_seconds(overlap):.1f} s"
             f"{', staggered' if plan['stagger'] else ''}{', FreeNoise' if plan['freenoise'] else ''}."
-            if count > 1
-            else "one unwindowed pass."
         )
+    else:
+        summary = "one unwindowed pass."
+    lines = [
+        f"One take: {plan['frames']} frames ({plan['frames'] / FPS:.1f} s) at {width}×{height}, "
+        + summary
     ]
     if frozen:
         lines.append(
@@ -147,23 +275,48 @@ def describe(plan, width, height, refine=None, scale=None, frozen=None, steps=30
             f"hand-over whose draft reads badly (latents {', '.join(str(b) for b in frozen[1])}; at most "
             f"{1 + frozen[0] * (count - 1) / steps:.1f}× the steps)."
         )
-    for beat, (cut, end) in enumerate(
-        zip(plan["frame_cuts"], plan["frame_cuts"][1:], strict=False), 1
-    ):
-        lines.append(
-            f"  beat {beat}: {cut / FPS:.1f}–{end / FPS:.1f} s"
-            + (f", window {beat}" if count > 1 else "")
-        )
+    if per_beat:
+        for beat, ((cut, end), w) in enumerate(
+            zip(
+                zip(plan["frame_cuts"], plan["frame_cuts"][1:], strict=False),
+                plan["windows"],
+                strict=False,
+            ),
+            1,
+        ):
+            w_end_latent = w["start"] + w["length"]
+            w_start = latent_frame(w["start"]) / FPS
+            w_end = latent_frame(w_end_latent) / FPS
+            shared = (
+                f", overlaps {latent_seconds(w['overlap_before']):.1f} s / {w['overlap_before']} latents"
+                if w["overlap_before"]
+                else ""
+            )
+            lines.append(
+                f"  beat {beat}: {cut / FPS:.1f}–{end / FPS:.1f} s, "
+                f"window {beat}: {w_start:.1f}–{w_end:.1f} s "
+                f"({latent_seconds(w['length']):.1f} s, latents {w['start']}–{w_end_latent}{shared})"
+            )
+    else:
+        for beat, (cut, end) in enumerate(
+            zip(plan["frame_cuts"], plan["frame_cuts"][1:], strict=False), 1
+        ):
+            lines.append(
+                f"  beat {beat}: {cut / FPS:.1f}–{end / FPS:.1f} s"
+                + (f", window {beat}" if count > 1 else "")
+            )
     if refine is not None:
         size = f" at {round(width * scale)}×{round(height * scale)}" if scale else ""
-        lines.append(
-            f"Refinement{size}: "
-            + (
+        if refine.get("window_per_beat") and refine.get("windows") and refine["count"] > 1:
+            lengths = ", ".join(f"{latent_seconds(w['length']):.1f} s" for w in refine["windows"])
+            refine_summary = f"{refine['count']} per-beat windows ({lengths})."
+        elif refine["count"] > 1:
+            refine_summary = (
                 f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
-                if refine["count"] > 1
-                else "one unwindowed pass."
             )
-        )
+        else:
+            refine_summary = "one unwindowed pass."
+        lines.append(f"Refinement{size}: {refine_summary}")
     return lines
 
 
@@ -272,6 +425,8 @@ def frozen_bounds(plan):
     pattern repeated over the picture after each hand-over (parapet take, 544x960, 23 Nov 2026). The clean takes of
     that test were staggered: on later steps an inner window starts up to a cadence later than planned, so the
     bound then lies a little inside it."""
+    if plan.get("windows"):
+        return [w["start"] + w["length"] for w in plan["windows"][:-1]]
     return [start + plan["window"] for start in plan["starts"][:-1]]
 
 
@@ -309,6 +464,16 @@ def windowed(model, plan):
     if plan["count"] == 1:
         return model
     forge = nodes.NODE_CLASS_MAPPINGS["H3ForgeContextWindows"]()
+    extra = handoff(forge)
+    if plan.get("window_per_beat") and plan.get("windows"):
+        if "window_spans" not in inspect.signature(forge.patch).parameters:
+            raise ValueError(
+                "Window per beat needs a newer ComfyUI-H3Forge with per-beat context windows."
+            )
+        extra = {
+            **extra,
+            "window_spans": [(w["start"], w["start"] + w["length"]) for w in plan["windows"]],
+        }
     return forge.patch(
         model,
         window_frames=plan["window"],
@@ -317,7 +482,7 @@ def windowed(model, plan):
         blend="pyramid",
         segment_seams="blend",
         freenoise=plan["freenoise"],
-        **handoff(forge),
+        **extra,
     )[0]
 
 

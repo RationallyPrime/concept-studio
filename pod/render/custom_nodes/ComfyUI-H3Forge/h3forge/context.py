@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import groupby, pairwise
 
@@ -37,6 +38,7 @@ class ContextPolicy:
     audio_context: str = "auto"
     handoff: str = "off"
     lead: float = 0.5
+    window_spans: tuple[tuple[int, int], ...] | None = None
 
     def __post_init__(self):
         if self.handoff not in HANDOFF_MODES:
@@ -51,6 +53,304 @@ class ContextPolicy:
             raise ValueError(
                 f"audio_context must be one of {AUDIO_CONTEXT_MODES}, got {self.audio_context!r}"
             )
+        if self.window_spans is not None:
+            validate_window_spans(self.window_spans, self.overlap_frames)
+
+
+class BeatWindowTooLongError(ValueError):
+    """Raised when one or more per-beat windows exceed the allowed latent cap."""
+
+    def __init__(self, offenders: Sequence[tuple[int, int]], cap: int):
+        self.offenders = tuple((int(beat), int(length)) for beat, length in offenders)
+        self.cap = int(cap)
+        if len(self.offenders) == 1:
+            beat, length = self.offenders[0]
+            message = f"beat {beat} needs a {length}-latent window, past the {self.cap}-latent cap"
+        else:
+            joined = ", ".join(f"beat {beat} ({length} latents)" for beat, length in self.offenders)
+            message = f"{joined} exceed the {self.cap}-latent cap"
+        super().__init__(message)
+
+
+def validate_window_spans(spans: Sequence[tuple[int, int]], overlap: int = 0) -> None:
+    """Verify per-window ``(start, end)`` pairs partition the timeline with ``>= overlap``."""
+    if not spans:
+        raise ValueError("window_spans must not be empty")
+    if int(overlap) < 0:
+        raise ValueError(f"overlap must be non-negative, got {overlap!r}")
+    for start, end in spans:
+        if int(start) < 0 or int(end) <= int(start):
+            raise ValueError(f"invalid window span {(start, end)}; expected 0 <= start < end")
+    if int(spans[0][0]) != 0:
+        raise ValueError(f"first window must start at 0, got {spans[0][0]}")
+    for (s0, e0), (s1, e1) in pairwise(spans):
+        if int(s1) <= int(s0) or int(e1) <= int(e0):
+            raise ValueError(
+                f"window_spans must have strictly increasing starts and ends, got {list(spans)}"
+            )
+        if int(e0) - int(s1) < int(overlap):
+            raise ValueError(
+                f"adjacent window spans {(s0, e0)} and {(s1, e1)} overlap by "
+                f"{int(e0) - int(s1)}, below the requested {int(overlap)}"
+            )
+
+
+def _variable_start_bounds(
+    total: int,
+    lengths: list[int],
+    overlap: int,
+    ranges: list[tuple[int, int]] | None = None,
+) -> tuple[list[int], list[int]]:
+    """Arc-consistent ``[min_s[i], max_s[i]]`` boxes for variable-length windows."""
+    count = len(lengths)
+    min_s = [0] * count
+    max_s = [total - length for length in lengths]
+    max_s[0] = 0
+    min_s[-1] = max_s[-1]
+    if ranges is not None:
+        for i in range(1, count - 1):
+            lo, hi = ranges[i]
+            min_s[i] = max(min_s[i], hi - lengths[i])
+            max_s[i] = min(max_s[i], lo)
+    step_lo = [max(1, lengths[i] - lengths[i + 1] + 1) for i in range(count - 1)]
+    step_hi = [lengths[i] - overlap for i in range(count - 1)]
+    for i in range(1, count):
+        min_s[i] = max(min_s[i], min_s[i - 1] + step_lo[i - 1])
+        max_s[i] = min(max_s[i], max_s[i - 1] + step_hi[i - 1])
+    for i in range(count - 2, -1, -1):
+        min_s[i] = max(min_s[i], min_s[i + 1] - step_hi[i])
+        max_s[i] = min(max_s[i], max_s[i + 1] - step_lo[i])
+    if any(lo > hi for lo, hi in zip(min_s, max_s, strict=False)):
+        raise ValueError(
+            "The beats are too short for this overlap; lengthen them or lower the overlap."
+        )
+    return min_s, max_s
+
+
+def _shifted_variable_starts(
+    anchor: list[int],
+    delta: int,
+    lengths: list[int],
+    overlap: int,
+    min_s: list[int],
+    max_s: list[int],
+    *,
+    snap: bool = False,
+) -> list[int]:
+    """Shift interior starts from ``anchor`` by signed ``delta`` inside arc-consistent bounds."""
+    count = len(lengths)
+    if count <= 2:
+        return [min_s[0], min_s[-1]] if count == 2 else [0]
+    step_lo = [max(1, lengths[i] - lengths[i + 1] + 1) for i in range(count - 1)]
+    step_hi = [lengths[i] - overlap for i in range(count - 1)]
+    starts = [0]
+    for i in range(1, count - 1):
+        lower = max(min_s[i], starts[-1] + step_lo[i - 1])
+        upper = min(max_s[i], starts[-1] + step_hi[i - 1])
+        candidate = min(max(anchor[i] + delta, lower), upper)
+        if snap:
+            first = ((lower + _LATENT_CADENCE - 1) // _LATENT_CADENCE) * _LATENT_CADENCE
+            last = (upper // _LATENT_CADENCE) * _LATENT_CADENCE
+            if first <= last:
+                candidate = min(
+                    max(round(candidate / _LATENT_CADENCE) * _LATENT_CADENCE, first), last
+                )
+        starts.append(candidate)
+    starts.append(min_s[-1])
+    return starts
+
+
+def _variable_stagger_deltas(
+    anchor: list[int],
+    lengths: list[int],
+    overlap: int,
+    min_s: list[int],
+    max_s: list[int],
+) -> list[int]:
+    """Ordered list of signed stagger offsets starting at 0, bounded by feasible slack and overlap."""
+    count = len(lengths)
+    if count <= 2:
+        return [0]
+    min_stride = min(lengths[i] - overlap for i in range(count - 1))
+    cap_shift = max(0, min(overlap, min_stride - 1))
+    pos_max = min(cap_shift, max(max_s[i] - anchor[i] for i in range(1, count - 1)))
+    neg_max = min(cap_shift, max(anchor[i] - min_s[i] for i in range(1, count - 1)))
+    return [0, *range(1, pos_max + 1), *range(-neg_max, 0)]
+
+
+def _variable_stagger_layouts(
+    anchor: list[int],
+    lengths: list[int],
+    overlap: int,
+    min_s: list[int],
+    max_s: list[int],
+) -> int:
+    """Number of distinct staggered layouts reachable from ``anchor``."""
+    deltas = _variable_stagger_deltas(anchor, lengths, overlap, min_s, max_s)
+    return len(
+        {
+            tuple(_shifted_variable_starts(anchor, delta, lengths, overlap, min_s, max_s))
+            for delta in deltas
+        }
+    )
+
+
+def staggered_window_spans(
+    spans: Sequence[tuple[int, int]],
+    overlap: int,
+    step: int,
+    *,
+    ranges: list[tuple[int, int]] | None = None,
+) -> tuple[list[tuple[int, int]], int, int]:
+    """Return ``(active_spans, delta, max_phase)`` for ``step`` without shrinking any seam overlap."""
+    anchor = [int(s) for s, _ in spans]
+    lengths = [int(e) - int(s) for s, e in spans]
+    total = int(spans[-1][1])
+    if len(spans) <= 2:
+        return [(s, s + length) for s, length in zip(anchor, lengths, strict=False)], 0, 0
+    min_s, max_s = _variable_start_bounds(total, lengths, overlap, ranges)
+    deltas = _variable_stagger_deltas(anchor, lengths, overlap, min_s, max_s)
+    index = int(ordered_halving(int(step)) * len(deltas))
+    delta = deltas[index]
+    starts = _shifted_variable_starts(anchor, delta, lengths, overlap, min_s, max_s, snap=False)
+    return (
+        [(s, s + length) for s, length in zip(starts, lengths, strict=False)],
+        delta,
+        len(deltas) - 1,
+    )
+
+
+def max_window_ends(
+    spans: Sequence[tuple[int, int]],
+    overlap: int,
+    *,
+    ranges: list[tuple[int, int]] | None = None,
+    stagger: bool = True,
+) -> list[int]:
+    """Furthest end latent each window reaches across all stagger phases."""
+    anchor = [int(s) for s, _ in spans]
+    lengths = [int(e) - int(s) for s, e in spans]
+    ends = [int(e) for _, e in spans]
+    if not stagger or len(spans) <= 2:
+        return ends
+    total = int(spans[-1][1])
+    min_s, max_s = _variable_start_bounds(total, lengths, overlap, ranges)
+    deltas = _variable_stagger_deltas(anchor, lengths, overlap, min_s, max_s)
+    furthest = list(ends)
+    for delta in deltas:
+        starts = _shifted_variable_starts(anchor, delta, lengths, overlap, min_s, max_s, snap=False)
+        for i, (s, length) in enumerate(zip(starts, lengths, strict=False)):
+            furthest[i] = max(furthest[i], s + length)
+    return furthest
+
+
+def plan_beat_windows(
+    total: int,
+    ranges: Sequence[tuple[int, int]],
+    overlap: int,
+    cap: int,
+    *,
+    stagger: bool = True,
+) -> tuple[list[tuple[int, int]], list[int], list[int]]:
+    """Size one context window to each beat plus half the overlap at each seam it borders.
+
+    Returns ``(spans, overlaps, max_ends)``: phase-0 ``(start, end)`` latent spans, the
+    shared latent overlap at each seam, and the furthest end latent each window reaches
+    across stagger phases. Window lengths round up to H3's 5-latent cadence; any window
+    past ``cap`` raises ``BeatWindowTooLongError``.
+    """
+    total, overlap, cap = int(total), int(overlap), int(cap)
+    beat_ranges = [(int(lo), int(hi)) for lo, hi in ranges]
+    count = len(beat_ranges)
+    if count < 1:
+        raise ValueError("at least one beat is required")
+    if (
+        beat_ranges[0][0] != 0
+        or beat_ranges[-1][1] != total
+        or any(lo >= hi for lo, hi in beat_ranges)
+        or any(a_hi != b_lo for (_, a_hi), (b_lo, _) in pairwise(beat_ranges))
+    ):
+        raise ValueError(f"beat ranges must partition [0, {total}), got {beat_ranges}")
+    if count == 1:
+        if total > cap:
+            raise BeatWindowTooLongError([(1, total)], cap)
+        return [(0, total)], [], [total]
+    if overlap < 0:
+        raise ValueError(f"overlap must be non-negative, got {overlap}")
+    if overlap >= total:
+        raise ValueError(
+            "The beats are too short for this overlap; lengthen them or lower the overlap."
+        )
+
+    left = overlap // 2
+    right = overlap - left
+    seams: list[tuple[int, int]] = []
+    for k in range(1, count):
+        cut = beat_ranges[k][0]
+        a = cut - left
+        d = cut + right
+        if a < k:
+            a = min(k, cut)
+            d = a + overlap
+        if d > total - (count - k):
+            d = max(total - (count - k), cut)
+            a = d - overlap
+        if a < k or d > total - (count - k) or d - a < overlap or not (a <= cut <= d):
+            raise ValueError(
+                "The beats are too short for this overlap; lengthen them or lower the overlap."
+            )
+        seams.append((a, d))
+
+    raw_starts = [0, *(a for a, _ in seams)]
+    raw_ends = [*(d for _, d in seams), total]
+    if any(a >= b for a, b in pairwise(raw_starts)) or any(a >= b for a, b in pairwise(raw_ends)):
+        raise ValueError(
+            "The beats are too short for this overlap; lengthen them or lower the overlap."
+        )
+
+    lengths: list[int] = []
+    for raw_s, raw_e in zip(raw_starts, raw_ends, strict=False):
+        raw_len = raw_e - raw_s
+        rounded = -(-raw_len // _LATENT_CADENCE) * _LATENT_CADENCE
+        if rounded >= total and raw_len < total:
+            rounded = total - 1
+        lengths.append(rounded)
+
+    offenders = [(i + 1, length) for i, length in enumerate(lengths) if length > cap]
+    if offenders:
+        raise BeatWindowTooLongError(offenders, cap)
+    if any(length <= overlap for length in lengths):
+        raise ValueError(
+            "The beats are too short for this overlap; lengthen them or lower the overlap."
+        )
+    if stagger and count > 2 and min(length - overlap for length in lengths[:-1]) < 3:
+        raise ValueError(
+            "The beats are too short for staggered windows; lengthen them or lower the overlap."
+        )
+
+    min_s, max_s = _variable_start_bounds(total, lengths, overlap, beat_ranges)
+    base = [
+        0
+        if i == 0
+        else (total - lengths[-1] if i == count - 1 else round((lo + hi - lengths[i]) / 2))
+        for i, (lo, hi) in enumerate(beat_ranges)
+    ]
+    if count == 2:
+        starts = [0, total - lengths[1]]
+    else:
+        spread = _shifted_variable_starts(base, 0, lengths, overlap, min_s, max_s, snap=False)
+        snapped = _shifted_variable_starts(base, 0, lengths, overlap, min_s, max_s, snap=True)
+        starts = snapped
+        if stagger and _variable_stagger_layouts(
+            snapped, lengths, overlap, min_s, max_s
+        ) < _variable_stagger_layouts(spread, lengths, overlap, min_s, max_s):
+            starts = spread
+
+    spans = [(s, s + length) for s, length in zip(starts, lengths, strict=False)]
+    validate_window_spans(spans, overlap)
+    overlaps = [a_end - b_start for (_, a_end), (b_start, _) in pairwise(spans)]
+    furthest = max_window_ends(spans, overlap, ranges=beat_ranges, stagger=stagger)
+    return spans, overlaps, furthest
 
 
 def ordered_halving(value: int) -> float:
@@ -228,20 +528,38 @@ def context_plan_summary(
     frame_cuts: list[int] | None = None,
     audio_t: int | None = None,
     audio_window: int | None = None,
+    audio_windows: Sequence[int] | None = None,
     max_phase: int | None = None,
     seams: str | None = None,
+    spans: Sequence[tuple[int, int]] | None = None,
 ) -> str:
     """Return one compact, truthful account of a context-window pass."""
-    ranges = [(start, min(start + window, total)) for start in starts]
+    if spans is not None:
+        ranges = [(int(s), int(e)) for s, e in spans]
+        starts = [s for s, _ in ranges]
+        lengths = [e - s for s, e in ranges]
+        variable = len(set(lengths)) > 1
+    else:
+        ranges = [(start, min(start + window, total)) for start in starts]
+        lengths = [window] * len(ranges)
+        variable = False
     latent_visits = sum(end - start for start, end in ranges) / max(total, 1)
+    min_overlap = min(
+        (left_end - right_start for (_, left_end), (right_start, _) in pairwise(ranges)),
+        default=0,
+    )
     bits = [
         f"video_latents={total}",
         f"windows={len(ranges)}",
-        f"window/overlap={window}/{overlap}",
+        (
+            "spans=" + ",".join(f"{s}..{e}" for s, e in ranges)
+            if variable
+            else f"window/overlap={window}/{overlap}"
+        ),
         f"phase={phase}",
         f"video_latent_visits={latent_visits:.2f}x",
-        f"stride={window - overlap}",
-        f"min_overlap={min((window - (right - left) for left, right in pairwise(starts)), default=0)}",
+        *([] if variable else [f"stride={window - overlap}"]),
+        f"min_overlap={min_overlap}",
         f"blend={blend}",
         f"stagger={'on' if stagger else 'off'}",
         f"cadence={_LATENT_CADENCE}",
@@ -262,7 +580,14 @@ def context_plan_summary(
     if frame_cuts is not None:
         bits.append("prompt_frame_cuts=" + ",".join(map(str, frame_cuts)))
     if audio_t is not None:
-        if audio_window is not None and audio_window < audio_t:
+        if audio_windows is not None and any(w < audio_t for w in audio_windows):
+            if len(set(audio_windows)) == 1:
+                bits.append(f"audio_context=window:{audio_windows[0]}/{audio_t}")
+            else:
+                bits.append(
+                    "audio_context=window:" + ",".join(map(str, audio_windows)) + f"/{audio_t}"
+                )
+        elif audio_window is not None and audio_window < audio_t:
             bits.append(f"audio_context=window:{audio_window}/{audio_t}")
         else:
             bits.append(f"audio_context=full:{audio_t}")
@@ -478,6 +803,41 @@ def _segment_windows(total, window, overlap, ranges):
     return plan
 
 
+def apply_freenoise_spans(
+    noise: torch.Tensor, dim: int, spans: Sequence[tuple[int, int]], seed: int
+) -> torch.Tensor:
+    """FreeNoise shuffle in place on explicit ``(start, end)`` window spans.
+
+    For each adjacent pair of windows, the frames the later window adds beyond
+    the earlier one are filled from seeded permutations of the frames the earlier
+    window holds ahead of the later one (leaving the shared overlap untouched).
+    When windows have equal length this performs the exact same shuffle as
+    ``apply_freenoise``.
+    """
+    length = int(noise.shape[dim])
+    if not spans:
+        raise ValueError("freenoise needs at least one window span")
+    for start, end in spans:
+        if start < 0 or end <= start or end > length:
+            raise ValueError(f"freenoise span {(start, end)} is outside [0, {length}]")
+    if any(b0 <= a0 or b1 <= a1 for (a0, a1), (b0, b1) in pairwise(spans)):
+        raise ValueError(f"freenoise needs strictly increasing window spans, got {list(spans)}")
+    generator = torch.Generator(device="cpu").manual_seed(int(seed))
+    for (s0, e0), (s1, e1) in pairwise(spans):
+        pool_len = s1 - s0
+        add_count = min(e1 - e0, length - e0)
+        if pool_len <= 0 or add_count <= 0:
+            continue
+        written = 0
+        while written < add_count:
+            chunk = min(pool_len, add_count - written)
+            order = torch.randperm(pool_len, generator=generator)[:chunk] + s0
+            source = noise.index_select(dim, order.to(noise.device))
+            noise.narrow(dim, e0 + written, chunk).copy_(source)
+            written += chunk
+    return noise
+
+
 def apply_freenoise(
     noise: torch.Tensor, dim: int, starts: list[int], window: int, seed: int
 ) -> torch.Tensor:
@@ -502,16 +862,7 @@ def apply_freenoise(
         raise ValueError(
             f"freenoise needs increasing starts inside [0, {length - window}], got {starts}"
         )
-    generator = torch.Generator(device="cpu").manual_seed(int(seed))
-    for start, following in pairwise(starts):
-        place = start + window
-        count = min(following - start, length - place)
-        if count <= 0:
-            continue
-        order = torch.randperm(count, generator=generator) + start
-        source = noise.index_select(dim, order.to(noise.device))
-        noise.narrow(dim, place, count).copy_(source)
-    return noise
+    return apply_freenoise_spans(noise, dim, [(s, s + window) for s in starts], seed)
 
 
 def _split_packed_latent(packed: torch.Tensor, shapes) -> list[torch.Tensor]:
@@ -539,20 +890,39 @@ def make_freenoise_wrapper(policy: ContextPolicy):
         shapes = getattr(getattr(guider, "inner_model", None), "latent_shapes", None)
         if policy.freenoise and shapes is not None and len(shapes) >= 2 and noise.ndim == 3:
             video_t = int(shapes[0][2])
-            window = min(policy.window_frames, video_t)
-            if video_t > window:
-                overlap = min(policy.overlap_frames, window - 1)
-                max_phase = max_stagger_phase(window, overlap) if policy.stagger else 0
-                # The phase-0 anchor plan the context wrapper derives every phase from.
-                starts = window_starts(video_t, window, overlap, 0, max_phase)
-                seed = int(extra_args.get("seed", 0)) if isinstance(extra_args, dict) else 0
-                parts = _split_packed_latent(noise, shapes)
-                parts[0] = apply_freenoise(parts[0].clone(), 2, starts, window, seed)
-                noise = torch.cat([part.reshape(part.shape[0], 1, -1) for part in parts], dim=-1)
-                print(
-                    f"{LOG} freenoise video_latents={video_t} window={window} starts={starts} seed={seed}",
-                    flush=True,
-                )
+            seed = int(extra_args.get("seed", 0)) if isinstance(extra_args, dict) else 0
+            if policy.window_spans is not None:
+                spans = policy.window_spans
+                if spans[-1][1] != video_t:
+                    raise ValueError(
+                        f"{LOG} window_spans ends at {spans[-1][1]} but video latent has {video_t}"
+                    )
+                if len(spans) > 1:
+                    parts = _split_packed_latent(noise, shapes)
+                    parts[0] = apply_freenoise_spans(parts[0].clone(), 2, spans, seed)
+                    noise = torch.cat(
+                        [part.reshape(part.shape[0], 1, -1) for part in parts], dim=-1
+                    )
+                    print(
+                        f"{LOG} freenoise video_latents={video_t} spans={list(spans)} seed={seed}",
+                        flush=True,
+                    )
+            else:
+                window = min(policy.window_frames, video_t)
+                if video_t > window:
+                    overlap = min(policy.overlap_frames, window - 1)
+                    max_phase = max_stagger_phase(window, overlap) if policy.stagger else 0
+                    # The phase-0 anchor plan the context wrapper derives every phase from.
+                    starts = window_starts(video_t, window, overlap, 0, max_phase)
+                    parts = _split_packed_latent(noise, shapes)
+                    parts[0] = apply_freenoise(parts[0].clone(), 2, starts, window, seed)
+                    noise = torch.cat(
+                        [part.reshape(part.shape[0], 1, -1) for part in parts], dim=-1
+                    )
+                    print(
+                        f"{LOG} freenoise video_latents={video_t} window={window} starts={starts} seed={seed}",
+                        flush=True,
+                    )
         return executor(guider, sigmas, extra_args, callback, noise, *args, **kwargs)
 
     return wrapper
@@ -573,14 +943,30 @@ def make_context_wrapper(policy: ContextPolicy):
         tags = payload.get("h3forge_prompt_segment_tags")
         segmented = len(prompts) > 1
         step, _ = resolve_step(transformer_options)
-        window = min(total_t, policy.window_frames)
-        overlap = min(policy.overlap_frames, window - 1) if total_t > window else 0
+        explicit_spans = policy.window_spans
+        if explicit_spans is not None:
+            if explicit_spans[-1][1] != total_t:
+                raise ValueError(
+                    f"{LOG} window_spans ends at {explicit_spans[-1][1]} but video latent has {total_t}"
+                )
+            if segmented and len(explicit_spans) != len(prompts):
+                raise ValueError(
+                    f"{LOG} window_spans has {len(explicit_spans)} windows for {len(prompts)} prompt segments"
+                )
+            window = max(e - s for s, e in explicit_spans)
+            overlap = policy.overlap_frames if len(explicit_spans) > 1 else 0
+        else:
+            window = min(total_t, policy.window_frames)
+            overlap = min(policy.overlap_frames, window - 1) if total_t > window else 0
         beat_refs = transformer_options.get(BEAT_REFS_KEY)
         positive = not payload.get("h3forge_negative_prompt", False)
         ref_keeps = beat_ref_keeps(payload.get("refs"), beat_refs, len(prompts), positive=positive)
         if ref_keeps is not None and step == 0:
             print(f"{LOG} per-beat RefMods: {beat_refs.describe()}", flush=True)
-        if total_t <= window and not segmented:
+        single_window = (
+            len(explicit_spans) == 1 if explicit_spans is not None else total_t <= window
+        )
+        if single_window and not segmented:
             if step == 0:
                 print(
                     f"{LOG} context plan "
@@ -618,9 +1004,6 @@ def make_context_wrapper(policy: ContextPolicy):
         phase = max_phase = 0
         blended = policy.segment_seams == "blend"
         stagger = policy.stagger and (not segmented or blended)
-        if stagger:
-            max_phase = max_stagger_phase(window, overlap)
-            phase = stagger_phase(step, window, overlap) if step is not None else 0
         if segmented:
             ranges, frame_cuts = segment_ranges(
                 total_t, len(prompts), payload.get("h3forge_prompt_segment_durations")
@@ -629,25 +1012,65 @@ def make_context_wrapper(policy: ContextPolicy):
             # owned audio interval exactly one prompt, including a seam-crossing line.
             audio_cuts = [round(frame * 5 / 3) for frame in frame_cuts]
             audio_cuts[-1] = audio_t
-            if blended:
-                plan = _blended_segment_windows(total_t, window, overlap, ranges, phase, max_phase)
+        if explicit_spans is not None:
+            if stagger:
+                active_spans, phase, max_phase = staggered_window_spans(
+                    explicit_spans,
+                    overlap,
+                    step if step is not None else 0,
+                    ranges=ranges if segmented else None,
+                )
             else:
-                plan = _segment_windows(total_t, window, overlap, ranges)
+                active_spans = list(explicit_spans)
+            if segmented and not blended:
+                plan = [
+                    (i, v0, v1, max(v0, ranges[i][0]), min(v1, ranges[i][1]), ())
+                    for i, (v0, v1) in enumerate(active_spans)
+                ]
+            else:
+                plan = [
+                    (i if segmented else 0, v0, v1, v0, v1, ())
+                    for i, (v0, v1) in enumerate(active_spans)
+                ]
         else:
-            starts = window_starts(total_t, window, overlap, phase, max_phase)
-            plan = [(0, v0, v0 + window, v0, v0 + window, ()) for v0 in starts]
+            if stagger:
+                max_phase = max_stagger_phase(window, overlap)
+                phase = stagger_phase(step, window, overlap) if step is not None else 0
+            if segmented:
+                if blended:
+                    plan = _blended_segment_windows(
+                        total_t, window, overlap, ranges, phase, max_phase
+                    )
+                else:
+                    plan = _segment_windows(total_t, window, overlap, ranges)
+            else:
+                starts = window_starts(total_t, window, overlap, phase, max_phase)
+                plan = [(0, v0, v0 + window, v0, v0 + window, ()) for v0 in starts]
         # Windowing audio under ``auto`` requires every beat to fit in and run in
         # a single window: if two windows carry the same beat prompt, slicing
         # hides the beat's earlier audio and reopens F11 inside that beat.
         single_window_beats = (
             segmented
             and len({p[0] for p in plan}) == len(plan)
-            and all(hi - lo <= window for lo, hi in ranges)
+            and all(
+                p[1] <= ranges[p[0]][0] and ranges[p[0]][1] <= p[2]
+                if explicit_spans is not None
+                else ranges[p[0]][1] - ranges[p[0]][0] <= window
+                for p in plan
+            )
         )
         window_audio = policy.audio_context == "window" or (
             policy.audio_context == "auto" and single_window_beats
         )
-        audio_win = audio_window_length(full_layout, window) if window_audio else audio_t
+        if explicit_spans is not None:
+            audio_wins = [
+                audio_window_length(full_layout, p[2] - p[1]) if window_audio else audio_t
+                for p in plan
+            ]
+            audio_win = max(audio_wins)
+        else:
+            audio_win = audio_window_length(full_layout, window) if window_audio else audio_t
+            audio_wins = [audio_win] * len(plan)
         # A window whose write interval is narrower than its extent owns that
         # interval: its audio is clipped to the beat's ticks as well. Windows that
         # write their whole extent blend audio over the window's own ticks, minus
@@ -672,7 +1095,9 @@ def make_context_wrapper(policy: ContextPolicy):
                     frame_cuts=frame_cuts,
                     audio_t=audio_t,
                     audio_window=audio_win,
+                    audio_windows=audio_wins if explicit_spans is not None else None,
                     seams=policy.segment_seams if segmented else None,
+                    spans=[(p[1], p[2]) for p in plan] if explicit_spans is not None else None,
                 ),
                 handoff_log,
                 flush=True,
@@ -704,9 +1129,10 @@ def make_context_wrapper(policy: ContextPolicy):
         writes, reads = _video_fusion_spans(plan, ranges, total_t, policy.handoff)
         for i, (index, v0, v1, _, _, owned, excluded) in enumerate(plan):
             a0, a1 = audio_ranges[i]
-            if window_audio and audio_win < audio_t:
-                in_a0 = min(a0, audio_t - audio_win)
-                in_a1 = in_a0 + audio_win
+            win_audio = audio_wins[i]
+            if window_audio and win_audio < audio_t:
+                in_a0 = min(a0, audio_t - win_audio)
+                in_a1 = in_a0 + win_audio
             else:
                 in_a0, in_a1 = 0, audio_t
             local_context = prompts[index]

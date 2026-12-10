@@ -100,6 +100,7 @@ from .takes import (
     guidance,
     guided,
     latent_seconds,
+    manifest_plan,
     plan_take,
     reference_prompts,
     refine_plan,
@@ -1569,6 +1570,8 @@ class MMH3GenerateTakes:
                 )
                 or saved["take"].get("refmods", []) != mod_files
                 or saved["take"].get("refpack_sets", []) != set_files
+                or bool(saved["take"].get("settings", {}).get("window_per_beat"))
+                != bool(options["take"].get("window_per_beat"))
                 or (saved.get("width"), saved.get("height")) != (width, height)
                 or not (saved.get("rerolls") or saved.get("seed") == seed)
             ):
@@ -1711,17 +1714,7 @@ class MMH3GenerateTakes:
                     "refmods": mod_files,
                     "reference_revision": refs["revision"] if refs else [],
                     "refpack_sets": set_files,
-                    "plan": {
-                        key: plan[key]
-                        for key in (
-                            "count",
-                            "window",
-                            "overlap",
-                            "stagger",
-                            "freenoise",
-                            "frame_cuts",
-                        )
-                    },
+                    "plan": manifest_plan(plan),
                     "beats": [
                         {
                             "index": beat["index"],
@@ -1852,13 +1845,19 @@ def enhance_takes(
             }
             refine = refine_plan(plan, take_settings(record, options))
             first, last = take["covers"]
-            take_lines.append(
-                f"Shot {index} is the long take of beats {first}–{last}: refined in "
-                + (
-                    f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
-                    if refine["count"] > 1
-                    else "one unwindowed pass."
+            if refine.get("window_per_beat") and refine.get("windows") and refine["count"] > 1:
+                lengths = ", ".join(
+                    f"{latent_seconds(w['length']):.1f} s" for w in refine["windows"]
                 )
+                refine_desc = f"{refine['count']} per-beat windows ({lengths})."
+            elif refine["count"] > 1:
+                refine_desc = (
+                    f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
+                )
+            else:
+                refine_desc = "one unwindowed pass."
+            take_lines.append(
+                f"Shot {index} is the long take of beats {first}–{last}: refined in {refine_desc}"
             )
     if options.get("validate_only"):
         lines = [
