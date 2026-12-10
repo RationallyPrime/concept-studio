@@ -88,23 +88,27 @@ from .runs import (
     save_frame,
     saved_indices,
     shot_stem,
+    take_start,
     timestamp,
     timing_line,
     write_json,
 )
 from .takes import (
+    DRAFT_FRAMES,
     describe,
     encoded_prompt,
     forge_module,
     frozen_hand_overs,
     guidance,
     guided,
-    latent_seconds,
     plan_take,
     reference_prompts,
     refine_plan,
+    refinement_description,
     seam_frames,
     take_condition,
+    take_timing,
+    window_layouts,
     windowed,
 )
 from .writer import (
@@ -117,7 +121,6 @@ WEB_DIRECTORY = "./web"
 IF_EXISTS = ["error", "skip", "replace"]
 COLOR_MATCH = ["off", "mkl", "hm", "reinhard", "mvgd", "hm-mvgd-hm", "hm-mkl-hm"]
 SUFFIX = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
-DRAFT_FRAMES = 124
 
 
 def condition(text_encoder, vae, prompt, width, height, frames, anchor, options, last_frame=None):
@@ -1477,20 +1480,13 @@ class MMH3GenerateTakes:
     ):
         """The selected shots as the beats of one take, saved under the first beat's number."""
         specs, covered = shots["shots"], covering(manifest)
-        old, rerolls = None, 0
-        if action == "reroll last":
-            if not manifest["clips"]:
-                raise ValueError("There is no saved take to reroll.")
-            key = saved_indices(manifest)[-1]
-            old = manifest["clips"][str(key)]
-            if "take" not in old:
-                raise ValueError(
-                    f"Shot {key} was relayed, not a long take; set Long take to relay to reroll it."
-                )
-            first, last = old["take"]["covers"]
-        else:
-            first = shots["first_shot"] or next_clip(manifest)
-            last = first + shot_count_of(options, specs, first) - 1
+        first, old = take_start(manifest, shots["first_shot"], action)
+        rerolls = 0
+        last = (
+            old["take"]["covers"][1]
+            if old is not None
+            else first + shot_count_of(options, specs, first) - 1
+        )
         if len(specs) < last:
             raise ValueError(f"Shot {last} needs a prompt, but there are only {len(specs)}.")
         beats = specs[first - 1 : last]
@@ -1499,10 +1495,9 @@ class MMH3GenerateTakes:
         empty = [beat["index"] for beat in beats if not beat["prompt"]]
         if empty:
             raise ValueError(f"Shots {empty} have empty prompts.")
-        seconds = [beat["seconds"] or align_frame_count(frames_per_shot) / 24 for beat in beats]
-        if options.get("draft"):
-            seconds = [min(s, DRAFT_FRAMES / 24) for s in seconds]
-        frames = align_frame_count(max(5, round(sum(seconds) * 24)))
+        frames, seconds = take_timing(
+            [beat["seconds"] for beat in beats], frames_per_shot, options.get("draft")
+        )
         seed = (
             base_seed
             + first
@@ -1511,6 +1506,7 @@ class MMH3GenerateTakes:
             + (1000 * number if options.get("seed_from_run") else 0)
         ) % 2**64
         plan = plan_take(frames, seconds, options["take"])
+        layouts = window_layouts(plan) if "beat_layouts" in plan else None
         frozen = frozen_hand_overs(plan, options["take"], generation_steps(options))
         ends = seam_frames(plan)
         keys = [
@@ -1556,6 +1552,7 @@ class MMH3GenerateTakes:
             if (
                 saved.get("take", {}).get("covers") != [first, last]
                 or saved.get("frames") != frames
+                or saved["take"].get("plan", {}).get("window_layouts") != layouts
                 or [b.get("source_prompt", b["prompt"]) for b in saved["take"]["beats"]]
                 != source_prompts
                 or [b.get("seconds") for b in saved["take"]["beats"]] != list(seconds)
@@ -1712,15 +1709,18 @@ class MMH3GenerateTakes:
                     "reference_revision": refs["revision"] if refs else [],
                     "refpack_sets": set_files,
                     "plan": {
-                        key: plan[key]
-                        for key in (
-                            "count",
-                            "window",
-                            "overlap",
-                            "stagger",
-                            "freenoise",
-                            "frame_cuts",
-                        )
+                        **{
+                            key: plan[key]
+                            for key in (
+                                "count",
+                                "window",
+                                "overlap",
+                                "stagger",
+                                "freenoise",
+                                "frame_cuts",
+                            )
+                        },
+                        **({"window_layouts": layouts} if layouts is not None else {}),
                     },
                     "beats": [
                         {
@@ -1854,11 +1854,7 @@ def enhance_takes(
             first, last = take["covers"]
             take_lines.append(
                 f"Shot {index} is the long take of beats {first}–{last}: refined in "
-                + (
-                    f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
-                    if refine["count"] > 1
-                    else "one unwindowed pass."
-                )
+                + refinement_description(refine)
             )
     if options.get("validate_only"):
         lines = [

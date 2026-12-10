@@ -18,6 +18,7 @@ def load_takes(forge_node):
         "MiniMaxH3AddGuide",
         "MiniMaxH3ReferenceToVideo",
         "_empty_av_latent",
+        "align_frame_count",
         "video_latent_t",
     ):
         setattr(h3, name, object())

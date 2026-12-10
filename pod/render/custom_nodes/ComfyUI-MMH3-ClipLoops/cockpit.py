@@ -312,7 +312,7 @@ class MMH3ShotPrompts:
         fresh = None
         if draft and draft.get("id") and draft["id"] != draft_applied:
             # A new draft: its texts go in the boxes this run, and the frontend writes them there for good.
-            start = max(1, first_shot)
+            start = draft.get("first_shot", max(1, first_shot))
             entries += [{}] * (start - 1 + len(draft.get("shots", [])) - len(entries))
             for offset, text in enumerate(draft.get("shots", [])):
                 entries[start - 1 + offset] = {**entries[start - 1 + offset], "text": text}
@@ -1166,6 +1166,12 @@ class MMH3LongTake(io.ComfyNode):
     reference images, such as a location's set plates, which every window sees."""
 
     @classmethod
+    def fingerprint_inputs(cls, window_per_beat=False, **kwargs):
+        # The per-beat writer can depend on the run's saved beats. Reread the
+        # manifest each queue; the writer caches replies by the resolved brief.
+        return float("nan") if window_per_beat else False
+
+    @classmethod
     def define_schema(cls):
         return io.Schema(
             node_id="MMH3LongTake",
@@ -1271,6 +1277,17 @@ class MMH3LongTake(io.ComfyNode):
                         "hand-over redone, nothing extra when every hand-over reads smooth."
                     ),
                 ),
+                # Last so the one-take and relay widget positions in existing graphs stay put.
+                io.Boolean.Input(
+                    "window_per_beat",
+                    display_name="window per beat",
+                    default=False,
+                    optional=True,
+                    tooltip=(
+                        "One take only. Size each window to its beat and shared overlap. "
+                        "The H3 limit is 362 frames per window."
+                    ),
+                ),
             ],
             outputs=[
                 Options.Output(display_name="options"),
@@ -1289,7 +1306,7 @@ class MMH3LongTake(io.ComfyNode):
 
     @classmethod
     def execute(
-        cls, options, continuity, shot_count=3, frozen_steps=-1, **references
+        cls, options, continuity, shot_count=3, frozen_steps=-1, window_per_beat=False, **references
     ) -> io.NodeOutput:
         options = {
             key: value for key, value in options.items() if key not in ("take", "take_references")
@@ -1315,6 +1332,8 @@ class MMH3LongTake(io.ComfyNode):
             )
         }
         take["frozen_steps"] = frozen_steps
+        if window_per_beat:
+            take["window_per_beat"] = True
         # The images ride beside the settings, which are saved in the manifest.
         return io.NodeOutput(
             {**options, "take": take, **({"take_references": images} if images else {})},

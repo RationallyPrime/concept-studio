@@ -789,12 +789,13 @@ def _install_context(
     audio_context="auto",
     handoff="off",
     lead=0.5,
+    beat_layouts=(),
 ):
     """Validate a context policy and return the model clone carrying its wrappers."""
     diffusion = _require_h3(model)
     if overlap_frames >= window_frames:
         raise ValueError("overlap_frames must be smaller than window_frames")
-    if stagger and window_frames - overlap_frames < 3:
+    if not beat_layouts and stagger and window_frames - overlap_frames < 3:
         raise ValueError("stagger requires a window stride of at least 3")
     try:
         policy = ContextPolicy(
@@ -807,6 +808,7 @@ def _install_context(
             audio_context=audio_context,
             handoff=handoff,
             lead=lead,
+            beat_layouts=beat_layouts,
         )
     except ValueError as exc:
         raise ValueError(f"{LOG} {exc}") from exc
@@ -852,6 +854,7 @@ class H3ForgeContextWindows:
         audio_context="auto",
         handoff="off",
         lead=0.5,
+        beat_layouts=(),
     ):
         return (
             _install_context(
@@ -865,6 +868,7 @@ class H3ForgeContextWindows:
                 audio_context,
                 handoff,
                 lead,
+                beat_layouts,
             ),
         )
 

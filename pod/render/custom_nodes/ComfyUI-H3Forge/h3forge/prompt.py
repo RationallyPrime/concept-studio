@@ -143,6 +143,17 @@ def compose_segment_prompts(segments: Sequence[str], global_prompt: str = "") ->
     return [f"{anchor}\n\n{segment}" for segment in segments]
 
 
+def video_frame_boundaries(total: int) -> list[int]:
+    """Decoded-frame boundaries of the video latents, including the end."""
+    from comfy.ldm.minimax.model import FRAME_PER_TOKEN
+
+    return list(
+        itertools.accumulate(
+            (FRAME_PER_TOKEN[i % len(FRAME_PER_TOKEN)] for i in range(total)), initial=0
+        )
+    )
+
+
 def segment_ranges(
     total: int, count: int, durations=None
 ) -> tuple[list[tuple[int, int]], list[int]]:
@@ -151,16 +162,12 @@ def segment_ranges(
     Return half-open latent ranges and their decoded-frame cuts. A beat shorter
     than the native grid is rejected before any denoiser forward, never dropped.
     """
-    from comfy.ldm.minimax.model import FRAME_PER_TOKEN
-
     if count < 1:
         raise ValueError("segment count must be positive")
     weights = tuple(_duration_fraction(v) for v in (durations or (1,) * count))
     if len(weights) != count:
         raise ValueError(f"expected {count} segment durations, got {len(weights)}")
-    frames = [0]
-    for i in range(total):
-        frames.append(frames[-1] + FRAME_PER_TOKEN[i % len(FRAME_PER_TOKEN)])
+    frames = video_frame_boundaries(total)
     cuts, cumulative = [0], Fraction(0)
     for weight in weights[:-1]:
         cumulative += weight
