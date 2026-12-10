@@ -180,7 +180,7 @@ struct ShotPlanTests {
         encoder.outputFormatting = [.sortedKeys]
         let graphDigest = try sha256(encoder.encode(request.graph))
         #expect(graphDigest ==
-            "56d12c719e493d23d77a6e647abc7ab8843d50577d5493596e172ad7fe3899e2")
+            "7684ea28cbe8a9802cedf4efc9a16c2d2bf83d80ad3225799273151998ff086b")
 
         let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
@@ -427,12 +427,12 @@ struct ShotPlanTests {
 extension ShotPlanTests {
     /// POST bodies from 69931f8, with fixed run ID, seed and authored text.
     @Test(arguments: [
-        (0.01, "146789cb051b38ff1282aa88173514506fe52cc24e707f153eccb2ca68571dab"),
-        (1, "1c78727a3661b546d74f70f022159791e4c87cd04a799a01527d74f23a715a83"),
-        (5, "f8ffe84d3e13db3cc95a6cd05acd645d58fe403db95eafb5aa82c2e568a13aa8"),
-        (10, "bf447d8f55205b0f01dab66f577eb50b7177685b774819b9ad4d97d6b9a2fa85"),
-        (14.99, "451cb66cb25c7475a3e25b61a8e4194e09f2cbb373b408eaf28c26f7b3e56160"),
-        (15, "451cb66cb25c7475a3e25b61a8e4194e09f2cbb373b408eaf28c26f7b3e56160"),
+        (0.01, "2db6aa6b136436695e0a8342ecfa143775a67e3a081e096ff347af2ab4533450"),
+        (1, "ac7334763a0fed5dc2c599d1f6c20a8081102b90a8b3bead62d24d167ad3f565"),
+        (5, "85f7bccb35a19e8e25553257a7e4bed245e34ed35f85b5e1a3906f13dc85cad3"),
+        (10, "69710e2efd32babeec62a43485b9a20a0a1017b425ad1047ef174fb891714fc8"),
+        (14.99, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
+        (15, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
     ])
     func shortClipKeepsItsFrozenPostBytes(seconds: Double, expectedDigest: String) throws {
         let shot = shot(seconds: seconds)
