@@ -618,9 +618,10 @@ function writerContext(node) {
     continuity: widget(n, "continuity")?.value === "one take" ? "one take" : "relay",
     // The overlap sets where a later beat's line may start, so changing it must rewrite the prompts.
     overlap: Number(widgetEnding(n, "overlap_seconds")?.value),
-    window_per_beat: widget(n, "window_per_beat")?.value === true,
+    window_per_beat: widget(n, "continuity")?.value === "one take" && widget(n, "window_per_beat")?.value === true,
     max_window_seconds: Number(widgetEnding(n, "max_window_seconds")?.value),
     stagger: widgetEnding(n, "stagger")?.value,
+    shot_count: widget(n, "shot_count")?.value,
     take_references: (n.inputs ?? []).some((i) => /^reference_\d+$/.test(i.name) && i.link != null),
   }));
   const take = takes[0];
@@ -628,7 +629,7 @@ function writerContext(node) {
     || o.take_references !== take.take_references
     || o.window_per_beat !== take.window_per_beat
     || (take.window_per_beat && (o.overlap !== take.overlap || o.max_window_seconds !== take.max_window_seconds
-      || o.stagger !== take.stagger)));
+      || o.stagger !== take.stagger || o.shot_count !== take.shot_count)));
   const bridges = nearestActive(node, "MiniMaxH3RefModContinuumBridge");
   const refmods = [];
   if (!bridges.length || bridges.some((n) => widget(n, "enable")?.value !== false)) {
@@ -654,6 +655,7 @@ function writerContext(node) {
       beat_timing: {
         max_window_seconds: take.max_window_seconds,
         stagger: take.stagger,
+        shot_count: take.shot_count,
         draft: widget(run, "draft")?.value === true,
         run: run ? runFolder(run) : undefined,
         action: widget(generate, "action")?.value,

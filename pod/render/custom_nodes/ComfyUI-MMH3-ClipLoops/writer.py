@@ -636,6 +636,17 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
     first, saved = take_start(manifest, explicit_first, action)
     if saved is not None:
         shots = saved["take"]["covers"][1] - first + 1
+    else:
+        count = (options or {}).get(
+            "shot_count", graph.get("shot_count", api_take.get("shot_count"))
+        )
+        if isinstance(count, int):
+            shots = count
+    if not 1 <= shots <= MAX_SHOTS:
+        raise ValueError(
+            f"The shot prompt writer supports 1 to {MAX_SHOTS} beats. "
+            f"Enter prompts in the beat boxes to generate this {shots}-beat take."
+        )
     overrides = [seconds_or_none(value) for value in overrides[first - 1 : first - 1 + shots]]
     overrides.extend([None] * (shots - len(overrides)))
     frames, lengths = takes.take_timing(

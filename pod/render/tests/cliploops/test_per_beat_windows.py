@@ -224,3 +224,20 @@ def test_writer_uses_the_selected_beats_of_the_current_run(
     options = {"take": settings(4), "frames_per_shot": 192}
     assert writer.writer_timing(2, 8, "one take", options, {}, graph) == (zones, lengths, first)
     assert writer.make_draft(["A", "B"], "", "", "", first_shot=first)["first_shot"] == first
+
+
+@pytest.mark.parametrize("action", ["generate", "reroll last"])
+def test_writer_refuses_a_take_longer_than_its_eight_outputs(writer, tmp_path, action):
+    run = tmp_path / "MMH3_sequences" / "uneven"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text(json.dumps({"clips": {"1": {"take": {"covers": [1, 9]}}}}))
+    count = 9 if action == "generate" else 2
+    options = {
+        "take": settings(4),
+        "frames_per_shot": 192,
+        "shot_count": count,
+        "run_base": "MMH3_sequences/uneven",
+    }
+    view = {"beat_timing": {"action": action}}
+    with pytest.raises(ValueError, match=r"writer supports 1 to 8 beats.*9-beat take"):
+        writer.writer_timing(8, 8, "one take", options, view, None)
