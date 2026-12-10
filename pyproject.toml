@@ -57,6 +57,8 @@ asyncio_mode = "auto"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# The Weave review-loop helpers are copied byte-identical from weave-doctrine; no adopter reformats them.
+extend-exclude = [".github/scripts/review_loop.py", ".github/scripts/merge_digest.py"]
 
 [tool.ruff.format]
 # Code blocks in the Markdown specs are illustrative, with aligned comments; ruff >= 0.17 would
