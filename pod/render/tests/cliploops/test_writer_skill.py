@@ -93,6 +93,7 @@ class SkillInSystemPrompt(unittest.TestCase):
                 system = writer.system_prompt(continuity, ref2va)
                 self.assertTrue(system.startswith(writer.skill_text(continuity, ref2va)))
                 self.assertIn("=== shot 1 ===", system)
+                self.assertIn("=== opening ===", system)
                 self.assertEqual("=== reference_sections ===" in system, ref2va)
                 task = system[len(writer.skill_text(continuity, ref2va)) :]
                 self.assertNotIn("{", task)
@@ -118,6 +119,41 @@ class SkillInSystemPrompt(unittest.TestCase):
         self.assertIn(writer.DIALOGUE[True], plain)
         self.assertIn("about 300 in each shot", plain)
         self.assertNotIn("{", plain)
+
+
+class OpeningPastedOnEveryShot(unittest.TestCase):
+    REPLY = """=== opening ===
+Live-action, cinematic, a tall woman with short red hair in a grey wool coat.
+=== soundscape ===
+Rain on a tin roof.
+=== music ===
+N/A
+=== shot 1 ===
+She walks to the door. She is at frame right, reaching for the handle.
+=== shot 2 ===
+She is at frame right, reaching for the handle. She opens it.
+"""
+
+    def test_every_shot_opens_with_the_same_text(self):
+        sections = load_writer().parse(self.REPLY, 2, opening=True)
+        opening = "Live-action, cinematic, a tall woman with short red hair in a grey wool coat."
+        self.assertEqual(
+            sections["shot 1"],
+            f"{opening} She walks to the door. She is at frame right, reaching for the handle.",
+        )
+        self.assertEqual(
+            sections["shot 2"],
+            f"{opening} She is at frame right, reaching for the handle. She opens it.",
+        )
+
+    def test_a_reply_without_an_opening_is_refused(self):
+        reply = self.REPLY.split("=== soundscape ===", 1)[1]
+        with self.assertRaisesRegex(ValueError, "no opening"):
+            load_writer().parse("=== soundscape ===" + reply, 2, opening=True)
+
+    def test_still_prompts_have_no_opening(self):
+        sections = load_writer().parse("=== shot 1 ===\nA red door.\n=== aspect 1 ===\n3:4", 1)
+        self.assertEqual(sections["shot 1"], "A red door.")
 
 
 def long_take(continuity):

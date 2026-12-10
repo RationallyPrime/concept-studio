@@ -58,7 +58,7 @@ SKIPPED_FILES = [
 ]
 DISK_MARGIN = 20e9  # the pod kit's own reserve
 SECTION = re.compile(
-    r"^[ \t#*]*===[ \t]*(reference_sections|soundscape|music|(?:shot|aspect)[ \t]+(\d+))[^\n=]*===[ \t*]*$",
+    r"^[ \t#*]*===[ \t]*(reference_sections|opening|soundscape|music|(?:shot|aspect)[ \t]+(\d+))[^\n=]*===[ \t*]*$",
     re.IGNORECASE | re.MULTILINE,
 )
 FENCE = re.compile(r"^[ \t]*```\w*[ \t]*$", re.MULTILINE)
@@ -229,16 +229,20 @@ into that many shots and write the description of each shot, in story order. The
 {continuity}
 
 Every shot's description is read on its own: the video model sees one shot's text and nothing else. A name alone \
-tells it nothing. So every shot is built from the same five parts, in this order:
-1. The visual style: the same few words at the very start of every shot, the first and all the others (for example \
-"Live-action, cinematic,").
-2. Right after the style, in every shot after the first: the closing sentence of the shot before, word for word (part 5 \
-of that shot).
-3. Who is on screen: each person again in full, with the same words for face, hair, build and clothing in every shot, \
-the last as much as the first. Copy these words from shot 1; do not shorten them to "the queen" or "the knight" and do \
-not add a new trait later. Mention a person only in shots where they are on screen.
-4. What happens, in time order: movements, gestures, expressions, the camera, and sounds as they happen.
-5. In every shot except the last: one closing sentence saying where each person is in the frame and what they are doing \
+tells it nothing. So first write the opening, once for the whole scene. The cockpit puts it, exactly as written, at the \
+start of every shot, so every shot opens with the same text:
+- The visual style in a few words (for example "Live-action, cinematic,").
+- Then each person who is on screen in every shot, in full: face, hair, build and clothing, and their label or alias \
+beside them when they have one.
+- Only what holds for the whole scene: no positions, actions, expressions or camera, and no words such as "still", \
+"again" or "now".
+
+Then write each shot from these parts, in this order, without repeating the opening:
+1. In every shot after the first: the closing sentence of the shot before, word for word (part 3 of that shot).
+2. What happens, in time order: movements, gestures, expressions, the camera, and sounds as they happen. Someone who is \
+on screen in only some shots is described in full in each of those shots, in the same words every time; mention a \
+person only in shots where they are on screen.
+3. In every shot except the last: one closing sentence saying where each person is in the frame and what they are doing \
 at that moment, for example "She is in the lower left foreground, rising from a crouch and turning toward frame right."
 
 In every shot the description also:
@@ -260,8 +264,10 @@ a steady bed with nothing tied to a moment in the story: no swells, entrances, e
 none.
 
 Reply with exactly these sections and nothing else. Do not put field names such as integrated_multimodal_description \
-or detailed_description inside the shot, soundscape and music sections.
-{reference_reply}=== soundscape ===
+or detailed_description inside the opening, shot, soundscape and music sections.
+{reference_reply}=== opening ===
+...
+=== soundscape ===
 ...
 === music ===
 ...
@@ -282,8 +288,7 @@ person looks like is not bringing them in again: every beat does that.
 - {handoff}
 - Nothing appears from nowhere and nothing vanishes at a hand-off. Something new enters by moving in from a place where it \
 already was.
-- At most one person speaks in a beat, and the line sits in the middle of the beat, never in its first or last two \
-seconds.""",
+- At most one person speaks in a beat.""",
     "relay": """Each shot is rendered on its own, starting from the last frame of the shot before. So:
 - Shot 1 sets up the scene. Every later shot starts from the exact end state of the shot before (the same people in the \
 same places, the same clothes, light and camera direction) and continues the action. Never start over or set the scene up \
@@ -293,7 +298,7 @@ again.
 - Every spoken line stays inside one shot, away from its first and last second.""",
 }
 
-HANDOFF = """The closing sentence of a section and its repeat at the top of the next (parts 5 and 2 below) are what join \
+HANDOFF = """The closing sentence of a section and its repeat at the top of the next (parts 3 and 1 below) are what join \
 them: the same words on both sides, naming a position and a movement that is still under way."""
 
 DIALOGUE = {
@@ -316,7 +321,7 @@ object) that the video model sees in every shot. The text does not reach it by n
 <Picture N>, <Subject N> or a file name, and give it no line in reference_sections. The user's message lists the \
 RefMods and what each shows. For each one:
 - In every shot where it is on screen, describe it briefly, in the same words every time, and in agreement with what \
-the user says it shows. For a place that means one clause of its look in part 3 of every shot, beside the people. The RefMod supplies the look. Text that contradicts it (another hair colour, another kind of \
+the user says it shows. For a place that means one clause of its look in the opening, beside the people. The RefMod supplies the look. Text that contradicts it (another hair colour, another kind of \
 hall) fights it, and the picture loses.
 - Two or three plain clauses of its fixed look are enough. Spend the words on what the RefMod cannot know: the action, \
 where each person is in the frame, props, weather, changes of light, the camera and the sound.
@@ -341,8 +346,7 @@ Scene:
 {scene}
 
 Write {shots} shots ({continuity}). Check each one before you finish: it repeats the closing sentence of the shot \
-before, it describes each person on screen again in full with the words of shot 1, and every spoken line has its (S1) \
-or (S2)."""
+before, it does not repeat the opening, and every spoken line has its (S1) or (S2)."""
 
 
 def system_prompt(continuity, ref2va, refmods=False, refpack=False):
@@ -522,7 +526,8 @@ same people in the same places, with the same clothing, light, composition and c
 # Relay: H3 gets no reference images, so the pictures only shape the prose.
 REFERENCE = """- <Picture {n}> is a reference for "{label}". Wherever "{label}" is on screen, describe what the picture shows \
 (for a person: face, hair, build and clothing; for a creature or object: size, shape, colour and surface; for a place: \
-architecture, materials, props and light) with the same words in every shot. Take only the look from it, not its pose \
+architecture, materials, props and light): in the opening when it is on screen in every shot, otherwise in the same \
+words in each shot where it is. Take only the look from it, not its pose \
 or framing. Never write <Picture {n}> or any other label in a shot."""
 
 # One take: the Long take node sends the same images to H3 as <Picture 1>-<Picture 4>, so the beats are Ref2VA texts.
@@ -902,7 +907,9 @@ def generate(loaded, system, user, pictures, max_tokens, temperature, seed):
     return reply.split("</think>")[-1].strip()
 
 
-def parse(reply, shots, ref2va=False):
+def parse(reply, shots, ref2va=False, opening=False):
+    """The reply's sections. With `opening`, each shot is the opening followed by the shot's own text: the model writes
+    the text every window shares once, and pasting it makes the windows open with exactly the same tokens."""
     marks = list(SECTION.finditer(reply))
     sections = {}
     for mark, following in zip(marks, [*marks[1:], None], strict=False):
@@ -921,6 +928,15 @@ def parse(reply, shots, ref2va=False):
             f"The model's reply has no shot {', '.join(missing)}; try another text_seed or more max_tokens. "
             f"Reply:\n{reply[:4000]}"
         )
+    if opening:
+        shared = sections.get("opening", "")
+        if not shared:
+            raise ValueError(
+                "The model's reply has no opening; try another text_seed or more max_tokens. "
+                f"Reply:\n{reply[:4000]}"
+            )
+        for n in range(1, shots + 1):
+            sections[f"shot {n}"] = f"{shared} {sections[f'shot {n}']}"
     return sections
 
 
@@ -1271,7 +1287,7 @@ class MMH3ShotPromptWriter:
                 )
 
         def check(reply):
-            return parse_image(reply, shots) if image else parse(reply, shots, ref2va)
+            return parse_image(reply, shots) if image else parse(reply, shots, ref2va, opening=True)
 
         def report(text):
             logging.info(f"MMH3 writer: {text}")
