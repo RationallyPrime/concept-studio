@@ -8,16 +8,18 @@ shared='^(mise\.toml|\.github/workflows/ci\.yml|\.github/scripts/changed-areas\.
 python='^(src/|tests/|examples/|pyproject\.toml$|uv\.lock$)'
 swift='^(app/|scripts/|tests/fixtures/|examples/|src/concept_captioner/skills/|pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/'
 swift+='|pod/agent/src/podagent/compute_policy\.py$|\.github/scripts/swift-test-watchdog\.sh$)'
-pod='^(pod/|app/Sources/ConceptStudio/Resources/)'
+pod='^(pod/|tests/fixtures/|app/Sources/ConceptStudio/Resources/)'
 
 if [ -z "${1:-}" ]; then
   printf 'python=true\nswift=true\npod=true\n'
   exit 0
 fi
-files=$(git diff --name-only "$1" HEAD)
+# --no-renames: a moved file counts in both the area it left and the one it entered.
+files=$(git diff --name-only --no-renames "$1" HEAD)
 printf '%s\n' "$files" | sed 's/^/changed: /' >&2
 area() {
-  if printf '%s\n' "$files" | grep -Eq "$shared|$2"; then echo "$1=true"; else echo "$1=false"; fi
+  # grep reads all input (no -q), so printf never takes SIGPIPE and pipefail cannot hide a match.
+  if printf '%s\n' "$files" | grep -E "$shared|$2" >/dev/null; then echo "$1=true"; else echo "$1=false"; fi
 }
 area python "$python"
 area swift "$swift"
