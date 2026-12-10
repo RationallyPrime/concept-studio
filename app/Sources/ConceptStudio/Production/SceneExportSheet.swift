@@ -144,6 +144,7 @@ struct SceneExportSheet: View {
                         operation: .sceneExport,
                         error: TelemetryErrorKind(error)
                     ))
+                    DevTrace.shared.failure("scene export", error)
                     fail(error)
                 }
             }

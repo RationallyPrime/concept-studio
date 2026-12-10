@@ -557,3 +557,21 @@ def test_staging_a_take_input_counts_as_activity_but_not_past_the_cap():
     capped.approve_job(job_policy(), 0, armed=True, busy=False)
     with pytest.raises(ValueError, match="different job"):
         watchdog.admit_take_input(capped, headers, 130)
+
+
+def test_heartbeat_names_why_the_stop_command_is_missing(monkeypatch):
+    def query(args, *, capture=False):
+        watchdog.STOP_PROBE["cli"] = f"{' '.join(args[1:3])} exit 1: unauthorized"
+        if args[1] == "pod":
+            return None
+        return b"ID\tNAME\tGPU\tIMAGE NAME\tSTATUS\tPOD TYPE\nonly123\tH3 Lab\t1 RTX\tcomfyui\tRUNNING\tRESERVED\n"
+
+    monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
+    monkeypatch.setattr(watchdog, "cli_output", query)
+    assert watchdog.stop_command("only123") is None
+    detail = watchdog.Guard(policy(), None, 1000, 1).snapshot(1000, 1, armed=False)["stop_probe"]
+    assert "pod get exit 1: unauthorized" in detail and "6 columns" in detail
+
+    monkeypatch.setattr(watchdog.shutil, "which", lambda _: None)
+    assert watchdog.stop_command("only123") is None
+    assert watchdog.STOP_PROBE["detail"] == "no runpodctl on PATH"

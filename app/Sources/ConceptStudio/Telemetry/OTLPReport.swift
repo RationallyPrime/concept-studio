@@ -127,6 +127,11 @@ final class LogfireTransport: ReportTransport {
     private let session: URLSession
 
     static func configured() -> LogfireTransport? {
+        credentials().map { LogfireTransport(endpoint: $0.endpoint, token: $0.token) }
+    }
+
+    /// The release build's Logfire endpoint and write token, shared with developer tracing.
+    nonisolated static func credentials() -> (endpoint: URL, token: String)? {
         let bundle = Bundle.main
         var endpoint = bundle.object(forInfoDictionaryKey: "ConceptStudioTelemetryEndpoint") as? String
         var token = bundle.object(forInfoDictionaryKey: "ConceptStudioTelemetryToken") as? String
@@ -140,7 +145,7 @@ final class LogfireTransport: ReportTransport {
         guard let endpoint, ["https://logfire-us.pydantic.dev", "https://logfire-us.pydantic.dev/"].contains(endpoint),
               let url = URL(string: endpoint), let token, !token.isEmpty,
               !token.contains(where: \.isWhitespace) else { return nil }
-        return LogfireTransport(endpoint: url, token: token)
+        return (url, token)
     }
 
     init(endpoint: URL, token: String) {

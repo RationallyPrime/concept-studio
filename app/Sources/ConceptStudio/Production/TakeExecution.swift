@@ -37,6 +37,7 @@ struct TakeRenderer {
             throw StudioError.message("Check the existing attempt in Compute before submitting.")
         }
         let body: Data
+        let trace = traceSubmit(take, admission: admission)
         do {
             try project.resolveFinishInput(&take, sceneID: sceneID)
             take.execution.state = .preparing
@@ -84,6 +85,7 @@ struct TakeRenderer {
             take.request.submittedDigest = try RunArtifacts.sha256(of: url)
             try Task.checkCancellation()
         } catch {
+            DevTrace.shared.failure("take preparation", error, trace: trace)
             try finish(&take, failure: error.localizedDescription)
             throw error
         }
@@ -93,6 +95,7 @@ struct TakeRenderer {
         try jobs.update(take.id, state: .unknown, detail: "Waiting for ComfyUI to confirm the submitted take.")
         let submission: CockpitSubmission
         do { submission = try await client.submit(body: body) } catch let rejected as CockpitPromptRejection {
+            DevTrace.shared.failure("ComfyUI rejected the take", rejected, trace: trace)
             try finish(&take, failure: rejected.localizedDescription)
             throw rejected
         } catch {
@@ -103,7 +106,27 @@ struct TakeRenderer {
             submission = CockpitSubmission(id: recovered, warning: nil)
         }
         try acknowledge(submission, take: &take)
-        try await follow(&take)
+        try await followTraced(&take, submission: submission, trace: trace)
+    }
+
+    private func traceSubmit(_ take: TakeRecord, admission: ComputeJob) -> String {
+        let trace = take.id.uuidString
+        DevTrace.shared.event("Take submit", trace: trace, [
+            "take.id": trace, "pod.id": admission.podID, "comfy.url": endpoint.absoluteString,
+            "ceiling_usd": admission.ceiling, "operation": take.operationTitle,
+        ])
+        return trace
+    }
+
+    private func followTraced(_ take: inout TakeRecord, submission: CockpitSubmission, trace: String) async throws {
+        DevTrace.shared.event("Take queued", trace: trace, ["prompt.id": submission.id, "warning": submission.warning])
+        do { try await follow(&take) } catch {
+            DevTrace.shared.failure("take run", error, trace: trace)
+            throw error
+        }
+        DevTrace.shared.event("Take finished", trace: trace, [
+            "state": take.execution.state.rawValue, "failure": take.execution.failure,
+        ])
     }
 
     private func acknowledge(_ submission: CockpitSubmission, take: inout TakeRecord) throws {

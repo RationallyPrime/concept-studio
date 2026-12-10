@@ -88,9 +88,12 @@ struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
     var runningPromptID: String?
     var pendingPromptID: String?
     var completedPromptID: String?
+    /// Why the pod guard has (or has not) found its stop command; read only by developer tracing.
+    var stopProbe: String?
 
     private enum CodingKeys: String, CodingKey {
         case watchdog, activity
+        case stopProbe = "stop_probe"
         case runningPromptID = "running_prompt_id"
         case pendingPromptID = "pending_prompt_id"
         case completedPromptID = "completed_prompt_id"
