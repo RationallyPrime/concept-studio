@@ -184,6 +184,7 @@ class Guard:
             "completed_prompt_id": self.prompt_ids[2],
             "watchdog": watchdog,
             "reason": self.reason,
+            "stop_probe": STOP_PROBE["detail"],
         }
 
     def approve_job(self, body, uptime, *, armed, busy):
@@ -363,6 +364,16 @@ def load_ledger(path, pod_id):
     return value
 
 
+# Why the last stop-command lookup failed (or what armed it), for the heartbeat. Short, no stdout.
+STOP_PROBE = {"detail": None, "cli": None}
+CREDENTIAL = re.compile(rb"(rpa_|hf_|sk-)[A-Za-z0-9_\-]{6,}")
+
+
+def probe(detail):
+    STOP_PROBE["detail"] = detail[:240]
+    return None
+
+
 def cli_output(args, *, timeout=5, capture=False):
     try:
         response = subprocess.run(
@@ -370,19 +381,28 @@ def cli_output(args, *, timeout=5, capture=False):
             check=False,
             timeout=timeout,
             stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             env={**os.environ, "RUNPOD_NO_UPDATE_CHECK": "1"},
         )
+        if response.returncode != 0:
+            stderr = CREDENTIAL.sub(b"[redacted]", (response.stderr or b"")[-160:])
+            STOP_PROBE["cli"] = (
+                f"{' '.join(args[1:3])} exit {response.returncode}: "
+                + stderr.decode("utf-8", "replace").strip()
+            )
         return (response.stdout or b"") if response.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as error:
+        STOP_PROBE["cli"] = f"{' '.join(args[1:3])}: {type(error).__name__}"
         return None
 
 
 def stop_command(pod_id):
     cli = shutil.which("runpodctl")
-    if not cli or not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
-        return None
+    if not cli:
+        return probe("no runpodctl on PATH")
+    if not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
+        return probe(f"RUNPOD_POD_ID is {'missing' if not pod_id else 'not a pod id'}")
     # The platform injects runpodctl plus its pod-scoped identity. Verify an
     # authenticated read of this pod before making a readiness claim.
     reply = cli_output([cli, "pod", "get", pod_id, "--output", "json"], capture=True)
@@ -390,7 +410,9 @@ def stop_command(pod_id):
         try:
             pod = json.loads(reply)
         except ValueError:
-            return None
+            return probe(f"pod get returned {len(reply)} bytes that are not JSON")
+        if not isinstance(pod, dict) or pod.get("id") != pod_id:
+            return probe("pod get returned a different or no pod id")
         if isinstance(pod, dict) and pod.get("id") == pod_id:
             actions = pod.get("actions")
             if "actions" in pod:
@@ -399,19 +421,34 @@ def stop_command(pod_id):
                 # Current runpodctl projects a Pod with desiredStatus but omits actions.
                 authorized = pod.get("desiredStatus") == "RUNNING"
             command = [cli, "pod", "stop", pod_id]
-            if authorized and cli_output([*command, "--help"]) is not None:
+            if not authorized:
+                return probe(
+                    f"pod get: not stoppable (desiredStatus={pod.get('desiredStatus')}, actions={actions})"
+                )
+            if cli_output([*command, "--help"]) is not None:
+                probe("armed through runpodctl pod get")
                 return command
+            return probe(f"runpodctl pod stop --help failed ({STOP_PROBE['cli']})")
         return None
 
     # v1.14.5 uses an authenticated, tab-separated ID/Name/GPU/Image/Status
     # table, and StopPod accepts the same exact ID in the legacy verb order.
+    failed_get = STOP_PROBE["cli"]
     table = cli_output([cli, "get", "pod", pod_id], capture=True)
     if table:
         for line in table.splitlines():
             columns = line.split(b"\t")
             if len(columns) == 5 and columns[0] == pod_id.encode() and columns[-1] == b"RUNNING":
+                probe("armed through legacy runpodctl get pod")
                 return [cli, "stop", "pod", pod_id]
-    return None
+        rows = [
+            line.split(b"\t") for line in table.splitlines() if line.startswith(pod_id.encode())
+        ]
+        shape = (
+            f"{len(rows[0])} columns, last {rows[0][-1][:20]!r}" if rows else "no row for this pod"
+        )
+        return probe(f"pod get failed ({failed_get}); get pod table has {shape}")
+    return probe(f"pod get failed ({failed_get}); get pod failed ({STOP_PROBE['cli']})")
 
 
 def request_stop(command, guard):

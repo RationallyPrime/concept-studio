@@ -179,10 +179,10 @@ struct CockpitComfyClient: Sendable {
         var catalog = CockpitPodCatalog(info, classes: classes)
         // LoraManager's structured widget does not carry the server's file menu.
         if let (data, response) = try? await session.data(
-               for: request(to: baseURL.appendingPathComponent("models/loras")),
-               delegate: NoRedirect()
-           ),
-           (response as? HTTPURLResponse)?.statusCode == 200 {
+            for: request(to: baseURL.appendingPathComponent("models/loras")),
+            delegate: NoRedirect()
+        ),
+            (response as? HTTPURLResponse)?.statusCode == 200 {
             catalog.loras = (try? JSONValue(parsing: data).arrayValue?.compactMap(\.stringValue)) ?? []
         }
         return catalog
@@ -440,6 +440,9 @@ extension CockpitComfyClient {
         try Task.checkCancellation()
         do { return try await work() } catch {
             if Task.isCancelled { throw CancellationError() }
+            DevTrace.shared.event("ComfyUI: could not \(action)", trace: baseURL.host(), level: .warn, [
+                "action": action, "comfy.url": baseURL.absoluteString, "error.detail": String(describing: error),
+            ])
             let recovery = action == Self.queueAction
                 ? " Check ComfyUI’s queue before sending this take again."
                 : " Check that ComfyUI is running at the configured URL."
@@ -452,6 +455,9 @@ extension CockpitComfyClient {
             throw StudioError.message("ComfyUI did not return an HTTP response.")
         }
         guard (200 ..< 300).contains(http.statusCode) else {
+            DevTrace.shared.event("ComfyUI HTTP \(http.statusCode): \(action)", trace: http.url?.host(), level: .warn, [
+                "action": action, "http.status": http.statusCode, "http.path": http.url?.path(), "detail": detail,
+            ])
             let recovery = detail ?? (
                 action == queueAction && http.statusCode >= 500
                     ? "Check its queue before sending this take again."

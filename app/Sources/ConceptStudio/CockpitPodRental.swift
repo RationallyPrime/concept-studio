@@ -304,6 +304,7 @@ final class CockpitPodRental {
     }
 
     private func stop(_ current: RentedPod, provider: RunPodProvider, reason: TelemetryEndReason) async throws {
+        traceStop(current, reason: reason)
         var matched = try match(current)
         if matched.id == nil {
             matched.id = current.id
@@ -389,6 +390,7 @@ final class CockpitPodRental {
     }
 
     func reportProblem(_ text: String, background: Bool) {
+        DevTrace.shared.event("H3 Lab problem", trace: receipt?.id, level: .warn, ["message": text])
         guard !background || !keepProblemOnRefresh else { return }
         problem = text
         keepProblemOnRefresh = !background
@@ -534,7 +536,7 @@ extension CockpitPodRental {
             return
         }
         if receipt.guardInstalled == true {
-            let heartbeat = await guardStatus(url, policy)
+            let heartbeat = await tracePoll(current, policy: policy, heartbeat: guardStatus(url, policy), now: now)
             if let heartbeat, heartbeat.state == "preparing", heartbeat.podID == current.id,
                heartbeat.startsAtMilliseconds == policy.startsAtMilliseconds,
                now.timeIntervalSince(policy.startsAt) < Self.guardStartupAllowance {

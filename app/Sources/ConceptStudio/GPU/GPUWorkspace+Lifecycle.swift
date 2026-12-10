@@ -28,6 +28,7 @@ extension GPUWorkspace {
                 // A disappearing view cancels its refresh; URLSession reports URLError.cancelled.
                 guard !Task.isCancelled else { self.message = ""; return }
                 self.telemetry.record(.operationFailed(operation: operation, error: TelemetryErrorKind(error)))
+                DevTrace.shared.failure(operation.rawValue, error)
                 self.message = error.localizedDescription
                 if !self.restartBlockedByHost { self.failure = self.message }
             }
@@ -311,6 +312,7 @@ extension GPUWorkspace {
             message = "Stop was requested, but RunPod has not confirmed it. Keep this window open and retry Stop."
         } catch {
             telemetry.record(.operationFailed(operation: .rental, error: TelemetryErrorKind(error)))
+            DevTrace.shared.failure("rental stop", error)
             message = "Could not confirm the cloud GPU is stopped. Retry Stop or stop it in your RunPod account."
         }
     }

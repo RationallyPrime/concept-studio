@@ -90,10 +90,19 @@ public struct URLSessionTransport: HTTPStreamingTransport {
         var request = request
         request.timeoutInterval = timeout
         let delegate = RedirectDelegate(original: request.url)
-        let (data, response) = try await session.data(for: request, delegate: delegate)
+        let started = ContinuousClock.now
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request, delegate: delegate)
+        } catch {
+            HTTPObservation.report(request, started: started, streamed: false, error: error)
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else {
+            HTTPObservation.report(request, started: started, streamed: false, error: URLError(.badServerResponse))
             throw URLError(.badServerResponse)
         }
+        HTTPObservation.report(request, started: started, streamed: false, status: http.statusCode, body: data)
         var headers: [String: String] = [:]
         for (name, value) in http.allHeaderFields {
             guard let name = name as? String, let value = value as? String else { continue }
@@ -106,11 +115,21 @@ public struct URLSessionTransport: HTTPStreamingTransport {
         var request = request
         request.timeoutInterval = timeout
         let delegate = RedirectDelegate(original: request.url)
-        let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+        let started = ContinuousClock.now
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        do {
+            (bytes, response) = try await session.bytes(for: request, delegate: delegate)
+        } catch {
+            HTTPObservation.report(request, started: started, streamed: true, error: error)
+            throw error
+        }
         guard let http = response as? HTTPURLResponse else {
             bytes.task.cancel()
+            HTTPObservation.report(request, started: started, streamed: true, error: URLError(.badServerResponse))
             throw URLError(.badServerResponse)
         }
+        // Time to headers; the streamed body is not read here.
+        HTTPObservation.report(request, started: started, streamed: true, status: http.statusCode)
         var headers: [String: String] = [:]
         for (name, value) in http.allHeaderFields {
             guard let name = name as? String, let value = value as? String else { continue }

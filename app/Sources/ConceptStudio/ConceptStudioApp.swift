@@ -16,6 +16,7 @@ enum ConceptStudioLaunch {
             exit(code)
         }
         StudioTelemetry.shared.launch()
+        DevTrace.shared.start()
         ConceptStudioApp.main()
     }
 }

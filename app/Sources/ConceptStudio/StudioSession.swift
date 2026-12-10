@@ -448,6 +448,7 @@ final class StudioSession {
                 } else {
                     message = ""
                     telemetry.record(.operationFailed(operation: reporting, error: TelemetryErrorKind(error)))
+                    DevTrace.shared.failure(reporting.rawValue, error)
                     errorMessage = Self.describe(error)
                 }
             }

@@ -301,6 +301,7 @@ final class ComputeService {
             if !(error is CancellationError) {
                 StudioTelemetry.shared.record(.operationFailed(operation: .rental, error: .init(error)))
             }
+            DevTrace.shared.failure("compute request", error)
             problem = error.localizedDescription
             if request.render {
                 rental.showComputeProblem(error.localizedDescription)

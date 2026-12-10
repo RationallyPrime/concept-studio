@@ -284,6 +284,7 @@ final class H3CockpitRun {
                 status = ""
                 guard !Task.isCancelled else { return }
                 StudioTelemetry.shared.record(.operationFailed(operation: .render, error: .init(error)))
+                DevTrace.shared.failure("render", error)
                 problem = error.localizedDescription
             }
         }
