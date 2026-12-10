@@ -144,6 +144,7 @@ struct MediaViewer: View {
                 }
             }
             .background(InstantPrint.ground, in: RoundedRectangle(cornerRadius: 10))
+            .environment(\.colorScheme, .light)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .shadow(color: .black.opacity(0.3), radius: 18, x: 0, y: 8)
             .padding(20)

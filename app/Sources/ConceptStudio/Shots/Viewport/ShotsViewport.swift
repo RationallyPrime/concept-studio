@@ -437,6 +437,7 @@ struct ShotsViewport: View {
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
                 .allowsHitTesting(false)
         }
+        .environment(\.colorScheme, .light) // drawn on the light ground
         .padding(10)
     }
 
@@ -456,6 +457,7 @@ struct ShotsViewport: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(InstantPrint.ground.opacity(0.88), in: RoundedRectangle(cornerRadius: 6))
+        .environment(\.colorScheme, .light)
     }
 
     private var hasEmptyStage: Bool {

@@ -359,7 +359,7 @@ extension GPUJourneyView {
         }
         .padding(.top, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private func estimatedRunCost(hourlyRate: Double) -> MeasuredRunCostEstimate? {

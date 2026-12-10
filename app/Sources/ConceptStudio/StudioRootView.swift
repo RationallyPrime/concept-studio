@@ -90,7 +90,7 @@ struct StudioRootView: View {
                         }
                     }
                     .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                    .background(InstantPrint.ground)
+                    .instantPrintGround()
                     if session.workspace.isOpenScene { Color.clear.frame(height: 64) }
                 }
             }

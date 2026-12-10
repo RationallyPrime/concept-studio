@@ -97,7 +97,7 @@ struct ReviewView: View {
             }
         }
         .padding(.horizontal, 18).padding(.top, 14)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .focusedSceneValue(\.captionSaveAction, saveAction)
         .sheet(item: $comparingImage) { image in comparisonSheet(for: image) }
         .onAppear {

@@ -38,7 +38,7 @@ struct ProductionHome: View {
                     }
                     .padding(.horizontal, 32).padding(.vertical, 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                }.background(InstantPrint.ground)
+                }.instantPrintGround()
             }
             .task(id: refreshID) {
                 do {

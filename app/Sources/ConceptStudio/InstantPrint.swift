@@ -11,7 +11,9 @@ enum InstantPrint {
     static let selectedStep = Color(red: 0.349, green: 0.220, blue: 0.157)
     static let developer = Color(red: 0.973, green: 0.388, blue: 0.098)
     static let developerButton = Color(red: 0.769, green: 0.255, blue: 0.0)
-    static let ground = dynamic(light: (0.961, 0.961, 0.957), dark: (0.118, 0.118, 0.114))
+    /// The work surface stays light in dark mode (PRODUCTION-DESIGN: every screen but Take review and the Scene
+    /// viewer is light). Use `instantPrintGround()` for a full surface so text and controls on it stay light too.
+    static let ground = Color(red: 0.961, green: 0.961, blue: 0.957)
     static let paper = Color(red: 0.988, green: 0.988, blue: 0.984)
     static let ink = Color(red: 0.149, green: 0.165, blue: 0.196)
     static let inkSecondary = Color(red: 0.333, green: 0.337, blue: 0.369)
@@ -41,12 +43,13 @@ enum InstantPrint {
         else { return }
         CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
     }()
+}
 
-    private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
-        })
+extension View {
+    /// The light work surface, with the light colour scheme pinned for everything drawn on it. A view inside
+    /// that sets its own scheme (Take review, the sidebar) keeps it.
+    func instantPrintGround() -> some View {
+        background(InstantPrint.ground).environment(\.colorScheme, .light)
     }
 }
 

@@ -104,7 +104,7 @@ struct ShotPage: View {
             stepContent
             status
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
         .modifier(TakeChoiceModifier(
             project: project,

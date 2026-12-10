@@ -93,7 +93,7 @@ struct H3CockpitView: View {
             Divider()
             controls
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .alert("Forget this pending take?", isPresented: $confirmingForget) {
             Button("Forget", role: .destructive) { run.forget() }
             Button("Cancel", role: .cancel) {}

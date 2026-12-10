@@ -230,7 +230,7 @@ struct SceneBundleSheet: View {
             }
             .padding(.horizontal, 24).padding(.vertical, 14)
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private func loadPreview() async {

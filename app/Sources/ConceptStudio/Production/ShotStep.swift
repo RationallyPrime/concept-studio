@@ -84,7 +84,7 @@ struct ShotStepColumns<Left: View, Center: View, Right: View>: View {
                 column(right).frame(width: side)
             }
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private func column(_ content: some View) -> some View {

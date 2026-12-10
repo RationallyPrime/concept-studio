@@ -62,7 +62,7 @@ struct ComputeView: View {
         }
         .padding(.horizontal, 26).padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .alert("Extend the idle stop?", isPresented: Binding(
             get: { extendingPod != nil }, set: { if !$0 { extendingPod = nil } }
         ), presenting: extendingPod) { podID in

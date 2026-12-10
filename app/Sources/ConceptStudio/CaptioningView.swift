@@ -381,7 +381,7 @@ struct CaptioningView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }.background(InstantPrint.ground)
+        }.instantPrintGround()
     }
 
     static func profileTitle(_ profile: String) -> String {

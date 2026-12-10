@@ -323,6 +323,7 @@ struct ShotCameraView: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.colorScheme, .light) // drawn on the light ground
             .onAppear {
                 liveSession.viewportSize = currentSize
                 liveSession.syncSelectionAnnouncement(with: store)

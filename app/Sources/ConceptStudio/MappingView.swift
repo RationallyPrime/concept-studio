@@ -417,7 +417,7 @@ private extension MappingView {
             }
             .padding(.leading, 4).padding(.vertical, 10)
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private func confirm(_ image: ProjectImage) {

@@ -81,7 +81,7 @@ struct PublishView: View {
             }
             .padding(.top, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(InstantPrint.ground)
+            .instantPrintGround()
         }
         .onAppear { session.preparePublishing() }
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }

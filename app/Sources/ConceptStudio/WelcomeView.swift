@@ -61,7 +61,7 @@ struct WelcomeView: View {
                     .frame(maxWidth: 960, minHeight: size.size.height, alignment: .topLeading)
                     .frame(maxWidth: .infinity)
                 }
-            }.background(InstantPrint.ground)
+            }.instantPrintGround()
         }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $showNewHub) { NewHubProjectSheet(session: session) }
