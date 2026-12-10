@@ -129,7 +129,9 @@ def split_alignment(description):
     return "\n".join(lead).strip(), "\n".join(lines).strip()
 
 
-def compose_prompt(text, style="", trigger_words="", soundscape="", music="", hoist=True):
+def compose_prompt(
+    text, style="", trigger_words="", soundscape="", music="", hoist=True, complete=False
+):
     """Style and LoRA triggers open the description field; shared sound and music apply unless the shot overrides.
     A keyframe alignment line at the top of the box is placed ahead of the field label, as H3's native format has it.
     hoist=False keeps it inside the field, for the Ref2VA one take, whose format has no alignment line."""
@@ -145,18 +147,18 @@ def compose_prompt(text, style="", trigger_words="", soundscape="", music="", ho
     ]
     sound = fields.get("overall_soundscape") or soundscape.strip()
     score = fields.get("non_diegetic_music") or music.strip()
-    if sound:
-        blocks.append(f"overall_soundscape: {sound}")
-    if score:
-        blocks.append(f"non_diegetic_music: {score}")
+    if sound or complete:
+        blocks.append(f"overall_soundscape: {sound}".rstrip())
+    if score or complete:
+        blocks.append(f"non_diegetic_music: {score}".rstrip())
     return "\n\n".join(blocks)
 
 
-def format_prompt_file(prompt_set, shots):
+def format_prompt_file(prompt_set, shots, clips=()):
     """The same sectioned text the frontend's Load/Save prompts reads and writes."""
     parts = [
         f"=== {key} ===\n{prompt_set[key].strip()}"
-        for key in ("style", "soundscape", "music", "reference_sections", "negative")
+        for key in ("style", "soundscape", "music", "negative")
         if (prompt_set.get(key) or "").strip()
     ]
     for shot in shots:
@@ -173,6 +175,18 @@ def format_prompt_file(prompt_set, shots):
         parts.append(f"=== shot {shot['index']}{extra} ===\n{shot['text']}")
         if shot.get("own_negative"):
             parts.append(f"=== negative {shot['index']} ===\n{shot['own_negative']}")
+    for record in clips:
+        if record.get("take"):
+            encoded = [
+                (beat["index"], beat["prompt"])
+                for beat in record["take"]["beats"]
+                if beat["prompt"].startswith("subject_definitions:")
+            ]
+        elif record.get("references") and record["prompt"].startswith("subject_definitions:"):
+            encoded = [(record["index"], record["prompt"])]
+        else:
+            encoded = []
+        parts.extend(f"=== encoded shot {index} ===\n{text}" for index, text in encoded)
     return "\n\n".join(parts) + "\n"
 
 
@@ -226,22 +240,6 @@ class MMH3ShotPrompts:
             },
             "optional": {
                 "trigger_words": ("STRING", {"forceInput": True}),
-                # After shots_json, so graphs saved before it keep their widget values in place.
-                "reference_sections": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": True,
-                        "placeholder": (
-                            "One take: subject_definitions, summary and retention_analysis, naming each Long take reference "
-                            "image <Picture N>."
-                        ),
-                        "tooltip": (
-                            "Shared by every beat of a one take, ahead of its text; each box then becomes its "
-                            "detailed_description. A relay ignores it."
-                        ),
-                    },
-                ),
                 "negative": (
                     "STRING",
                     {
@@ -259,7 +257,7 @@ class MMH3ShotPrompts:
                     {
                         "tooltip": (
                             "From the prompt writer's draft output. A new draft fills the boxes from first_shot on, and the "
-                            "soundscape, music and reference_sections, once; edit them afterwards and your edits are kept until "
+                            "soundscape and music, once; edit them afterwards and your edits are kept until "
                             "the writer writes something new."
                         )
                     },
@@ -295,7 +293,6 @@ class MMH3ShotPrompts:
         music,
         shots_json,
         trigger_words="",
-        reference_sections="",
         negative="",
         draft=None,
         draft_applied="",
@@ -311,14 +308,12 @@ class MMH3ShotPrompts:
                 entries[start - 1 + offset] = {**entries[start - 1 + offset], "text": text}
             soundscape = draft.get("soundscape") or soundscape
             music = draft.get("music") or music
-            reference_sections = draft.get("reference_sections") or reference_sections
             fresh = {
                 "id": draft["id"],
                 "start": start,
                 "shots": list(draft.get("shots", [])),
                 "soundscape": soundscape,
                 "music": music,
-                "reference_sections": reference_sections,
             }
         shared_negative = (negative or "").strip()
         linked = {
@@ -334,7 +329,9 @@ class MMH3ShotPrompts:
             prompt = compose_prompt(text, style, trigger_words, soundscape, music) if text else ""
             # A Ref2VA one take reads the description without a hoisted alignment line (takes.reference_prompts).
             inline = (
-                compose_prompt(text, style, trigger_words, soundscape, music, hoist=False)
+                compose_prompt(
+                    text, style, trigger_words, soundscape, music, hoist=False, complete=True
+                )
                 if text
                 else ""
             )
@@ -356,15 +353,11 @@ class MMH3ShotPrompts:
                 f"── shot {shot['index']} ──\n{shot['prompt'] or '(empty)'}"
                 + (f"\n\nnegative: {shot['negative']}" if shot["negative"] else "")
             )
-        reference_sections = (reference_sections or "").strip()
-        if reference_sections:
-            preview.insert(0, f"── reference_sections (one take) ──\n{reference_sections}")
         prompt_set = {
             "style": style,
             "soundscape": soundscape,
             "music": music,
             "trigger_words": trigger_words,
-            "reference_sections": reference_sections,
             "negative": shared_negative,
         }
         return {
@@ -375,7 +368,12 @@ class MMH3ShotPrompts:
                 **({"mmh3_draft": [fresh]} if fresh else {}),
             },
             "result": (
-                {"shots": shots, "prompt_set": prompt_set, "first_shot": first_shot},
+                {
+                    "shots": shots,
+                    "prompt_set": prompt_set,
+                    "first_shot": first_shot,
+                    "draft": draft,
+                },
                 "\n\n".join(preview) or "(no shot prompts yet)",
             ),
         }
@@ -1242,7 +1240,7 @@ class MMH3LongTake(io.ComfyNode):
                         optional=True,
                         tooltip=(
                             f"One take only, kept for older graphs: a reference image every window sees, <Picture {n}> in the "
-                            "Shot prompts' reference_sections and boxes. MMH3 • References now holds pictures, RefPack sets "
+                            "Shot prompts. MMH3 • References holds pictures, RefPack sets "
                             "and RefMods, and works in relay too; its pictures win over these."
                         ),
                     )

@@ -24,7 +24,7 @@ from PIL import Image
 from server import PromptServer
 
 from . import openrouter, telemetry, vllm_server
-from .cockpit import format_prompt_file
+from .cockpit import compose_prompt, format_prompt_file
 
 MAX_SHOTS = 8
 AUTO = "auto"
@@ -58,7 +58,7 @@ SKIPPED_FILES = [
 ]
 DISK_MARGIN = 20e9  # the pod kit's own reserve
 SECTION = re.compile(
-    r"^[ \t#*]*===[ \t]*(reference_sections|opening|soundscape|music|(?:shot|aspect)[ \t]+(\d+))[^\n=]*===[ \t*]*$",
+    r"^[ \t#*]*===[ \t]*(reference_sections(?:[ \t]+\d+)?|opening|soundscape|music|(?:shot|aspect)[ \t]+(\d+))[^\n=]*===[ \t*]*$",
     re.IGNORECASE | re.MULTILINE,
 )
 FENCE = re.compile(r"^[ \t]*```\w*[ \t]*$", re.MULTILINE)
@@ -350,16 +350,16 @@ Write {shots} shots ({continuity}). Check each one before you finish: it repeats
 before, it does not repeat the opening, and every spoken line has its (S1) or (S2)."""
 
 
-def system_prompt(continuity, ref2va, refmods=False, refpack=False):
+def system_prompt(continuity, ref2va, refmods=False, reference_table=False):
     """Everything the model is told that does not change between runs of one kind."""
     return (
         skill_text(continuity, ref2va)
         + "\n\n"
         + INSTRUCTIONS.format(
             continuity=CONTINUITY[continuity].format(handoff=HANDOFF),
-            references=(REF2VA if ref2va else "") + (REFPACK if refpack else ""),
+            references=REFERENCE_RULES if reference_table else REF2VA if ref2va else "",
             refmods=REFMODS if refmods else "",
-            reference_reply=REF2VA_REPLY if ref2va else "",
+            reference_reply=reference_reply(continuity, reference_table) if ref2va else "",
         )
     )
 
@@ -433,14 +433,6 @@ def refmods_in_graph(prompt):
                 and name not in names
             ):
                 names.append(name)
-    # MMH3 • References picks RefMods as 'refmod: <name>' items and attaches them itself.
-    for inputs in nodes_of(prompt, "MMH3References"):
-        for key in sorted(
-            (key for key in inputs if key.startswith("item_")), key=lambda key: int(key[5:])
-        ):
-            value = inputs[key]
-            if isinstance(value, str) and value.startswith("refmod: ") and value[8:] not in names:
-                names.append(value[8:])
     return names
 
 
@@ -595,21 +587,66 @@ it.
 
 """
 
-# RefPack sets (BExplains ComfyUI-RefPacks): the cockpit compiles each shot against the set, which resolves the aliases
-# and writes subject_definitions, summary and retention_analysis itself (references.compile_refpack_prompt).
-REFPACK = """A RefPack set is loaded for this run: a set of references, each with an alias written in angle brackets, \
-such as <Chestnut>. The user's message lists each alias with what it is. The cockpit turns the aliases into the video \
-model's own reference labels, so:
-- At the first appearance of a referenced subject in each shot, write its alias in angle brackets, exactly as listed, \
-right before or after a short description of it: "<Chestnut>, the bay horse, lowers its head". Later in the same shot \
-a plain noun ("the horse") is enough.
-- Describe its look only briefly, in agreement with what it is: the set supplies the look.
-- Write no reference_sections: the set writes them itself.
+REFERENCE_FIELDS = ("subject_definitions", "summary", "retention_analysis")
+BEAT_FIELDS = ("detailed_description", "overall_soundscape", "non_diegetic_music")
+REFERENCE_RULES = """Use the reference table's exact angle-bracket labels in all fields. Use <Picture N> directly for visual assets, including characters and outfits. Each definition names its asset's role and the pictures that show it. Use the supplied description, or the role and name alone when the description is empty. Summarize the shot's action and reference relationships in original concise prose. Adapt each default retention line to what remains or changes in the shot. For one take, write one set of three sections for the continuous shot across all its beats. For a relay, write a separate set for each shot. Use positive, concrete wording. The shot body is the detailed_description; it uses the same numbered labels."""
+SECTION_FIELD = re.compile(
+    r"^(" + "|".join((*REFERENCE_FIELDS, *BEAT_FIELDS)) + r"):[ \t]*", re.MULTILINE
+)
+REFERENCE_TAG = re.compile(
+    r"<\s*(?:Picture|Video|Audio|Subject|Character|Item|Outfit|Location|Style|Motion)\b[^<>]*>",
+    re.IGNORECASE,
+)
 
-"""
 
-REFPACK_LINES = """RefPack references for this run (alias, role and name):
-{lines}"""
+def check_labels(text, table):
+    allowed = {label for row in table for label in row["labels"]}
+    for label in REFERENCE_TAG.findall(text):
+        if label not in allowed:
+            raise ValueError(f"The prompt uses unknown reference label {label}.")
+
+
+def resolve_aliases(text, table):
+    """Only explicit <alias> spans change, and dialogue remains literal."""
+    aliases = {
+        row["alias"].casefold(): " and ".join(row["labels"]) for row in table if row["alias"]
+    }
+    return re.sub(
+        r"<d>.*?</d>|<[^<>\n]+>",
+        lambda match: aliases.get(match[0][1:-1].casefold(), match[0]),
+        text,
+        flags=re.DOTALL,
+    )
+
+
+def check_reference_sections(text, table):
+    text = text.strip()
+    fields = list(SECTION_FIELD.finditer(text))
+    if (
+        tuple(m[1] for m in fields) != REFERENCE_FIELDS
+        or fields[0].start() != 0
+        or any(
+            not text[m.end() : end].strip()
+            for m, end in zip(fields, [*(n.start() for n in fields[1:]), len(text)], strict=True)
+        )
+    ):
+        raise ValueError(
+            "The model's reply needs nonempty subject_definitions, summary and retention_analysis, in order."
+        )
+    check_labels(text, table)
+    return text
+
+
+def reference_reply(continuity, table):
+    marker = "reference_sections 1" if table and continuity == "relay" else "reference_sections"
+    fields = "\n".join(f"{field}:\n..." for field in REFERENCE_FIELDS)
+    more = "\nRepeat this block for each shot with its number.\n" if marker.endswith(" 1") else ""
+    return f"=== {marker} ===\n{fields}\n{more}"
+
+
+def reference_message(table):
+    return "Reference table:\n" + json.dumps(table, ensure_ascii=False, indent=2)
+
 
 UNLABELLED = "whatever this picture shows"
 
@@ -644,61 +681,20 @@ def remember(key, reply):
         WRITTEN.pop(next(iter(WRITTEN)))
 
 
-def make_draft(shots, soundscape, music, reference_sections):
-    """The writer's run as one value for Shot prompts' draft input; its id tells Shot prompts whether this draft is new
-    (fill the boxes) or one it already filled them with (keep any hand edits)."""
-    import hashlib
-
+def make_draft(shots, soundscape, music, reference_sections, reference_blocks=None):
+    """Fill editable boxes once and carry writer sections internally while the inputs still match."""
     draft = {
         "shots": list(shots),
         "soundscape": soundscape,
         "music": music,
         "reference_sections": reference_sections,
+        "reference_blocks": reference_blocks,
     }
     draft["id"] = hashlib.sha256(json.dumps(draft, sort_keys=True).encode()).hexdigest()[:16]
     return draft
 
 
-def cast_view(references, slots, labels, refmods, start_frame, end_frame):
-    """The writer's inputs with MMH3 • References filled in: its pictures (unless the writer's own reference sockets are
-    linked), their labels, its RefMod labels (unless refmods is typed here), and its start and end frame where the
-    writer's own sockets are empty. None without a References node."""
-    if not references:
-        return None
-    own = any(slot is not None for slot in slots)
-    pictures = list(references.get("pictures") or [])
-    named = references.get("labels") or {}
-    if pictures and not own:
-        picture_labels = list(named.get("pictures") or [])
-        picture_labels += [""] * (len(pictures) - len(picture_labels))
-        slots, labels = pictures, [label or UNLABELLED for label in picture_labels]
-    mods = list(references.get("mods") or [])
-    if not refmods.strip():
-        refmods = "\n".join(
-            f"{label}" for name in mods for label in [named.get("refmods", {}).get(name)] if label
-        )
-    return {
-        "slots": slots,
-        "labels": labels,
-        "refmods": refmods,
-        "mods": mods,
-        "pictures_from_cast": bool(pictures) and not own,
-        "set_lines": [line.strip() for line in references.get("set_lines") or []],
-        "start_frame": start_frame if start_frame is not None else references.get("start_frame"),
-        "end_frame": end_frame if end_frame is not None else references.get("end_frame"),
-    }
-
-
 REF2VA_LINE = '- <Picture {n}> shows "{label}".'
-REF2VA_REPLY = """=== reference_sections ===
-subject_definitions:
-...
-summary:
-...
-retention_analysis:
-...
-"""
-
 MAX_REFERENCES = 4  # cockpit.REFERENCE_SLOTS: writer reference_N is the Long take's reference_N, <Picture N> to H3
 PICTURE_SIDE = (
     1280  # longest side sent; a 1280x720 frame is about 900 tokens to Qwen 3.8's vision tower
@@ -991,6 +987,198 @@ def parse(reply, shots, ref2va=False, opening=False):
     return sections
 
 
+def writer_backend(
+    backend,
+    openrouter_model,
+    model,
+    download_repo,
+    quantization,
+    pictures,
+    max_tokens,
+    temperature,
+    text_seed,
+    check,
+    report,
+    fallback,
+    hosted_stats,
+):
+    def local_backend():
+        """The model on this machine: (run, finish)."""
+        path = model_path(model, download_repo)
+        if pictures and not vllm_server.has_vision(path):
+            raise ValueError(
+                f"{path.name} reads text only, so it cannot see the linked pictures. Pick a "
+                "vision-language model or unlink them."
+            )
+        if vllm_server.needs_vllm(path):
+            release()
+
+            def run_local(system, user, pictures):
+                return vllm_server.chat(
+                    path, system, user, pictures, max_tokens, temperature, text_seed, report
+                )
+
+            return run_local, vllm_server.stop
+        loaded = load(path, quantization)
+
+        def run_local(system, user, pictures):
+            if pictures and not loaded["vision"]:
+                raise ValueError(
+                    f"{path.name} loaded without its image processor, so it cannot see the linked "
+                    "pictures. Unlink them or pick another model."
+                )
+            return generate(loaded, system, user, pictures, max_tokens, temperature, text_seed)
+
+        return run_local, release
+
+    if backend == HOSTED:
+        release()
+
+        def finish():
+            fallback["finish"]()
+
+        def run(system, user, pictures):
+            # The hosted model first; the local one when the request fails or its reply is not the sections asked for
+            # (a refusal, say), so a missing key or a bad day at the provider never stops a queue.
+            reply = None
+            try:
+                reply = openrouter.chat(
+                    openrouter_model,
+                    system,
+                    user,
+                    pictures,
+                    max_tokens,
+                    temperature,
+                    text_seed,
+                    report,
+                    stats=hosted_stats,
+                )
+                check(reply)
+                return reply
+            except ValueError as error:
+                # No reply at all is a failed request (key, HTTP, connection); a reply without the sections is a refusal.
+                fallback.update(
+                    why=str(error),
+                    kind="request failed" if reply is None else "refused",
+                    reply=reply,
+                )
+                report(
+                    f"{openrouter_model} did not deliver ({str(error)[:300]}). Running the local model instead."
+                )
+            run_local, fallback["finish"] = local_backend()
+            fallback["used"] = True
+            return run_local(system, user, pictures)
+    else:
+        # Loaded on the first call, so a reused draft loads nothing.
+        local = {}
+
+        def run(system, user, pictures):
+            local["run"], local["finish"] = local_backend()
+            return local["run"](system, user, pictures)
+
+        def finish():
+            if "finish" in local:
+                local["finish"]()
+
+    return run, finish
+
+
+def stitch_references(prompts, table, revision):
+    """Write only the shared sections before Generate encodes a hand-written shot or take."""
+    system = (
+        skill_file("references/ref-en.txt")
+        + "\n\n"
+        + REFERENCE_RULES
+        + "\nWrite only this one block, with these three headers, no fences. "
+        "The detailed descriptions, soundscape and music are supplied verbatim by the caller.\n"
+        + "\n".join(f"{field}:\n..." for field in REFERENCE_FIELDS)
+    )
+    user = reference_message(table) + "\n\nShot text in playback order:\n" + "\n\n".join(prompts)
+
+    def check(reply):
+        return check_reference_sections(reply, table)
+
+    key = reply_key("reference stitching", system, user, revision)
+    if key in WRITTEN:
+        return check(WRITTEN[key])
+    fallback = {"finish": release, "used": False, "why": None, "kind": None, "reply": None}
+    run, finish = writer_backend(
+        HOSTED,
+        openrouter.DEFAULT_MODEL,
+        catalogue_name(LILITH_REPO),
+        "",
+        QUANTIZATION[0],
+        [],
+        4096,
+        0.7,
+        1,
+        check,
+        logging.info,
+        fallback,
+        {},
+    )
+    try:
+        reply = run(system, user, [])
+        sections = check(reply)
+        remember(key, reply)
+        return sections
+    finally:
+        finish()
+
+
+def reference_prompts_for(shots, specs, refs, continuity):
+    """Keep the caller's three fields, reuse unchanged drafts, and stitch edited or manual boxes."""
+    table, revision = refs["table"], refs["revision"]
+    inline = [spec["inline_prompt"] for spec in specs]
+    bodies = [
+        resolve_aliases(
+            text.replace("integrated_multimodal_description:", "detailed_description:", 1), table
+        )
+        for text in inline
+    ]
+    for body in bodies:
+        if tuple(SECTION_FIELD.findall(body)) != BEAT_FIELDS:
+            raise ValueError(
+                "A reference beat needs detailed_description, overall_soundscape and non_diegetic_music, in order."
+            )
+        check_labels(body, table)
+    draft = shots.get("draft") or {}
+    blocks = draft.get("reference_blocks") or {}
+    offsets = [spec["index"] - max(1, shots["first_shot"]) for spec in specs]
+    can_reuse = (
+        blocks.get("continuity") == continuity
+        and blocks.get("table") == table
+        and blocks.get("revision") == revision
+    )
+    drafted = draft.get("shots", [])
+    matches = [
+        can_reuse
+        and 0 <= i < len(drafted)
+        and text
+        == compose_prompt(
+            drafted[i],
+            soundscape=draft["soundscape"],
+            music=draft["music"],
+            hoist=False,
+            complete=True,
+        )
+        for i, text in zip(offsets, inline, strict=True)
+    ]
+    if continuity == "one take":
+        sections = (
+            check_reference_sections(blocks["sections"][0], table)
+            if all(matches) and offsets == list(range(len(drafted)))
+            else stitch_references(bodies, table, revision)
+        )
+        return bodies, [sections]
+    return bodies, [
+        check_reference_sections(blocks["sections"][i], table)
+        if matches[n]
+        else stitch_references([body], table, revision)
+        for n, (i, body) in enumerate(zip(offsets, bodies, strict=True))
+    ]
+
+
 class MMH3ShotPromptWriter:
     """A scene in your own words → one prompt per shot box, written for a one take or a relay."""
 
@@ -1137,8 +1325,8 @@ class MMH3ShotPromptWriter:
                         {
                             "tooltip": (
                                 f"<Picture {n}>: a person, creature, object or set plate, named on line {n} of reference_labels. In a "
-                                f"one take, connect the same image to the Long take's reference_{n} and link reference_sections to "
-                                "Shot prompts' reference_sections: the shots are then Ref2VA texts that name it. In a relay it only "
+                                f"one take, connect the same image to the Long take's reference_{n} and link the draft to "
+                                "Shot prompts: the shots then name the reference. In a relay it only "
                                 "shapes the descriptions."
                             )
                         },
@@ -1226,7 +1414,7 @@ class MMH3ShotPromptWriter:
                     "MMH3_REFERENCES",
                     {
                         "tooltip": (
-                            "From MMH3 • References: the cast. Its pictures, labels, RefMods, RefPack aliases and start and end frame "
+                            "From MMH3 • References: the numbered assets, saved text and start and end frame "
                             "reach the writer through this one wire; the writer's own picture and frame sockets win where linked."
                         )
                     },
@@ -1296,10 +1484,13 @@ class MMH3ShotPromptWriter:
             shots, seconds, continuity = settings_from_options(options, shots, seconds, continuity)
         labels = [line.strip() for line in reference_labels.splitlines()]
         slots = [sockets.get(f"reference_{n}") for n in range(1, MAX_REFERENCES + 1)]
-        cast = cast_view(references, slots, labels, refmods, start_frame, end_frame)
-        if cast is not None:
-            slots, labels, refmods = cast["slots"], cast["labels"], cast["refmods"]
-            start_frame, end_frame = cast["start_frame"], cast["end_frame"]
+        references = references or {}
+        table = references.get("table", [])
+        revision = references.get("revision", [])
+        if start_frame is None:
+            start_frame = references.get("start_frame")
+        if end_frame is None:
+            end_frame = references.get("end_frame")
         if image:
             if not 1 <= shots <= MAX_IMAGE_PROMPTS:
                 raise ValueError(
@@ -1311,68 +1502,49 @@ class MMH3ShotPromptWriter:
             view = graph_view(graph_context, prompt, continuity)
             if continuity == AUTO:
                 continuity = view["continuity"]
-            # A one take hands its reference images to H3 through the Long take node, a relay doesn't. Pictures linked
-            # here but not there (stills of a RefMod, say) only shape the prose.
-            if cast is not None and cast["pictures_from_cast"]:
-                # MMH3 • References conditions every shot, relay or one take, on its pictures.
-                ref2va = True
-            else:
-                ref2va = (
-                    continuity == "one take"
-                    and any(slot is not None for slot in slots)
-                    and view["take_references"] is not False
-                )
-            mods = cast["mods"] if cast is not None and cast["mods"] else view["refmods"]
+            ref2va = bool(table) or (
+                continuity == "one take"
+                and any(slot is not None for slot in slots)
+                and view["take_references"] is not False
+            )
             refmod_text = refmod_lines(
-                mods, [line.strip() for line in refmods.splitlines() if line.strip()]
+                view["refmods"], [line.strip() for line in refmods.splitlines() if line.strip()]
             )
             pictures, picture_lines = attach_pictures(
-                shots, start_frame, end_frame, slots, labels, ref2va
+                shots, start_frame, end_frame, slots, labels, ref2va and not table
             )
-            if cast is not None and cast["set_lines"]:
-                picture_lines = "\n\n".join(
-                    filter(
-                        None,
-                        [picture_lines, REFPACK_LINES.format(lines="\n".join(cast["set_lines"]))],
-                    )
-                )
+            if table:
+                picture_lines = "\n\n".join(filter(None, [picture_lines, reference_message(table)]))
 
         def check(reply):
-            return parse_image(reply, shots) if image else parse(reply, shots, ref2va, opening=True)
+            if image:
+                return parse_image(reply, shots)
+            sections = parse(reply, shots, ref2va and not table, opening=True)
+            if table:
+                missing = [key for key in ("soundscape", "music") if not sections.get(key)]
+                if missing:
+                    raise ValueError(f"The model's reply has no {', '.join(missing)}.")
+                keys = (
+                    ["reference_sections"]
+                    if continuity == "one take"
+                    else [f"reference_sections {n}" for n in range(1, shots + 1)]
+                )
+                sections["reference_blocks"] = {
+                    "table": table,
+                    "revision": revision,
+                    "continuity": continuity,
+                    "sections": [
+                        check_reference_sections(sections.get(key, ""), table) for key in keys
+                    ],
+                }
+                for key in ["soundscape", "music", *(f"shot {n}" for n in range(1, shots + 1))]:
+                    check_labels(sections.get(key, ""), table)
+            return sections
 
         def report(text):
             logging.info(f"MMH3 writer: {text}")
             if unique_id is not None:
                 PromptServer.instance.send_progress_text(text, unique_id)
-
-        def local_backend():
-            """The model on this machine: (run, finish)."""
-            path = model_path(model, download_repo)
-            if pictures and not vllm_server.has_vision(path):
-                raise ValueError(
-                    f"{path.name} reads text only, so it cannot see the linked pictures. Pick a "
-                    "vision-language model or unlink them."
-                )
-            if vllm_server.needs_vllm(path):
-                release()
-
-                def run_local(system, user, pictures):
-                    return vllm_server.chat(
-                        path, system, user, pictures, max_tokens, temperature, text_seed, report
-                    )
-
-                return run_local, vllm_server.stop
-            loaded = load(path, quantization)
-
-            def run_local(system, user, pictures):
-                if pictures and not loaded["vision"]:
-                    raise ValueError(
-                        f"{path.name} loaded without its image processor, so it cannot see the linked "
-                        "pictures. Unlink them or pick another model."
-                    )
-                return generate(loaded, system, user, pictures, max_tokens, temperature, text_seed)
-
-            return run_local, release
 
         fallback: dict[str, Any] = {
             "finish": release,
@@ -1381,55 +1553,6 @@ class MMH3ShotPromptWriter:
             "kind": None,
             "reply": None,
         }
-        if backend == HOSTED:
-            release()
-
-            def finish():
-                fallback["finish"]()
-
-            def run(system, user, pictures):
-                # The hosted model first; the local one when the request fails or its reply is not the sections asked for
-                # (a refusal, say), so a missing key or a bad day at the provider never stops a queue.
-                reply = None
-                try:
-                    reply = openrouter.chat(
-                        openrouter_model,
-                        system,
-                        user,
-                        pictures,
-                        max_tokens,
-                        temperature,
-                        text_seed,
-                        report,
-                        stats=hosted_stats,
-                    )
-                    check(reply)
-                    return reply
-                except ValueError as error:
-                    # No reply at all is a failed request (key, HTTP, connection); a reply without the sections is a refusal.
-                    fallback.update(
-                        why=str(error),
-                        kind="request failed" if reply is None else "refused",
-                        reply=reply,
-                    )
-                    report(
-                        f"{openrouter_model} did not deliver ({str(error)[:300]}). Running the local model instead."
-                    )
-                run_local, fallback["finish"] = local_backend()
-                fallback["used"] = True
-                return run_local(system, user, pictures)
-        else:
-            # Loaded on the first call, so a reused draft loads nothing.
-            local = {}
-
-            def run(system, user, pictures):
-                local["run"], local["finish"] = local_backend()
-                return local["run"](system, user, pictures)
-
-            def finish():
-                if "finish" in local:
-                    local["finish"]()
-
         hosted_stats = {}
         began = time.time()
         if image:
@@ -1440,7 +1563,7 @@ class MMH3ShotPromptWriter:
             )
         else:
             system = system_prompt(
-                continuity, ref2va, bool(refmod_text), refpack=bool(cast and cast["set_lines"])
+                continuity, ref2va, bool(refmod_text), reference_table=bool(table)
             )
             user = run_message(
                 scene,
@@ -1470,6 +1593,7 @@ class MMH3ShotPromptWriter:
             explicit,
             system,
             user,
+            revision,
             pictures=pictures,
         )
         if key in WRITTEN:
@@ -1488,6 +1612,21 @@ class MMH3ShotPromptWriter:
                 mode=mode,
             )
             return self.outputs(image, sections, shots)
+        run, finish = writer_backend(
+            backend,
+            openrouter_model,
+            model,
+            download_repo,
+            quantization,
+            pictures,
+            max_tokens,
+            temperature,
+            text_seed,
+            check,
+            report,
+            fallback,
+            hosted_stats,
+        )
         try:
             reply = run(system, user, pictures)
             sections = check(reply)
@@ -1573,7 +1712,9 @@ class MMH3ShotPromptWriter:
                 for n in range(1, shots + 1)
             ],
         )
-        references_text = sections.get("reference_sections", "")
+        references_text = (
+            "" if sections.get("reference_blocks") else sections.get("reference_sections", "")
+        )
         return (
             *texts,
             soundscape,
@@ -1581,5 +1722,7 @@ class MMH3ShotPromptWriter:
             text,
             references_text,
             "",
-            make_draft(texts[:shots], soundscape, music, references_text),
+            make_draft(
+                texts[:shots], soundscape, music, references_text, sections.get("reference_blocks")
+            ),
         )

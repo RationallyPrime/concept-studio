@@ -65,7 +65,7 @@ from .production import (
     StudioSaveRepair,
     StudioUpscalePlacement,
 )
-from .references import MMH3References, compile_refpack_prompt, load_sets, refpacks_core
+from .references import MMH3References, asset_path, load_sets, prepare_set, refmod_group
 from .runs import (
     Stopwatch,
     cleanup,
@@ -93,22 +93,24 @@ from .runs import (
     write_json,
 )
 from .takes import (
-    check_references,
     describe,
+    encoded_prompt,
     forge_module,
     frozen_hand_overs,
     guidance,
     guided,
     latent_seconds,
     plan_take,
-    reference_lines,
     refine_plan,
     seam_frames,
-    sent_text,
     take_condition,
     windowed,
 )
-from .writer import MMH3ShotPromptWriter, model_status
+from .writer import (
+    MMH3ShotPromptWriter,
+    model_status,
+    reference_prompts_for,
+)
 
 WEB_DIRECTORY = "./web"
 IF_EXISTS = ["error", "skip", "replace"]
@@ -304,9 +306,9 @@ def generate_one(
             frames,
             shot_guides(anchor, last_frame, frames),
             options,
-            refs["pictures"],
+            (),
             sections,
-            refs["set"],
+            refs,
         )
     else:
         positive, latent = condition(
@@ -322,7 +324,7 @@ def generate_one(
         latent,
         video_vae,
         audio_vae,
-        prompt,
+        encoded_prompt(sections, prompt),
         seed,
         anchor,
         options,
@@ -516,12 +518,19 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
         for frame, beat in zip(seam_frames(plan), beats, strict=False)
         if beat.get("end_frame")
     ]
-    references = [load_frame(directory / name) for name in take.get("references", [])]
-    refpack = load_sets(take["refpack_sets"]) if take.get("refpack_sets") else None
+    sections = take["settings"].get("reference_sections", "")
+    modern = "refmods" in take
+    saved = {"sets": take.get("refpack_sets", []), "pictures": take.get("references", [])}
+    if modern:
+        saved["mods"] = take["refmods"]
+    refpack, references = record_references(directory, saved, video_vae)
     positive = take_condition(
         text_encoder,
         video_vae,
-        [beat["prompt"] for beat in beats],
+        [
+            beat["prompt"].removeprefix(f"{sections}\n\n") if modern else beat["prompt"]
+            for beat in beats
+        ],
         [beat["seconds"] for beat in beats],
         shape[-1] * 16,
         shape[-2] * 16,
@@ -529,7 +538,7 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
         guides,
         options,
         references,
-        take["settings"].get("reference_sections", ""),
+        sections,
         refpack,
     )[0]
     return positive, windowed(model, refine_plan(plan, take_settings(record, options)))
@@ -597,20 +606,25 @@ def enhance_one(
                     options,
                 )
             elif record.get("references"):
-                refs = record_references(directory, record["references"])
+                saved = record["references"]
+                refpack, pictures = record_references(directory, saved, video_vae)
+                sections = saved.get("sections", "")
+                body = record["prompt"]
+                if "mods" in saved:
+                    body = body.removeprefix(f"{sections}\n\n")
                 positive = take_condition(
                     text_encoder,
                     video_vae,
-                    [record["prompt"]],
+                    [body],
                     [record["frames"] / 24],
                     video.shape[-1] * 16,
                     video.shape[-2] * 16,
                     record["frames"],
                     shot_guides(anchor, end, record["frames"]),
                     options,
-                    refs["pictures"],
-                    record["references"].get("sections", ""),
-                    refs["set"],
+                    pictures,
+                    sections,
+                    refpack,
                 )[0]
             elif reference_image is None:
                 positive = condition(
@@ -895,42 +909,46 @@ def shot_count_of(options, specs, first):
     return last - first + 1
 
 
-def record_references(directory, saved):
-    """The references a saved shot was made with, loaded again for its refinement."""
-    return {
+def record_references(directory, saved, vae):
+    """Rebuild the reference chain used by a saved shot or take."""
+    bundle = {
         "set": load_sets(saved.get("sets", [])),
         "pictures": [load_frame(directory / name) for name in saved.get("pictures", [])],
     }
+    if "mods" not in saved:
+        return bundle["set"], bundle["pictures"]
+    bundle["mods"] = saved["mods"]
+    bundle["mod_groups"] = [refmod_group(asset_path("refmod", name)) for name in saved["mods"]]
+    return prepare_set(bundle, vae), []
 
 
-def reference_prompt(refs, spec, core=None):
-    """The text a shot is conditioned on: its cockpit prompt, or with references its Ref2VA form (no hoisted
-    alignment line), compiled against the RefPack set when there is one."""
-    if not refs:
-        return spec["prompt"]
-    inline = spec.get("inline_prompt", spec["prompt"])
-    if refs.get("set") is not None:
-        return compile_refpack_prompt(core or refpacks_core()[1], refs["set"], inline)
-    return inline
-
-
-def save_references(directory, stem, refs, sections):
-    """What a relay shot was conditioned on, for its refinement: the set files by name, the pictures as PNGs."""
-    pictures = [f"{stem}_reference_{n}.png" for n in range(1, len(refs["pictures"]) + 1)]
-    for name, image in zip(pictures, refs["pictures"], strict=False):
-        save_frame(directory / name, image[:1])
+def save_references(directory, stem, refs):
+    pictures = []
+    for batch in refs["pictures"]:
+        for image in batch:
+            name = f"{stem}_reference_{len(pictures) + 1}.png"
+            save_frame(directory / name, image[None])
+            pictures.append(name)
     return {
-        "sets": list(refs["set_files"]) if refs.get("set") is not None else [],
+        "sets": refs["set_files"],
+        "mods": refs["mods"],
         "pictures": pictures,
-        "sections": sections,
+        "revision": refs["revision"],
     }
 
 
 def active_references(references):
-    """None when MMH3 • References is unconnected or picked nothing that conditions a shot (RefMods act on the model)."""
-    if not references or (references.get("set") is None and not references.get("pictures")):
-        return None
-    return references
+    return references if references and references.get("table") else None
+
+
+def write_run_prompts(directory, manifest, shots):
+    records = [
+        {**record, "index": int(index)}
+        for index, record in sorted(manifest["clips"].items(), key=lambda item: int(item[0]))
+    ]
+    (directory / "prompts.txt").write_text(
+        format_prompt_file(shots["prompt_set"], shots["shots"], records), encoding="utf-8"
+    )
 
 
 MODEL_SOCKETS = {
@@ -1167,14 +1185,6 @@ class MMH3GenerateTakes:
                 refs,
                 scene_end,
             )
-        sections = ""
-        if refs and refs["pictures"]:
-            sections = shots["prompt_set"].get("reference_sections", "")
-        elif shots["prompt_set"].get("reference_sections"):
-            notes.append(
-                "reference_sections apply to a one take or to shots with reference pictures; this relay left "
-                "them out."
-            )
         if action == "reroll last":
             if not saved:
                 raise ValueError("There is no saved take to reroll.")
@@ -1227,12 +1237,10 @@ class MMH3GenerateTakes:
                     "spec": spec,
                     "frames": frames,
                     "seed": seed % 2**64,
-                    "prompt": reference_prompt(refs, spec),
+                    "prompt": spec["prompt"],
+                    "sections": "",
                 }
             )
-        if refs and refs["pictures"]:
-            check_references(sections, [p["prompt"] for p in plan], len(refs["pictures"]))
-
         existing = [
             p["index"] for p in plan if p["index"] in covered or clip_files(directory, p["index"])
         ]
@@ -1252,7 +1260,7 @@ class MMH3GenerateTakes:
                 f"Shots {existing} already have files. Use a new run, start after the saved "
                 "shots, or set if_exists to skip or replace."
             )
-        elif existing and if_exists == "skip":
+        if existing and if_exists == "skip" and action != "reroll last":
             for p in plan:
                 if p["index"] not in existing:
                     continue
@@ -1261,8 +1269,14 @@ class MMH3GenerateTakes:
                     raise FileExistsError(
                         f"Shot {p['index']} has files but no manifest record; clear them by hand."
                     )
+                same_text = (
+                    record.get("source_prompt") == p["spec"]["inline_prompt"]
+                    and record.get("references", {}).get("revision") == refs["revision"]
+                    if refs
+                    else record.get("prompt") == p["prompt"]
+                )
                 same = (
-                    record.get("prompt") == p["prompt"]
+                    same_text
                     and record.get("frames") == p["frames"]
                     and (record.get("width"), record.get("height")) == (width, height)
                     and (record.get("rerolls") or record.get("seed") == p["seed"])
@@ -1273,7 +1287,7 @@ class MMH3GenerateTakes:
                         "Set if_exists to replace, or use a new run."
                     )
                 keep.add(p["index"])
-        elif existing:
+        elif existing and action != "reroll last":
             # Replacing part of a take replaces the whole take.
             replace_from = min(covered.get(index, index) for index in existing)
 
@@ -1307,6 +1321,14 @@ class MMH3GenerateTakes:
                 "result": (run,),
             }
 
+        pending = [p for p in plan if p["index"] not in keep]
+        if refs and pending:
+            bodies, sections = reference_prompts_for(
+                shots, [p["spec"] for p in pending], refs, "relay"
+            )
+            for p, body, shared in zip(pending, bodies, sections, strict=True):
+                p.update(prompt=body, sections=shared)
+        refpack = prepare_set(refs, video_vae) if refs and len(keep) < len(plan) else None
         guidance(
             model, [p["spec"].get("negative") for p in plan if p["index"] not in keep], options
         )
@@ -1371,8 +1393,8 @@ class MMH3GenerateTakes:
                 anchor_offset,
                 reference_path if needs_reference else None,
                 watch,
-                refs,
-                sections,
+                refpack,
+                p["sections"],
             )
             timings.append(timing_line(f"shot {index}", record["timing"]))
             record.update(
@@ -1392,17 +1414,15 @@ class MMH3GenerateTakes:
             if p.get("rerolls"):
                 record["rerolls"] = p["rerolls"]
             if refs:
-                record["references"] = save_references(
-                    directory, shot_stem(directory, index), refs, sections
-                )
+                record["source_prompt"] = spec["inline_prompt"]
+                record["references"] = save_references(directory, shot_stem(directory, index), refs)
+                record["references"]["sections"] = p["sections"]
             if spec.get("end_frame") is not None:
                 record["end_frame"] = f"{shot_stem(directory, index)}_end.png"
                 save_frame(directory / record["end_frame"], spec["end_frame"][:1])
             manifest["clips"][str(index)] = record
             manifest["prompt_set"] = shots["prompt_set"]
-            (directory / "prompts.txt").write_text(
-                format_prompt_file(shots["prompt_set"], shots["shots"])
-            )
+            write_run_prompts(directory, manifest, shots)
             write_json(directory / "manifest.json", manifest)
             anchor = load_frame(directory / record["last_frame"])
             videos.append(record["video"])
@@ -1494,26 +1514,14 @@ class MMH3GenerateTakes:
             for frame, beat in zip(ends, beats, strict=False)
             if beat.get("end_frame") is not None
         ]
-        refpack = refs["set"] if refs else None
-        references = (refs["pictures"] if refs else []) or options.get("take_references", [])
-        sections = shots["prompt_set"].get("reference_sections", "")
-        if refpack is not None:
-            # The RefPack compiler writes the shared sections from the set itself.
-            if sections:
-                notes.append(
-                    "reference_sections were left out: a RefPack set writes its own subject_definitions."
-                )
-            sections = ""
-            core = refpacks_core()[1]
-            beats = [{**beat, "prompt": reference_prompt(refs, beat, core)} for beat in beats]
-        elif references or sections:
-            # Ref2VA beats: any keyframe alignment line stays inside detailed_description, as before the hoist.
-            beats = [
-                {**beat, "prompt": beat.get("inline_prompt", beat["prompt"])} for beat in beats
-            ]
-        if refpack is None:
-            check_references(sections, [beat["prompt"] for beat in beats], len(references))
-        set_files = refs["set_files"] if refs and refpack is not None else []
+        if not refs and options.get("take_references"):
+            from .references import plain_references
+
+            refs = plain_references(options["take_references"])
+        sections = ""
+        set_files = refs["set_files"] if refs else []
+        mod_files = refs["mods"] if refs else []
+        source_prompts = [beat["inline_prompt"] if refs else beat["prompt"] for beat in beats]
 
         indices = range(first, last + 1)
         existing = sorted(
@@ -1537,10 +1545,13 @@ class MMH3GenerateTakes:
             if (
                 saved.get("take", {}).get("covers") != [first, last]
                 or saved.get("frames") != frames
-                or [b["prompt"] for b in saved["take"]["beats"]] != [b["prompt"] for b in beats]
+                or [b.get("source_prompt", b["prompt"]) for b in saved["take"]["beats"]]
+                != source_prompts
                 or [b.get("seconds") for b in saved["take"]["beats"]] != list(seconds)
-                or saved["take"]["settings"].get("reference_sections", "") != sections
-                or len(saved["take"].get("references", [])) != len(references)
+                or len(saved["take"].get("references", []))
+                != (sum(image.shape[0] for image in refs["pictures"]) if refs else 0)
+                or (refs and saved["take"].get("reference_revision") != refs["revision"])
+                or saved["take"].get("refmods", []) != mod_files
                 or saved["take"].get("refpack_sets", []) != set_files
                 or (saved.get("width"), saved.get("height")) != (width, height)
                 or not (saved.get("rerolls") or saved.get("seed") == seed)
@@ -1578,8 +1589,7 @@ class MMH3GenerateTakes:
                 f"Beat {beat['index']}'s last frame anchors {frame / 24:.1f} s."
                 for frame, beat in keys
             ]
-            lines += reference_lines(references, sections)
-            if refs and refpack is not None:
+            if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
             if replace_from is not None:
                 lines.append(f"Would move shot {replace_from} and every later shot to _rejected.")
@@ -1588,6 +1598,12 @@ class MMH3GenerateTakes:
                 "result": (run,),
             }
 
+        if refs:
+            bodies, (sections,) = reference_prompts_for(shots, beats, refs, "one take")
+            beats = [{**beat, "prompt": body} for beat, body in zip(beats, bodies, strict=True)]
+        encoded = [encoded_prompt(sections, beat["prompt"]) for beat in beats]
+
+        refpack = prepare_set(refs, video_vae) if refs else None
         take_model = guided(model, text_encoder, [beat.get("negative") for beat in beats], options)
         directory.mkdir(parents=True, exist_ok=True)
         if replace_from is not None:
@@ -1624,7 +1640,7 @@ class MMH3GenerateTakes:
             frames,
             guides,
             options,
-            references,
+            (),
             sections,
             refpack,
         )
@@ -1640,7 +1656,7 @@ class MMH3GenerateTakes:
             latent,
             video_vae,
             audio_vae,
-            sent_text([b["prompt"] for b in beats], references, sections),
+            "\n\n".join(encoded),
             seed,
             start_frame,
             options,
@@ -1658,9 +1674,7 @@ class MMH3GenerateTakes:
         for name, beat in zip(end_files, beats, strict=False):
             if name:
                 save_frame(directory / name, beat["end_frame"][:1])
-        reference_files = [f"{stem}_reference_{n}.png" for n in range(1, len(references) + 1)]
-        for name, image in zip(reference_files, references, strict=False):
-            save_frame(directory / name, image[:1])
+        saved_refs = save_references(directory, stem, refs) if refs else {"pictures": []}
         record.update(
             {
                 "text": "\n\n".join(beat["text"] for beat in beats),
@@ -1668,11 +1682,13 @@ class MMH3GenerateTakes:
                 "seconds": sum(seconds),
                 "created": now_iso(),
                 "take": {
-                    # The sections are kept with the take's settings, where refinement and if_exists=skip read them.
+                    # Refinement reuses the sections with the recorded beats.
                     "covers": [first, last],
                     "settings": {**options["take"], "reference_sections": sections},
                     "seams": list(seams),
-                    "references": reference_files,
+                    "references": saved_refs["pictures"],
+                    "refmods": mod_files,
+                    "reference_revision": refs["revision"] if refs else [],
                     "refpack_sets": set_files,
                     "plan": {
                         key: plan[key]
@@ -1689,13 +1705,16 @@ class MMH3GenerateTakes:
                         {
                             "index": beat["index"],
                             "text": beat["text"],
-                            "prompt": beat["prompt"],
+                            "prompt": text,
+                            "source_prompt": source,
                             "seconds": s,
                             "negative": beat.get("negative", ""),
                             "seed_offset": beat["seed_offset"],
                             "end_frame": name,
                         }
-                        for beat, s, name in zip(beats, seconds, end_files, strict=False)
+                        for beat, s, name, text, source in zip(
+                            beats, seconds, end_files, encoded, source_prompts, strict=True
+                        )
                     ],
                 },
             }
@@ -1708,9 +1727,7 @@ class MMH3GenerateTakes:
             record["rerolls"] = rerolls
         manifest["clips"][str(first)] = record
         manifest["prompt_set"] = shots["prompt_set"]
-        (directory / "prompts.txt").write_text(
-            format_prompt_file(shots["prompt_set"], shots["shots"])
-        )
+        write_run_prompts(directory, manifest, shots)
         write_json(directory / "manifest.json", manifest)
         cleanup(options)
         text = "\n".join(
@@ -1719,7 +1736,6 @@ class MMH3GenerateTakes:
                     filter(None, [f"Saved beats {first}–{last} as one take in {run}.", *notes])
                 ),
                 *describe(plan, width, height, frozen=frozen, steps=generation_steps(options)),
-                *reference_lines(references, sections),
                 *([f"RefPack sets: {', '.join(set_files)}."] if set_files else []),
                 timing_line(f"take {first}–{last}", record["timing"]),
             ]
