@@ -71,15 +71,14 @@ struct ContrastTests {
         #expect(abs(vibrant.b - 0.098) < 0.005)
     }
 
-    @Test func adaptiveTextTokensPassWCAGInLightAndDarkAppearances() throws {
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            let ground = try RGBAColor.resolve(InstantPrint.ground, appearance: appearance)
-            let supporting = try RGBAColor.resolve(StudioStyle.supportingText, appearance: appearance)
-            let accent = try RGBAColor.resolve(StudioStyle.accent, appearance: appearance)
-
-            #expect(supporting.contrastRatio(against: ground) >= 7.0)
-            #expect(accent.contrastRatio(against: ground) >= 7.0)
-        }
+    @Test func textTokensPassWCAGOnTheGround() throws {
+        // The ground stays light in dark mode and pins the light scheme for what sits on it
+        // (`instantPrintGround()`), so its text always resolves in the light appearance.
+        let ground = try RGBAColor.resolve(InstantPrint.ground, appearance: .darkAqua)
+        let supporting = try RGBAColor.resolve(StudioStyle.supportingText, appearance: .aqua)
+        let accent = try RGBAColor.resolve(StudioStyle.accent, appearance: .aqua)
+        #expect(supporting.contrastRatio(against: ground) >= 7.0)
+        #expect(accent.contrastRatio(against: ground) >= 7.0)
 
         let paper = try RGBAColor.resolve(InstantPrint.paper, appearance: .aqua)
         let supportingOnPaper = try RGBAColor.resolve(StudioStyle.supportingText, appearance: .aqua)
