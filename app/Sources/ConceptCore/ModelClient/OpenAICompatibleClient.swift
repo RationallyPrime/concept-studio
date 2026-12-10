@@ -22,6 +22,7 @@ public struct OpenAICompatibleClient: ModelClient {
     public let transport: any HTTPTransport
     public let extraHeaders: [String: String]
     public let acceptsVideo: Bool
+    public let acceptsAudio: Bool
     public let reasoningDialect: ReasoningDialect
 
     public init(
@@ -31,7 +32,8 @@ public struct OpenAICompatibleClient: ModelClient {
         transport: any HTTPTransport = URLSessionTransport(),
         extraHeaders: [String: String] = [:],
         reasoningDialect: ReasoningDialect = .reasoningEffort,
-        acceptsVideo: Bool = false
+        acceptsVideo: Bool = false,
+        acceptsAudio: Bool = false
     ) {
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -40,6 +42,7 @@ public struct OpenAICompatibleClient: ModelClient {
         self.extraHeaders = extraHeaders
         self.reasoningDialect = reasoningDialect
         self.acceptsVideo = acceptsVideo
+        self.acceptsAudio = acceptsAudio
     }
 
     public func request(
@@ -162,6 +165,15 @@ public struct OpenAICompatibleClient: ModelClient {
             return .object([
                 "type": .string("video_url"),
                 "video_url": .object(["url": .string("data:\(mediaType);base64,\(data.base64EncodedString())")]),
+            ])
+        case let .audio(data, mediaType):
+            guard acceptsAudio else { throw MediaInput.unsupportedAudio() }
+            return .object([
+                "type": .string("input_audio"),
+                "input_audio": .object([
+                    "data": .string(data.base64EncodedString()),
+                    "format": .string(Sources.audioFormat(for: mediaType)),
+                ]),
             ])
         case let .text(text):
             return .object(["type": .string("text"), "text": .string(text)])

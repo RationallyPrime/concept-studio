@@ -56,18 +56,10 @@ extension ProductionProject {
         }
         copy.shots[index].referenceAssetSlugs.removeAll { !refPackSlugs.contains($0) }
 
-        var refPackRecords: [ReferenceAssetRecord] = []
-        var descriptions: [String: String] = [:]
-        for route in plan.routes where route.method == .refpack {
-            guard let asset = assets.first(where: { $0.slug == route.slug }) else { continue }
-            let record = try refPackRecord(for: route, asset: asset)
-            refPackRecords.append(record)
-            descriptions[asset.slug] = refPackDescription(for: asset, record: record)
-        }
-        guard !refPackRecords.isEmpty else { return (copy, nil) }
+        let selection = try resolvedRefPackSelection(for: plan.routes)
+        guard !selection.records.isEmpty else { return (copy, nil) }
 
-        let entries = ReferenceAssetSafetensors.bundleInputs(for: refPackRecords, descriptions: descriptions)
-        let bundleMap = try ReferenceAssetSafetensors.previewSceneMap(entries: entries, bundleName: "shot")
+        let bundleMap = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "shot")
         let groups: [ShotReferenceMap.Group] = bundleMap.groups.map { group in
             let slug = group.slug ?? group.name
             let assetName = assets.first { $0.slug == slug }?.name ?? group.name

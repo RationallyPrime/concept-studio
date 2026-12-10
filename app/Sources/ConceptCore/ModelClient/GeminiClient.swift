@@ -195,6 +195,13 @@ public struct GeminiClient: ModelClient {
                 // Google's documented maximum is 24 FPS; keep the complete clip and sample it densely.
                 "videoMetadata": .object(["fps": .int(Sources.videoSamplingFPS)]),
             ])
+        case let .audio(data, mediaType):
+            .object([
+                "inlineData": .object([
+                    "mimeType": .string(mediaType),
+                    "data": .string(data.base64EncodedString()),
+                ]),
+            ])
         }
     }
 

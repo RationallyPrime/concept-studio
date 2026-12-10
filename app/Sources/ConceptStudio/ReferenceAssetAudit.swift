@@ -276,9 +276,17 @@ extension StudioAssistant {
         role: RefPackRole,
         userNotes: String = "",
         sampleURLs: [URL],
+        audioURL: URL? = nil,
         traitsHint: [String] = []
     ) async throws -> String {
         let notes = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        var content: [UserContent] = []
+        let attached = try Self.attachReferenceMedia(sampleURLs: sampleURLs, audioURL: audioURL, into: &content)
+        guard attached > 0 else {
+            throw StudioError.message(
+                "Add at least one picture, video, or audio clip so the captioner can inspect the RefPack media."
+            )
+        }
         if demo {
             if !notes.isEmpty { return notes }
             let traits = traitsHint.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -303,29 +311,71 @@ extension StudioAssistant {
         } else {
             headerLines.append("User notes: none — write the RefPack description from scratch from the media.")
         }
-        var content: [UserContent] = [.text(headerLines.joined(separator: "\n"))]
-        for url in sampleURLs.prefix(4) where !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
-            if let thumb = try? Self.thumbnail(url, maxPixels: 512) {
-                content.append(.text("Reference sample \(url.lastPathComponent):"))
-                content.append(thumb)
-            }
-        }
+        content.insert(.text(headerLines.joined(separator: "\n")), at: 0)
         let roleRule = Self.roleRule(for: role)
         let modeRule = notes.isEmpty
-            ? "Write the description from scratch directly from what is shown in the reference media."
-            : "Rewrite the user's notes into clean RefPack prose, keeping only what matches the reference media."
+            ? "Write the description from scratch directly from what is visible or audible in the attached media."
+            : "Rewrite the user's notes into clean RefPack prose. Keep every explicit factual detail from the "
+            + "user's notes that the media does not contradict (such as real-world scale, dimensions, materials, "
+            + "or fixed traits), and ground visible or audible details in the attached media."
         let instructions = """
         Write a concise 1–2 sentence MiniMax H3 RefPack description that will be reused automatically in shot \
         prompts whenever this RefPack is attached.
         \(modeRule)
         \(roleRule)
         Rules:
-        - Describe only what is actually present in the RefPack; never contradict the pictures or invent biography.
+        - Describe only what is actually present in the attached RefPack media or explicitly stated in the user's \
+        notes; never contradict the media or invent unstated biography.
         - Do not include tags like <Subject 1> or <Picture 1>, role labels ("Outfit 1"), or file/slug names.
         - Output plain factual prose ready to drop into a Ref2VA subject_definitions block.
         """
         let reply = try await stage.run(instructions: instructions, messages: [.user(content)])
         return reply.output.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func attachReferenceMedia(
+        sampleURLs: [URL],
+        audioURL: URL?,
+        into content: inout [UserContent]
+    ) throws -> Int {
+        var attached = 0
+        var imageCount = 0
+        var videoCount = 0
+        for url in sampleURLs {
+            let suffix = Sources.suffix(of: url.lastPathComponent)
+            if Sources.isVideo(suffix) {
+                guard videoCount < 2 else { continue }
+                let data = try Data(contentsOf: url)
+                let part = try MediaInput.content(data: data, suffix: suffix)
+                content.append(.text("Reference video \(url.lastPathComponent):"))
+                content.append(part)
+                videoCount += 1
+                attached += 1
+            } else if Sources.isAudio(suffix) {
+                let data = try Data(contentsOf: url)
+                let part = try MediaInput.content(data: data, suffix: suffix)
+                content.append(.text("Reference audio \(url.lastPathComponent):"))
+                content.append(part)
+                attached += 1
+            } else {
+                guard imageCount < 4 else { continue }
+                if let thumb = try? Self.thumbnail(url, maxPixels: 512) {
+                    content.append(.text("Reference picture \(url.lastPathComponent):"))
+                    content.append(thumb)
+                    imageCount += 1
+                    attached += 1
+                }
+            }
+        }
+        if let audioURL, !sampleURLs.contains(audioURL) {
+            let suffix = Sources.suffix(of: audioURL.lastPathComponent)
+            let data = try Data(contentsOf: audioURL)
+            let part = try MediaInput.content(data: data, suffix: suffix.isEmpty ? ".wav" : suffix)
+            content.append(.text("Reference audio \(audioURL.lastPathComponent):"))
+            content.append(part)
+            attached += 1
+        }
+        return attached
     }
 
     private static func roleRule(for role: RefPackRole) -> String {
@@ -362,6 +412,7 @@ extension StudioAssistant {
         concept: Concept,
         role: RefPackRole,
         sampleURLs: [URL],
+        audioURL: URL? = nil,
         userNotes: String = ""
     ) async throws -> String {
         try await writeRefPackDescription(
@@ -369,6 +420,7 @@ extension StudioAssistant {
             role: role,
             userNotes: userNotes,
             sampleURLs: sampleURLs,
+            audioURL: audioURL,
             traitsHint: concept.traitsToLearn
         )
     }

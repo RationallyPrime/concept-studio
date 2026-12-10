@@ -233,12 +233,14 @@ private extension ReferenceAssetSheet {
                 config.descriptionAuthoredByCaptioner = false
             }
             HStack(spacing: 10) {
+                let hasMedia = !selectedImages.isEmpty || !filteredImages.isEmpty
+                    || config.voiceClipRelativePath != nil
                 Button(
                     config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "Write with captioner" : "Rewrite with captioner",
                     systemImage: "sparkles"
                 ) { draftDescription() }
-                    .disabled(draftingDescription || building || session.busy)
+                    .disabled(draftingDescription || building || session.busy || !hasMedia)
                 if draftingDescription {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { activeDraftTask?.cancel(); session.cancel() }
@@ -460,10 +462,14 @@ private extension ReferenceAssetSheet {
     func draftDescription() {
         draftingDescription = true
         buildError = ""
-        let urls = (selectedImages.isEmpty ? Array(filteredImages.prefix(4)) : selectedImages).map(\.url)
+        let urls = config.role == .audio
+            ? []
+            : (selectedImages.isEmpty ? Array(filteredImages.prefix(4)) : selectedImages).map(\.url)
+        let audioURL = session.project.flatMap { config.voiceClipURL(in: $0.directory) }
         let reset: @MainActor () -> Void = { draftingDescription = false; activeDraftTask = nil }
         activeDraftTask = session.draftReferenceDescription(
-            concept: concept, role: config.role, sampleURLs: urls, userNotes: config.referenceDescription,
+            concept: concept, role: config.role, sampleURLs: urls, audioURL: audioURL,
+            userNotes: config.referenceDescription,
             apply: { drafted in
                 reset()
                 config.referenceDescription = drafted

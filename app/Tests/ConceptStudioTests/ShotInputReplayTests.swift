@@ -153,17 +153,21 @@ struct ShotInputReplayTests {
 
         var shot = scene.shots[0]
         shot.prompt = ShotPrompt(text: "The reader enters.", sceneRevision: scene.revision, writtenBy: "test")
-        let request = try plan.request(
+        var withStaleAdvanced = plan
+        withStaleAdvanced.controls["35.reference_sections"] = .string("Stale conflicting definition.")
+        let request = try withStaleAdvanced.request(
             for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: context.references
         )
         #expect(request.controls["192.item_1"]?.stringValue == "refpack: " + bundledURL.lastPathComponent)
         #expect(request.controls["41.unet_name"]?.stringValue == ShotPlan.referenceCheckpoint)
-        let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
-        #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
         let sections = try #require(request.controls["35.reference_sections"]?.stringValue)
         #expect(sections.contains("subject_definitions:"))
         #expect(sections.contains(cast.description))
+        #expect(!sections.contains("Stale conflicting definition."))
         #expect(sections.contains("retention_analysis:"))
+
+        let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
+        #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
     }
 
     @Test func knownOutputOnPersistentDiskUsesOnlyTheOriginalAgentsFileRoute() async throws {

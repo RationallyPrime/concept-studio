@@ -310,7 +310,8 @@ struct ShotPlanTests {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        let asset = project.newAsset(name: "Rain room", role: .location)
+        var asset = project.newAsset(name: "Rain room", role: .location)
+        asset.description = "Live caption for latest build."
         try project.storeAsset(asset)
         _ = try writeTestRefPackBuild(
             in: root, slug: asset.slug, name: asset.name, role: .location,
@@ -321,12 +322,18 @@ struct ShotPlanTests {
             buildID: "v2", description: "Dry paneled hall.", seedByte: 2
         )
         let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1")
+        let latestRoute = ShotRoute(slug: asset.slug, method: .refpack, buildID: "v2")
         let scene = try project.createScene(named: "Room")
         var bound = scene
         bound.shots[0].referenceAssetSlugs = [asset.slug]
+        // Pinned older build keeps its own immutable receipt caption; latest build uses live asset description.
         let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(routes: [route]))
         #expect(context.references?.groups.first?.description == "Tall leaded windows wet with rain.")
         #expect(context.references?.groups.first?.tags == ["<Picture 1>"])
+        let latestContext = try project.renderContext(
+            scene: bound, shot: bound.shots[0], plan: .init(routes: [latestRoute])
+        )
+        #expect(latestContext.references?.groups.first?.description == "Live caption for latest build.")
 
         let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
         let shot = shot(seconds: 10)

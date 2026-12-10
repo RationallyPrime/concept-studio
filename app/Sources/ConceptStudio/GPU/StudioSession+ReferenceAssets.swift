@@ -79,6 +79,7 @@ extension StudioSession {
         role: RefPackRole,
         userNotes: String = "",
         sampleURLs: [URL],
+        audioURL: URL? = nil,
         traitsHint: [String] = [],
         apply: @escaping @MainActor (String) -> Void,
         onFailure: @escaping @MainActor (String) -> Void,
@@ -90,7 +91,8 @@ extension StudioSession {
             do {
                 let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
                 let drafted = try await assistant.writeRefPackDescription(
-                    name: name, role: role, userNotes: userNotes, sampleURLs: sampleURLs, traitsHint: traitsHint
+                    name: name, role: role, userNotes: userNotes, sampleURLs: sampleURLs,
+                    audioURL: audioURL, traitsHint: traitsHint
                 )
                 settled = true
                 apply(drafted)
@@ -115,6 +117,7 @@ extension StudioSession {
         concept: Concept,
         role: RefPackRole,
         sampleURLs: [URL],
+        audioURL: URL? = nil,
         userNotes: String = "",
         apply: @escaping @MainActor (String) -> Void,
         onFailure: @escaping @MainActor (String) -> Void,
@@ -122,7 +125,8 @@ extension StudioSession {
     ) -> Task<Void, Never>? {
         writeRefPackDescription(
             name: concept.trigger, role: role, userNotes: userNotes, sampleURLs: sampleURLs,
-            traitsHint: concept.traitsToLearn, apply: apply, onFailure: onFailure, onCancelled: onCancelled
+            audioURL: audioURL, traitsHint: concept.traitsToLearn, apply: apply,
+            onFailure: onFailure, onCancelled: onCancelled
         )
     }
 
@@ -169,6 +173,9 @@ extension StudioSession {
             onFailure("Open a project before building a reference asset.")
             return nil
         }
+        let initialAssetDescription = production?.directory == destination
+            ? production?.assets.first(where: { $0.slug == request.slug })?.description
+            : nil
         let started = perform("Building reference asset for \(request.name)…") {
             var settled = false
             defer { if !settled { onCancelled() } }
@@ -187,7 +194,11 @@ extension StudioSession {
                 var recorded: BuiltReferenceAsset?
                 let outcome = try await self.gpu.buildReferenceAsset(
                     staged, in: destination, runID: buildID,
-                    record: { recorded = self.recordBuiltReferenceAsset($0, request: prepared, in: destination) },
+                    record: {
+                        recorded = self.recordBuiltReferenceAsset(
+                            $0, request: prepared, initialAssetDescription: initialAssetDescription, in: destination
+                        )
+                    },
                     progress: { self.message = $0; onProgress($0) }
                 )
                 completed = true
@@ -230,13 +241,24 @@ extension StudioSession {
         onProgress(writing)
         let mediaURLs = resolved.visualInputs.map { approvedCuts?.files[$0.fileURL] ?? $0.fileURL }
         let assistant = try StudioAssistant(endpoint: endpoint(), demo: demoMode)
-        resolved.config.referenceDescription = try await assistant.writeRefPackDescription(
-            name: resolved.name,
-            role: resolved.config.role,
-            userNotes: resolved.config.referenceDescription,
-            sampleURLs: mediaURLs
-        )
-        resolved.config.descriptionAuthoredByCaptioner = true
+        do {
+            resolved.config.referenceDescription = try await assistant.writeRefPackDescription(
+                name: resolved.name,
+                role: resolved.config.role,
+                userNotes: resolved.config.referenceDescription,
+                sampleURLs: mediaURLs,
+                audioURL: resolved.audioInput?.fileURL
+            )
+            resolved.config.descriptionAuthoredByCaptioner = true
+        } catch where MediaInput.isUnsupportedMediaError(error) {
+            // Never fabricate prose when the chosen endpoint cannot inspect this media type.
+            // Preserve reviewed user notes or leave the caption pending.
+            resolved.config.referenceDescription = resolved.config.referenceDescription
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let notice = "Captioner cannot inspect this media type; keeping existing RefPack text."
+            message = notice
+            onProgress(notice)
+        }
         return resolved
     }
 
@@ -260,6 +282,7 @@ extension StudioSession {
     private func recordBuiltReferenceAsset(
         _ outcome: ReferenceAssetBuildOutcome,
         request: ReferenceAssetBuildRequest,
+        initialAssetDescription: String?,
         in destination: URL
     ) -> BuiltReferenceAsset {
         let built = BuiltReferenceAsset(
@@ -272,9 +295,11 @@ extension StudioSession {
                 state.builtReferenceAssets.append(built)
             }
         }
-        if var production, production.directory == destination,
-           var asset = production.assets.first(where: { $0.slug == built.slug }) {
-            asset.description = built.receipt.description
+        let builtDescription = built.receipt.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !builtDescription.isEmpty, var production, production.directory == destination,
+           var asset = production.assets.first(where: { $0.slug == built.slug }),
+           initialAssetDescription == nil || asset.description == initialAssetDescription {
+            asset.description = builtDescription
             try? production.storeAsset(asset)
             self.production = production
         }

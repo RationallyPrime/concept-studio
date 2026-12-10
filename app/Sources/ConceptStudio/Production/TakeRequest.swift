@@ -90,13 +90,19 @@ extension ShotPlan {
             ])
         }
         effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
-        let autoSections = compiled.shared.isEmpty
-            ? (referenceMap.map { ShotPromptCompiler.sharedReferenceSections(for: $0) } ?? [])
-            : compiled.shared
+        let autoSections: [String]
+        if let referenceMap, !referenceMap.isEmpty {
+            let derived = ShotPromptCompiler.sharedReferenceSections(for: referenceMap)
+            if let summary = compiled.shared.first(where: { $0.hasPrefix("summary:") }), derived.count == 3 {
+                autoSections = [derived[0], summary, derived[2]]
+            } else {
+                autoSections = derived
+            }
+        } else {
+            autoSections = compiled.shared
+        }
         if !autoSections.isEmpty {
-            let address = H3CockpitFieldAddress(node: "35", input: "reference_sections")
-            effective[address] = .string(([effective[address]?.stringValue].compactMap(\.self) + autoSections)
-                .joined(separator: "\n\n"))
+            effective[.init(node: "35", input: "reference_sections")] = .string(autoSections.joined(separator: "\n\n"))
         }
         try applyCanvas(shot, to: &effective)
         try bind(inputs, overrides: &effective, branches: &active)

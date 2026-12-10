@@ -43,9 +43,56 @@ extension ProductionProject {
         return ShotRoute(slug: slug, method: .refpack)
     }
 
+    /// The latest RefPack build uses the live text on the asset (falling back to its build receipt);
+    /// older pinned builds always keep the immutable caption recorded in their own receipt.
     func refPackDescription(for asset: ProductionAsset, record: ReferenceAssetRecord) -> String {
-        let live = asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
-        return live.isEmpty ? record.description.trimmingCharacters(in: .whitespacesAndNewlines) : live
+        let isLatest = refPackBuilds(slug: asset.slug).first?.buildDirectory == record.buildDirectory
+        if isLatest {
+            let live = asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !live.isEmpty { return live }
+        }
+        return record.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    struct ResolvedRefPackSelection {
+        let records: [ReferenceAssetRecord]
+        let entries: [SceneBundleEntryInput]
+        let identities: [String]
+    }
+
+    /// Single ordered RefPack resolution shared by both preview (`renderContext`) and render (`freezeRoutes`).
+    func resolvedRefPackSelection(
+        for routes: [ShotRoute],
+        verifyDigests: Bool = false
+    ) throws -> ResolvedRefPackSelection {
+        var records: [ReferenceAssetRecord] = []
+        var descriptions: [String: String] = [:]
+        var identities: [String] = []
+        for route in routes where route.method == .refpack {
+            guard let asset = assets.first(where: { $0.slug == route.slug }) else {
+                if verifyDigests {
+                    throw StudioError.message("Restore \(route.slug) in Cast & World or remove its blocking binding.")
+                }
+                continue
+            }
+            let record = try refPackRecord(for: route, asset: asset)
+            if verifyDigests {
+                for kind in [ShotsMedia.ReferenceAssetArtifact.Kind.refpackVisual, .refpackAudio] {
+                    guard let artifact = record.artifact(for: kind),
+                          let url = record.artifactURL(for: kind),
+                          !artifact.sha256.isEmpty else { continue }
+                    let actual = try RunArtifacts.sha256(of: url)
+                    guard actual == artifact.sha256.lowercased() else {
+                        throw StudioError.message("Restore the original RefPack bytes for \(asset.name).")
+                    }
+                }
+            }
+            records.append(record)
+            descriptions[asset.slug] = refPackDescription(for: asset, record: record)
+            identities.append("\(asset.id)/\(record.buildDirectory.lastPathComponent)")
+        }
+        let entries = ReferenceAssetSafetensors.bundleInputs(for: records, descriptions: descriptions)
+        return ResolvedRefPackSelection(records: records, entries: entries, identities: identities)
     }
 
     func refPackRecord(for route: ShotRoute, asset: ProductionAsset) throws -> ReferenceAssetRecord {
@@ -190,68 +237,41 @@ extension ProductionProject {
     /// `.references.safetensors` set locally on this Mac with zero GPU cost.
     func freezeRoutes(_ routes: [ShotRoute], adapterFolder: (UUID) throws -> URL) throws -> [TakeInput] {
         var inputs: [TakeInput] = []
-        var refPackRecords: [ReferenceAssetRecord] = []
-        var refPackDescriptions: [String: String] = [:]
-        var refPackIdentities: [String] = []
-        for route in routes {
-            switch route.method {
-            case .adapter:
-                guard let source = try routeSource(route, adapterFolder: adapterFolder) else { continue }
-                let access = source.scope?.startAccessingSecurityScopedResource() == true
-                defer { if access { source.scope?.stopAccessingSecurityScopedResource() } }
-                var input = try retainTakeInput(
-                    source.url,
-                    role: source.role,
-                    slot: route.slug,
-                    sourceID: source.identity,
-                    strength: route.strength,
-                    socket: CockpitLoRAValues.rows
-                )
-                if let expected = source.expectedDigest, !expected.isEmpty {
-                    guard input.digest == expected.lowercased() else {
-                        throw StudioError.message("Restore the original bytes for \(source.identity).")
-                    }
-                    input.checkpointVerified = true
-                }
-                inputs.append(input)
-            case .refpack:
-                guard let asset = assets.first(where: { $0.slug == route.slug }) else {
-                    throw StudioError.message("Restore \(route.slug) in Cast & World or remove its blocking binding.")
-                }
-                let record = try refPackRecord(for: route, asset: asset)
-                let buildID = record.buildDirectory.lastPathComponent
-                for kind in [ShotsMedia.ReferenceAssetArtifact.Kind.refpackVisual, .refpackAudio] {
-                    guard let artifact = record.artifact(for: kind),
-                          let url = record.artifactURL(for: kind) else { continue }
-                    if !artifact.sha256.isEmpty {
-                        let actual = try RunArtifacts.sha256(of: url)
-                        guard actual == artifact.sha256.lowercased() else {
-                            throw StudioError.message("Restore the original RefPack bytes for \(asset.name).")
-                        }
-                    }
-                }
-                refPackRecords.append(record)
-                refPackDescriptions[asset.slug] = refPackDescription(for: asset, record: record)
-                refPackIdentities.append("\(asset.id)/\(buildID)")
-            }
-        }
-        if !refPackRecords.isEmpty {
-            let entries = ReferenceAssetSafetensors.bundleInputs(
-                for: refPackRecords, descriptions: refPackDescriptions
+        for route in routes where route.method == .adapter {
+            guard let source = try routeSource(route, adapterFolder: adapterFolder) else { continue }
+            let access = source.scope?.startAccessingSecurityScopedResource() == true
+            defer { if access { source.scope?.stopAccessingSecurityScopedResource() } }
+            var input = try retainTakeInput(
+                source.url,
+                role: source.role,
+                slot: route.slug,
+                sourceID: source.identity,
+                strength: route.strength,
+                socket: CockpitLoRAValues.rows
             )
-            let bundleName = ReferenceAssetSlug.sanitize(refPackRecords.map(\.slug).joined(separator: "-"))
+            if let expected = source.expectedDigest, !expected.isEmpty {
+                guard input.digest == expected.lowercased() else {
+                    throw StudioError.message("Restore the original bytes for \(source.identity).")
+                }
+                input.checkpointVerified = true
+            }
+            inputs.append(input)
+        }
+        let selection = try resolvedRefPackSelection(for: routes, verifyDigests: true)
+        if !selection.records.isEmpty {
+            let bundleName = ReferenceAssetSlug.sanitize(selection.records.map(\.slug).joined(separator: "-"))
             let tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: tempFolder) }
             let bundleURL = tempFolder.appendingPathComponent(bundleName + ReferenceAssetPaths.referencesSuffix)
             try ReferenceAssetSafetensors.assembleSceneBundle(
-                entries: entries, outputURL: bundleURL, bundleName: bundleName
+                entries: selection.entries, outputURL: bundleURL, bundleName: bundleName
             )
             let input = try retainTakeInput(
                 bundleURL,
                 role: "refpack",
                 slot: bundleName,
-                sourceID: refPackIdentities.joined(separator: ","),
+                sourceID: selection.identities.joined(separator: ","),
                 strength: 1,
                 socket: H3CockpitFieldAddress(node: "192", input: "item_1")
             )

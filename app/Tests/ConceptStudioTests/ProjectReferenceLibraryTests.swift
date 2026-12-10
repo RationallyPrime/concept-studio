@@ -109,16 +109,14 @@ struct ProjectReferenceLibraryTests {
         #expect(manifest.description == "Character reference showing Violet.")
         #expect(session.production?.assets.first?.description == "Character reference showing Violet.")
 
-        // Editing the description locally updates receipt.json and sources.json without rebuilding.
+        // Receipt stays immutable when the asset text is edited on Cast & World.
+        var edited = try #require(session.production?.assets.first)
+        edited.description = "Updated RefPack description on asset."
+        try session.production?.storeAsset(edited)
         let built = try #require(ProjectReferenceLibrary.records(in: production.directory).first)
-        try ProjectReferenceLibrary.updateDescription(
-            "Updated RefPack description.", for: built, authoredByCaptioner: true, in: production.directory
-        )
-        let refreshed = try #require(ProjectReferenceLibrary.records(in: production.directory).first)
-        #expect(refreshed.description == "Updated RefPack description.")
-        let savedSources = try #require(ProjectReferenceSources.load(for: refreshed, in: production.directory))
-        #expect(savedSources.config.referenceDescription == "Updated RefPack description.")
-        #expect(savedSources.config.descriptionAuthoredByCaptioner)
+        #expect(built.description == "Character reference showing Violet.")
+        #expect(session.production?.refPackDescription(for: edited, record: built)
+            == "Updated RefPack description on asset.")
     }
 
     @MainActor @Test func restoringLegacySourcesKeepsConceptOwnerAndBuildSettings() async throws {

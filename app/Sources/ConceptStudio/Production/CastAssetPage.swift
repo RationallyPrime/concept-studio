@@ -264,13 +264,14 @@ struct CastAssetPage: View {
             .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
                 let isBlank = refPackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
                     rewriteRefPackText()
                 }
-                .disabled(writingText || session.busy)
+                .disabled(writingText || session.busy || !hasMedia)
                 if refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
                     != asset.description.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Button("Save text") { saveRefPackText(refPackText, authoredByCaptioner: false) }
+                    Button("Save text") { saveRefPackText(refPackText) }
                         .disabled(writingText)
                 }
                 if writingText { ProgressView().controlSize(.small) }
@@ -355,19 +356,28 @@ struct CastAssetPage: View {
 }
 
 private extension CastAssetPage {
+    var captionerMedia: (visuals: [URL], audio: URL?) {
+        let pictures = asset.pictures.compactMap { try? $0.source(in: project.directory) }
+        let visuals = pictures.isEmpty
+            ? (buildEntry?.rebuildRequest?.visualInputs.map(\.fileURL) ?? [])
+            : pictures
+        return (visuals, buildEntry?.rebuildRequest?.audioInput?.fileURL)
+    }
+
     func rewriteRefPackText() {
         textError = ""
         writingText = true
-        let urls = asset.pictures.compactMap { try? $0.source(in: project.directory) }
+        let media = captionerMedia
         session.writeRefPackDescription(
             name: asset.name,
             role: asset.role,
             userNotes: refPackText,
-            sampleURLs: urls,
+            sampleURLs: media.visuals,
+            audioURL: media.audio,
             apply: { written in
                 writingText = false
                 refPackText = written
-                saveRefPackText(written, authoredByCaptioner: true)
+                saveRefPackText(written)
             },
             onFailure: { error in
                 writingText = false
@@ -377,19 +387,13 @@ private extension CastAssetPage {
         )
     }
 
-    func saveRefPackText(_ text: String, authoredByCaptioner: Bool) {
+    func saveRefPackText(_ text: String) {
         guard var current = session.production, current.id == project.id else { return }
         var updated = asset
         updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try current.storeAsset(updated)
-            if let build {
-                try ProjectReferenceLibrary.updateDescription(
-                    updated.description, for: build, authoredByCaptioner: authoredByCaptioner, in: project.directory
-                )
-            }
             session.production = current
-            refresh()
         } catch {
             textError = StudioSession.describe(error)
         }

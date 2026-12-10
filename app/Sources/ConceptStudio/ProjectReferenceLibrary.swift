@@ -153,26 +153,6 @@ enum ProjectReferenceLibrary {
             > (current.receipt.createdAt ?? "", current.buildDirectory.lastPathComponent)
     }
 
-    static func updateDescription(
-        _ description: String, for asset: ReferenceAssetRecord, authoredByCaptioner: Bool = false, in project: URL
-    ) throws {
-        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let receiptURL = ReferenceAssetCatalog.safeRelativeURL("receipt.json", base: asset.buildDirectory),
-              let receiptBytes = try? Data(contentsOf: receiptURL),
-              var fields = try JSONSerialization.jsonObject(with: receiptBytes) as? [String: Any] else {
-            throw StudioError.message("The RefPack build is missing its receipt.")
-        }
-        fields["description"] = trimmed
-        let updated = try JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys])
-        try AtomicFile.write(updated, to: receiptURL)
-        if let (existing, folder) = ProjectReferenceSources.stored(for: asset, in: project) {
-            var sources = existing
-            sources.config.referenceDescription = trimmed
-            sources.config.descriptionAuthoredByCaptioner = authoredByCaptioner
-            try AtomicFile.write(JSONEncoder().encode(sources), to: folder.appendingPathComponent("sources.json"))
-        }
-    }
-
     static func remove(_ slug: String, in project: URL) throws {
         let root = try writableRoot(in: project)
         let manager = FileManager.default

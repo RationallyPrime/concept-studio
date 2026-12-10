@@ -171,7 +171,7 @@ struct ProjectReferenceEditor: View {
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
                     draftWithCaptioner()
                 }
-                .disabled(draftingText || building || session.busy || media.isEmpty)
+                .disabled(draftingText || building || session.busy || (visualInputs.isEmpty && audioInput == nil))
                 if draftingText { ProgressView().controlSize(.small) }
             }
         }
@@ -250,7 +250,8 @@ struct ProjectReferenceEditor: View {
             name: trimmedName.isEmpty ? config.role.displayName : trimmedName,
             role: config.role,
             userNotes: config.referenceDescription,
-            sampleURLs: media,
+            sampleURLs: visualInputs.map(\.fileURL),
+            audioURL: audioInput?.fileURL,
             apply: { written in
                 draftingText = false
                 config.referenceDescription = written
