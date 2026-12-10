@@ -6,9 +6,11 @@ import Synchronization
 /// Developer tracing: full-detail records (HTTP calls, pod guard heartbeats, rental decisions, error
 /// text) sent to the release build's Logfire project. Off unless turned on for this Mac with
 ///
-///     defaults write is.conceptstudio.app ConceptStudio.devTracing -bool true
+///     defaults write ~/Library/Containers/is.conceptstudio.app/Data/Library/Preferences/is.conceptstudio.app \
+///         ConceptStudio.devTracing -bool true
 ///
-/// or `CONCEPTSTUDIO_DEV_TRACING=1` in the environment; read once at launch. It is separate from the
+/// (the app is sandboxed, so its defaults live in its container) or `CONCEPTSTUDIO_DEV_TRACING=1` in the
+/// environment of a launch from Terminal; read once at launch. It is separate from the
 /// tester telemetry and its consent switch: nothing here is on by default or shown in the disclosure.
 /// Strings are scrubbed of credentials before they leave the Mac.
 final class DevTrace: Sendable {
