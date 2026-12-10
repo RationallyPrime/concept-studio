@@ -273,6 +273,21 @@ def test_manual_shot_keeps_dialogue_soundscape_music_and_only_substitutes_aliase
     ) == ([expected], ["<Picture 1> is the outfit."])
     stitch.assert_not_called()
 
+    # The caller's own <Subject N> labels pass: supplied sections are not checked against the asset table.
+    subject = cockpit.MMH3ShotPrompts().compose(
+        1,
+        "",
+        sound,
+        score,
+        json.dumps([{"text": "<Subject 1> wears the outfit in <Leathers>."}]),
+        reference_sections="<Subject 1> is a tall man.",
+    )["result"][0]
+    subject_bodies, subject_sections = writer.reference_prompts_for(
+        subject, subject["shots"], {"table": TABLE, "revision": ["asset"]}, "one take"
+    )
+    assert "<Subject 1> wears the outfit in <Picture 1>." in subject_bodies[0]
+    assert subject_sections == ["<Subject 1> is a tall man."]
+
     encode = mock.Mock(return_value=("positive", "latent", "report"))
     monkeypatch.setattr(
         refs,

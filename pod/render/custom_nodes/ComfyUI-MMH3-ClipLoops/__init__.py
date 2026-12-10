@@ -101,6 +101,7 @@ from .takes import (
     guided,
     latent_seconds,
     plan_take,
+    reference_prompts,
     refine_plan,
     seam_frames,
     take_condition,
@@ -1522,6 +1523,13 @@ class MMH3GenerateTakes:
 
             refs = plain_references(options["take_references"])
         sections = ""
+        if not refs and shots.get("reference_sections"):
+            # Sections supplied without reference assets (the app sends its own) still make Ref2VA beats, with any
+            # keyframe alignment line kept inside detailed_description.
+            sections = shots["reference_sections"]
+            beats = [
+                {**beat, "prompt": beat.get("inline_prompt", beat["prompt"])} for beat in beats
+            ]
         set_files = refs["set_files"] if refs else []
         mod_files = refs["mods"] if refs else []
         source_prompts = [beat["inline_prompt"] if refs else beat["prompt"] for beat in beats]
@@ -1609,7 +1617,12 @@ class MMH3GenerateTakes:
         if refs:
             bodies, (sections,) = reference_prompts_for(shots, beats, refs, "one take")
             beats = [{**beat, "prompt": body} for beat, body in zip(beats, bodies, strict=True)]
-        encoded = [encoded_prompt(sections, beat["prompt"]) for beat in beats]
+        # Recorded as encoded: without reference assets, take_condition turns each beat into detailed_description.
+        texts = [beat["prompt"] for beat in beats]
+        encoded = [
+            encoded_prompt(sections, text)
+            for text in (texts if refs or not sections else reference_prompts(texts))
+        ]
 
         refpack = prepare_set(refs, video_vae) if refs else None
         take_model = guided(model, text_encoder, [beat.get("negative") for beat in beats], options)
