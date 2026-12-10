@@ -8,11 +8,13 @@ extension ShotPlan {
     private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
     private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
 
-    func promptTiming(for shot: Shot) throws -> (beatFrames: [Int], windowSeconds: Double) {
+    /// Beat lengths, the window length, and the hand-over: how far into each later beat the window before still
+    /// reaches, which under the lead hand-off owns the sound there, so the prompt writer keeps lines out of it.
+    func promptTiming(for shot: Shot) throws -> (beatFrames: [Int], windowSeconds: Double, handOverSeconds: Double) {
         guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError) }
         let framesPerSecond = Double(FrameGrid.fps)
         guard recipe(for: shot) == .longTake
-        else { return ([shot.frameCount], Double(shot.frameCount) / framesPerSecond) }
+        else { return ([shot.frameCount], Double(shot.frameCount) / framesPerSecond, Self.windowOverlap) }
 
         // Match MMH3LongTake: the cap rounds down to the H3 grid, and the window rounds up
         // to a multiple of five video latents.
@@ -25,7 +27,8 @@ extension ShotPlan {
             if window > capLatents { continue }
             let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
             if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) {
-                return (beats, Double(window) * 17 / 5 / framesPerSecond)
+                let handOver = Self.handOverSeconds(beats, latents: latents, window: window, overlap: overlap)
+                return (beats, Double(window) * 17 / 5 / framesPerSecond, handOver)
             }
         }
         throw StudioError.message("The saved timing settings cannot cover this duration. Shorten the shot.")
@@ -50,11 +53,47 @@ extension ShotPlan {
     /// earlier beat winning a tie. A staggered run can use the even or the cadence-snapped
     /// phase-zero layout. Admit a plan only when both give every beat exactly one window.
     static func windowsCoverBeats(_ beatFrames: [Int], latents: Int, window: Int, overlap: Int) -> Bool {
-        let stride = window - overlap, last = latents - window
-        guard stride > 0, last > 0 else { return false }
-        let count = 1 + (last + stride - 1) / stride
-        guard count == beatFrames.count else { return false }
+        guard let layouts = windowLayouts(count: beatFrames.count, latents: latents, window: window, overlap: overlap)
+        else { return false }
         let cuts = latentCuts(for: beatFrames, latents: latents)
+        for starts in layouts {
+            for (beat, start) in starts.enumerated() {
+                let end = start + window
+                let shared = min(end, cuts[beat + 1]) - max(start, cuts[beat])
+                for other in beatFrames.indices where other != beat {
+                    let competitor = min(end, cuts[other + 1]) - max(start, cuts[other])
+                    if competitor >= shared { return false }
+                }
+            }
+        }
+        return true
+    }
+
+    /// The furthest decoded frame past a beat cut that the window before covers, in seconds, rounded up to a tenth
+    /// and never under the overlap setting. A staggered inner window starts up to the largest stagger phase later
+    /// than planned (H3 Forge max_stagger_phase), so its end moves as far.
+    static func handOverSeconds(_ beatFrames: [Int], latents: Int, window: Int, overlap: Int) -> Double {
+        guard let layouts = windowLayouts(count: beatFrames.count, latents: latents, window: window, overlap: overlap)
+        else { return windowOverlap }
+        let phase = max(0, min(overlap, window - overlap - 1))
+        let cuts = latentCuts(for: beatFrames, latents: latents)
+        var reach = 0
+        for starts in layouts {
+            for index in starts.indices.dropLast() {
+                let end = starts[index] + window + (index > 0 ? phase : 0)
+                reach = max(reach, decodedFrame(end) - decodedFrame(cuts[index + 1]))
+            }
+        }
+        return max(windowOverlap, (Double(reach) / Double(FrameGrid.fps) * 10).rounded(.up) / 10)
+    }
+
+    /// H3Forge's window starts for the even spread and for the cadence-snapped phase-zero plan, or nil when
+    /// `count` windows of this size cannot cover the take.
+    private static func windowLayouts(count beats: Int, latents: Int, window: Int, overlap: Int) -> [[Int]]? {
+        let stride = window - overlap, last = latents - window
+        guard stride > 0, last > 0 else { return nil }
+        let count = 1 + (last + stride - 1) / stride
+        guard count == beats else { return nil }
         let even = (0 ..< count).map { Int((Double($0 * last) / Double(count - 1)).rounded(.toNearestOrEven)) }
         var snapped = [0]
         for i in 1 ..< count - 1 {
@@ -67,17 +106,11 @@ extension ShotPlan {
             snapped.append(firstGrid <= lastGrid ? min(lastGrid, max(firstGrid, grid)) : candidate)
         }
         snapped.append(last)
-        for starts in [even, snapped] {
-            for (beat, start) in starts.enumerated() {
-                let end = start + window
-                let shared = min(end, cuts[beat + 1]) - max(start, cuts[beat])
-                for other in beatFrames.indices where other != beat {
-                    let competitor = min(end, cuts[other + 1]) - max(start, cuts[other])
-                    if competitor >= shared { return false }
-                }
-            }
-        }
-        return true
+        return [even, snapped]
+    }
+
+    private static func decodedFrame(_ latent: Int) -> Int {
+        latent / 5 * 17 + [0, 1, 5, 9, 13][latent % 5]
     }
 
     private static func latentCuts(for beats: [Int], latents: Int) -> [Int] {

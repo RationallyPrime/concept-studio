@@ -114,9 +114,9 @@ class SkillInSystemPrompt(unittest.TestCase):
             "Write 3 shots (relay)",
         ):
             self.assertIn(part, message)
-        self.assertNotIn("Overlap:", message)
+        self.assertNotIn("Hand-over:", message)
         plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "")
-        self.assertIn("- Overlap: 2 seconds", plain)
+        self.assertIn("- Hand-over: the first 2 seconds", plain)
         self.assertNotIn("Explicit", plain)
         self.assertIn(writer.DIALOGUE[True], plain)
         self.assertIn("about 300 in each shot", plain)
@@ -173,6 +173,20 @@ class OverlapFromTheGraph(unittest.TestCase):
         self.assertEqual(read({"1": flat}), 4.0)
         self.assertEqual(read({"1": long_take("one take")}), 2.0)
         self.assertEqual(read(None), 2.0)
+
+    def test_the_hand_over_reaches_the_window_end_plus_the_stagger(self):
+        reach = load_writer().hand_over_reach
+        # Two 220-latent windows over a 1,433-frame take: the first ends at frame 748, the beat cut is at 715.
+        self.assertAlmostEqual(
+            reach({"starts": [0, 202], "window": 220, "frame_cuts": [0, 715, 1433]}, 14), 33 / 24
+        )
+        # An inner window that stagger starts up to 14 latents later ends that much later too.
+        plan = {
+            "starts": [0, 100, 205, 307],
+            "window": 120,
+            "frame_cuts": [0, 362, 723, 1088, 1450],
+        }
+        self.assertAlmostEqual(reach(plan, 14), (795 - 723) / 24)
 
     def test_the_resolved_options_overlap_wins_then_the_graph_context(self):
         writer = load_writer()

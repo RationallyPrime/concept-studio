@@ -117,7 +117,8 @@ extension CockpitComfyClientTests {
         let message = try #require(await model.scene)
         let timing = try plan.promptTiming(for: shot)
         #expect(message.hasPrefix("Window count: \(count)\n"))
-        #expect(message.contains("Overlap: \(ShotPlan.windowOverlap) seconds where neighbouring windows meet."))
+        let handOver = "Hand-over: the first \(timing.handOverSeconds) seconds of every beat after the first"
+        #expect(message.contains(handOver))
         for (index, frames) in timing.beatFrames.enumerated() {
             let expected = "Window \(index + 1): \(timing.windowSeconds) seconds, "
                 + "action beat \(Double(frames) / Double(FrameGrid.fps)) seconds."

@@ -487,6 +487,16 @@ extension ShotPlanTests {
         #expect(take.request.reviewedPrompt == "The reader turns.")
     }
 
+    @Test func handOverCoversTheStaggeredReachOfTheWindowBefore() {
+        // 1,161 frames in five 90-latent windows: a staggered fourth window can end at frame 1,008, while the
+        // fifth beat starts at frame 927, so the window before owns at least 3.375 s of that beat.
+        let beats = (0 ..< 5).map { (1161 * ($0 + 1)) / 5 - (1161 * $0) / 5 }
+        #expect(ShotPlan.windowsCoverBeats(beats, latents: 342, window: 90, overlap: 21))
+        let handOver = ShotPlan.handOverSeconds(beats, latents: 342, window: 90, overlap: 21)
+        #expect(handOver >= 3.375)
+        #expect(handOver > ShotPlan.windowOverlap)
+    }
+
     @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() {
         #expect(!ShotPlan.windowsCoverBeats(Array(repeating: 66, count: 6), latents: 117, window: 40, overlap: 21))
     }
