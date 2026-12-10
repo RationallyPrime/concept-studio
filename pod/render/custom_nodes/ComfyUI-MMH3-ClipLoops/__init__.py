@@ -57,7 +57,7 @@ from .frames import (
 )
 from .frozen import frozen_sample
 from .gpt_image import MMH3GPTImage
-from .models import MMH3Models, models_of, owned
+from .models import MMH3Models, models_of, owned, with_bridge
 from .production import (
     StudioInterpolatePlacement,
     StudioLoadTake,
@@ -1104,6 +1104,7 @@ class MMH3GenerateTakes:
     ):
         notes = []
         text_encoder, video_vae, audio_vae = models_of(models, text_encoder, video_vae, audio_vae)
+        options = with_bridge(options, models)
         width, height = owned(options, "width", width), owned(options, "height", height)
         frames_per_shot = owned(options, "frames_per_shot", frames_per_shot)
         base_seed, crf = owned(options, "seed", base_seed), owned(options, "crf", crf)
@@ -2000,6 +2001,7 @@ class MMH3EnhanceTakes:
         reference=False,
     ):
         text_encoder, video_vae, audio_vae = models_of(models, text_encoder, video_vae, audio_vae)
+        options = with_bridge(options, models)
         suffix, crf = owned(options, "enhancement_suffix", suffix), owned(options, "crf", crf)
         return enhance_run(
             run,

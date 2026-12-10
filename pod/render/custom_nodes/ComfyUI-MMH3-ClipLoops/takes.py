@@ -19,6 +19,8 @@ from comfy_extras.nodes_minimax_h3 import (
     video_latent_t,
 )
 
+from . import bridge
+
 FPS = 24
 FRAMES_PER_CYCLE, LATENTS_PER_CYCLE = 17, 5
 
@@ -293,6 +295,8 @@ def take_condition(
             raise RuntimeError(
                 f"The take was planned for {frames} frames but H3 allocated {frame_count}."
             )
+    # The bridge (MMH3 • Models) works on the encoded text, before the guides attach their frames.
+    positive = bridge.apply(positive, options.get("semantic_bridge"))
     for frame, image in guides:
         positive = MiniMaxH3AddGuide.execute(positive, latent, frame, vae=vae, image=image)[0]
     if options.get("offload_text_encoder", False):

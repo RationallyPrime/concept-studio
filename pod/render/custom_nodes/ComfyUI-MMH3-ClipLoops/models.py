@@ -3,7 +3,12 @@
 ComfyUI's own loaders do the loading; their choices are read from them, so this node lists what they list.
 """
 
+import os
+
+import folder_paths
 import nodes
+
+from . import bridge
 
 LOADERS = {"unet": "UNETLoader", "clip": "CLIPLoader", "vae": "VAELoader"}
 
@@ -23,6 +28,20 @@ def choices(kind, name):
         if name in (spec.get(section) or {}):
             return spec[section][name]
     return ([],)
+
+
+# Semantic bridges live in models/semantic_bridge, where the kit's model library syncs them.
+folder_paths.add_model_folder_path(
+    bridge.FOLDER, os.path.join(folder_paths.models_dir, bridge.FOLDER)
+)
+NO_BRIDGE = "None"
+
+
+def bridges():
+    try:
+        return [NO_BRIDGE, *folder_paths.get_filename_list(bridge.FOLDER)]
+    except Exception:
+        return [NO_BRIDGE]
 
 
 def run_loader(kind, **values):
@@ -53,6 +72,12 @@ def models_of(models, text_encoder, video_vae, audio_vae):
         video_vae if video_vae is not None else models.get("video_vae"),
         audio_vae if audio_vae is not None else models.get("audio_vae"),
     )
+
+
+def with_bridge(options, models):
+    """Options carrying the semantic bridge MMH3 • Models chose, so the take records it and every encoding uses it."""
+    chosen = (models or {}).get("semantic_bridge")
+    return {**(options or {}), "semantic_bridge": chosen} if chosen else options
 
 
 class MMH3Models:
@@ -94,7 +119,35 @@ class MMH3Models:
                 else (["default"], {}),
                 "video_vae": spec("vae", "vae_name", "video", tooltip="The H3 video VAE."),
                 "audio_vae": spec("vae", "vae_name", "audio", tooltip="The H3 audio VAE."),
-            }
+            },
+            "optional": {
+                "semantic_bridge": (
+                    bridges(),
+                    {
+                        "default": NO_BRIDGE,
+                        "tooltip": "A small adapter that nudges the encoded prompt of every beat toward what it "
+                        "describes (models/semantic_bridge). Only text tokens change; picture tokens stay as encoded.",
+                    },
+                ),
+                "bridge_strength": (
+                    "FLOAT",
+                    {
+                        "default": 0.10,
+                        "min": 0.0,
+                        "max": 1.0,
+                        "step": 0.01,
+                        "tooltip": "How far the prompt moves toward the bridge's version; the releases suggest "
+                        "0.10 to 0.15.",
+                    },
+                ),
+                "bridge_magnitude": (
+                    list(bridge.MAGNITUDES),
+                    {
+                        "default": "per_token",
+                        "tooltip": "How the bridge's output is rescaled to the prompt's.",
+                    },
+                ),
+            },
         }
 
     RETURN_TYPES = ("MODEL", "MMH3_MODELS")
@@ -107,7 +160,17 @@ class MMH3Models:
     )
 
     def load(
-        self, unet_name, weight_dtype, clip_name, clip_type, clip_device, video_vae, audio_vae
+        self,
+        unet_name,
+        weight_dtype,
+        clip_name,
+        clip_type,
+        clip_device,
+        video_vae,
+        audio_vae,
+        semantic_bridge=NO_BRIDGE,
+        bridge_strength=0.10,
+        bridge_magnitude="per_token",
     ):
         model = run_loader("unet", unet_name=unet_name, weight_dtype=weight_dtype)
         device = (
@@ -120,5 +183,12 @@ class MMH3Models:
                 "text_encoder": text_encoder,
                 "video_vae": run_loader("vae", vae_name=video_vae),
                 "audio_vae": run_loader("vae", vae_name=audio_vae),
+                "semantic_bridge": None
+                if semantic_bridge in (None, NO_BRIDGE)
+                else bridge.spec(
+                    folder_paths.get_full_path_or_raise(bridge.FOLDER, semantic_bridge),
+                    bridge_strength,
+                    bridge_magnitude,
+                ),
             },
         )
