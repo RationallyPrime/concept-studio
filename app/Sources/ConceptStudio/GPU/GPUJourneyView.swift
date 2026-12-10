@@ -249,7 +249,7 @@ struct GPUJourneyView: View {
         }
         .padding(.top, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     // MARK: Monitor
@@ -301,7 +301,7 @@ struct GPUJourneyView: View {
         }
         .padding(.top, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private var monitorPicker: some View {

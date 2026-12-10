@@ -89,7 +89,7 @@ struct NewSceneSheet: View {
             }.controlSize(.large)
         }
         .padding(.horizontal, 30).padding(.vertical, 24).frame(width: 720, height: 590)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .interactiveDismissDisabled(session.busy)
         .onAppear { loadChoices() }
         .onDisappear {

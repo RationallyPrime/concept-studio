@@ -431,7 +431,7 @@ private extension ReferenceAssetSheet {
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     func toggleSample(_ id: String) {

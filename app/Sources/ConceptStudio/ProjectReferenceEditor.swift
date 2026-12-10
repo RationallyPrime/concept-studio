@@ -213,7 +213,7 @@ struct ProjectReferenceEditor: View {
             }
         }
         .padding(16)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private var needsCompanionAudio: Bool {

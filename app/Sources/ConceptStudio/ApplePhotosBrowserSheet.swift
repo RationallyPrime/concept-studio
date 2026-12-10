@@ -24,7 +24,7 @@ struct ApplePhotosBrowserSheet: View {
             Divider()
             footerBar
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .frame(minWidth: 780, idealWidth: 880, minHeight: 540, idealHeight: 600)
         .onChange(of: fallbackPickerItems) { _, items in
             guard !items.isEmpty else { return }

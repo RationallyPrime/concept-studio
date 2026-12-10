@@ -82,7 +82,7 @@ private struct SceneEditView: View {
                 .padding(.horizontal, 24).padding(.vertical, 16)
             }
         }
-        .background(InstantPrint.ground)
+        .instantPrintGround()
         .task(id: revision) { await reload() }
         .onChange(of: session.compute.jobs.records.filter {
             if case let .productionFinish(sceneID, _) = $0.request { return sceneID == scene.id }

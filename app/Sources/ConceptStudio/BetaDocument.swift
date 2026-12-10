@@ -74,7 +74,7 @@ private struct BetaDocumentReader: View {
             }.padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(minWidth: 340, idealWidth: 560, minHeight: 240, idealHeight: 490)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 
     private var document: BetaDocument {

@@ -50,7 +50,7 @@ struct BeforeYouStartSheet: View {
             }.padding(.horizontal, 24).padding(.vertical, 14)
         }
         .frame(minWidth: 360, idealWidth: 570, minHeight: 300, idealHeight: 540)
-        .background(InstantPrint.ground)
+        .instantPrintGround()
     }
 }
 

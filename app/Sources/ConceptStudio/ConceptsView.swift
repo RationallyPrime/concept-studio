@@ -89,7 +89,7 @@ struct ConceptsView: View {
                 .help("Save these concepts and open \(session.nextStep?.title ?? "the next step") (⌘↩)")
                 .disabled(session.project == nil || concepts.isEmpty || session.busy || session.editing)
             }.padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(InstantPrint.ground)
+                .instantPrintGround()
         }
         .sheet(item: $editor) { ConceptEditor(session: session, existing: $0.existing) }
         .sheet(item: $referenceAssetSelection) { ReferenceAssetSheet(session: session, concept: $0.concept) }
