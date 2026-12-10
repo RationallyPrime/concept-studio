@@ -1,6 +1,6 @@
 # H3Forge Pipe Timeline Prompt Guide (T2VA / Ref2VA)
 
-Use this guide for `H3 Forge — Pipe Timeline Prompt` or `H3 Forge — Reference Pipe Timeline Prompt` together with `H3 Forge — Timeline Context Windows` or `H3 Forge — Chained A/V Context Windows`. It covers a single prompt across windows as well as multiple independently encoded prompt beats. Clip length does not decide whether to split a prompt.
+Use this guide for `H3 Forge — Pipe Timeline Prompt` or `H3 Forge — Reference Pipe Timeline Prompt` together with `H3 Forge — Timeline Context Windows` or `H3 Forge — Chained A/V Context Windows`. It covers independently encoded prompt beats, one per window. Clip length decides the window count: H3 is trained on 4–15 s outputs, so no window is longer than 15 s, and a clip longer than that gets several windows with one beat each, even for one continuous action.
 
 The native structures remain in `base-en.txt` and `ref-en.txt`. Forge's `global_prompt`, `segment_durations`, and `delimiter` are node settings, not MiniMax prose fields. Native MiniMax Hub/API prompts do not interpret these settings or segment separators. Preserve native special tokens such as `<|cutoff|>` and `<|lyrics_start|>`.
 
@@ -52,13 +52,13 @@ For the 226-frame example with weights `2,3,4.4`, the actual decoded cuts are `0
 
 ## 4. Match beats to windows
 
-Use one segment for a single continuous action unless the user wants a change in conditioning. A long take does not automatically need pipes. Both prompt nodes accept a single segment; the reference node has no arbitrary eight-segment ceiling.
+Use one segment for a single continuous action only when the clip fits one window of at most 15 s. A longer clip needs one segment per window (below), with the shared opening in `global_prompt` so every encoding starts with the same tokens. Both prompt nodes accept a single segment; the reference node has no arbitrary eight-segment ceiling.
 
 Several deliberate action, composition, or scene beats on a windowed clip need one segment per window. Under `blend` each window carries the prompt of the beat it mostly covers, fixed from the first step's plan (§1.5). With more or fewer segments than windows, some window reads the wrong beat: dialogue lands by window instead of by beat, lines go missing, and one prompt telling a several-beat story over several windows replays the story in every window. Take the window count from the plan, write that many beats, and set `segment_durations` so each beat falls inside its window; leave it empty for equal slices. Keep cuts and dialogue away from the overlaps the plan reports. Done when the context plan logs one beat per window (`prompt_windows=1x1,2x1,3x1,…`) and `prompt_frame_cuts` matches the intended beat boundaries.
 
-On a clip that fits one window, beats are not tied to windows: every beat but the largest is a rescued short beat that owns its interval outright (§1.6). Keep enough representable duration for each beat and enough real time for its actions or dialogue.
+On a clip of at most 15 s that fits one window, beats are not tied to windows: every beat but the largest is a rescued short beat that owns its interval outright (§1.6). Keep enough representable duration for each beat and enough real time for its actions or dialogue.
 
-Window size is a workflow setting, not prompt text. `H3 Forge — Timeline Context Windows` sizes it from the clip: the fewest windows under `max_window_seconds` (default 15.5 s, the top of H3's trained range), spread evenly, so a 20-second clip gets two windows of about 80 latents and a 60-second clip five of about 100. It allocates the text-to-video latent itself, or plans from a connected latent for I2VA/FL2VA/Ref2VA. The older `H3 Forge — Chained A/V Context Windows` still takes `window_frames` and `overlap_frames` by hand; its `25/8` default is a 3.5-second window and a poor choice for anything long. Stagger applies to multi-segment timelines under `blend` and is off under `exclusive`, whose ownership boundaries are fixed.
+Window size is a workflow setting, not prompt text. `H3 Forge — Timeline Context Windows` sizes it from the clip: the fewest windows under `max_window_seconds` (default 15.5 s, which is 362 frames, the top of H3's trained range; never raise it), spread evenly, so a 20-second clip gets two windows of about 80 latents and a 60-second clip five of about 100. It allocates the text-to-video latent itself, or plans from a connected latent for I2VA/FL2VA/Ref2VA. The older `H3 Forge — Chained A/V Context Windows` still takes `window_frames` and `overlap_frames` by hand; its `25/8` default is a 3.5-second window and a poor choice for anything long. Stagger applies to multi-segment timelines under `blend` and is off under `exclusive`, whose ownership boundaries are fixed.
 
 ## 5. Identity and shared context
 
@@ -87,9 +87,9 @@ Each window is evaluated with its assigned beat's complete text, its slice of th
 - **Nothing appears from nowhere.** What the incoming beat opens with must already be present at the end of the outgoing beat, and nothing present there may vanish. New things enter by moving in during a beat from somewhere they already were. Keep shared geometry consistent and leave room in the framing for later action: if a creature will surface beside a boat, the framing must already hold that space.
 - **Camera.** A moving camera works when its position and movement continue through the hand-off. Do not restart the same push-in in every segment. A locked camera is one option, not a requirement.
 - **Geometry.** Clear frame geometry helps: "left of frame, beside the boat" is more specific than "beyond it". Frame proportions can help too, but they are not required syntax and do not guarantee consistency.
-- **No resets.** Do not put a complete scene reset into every segment, and do not freeze everything at every seam as a substitute for continuity.
+- **No resets.** The shared opening repeats who is there and what they look like, never where they are or what they do. Do not put a complete scene reset into every segment, and do not freeze everything at every seam as a substitute for continuity.
 
-One complete prompt across all windows is also valid for a single continuous action, which needs no pipes. Several beats need one per window (§4).
+A take longer than 15 s always has several windows, and each needs its own beat (§4), even for a single continuous action: one prompt across several windows replays the story in every window (§12). The shared opening (`global_prompt`, or the same pasted block at the start of every beat) is the same in every window; the beats differ only after it.
 
 ## 7. Soundscape and music
 
