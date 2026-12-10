@@ -40,7 +40,7 @@ struct ShotStagingSourceTests {
         #expect(request.branches == [.manualPrompts, endpoint.branch])
         #expect(request.controls[address.fieldID] == .string("key.png"))
         #expect(request.graph[other == .first ? "88" : "90"] == nil)
-        // Complete requests captured on d31ba56 before the Staging change (re-pinned for the bf16 model). Only the unordered branch set is sorted.
+        // Complete requests captured on d31ba56 before the Staging change. Only the unordered branch set is sorted. Only the unordered branch set is sorted.
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         object["branches"] = request.branches.map(\.rawValue).sorted()
         let expected = endpoint == .first
