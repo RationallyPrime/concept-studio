@@ -203,6 +203,19 @@ TABLE = [
 ]
 
 
+def test_the_model_sees_no_alias_or_placeholder_name():
+    picture = {
+        "alias": "",
+        "role": "reference",
+        "name": "Picture input 1",
+        "labels": ["<Picture 2>"],
+    }
+    rows = json.loads(load_writer().reference_message([*TABLE, picture]).split("\n", 1)[1])
+    assert rows[0]["known_as"] == "Xaden flight leathers"
+    assert "alias" not in rows[0] and "Leathers" not in json.dumps(rows)
+    assert "known_as" not in rows[1] and "Picture input" not in json.dumps(rows)
+
+
 @pytest.mark.parametrize(
     ("reply", "error"),
     [

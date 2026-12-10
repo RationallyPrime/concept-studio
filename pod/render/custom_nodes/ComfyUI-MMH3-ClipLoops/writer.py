@@ -635,7 +635,7 @@ it.
 
 REFERENCE_FIELDS = ("subject_definitions", "summary", "retention_analysis")
 BEAT_FIELDS = ("detailed_description", "overall_soundscape", "non_diegetic_music")
-REFERENCE_RULES = """Use the reference table's exact angle-bracket labels in all fields. Use <Picture N> directly for visual assets, including characters and outfits. Each definition names its asset's role and the pictures that show it. Use the supplied description, or the role and name alone when the description is empty. Summarize the shot's action and reference relationships in original concise prose. Adapt each default retention line to what remains or changes in the shot. For one take, write one set of three sections for the continuous shot across all its beats. For a relay, write a separate set for each shot. Use positive, concrete wording. The shot body is the detailed_description; it uses the same numbered labels."""
+REFERENCE_RULES = """Use the reference table's exact angle-bracket labels in all fields. Use <Picture N> directly for visual assets, including characters and outfits. Each definition says which pictures show the reference and what it is, in the words of its supplied description; with no description, say only what kind of reference it is (a person, an outfit, an item, a location). Never write a table row's role number, name or file name, such as "Outfit 1", "Picture input 1" or a name with underscores, in any field: they are bookkeeping, not text for the video model. Summarize the shot's action and reference relationships in original concise prose. Adapt each default retention line to what remains or changes in the shot. For one take, write one set of three sections for the continuous shot across all its beats. For a relay, write a separate set for each shot. Use positive, concrete wording. The shot body is the detailed_description; it uses the same numbered labels."""
 SECTION_FIELD = re.compile(
     r"^(" + "|".join((*REFERENCE_FIELDS, *BEAT_FIELDS)) + r"):[ \t]*", re.MULTILINE
 )
@@ -691,7 +691,21 @@ def reference_reply(continuity, table):
 
 
 def reference_message(table):
-    return "Reference table:\n" + json.dumps(table, ensure_ascii=False, indent=2)
+    """The table as the model sees it: labels, kind, a name to match the scene's words against, description and
+    retention. Aliases, file names and the placeholder names of plain pictures stay out, since the model copied them
+    into the definitions ("are Outfit 1, xaden_flight_leathers:", "is Picture input 1,", take E, 10 Dec)."""
+    rows = [
+        {
+            "labels": row["labels"],
+            "kind": row["role"],
+            # Kept so the scene's own words ("Xaden's leathers") can be matched; never written into the prompt.
+            **({"known_as": row["name"]} if row["role"] != "reference" and row.get("name") else {}),
+            "description": row.get("description") or "",
+            "default_retention": row.get("default_retention") or "",
+        }
+        for row in table
+    ]
+    return "Reference table:\n" + json.dumps(rows, ensure_ascii=False, indent=2)
 
 
 UNLABELLED = "whatever this picture shows"
