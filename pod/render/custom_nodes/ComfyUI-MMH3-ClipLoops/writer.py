@@ -1562,6 +1562,16 @@ class MMH3ShotPromptWriter:
                     f"H3 Image mode writes 1 to {MAX_IMAGE_PROMPTS} prompts; shots is {shots}."
                 )
             ref2va, refmod_text = False, ""
+            if not any(slot is not None for slot in slots) and references.get("pictures"):
+                # Pictures connected through MMH3 • References, labelled from its table, unless the writer's own
+                # reference sockets are linked.
+                named = [row for row in table if row["role"] == "reference"]
+                slots, labels = [], []
+                for n, batch in enumerate(references["pictures"]):
+                    label = (named[n].get("description") if n < len(named) else "") or UNLABELLED
+                    for index in range(batch.shape[0]):
+                        slots.append(batch[index : index + 1])
+                        labels.append(label)
             pictures, picture_lines = image_pictures(labels, slots)
         else:
             view = graph_view(graph_context, prompt, continuity)
