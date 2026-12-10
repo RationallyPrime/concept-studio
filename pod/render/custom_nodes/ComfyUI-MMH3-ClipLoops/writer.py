@@ -1188,6 +1188,10 @@ def reference_prompts_for(shots, specs, refs, continuity):
                 "A reference beat needs detailed_description, overall_soundscape and non_diegetic_music, in order."
             )
         check_labels(body, table)
+    supplied = shots.get("reference_sections") or ""
+    if supplied:
+        # Sections written elsewhere (the app writes its own): used as written, and no model is called here.
+        return bodies, [supplied] if continuity == "one take" else [supplied] * len(bodies)
     draft = shots.get("draft") or {}
     blocks = draft.get("reference_blocks") or {}
     offsets = [spec["index"] - max(1, shots["first_shot"]) for spec in specs]

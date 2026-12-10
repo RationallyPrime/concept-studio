@@ -406,6 +406,12 @@ class MMH3References:
                     )
                     for n in range(1, PICTURE_SLOTS + 1)
                 },
+                # Socket only, kept so graphs that set them (the app's) still load. RefMods now load as text-addressed
+                # references, so the bridge settings no longer apply.
+                "refmod_strength": ("FLOAT", {"forceInput": True}),
+                "refmod_copies": ("INT", {"forceInput": True}),
+                "refmod_retention": ("FLOAT", {"forceInput": True}),
+                "refmods_per_beat": ("STRING", {"forceInput": True}),
             },
         }
 
@@ -483,6 +489,21 @@ class MMH3References:
         ]
         if frames:
             lines.append(f"Scene {' and '.join(frames)} set here.")
+        ignored = [
+            name
+            for name, default in (
+                ("refmod_strength", 1),
+                ("refmod_copies", 1),
+                ("refmod_retention", 1),
+                ("refmods_per_beat", ""),
+            )
+            if inputs.get(name) not in (None, default)
+            and str(inputs.get(name)).strip() != str(default)
+        ]
+        if ignored:
+            lines.append(
+                f"Ignored {', '.join(ignored)}: RefMods load as text-addressed references now."
+            )
         preview = "\n".join(lines) or "No references picked."
         bundle = {
             "set": references,

@@ -269,6 +269,15 @@ class MMH3ShotPrompts:
                         "tooltip": "Set by the cockpit: the draft already in the boxes.",
                     },
                 ),
+                # Socket only: the cockpit writes the sections itself. The app sends its own, which are then used as
+                # written and no model is called on the pod.
+                "reference_sections": (
+                    "STRING",
+                    {
+                        "forceInput": True,
+                        "tooltip": "Reference sections written elsewhere; when set, Generate uses them as written.",
+                    },
+                ),
             },
         }
 
@@ -296,6 +305,7 @@ class MMH3ShotPrompts:
         negative="",
         draft=None,
         draft_applied="",
+        reference_sections="",
         **inputs,
     ):
         entries = [entry or {} for entry in self.entries(shots_json)]
@@ -373,6 +383,7 @@ class MMH3ShotPrompts:
                     "prompt_set": prompt_set,
                     "first_shot": first_shot,
                     "draft": draft,
+                    "reference_sections": (reference_sections or "").strip(),
                 },
                 "\n\n".join(preview) or "(no shot prompts yet)",
             ),

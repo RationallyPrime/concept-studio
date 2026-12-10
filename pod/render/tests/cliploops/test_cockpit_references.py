@@ -245,6 +245,21 @@ def test_manual_shot_keeps_dialogue_soundscape_music_and_only_substitutes_aliase
     assert sections == [SECTIONS]
     assert stitch.call_args.args == ([expected], TABLE, ["asset"])
 
+    # Sections written elsewhere (the app sends its own) are used as written, and no model is called.
+    supplied = cockpit.MMH3ShotPrompts().compose(
+        1,
+        "",
+        sound,
+        score,
+        json.dumps([{"text": text}]),
+        reference_sections="  <Picture 1> is the outfit.  ",
+    )["result"][0]
+    stitch.reset_mock()
+    assert writer.reference_prompts_for(
+        supplied, supplied["shots"], {"table": TABLE, "revision": ["asset"]}, "relay"
+    ) == ([expected], ["<Picture 1> is the outfit."])
+    stitch.assert_not_called()
+
     encode = mock.Mock(return_value=("positive", "latent", "report"))
     monkeypatch.setattr(
         refs,
