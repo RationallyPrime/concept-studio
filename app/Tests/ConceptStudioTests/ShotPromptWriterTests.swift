@@ -7,11 +7,13 @@ import Testing
 actor ShotPromptModelStub: ModelClient {
     nonisolated let requestedModel = "shot-prompt-model"
     let prompts: [String]?
+    let opening: String
     let wait: Duration
     private(set) var scene: String?
 
-    init(_ prompts: [String]?, wait: Duration = .zero) {
+    init(_ prompts: [String]?, opening: String = "Live-action, cinematic,", wait: Duration = .zero) {
         self.prompts = prompts
+        self.opening = opening
         self.wait = wait
     }
 
@@ -20,13 +22,15 @@ actor ShotPromptModelStub: ModelClient {
         onPartialText: (@Sendable (String) async -> Void)?
     ) async throws -> ModelReply {
         #expect(instructions.contains("integrated_multimodal_description:"))
-        #expect(instructions.contains("repeat the previous beat's closing sentence word for word"))
+        #expect(instructions.contains("Repeat the previous beat's closing sentence word for word"))
         #expect(output.name == "ShotPrompts")
         if case let .text(text) = messages.first?.content.first { scene = text }
         if wait > .zero { try await Task.sleep(for: wait) }
         guard let prompts else { throw URLError(.notConnectedToInternet) }
         return ModelReply(
-            text: JSONValue.object(["prompts": .array(prompts.map(JSONValue.string))]).pythonDumps(),
+            text: JSONValue.object([
+                "opening": .string(opening), "prompts": .array(prompts.map(JSONValue.string)),
+            ]).pythonDumps(),
             servedModel: requestedModel
         )
     }

@@ -93,6 +93,7 @@ class SkillInSystemPrompt(unittest.TestCase):
                 system = writer.system_prompt(continuity, ref2va)
                 self.assertTrue(system.startswith(writer.skill_text(continuity, ref2va)))
                 self.assertIn("=== shot 1 ===", system)
+                self.assertIn("=== opening ===", system)
                 self.assertEqual("=== reference_sections ===" in system, ref2va)
                 task = system[len(writer.skill_text(continuity, ref2va)) :]
                 self.assertNotIn("{", task)
@@ -113,11 +114,95 @@ class SkillInSystemPrompt(unittest.TestCase):
             "Write 3 shots (relay)",
         ):
             self.assertIn(part, message)
+        self.assertNotIn("Hand-over:", message)
         plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "")
+        self.assertIn("- Hand-over: the first 2 seconds", plain)
         self.assertNotIn("Explicit", plain)
         self.assertIn(writer.DIALOGUE[True], plain)
         self.assertIn("about 300 in each shot", plain)
         self.assertNotIn("{", plain)
+
+
+class OpeningPastedOnEveryShot(unittest.TestCase):
+    REPLY = """=== opening ===
+Live-action, cinematic, a tall woman with short red hair in a grey wool coat.
+=== soundscape ===
+Rain on a tin roof.
+=== music ===
+N/A
+=== shot 1 ===
+She walks to the door. She is at frame right, reaching for the handle.
+=== shot 2 ===
+She is at frame right, reaching for the handle. She opens it.
+"""
+
+    def test_every_shot_opens_with_the_same_text(self):
+        sections = load_writer().parse(self.REPLY, 2, opening=True)
+        opening = "Live-action, cinematic, a tall woman with short red hair in a grey wool coat."
+        self.assertEqual(
+            sections["shot 1"],
+            f"{opening} She walks to the door. She is at frame right, reaching for the handle.",
+        )
+        self.assertEqual(
+            sections["shot 2"],
+            f"{opening} She is at frame right, reaching for the handle. She opens it.",
+        )
+
+    def test_a_reply_without_an_opening_is_refused(self):
+        reply = self.REPLY.split("=== soundscape ===", 1)[1]
+        with self.assertRaisesRegex(ValueError, "no opening"):
+            load_writer().parse("=== soundscape ===" + reply, 2, opening=True)
+
+    def test_still_prompts_have_no_opening(self):
+        sections = load_writer().parse("=== shot 1 ===\nA red door.\n=== aspect 1 ===\n3:4", 1)
+        self.assertEqual(sections["shot 1"], "A red door.")
+
+
+class OverlapFromTheGraph(unittest.TestCase):
+    def test_reads_the_long_take_overlap_in_either_prompt_form(self):
+        read = load_writer().overlap_in_graph
+        nested = {
+            "class_type": "MMH3LongTake",
+            "inputs": {"continuity": {"continuity": "one take", "overlap_seconds": 3.0}},
+        }
+        flat = {
+            "class_type": "MMH3LongTake",
+            "inputs": {"continuity": "one take", "continuity.overlap_seconds": 4.0},
+        }
+        self.assertEqual(read({"1": nested}), 3.0)
+        self.assertEqual(read({"1": flat}), 4.0)
+        self.assertEqual(read({"1": long_take("one take")}), 2.0)
+        self.assertEqual(read(None), 2.0)
+
+    def test_the_hand_over_reaches_the_window_end_plus_the_stagger(self):
+        reach = load_writer().hand_over_reach
+        # Two 220-latent windows over a 1,433-frame take: the first ends at frame 748, the beat cut is at 715.
+        self.assertAlmostEqual(
+            reach({"starts": [0, 202], "window": 220, "frame_cuts": [0, 715, 1433]}, 14), 33 / 24
+        )
+        # An inner window that stagger starts up to 14 latents later ends that much later too.
+        plan = {
+            "starts": [0, 100, 205, 307],
+            "window": 120,
+            "frame_cuts": [0, 362, 723, 1088, 1450],
+        }
+        self.assertAlmostEqual(reach(plan, 14), (795 - 723) / 24)
+
+    def test_the_resolved_options_overlap_wins_then_the_graph_context(self):
+        writer = load_writer()
+        linked = {
+            "1": {
+                "class_type": "MMH3LongTake",
+                "inputs": {"continuity": {"overlap_seconds": ["9", 0]}},
+            }
+        }
+        self.assertEqual(
+            writer.run_overlap({"take": {"overlap_seconds": 5.0}}, {"overlap": 3.0}, linked), 5.0
+        )
+        self.assertEqual(writer.run_overlap({}, {"overlap": 3.0}, linked), 3.0)
+        self.assertEqual(writer.run_overlap(None, None, linked), 2.0)
+        view = writer.graph_view(json.dumps({"continuity": "one take", "overlap": 4.5}), None)
+        self.assertEqual(view["overlap"], 4.5)
 
 
 def long_take(continuity):
@@ -194,7 +279,7 @@ class ContinuityFromTheGraph(unittest.TestCase):
         )
         self.assertIn("loaded = load(path, quantization)", source)
         self.assertNotIn("loaded = refmod_lines", source)
-        self.assertIn("picture_lines, refmod_text)", source)
+        self.assertIn("picture_lines, refmod_text,", source)
 
     def test_an_ambiguous_context_asks_for_a_choice_and_takes_an_explicit_one(self):
         view = load_writer().graph_view

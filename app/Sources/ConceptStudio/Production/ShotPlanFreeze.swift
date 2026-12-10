@@ -38,7 +38,8 @@ extension ProductionProject {
             let input = ShotPromptWriter.Input(
                 scene: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
                 beatFrames: timing.beatFrames,
-                windowSeconds: timing.windowSeconds
+                windowSeconds: timing.windowSeconds,
+                handOverSeconds: timing.handOverSeconds
             )
             writtenPrompts = try await writePrompts?(input)
         } catch {

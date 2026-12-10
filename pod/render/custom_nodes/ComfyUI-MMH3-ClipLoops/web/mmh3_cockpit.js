@@ -595,6 +595,8 @@ function writerContext(node) {
   // Several Long takes that disagree: no telling which one this writer feeds, so say so and let the writer ask.
   const takes = nearestActive(node, "MMH3LongTake").map((n) => ({
     continuity: widget(n, "continuity")?.value === "one take" ? "one take" : "relay",
+    // The overlap sets where a later beat's line may start, so changing it must rewrite the prompts.
+    overlap: Number(widgetEnding(n, "overlap_seconds")?.value),
     take_references: (n.inputs ?? []).some((i) => /^reference_\d+$/.test(i.name) && i.link != null),
   }));
   const take = takes[0];
@@ -623,6 +625,7 @@ function writerContext(node) {
   return JSON.stringify({
     continuity: take ? take.continuity : "relay",
     take_references: take ? take.take_references : null,
+    ...(Number.isFinite(take?.overlap) ? { overlap: take.overlap } : {}),
     refmods,
   });
 }

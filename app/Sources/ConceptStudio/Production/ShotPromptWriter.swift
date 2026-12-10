@@ -13,13 +13,19 @@ enum ShotPromptWriter {
         let scene: String
         let beatFrames: [Int]
         let windowSeconds: Double
+        var handOverSeconds = ShotPlan.windowOverlap
 
         var message: String {
             let lengths = beatFrames.enumerated().map { index, frames in
                 let beatSeconds = Double(frames) / Double(FrameGrid.fps)
                 return "- Window \(index + 1): \(windowSeconds) seconds, action beat \(beatSeconds) seconds."
             }
-            return "Window count: \(beatFrames.count)\n" + lengths.joined(separator: "\n") + "\n\nScene:\n" + scene
+            // Under the lead hand-off the earlier window owns this much sound at the start of each later beat.
+            let overlap = beatFrames.count > 1
+                ? ["Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
+                    + "the beat before."] : []
+            return (["Window count: \(beatFrames.count)"] + lengths + overlap).joined(separator: "\n")
+                + "\n\nScene:\n" + scene
         }
     }
 
@@ -81,23 +87,31 @@ enum ShotPromptWriter {
                 if !prompt.hasPrefix(label) || prompt[..<end].dropFirst(label.count).allSatisfy(\.isWhitespace) {
                     return ["Write a nonempty integrated_multimodal_description field."]
                 }
-            } else if reply.prompts.contains(where: { audioField(in: $0) != nil }) {
+            } else if reply.opening.isBlank {
+                return ["Write the opening every window shares."]
+            } else if (reply.prompts + [reply.opening]).contains(where: { audioField(in: $0) != nil }) {
                 return ["Return action beats with shared audio left to the take."]
             }
             return []
         }
-        return reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let prompts = reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard count > 1 else { return prompts }
+        // Every window opens with the same tokens because the opening is written once and pasted, not repeated.
+        let opening = reply.output.opening.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prompts.map { opening + " " + $0 }
     }
 
     private struct Reply: Decodable {
+        let opening: String
         let prompts: [String]
 
         static let schema: JSONValue = .object([
             "type": .string("object"),
             "properties": .object([
+                "opening": .object(["type": .string("string")]),
                 "prompts": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
             ]),
-            "required": .array([.string("prompts")]),
+            "required": .array([.string("opening"), .string("prompts")]),
             "additionalProperties": .bool(false),
         ])
     }
