@@ -7,7 +7,25 @@ env:
   # Tool versions come from mise.toml; mise's own version and Xcode's (swift job) are pinned here.
   MISE_VERSION: 2026.12.4
 jobs:
+  # A pull request runs only the jobs whose files it touches; a push to main runs all of them.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      python: ${{ steps.areas.outputs.python }}
+      swift: ${{ steps.areas.outputs.swift }}
+      pod: ${{ steps.areas.outputs.pod }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: areas
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: .github/scripts/changed-areas.sh "$BASE" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -26,6 +44,8 @@ jobs:
 
   swift:
     name: swift (app/)
+    needs: changes
+    if: needs.changes.outputs.swift == 'true'
     runs-on: macos-26
     timeout-minutes: 25
     defaults:
@@ -56,6 +76,8 @@ jobs:
 
   pod:
     name: pod (${{ matrix.tree }})
+    needs: changes
+    if: needs.changes.outputs.pod == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
