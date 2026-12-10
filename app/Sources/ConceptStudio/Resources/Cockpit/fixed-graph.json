@@ -78,7 +78,7 @@
     "41": {
       "class_type": "MMH3Models",
       "inputs": {
-        "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "unet_name": "minimax_h3_fl2va_pruned_bf16.safetensors",
         "weight_dtype": "default",
         "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
         "clip_type": "minimax",

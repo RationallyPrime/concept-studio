@@ -44,8 +44,8 @@ struct ShotStagingSourceTests {
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         object["branches"] = request.branches.map(\.rawValue).sorted()
         let expected = endpoint == .first
-            ? "663809350c645c4c5881496d7e57c7b7b05454254c085798130d3d5fa5de13de"
-            : "d0501d78517520d9ee57ea23de01f376d22070cccbbf5693e72e2fd05e6900ee"
+            ? "feb2582aa921bd0023e4be9aad931b1b8f0c547d2c1aa13290ab52ce7792f799"
+            : "fff7222558bcbebe1dd3b32339fc7f997c1ecd4df680cb741540159fd673e0f9"
         #expect(try sha256(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) == expected)
         try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
