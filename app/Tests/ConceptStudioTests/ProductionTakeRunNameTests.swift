@@ -110,8 +110,10 @@ extension CockpitComfyClientTests {
         let inputs = try #require(nodes["35"]?.objectValue?["inputs"]?.objectValue)
         #expect(!inputs.keys.contains { $0.hasPrefix("text_") })
         let boxes = try JSONValue(parsing: #require(inputs["shots_json"]?.stringValue)).arrayValue
-        #expect(boxes?.compactMap { $0.objectValue?["text"]?.stringValue } == beats)
-        #expect(try f.read(take).submittedPrompt == beats.joined(separator: "\n\n"))
+        // The opening is written once and pasted, so every window starts with the same text.
+        let windows = beats.map { model.opening + " " + $0 }
+        #expect(boxes?.compactMap { $0.objectValue?["text"]?.stringValue } == windows)
+        #expect(try f.read(take).submittedPrompt == windows.joined(separator: "\n\n"))
         let message = try #require(await model.scene)
         let timing = try plan.promptTiming(for: shot)
         #expect(message.hasPrefix("Window count: \(count)\n"))

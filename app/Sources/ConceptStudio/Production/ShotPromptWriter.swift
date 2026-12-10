@@ -81,23 +81,31 @@ enum ShotPromptWriter {
                 if !prompt.hasPrefix(label) || prompt[..<end].dropFirst(label.count).allSatisfy(\.isWhitespace) {
                     return ["Write a nonempty integrated_multimodal_description field."]
                 }
-            } else if reply.prompts.contains(where: { audioField(in: $0) != nil }) {
+            } else if reply.opening.isBlank {
+                return ["Write the opening every window shares."]
+            } else if (reply.prompts + [reply.opening]).contains(where: { audioField(in: $0) != nil }) {
                 return ["Return action beats with shared audio left to the take."]
             }
             return []
         }
-        return reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let prompts = reply.output.prompts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard count > 1 else { return prompts }
+        // Every window opens with the same tokens because the opening is written once and pasted, not repeated.
+        let opening = reply.output.opening.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prompts.map { opening + " " + $0 }
     }
 
     private struct Reply: Decodable {
+        let opening: String
         let prompts: [String]
 
         static let schema: JSONValue = .object([
             "type": .string("object"),
             "properties": .object([
+                "opening": .object(["type": .string("string")]),
                 "prompts": .object(["type": .string("array"), "items": .object(["type": .string("string")])]),
             ]),
-            "required": .array([.string("prompts")]),
+            "required": .array([.string("opening"), .string("prompts")]),
             "additionalProperties": .bool(false),
         ])
     }
