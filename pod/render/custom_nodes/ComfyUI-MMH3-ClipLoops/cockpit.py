@@ -312,7 +312,7 @@ class MMH3ShotPrompts:
         fresh = None
         if draft and draft.get("id") and draft["id"] != draft_applied:
             # A new draft: its texts go in the boxes this run, and the frontend writes them there for good.
-            start = max(1, first_shot)
+            start = draft.get("first_shot", max(1, first_shot))
             entries += [{}] * (start - 1 + len(draft.get("shots", [])) - len(entries))
             for offset, text in enumerate(draft.get("shots", [])):
                 entries[start - 1 + offset] = {**entries[start - 1 + offset], "text": text}
@@ -1164,6 +1164,12 @@ class MMH3LongTake(io.ComfyNode):
     """How shots continue: relay chains separate generations through each shot's last frame; one take samples
     the selected shots as the beats of one latent, one H3Forge context window per beat. A one take can also carry
     reference images, such as a location's set plates, which every window sees."""
+
+    @classmethod
+    def fingerprint_inputs(cls, window_per_beat=False, **kwargs):
+        # The per-beat writer can depend on the run's saved beats. Reread the
+        # manifest each queue; the writer caches replies by the resolved brief.
+        return float("nan") if window_per_beat else False
 
     @classmethod
     def define_schema(cls):

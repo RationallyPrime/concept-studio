@@ -88,6 +88,7 @@ from .runs import (
     save_frame,
     saved_indices,
     shot_stem,
+    take_start,
     timestamp,
     timing_line,
     write_json,
@@ -1479,20 +1480,13 @@ class MMH3GenerateTakes:
     ):
         """The selected shots as the beats of one take, saved under the first beat's number."""
         specs, covered = shots["shots"], covering(manifest)
-        old, rerolls = None, 0
-        if action == "reroll last":
-            if not manifest["clips"]:
-                raise ValueError("There is no saved take to reroll.")
-            key = saved_indices(manifest)[-1]
-            old = manifest["clips"][str(key)]
-            if "take" not in old:
-                raise ValueError(
-                    f"Shot {key} was relayed, not a long take; set Long take to relay to reroll it."
-                )
-            first, last = old["take"]["covers"]
-        else:
-            first = shots["first_shot"] or next_clip(manifest)
-            last = first + shot_count_of(options, specs, first) - 1
+        first, old = take_start(manifest, shots["first_shot"], action)
+        rerolls = 0
+        last = (
+            old["take"]["covers"][1]
+            if old is not None
+            else first + shot_count_of(options, specs, first) - 1
+        )
         if len(specs) < last:
             raise ValueError(f"Shot {last} needs a prompt, but there are only {len(specs)}.")
         beats = specs[first - 1 : last]

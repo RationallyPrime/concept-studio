@@ -85,8 +85,8 @@ def plan_beat_windows(
             for start in range(_LATENT_CADENCE)
         )
     lower, upper = [0], [0]
-    for index, (left, cut, right) in enumerate(zip(cuts, cuts[1:], cuts[2:], strict=False), 1):
-        lower.append(max(left + 1, cut - overlap))
+    for index, (cut, right) in enumerate(pairwise(cuts[1:]), 1):
+        lower.append(max(index, cut - overlap))
         upper.append(min(cut, right - overlap - 1))
         if lower[-1] > upper[-1]:
             raise ValueError(
@@ -117,7 +117,21 @@ def plan_beat_windows(
         for index, cut in enumerate(cuts[1:-1], 1):
             limit = bisect_right(frames, frames[starts[-1]] + max_frames) - 1 - overlap
             preferred = cut - overlap // 2 + shift
-            starts.append(max(lower[index], min(preferred, upper[index], limit)))
+            if layouts:
+                limit = min(limit, layouts[0][index][0] + max_shift)
+            start = max(starts[-1] + 1, lower[index], min(preferred, upper[index], limit))
+            if start > min(upper[index], limit):
+                # A phase can run out of room in a tight layout. Keep the
+                # earlier phase rather than crossing the cap or an anchor.
+                if layouts:
+                    break
+                raise ValueError(
+                    f"Beat {index}'s window would exceed the {max_frames}-frame maximum. "
+                    "Shorten this beat or split it into two beats."
+                )
+            starts.append(start)
+        if len(starts) != len(cuts) - 1:
+            continue
         bounds = tuple(
             zip(starts, [start + overlap for start in starts[1:]] + [total], strict=True)
         )

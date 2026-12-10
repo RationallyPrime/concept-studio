@@ -97,6 +97,22 @@ def next_clip(manifest):
     return max(covering(manifest), default=0) + 1
 
 
+def take_start(manifest, first_shot, action):
+    """First beat and, for a reroll, the saved take that supplies the last beat."""
+    if action != "reroll last":
+        return first_shot or next_clip(manifest), None
+    saved = saved_indices(manifest)
+    if not saved:
+        raise ValueError("There is no saved take to reroll.")
+    index = saved[-1]
+    record = manifest["clips"][str(index)]
+    if "take" not in record:
+        raise ValueError(
+            f"Shot {index} was relayed, not a long take; set Long take to relay to reroll it."
+        )
+    return record["take"]["covers"][0], record
+
+
 def has_clips(directory):
     return directory.is_dir() and (
         bool(read_manifest(directory)["clips"])

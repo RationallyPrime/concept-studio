@@ -340,7 +340,7 @@ REFMOD_LINES = """RefMods loaded for this run (the video model sees them; the te
 {lines}"""
 
 SETTINGS = """Settings for this run:
-- Shots: {shots}, of about {seconds:g} seconds each ({continuity}).
+- Shots: {shots}{duration} ({continuity}).
 - Words: about {words} in each shot.
 - Dialogue: {dialogue}
 {overlap}{explicit}{pictures}
@@ -399,7 +399,7 @@ def run_message(
                 hand_over += f"- Hand-over: no spoken line starts before these local times in each beat: {zones}.\n"
     return SETTINGS.format(
         shots=shots,
-        seconds=seconds,
+        duration="" if isinstance(overlap, list) else f", of about {seconds:g} seconds each",
         continuity=continuity,
         words=max(60, min(300, round(seconds * 12))),
         dialogue=DIALOGUE[write_dialogue],
@@ -578,10 +578,15 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
         if take is not None
         else graph is not None or api_take.get("window_per_beat") is True
     ):
-        return hand_over_seconds(shots, seconds, {**(take or {}), "overlap_seconds": overlap}), ()
+        return (
+            hand_over_seconds(shots, seconds, {**(take or {}), "overlap_seconds": overlap}),
+            (),
+            None,
+        )
 
     from . import takes
     from .cockpit import MMH3ShotPrompts, seconds_to_frames
+    from .runs import folder_name, read_manifest, run_base, run_path, take_start
 
     dynamic = api_take.get("continuity")
     api_settings = (
@@ -596,7 +601,9 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
         "window_per_beat": True,
         "overlap_seconds": overlap,
     }
-    overrides = (graph or {}).get("seconds")
+    graph = graph or {}
+    overrides = graph.get("seconds")
+    first = graph.get("first_shot")
     if not isinstance(overrides, list):
         shot_prompts = nodes_of(prompt, "MMH3ShotPrompts")
         overrides = []
@@ -604,15 +611,33 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
             inputs = shot_prompts[0]
             raw, first = inputs.get("shots_json"), inputs.get("first_shot")
             entries = MMH3ShotPrompts.entries(raw) if isinstance(raw, str) else []
-            start = max(0, first - 1) if isinstance(first, int) else 0
-            overrides = [float((entry or {}).get("seconds") or 0) for entry in entries[start:]]
-    overrides = [seconds_or_none(value) for value in overrides[:shots]]
+            overrides = [float((entry or {}).get("seconds") or 0) for entry in entries]
+    runs = nodes_of(prompt, "MMH3Run")
+    run_inputs = runs[0] if len(runs) == 1 else {}
+    draft = (options or {}).get("draft", graph.get("draft", run_inputs.get("draft", False)))
+    action = graph.get("action") or next(
+        (node["action"] for node in nodes_of(prompt, "MMH3GenerateTakes") if "action" in node),
+        "generate",
+    )
+    explicit_first = first if isinstance(first, int) else 1
+    manifest = {"clips": {}}
+    if not explicit_first or action == "reroll last":
+        run = graph.get("run")
+        if options and options.get("run_base"):
+            run = folder_name(options["run_base"], options.get("run_number", 0), draft)
+        elif not run and isinstance(run_inputs.get("run_name"), str):
+            base = run_base(
+                run_inputs["run_name"],
+                *(run_inputs.get(key, "") for key in ("project", "scene", "shot")),
+            )
+            run = folder_name(base, run_inputs.get("run_number", 0), draft)
+        if run:
+            manifest = read_manifest(run_path(run))
+    first, saved = take_start(manifest, explicit_first, action)
+    if saved is not None:
+        shots = saved["take"]["covers"][1] - first + 1
+    overrides = [seconds_or_none(value) for value in overrides[first - 1 : first - 1 + shots]]
     overrides.extend([None] * (shots - len(overrides)))
-    draft = (options or {}).get("draft")
-    if draft is None:
-        draft = (graph or {}).get("draft")
-    if draft is None:
-        draft = any(inputs.get("draft") is True for inputs in nodes_of(prompt, "MMH3Run"))
     frames, lengths = takes.take_timing(
         overrides, (options or {}).get("frames_per_shot") or seconds_to_frames(seconds), draft
     )
@@ -628,7 +653,7 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
         hand_over_end = math.ceil(end * 5 / 3) / 40
         reach = max(0, hand_over_end - cut / takes.FPS)
         zones.append(math.ceil(reach * 10 - 1e-9) / 10)
-    return zones, lengths
+    return zones, lengths, first
 
 
 def overlap_in_graph(prompt):
@@ -820,7 +845,9 @@ def remember(key, reply):
         WRITTEN.pop(next(iter(WRITTEN)))
 
 
-def make_draft(shots, soundscape, music, reference_sections, reference_blocks=None):
+def make_draft(
+    shots, soundscape, music, reference_sections, reference_blocks=None, first_shot=None
+):
     """Fill editable boxes once and carry writer sections internally while the inputs still match."""
     draft = {
         "shots": list(shots),
@@ -829,6 +856,8 @@ def make_draft(shots, soundscape, music, reference_sections, reference_blocks=No
         "reference_sections": reference_sections,
         "reference_blocks": reference_blocks,
     }
+    if first_shot is not None:
+        draft["first_shot"] = first_shot
     draft["id"] = hashlib.sha256(json.dumps(draft, sort_keys=True).encode()).hexdigest()[:16]
     return draft
 
@@ -1288,7 +1317,8 @@ def reference_prompts_for(shots, specs, refs, continuity):
         check_labels(body, table)
     draft = shots.get("draft") or {}
     blocks = draft.get("reference_blocks") or {}
-    offsets = [spec["index"] - max(1, shots["first_shot"]) for spec in specs]
+    first = draft.get("first_shot", max(1, shots["first_shot"]))
+    offsets = [spec["index"] - first for spec in specs]
     can_reuse = (
         blocks.get("continuity") == continuity
         and blocks.get("table") == table
@@ -1631,6 +1661,7 @@ class MMH3ShotPromptWriter:
         references = references or {}
         table = references.get("table", [])
         revision = references.get("revision", [])
+        first = None
         if start_frame is None:
             start_frame = references.get("start_frame")
         if end_frame is None:
@@ -1656,6 +1687,11 @@ class MMH3ShotPromptWriter:
             view = graph_view(graph_context, prompt, continuity)
             if continuity == AUTO:
                 continuity = view["continuity"]
+            hand_over, beat_seconds, first = writer_timing(
+                shots, seconds, continuity, options, view, prompt
+            )
+            if beat_seconds:
+                shots = len(beat_seconds)
             ref2va = bool(table) or (
                 continuity == "one take"
                 and any(slot is not None for slot in slots)
@@ -1719,9 +1755,6 @@ class MMH3ShotPromptWriter:
             system = system_prompt(
                 continuity, ref2va, bool(refmod_text), reference_table=bool(table)
             )
-            hand_over, beat_seconds = writer_timing(
-                shots, seconds, continuity, options, view, prompt
-            )
             user = run_message(
                 scene,
                 shots,
@@ -1769,7 +1802,7 @@ class MMH3ShotPromptWriter:
                 seed=text_seed,
                 mode=mode,
             )
-            return self.outputs(image, sections, shots)
+            return self.outputs(image, sections, shots, first)
         run, finish = writer_backend(
             backend,
             openrouter_model,
@@ -1848,10 +1881,10 @@ class MMH3ShotPromptWriter:
             telemetry.record(
                 "mmh3.writer.run", f"{served} model wrote the run", started=began, **info
             )
-        return self.outputs(image, sections, shots)
+        return self.outputs(image, sections, shots, first)
 
     @staticmethod
-    def outputs(image, sections, shots):
+    def outputs(image, sections, shots, first_shot=None):
         texts = [
             sections.get(f"shot {n}", "") if n <= shots else "" for n in range(1, MAX_SHOTS + 1)
         ]
@@ -1881,6 +1914,11 @@ class MMH3ShotPromptWriter:
             references_text,
             "",
             make_draft(
-                texts[:shots], soundscape, music, references_text, sections.get("reference_blocks")
+                texts[:shots],
+                soundscape,
+                music,
+                references_text,
+                sections.get("reference_blocks"),
+                first_shot,
             ),
         )

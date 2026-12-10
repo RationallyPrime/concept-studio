@@ -224,11 +224,11 @@ function setupShotPrompts(node) {
   };
   const lastSaved = () => status?.last_clip ?? 0;
   const firstToGenerate = () => widget(node, "first_shot").value || lastSaved() + 1;
-  node.mmh3BeatSeconds = () => {
-    const first = firstToGenerate() - 1;
-    const count = shotCount();
-    return Array.from({ length: count }, (_, i) => Number(entries[first + i]?.seconds) || 0);
-  };
+  node.mmh3BeatTiming = () => ({
+    first_shot: widget(node, "first_shot")?.value,
+    last_clip: lastSaved(),
+    seconds: entries.map((entry) => Number(entry?.seconds) || 0),
+  });
   const shotCount = () => {
     const count = widget(activeLongTake(), "shot_count")?.value;
     if (count) return count;
@@ -644,6 +644,8 @@ function writerContext(node) {
   if (ambiguous) return JSON.stringify({ ambiguous: true, refmods });
   const perBeat = take?.continuity === "one take" && take.window_per_beat;
   const prompts = perBeat ? nearestActive(node, "MMH3ShotPrompts") : [];
+  const run = perBeat ? nearestActive(node, "MMH3Run")[0] : null;
+  const generate = perBeat ? nearestActive(node, "MMH3GenerateTakes")[0] : null;
   return JSON.stringify({
     continuity: take ? take.continuity : "relay",
     take_references: take ? take.take_references : null,
@@ -652,8 +654,10 @@ function writerContext(node) {
       beat_timing: {
         max_window_seconds: take.max_window_seconds,
         stagger: take.stagger,
-        draft: widget(nearestActive(node, "MMH3Run")[0], "draft")?.value === true,
-        seconds: prompts.length === 1 ? prompts[0].mmh3BeatSeconds?.() : undefined,
+        draft: widget(run, "draft")?.value === true,
+        run: run ? runFolder(run) : undefined,
+        action: widget(generate, "action")?.value,
+        ...(prompts.length === 1 ? prompts[0].mmh3BeatTiming?.() : {}),
       },
     } : {}),
     refmods,
