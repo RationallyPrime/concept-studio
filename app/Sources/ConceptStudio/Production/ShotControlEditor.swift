@@ -98,12 +98,11 @@ enum ShotFieldSection {
              ShotPlan.refineDenoise.fieldID: self = .speed
         case "49.preset.strength", "49.preset.shift_video", "49.preset.shift_audio",
              "49.preset.sigmas": self = .speedModifiers
-        case "192.labels": self = .references
         case "102.strength", "102.start_percent", "102.end_percent", "71.anchor_offset",
              "71.color_match", "71.color_match_strength": self = .blocking
-        case "49.preset.lora", "192.refmod_strength", "192.refmod_copies", "192.refmod_retention",
-             "192.refmods_per_beat", "140.latent_upscale.model", "140.pixel_upscale.dit", "140.pixel_upscale.vae",
-             "140.interpolation.model", "111.model":
+        case "35.refmods", "49.preset.lora", "192.labels", "192.refmod_strength", "192.refmod_copies",
+             "192.refmod_retention", "192.refmods_per_beat", "140.latent_upscale.model", "140.pixel_upscale.dit",
+             "140.pixel_upscale.vae", "140.interpolation.model", "111.model":
             self = .hidden
         default:
             switch id.prefix(while: { $0 != "." }) {

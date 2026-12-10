@@ -4,33 +4,18 @@ import ShotsMedia
 struct ReferenceVisualEstimate: Equatable, Sendable {
     let refPackWidth: Int
     let refPackTokens: Int
-    let refModWidth: Int
-    let refModTokens: Int
 }
 
 struct ReferenceBudgetSummary: Equatable, Sendable {
     static let h3Ceiling = H3ReferenceBudget.shared.h3AttentionTokenCeiling
-    static let defaultRefModCeiling = H3ReferenceBudget.shared.refmodMaxTokens
 
     let refPackVisualTokens: Int
-    let refModVisualTokens: Int
     /// Audio tokens in the RefPack, which encodes the whole clip.
     let audioTokens: Int
-    /// Audio tokens in the RefMod, which the encoder truncates to `refModMaxAudioSeconds`.
-    let refModAudioTokens: Int
-    let refModCeiling: Int
     let h3Ceiling: Int
 
     var refPackTotalTokens: Int {
         refPackVisualTokens + audioTokens
-    }
-
-    var refModTotalTokens: Int {
-        refModVisualTokens + refModAudioTokens
-    }
-
-    var exceedsRefModCeiling: Bool {
-        refModCeiling > 0 && refModTotalTokens > refModCeiling
     }
 
     var exceedsH3Ceiling: Bool {
@@ -73,16 +58,6 @@ enum ReferenceTokenCalculator {
         return resized(width: width, height: height, scale: scale)
     }
 
-    static func refModResizeShortEdge(
-        width: Int,
-        height: Int,
-        shortEdge: Int
-    ) -> (width: Int, height: Int) {
-        guard width > 0, height > 0 else { return (0, 0) }
-        let scale = min(1.0, Double(max(settings.minimumVaeEdge, shortEdge)) / Double(min(width, height)))
-        return resized(width: width, height: height, scale: scale)
-    }
-
     static func alignRefPackVideoFrames(
         frameCount: Int,
         fps: Double,
@@ -103,12 +78,11 @@ enum ReferenceTokenCalculator {
     static func estimateStill(
         width: Int,
         height: Int,
-        referenceMegapixels: Double = ConceptReferenceConfig.defaultReferenceMegapixels,
-        refModResolution: Int = ConceptReferenceConfig.defaultRefModResolution
+        referenceMegapixels: Double = ConceptReferenceConfig.defaultReferenceMegapixels
     ) -> ReferenceVisualEstimate {
         estimate(
-            width: width, height: height, referenceMegapixels: referenceMegapixels, refModResolution: refModResolution,
-            packFrames: 1, modFrames: 1, shortEdgeCap: settings.refpackShortEdgeCap
+            width: width, height: height, referenceMegapixels: referenceMegapixels,
+            packFrames: 1, shortEdgeCap: settings.refpackShortEdgeCap
         )
     }
 
@@ -118,19 +92,18 @@ enum ReferenceTokenCalculator {
         frameCount: Int,
         fps: Double = videoFPS,
         referenceMegapixels: Double = ConceptReferenceConfig.defaultReferenceMegapixels,
-        refModResolution: Int = ConceptReferenceConfig.defaultRefModResolution,
         policy: RefPackVideoFramePolicy = .padFinalFrame
     ) -> ReferenceVisualEstimate {
         let aligned = alignRefPackVideoFrames(frameCount: frameCount, fps: fps, policy: policy)
         return estimate(
-            width: width, height: height, referenceMegapixels: referenceMegapixels, refModResolution: refModResolution,
-            packFrames: latentFrames(aligned), modFrames: latentFrames(frameCount), shortEdgeCap: nil
+            width: width, height: height, referenceMegapixels: referenceMegapixels,
+            packFrames: latentFrames(aligned), shortEdgeCap: nil
         )
     }
 
     private static func estimate(
-        width: Int, height: Int, referenceMegapixels: Double, refModResolution: Int,
-        packFrames: Int, modFrames: Int, shortEdgeCap: Int?
+        width: Int, height: Int, referenceMegapixels: Double,
+        packFrames: Int, shortEdgeCap: Int?
     ) -> ReferenceVisualEstimate {
         let pack = refPackResizeArea(
             width: width,
@@ -138,14 +111,8 @@ enum ReferenceTokenCalculator {
             megapixels: referenceMegapixels,
             shortEdgeCap: shortEdgeCap
         )
-        let mod = refModResizeShortEdge(width: width, height: height, shortEdge: refModResolution)
-        func tokens(_ size: (width: Int, height: Int), frames: Int) -> Int {
-            frames * (size.width / settings.spatialMultiple) * (size.height / settings.spatialMultiple)
-        }
-        return ReferenceVisualEstimate(
-            refPackWidth: pack.width, refPackTokens: tokens(pack, frames: packFrames),
-            refModWidth: mod.width, refModTokens: tokens(mod, frames: modFrames)
-        )
+        let tokens = packFrames * (pack.width / settings.spatialMultiple) * (pack.height / settings.spatialMultiple)
+        return ReferenceVisualEstimate(refPackWidth: pack.width, refPackTokens: tokens)
     }
 
     static func estimateAudioTokens(durationSeconds: Double, maxSeconds: Double? = nil) -> Int {
@@ -158,21 +125,13 @@ enum ReferenceTokenCalculator {
     static func budgetSummary(
         estimates: [ReferenceVisualEstimate],
         audioDurationSeconds: Double?,
-        refModCeiling: Int = ReferenceBudgetSummary.defaultRefModCeiling,
         h3Ceiling: Int = ReferenceBudgetSummary.h3Ceiling
     ) -> ReferenceBudgetSummary {
         let rpVisual = estimates.reduce(0) { $0 + $1.refPackTokens }
-        let rmVisual = estimates.reduce(0) { $0 + $1.refModTokens }
         let audio = audioDurationSeconds.map { estimateAudioTokens(durationSeconds: $0) } ?? 0
-        let refModAudio = audioDurationSeconds.map {
-            estimateAudioTokens(durationSeconds: $0, maxSeconds: settings.refmodMaxAudioSeconds)
-        } ?? 0
         return ReferenceBudgetSummary(
             refPackVisualTokens: rpVisual,
-            refModVisualTokens: rmVisual,
             audioTokens: audio,
-            refModAudioTokens: refModAudio,
-            refModCeiling: refModCeiling,
             h3Ceiling: h3Ceiling
         )
     }

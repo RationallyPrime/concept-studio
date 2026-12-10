@@ -61,15 +61,15 @@ struct ShotPlanTests {
         #expect(request.controls["27.continuity.freenoise"]?.boolValue == true)
     }
 
-    @Test func manualBoxCarriesReviewedAlignmentAndTextRouteThroughNativeFieldParsing() throws {
+    @Test func manualBoxCarriesReviewedAlignmentThroughNativeFieldParsing() throws {
         var shot = shot(seconds: 10)
         let alignment = "How the reference pictures align with the target video."
         let text = alignment + "\n\nintegrated_multimodal_description: The reader turns.\n\noverall_soundscape: Rain."
         shot.prompt = ShotPrompt(text: text, sceneRevision: 0, writtenBy: "template")
-        let plan = ShotPlan(routes: [ShotRoute(slug: "reader", description: "Red coat.")])
+        let plan = ShotPlan()
         let request = try plan.request(for: shot, id: UUID(), seed: 12, inputs: [], graph: .bundled())
         #expect(request.reviewedPrompt == text)
-        #expect(request.beats.first?.text == alignment + "\nRed coat.\nThe reader turns.\n\noverall_soundscape: Rain.")
+        #expect(request.beats.first?.text == alignment + "\nThe reader turns.\n\noverall_soundscape: Rain.")
     }
 
     @MainActor @Test func writtenShotSurvivesReopeningAndBlockoutChangesUntilTheDraftIsRestored() async throws {
@@ -306,99 +306,75 @@ struct ShotPlanTests {
         }
     }
 
-    @Test func chosenReferenceBuildAndRetainedInputsSurviveAssetChanges() throws {
+    @Test func chosenRefPackBuildAndRetainedBundleSurviveAssetChanges() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         let asset = project.newAsset(name: "Rain room", role: .location)
         try project.storeAsset(asset)
-        let folder = ReferenceAssetCatalog.folder(inProject: root)
-        for version in ["v1", "v2"] {
-            let build = folder.appendingPathComponent(asset.slug).appendingPathComponent(version)
-            try FileManager.default.createDirectory(at: build, withIntermediateDirectories: true)
-            let file = build.appendingPathComponent("room.safetensors")
-            try Data(version.utf8).write(to: file)
-            let receipt = try ReferenceAssetReceipt(
-                slug: asset.slug, name: asset.name, role: asset.role, description: "Room at " + version,
-                artifacts: [.init(kind: .refmod, path: file.lastPathComponent, sha256: RunArtifacts.sha256(of: file))]
-            )
-            try JSONEncoder().encode(receipt).write(to: build.appendingPathComponent("receipt.json"))
-        }
-        var route = ShotRoute(slug: asset.slug, method: .reference, strength: 0.5, buildID: "v1")
-        let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
-        let shot = shot(seconds: 10)
-        let original = try ShotPlan(routes: [route])
-            .request(for: shot, id: UUID(), seed: 77, inputs: inputs, graph: .bundled())
-        #expect(original.controls["192.item_1"]?.stringValue == "refmod: room.safetensors")
-        #expect(original.controls["192.refmod_strength"]?.doubleValue == 0.5)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: asset.slug, name: asset.name, role: .location,
+            buildID: "v1", description: "Tall leaded windows wet with rain.", seedByte: 1
+        )
+        _ = try writeTestRefPackBuild(
+            in: root, slug: asset.slug, name: asset.name, role: .location,
+            buildID: "v2", description: "Dry paneled hall.", seedByte: 2
+        )
+        let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1")
         let scene = try project.createScene(named: "Room")
         var bound = scene
         bound.shots[0].referenceAssetSlugs = [asset.slug]
-        let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(
-            routes: [route]
-        ))
-        #expect(context.scene.shots[0].notes.description.contains("Room at v1"))
-        #expect(!context.scene.shots[0].notes.description.contains("Room at v2"))
-        #expect(context.references == nil)
-        let ref = try #require(inputs.first)
-        #expect(ref.sourceID == "\(asset.id)/v1")
-        #expect(try Data(contentsOf: root.appendingPathComponent(ref.retainedPath)) == Data("v1".utf8))
-        route.method = .text
-        route.description = "A room with rain against the windows."
-        let textContext = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(
-            routes: [route]
-        ))
-        #expect(textContext.scene.shots[0].referenceAssetSlugs.isEmpty)
-        #expect(textContext.scene.shots[0].notes.description.contains(route.description))
-        var stale = bound.shots[0]
-        stale.prompt = ShotPrompt(text: "Find <Picture 1>.", sceneRevision: bound.revision, writtenBy: "test")
-        #expect(project.routeIssues(
-            scene: bound,
-            shot: stale,
-            plan: .init(routes: [route]),
-            adapterFolder: { _ in throw CancellationError() }
+        let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(routes: [route]))
+        #expect(context.references?.groups.first?.description == "Tall leaded windows wet with rain.")
+        #expect(context.references?.groups.first?.tags == ["<Picture 1>"])
+
+        let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
+        let shot = shot(seconds: 10)
+        let original = try ShotPlan(routes: [route]).request(
+            for: shot, id: UUID(), seed: 77, inputs: inputs, graph: .bundled(), referenceMap: context.references
         )
-        .contains { $0.contains("<Picture 1>") })
-        let textInputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
-        #expect(textInputs.isEmpty)
-        let textRequest = try ShotPlan(routes: [route])
-            .request(for: shot, id: UUID(), seed: 77, inputs: textInputs, graph: .bundled())
-        #expect(textRequest.controls["192.item_1"]?.stringValue == "(none)")
-        #expect(textRequest.beats.allSatisfy { $0.text.contains(route.description) })
-        let source = folder.appendingPathComponent(asset.slug).appendingPathComponent("v1/room.safetensors")
+        let ref = try #require(inputs.first)
+        #expect(ref.role == "refpack" && ref.sourceID == "\(asset.id)/v1")
+        #expect(original.controls["192.item_1"]?.stringValue ==
+            "refpack: " + URL(fileURLWithPath: ref.retainedPath).lastPathComponent)
+        #expect(original.controls["35.reference_sections"]?.stringValue?.contains("Tall leaded windows wet with rain.")
+            == true)
+
+        // Tampering with the source RefPack bytes refuses a fresh freeze while retained bundle bytes stay intact.
+        let source = ReferenceAssetCatalog.folder(inProject: root)
+            .appendingPathComponent(asset.slug).appendingPathComponent("v1/refpack/\(asset.slug).safetensors")
         try Data("replacement".utf8).write(to: source)
-        route.method = .reference
         #expect(throws: StudioError.self) { try project.freezeRoutes(
             [route],
             adapterFolder: { _ in throw CancellationError() }
         ) }
     }
 
-    @Test func unapprovedBackdropBlocksOnlyTheParticipantPicture() throws {
+    @Test func unbuiltRefPackBlocksUntilBuiltThenSuppliesAutomaticReferenceSections() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         var actor = project.newAsset(name: "Reader", role: .character)
-        let picture = ProductionPicture(id: UUID(), name: "Bookshop", original: "original.jpg")
-        actor.pictures = [picture]
+        actor.description = "Slender reader with dark hair in a low bun."
         try project.storeAsset(actor)
-        try Data("original".utf8).write(to: root.appendingPathComponent(picture.original))
         let scene = try project.createScene(named: "Station")
-        let route = ShotRoute(slug: actor.slug, method: .reference, pictureID: picture.id)
+        let route = ShotRoute(slug: actor.slug, method: .refpack)
         let plan = ShotPlan(routes: [route])
         #expect(project.routeIssues(
             scene: scene,
             shot: scene.shots[0],
             plan: plan,
             adapterFolder: { _ in throw CancellationError() }
-        ).first?
-            .contains("backdrop") == true)
-        actor.pictures[0].approvedCut = "cut.png"
-        try Data("cut".utf8).write(to: root.appendingPathComponent("cut.png"))
-        try project.storeAsset(actor)
+        ).first?.contains("Build a RefPack") == true)
+
+        _ = try writeTestRefPackBuild(
+            in: root, slug: actor.slug, name: actor.name, role: .character,
+            buildID: "v1", description: actor.description, seedByte: 4
+        )
         let context = try project.renderContext(scene: scene, shot: scene.shots[0], plan: plan)
         let map = try #require(context.references)
         #expect(map.groups.first?.tags == ["<Picture 1>"])
+        #expect(map.groups.first?.description == actor.description)
         let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
             scene: context.scene,
             shotID: scene.shots[0].id,
@@ -408,19 +384,23 @@ struct ShotPlanTests {
         var renderedShot = scene.shots[0]
         renderedShot.prompt = prompt
         let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
-        let request = try plan.request(for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled())
+        let request = try plan.request(
+            for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: map
+        )
         #expect(request.controls["35.reference_sections"]?.stringValue?.contains("subject_definitions:") == true)
+        #expect(request.controls["35.reference_sections"]?.stringValue?.contains(actor.description) == true)
         #expect(request.reviewedPrompt == prompt.text)
         #expect(!request.beats[0].text.contains("subject_definitions:"))
         var editedPlan = plan
         let action = try #require(prompt.sections.first { $0.key == "detailed_description" }?.text)
         let edited = "The reader steps through the door."
         editedPlan.writtenShot = prompt.text.replacingOccurrences(of: action, with: edited)
-        let changed = try editedPlan.request(for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled())
+        let changed = try editedPlan.request(
+            for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: map
+        )
         #expect(changed.reviewedPrompt == editedPlan.writtenShot)
         #expect(changed.controls["35.reference_sections"] == request.controls["35.reference_sections"])
         #expect(changed.beats[0].text == request.beats[0].text.replacingOccurrences(of: action, with: edited))
-        #expect(try Data(contentsOf: root.appendingPathComponent(inputs[0].retainedPath)) == Data("cut".utf8))
     }
 }
 
@@ -458,20 +438,30 @@ extension ShotPlanTests {
         #expect(request.controls["27.shot_count"] == .int(4))
     }
 
-    @MainActor @Test func longTakeWriterSceneCarriesTextCastAndWardrobe() async throws {
+    @MainActor @Test func longTakeWriterSceneCarriesRefPackWardrobeAndReferenceSections() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Hall")
         scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 24)
         let shot = scene.shots[0]
-        let reader = project.newAsset(name: "The reader", role: .character)
-        let scarf = project.newAsset(name: "a grey scarf", role: .outfit)
+        var reader = project.newAsset(name: "The reader", role: .character)
+        reader.description = "Tall reader in a worn red wool coat."
+        var scarf = project.newAsset(name: "a grey scarf", role: .outfit)
+        scarf.description = "Hand-knitted grey wool scarf."
         try project.storeAsset(reader)
         try project.storeAsset(scarf)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: reader.slug, name: reader.name, role: .character,
+            buildID: "v1", description: reader.description, seedByte: 1
+        )
+        _ = try writeTestRefPackBuild(
+            in: root, slug: scarf.slug, name: scarf.name, role: .outfit,
+            buildID: "v1", description: scarf.description, seedByte: 2
+        )
         var plan = ShotPlan(writtenShot: "The reader turns.", routes: [
-            ShotRoute(slug: reader.slug, description: "Red coat."),
-            ShotRoute(slug: scarf.slug, description: "Knitted wool."),
+            ShotRoute(slug: reader.slug, method: .refpack, buildID: "v1"),
+            ShotRoute(slug: scarf.slug, method: .refpack, buildID: "v1"),
         ], requestedSeconds: 24)
         plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
         let model = ShotPromptModelStub(["Turns to the window.", "The reader sits."])
@@ -483,8 +473,11 @@ extension ShotPlanTests {
             adapterFolder: { _ in throw CancellationError() }
         )
         let message = try #require(await model.scene)
-        #expect(message.hasSuffix("Scene:\nRed coat.\nThe reader wears a grey scarf: Knitted wool.\nThe reader turns."))
+        #expect(message.hasSuffix("Scene:\n<Subject 1> wears the outfit in <Picture 2>.\nThe reader turns."))
         #expect(take.request.reviewedPrompt == "The reader turns.")
+        let sections = try #require(take.request.controls["35.reference_sections"]?.stringValue)
+        #expect(sections.contains(reader.description))
+        #expect(sections.contains(scarf.description))
     }
 
     @Test func handOverCoversTheStaggeredReachOfTheWindowBefore() {
@@ -542,19 +535,21 @@ extension ShotPlanTests {
 
 @Suite("Reference choice in the shot route editor")
 struct ShotRouteReferenceChoiceTests {
-    @Test func newRefModBuildDropsAnAdapterStrengthAboveOne() {
-        var route = ShotRoute(slug: "mara", method: .reference)
+    @Test func choosingARefPackBuildResetsAnyAdapterStrengthToOne() {
+        var route = ShotRoute(slug: "mara", method: .adapter)
         route.strength = 1.4
-        let chosen = route.choosing(.build("mara-refmod-2"))
-        #expect(chosen.buildID == "mara-refmod-2")
+        let chosen = route.choosingRefPack("mara-refpack-2")
+        #expect(chosen.method == .refpack)
+        #expect(chosen.buildID == "mara-refpack-2")
         #expect(chosen.strength == 1)
     }
 
-    @Test func reselectingTheSavedBuildKeepsItsValidStrength() {
-        var route = ShotRoute(slug: "mara", method: .reference)
-        route.buildID = "mara-refmod-1"
+    @Test func switchingRefPackBuildsUpdatesBuildIDAndKeepsNativeStrength() {
+        var route = ShotRoute(slug: "mara", method: .refpack)
+        route.buildID = "mara-refpack-1"
         route.strength = 0.7
-        #expect(route.choosing(.build("mara-refmod-1")).strength == 0.7)
-        #expect(route.choosing(.build("mara-refmod-2")).strength == 1)
+        let chosen = route.choosingRefPack("mara-refpack-2")
+        #expect(chosen.buildID == "mara-refpack-2")
+        #expect(chosen.strength == 1)
     }
 }

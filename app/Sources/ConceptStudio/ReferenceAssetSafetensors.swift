@@ -100,14 +100,17 @@ enum ReferenceAssetSafetensors {
             + "contains dialogue or music, or RefPacks will inject 'No dialogue.' and 'No music is requested.'"
 
     static func bundleInputs(
-        for assets: [ReferenceAssetRecord]
+        for assets: [ReferenceAssetRecord],
+        descriptions: [String: String] = [:]
     ) -> [SceneBundleEntryInput] {
         var result: [SceneBundleEntryInput] = []
         for asset in assets {
+            let override = descriptions[asset.slug]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let description = override.isEmpty ? asset.receipt.description : override
             if let visualURL = asset.artifactURL(for: .refpackVisual) {
                 result.append(SceneBundleEntryInput(
                     fileURL: visualURL, role: asset.receipt.role,
-                    sourceFile: "\(asset.slug).safetensors", slug: asset.slug, description: asset.receipt.description
+                    sourceFile: "\(asset.slug).safetensors", slug: asset.slug, description: description
                 ))
             }
             if let audioURL = asset.artifactURL(for: .refpackAudio) {
@@ -116,7 +119,7 @@ enum ReferenceAssetSafetensors {
                     role: .audio,
                     sourceFile: "\(asset.slug)-audio.safetensors",
                     slug: asset.slug,
-                    description: asset.receipt.description
+                    description: description
                 ))
             }
         }
@@ -322,6 +325,8 @@ private extension ReferenceAssetSafetensors {
                 "source_file": .string(group.pack.input.sourceFile ?? group.pack.input.fileURL.lastPathComponent),
                 "target": .string(group.pack.target),
             ]
+            let trimmedDescription = group.pack.input.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDescription.isEmpty { obj["description"] = .string(trimmedDescription) }
             if let subjectID = group.number.subjectID { obj["subject_id"] = .int(subjectID) }
             return .object(obj)
         }

@@ -1,28 +1,13 @@
+import ShotsMedia
 import SwiftUI
 
-enum ReferenceChoice: Hashable {
-    case picture(UUID), build(String), set(String)
-}
-
 extension ShotRoute {
-    /// Reference strength is not shown, so every newly chosen reference starts at full strength.
-    /// Choosing the build already in use keeps its saved strength when that strength is valid.
-    func choosing(_ choice: ReferenceChoice) -> ShotRoute {
+    /// RefPacks always run at native strength.
+    func choosingRefPack(_ buildID: String) -> ShotRoute {
         var updated = self
-        updated.setPath = nil
-        updated.buildID = nil
-        updated.pictureID = nil
-        switch choice {
-        case let .picture(id):
-            updated.pictureID = id
-            updated.strength = 1
-        case let .build(build):
-            if build != buildID || !(0 ... 1).contains(strength) { updated.strength = 1 }
-            updated.buildID = build
-        case let .set(path):
-            updated.setPath = path
-            updated.strength = 1
-        }
+        updated.method = .refpack
+        updated.buildID = buildID
+        updated.strength = 1
         return updated
     }
 }
@@ -34,8 +19,7 @@ struct ShotRouteEditor: View {
     let outfits: [ProductionAsset]
     @Binding var wornOutfit: String?
     @State private var checkpoints: [String: [String]] = [:]
-    @State private var builds: [String] = []
-    @State private var sets: [(path: String, name: String)] = []
+    @State private var builds: [ReferenceAssetRecord] = []
 
     private var asset: ProductionAsset? {
         project.assets.first { $0.slug == route.slug }
@@ -55,9 +39,8 @@ struct ShotRouteEditor: View {
                 }
             }
             switch route.method {
-            case .text: TextField("Description for the prompt", text: $route.description, axis: .vertical)
-            case .reference:
-                referencePicker
+            case .refpack:
+                refPackPicker
             case .adapter:
                 adapterSettings
             }
@@ -75,13 +58,10 @@ struct ShotRouteEditor: View {
             }.buttonStyle(.link)
         }
         .task(id: route.method) {
-            if route.method == .reference {
-                builds = project.referenceBuilds(slug: route.slug).map(\.buildDirectory.lastPathComponent)
-                sets = project.referenceSets().compactMap { set in
-                    guard let path = try? ComputeJobRequest.relative(set.url, within: project.directory) else {
-                        return nil
-                    }
-                    return (path, set.slug)
+            if route.method == .refpack {
+                builds = project.refPackBuilds(slug: route.slug)
+                if route.buildID == nil, let latest = builds.first {
+                    route = route.choosingRefPack(latest.buildDirectory.lastPathComponent)
                 }
             } else if route.method == .adapter, let id = asset?.adapterID,
                       let folder = try? session.adapterLibrary.resolve(id) {
@@ -93,7 +73,7 @@ struct ShotRouteEditor: View {
     private var methodPicker: some View {
         Picker("Method", selection: $route.method) {
             ForEach(ShotRoute.Method.allCases, id: \.self) { method in
-                Text(method.rawValue.capitalized).tag(method)
+                Text(method.title).tag(method)
             }
         }.pickerStyle(.segmented).labelsHidden()
     }
@@ -136,37 +116,25 @@ struct ShotRouteEditor: View {
         }
     }
 
-    private var referenceChoice: Binding<ReferenceChoice?> {
-        Binding(get: {
-            if let path = route.setPath { return .set(path) }
-            if let build = route.buildID { return .build(build) }
-            return asset?.pictures.first { $0.id == route.pictureID }.map { .picture($0.id) }
-        }, set: { choice in
-            if let choice { route = route.choosing(choice) }
-        })
-    }
-
-    private var referencePicker: some View {
-        field("Reference pack", help: ShotStepHelp.referencePack, selection: referenceChoice) {
-            Text("Choose a reference").tag(nil as ReferenceChoice?).disabled(true)
-            if let path = route.setPath, !sets.contains(where: { $0.path == path }) {
-                Text((path as NSString).lastPathComponent).tag(ReferenceChoice.set(path)).disabled(true)
-            } else if let build = route.buildID, !builds.contains(build) {
-                Text(build).tag(ReferenceChoice.build(build)).disabled(true)
-            }
-            if let pictures = asset?.pictures, !pictures.isEmpty {
-                Section("Pictures") {
-                    ForEach(pictures) { picture in Text(picture.name).tag(ReferenceChoice.picture(picture.id)) }
+    @ViewBuilder private var refPackPicker: some View {
+        let buildIDs = builds.map(\.buildDirectory.lastPathComponent)
+        if builds.isEmpty {
+            Text("No RefPack built yet. Open this asset in Cast & World to build one.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            field("RefPack", help: ShotStepHelp.referencePack, selection: Binding(
+                get: { route.buildID ?? buildIDs.first },
+                set: { selected in
+                    if let selected { route = route.choosingRefPack(selected) }
                 }
-            }
-            if !builds.isEmpty {
-                Section("Builds") {
-                    ForEach(builds, id: \.self) { Text($0).tag(ReferenceChoice.build($0)) }
+            )) {
+                if let current = route.buildID, !buildIDs.contains(current) {
+                    Text(current).tag(Optional(current)).disabled(true)
                 }
-            }
-            if !sets.isEmpty {
-                Section("Sets") {
-                    ForEach(sets, id: \.path) { set in Text(set.name).tag(ReferenceChoice.set(set.path)) }
+                ForEach(builds, id: \.buildDirectory) { record in
+                    let id = record.buildDirectory.lastPathComponent
+                    Text("\(id) (\(record.totalTokensRefPack) tok)").tag(Optional(id))
                 }
             }
         }

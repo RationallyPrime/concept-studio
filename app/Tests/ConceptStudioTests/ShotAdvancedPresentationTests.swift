@@ -35,12 +35,13 @@ extension ShotStepNavigationTests {
         #expect(record.request.controls["49.preset.refine_denoise"]?.doubleValue == 0.37)
         #expect(record.request.controls["300.feta_weight_per_frame"]?.doubleValue == 0.19)
         try project.saveTake(record, sceneID: scene.id)
-        if step == .cast { plan.routes = [ShotRoute(
-            slug: actor.slug,
-            method: .reference,
-            strength: 0.79,
-            buildID: "saved-build"
-        )] }
+        if step == .cast {
+            _ = try writeTestRefPackBuild(
+                in: directory, slug: actor.slug, name: actor.name, role: .character,
+                buildID: "saved-build", description: "Slender reader.", seedByte: 1
+            )
+            plan.routes = [ShotRoute(slug: actor.slug, method: .refpack, buildID: "saved-build")]
+        }
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         session.production = project
         session.openScene(scene.id)
@@ -87,7 +88,7 @@ extension ShotStepNavigationTests {
         }
     }
 
-    @Test(arguments: [ShotFieldSection.speed, .speedModifiers, .production, .references, .blocking])
+    @Test(arguments: [ShotFieldSection.speed, .speedModifiers, .production, .blocking])
     func expandedSettingsShowEveryApplicableEditor(_ section: ShotFieldSection) async throws {
         var plan = ShotPlan()
         plan.branches.insert(.controlVideo)
@@ -101,7 +102,6 @@ extension ShotStepNavigationTests {
         case .speed: ["Generation steps", "Generation sampler", "Generation scheduler", "Refine denoise"]
         case .speedModifiers: ["Speed LoRA strength", "Video sigma shift", "Audio sigma shift", "Manual sigmas"]
         case .production: ["Run notes"]
-        case .references: ["Reference labels"]
         case .blocking: [
                 "Control strength",
                 "Control start fraction",
@@ -216,8 +216,8 @@ extension ShotStepNavigationTests {
                 ShotStepHelp.wears,
                 ShotStepHelp.referencePack,
             ]
-            advancedHelp = [ShotStepHelp.referenceLabels]
-            advancedFields = ["Reference labels"]
+            advancedHelp = []
+            advancedFields = []
         case .staging:
             basicHelp = [
                 ShotStepHelp.frameSource,

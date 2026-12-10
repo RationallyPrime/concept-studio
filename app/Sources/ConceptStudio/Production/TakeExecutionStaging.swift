@@ -23,7 +23,7 @@ extension TakeRenderer {
                 throw StudioError.message("The submitted recipe has no input for \(input.slot).")
             }
             var name: String
-            if ["adapter", "refmod", "refpack"].contains(input.role) {
+            if ["adapter", "refpack"].contains(input.role) {
                 guard let rental
                 else { throw StudioError.message("This reference needs a managed H3 staging connection.") }
                 if input.role == "adapter", input.checkpointVerified != true, let compute = rental.compute,

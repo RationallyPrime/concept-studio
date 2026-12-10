@@ -14,7 +14,14 @@ enum ShotRecipe: String, Codable {
 }
 
 struct ShotRoute: Codable, Equatable, Identifiable {
-    enum Method: String, Codable, CaseIterable { case adapter, reference, text }
+    enum Method: String, Codable, CaseIterable {
+        case refpack, adapter
+
+        var title: String {
+            self == .refpack ? "RefPack" : "Adapter"
+        }
+    }
+
     var id: String {
         slug
     }
@@ -24,12 +31,9 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     }
 
     var slug: String
-    var method: Method = .text
-    var description = ""
+    var method: Method = .refpack
     var strength: Double = 1
-    var pictureID: UUID?
     var buildID: String?
-    var setPath: String?
     var runID: String?
     var checkpoint: String?
     /// The character wearing this outfit in this shot.
@@ -203,7 +207,6 @@ struct ShotPlan: Codable, Equatable {
         case "15": ["notes", "crf"].contains(address.input)
         case "49": address == refineDenoise ||
             (address != steps && address != sampler && !address.input.hasPrefix("preset.refine"))
-        case "192": ["refmod_copies", "refmod_retention", "refmods_per_beat", "labels"].contains(address.input)
         case "71": ["anchor_offset", "color_match", "color_match_strength"].contains(address.input)
         case "41", "50", "52", "102", "190", "206", "215:205", "300": true
         default: false
@@ -270,8 +273,7 @@ extension ProductionProject {
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
-                let asset = assets.first { $0.slug == slug }
-                plan.routes.append(ShotRoute(slug: slug, description: asset?.description ?? ""))
+                plan.routes.append(defaultRoute(for: slug))
             }
         }
         return plan

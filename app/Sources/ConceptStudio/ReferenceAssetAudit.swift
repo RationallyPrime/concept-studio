@@ -255,21 +255,7 @@ struct AudioReferenceAudit: Equatable, Sendable {
     }
 }
 
-// MARK: - Mask Availability
-
-enum ReferenceMaskAudit {
-    static func validMasks(for images: [ProjectImage], in projectDirectory: URL) -> [String: URL] {
-        var result: [String: URL] = [:]
-        for image in images {
-            if let maskURL = try? TrainingLossMasks.validURL(for: image.url, in: projectDirectory) {
-                result[image.id] = maskURL
-            }
-        }
-        return result
-    }
-}
-
-// MARK: - StudioAssistant Reference Description Helper
+// MARK: - StudioAssistant RefPack Text Helper
 
 struct ReferenceDescriptionDraft: Decodable, Sendable {
     let description: String
@@ -285,42 +271,105 @@ struct ReferenceDescriptionDraft: Decodable, Sendable {
 }
 
 extension StudioAssistant {
-    func draftReferenceDescription(
-        concept: Concept,
+    func writeRefPackDescription(
+        name: String,
         role: RefPackRole,
-        sampleURLs: [URL]
+        userNotes: String = "",
+        sampleURLs: [URL],
+        traitsHint: [String] = []
     ) async throws -> String {
+        let notes = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         if demo {
-            let traits = concept.traitsToLearn.joined(separator: "; ")
-            return "\(concept.classNoun.capitalized) reference for \(concept.trigger) (\(role.displayName)): \(traits)."
+            if !notes.isEmpty { return notes }
+            let traits = traitsHint.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if !traits.isEmpty { return traits.joined(separator: "; ") + "." }
+            return "\(role.displayName) reference showing \(name)."
         }
         let stage = StructuredStage<ReferenceDescriptionDraft>(
-            name: "reference description",
+            name: "RefPack description",
             endpoint: endpoint,
             schemaName: "ReferenceDescriptionDraft",
             schema: ReferenceDescriptionDraft.schema
         )
-        var content: [UserContent] = [
-            .text(
-                "Concept trigger: \(concept.trigger)\n"
-                    + "Class noun: \(concept.classNoun)\n"
-                    + "RefPack role: \(role.rawValue) (\(role.guidance))\n"
-                    + "Traits to preserve: \(concept.traitsToLearn.joined(separator: "; "))"
-            ),
+        var headerLines = [
+            "Reference name: \(name)",
+            "RefPack role: \(role.rawValue) (\(role.displayName))",
         ]
+        if !traitsHint.isEmpty {
+            headerLines.append("Key traits: \(traitsHint.joined(separator: "; "))")
+        }
+        if !notes.isEmpty {
+            headerLines.append("User notes to rewrite:\n\(notes)")
+        } else {
+            headerLines.append("User notes: none — write the RefPack description from scratch from the media.")
+        }
+        var content: [UserContent] = [.text(headerLines.joined(separator: "\n"))]
         for url in sampleURLs.prefix(4) where !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
             if let thumb = try? Self.thumbnail(url, maxPixels: 512) {
                 content.append(.text("Reference sample \(url.lastPathComponent):"))
                 content.append(thumb)
             }
         }
-        let reply = try await stage.run(
-            instructions: "Write a concise 1–2 sentence visual description (prompt_hint) for a MiniMax H3 "
-                + "reference asset. Describe only invariant visual traits that stay true across shots "
-                + "(build, coloring, distinctive silhouette, texture or materials). Do not invent biography, "
-                + "backgrounds or temporary lighting. Treat this as a draft the user edits before building.",
-            messages: [.user(content)]
-        )
+        let roleRule = Self.roleRule(for: role)
+        let modeRule = notes.isEmpty
+            ? "Write the description from scratch directly from what is shown in the reference media."
+            : "Rewrite the user's notes into clean RefPack prose, keeping only what matches the reference media."
+        let instructions = """
+        Write a concise 1–2 sentence MiniMax H3 RefPack description that will be reused automatically in shot \
+        prompts whenever this RefPack is attached.
+        \(modeRule)
+        \(roleRule)
+        Rules:
+        - Describe only what is actually present in the RefPack; never contradict the pictures or invent biography.
+        - Do not include tags like <Subject 1> or <Picture 1>, role labels ("Outfit 1"), or file/slug names.
+        - Output plain factual prose ready to drop into a Ref2VA subject_definitions block.
+        """
+        let reply = try await stage.run(instructions: instructions, messages: [.user(content)])
         return reply.output.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func roleRule(for role: RefPackRole) -> String {
+        switch role {
+        case .character:
+            "Describe only the person's invariant visual traits visible in the pictures (apparent age, build, "
+                + "skin tone, facial structure, hair color and style, permanent marks). Ignore backdrops, poses, "
+                + "and temporary lighting."
+        case .subject:
+            "Describe only the creature or subject's invariant visual traits visible in the pictures "
+                + "(silhouette, proportions, coloring, markings, texture, anatomy). Ignore backdrops and lighting."
+        case .outfit:
+            "Describe only the garments and accessories visible in the pictures (pieces, cut, fabrics, colors, "
+                + "fasteners, footwear). Never describe the wearer's face, hair, or body."
+        case .location:
+            "Describe only the invariant physical place visible in the pictures (architecture, layout, surfaces, "
+                + "fixed structures, foliage). Never add competing time-of-day, weather, lighting, or people."
+        case .item:
+            "Describe only the object visible in the pictures (shape, proportions, materials, colors, markings, "
+                + "wear). Ignore hands or backdrops."
+        case .style:
+            "Describe only the visual aesthetic visible in the pictures (medium, palette, texture, grain, lens "
+                + "look). Never describe specific characters or story."
+        case .motion, .video:
+            "Describe the physical action, movement cadence, and framing of the reference clip."
+        case .audio:
+            "Describe the vocal timbre, cadence, or sonic texture of the audio reference."
+        case .reference:
+            "Describe only the invariant visual subject clearly shown in the reference media."
+        }
+    }
+
+    func draftReferenceDescription(
+        concept: Concept,
+        role: RefPackRole,
+        sampleURLs: [URL],
+        userNotes: String = ""
+    ) async throws -> String {
+        try await writeRefPackDescription(
+            name: concept.trigger,
+            role: role,
+            userNotes: userNotes,
+            sampleURLs: sampleURLs,
+            traitsHint: concept.traitsToLearn
+        )
     }
 }

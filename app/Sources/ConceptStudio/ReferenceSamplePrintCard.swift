@@ -7,7 +7,6 @@ struct ReferenceSamplePrintCard: View {
     let analysis: ImageAnalysis?
     let angle: FaceAngleBucket?
     let isSoloMatch: Bool
-    let hasMask: Bool
     let onToggle: () -> Void
 
     var body: some View {
@@ -25,7 +24,6 @@ struct ReferenceSamplePrintCard: View {
                     HStack(spacing: 4) {
                         if let angle, angle != .unknown { badge(angle.title) }
                         if isSoloMatch { badge("Solo") }
-                        if hasMask { badge("Mask") }
                     }
                 }
                 .padding(6)

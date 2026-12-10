@@ -18,9 +18,9 @@ struct ProjectReferenceEditor: View {
     @State private var config: ConceptReferenceConfig
     @State private var media: [URL] = []
     @State private var companionAudio: URL?
-    @State private var masks: [URL: URL] = [:]
     @State private var cutOntoWhite: Bool
     @State private var reviewingCuts = false
+    @State private var draftingText = false
     @State private var building = false
     @State private var progress = ""
     @State private var errorText = ""
@@ -75,12 +75,10 @@ struct ProjectReferenceEditor: View {
     private var visualInputs: [ReferenceAssetBuildInput] {
         guard config.role != .audio else { return [] }
         return media.map { url in
-            var input = productionInputs[url] ?? ReferenceAssetBuildInput(
+            productionInputs[url] ?? ReferenceAssetBuildInput(
                 sampleID: url.lastPathComponent, fileURL: url,
                 kind: Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) ? .video : .image
             )
-            input.maskURL = masks[url]
-            return input
         }
     }
 
@@ -92,14 +90,12 @@ struct ProjectReferenceEditor: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text(asset == nil ? "Add reference" : "Add reference source media")
+                Text(asset == nil ? "Build RefPack" : "Restore RefPack source media")
                     .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 form
                 mediaSection
-                ReferenceBuildOptions(
-                    config: $config, maskCount: masks.count,
-                    canRestoreMasks: asset != nil && config.role != .audio
-                )
+                refPackTextSection
+                ReferenceBuildOptions(config: $config)
                 if let notice = restoration?.settingsNotice { StudioNotice(notice) }
                 if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
             }
@@ -107,7 +103,7 @@ struct ProjectReferenceEditor: View {
             .padding(24)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        .frame(width: 650, height: 570)
+        .frame(width: 650, height: 590)
         .interactiveDismissDisabled(building)
         .sheet(isPresented: $reviewingCuts) {
             CharacterCutReview(inputs: visualInputs) { submit($0) }
@@ -116,7 +112,7 @@ struct ProjectReferenceEditor: View {
 
     private var form: some View {
         StudioSection(title: "Name and role") {
-            TextField("Reference name", text: $name).textFieldStyle(.roundedBorder).disabled(productionAsset != nil)
+            TextField("RefPack name", text: $name).textFieldStyle(.roundedBorder).disabled(productionAsset != nil)
             Picker("Role", selection: $config.role) {
                 ForEach(roles) { role in Text(role.title).tag(role) }
             }
@@ -124,12 +120,9 @@ struct ProjectReferenceEditor: View {
             .onChange(of: config.role) { _, _ in
                 media = []
                 companionAudio = nil
-                masks = [:]
             }
             Text(config.role.guidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Optional prompt hint", text: $config.referenceDescription, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(1 ... 3)
         }
     }
 
@@ -140,29 +133,11 @@ struct ProjectReferenceEditor: View {
                 HStack {
                     Text(productionInputs[url]?.sampleID ?? url.lastPathComponent).lineLimit(1)
                     Spacer()
-                    if asset != nil, config.includeRefMod, config.useMasksForRefMod,
-                       !Sources.isVideo(Sources.suffix(of: url.lastPathComponent)), config.role != .audio {
-                        Button(masks[url] == nil ? "Choose Mask…" : "Change Mask…") {
-                            if let mask = chooseFiles(suffixes: ["png"], multiple: false).first { masks[url] = mask }
-                        }
-                        .accessibilityLabel("Choose mask for \(url.lastPathComponent)")
-                        if masks[url] != nil {
-                            Button("Clear Mask") { masks[url] = nil }
-                                .accessibilityLabel("Clear mask for \(url.lastPathComponent)")
-                        }
-                    }
-                    Button("Remove") {
-                        media.removeAll { $0 == url }
-                        masks[url] = nil
-                    }
-                    .accessibilityLabel("Remove \(url.lastPathComponent)")
+                    Button("Remove") { media.removeAll { $0 == url } }
+                        .accessibilityLabel("Remove \(url.lastPathComponent)")
                 }
             }
             if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
-            if let restoration, missingMasks {
-                Text("Add \(restoration.maskCount) original RefMod mask(s), or turn masks off in Export formats.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
             if entry?.hasCompanionAudio == true {
                 HStack {
                     Button("Choose Companion Audio…", systemImage: "waveform") {
@@ -176,6 +151,28 @@ struct ProjectReferenceEditor: View {
                 }
                 Text("This build includes companion audio. Add its source clip to keep audio when rebuilding.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
+        }
+    }
+
+    private var refPackTextSection: some View {
+        StudioSection(
+            title: "RefPack text (optional notes)",
+            subtitle: "Leave blank to have the captioner write it from the media on build, or enter notes for the "
+                + "captioner to rewrite. Reused automatically in every shot."
+        ) {
+            TextField("Optional notes for the captioner", text: $config.referenceDescription, axis: .vertical)
+                .textFieldStyle(.roundedBorder).lineLimit(2 ... 4)
+                .onChange(of: config.referenceDescription) { _, _ in
+                    config.descriptionAuthoredByCaptioner = false
+                }
+            HStack(spacing: 10) {
+                let isBlank = config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
+                    draftWithCaptioner()
+                }
+                .disabled(draftingText || building || session.busy || media.isEmpty)
+                if draftingText { ProgressView().controlSize(.small) }
             }
         }
     }
@@ -200,16 +197,15 @@ struct ProjectReferenceEditor: View {
                 .disabled(building && asset != nil)
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(asset == nil ? "Build on GPU Pod" : "Save Source Media") {
+                Button(asset == nil ? "Build RefPack on GPU Pod" : "Save Source Media") {
                     if config.role == .character, cutOntoWhite { reviewingCuts = true } else { submit() }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
-                .disabled(building || session.busy
+                .disabled(building || draftingText || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || media.isEmpty || needsCompanionAudio || missingMasks
-                    || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || config.requestedFormats.isEmpty)
+                    || media.isEmpty || needsCompanionAudio
+                    || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(16)
@@ -218,10 +214,6 @@ struct ProjectReferenceEditor: View {
 
     private var needsCompanionAudio: Bool {
         entry?.hasCompanionAudio == true && companionAudio == nil
-    }
-
-    private var missingMasks: Bool {
-        config.includeRefMod && config.useMasksForRefMod && masks.count < (restoration?.maskCount ?? 0)
     }
 
     private func chooseMedia() {
@@ -239,13 +231,6 @@ struct ProjectReferenceEditor: View {
             media = urls
         } else {
             media += urls.filter { !media.contains($0) }
-            if let directory {
-                for url in urls where pictures.contains(url.pathExtension.lowercased()) {
-                    let accessed = url.startAccessingSecurityScopedResource()
-                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    masks[url] = try? TrainingLossMasks.validURL(for: url, in: directory)
-                }
-            }
         }
     }
 
@@ -257,13 +242,30 @@ struct ProjectReferenceEditor: View {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
+    private func draftWithCaptioner() {
+        draftingText = true
+        errorText = ""
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        session.writeRefPackDescription(
+            name: trimmedName.isEmpty ? config.role.displayName : trimmedName,
+            role: config.role,
+            userNotes: config.referenceDescription,
+            sampleURLs: media,
+            apply: { written in
+                draftingText = false
+                config.referenceDescription = written
+                config.descriptionAuthoredByCaptioner = true
+            },
+            onFailure: { error in
+                draftingText = false
+                errorText = error
+            },
+            onCancelled: { draftingText = false }
+        )
+    }
+
     private func submit(_ cuts: ApprovedCharacterCuts? = nil) {
         guard let directory else { return }
-        if config.includeRefMod, config.useMasksForRefMod, let restoration,
-           visualInputs.count(where: { $0.maskURL != nil && cuts?.files[$0.fileURL] == nil }) < restoration.maskCount {
-            errorText = "Keep the original for masked images, or turn RefMod masks off in Export formats."
-            return
-        }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = productionAsset?.slug ?? asset?.slug ?? ProjectReferenceLibrary.uniqueSlug(
             for: trimmedName,

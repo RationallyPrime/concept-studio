@@ -153,6 +153,26 @@ enum ProjectReferenceLibrary {
             > (current.receipt.createdAt ?? "", current.buildDirectory.lastPathComponent)
     }
 
+    static func updateDescription(
+        _ description: String, for asset: ReferenceAssetRecord, authoredByCaptioner: Bool = false, in project: URL
+    ) throws {
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let receiptURL = ReferenceAssetCatalog.safeRelativeURL("receipt.json", base: asset.buildDirectory),
+              let receiptBytes = try? Data(contentsOf: receiptURL),
+              var fields = try JSONSerialization.jsonObject(with: receiptBytes) as? [String: Any] else {
+            throw StudioError.message("The RefPack build is missing its receipt.")
+        }
+        fields["description"] = trimmed
+        let updated = try JSONSerialization.data(withJSONObject: fields, options: [.prettyPrinted, .sortedKeys])
+        try AtomicFile.write(updated, to: receiptURL)
+        if let (existing, folder) = ProjectReferenceSources.stored(for: asset, in: project) {
+            var sources = existing
+            sources.config.referenceDescription = trimmed
+            sources.config.descriptionAuthoredByCaptioner = authoredByCaptioner
+            try AtomicFile.write(JSONEncoder().encode(sources), to: folder.appendingPathComponent("sources.json"))
+        }
+    }
+
     static func remove(_ slug: String, in project: URL) throws {
         let root = try writableRoot(in: project)
         let manager = FileManager.default
@@ -247,8 +267,6 @@ struct ReferenceScreenLibrary: Sendable {
                       built: state.builtReferenceAssets, records: records
                   ),
                   !entry.hasCompanionAudio || request.audioInput != nil,
-                  !defaults.config.useMasksForRefMod
-                  || request.visualInputs.count(where: { $0.maskURL != nil }) >= defaults.maskCount,
                   (try? GPUWorkspace.validateReferenceAssetRequest(request, in: project.directory)) != nil
             else {
                 legacyConcept = nil
@@ -259,7 +277,6 @@ struct ReferenceScreenLibrary: Sendable {
     }
 
     let entries: [Row]
-    let bundles: [ReferenceBundleRecord]
 
     init(project: StudioProject, state: ProjectAppState) {
         let records = ProjectReferenceLibrary.records(in: project.directory)
@@ -269,7 +286,6 @@ struct ReferenceScreenLibrary: Sendable {
                 project: project, state: state, records: records
             )
         }
-        bundles = ReferenceAssetCatalog.scanBundles(in: ReferenceAssetPaths.rootFolder(in: project.directory))
     }
 }
 
@@ -281,7 +297,6 @@ struct ReferenceLibraryEntry: Identifiable, Sendable {
     let asset: ReferenceAssetRecord
     let previewURL: URL?
     let refPackTokens: Int
-    let refModTokens: Int
     let hasRefPack: Bool
     let hasAudioRefPack: Bool
     let hasCompanionAudio: Bool
@@ -297,10 +312,9 @@ struct ReferenceLibraryEntry: Identifiable, Sendable {
         self.asset = asset
         previewURL = asset.previewURL
         refPackTokens = asset.totalTokensRefPack
-        refModTokens = asset.totalTokensRefMod
         hasAudioRefPack = asset.hasRefPackAudio
         hasRefPack = hasAudioRefPack || asset.artifactURL(for: .refpackVisual) != nil
-        hasCompanionAudio = asset.receipt.role != .audio && (hasAudioRefPack || asset.refModIncludesAudio)
+        hasCompanionAudio = asset.receipt.role != .audio && hasAudioRefPack
         if let (sources, folder) = ProjectReferenceSources.stored(for: asset, in: project) {
             savedSources = sources
             rebuildRequest = try? sources.request(slug: asset.slug, from: folder)
@@ -314,7 +328,6 @@ struct ReferenceSourceRestoration: Sendable {
     let trigger: String?
     let config: ConceptReferenceConfig
     let missingSettings: [String]
-    let maskCount: Int
     let cutOntoWhite: Bool
 
     var settingsNotice: String? {
@@ -331,7 +344,6 @@ struct ReferenceSourceRestoration: Sendable {
         if let saved {
             config = saved.config
             missingSettings = []
-            maskCount = saved.media.count(where: { $0.mask != nil })
             return
         }
 
@@ -339,28 +351,17 @@ struct ReferenceSourceRestoration: Sendable {
         var settings = conceptConfig ?? ConceptReferenceConfig(role: asset.role)
         settings.role = asset.role
         settings.referenceDescription = asset.description
-        settings.includeRefPack = asset.artifact(for: .refpackVisual) != nil || asset
-            .artifact(for: .refpackAudio) != nil
-        settings.includeRefMod = asset.artifact(for: .refmod) != nil
+        settings.descriptionAuthoredByCaptioner = !asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty
         if let receipt {
             settings.referenceMegapixels = receipt.referenceMegapixels
-            settings.refModResolution = receipt.refModResolution
-            settings.backgroundRetention = receipt.refModBackgroundRetention
-            settings.useMasksForRefMod = receipt.refModMasked
         }
-        maskCount = max(receipt?.sources.count(where: \.masked) ?? 0, receipt?.refModMasked == true ? 1 : 0)
 
         var unknown: [String] = []
-        if let ceiling = receipt?.refModMaxTokens {
-            settings.refModMaxTokens = ceiling
-        } else if settings.includeRefMod {
-            unknown.append("RefMod max tokens")
-        }
         if let policy = receipt?.videoFramePolicy ?? Self.legacyFramePolicy(for: asset) {
             settings.videoFramePolicy = policy
-        } else if settings.includeRefPack,
-                  receipt?.sources.contains(where: { $0.kind == .video }) == true
-                  || asset.artifact(for: .refpackVisual)?.entryKinds.contains(.video) == true {
+        } else if receipt?.sources.contains(where: { $0.kind == .video }) == true
+            || asset.artifact(for: .refpackVisual)?.entryKinds.contains(.video) == true {
             unknown.append("video frame alignment")
         }
         config = settings
@@ -459,17 +460,12 @@ struct ProjectReferenceSources: Codable, Sendable {
             let file = "\(index + 1).\(mediaURL.pathExtension.lowercased())"
             try copySource(mediaURL, to: folder.appendingPathComponent(file))
             var original: String?
-            var mask: String?
             if let originalURL {
                 let filename = "\(index + 1)-original.\(originalURL.pathExtension.lowercased())"
                 try copySource(originalURL, to: folder.appendingPathComponent(filename))
                 original = filename
-            } else if request.config.useMasksForRefMod, let maskURL = input.maskURL {
-                let filename = "\(index + 1)-mask.png"
-                try copySource(maskURL, to: folder.appendingPathComponent(filename))
-                mask = filename
             }
-            media.append(Source(name: input.sampleID, kind: input.kind, file: file, original: original, mask: mask))
+            media.append(Source(name: input.sampleID, kind: input.kind, file: file, original: original, mask: nil))
         }
         let sources = Self(name: request.name, trigger: request.trigger, config: request.config, media: media)
         try AtomicFile.write(JSONEncoder().encode(sources), to: folder.appendingPathComponent("sources.json"))

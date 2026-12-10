@@ -41,6 +41,10 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
         artifactURL(for: .refpackAudio) != nil
     }
 
+    public var hasRefPack: Bool {
+        artifactURL(for: .refpackVisual) != nil || hasRefPackAudio
+    }
+
     public var hasRefMod: Bool {
         artifactURL(for: .refmod) != nil
     }

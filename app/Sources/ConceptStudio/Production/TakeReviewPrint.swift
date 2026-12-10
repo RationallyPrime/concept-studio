@@ -128,8 +128,8 @@ struct TakeSettingsDetails: View {
             }
             ForEach(take.request.routes) { route in
                 row(route.slug, [
-                    route.method.rawValue, route.description,
-                    route.pictureID?.uuidString, route.buildID, route.runID,
+                    route.method.title,
+                    route.buildID, route.runID,
                     route.checkpoint.map(ShotRoute.checkpointTitle),
                     advanced && route.method == .adapter ? "Strength \(route.strength)" : nil,
                 ].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · "))

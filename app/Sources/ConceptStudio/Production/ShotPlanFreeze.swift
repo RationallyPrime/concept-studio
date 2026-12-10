@@ -60,7 +60,7 @@ extension ProductionProject {
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         var request = try plan.request(
             for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-            wardrobe: wardrobe, writtenPrompts: writtenPrompts
+            wardrobe: wardrobe, writtenPrompts: writtenPrompts, referenceMap: context.references
         )
         request.promptRewriteFailed = writePrompts.map { _ in writtenPrompts == nil }
         var take = TakeRecord(

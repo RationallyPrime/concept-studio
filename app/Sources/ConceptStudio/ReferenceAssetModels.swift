@@ -47,7 +47,7 @@ extension ReferenceAssetRole {
                 + "Check the first take for the stand-in's body showing through."
         case .location:
             "Use several separate views of the same place with nothing else in frame. Edit unwanted objects out "
-                + "beforehand. A RefMod mask left a blurred patch and disrupted the cast in our test."
+                + "beforehand."
         case .item:
             "Show the item on its own against a clean backdrop."
         case .motion, .video:
@@ -172,20 +172,14 @@ extension ReferenceAssetPaths {
 
 struct ConceptReferenceConfig: Equatable, Sendable {
     static let defaultReferenceMegapixels = H3ReferenceBudget.shared.referenceMegapixels
-    static let defaultRefModResolution = H3ReferenceBudget.shared.refmodResolution
-    static let defaultRefModMaxTokens = H3ReferenceBudget.shared.refmodMaxTokens
 
     var role: RefPackRole
     var referenceDescription = ""
+    /// True once the captioner model wrote or rewrote `referenceDescription` for the current RefPack.
+    var descriptionAuthoredByCaptioner = false
     var selectedMediaNames: [String] = []
     var voiceClipRelativePath: String?
-    var includeRefPack = true
-    var includeRefMod = true
-    var useMasksForRefMod = false
-    var backgroundRetention = 0.0
     var referenceMegapixels = defaultReferenceMegapixels
-    var refModResolution = defaultRefModResolution
-    var refModMaxTokens = defaultRefModMaxTokens
     var videoFramePolicy: RefPackVideoFramePolicy = .padFinalFrame
 
     static func defaultConfig(for concept: Concept, mediaNames: [String] = []) -> ConceptReferenceConfig {
@@ -207,10 +201,7 @@ struct ConceptReferenceConfig: Equatable, Sendable {
     }
 
     var requestedFormats: [String] {
-        var result: [String] = []
-        if includeRefPack { result.append("refpack") }
-        if includeRefMod { result.append("refmod") }
-        return result
+        ["refpack"]
     }
 
     func voiceClipURL(in projectDirectory: URL) -> URL? {
@@ -224,17 +215,12 @@ extension ConceptReferenceConfig: Codable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         role = try box.decodeIfPresent(RefPackRole.self, forKey: .role) ?? .subject
         referenceDescription = try box.decodeIfPresent(String.self, forKey: .referenceDescription) ?? ""
+        descriptionAuthoredByCaptioner = try box.decodeIfPresent(Bool.self, forKey: .descriptionAuthoredByCaptioner)
+            ?? false
         selectedMediaNames = try box.decodeIfPresent([String].self, forKey: .selectedMediaNames) ?? []
         voiceClipRelativePath = try box.decodeIfPresent(String.self, forKey: .voiceClipRelativePath)
-        includeRefPack = try box.decodeIfPresent(Bool.self, forKey: .includeRefPack) ?? true
-        includeRefMod = try box.decodeIfPresent(Bool.self, forKey: .includeRefMod) ?? true
-        useMasksForRefMod = try box.decodeIfPresent(Bool.self, forKey: .useMasksForRefMod) ?? false
-        backgroundRetention = try box.decodeIfPresent(Double.self, forKey: .backgroundRetention) ?? 0.0
         referenceMegapixels = try box.decodeIfPresent(Double.self, forKey: .referenceMegapixels)
             ?? Self.defaultReferenceMegapixels
-        refModResolution = try box.decodeIfPresent(Int.self, forKey: .refModResolution)
-            ?? Self.defaultRefModResolution
-        refModMaxTokens = try box.decodeIfPresent(Int.self, forKey: .refModMaxTokens) ?? Self.defaultRefModMaxTokens
         videoFramePolicy = try box.decodeIfPresent(RefPackVideoFramePolicy.self, forKey: .videoFramePolicy)
             ?? .padFinalFrame
     }

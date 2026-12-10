@@ -19,11 +19,9 @@ struct ReferenceAssetSlugAndBudgetTests {
         #expect(ReferenceAssetSlug.forConcept(longStem + ".references-extra") == longStem)
     }
 
-    @Test func refModAudioBudgetUsesTheEncodersThirtySecondCap() {
-        // RefMod audio is truncated to 30 s by the encoder; RefPack keeps the whole clip.
+    @Test func audioBudgetReflectsWholeClipForRefPack() {
         let longVoice = ReferenceTokenCalculator.budgetSummary(estimates: [], audioDurationSeconds: 65)
-        #expect(longVoice.refModTotalTokens == 2400 && longVoice.refPackTotalTokens == 5200)
-        #expect(!longVoice.exceedsRefModCeiling && !longVoice.exceedsH3Ceiling)
+        #expect(longVoice.refPackTotalTokens == 5200 && !longVoice.exceedsH3Ceiling)
     }
 
     @Test func builtFormatsUseTheirOwnArtifactCounts() {
@@ -31,7 +29,6 @@ struct ReferenceAssetSlugAndBudgetTests {
             slug: "voice", name: "Voice", role: .audio, conceptType: "voice", audioTokens: 5200,
             artifacts: [
                 ReferenceAssetArtifact(kind: "refpack_audio", path: "voice.audio.safetensors", tokens: 5200),
-                ReferenceAssetArtifact(kind: "refmod", path: "voice.safetensors", entryKinds: [.audio], tokens: 2400),
             ]
         )
         let built = BuiltReferenceAsset(
@@ -39,7 +36,6 @@ struct ReferenceAssetSlugAndBudgetTests {
             createdAt: Date()
         )
         #expect(built.totalRefPackTokens == 5200)
-        #expect(built.totalRefModTokens == 2400)
     }
 
     /// A missing or truncated artifact must never publish a build, even if its transfer checksum is correct.

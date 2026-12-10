@@ -1,6 +1,7 @@
 import ConceptCore
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 struct TakeBeat: Codable, Equatable {
     let text: String
@@ -57,7 +58,8 @@ extension ShotPlan {
         inputs: [TakeInput],
         graph: H3CockpitGraph,
         wardrobe: [ShotWardrobe] = [],
-        writtenPrompts: [String]? = nil
+        writtenPrompts: [String]? = nil,
+        referenceMap: ShotReferenceMap? = nil
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
@@ -88,9 +90,12 @@ extension ShotPlan {
             ])
         }
         effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
-        if !compiled.shared.isEmpty, !inputs.contains(where: { $0.role == "refpack" }) {
+        let autoSections = compiled.shared.isEmpty
+            ? (referenceMap.map { ShotPromptCompiler.sharedReferenceSections(for: $0) } ?? [])
+            : compiled.shared
+        if !autoSections.isEmpty {
             let address = H3CockpitFieldAddress(node: "35", input: "reference_sections")
-            effective[address] = .string(([effective[address]?.stringValue].compactMap(\.self) + compiled.shared)
+            effective[address] = .string(([effective[address]?.stringValue].compactMap(\.self) + autoSections)
                 .joined(separator: "\n\n"))
         }
         try applyCanvas(shot, to: &effective)
@@ -125,13 +130,11 @@ extension ShotPlan {
         return request
     }
 
-    /// Text-only cast descriptions and resolved wardrobe sentences that the shot text does not already carry,
+    /// Resolved wardrobe sentences that the shot text does not already carry,
     /// followed by the text with each unassigned outfit sentence replaced by its assigned one.
     func withCast(_ text: String, prompt: ShotPrompt, wardrobe: [ShotWardrobe]) -> [String] {
-        let worn = Set(wardrobe.map(\.outfitSlug))
-        var additions = routes.filter {
-            $0.method == .text && !worn.contains($0.slug) && !prompt.text.contains($0.description)
-        }.map(\.description)
+        _ = prompt
+        var additions: [String] = []
         var body = text
         for outfit in wardrobe {
             if let original = outfit.unassignedSentence, body.contains(original) {
@@ -169,8 +172,8 @@ extension ShotPlan {
         return (action(prompt.text).joined(separator: "\n"), [])
     }
 
-    /// The Ref2VA checkpoint a take loads whenever it carries a reference (RefPack, RefMod or picture); every
-    /// other take keeps the graph's FL2VA checkpoint. Both are in the h3-pod-kit's default pull.
+    /// The Ref2VA checkpoint a take loads whenever it carries a RefPack; every other take keeps
+    /// the graph's FL2VA checkpoint. Both are in the h3-pod-kit's default pull.
     static let referenceCheckpoint = "Minimax-h3_Singularity_ref2va_v2_pruned_bf16_was_r2.safetensors"
 
     private func bind(
@@ -178,8 +181,7 @@ extension ShotPlan {
         overrides: inout H3CockpitGraph.Overrides,
         branches: inout Set<H3CockpitGraph.Branch>
     ) throws {
-        let pictureBranches: [H3CockpitGraph.Branch] = [.reference1, .reference2, .reference3, .reference4]
-        var pictureLabels: [String] = []
+        _ = branches
         var weights: [JSONValue] = []
         for input in inputs {
             guard let socket = input.socket else { continue }
@@ -193,32 +195,13 @@ extension ShotPlan {
                 ]))
             case "refpack":
                 overrides[socket] = .string("refpack: " + file)
-            case "refmod":
-                overrides[socket] = .string("refmod: " + file)
-                overrides[.init(node: "192", input: "refmod_strength")] = .double(input.strength ?? 1)
-            case "reference":
-                guard pictureLabels.count < pictureBranches.count
-                else { throw StudioError.message("Use at most four pictures.") }
-                branches.insert(pictureBranches[pictureLabels.count])
-                pictureLabels.append(input.slot)
-                overrides[socket] = .string(file)
             default:
                 overrides[socket] = .string(file)
             }
         }
-        if inputs.contains(where: { ["refpack", "refmod", "reference"].contains($0.role) }) {
+        if inputs.contains(where: { $0.role == "refpack" }) {
             overrides[.init(node: "41", input: "unet_name")] = .string(Self.referenceCheckpoint)
         }
         if !weights.isEmpty { overrides[CockpitLoRAValues.rows] = .array(weights) }
-        if !pictureLabels.isEmpty {
-            let manual = branches.contains(.manualPrompts)
-            let address = manual ? H3CockpitFieldAddress(node: "35", input: "reference_sections")
-                : H3CockpitFieldAddress(node: "192", input: "labels")
-            let labels = pictureLabels.enumerated().map { index, label in
-                manual ? "<Picture \(index + 1)> depicts \(label)." : "Picture \(index + 1): \(label)"
-            }
-            overrides[address] = .string(([overrides[address]?.stringValue].compactMap(\.self) + labels)
-                .joined(separator: "\n"))
-        }
     }
 }
