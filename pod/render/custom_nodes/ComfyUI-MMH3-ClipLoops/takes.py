@@ -184,6 +184,11 @@ def refine_plan(plan, settings):
         if layouts
         else overlap_latents(settings)
     )
+    if layouts and overlap >= plan["latent_t"]:
+        raise ValueError(
+            f"Refinement overlap of {settings['overlap_seconds']:g} s fills the take on the H3 frame grid. "
+            "Lower the overlap."
+        )
     # Windows must exceed the overlap they share; if even the smallest such window is past the cap, no count helps.
     if -(-(overlap + 1) // LATENTS_PER_CYCLE) * LATENTS_PER_CYCLE > cap:
         raise ValueError(

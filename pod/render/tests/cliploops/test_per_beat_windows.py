@@ -176,6 +176,15 @@ def test_refinement_replans_if_the_saved_overlap_is_too_small(takes):
         )
 
 
+def test_refinement_refuses_an_overlap_as_large_as_its_window(takes):
+    frames, seconds = takes.take_timing([4, 4], 0)
+    plan = takes.plan_take(frames, seconds, settings(2))
+    saved = {k: plan[k] for k in ("frames", "latent_t", "count", "freenoise", "frame_cuts")}
+    saved["window_layouts"] = takes.window_layouts(plan)
+    with pytest.raises(ValueError, match=r"7.9 s.*Lower the overlap"):
+        takes.refine_plan(saved, settings(7.9))
+
+
 @pytest.mark.parametrize("seconds,overlap", [([8, 2, 2], 4), ([8, 6, 4], 10)])
 def test_overlap_can_reach_across_an_extra_beat_cut(takes, seconds, overlap):
     frames, seconds = takes.take_timing(seconds, 0)
