@@ -13,13 +13,18 @@ enum ShotPromptWriter {
         let scene: String
         let beatFrames: [Int]
         let windowSeconds: Double
+        var overlapSeconds = ShotPlan.windowOverlap
 
         var message: String {
             let lengths = beatFrames.enumerated().map { index, frames in
                 let beatSeconds = Double(frames) / Double(FrameGrid.fps)
                 return "- Window \(index + 1): \(windowSeconds) seconds, action beat \(beatSeconds) seconds."
             }
-            return "Window count: \(beatFrames.count)\n" + lengths.joined(separator: "\n") + "\n\nScene:\n" + scene
+            // Under the lead hand-off the earlier window owns this much sound at the start of each later beat.
+            let overlap = beatFrames.count > 1
+                ? ["Overlap: \(overlapSeconds) seconds where neighbouring windows meet."] : []
+            return (["Window count: \(beatFrames.count)"] + lengths + overlap).joined(separator: "\n")
+                + "\n\nScene:\n" + scene
         }
     }
 

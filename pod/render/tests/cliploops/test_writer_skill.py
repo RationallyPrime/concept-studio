@@ -114,7 +114,9 @@ class SkillInSystemPrompt(unittest.TestCase):
             "Write 3 shots (relay)",
         ):
             self.assertIn(part, message)
+        self.assertNotIn("Overlap:", message)
         plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "")
+        self.assertIn("- Overlap: 2 seconds", plain)
         self.assertNotIn("Explicit", plain)
         self.assertIn(writer.DIALOGUE[True], plain)
         self.assertIn("about 300 in each shot", plain)
@@ -154,6 +156,23 @@ She is at frame right, reaching for the handle. She opens it.
     def test_still_prompts_have_no_opening(self):
         sections = load_writer().parse("=== shot 1 ===\nA red door.\n=== aspect 1 ===\n3:4", 1)
         self.assertEqual(sections["shot 1"], "A red door.")
+
+
+class OverlapFromTheGraph(unittest.TestCase):
+    def test_reads_the_long_take_overlap_in_either_prompt_form(self):
+        read = load_writer().overlap_in_graph
+        nested = {
+            "class_type": "MMH3LongTake",
+            "inputs": {"continuity": {"continuity": "one take", "overlap_seconds": 3.0}},
+        }
+        flat = {
+            "class_type": "MMH3LongTake",
+            "inputs": {"continuity": "one take", "continuity.overlap_seconds": 4.0},
+        }
+        self.assertEqual(read({"1": nested}), 3.0)
+        self.assertEqual(read({"1": flat}), 4.0)
+        self.assertEqual(read({"1": long_take("one take")}), 2.0)
+        self.assertEqual(read(None), 2.0)
 
 
 def long_take(continuity):
@@ -230,7 +249,7 @@ class ContinuityFromTheGraph(unittest.TestCase):
         )
         self.assertIn("loaded = load(path, quantization)", source)
         self.assertNotIn("loaded = refmod_lines", source)
-        self.assertIn("picture_lines, refmod_text)", source)
+        self.assertIn("picture_lines, refmod_text,", source)
 
     def test_an_ambiguous_context_asks_for_a_choice_and_takes_an_explicit_one(self):
         view = load_writer().graph_view

@@ -288,7 +288,8 @@ person looks like is not bringing them in again: every beat does that.
 - {handoff}
 - Nothing appears from nowhere and nothing vanishes at a hand-off. Something new enters by moving in from a place where it \
 already was.
-- At most one person speaks in a beat.""",
+- At most one person speaks in a beat. In every beat after the first, no line starts within the overlap the settings \
+give: for that long the beat before still owns the sound, so a line begun there is lost or replaced.""",
     "relay": """Each shot is rendered on its own, starting from the last frame of the shot before. So:
 - Shot 1 sets up the scene. Every later shot starts from the exact end state of the shot before (the same people in the \
 same places, the same clothes, light and camera direction) and continues the action. Never start over or set the scene up \
@@ -341,7 +342,7 @@ SETTINGS = """Settings for this run:
 - Shots: {shots}, of about {seconds:g} seconds each ({continuity}).
 - Words: about {words} in each shot.
 - Dialogue: {dialogue}
-{explicit}{pictures}
+{overlap}{explicit}{pictures}
 Scene:
 {scene}
 
@@ -363,8 +364,21 @@ def system_prompt(continuity, ref2va, refmods=False, refpack=False):
     )
 
 
+# The Long take's overlap_seconds default (cockpit.MMH3LongTake). Under handoff=lead the earlier window owns the sound for
+# this long at the start of each later beat (H3Forge context.py, _audio_lead_spans).
+DEFAULT_OVERLAP = 2.0
+
+
 def run_message(
-    scene, shots, seconds, continuity, write_dialogue, explicit, picture_lines, refmods=""
+    scene,
+    shots,
+    seconds,
+    continuity,
+    write_dialogue,
+    explicit,
+    picture_lines,
+    refmods="",
+    overlap=DEFAULT_OVERLAP,
 ):
     """What changes with every run: the settings, what each picture and RefMod is, and the scene."""
     picture_lines = "\n\n".join(part for part in (picture_lines, refmods) if part)
@@ -374,6 +388,11 @@ def run_message(
         continuity=continuity,
         words=max(60, min(300, round(seconds * 12))),
         dialogue=DIALOGUE[write_dialogue],
+        overlap=(
+            f"- Overlap: {overlap:g} seconds where neighbouring beats meet.\n"
+            if continuity == "one take"
+            else ""
+        ),
         explicit=f"- Explicit: {EXPLICIT}\n" if explicit else "",
         pictures=f"\n{picture_lines}\n" if picture_lines else "",
         scene=scene.strip(),
@@ -476,6 +495,21 @@ def graph_view(graph_context, prompt, continuity=AUTO):
         "take_references": long_take_has_references(prompt),
         "refmods": refmods_in_graph(prompt),
     }
+
+
+def overlap_in_graph(prompt):
+    """The Long take's overlap in seconds, the longest if several set one; the node default when none is readable."""
+    found = []
+    for inputs in nodes_of(prompt, LONG_TAKE):
+        value = inputs.get("continuity")
+        seconds = (
+            value.get("overlap_seconds")
+            if isinstance(value, dict)
+            else inputs.get("continuity.overlap_seconds")
+        )
+        if isinstance(seconds, int | float) and not isinstance(seconds, bool):
+            found.append(float(seconds))
+    return max(found, default=DEFAULT_OVERLAP)
 
 
 def long_take_has_references(prompt):
@@ -1400,6 +1434,7 @@ class MMH3ShotPromptWriter:
                 explicit,
                 picture_lines,
                 refmod_text,
+                overlap_in_graph(prompt),
             )
             report(
                 f"Writing {shots} shots ({continuity}{', Ref2VA' if ref2va else ''}{', RefMods' if refmod_text else ''})."

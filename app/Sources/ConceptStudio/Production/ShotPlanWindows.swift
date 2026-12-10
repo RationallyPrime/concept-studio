@@ -4,7 +4,7 @@ import PrevisCore
 
 extension ShotPlan {
     private static let windowCap = ShotRecipe.clipLimit
-    private static let windowOverlap = 3.0
+    static let windowOverlap = 3.0
     private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
     private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
 

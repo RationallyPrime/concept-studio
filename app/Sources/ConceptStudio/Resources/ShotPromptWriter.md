@@ -21,7 +21,7 @@ Every beat is read on its own, and a name alone gives the video model no appeara
 Then build every beat in this order, without repeating the opening:
 
 1. Repeat the previous beat's closing sentence word for word, when there is one.
-2. Describe the action and camera as they continue. At most one person speaks per beat. Mention sounds tied to a visible action as it happens. Someone on screen in only some beats is described in full in each of those beats, in the same words every time.
+2. Describe the action and camera as they continue. At most one person speaks per beat. In every beat after the first, no line starts within the overlap given in the message: the beat before still owns the sound there, so a line begun there is lost or replaced. Mention sounds tied to a visible action as it happens. Someone on screen in only some beats is described in full in each of those beats, in the same words every time.
 3. Except in the last beat, close with one sentence naming the positions of the people in frame and the movement already under way that the next beat continues. For example: “She is in the lower left foreground, rising from a crouch and turning toward frame right.”
 
 The take supplies the shared Soundscape and Music. Leave both out of the opening and the beats, along with any shared reference definition fields. Check the beat count, the repeated hand-off sentences and the speaker IDs before returning.
