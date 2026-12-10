@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import logging
+import math
 import re
 import shutil
 import time
@@ -288,7 +289,7 @@ person looks like is not bringing them in again: every beat does that.
 - {handoff}
 - Nothing appears from nowhere and nothing vanishes at a hand-off. Something new enters by moving in from a place where it \
 already was.
-- At most one person speaks in a beat. In every beat after the first, no line starts within the overlap the settings \
+- At most one person speaks in a beat. In every beat after the first, no line starts within the hand-over the settings \
 give: for that long the beat before still owns the sound, so a line begun there is lost or replaced.""",
     "relay": """Each shot is rendered on its own, starting from the last frame of the shot before. So:
 - Shot 1 sets up the scene. Every later shot starts from the exact end state of the shot before (the same people in the \
@@ -389,7 +390,8 @@ def run_message(
         words=max(60, min(300, round(seconds * 12))),
         dialogue=DIALOGUE[write_dialogue],
         overlap=(
-            f"- Overlap: {overlap:g} seconds where neighbouring beats meet.\n"
+            f"- Hand-over: the first {overlap:g} seconds of every beat after the first still sound as the beat "
+            "before.\n"
             if continuity == "one take"
             else ""
         ),
@@ -512,6 +514,50 @@ def run_overlap(options, view, prompt):
         return resolved
     from_view = seconds_or_none((view or {}).get("overlap"))
     return from_view if from_view is not None else overlap_in_graph(prompt)
+
+
+TAKE_DEFAULTS = {"max_window_seconds": 33.0, "stagger": True, "freenoise": True}
+
+
+def latent_frame(latent):
+    """The first decoded frame of a video latent on H3's grid (FRAME_PER_TOKEN 1, 4, 4, 4, 4)."""
+    return latent // 5 * 17 + (0, 1, 5, 9, 13)[latent % 5]
+
+
+def hand_over_reach(plan, max_phase):
+    """Seconds into each later beat that the window before still covers, at most. Under handoff=lead that window
+    owns the sound there. Windows round up to the latent cadence, and a staggered inner window starts up to
+    max_phase latents later than planned (H3 Forge context.window_starts), so its end moves as far."""
+    reach = 0.0
+    for index, start in enumerate(plan["starts"][:-1]):
+        end = start + plan["window"] + (max_phase if index else 0)
+        reach = max(reach, (latent_frame(end) - plan["frame_cuts"][index + 1]) / 24)
+    return reach
+
+
+def hand_over_seconds(shots, seconds, take):
+    """The writer's no-line zone at the start of every later beat: the take's planned hand-over, rounded up to a
+    tenth of a second and never under the overlap setting. Falls back to the setting when the take can't be planned
+    here (no H3 Forge, or windows past the maximum), which Generate then refuses anyway."""
+    overlap = seconds_or_none(take.get("overlap_seconds")) or DEFAULT_OVERLAP
+    if shots < 2:
+        return overlap
+    try:
+        from . import takes
+
+        frames = max(5, round(shots * seconds * 24))
+        while frames % 17 != 5:
+            frames += 1
+        settings = {**TAKE_DEFAULTS, **take, "overlap_seconds": overlap}
+        plan = takes.plan_take(frames, [seconds] * shots, settings)
+        phase = (
+            takes.forge_module("context").max_stagger_phase(plan["window"], plan["overlap"])
+            if plan["stagger"]
+            else 0
+        )
+    except Exception:
+        return overlap
+    return max(overlap, math.ceil(hand_over_reach(plan, phase) * 10) / 10)
 
 
 def overlap_in_graph(prompt):
@@ -1451,7 +1497,14 @@ class MMH3ShotPromptWriter:
                 explicit,
                 picture_lines,
                 refmod_text,
-                run_overlap(options, view, prompt),
+                hand_over_seconds(
+                    shots,
+                    seconds,
+                    {
+                        **((options or {}).get("take") or {}),
+                        "overlap_seconds": run_overlap(options, view, prompt),
+                    },
+                ),
             )
             report(
                 f"Writing {shots} shots ({continuity}{', Ref2VA' if ref2va else ''}{', RefMods' if refmod_text else ''})."
