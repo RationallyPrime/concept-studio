@@ -1269,9 +1269,12 @@ class MMH3GenerateTakes:
                     raise FileExistsError(
                         f"Shot {p['index']} has files but no manifest record; clear them by hand."
                     )
+                supplied = shots.get("reference_sections") or ""
                 same_text = (
                     record.get("source_prompt") == p["spec"]["inline_prompt"]
                     and record.get("references", {}).get("revision") == refs["revision"]
+                    # Sections written elsewhere are part of the text: a change to them is a new take.
+                    and (not supplied or record.get("references", {}).get("sections") == supplied)
                     if refs
                     else record.get("prompt") == p["prompt"]
                 )
@@ -1551,6 +1554,11 @@ class MMH3GenerateTakes:
                 or len(saved["take"].get("references", []))
                 != (sum(image.shape[0] for image in refs["pictures"]) if refs else 0)
                 or (refs and saved["take"].get("reference_revision") != refs["revision"])
+                or (
+                    shots.get("reference_sections")
+                    and saved["take"].get("settings", {}).get("reference_sections")
+                    != shots["reference_sections"]
+                )
                 or saved["take"].get("refmods", []) != mod_files
                 or saved["take"].get("refpack_sets", []) != set_files
                 or (saved.get("width"), saved.get("height")) != (width, height)
