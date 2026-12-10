@@ -147,11 +147,11 @@ function setupRun(node) {
 // Shot prompts -----------------------------------------------------------------------------------------------
 
 // The shared text fields of Shot prompts, in the order prompt files list them.
-const PROMPT_SET_KEYS = ["style", "soundscape", "music", "reference_sections", "negative"];
+const PROMPT_SET_KEYS = ["style", "soundscape", "music", "negative"];
 
 function parsePromptFile(text) {
-  const result = { style: "", soundscape: "", music: "", reference_sections: "", negative: "", shots: [] };
-  const header = /^===\s*(style|soundscape|music|reference_sections|negative(?:\s+\d+)?|(?:shot|clip)\s+(\d+)([^=]*?))\s*===\s*$/gim;
+  const result = { style: "", soundscape: "", music: "", negative: "", shots: [] };
+  const header = /^===\s*(style|soundscape|music|reference_sections|encoded shot \d+|negative(?:\s+\d+)?|(?:shot|clip)\s+(\d+)([^=]*?))\s*===\s*$/gim;
   const negatives = {};
   const marks = [...text.matchAll(header)];
   if (!marks.length) {
@@ -162,6 +162,7 @@ function parsePromptFile(text) {
   marks.forEach((mark, i) => {
     const body = text.slice(mark.index + mark[0].length, marks[i + 1]?.index ?? text.length).trim();
     const kind = mark[1].toLowerCase();
+    if (kind === "reference_sections" || kind.startsWith("encoded shot ")) return;
     // "negative 3" is shot 3's own negative; a bare "negative" is the shared one.
     const own = kind.match(/^negative\s+(\d+)$/);
     if (own) { negatives[Number(own[1]) - 1] = body; return; }
@@ -352,7 +353,7 @@ function setupShotPrompts(node) {
         entries[i] = { ...(entries[i] ?? { seed_offset: 0, seconds: 0 }), text };
         if (boxes[i]) boxes[i].value = text;
       });
-      for (const key of ["soundscape", "music", "reference_sections"]) {
+      for (const key of ["soundscape", "music"]) {
         if (draft[key] != null && widget(node, key)) widget(node, key).value = draft[key];
       }
       if (applied) applied.value = draft.id;
@@ -613,14 +614,6 @@ function writerContext(node) {
       }
     }
   }
-  // MMH3 • References attaches the RefMods it picks ("refmod: <name>") and may hand Generate reference pictures.
-  for (const refs of nearestActive(node, "MMH3References")) {
-    for (const w of refs.widgets ?? []) {
-      if (!/^item_\d+$/.test(w.name ?? "") || typeof w.value !== "string" || !w.value.startsWith("refmod: ")) continue;
-      const name = w.value.slice("refmod: ".length);
-      if (!refmods.includes(name)) refmods.push(name);
-    }
-  }
   if (ambiguous) return JSON.stringify({ ambiguous: true, refmods });
   return JSON.stringify({
     continuity: take ? take.continuity : "relay",
@@ -770,68 +763,57 @@ function migrateRefineDenoise(graph) {
   }
 }
 
-// reference_sections moved from the Long take (the last value of its one-take settings) to Shot prompts (its value after
-// shots_json). Move a saved graph's text across, and a link into the old socket follows it to the new one.
-const LONG_TAKE_SECTIONS = 6;
-const SHOT_PROMPTS_SECTIONS = 6;
+// Discard superseded reference text and bridge settings without shifting later widgets.
+const REFERENCE_LAYOUT = "mmh3ReferenceLayout";
 
-function migrateReferenceSections(graph) {
-  const nodes = graph?.nodes ?? [];
-  // Before the move, the shot editor and buttons saved null in the slot reference_sections now takes.
-  for (const node of nodes) {
-    const values = node.type === "MMH3ShotPrompts" && node.widgets_values;
-    // Only the layout with shot_count second; after migrateShotCount the editor's null sits one slot later.
-    if (Array.isArray(values) && typeof values[1] === "number" && values.length > SHOT_PROMPTS_SECTIONS
-        && typeof values[SHOT_PROMPTS_SECTIONS] !== "string") {
-      values[SHOT_PROMPTS_SECTIONS] = "";
+function migrateReferenceInputs(graph) {
+  for (const scope of [graph, ...(graph?.definitions?.subgraphs ?? [])]) {
+    const nodes = scope.nodes ?? [];
+    for (const node of nodes) {
+      const values = node.widgets_values;
+      const oldBridge = ["refmod_strength", "refmod_copies", "refmod_retention", "refmods_per_beat"];
+      const legacy = !node.properties?.[REFERENCE_LAYOUT];
+      let removed;
+      if (node.type === "MMH3ShotPrompts") {
+        if (legacy && Array.isArray(values)) {
+          values.splice(typeof values[1] === "number" ? 6 : 5, 1);
+        }
+        removed = ["reference_sections"];
+      } else if (node.type === "MMH3References") {
+        if (legacy && Array.isArray(values) && values.length >= 10) {
+          values.splice(6, 4);
+        }
+        removed = oldBridge;
+      } else if (node.type === "MMH3LongTake") {
+        if (values?.[0] === "one take" && typeof values[6] === "string") values.splice(6, 1);
+        removed = ["reference_sections"];
+      } else continue;
+      (node.properties ??= {})[REFERENCE_LAYOUT] = 1;
+      for (const name of removed) {
+        if (node.widgets_values_named) delete node.widgets_values_named[name];
+        const slot = node.inputs?.findIndex((input) => input.name === name) ?? -1;
+        if (slot < 0) continue;
+        const [socket] = node.inputs.splice(slot, 1);
+        const links = scope.links ?? [];
+        const link = links.find((l) => linkGet(l, "id", 0) === socket.link);
+        if (link) {
+          scope.links = links.filter((l) => l !== link);
+          const origin = nodes.find((n) => n.id === linkGet(link, "origin_id", 1));
+          const output = origin?.outputs?.[linkGet(link, "origin_slot", 2)];
+          if (output?.links) output.links = output.links.filter((id) => id !== socket.link);
+        }
+        for (const l of scope.links ?? []) {
+          if (linkGet(l, "target_id", 3) !== node.id) continue;
+          const targetSlot = linkGet(l, "target_slot", 4);
+          if (targetSlot > slot) linkSet(l, "target_slot", 4, targetSlot - 1);
+        }
+      }
     }
   }
-  // shot_count now follows the one take's values, so a number there is not the text.
-  const take = nodes.find((n) => n.type === "MMH3LongTake" && n.widgets_values?.[0] === "one take"
-    && typeof n.widgets_values[LONG_TAKE_SECTIONS] === "string");
-  const oldSocket = take?.inputs?.findIndex((input) => input.name === "reference_sections") ?? -1;
-  if (!take && oldSocket < 0) return;
-  const target = nodes.find((n) => n.type === "MMH3ShotPrompts");
-  const text = take ? take.widgets_values.splice(LONG_TAKE_SECTIONS)[0] : "";
-  if (target && Array.isArray(target.widgets_values) && typeof text === "string" && text.trim()
-      && !target.widgets_values[SHOT_PROMPTS_SECTIONS]?.trim()) {
-    while (target.widgets_values.length < SHOT_PROMPTS_SECTIONS) target.widgets_values.push("");
-    target.widgets_values[SHOT_PROMPTS_SECTIONS] = text;
-  }
-  if (!take || oldSocket < 0) return;
-  const [socket] = take.inputs.splice(oldSocket, 1);
-  const links = graph.links ?? [];
-  // Saved links are [id, origin, origin_slot, target, target_slot, type] arrays, or objects in newer graphs.
-  const get = (link, key, index) => (Array.isArray(link) ? link[index] : link[key]);
-  const set = (link, key, index, value) => { if (Array.isArray(link)) link[index] = value; else link[key] = value; };
-  for (const link of links) {
-    if (get(link, "target_id", 3) === take.id && get(link, "target_slot", 4) > oldSocket) {
-      set(link, "target_slot", 4, get(link, "target_slot", 4) - 1);
-    }
-  }
-  if (socket.link == null) return;
-  const link = links.find((l) => get(l, "id", 0) === socket.link);
-  if (!link) return;
-  if (!target) {
-    graph.links = links.filter((l) => l !== link);
-    const origin = nodes.find((n) => n.id === get(link, "origin_id", 1));
-    const output = origin?.outputs?.[get(link, "origin_slot", 2)];
-    if (output?.links) output.links = output.links.filter((id) => id !== socket.link);
-    return;
-  }
-  target.inputs ??= [];
-  let slot = target.inputs.findIndex((input) => input.name === "reference_sections");
-  if (slot < 0) {
-    target.inputs.push({ name: "reference_sections", type: "STRING", widget: { name: "reference_sections" }, link: null });
-    slot = target.inputs.length - 1;
-  }
-  target.inputs[slot].link = socket.link;
-  set(link, "target_id", 3, target.id);
-  set(link, "target_slot", 4, slot);
 }
 
 // shot_count moved from Shot prompts (its second value, after first_shot) to Long take (after the continuity values: just
-// "relay", or "one take" and its five settings). Runs after migrateReferenceSections, which expects the old layout.
+// "relay", or "one take" and its five settings). Runs after dropping older Long take reference sections.
 const LONG_TAKE_RELAY_VALUES = 1;
 const LONG_TAKE_ONE_TAKE_VALUES = 6;
 
@@ -929,7 +911,7 @@ app.registerExtension({
   beforeConfigureGraph(graph) {
     migrateResolutions(graph);
     migrateRefineDenoise(graph);
-    migrateReferenceSections(graph);
+    migrateReferenceInputs(graph);
     migrateShotCount(graph);
   },
   afterConfigureGraph() {
@@ -940,6 +922,9 @@ app.registerExtension({
   },
   nodeCreated(node) {
     const type = node.comfyClass ?? node.type;
+    if (type === "MMH3ShotPrompts" || type === "MMH3References") {
+      (node.properties ??= {})[REFERENCE_LAYOUT] = 1;
+    }
     const setup = { MMH3Run: setupRun, MMH3ShotPrompts: setupShotPrompts, MMH3ShotSettings: setupShotSettings,
       MMH3GenerateTakes: setupGenerate, MMH3SpeedPreset: setupSpeedPreset,
       MMH3ShotPromptWriter: setupWriter, MMH3LongTake: setupLongTake }[type];

@@ -1,353 +1,368 @@
-"""MMH3 • References: picks built RefPack sets, RefMods and pictures, and compiles cockpit prompts for a set."""
+"""Cockpit asset text, native numbering, and the raw reference prompt path."""
 
 import importlib.util
+import json
 import sys
 import types
-import unittest
-from pathlib import Path
 from unittest import mock
 
-REFERENCES = (
-    Path(__file__).resolve().parents[2]
-    / "custom_nodes"
-    / "ComfyUI-MMH3-ClipLoops"
-    / "references.py"
+import pytest
+from test_cockpit_lazy_model import load_cockpit
+from test_writer_skill import PACK, load_writer
+
+SECTIONS = (
+    "subject_definitions:\n<Picture 1> shows the flight leathers.\n\n"
+    "summary:\nXaden crosses the riverbank in <Picture 1>.\n\n"
+    "retention_analysis:\n<Picture 1>: retain the stitched panels as Xaden moves."
 )
 
-SET = {
-    "target": "h3",
-    "groups": [
-        {
-            "role": "character",
-            "role_id": 1,
-            "alias": "Chestnut",
-            "name": "chestnut",
-            "entries": [{"kind": "image"}, {"kind": "image"}],
-        },
-        {"role": "motion", "role_id": 1, "name": "walk", "entries": [{"kind": "video"}]},
-        {
-            "role": "location",
-            "role_id": 1,
-            "alias": "Courtyard",
-            "name": "courtyard",
-            "entries": [{"kind": "image"}],
-        },
-    ],
-}
+
+def reference_layout(references):
+    for kind, label in (("image", "Picture"), ("video", "Video"), ("audio", "Audio")):
+        n = 0
+        for gi, group in enumerate(references["groups"]):
+            for ei, entry in enumerate(group["entries"]):
+                if entry["kind"] == kind:
+                    n += 1
+                    yield gi, ei, entry, f"<{label} {n}>"
 
 
 class SetLoader:
-    loaded = []
-
     def load(self, filename):
-        SetLoader.loaded.append(filename)
-        return ({"target": "h3", "groups": [dict(SET["groups"][0], name=filename)]},)
+        return (
+            {
+                "groups": [
+                    {
+                        "role": "outfit",
+                        "role_id": 1,
+                        "name": "Xaden flight leathers",
+                        "entries": [{"kind": "image"}, {"kind": "image"}],
+                    }
+                ]
+            },
+        )
 
 
-class Merge:
-    def merge(self, bundle_1, bundle_2, **more):
-        groups = bundle_1["groups"] + bundle_2["groups"]
-        for key in sorted(more):
-            groups += more[key]["groups"]
-        return ({"target": "h3", "groups": groups},)
+class AddPack:
+    def add(self, refpack, role, references=None, alias=""):
+        groups = references["groups"] if references else []
+        return ({"groups": [*groups, {**refpack, "role": role, "alias": alias}]},)
 
 
-class ModsLoader:
-    seen = None
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {"mod_1": (["(none)", "midnight_v2", "studio_hall_v2"],)}}
-
-    def load(self, show_info=False, **kwargs):
-        ModsLoader.seen = kwargs
-        return ([("mod", kwargs["strength_1"])] * kwargs["copies_1"],)
+class PackLatent:
+    def pack(self, latent, vision_images, kind, name):
+        return (
+            {"name": name, "entries": [{"kind": kind, "latent": latent, "vision": vision_images}]},
+        )
 
 
-class Bridge:
-    seen = None
-
-    def arm(self, model, mods, enable=True, retention=1.0):
-        Bridge.seen = (model, len(mods), enable, retention)
-        return (f"{model}+bridge", mods, "ok")
+class EncodeImages:
+    def encode(self, vae, images, name, reference_megapixels):
+        assert reference_megapixels == 0.7
+        return ({"name": name, "entries": [{"kind": "image"}] * images.shape[0]},)
 
 
-class PerBeat:
-    seen = None
-
-    def patch(self, model, mods, beats):
-        PerBeat.seen = beats
-        return (f"{model}+beats",)
-
-
-def load(mappings):
-    module_nodes = types.SimpleNamespace(NODE_CLASS_MAPPINGS=mappings)
-    with mock.patch.dict(sys.modules, {"nodes": module_nodes}):
-        spec = importlib.util.spec_from_file_location("references_under_test", REFERENCES)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    module.nodes = module_nodes
+@pytest.fixture
+def refs(monkeypatch, tmp_path):
+    refmod_loader = types.ModuleType("refmod_loader")
+    refmod_loader._find_mod_path = lambda name: str(tmp_path / "refmods" / name)
+    refmod_loader.Loader = type("Loader", (), {"__module__": refmod_loader.__name__})
+    monkeypatch.setitem(sys.modules, refmod_loader.__name__, refmod_loader)
+    nodes = types.SimpleNamespace(
+        NODE_CLASS_MAPPINGS={
+            "BExplainsLoadRefPacksReferences": SetLoader,
+            "MiniMaxH3RefModsLoader": refmod_loader.Loader,
+            "BExplainsAddRefPack": AddPack,
+            "BExplainsH3PackLatent": PackLatent,
+            "BExplainsH3EncodeImages": EncodeImages,
+        }
+    )
+    monkeypatch.setitem(sys.modules, "nodes", nodes)
+    monkeypatch.setitem(sys.modules, "folder_paths", types.SimpleNamespace(models_dir=tmp_path))
+    for subfolder in ("refpacks/references", "refmods"):
+        (tmp_path / subfolder).mkdir(parents=True)
+    spec = importlib.util.spec_from_file_location("reference_station", PACK / "references.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(
+        module,
+        "refpacks_core",
+        lambda: (None, types.SimpleNamespace(reference_layout=reference_layout)),
+    )
     return module
 
 
-ALL = {
-    "BExplainsLoadRefPacksReferences": SetLoader,
-    "BExplainsMergeRefPackBundles": Merge,
-    "MiniMaxH3RefModsLoader": ModsLoader,
-    "MiniMaxH3RefModContinuumBridge": Bridge,
-    "H3ForgeBeatRefMods": PerBeat,
-}
+def test_lists_picks_in_display_order(refs):
+    assert refs.list_choices(
+        ["b.references.safetensors", "a.references.safetensors"], ["hall"]
+    ) == [
+        "(none)",
+        "refpack: a.references.safetensors",
+        "refpack: b.references.safetensors",
+        "refmod: hall",
+    ]
+    with pytest.raises(ValueError, match="Unknown reference"):
+        refs.parse_choice("hall")
 
 
-class FakeCore:
-    """Stand-in for ComfyUI-MiniMax-H3-RefPacks core.assemble: a six-section prompt with placeholder sound."""
-
-    seen = None
-
-    def assemble(self, references, prompt, task, auto_outfit=True, allow_raw_prompt=False):
-        FakeCore.seen = (prompt, task, allow_raw_prompt)
-        text = prompt.replace("<Chestnut>", "<Subject 1>")
-        return (
-            "subject_definitions:\n<Subject 1> is one person shown in <Picture 1> and <Picture 2>.\n\nsummary:\n"
-            + text
-            + "\n\nretention_analysis:\nkeep\n\ndetailed_description:\n"
-            + text
-            + "\n\noverall_soundscape:\nNo dialogue.\n\nnon_diegetic_music:\nNo music is requested.",
-            [],
-            [],
-            "",
-        )
-
-
-class ChoiceTests(unittest.TestCase):
-    def test_lists_sets_then_mods(self):
-        refs = load(ALL)
-        self.assertEqual(
-            refs.list_choices(
-                ["b.references.safetensors", "loose.safetensors", "a.references.safetensors"],
-                ["(none)", "midnight_v2"],
-            ),
-            [
-                "(none)",
-                "refpack: a.references.safetensors",
-                "refpack: b.references.safetensors",
-                "refmod: midnight_v2",
-            ],
-        )
-
-    def test_mod_names_come_from_the_loader(self):
-        self.assertIn("refmod: studio_hall_v2", load(ALL).list_choices([], None))
-
-    def test_parse(self):
-        refs = load(ALL)
-        self.assertEqual(refs.parse_choice("(none)"), (None, ""))
-        self.assertEqual(refs.parse_choice("refmod: midnight_v2"), ("refmod", "midnight_v2"))
-        with self.assertRaises(ValueError):
-            refs.parse_choice("midnight_v2")
-
-    def test_describe_numbers_pictures_before_videos(self):
-        lines = load(ALL).describe_set(SET)
-        self.assertEqual(lines[0], "  <Chestnut> character 'chestnut': Picture 1, Picture 2")
-        self.assertEqual(lines[1], "  <Motion 1> motion 'walk': Video 1")
-        self.assertEqual(lines[2], "  <Courtyard> location 'courtyard': Picture 3")
+def test_seed_sidecar_once_and_read_it_back(refs, tmp_path):
+    asset = tmp_path / "refpacks/references/leathers.references.safetensors"
+    asset.write_bytes(b"unchanged")
+    node = refs.MMH3References()
+    pick = {"item_1": "refpack: leathers.references.safetensors"}
+    before = node.IS_CHANGED(**pick)
+    _, bundle, report = node.collect(
+        "model", labels="Outfit 1: Black leather. | Keep the stitched panels.", **pick
+    )["result"]
+    assert "Saved text for Xaden flight leathers" in report
+    assert bundle["table"][0]["description"] == "Black leather."
+    assert json.loads((asset.parent / "leathers.references.text.json").read_text()) == {
+        "groups": {
+            "0": {"description": "Black leather.", "default_retention": "Keep the stitched panels."}
+        }
+    }
+    assert node.IS_CHANGED(**pick) != before
+    _, later, _ = node.collect(
+        "model", labels="Outfit 1: This must not overwrite the sidecar.", **pick
+    )["result"]
+    assert later["table"] == bundle["table"]
+    assert asset.read_bytes() == b"unchanged"
 
 
-class CompileTests(unittest.TestCase):
-    def test_description_goes_through_the_compiler_and_sound_is_the_shots_own(self):
-        refs = load(ALL)
-        composed = (
-            "integrated_multimodal_description: Photorealistic. <Chestnut> crosses the yard.\n\n"
-            "overall_soundscape: Wind and hoofbeats.\n\nnon_diegetic_music: Low drums."
-        )
-        out = refs.compile_refpack_prompt(FakeCore(), SET, composed)
-        self.assertEqual(
-            FakeCore.seen, ("Photorealistic. <Chestnut> crosses the yard.", "h3_video", False)
-        )
-        self.assertIn("detailed_description:\nPhotorealistic. <Subject 1> crosses the yard.", out)
-        self.assertIn("overall_soundscape:\nWind and hoofbeats.", out)
-        self.assertIn("non_diegetic_music:\nLow drums.", out)
-        self.assertNotIn("No dialogue.", out)
-
-    def test_compiler_defaults_stay_when_the_shot_has_no_sound(self):
-        out = load(ALL).compile_refpack_prompt(
-            FakeCore(), SET, "integrated_multimodal_description: <Chestnut> rests."
-        )
-        self.assertIn("overall_soundscape:\nNo dialogue.", out)
-
-
-class NodeTests(unittest.TestCase):
-    def setUp(self):
-        SetLoader.loaded = []
-
-    def collect(self, **kwargs):
-        refs = load(ALL)
-        with mock.patch.object(refs, "list_choices", lambda *a: ["(none)"]):
-            return refs, refs.MMH3References().collect("model", **kwargs)["result"]
-
-    def test_two_sets_are_merged_in_order(self):
-        _, (model, bundle, preview) = self.collect(
-            item_1="refpack: a.references.safetensors", item_2="refpack: b.references.safetensors"
-        )
-        self.assertEqual(model, "model")
-        self.assertEqual(SetLoader.loaded, ["a.references.safetensors", "b.references.safetensors"])
-        self.assertEqual(
-            bundle["set_files"], ["a.references.safetensors", "b.references.safetensors"]
-        )
-        self.assertEqual(len(bundle["set"]["groups"]), 2)
-        self.assertIn("<Chestnut>", preview)
-
-    def test_refmods_go_on_the_model_line_with_their_settings(self):
-        _, (model, bundle, _preview) = self.collect(
-            item_1="refmod: midnight_v2",
-            item_3="refmod: studio_hall_v2",
-            refmod_strength=0.9,
-            refmod_copies=2,
-            refmod_retention=1.0,
-            refmods_per_beat="midnight | studio",
-        )
-        self.assertEqual(model, "model+bridge+beats")
-        self.assertEqual(ModsLoader.seen["mod_1"], "midnight_v2")
-        self.assertEqual(ModsLoader.seen["mod_2"], "studio_hall_v2")
-        self.assertEqual((ModsLoader.seen["strength_2"], ModsLoader.seen["copies_2"]), (0.9, 2))
-        self.assertEqual(Bridge.seen[2:], (True, 1.0))
-        self.assertEqual(PerBeat.seen, "midnight | studio")
-        self.assertIsNone(bundle["set"])
-        self.assertEqual(bundle["mods"], ["midnight_v2", "studio_hall_v2"])
-
-    def test_no_per_beat_node_without_a_beat_spec(self):
-        PerBeat.seen = None
-        _, (model, _, _) = self.collect(item_1="refmod: midnight_v2")
-        self.assertEqual(model, "model+bridge")
-        self.assertIsNone(PerBeat.seen)
-
-    def test_pictures_without_gaps(self):
-        _, (_, bundle, preview) = self.collect(picture_1="p1", picture_2="p2")
-        self.assertEqual(bundle["pictures"], ["p1", "p2"])
-        self.assertIn("<Picture 1> to <Picture 2>", preview)
-        with self.assertRaises(ValueError):
-            self.collect(picture_2="p2")
-
-    def test_sets_and_pictures_do_not_mix(self):
-        with self.assertRaises(ValueError):
-            self.collect(item_1="refpack: a.references.safetensors", picture_1="p1")
-
-    def test_missing_pack_is_named(self):
-        refs = load({})
-        with self.assertRaisesRegex(RuntimeError, "ComfyUI-RefPacks"):
-            refs.MMH3References().collect("model", item_1="refpack: a.references.safetensors")
-
-    def test_nothing_picked(self):
-        _, (model, bundle, preview) = self.collect()
-        self.assertEqual((model, bundle["set"], bundle["pictures"]), ("model", None, []))
-        self.assertEqual(preview, "No references picked.")
-
-    def test_labels_and_scene_frames_travel_in_the_bundle(self):
-        _, (_, bundle, preview) = self.collect(
-            item_1="refmod: midnight_v2",
-            item_2="refmod: studio_hall_v2",
-            picture_1="p1",
-            start_frame="s",
-            end_frame="e",
-            labels="midnight: Midnight, a large black horse\nhall: the hall, red brick\n"
-            "Picture 1: Morgan, a slight young woman\nnobody: unknown",
-        )
-        self.assertEqual(
-            bundle["labels"]["refmods"],
+def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
+    refmod_path = tmp_path / "refmods/oak-bank.safetensors"
+    latent = mock.Mock()
+    file = mock.MagicMock()
+    file.__enter__.return_value = file
+    file.metadata.return_value = {
+        "refmod_meta": json.dumps(
             {
-                "midnight_v2": "Midnight, a large black horse",
-                "studio_hall_v2": "the hall, red brick",
-            },
+                "_format_version": 5,
+                "kind": "bundle",
+                "members": [{"kind": "image", "mode": "encode", "concept_type": "background"}] * 2,
+            }
         )
-        self.assertEqual(bundle["labels"]["pictures"], ["Morgan, a slight young woman"])
-        self.assertEqual(bundle["labels"]["unmatched"], ["nobody: unknown"])
-        self.assertEqual((bundle["start_frame"], bundle["end_frame"]), ("s", "e"))
-        self.assertIn("ignored", preview)
-        self.assertIn("start frame and end frame", preview)
-
-    def test_a_set_keeps_its_alias_lines(self):
-        _, (_, bundle, _) = self.collect(item_1="refpack: a.references.safetensors")
-        self.assertTrue(any("<Chestnut>" in line for line in bundle["set_lines"]))
-
-
-class LabelTests(unittest.TestCase):
-    def test_a_shared_part_of_two_names_matches_neither(self):
-        refs = load(ALL)
-        named = refs.parse_labels(
-            "m: someone", ["morgan_v1.safetensors", "morgan_v2.safetensors"], 0
-        )
-        self.assertEqual((named["refmods"], named["unmatched"]), ({}, ["m: someone"]))
-
-    def test_exact_name_beats_a_partial_one(self):
-        refs = load(ALL)
-        named = refs.parse_labels(
-            "morgan_v2: her", ["morgan_v2.safetensors", "morgan_v2b.safetensors"], 0
-        )
-        self.assertEqual(named["refmods"], {"morgan_v2.safetensors": "her"})
-
-    def test_picture_past_the_last_is_not_matched(self):
-        refs = load(ALL)
-        named = refs.parse_labels("<Picture 3>: x", [], 2)
-        self.assertEqual((named["pictures"], named["unmatched"]), (["", ""], ["<Picture 3>: x"]))
-
-
-class WriterCastTests(unittest.TestCase):
-    def writer(self):
-        from test_writer_skill import load_writer
-
-        return load_writer()
-
-    def test_cast_fills_the_writer_where_its_own_sockets_are_empty(self):
-        writer = self.writer()
-        cast = writer.cast_view(
-            {
-                "pictures": ["p1", "p2"],
-                "mods": ["midnight_v2"],
-                "set_lines": [],
-                "labels": {
-                    "pictures": ["Morgan"],
-                    "refmods": {"midnight_v2": "Midnight, a black horse"},
-                },
-                "start_frame": "s",
-                "end_frame": None,
-            },
-            [None] * 4,
-            [],
-            "",
-            None,
-            "own end",
-        )
-        self.assertEqual(cast["slots"], ["p1", "p2"])
-        self.assertEqual(cast["labels"], ["Morgan", writer.UNLABELLED])
-        self.assertEqual(cast["refmods"], "Midnight, a black horse")
-        self.assertTrue(cast["pictures_from_cast"])
-        self.assertEqual((cast["start_frame"], cast["end_frame"]), ("s", "own end"))
-
-    def test_the_writers_own_sockets_and_refmod_text_win(self):
-        writer = self.writer()
-        cast = writer.cast_view(
-            {
-                "pictures": ["p1"],
-                "mods": ["midnight_v2"],
-                "labels": {"pictures": ["x"], "refmods": {"midnight_v2": "from cast"}},
-            },
-            ["own", None],
-            ["mine"],
-            "typed here",
-            None,
-            None,
-        )
-        self.assertEqual(
-            (cast["slots"], cast["labels"], cast["refmods"]),
-            (["own", None], ["mine"], "typed here"),
-        )
-        self.assertFalse(cast["pictures_from_cast"])
-
-    def test_a_refpack_run_is_told_to_write_aliases(self):
-        writer = self.writer()
-        self.assertIn("alias", writer.system_prompt("relay", False, refpack=True))
-        self.assertNotIn("RefPack set is loaded", writer.system_prompt("relay", False))
-        self.assertIsNone(writer.cast_view(None, [], [], "", None, None))
+    }
+    file.get_tensor.return_value = latent
+    monkeypatch.setitem(
+        sys.modules, "safetensors", types.SimpleNamespace(safe_open=mock.Mock(return_value=file))
+    )
+    picture = types.SimpleNamespace(shape=(1,))
+    monkeypatch.setattr(refs, "picture_revision", lambda pictures: ["plain"])
+    model, bundle, report = refs.MMH3References().collect(
+        "model",
+        item_1="refmod: oak-bank",
+        item_2="refpack: leathers.references.safetensors",
+        picture_1=picture,
+        labels="oak-bank: Roots over shale. | Retain the river edge.\nPicture 5: Lantern.",
+        start_frame="start",
+    )["result"]
+    assert model == "model"
+    assert bundle["start_frame"] == "start"
+    assert [row["labels"] for row in bundle["table"]] == [
+        ["<Picture 1>", "<Picture 2>"],
+        ["<Picture 3>", "<Picture 4>"],
+        ["<Picture 5>"],
+    ]
+    assert [row["role"] for row in bundle["table"]] == ["outfit", "location", "reference"]
+    assert bundle["table"][2]["description"] == "Lantern."
+    assert "Saved text for oak-bank" in report
+    assert refs.read_text(refmod_path) == {
+        "description": "Roots over shale.",
+        "default_retention": "Retain the river edge.",
+    }
+    vae = mock.Mock()
+    vae.decode.return_value = mock.MagicMock(ndim=4)
+    chain = refs.prepare_set(bundle, vae)
+    assert [row["labels"] for row in refs.reference_table(chain["groups"])] == [
+        row["labels"] for row in bundle["table"]
+    ]
+    assert file.get_tensor.call_args_list == [mock.call("ref_0"), mock.call("ref_1")]
+    assert vae.decode.call_count == 2
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_references_without_picks_and_picture_gaps(refs):
+    model, bundle, preview = refs.MMH3References().collect("model")["result"]
+    assert (model, bundle["table"], preview) == ("model", [], "No references picked.")
+    with pytest.raises(ValueError, match="without gaps"):
+        refs.MMH3References().collect("model", picture_2=object())
+    refs.nodes.NODE_CLASS_MAPPINGS.clear()
+    with pytest.raises(RuntimeError, match="ComfyUI-RefPacks"):
+        refs.MMH3References().collect("model", item_1="refpack: missing.references.safetensors")
+
+
+TABLE = [
+    {
+        "alias": "Leathers",
+        "role": "outfit",
+        "name": "Xaden flight leathers",
+        "labels": ["<Picture 1>"],
+        "description": "Dark flight leathers.",
+        "default_retention": "Keep the stitched panels.",
+    }
+]
+
+
+def test_the_model_sees_no_alias_or_placeholder_name():
+    picture = {
+        "alias": "",
+        "role": "reference",
+        "name": "Picture input 1",
+        "labels": ["<Picture 2>"],
+    }
+    rows = json.loads(load_writer().reference_message([*TABLE, picture]).split("\n", 1)[1])
+    assert rows[0]["known_as"] == "Xaden flight leathers"
+    assert "alias" not in rows[0] and "Leathers" not in json.dumps(rows)
+    assert "known_as" not in rows[1] and "Picture input" not in json.dumps(rows)
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        (SECTIONS.replace("<Picture 1>", "<Picture 7>"), "unknown reference label <Picture 7>"),
+        (SECTIONS.split("retention_analysis:")[0], "needs nonempty"),
+    ],
+)
+def test_bad_model_reply_is_refused(reply, error):
+    with pytest.raises(ValueError, match=error):
+        load_writer().check_reference_sections(reply, TABLE)
+
+
+def test_manual_shot_keeps_dialogue_soundscape_music_and_only_substitutes_aliases(
+    monkeypatch, refs
+):
+    writer = load_writer()
+    cockpit = load_cockpit()
+    draft = None
+    text = (
+        "Xaden wears <Leathers>.  He says: <d>[English] Take <Leathers> west | now.</d>\nHe turns."
+    )
+    sound, score = "River hiss and a boot scrape.", r"Low cello \ bowed close."
+    boxes = cockpit.MMH3ShotPrompts().compose(
+        1, "", sound, score, json.dumps([{"text": text}]), draft=draft
+    )
+    shots = boxes["result"][0]
+    stitch = mock.Mock(return_value=SECTIONS)
+    monkeypatch.setattr(writer, "stitch_references", stitch)
+    bodies, sections = writer.reference_prompts_for(
+        shots, shots["shots"], {"table": TABLE, "revision": ["asset"]}, "relay"
+    )
+    assert stitch.call_count == 1
+    assert shots["shots"][0]["text"] == text
+    expected = (
+        "detailed_description: "
+        + text.replace("<Leathers>", "<Picture 1>", 1)
+        + f"\n\noverall_soundscape: {sound}\n\nnon_diegetic_music: {score}"
+    )
+    assert bodies == [expected]
+    assert sections == [SECTIONS]
+    assert stitch.call_args.args == ([expected], TABLE, ["asset"])
+
+    # Sections written elsewhere (the app sends its own) are used as written, and no model is called.
+    supplied = cockpit.MMH3ShotPrompts().compose(
+        1,
+        "",
+        sound,
+        score,
+        json.dumps([{"text": text}]),
+        reference_sections="  <Picture 1> is the outfit.  ",
+    )["result"][0]
+    stitch.reset_mock()
+    assert writer.reference_prompts_for(
+        supplied, supplied["shots"], {"table": TABLE, "revision": ["asset"]}, "relay"
+    ) == ([expected], ["<Picture 1> is the outfit."])
+    stitch.assert_not_called()
+
+    # The caller's own <Subject N> labels pass: supplied sections are not checked against the asset table.
+    subject = cockpit.MMH3ShotPrompts().compose(
+        1,
+        "",
+        sound,
+        score,
+        json.dumps([{"text": "<Subject 1> wears the outfit in <Leathers>."}]),
+        reference_sections="<Subject 1> is a tall man.",
+    )["result"][0]
+    subject_bodies, subject_sections = writer.reference_prompts_for(
+        subject, subject["shots"], {"table": TABLE, "revision": ["asset"]}, "one take"
+    )
+    assert "<Subject 1> wears the outfit in <Picture 1>." in subject_bodies[0]
+    assert subject_sections == ["<Subject 1> is a tall man."]
+
+    encode = mock.Mock(return_value=("positive", "latent", "report"))
+    monkeypatch.setattr(
+        refs,
+        "refpacks_core",
+        lambda: (types.SimpleNamespace(encode_refpack_pipe_prompt=encode), None),
+    )
+    refs.refpack_condition(
+        "clip",
+        "chain",
+        [*bodies, "detailed_description: He leaves."],
+        [5, 6],
+        640,
+        1120,
+        260,
+        sections[0],
+    )
+    assert encode.call_args.kwargs == {
+        "segment_durations": "5,6",
+        "delimiter": "|",
+        "global_prompt": SECTIONS,
+        "auto_outfit": False,
+        "compress_motion": False,
+        "allow_raw_prompt": True,
+    }
+    argument = encode.call_args.args[2]
+    assert argument.split("\n|\n")[0].replace(r"\|", "|").replace(r"\\", "\\") == expected
+
+
+def test_scene_writer_draft_is_reused_only_until_text_or_cast_changes(monkeypatch):
+    writer = load_writer()
+    cockpit = load_cockpit()
+    monkeypatch.setattr(writer, "compose_prompt", cockpit.compose_prompt)
+    monkeypatch.setattr(writer.telemetry, "record", mock.Mock())
+    monkeypatch.setattr(writer, "WRITTEN", {})
+    reply = (
+        f"=== reference_sections ===\n{SECTIONS}\n=== opening ===\nNight exterior."
+        "\n=== soundscape ===\nWind.\n=== music ===\nN/A"
+        "\n=== shot 1 ===\nXaden wears <Picture 1>."
+        "\n=== shot 2 ===\nHe steps forward."
+    )
+    run = mock.Mock(return_value=reply)
+    monkeypatch.setattr(writer, "writer_backend", lambda *args: (run, mock.Mock()))
+    cast = {"table": TABLE, "revision": ["asset"]}
+    result = writer.MMH3ShotPromptWriter().write(
+        "Xaden heads west.",
+        2,
+        6,
+        "one take",
+        False,
+        "local",
+        "none",
+        1024,
+        0.7,
+        1,
+        False,
+        references=cast,
+        prompt={"192": {"class_type": "MMH3References", "inputs": {"item_1": "refmod: oak-bank"}}},
+    )
+    draft = result[-1]
+    assert result[0].startswith("Night exterior.") and result[1].startswith("Night exterior.")
+    assert "Dark flight leathers." in run.call_args.args[1]
+    assert writer.REFMODS not in run.call_args.args[0]
+    assert result[11] == ""
+    assert draft["reference_blocks"]["sections"] == [SECTIONS]
+    shots = cockpit.MMH3ShotPrompts().compose(1, "", "", "", "[]", draft=draft)["result"][0]
+    stitch = mock.Mock(return_value=SECTIONS)
+    monkeypatch.setattr(writer, "stitch_references", stitch)
+    assert writer.reference_prompts_for(shots, shots["shots"], cast, "one take")[1] == [SECTIONS]
+    stitch.assert_not_called()
+    writer.reference_prompts_for(
+        shots, shots["shots"], {**cast, "revision": ["new asset"]}, "one take"
+    )
+    assert stitch.call_count == 1
+    shots["shots"][1]["inline_prompt"] = shots["shots"][1]["inline_prompt"].replace(
+        "forward", "back"
+    )
+    writer.reference_prompts_for(shots, shots["shots"], cast, "one take")
+    assert stitch.call_count == 2

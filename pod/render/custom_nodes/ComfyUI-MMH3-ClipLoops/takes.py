@@ -175,42 +175,8 @@ def reference_prompts(prompts):
     ]
 
 
-def sent_text(prompts, references, sections):
-    """What the take was conditioned on, for the record: the shared sections once, then each beat as encoded."""
-    if not (references or sections):
-        return "\n\n".join(prompts)
-    return "\n\n".join(
-        [sections, *reference_prompts(prompts)] if sections else reference_prompts(prompts)
-    )
-
-
-def reference_lines(references, sections):
-    if not (references or sections):
-        return []
-    labels = f"<Picture 1>–<Picture {len(references)}>" if len(references) > 1 else "<Picture 1>"
-    return [
-        (
-            f"References: {len(references)} image{'s' * (len(references) > 1)} as {labels}"
-            if references
-            else "References: none, only the shared sections"
-        )
-        + "; the beats are Ref2VA texts (detailed_description)."
-    ]
-
-
-def check_references(sections, prompts, count):
-    """The images reach the model only through their labels, so every connected image must be named."""
-    if count and "H3ForgeReferencePipePrompt" not in nodes.NODE_CLASS_MAPPINGS:
-        raise ValueError(
-            "Reference images in a take need ComfyUI-H3Forge (H3 Forge — Reference Pipe Timeline Prompt)."
-        )
-    text = "\n".join([sections, *prompts])
-    missing = [f"<Picture {n}>" for n in range(1, count + 1) if f"<Picture {n}>" not in text]
-    if missing:
-        raise ValueError(
-            f"Name every reference image in reference_sections or the prompts; {', '.join(missing)} "
-            "is not mentioned."
-        )
+def encoded_prompt(sections, body):
+    return f"{sections}\n\n{body}" if sections else body
 
 
 def take_condition(
@@ -236,7 +202,7 @@ def take_condition(
         from .references import refpack_condition
 
         positive, latent, _ = refpack_condition(
-            text_encoder, refpack, prompts, seconds, width, height, frames
+            text_encoder, refpack, prompts, seconds, width, height, frames, sections
         )
         frame_count = latent["samples"].tensors[0].shape[2]
         if frame_count != video_latent_t(frames):

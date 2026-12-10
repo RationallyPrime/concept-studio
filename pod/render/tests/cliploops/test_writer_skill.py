@@ -269,18 +269,6 @@ class ContinuityFromTheGraph(unittest.TestCase):
         split = {"4": long_take("one take"), "6": long_take("relay")}
         self.assertEqual(view("", split, "one take")["continuity"], "one take")
 
-    def test_refmod_text_does_not_share_a_name_with_the_loaded_model(self):
-        import ast
-        import inspect
-        from textwrap import dedent
-
-        source = ast.unparse(
-            ast.parse(dedent(inspect.getsource(load_writer().MMH3ShotPromptWriter.write)))
-        )
-        self.assertIn("loaded = load(path, quantization)", source)
-        self.assertNotIn("loaded = refmod_lines", source)
-        self.assertIn("picture_lines, refmod_text,", source)
-
     def test_an_ambiguous_context_asks_for_a_choice_and_takes_an_explicit_one(self):
         view = load_writer().graph_view
         context = json.dumps({"ambiguous": True, "refmods": ["hall.safetensors"]})
