@@ -470,6 +470,56 @@ def test_window_failure_never_retries_full_clip():
     assert calls == [25]
 
 
+def test_one_take_uses_each_planned_beat_and_its_audio_ticks():
+    from h3forge.context import plan_beat_windows
+    from h3forge.layout import audio_range_for_video_window
+
+    x, context, payload = _context_inputs(177, text_lengths=(3, 5, 4))
+    frames = [0, 43, 119, 177]
+    layouts = plan_beat_windows(frames, 96, 362, stagger=True)
+    policy = ContextPolicy(105, 29, True, handoff="lead", beat_layouts=layouts)
+    full = payload["layout"]
+    for phase, sigma in ((0, 1.0), (1, 0.75), (2, 0.25)):
+        calls = []
+
+        def forward(local_x, timestep, text, options, calls=calls, phase=phase, **kwargs):
+            layout = kwargs["minimax_payload"]["layout"]
+            index = len(calls)
+            lo, hi = layouts[phase][index]
+            assert text is payload["h3forge_prompt_segments"][index]
+            assert layout._h3forge_video_offset == lo
+            assert layout.signature[1] == hi - lo
+            audio_offset = layout._h3forge_audio_offset
+            audio_stop = audio_offset + local_x[1].shape[-1]
+            a0, a1 = audio_range_for_video_window(full, lo, hi)
+            assert 0 <= audio_offset <= a0 < a1 <= audio_stop <= x[1].shape[-1]
+            assert local_x[1].shape[-1] < x[1].shape[-1]
+            if index:
+                assert torch.any(kwargs["denoise_mask"] == policy.lead)
+                assert torch.any(kwargs["audio_denoise_mask"] == policy.lead)
+            calls.append((hi, a1))
+            return [torch.full_like(t, index + 1) for t in local_x]
+
+        video, audio = make_context_wrapper(policy)(
+            _executor(forward),
+            x,
+            torch.tensor([sigma * 1000]),
+            context,
+            {
+                "sigmas": torch.tensor([sigma]),
+                "sample_sigmas": torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0]),
+            },
+            minimax_payload=payload,
+        )
+        assert len(calls) == 3
+        v0 = a0 = 0
+        for value, (v1, a1) in enumerate(calls, 1):
+            assert torch.all(video[:, :, v0:v1] == value)
+            assert torch.all(audio[..., a0:a1] == value)
+            v0, a0 = v1, a1
+        assert (v0, a0) == (x[0].shape[2], x[1].shape[-1])
+
+
 @pytest.mark.parametrize(
     "dtype,total,window,overlap,value",
     [

@@ -379,22 +379,31 @@ def run_message(
     explicit,
     picture_lines,
     refmods="",
-    overlap=DEFAULT_OVERLAP,
+    overlap: float | list[float] = DEFAULT_OVERLAP,
+    beat_seconds=(),
 ):
     """What changes with every run: the settings, what each picture and RefMod is, and the scene."""
     picture_lines = "\n\n".join(part for part in (picture_lines, refmods) if part)
+    hand_over = ""
+    if continuity == "one take":
+        if not isinstance(overlap, list):
+            hand_over = (
+                f"- Hand-over: the first {overlap:g} seconds of every beat after the first still sound as the beat "
+                "before.\n"
+            )
+        else:
+            durations = ", ".join(f"{n}: {length:g} s" for n, length in enumerate(beat_seconds, 1))
+            zones = ", ".join(f"{n}: {length:g} s" for n, length in enumerate(overlap, 2))
+            hand_over = f"- Beat lengths: {durations}.\n"
+            if zones:
+                hand_over += f"- Hand-over: no spoken line starts before these local times in each beat: {zones}.\n"
     return SETTINGS.format(
         shots=shots,
         seconds=seconds,
         continuity=continuity,
         words=max(60, min(300, round(seconds * 12))),
         dialogue=DIALOGUE[write_dialogue],
-        overlap=(
-            f"- Hand-over: the first {overlap:g} seconds of every beat after the first still sound as the beat "
-            "before.\n"
-            if continuity == "one take"
-            else ""
-        ),
+        overlap=hand_over,
         explicit=f"- Explicit: {EXPLICIT}\n" if explicit else "",
         pictures=f"\n{picture_lines}\n" if picture_lines else "",
         scene=scene.strip(),
@@ -483,6 +492,11 @@ def graph_view(graph_context, prompt, continuity=AUTO):
             "take_references": view.get("take_references"),
             "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
             **({"overlap": overlap} if overlap is not None else {}),
+            **(
+                {"beat_timing": view["beat_timing"]}
+                if isinstance(view.get("beat_timing"), dict)
+                else {}
+            ),
         }
     # An explicit continuity is never inferred: reading it can fail (a linked or split Long take), and the error's own
     # advice is to set it on the writer.
@@ -550,6 +564,71 @@ def hand_over_seconds(shots, seconds, take):
     except Exception:
         return overlap
     return max(overlap, math.ceil(hand_over_reach(plan, phase) * 10) / 10)
+
+
+def writer_timing(shots, seconds, continuity, options, view, prompt):
+    """Resolve the same beat overrides and layout Generate uses for an opt-in one take."""
+    overlap = run_overlap(options, view, prompt)
+    take = (options or {}).get("take")
+    graph = view.get("beat_timing")
+    graph_takes = nodes_of(prompt, LONG_TAKE)
+    api_take = graph_takes[0] if len(graph_takes) == 1 else {}
+    if continuity != "one take" or not (
+        take.get("window_per_beat")
+        if take is not None
+        else graph is not None or api_take.get("window_per_beat") is True
+    ):
+        return hand_over_seconds(shots, seconds, {**(take or {}), "overlap_seconds": overlap}), ()
+
+    from . import takes
+    from .cockpit import MMH3ShotPrompts, seconds_to_frames
+
+    dynamic = api_take.get("continuity")
+    api_settings = (
+        dynamic
+        if isinstance(dynamic, dict)
+        else {key: api_take.get(f"continuity.{key}") for key in TAKE_DEFAULTS}
+    )
+    selected = take if take is not None else graph or api_settings
+    settings = {
+        **TAKE_DEFAULTS,
+        **{key: selected[key] for key in TAKE_DEFAULTS if selected.get(key) is not None},
+        "window_per_beat": True,
+        "overlap_seconds": overlap,
+    }
+    overrides = (graph or {}).get("seconds")
+    if not isinstance(overrides, list):
+        shot_prompts = nodes_of(prompt, "MMH3ShotPrompts")
+        overrides = []
+        if len(shot_prompts) == 1:
+            inputs = shot_prompts[0]
+            raw, first = inputs.get("shots_json"), inputs.get("first_shot")
+            entries = MMH3ShotPrompts.entries(raw) if isinstance(raw, str) else []
+            start = max(0, first - 1) if isinstance(first, int) else 0
+            overrides = [float((entry or {}).get("seconds") or 0) for entry in entries[start:]]
+    overrides = [seconds_or_none(value) for value in overrides[:shots]]
+    overrides.extend([None] * (shots - len(overrides)))
+    draft = (options or {}).get("draft")
+    if draft is None:
+        draft = (graph or {}).get("draft")
+    if draft is None:
+        draft = any(inputs.get("draft") is True for inputs in nodes_of(prompt, "MMH3Run"))
+    frames, lengths = takes.take_timing(
+        overrides, (options or {}).get("frames_per_shot") or seconds_to_frames(seconds), draft
+    )
+    plan = takes.plan_take(frames, lengths, settings)
+    layouts = takes.window_layouts(plan)
+    # The lead path assigns the overlap's final audio tick to the earlier beat.
+    # Round each beat up to the next tenth so a line cleared by the writer fits.
+    zones = []
+    for index, cut in enumerate(plan["frame_cuts"][1:-1]):
+        end = max(
+            layout[index]["start_frame"] + layout[index]["length_frames"] for layout in layouts
+        )
+        hand_over_end = math.ceil(end * 5 / 3) / 40
+        reach = max(0, hand_over_end - cut / takes.FPS)
+        zones.append(math.ceil(reach * 10 - 1e-9) / 10)
+    return zones, lengths
 
 
 def overlap_in_graph(prompt):
@@ -1640,6 +1719,9 @@ class MMH3ShotPromptWriter:
             system = system_prompt(
                 continuity, ref2va, bool(refmod_text), reference_table=bool(table)
             )
+            hand_over, beat_seconds = writer_timing(
+                shots, seconds, continuity, options, view, prompt
+            )
             user = run_message(
                 scene,
                 shots,
@@ -1649,14 +1731,8 @@ class MMH3ShotPromptWriter:
                 explicit,
                 picture_lines,
                 refmod_text,
-                hand_over_seconds(
-                    shots,
-                    seconds,
-                    {
-                        **((options or {}).get("take") or {}),
-                        "overlap_seconds": run_overlap(options, view, prompt),
-                    },
-                ),
+                hand_over,
+                beat_seconds,
             )
             report(
                 f"Writing {shots} shots ({continuity}{', Ref2VA' if ref2va else ''}{', RefMods' if refmod_text else ''})."

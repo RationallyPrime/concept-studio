@@ -224,6 +224,11 @@ function setupShotPrompts(node) {
   };
   const lastSaved = () => status?.last_clip ?? 0;
   const firstToGenerate = () => widget(node, "first_shot").value || lastSaved() + 1;
+  node.mmh3BeatSeconds = () => {
+    const first = firstToGenerate() - 1;
+    const count = shotCount();
+    return Array.from({ length: count }, (_, i) => Number(entries[first + i]?.seconds) || 0);
+  };
   const shotCount = () => {
     const count = widget(activeLongTake(), "shot_count")?.value;
     if (count) return count;
@@ -482,6 +487,21 @@ function setupShotSettings(node) {
 
 // The boxes follow shot_count, which lives on Long take.
 function setupLongTake(node) {
+  const continuity = widget(node, "continuity");
+  const fold = () => {
+    setFolded(node, ["window_per_beat"], continuity?.value !== "one take");
+    grow(node);
+  };
+  if (continuity) {
+    const onChange = continuity.callback;
+    continuity.callback = function (...args) {
+      const result = onChange?.apply(this, args);
+      fold();
+      return result;
+    };
+  }
+  node.mmh3Reload = fold;
+  fold();
   const w = widget(node, "shot_count");
   if (!w) return;
   const callback = w.callback;
@@ -598,10 +618,17 @@ function writerContext(node) {
     continuity: widget(n, "continuity")?.value === "one take" ? "one take" : "relay",
     // The overlap sets where a later beat's line may start, so changing it must rewrite the prompts.
     overlap: Number(widgetEnding(n, "overlap_seconds")?.value),
+    window_per_beat: widget(n, "window_per_beat")?.value === true,
+    max_window_seconds: Number(widgetEnding(n, "max_window_seconds")?.value),
+    stagger: widgetEnding(n, "stagger")?.value,
     take_references: (n.inputs ?? []).some((i) => /^reference_\d+$/.test(i.name) && i.link != null),
   }));
   const take = takes[0];
-  const ambiguous = takes.some((o) => o.continuity !== take.continuity || o.take_references !== take.take_references);
+  const ambiguous = takes.some((o) => o.continuity !== take.continuity
+    || o.take_references !== take.take_references
+    || o.window_per_beat !== take.window_per_beat
+    || (take.window_per_beat && (o.overlap !== take.overlap || o.max_window_seconds !== take.max_window_seconds
+      || o.stagger !== take.stagger)));
   const bridges = nearestActive(node, "MiniMaxH3RefModContinuumBridge");
   const refmods = [];
   if (!bridges.length || bridges.some((n) => widget(n, "enable")?.value !== false)) {
@@ -615,10 +642,20 @@ function writerContext(node) {
     }
   }
   if (ambiguous) return JSON.stringify({ ambiguous: true, refmods });
+  const perBeat = take?.continuity === "one take" && take.window_per_beat;
+  const prompts = perBeat ? nearestActive(node, "MMH3ShotPrompts") : [];
   return JSON.stringify({
     continuity: take ? take.continuity : "relay",
     take_references: take ? take.take_references : null,
     ...(Number.isFinite(take?.overlap) ? { overlap: take.overlap } : {}),
+    ...(perBeat ? {
+      beat_timing: {
+        max_window_seconds: take.max_window_seconds,
+        stagger: take.stagger,
+        draft: widget(nearestActive(node, "MMH3Run")[0], "draft")?.value === true,
+        seconds: prompts.length === 1 ? prompts[0].mmh3BeatSeconds?.() : undefined,
+      },
+    } : {}),
     refmods,
   });
 }

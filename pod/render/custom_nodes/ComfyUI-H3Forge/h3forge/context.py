@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from itertools import groupby, pairwise
 
@@ -16,7 +17,7 @@ from .layout import (
     padded_spatial_shape,
 )
 from .nag import PROMPT_WINDOW_KEY
-from .prompt import segment_ranges
+from .prompt import segment_ranges, video_frame_boundaries
 from .state import require_eager_allocations, resolve_step
 
 LOG = "[H3Forge]"
@@ -24,6 +25,8 @@ _LATENT_CADENCE = 5
 SEGMENT_SEAMS = ("blend", "exclusive")
 HANDOFF_MODES = ("off", "earlier", "later", "lead")
 AUDIO_CONTEXT_MODES = ("auto", "window", "full")
+
+WindowBounds = tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,7 @@ class ContextPolicy:
     audio_context: str = "auto"
     handoff: str = "off"
     lead: float = 0.5
+    beat_layouts: tuple[WindowBounds, ...] = ()
 
     def __post_init__(self):
         if self.handoff not in HANDOFF_MODES:
@@ -57,6 +61,69 @@ def ordered_halving(value: int) -> float:
     """Return the bit-reversed base-2 fraction used for context staggering."""
     binary = f"{value:064b}"
     return int(binary[::-1], 2) / (1 << 64)
+
+
+def plan_beat_windows(
+    cuts: list[int], minimum_frames: int, max_frames: int, stagger: bool
+) -> tuple[WindowBounds, ...]:
+    """Plan one window per beat on the native video grid.
+
+    Each seam is a band shared by two windows, placed as close to the beat cut
+    as the neighboring lengths and cap permit. Reserve at least one latent for
+    every beat after the preceding window ends so lead hand-off cannot swallow
+    a beat. Stagger translates the entire band without reducing its overlap.
+    """
+    total = cuts[-1]
+    frames = video_frame_boundaries(total)
+    # Use a band wide enough at every residue of the H3 cadence. Its decoded
+    # length can vary by a few frames as it moves, but never undershoots.
+    overlap = 0
+    if len(cuts) > 2:
+        cadence = video_frame_boundaries(total + _LATENT_CADENCE)
+        overlap = max(
+            bisect_left(cadence, cadence[start] + minimum_frames) - start
+            for start in range(_LATENT_CADENCE)
+        )
+    lower, upper = [0], [0]
+    for index, (left, cut, right) in enumerate(zip(cuts, cuts[1:], cuts[2:], strict=False), 1):
+        lower.append(max(left + 1, cut - overlap))
+        upper.append(min(cut, right - overlap - 1))
+        if lower[-1] > upper[-1]:
+            raise ValueError(
+                f"Beats {index} and {index + 1} are too short to share the requested overlap. "
+                "Lengthen a beat or lower the overlap."
+            )
+    lower.append(total - overlap)
+
+    # Work backward to find the earliest feasible start of each band. A band
+    # further left can only shorten the window that ends at that band.
+    for index in reversed(range(len(cuts) - 1)):
+        end = lower[index + 1] + overlap
+        required = bisect_left(frames, frames[end] - max_frames)
+        if required > upper[index]:
+            raise ValueError(
+                f"Beat {index + 1}'s window needs {frames[end] - frames[upper[index]]} frames, "
+                f"past the {max_frames}-frame maximum. Shorten this beat or split it into two beats."
+            )
+        lower[index] = max(lower[index], required)
+
+    layouts = []
+    # As with the equal windows, later phases can only extend the earlier
+    # window's reach. Keep the phase-0 frozen boundary inside the incoming
+    # window even when the overlap is shorter than one cadence.
+    max_shift = max(0, min(_LATENT_CADENCE, overlap - 1)) if stagger else 0
+    for shift in dict.fromkeys((0, (max_shift + 1) // 2, max_shift)):
+        starts = [0]
+        for index, cut in enumerate(cuts[1:-1], 1):
+            limit = bisect_right(frames, frames[starts[-1]] + max_frames) - 1 - overlap
+            preferred = cut - overlap // 2 + shift
+            starts.append(max(lower[index], min(preferred, upper[index], limit)))
+        bounds = tuple(
+            zip(starts, [start + overlap for start in starts[1:]] + [total], strict=True)
+        )
+        if bounds not in layouts:
+            layouts.append(bounds)
+    return tuple(layouts)
 
 
 def max_stagger_phase(window: int, overlap: int) -> int:
@@ -502,13 +569,18 @@ def apply_freenoise(
         raise ValueError(
             f"freenoise needs increasing starts inside [0, {length - window}], got {starts}"
         )
+    return _shuffle_window_noise(noise, dim, [(start, start + window) for start in starts], seed)
+
+
+def _shuffle_window_noise(noise, dim, bounds, seed):
     generator = torch.Generator(device="cpu").manual_seed(int(seed))
-    for start, following in pairwise(starts):
-        place = start + window
-        count = min(following - start, length - place)
-        if count <= 0:
-            continue
-        order = torch.randperm(count, generator=generator) + start
+    for (start, place), (following, stop) in pairwise(bounds):
+        # Unequal windows can add more latents than leave the context. Reuse
+        # the retiring pool cyclically so the whole added tail is correlated.
+        count = stop - place
+        pool = min(following - start, count)
+        order = torch.randperm(pool, generator=generator).repeat(math.ceil(count / pool))[:count]
+        order = order + start
         source = noise.index_select(dim, order.to(noise.device))
         noise.narrow(dim, place, count).copy_(source)
     return noise
@@ -540,17 +612,27 @@ def make_freenoise_wrapper(policy: ContextPolicy):
         if policy.freenoise and shapes is not None and len(shapes) >= 2 and noise.ndim == 3:
             video_t = int(shapes[0][2])
             window = min(policy.window_frames, video_t)
-            if video_t > window:
+            if policy.beat_layouts or video_t > window:
                 overlap = min(policy.overlap_frames, window - 1)
                 max_phase = max_stagger_phase(window, overlap) if policy.stagger else 0
                 # The phase-0 anchor plan the context wrapper derives every phase from.
-                starts = window_starts(video_t, window, overlap, 0, max_phase)
                 seed = int(extra_args.get("seed", 0)) if isinstance(extra_args, dict) else 0
                 parts = _split_packed_latent(noise, shapes)
-                parts[0] = apply_freenoise(parts[0].clone(), 2, starts, window, seed)
+                if policy.beat_layouts:
+                    bounds = policy.beat_layouts[0]
+                    if bounds[-1][1] != video_t:
+                        raise ValueError(
+                            "The per-beat window plan does not match the video latent."
+                        )
+                    parts[0] = _shuffle_window_noise(parts[0].clone(), 2, bounds, seed)
+                    detail = f"beat_windows={bounds}"
+                else:
+                    starts = window_starts(video_t, window, overlap, 0, max_phase)
+                    parts[0] = apply_freenoise(parts[0].clone(), 2, starts, window, seed)
+                    detail = f"window={window} starts={starts}"
                 noise = torch.cat([part.reshape(part.shape[0], 1, -1) for part in parts], dim=-1)
                 print(
-                    f"{LOG} freenoise video_latents={video_t} window={window} starts={starts} seed={seed}",
+                    f"{LOG} freenoise video_latents={video_t} {detail} seed={seed}",
                     flush=True,
                 )
         return executor(guider, sigmas, extra_args, callback, noise, *args, **kwargs)
@@ -573,6 +655,7 @@ def make_context_wrapper(policy: ContextPolicy):
         tags = payload.get("h3forge_prompt_segment_tags")
         segmented = len(prompts) > 1
         step, _ = resolve_step(transformer_options)
+        beat_layouts = policy.beat_layouts
         window = min(total_t, policy.window_frames)
         overlap = min(policy.overlap_frames, window - 1) if total_t > window else 0
         beat_refs = transformer_options.get(BEAT_REFS_KEY)
@@ -580,7 +663,7 @@ def make_context_wrapper(policy: ContextPolicy):
         ref_keeps = beat_ref_keeps(payload.get("refs"), beat_refs, len(prompts), positive=positive)
         if ref_keeps is not None and step == 0:
             print(f"{LOG} per-beat RefMods: {beat_refs.describe()}", flush=True)
-        if total_t <= window and not segmented:
+        if not beat_layouts and total_t <= window and not segmented:
             if step == 0:
                 print(
                     f"{LOG} context plan "
@@ -618,10 +701,19 @@ def make_context_wrapper(policy: ContextPolicy):
         phase = max_phase = 0
         blended = policy.segment_seams == "blend"
         stagger = policy.stagger and (not segmented or blended)
-        if stagger:
+        if stagger and not beat_layouts:
             max_phase = max_stagger_phase(window, overlap)
             phase = stagger_phase(step, window, overlap) if step is not None else 0
-        if segmented:
+        if beat_layouts:
+            phase = int(ordered_halving(step or 0) * len(beat_layouts))
+            bounds = beat_layouts[phase]
+            if bounds[-1][1] != total_t or (segmented and len(bounds) != len(prompts)):
+                raise ValueError("The per-beat window plan does not match the latent and prompts.")
+            plan = [
+                (index if segmented else 0, lo, hi, lo, hi, ())
+                for index, (lo, hi) in enumerate(bounds)
+            ]
+        elif segmented:
             ranges, frame_cuts = segment_ranges(
                 total_t, len(prompts), payload.get("h3forge_prompt_segment_durations")
             )
@@ -639,7 +731,7 @@ def make_context_wrapper(policy: ContextPolicy):
         # Windowing audio under ``auto`` requires every beat to fit in and run in
         # a single window: if two windows carry the same beat prompt, slicing
         # hides the beat's earlier audio and reopens F11 inside that beat.
-        single_window_beats = (
+        single_window_beats = bool(beat_layouts) or (
             segmented
             and len({p[0] for p in plan}) == len(plan)
             and all(hi - lo <= window for lo, hi in ranges)
@@ -647,7 +739,10 @@ def make_context_wrapper(policy: ContextPolicy):
         window_audio = policy.audio_context == "window" or (
             policy.audio_context == "auto" and single_window_beats
         )
-        audio_win = audio_window_length(full_layout, window) if window_audio else audio_t
+        audio_widths = {
+            width: audio_window_length(full_layout, width) if window_audio else audio_t
+            for width in {p[2] - p[1] for p in plan}
+        }
         # A window whose write interval is narrower than its extent owns that
         # interval: its audio is clipped to the beat's ticks as well. Windows that
         # write their whole extent blend audio over the window's own ticks, minus
@@ -659,20 +754,24 @@ def make_context_wrapper(policy: ContextPolicy):
         if step == 0:
             print(
                 f"{LOG} context plan "
-                + context_plan_summary(
-                    total_t,
-                    [p[1] for p in plan],
-                    window,
-                    overlap,
-                    phase=phase,
-                    blend=policy.blend,
-                    stagger=stagger,
-                    max_phase=max_phase if stagger else None,
-                    assignments=[p[0] for p in plan] if segmented else None,
-                    frame_cuts=frame_cuts,
-                    audio_t=audio_t,
-                    audio_window=audio_win,
-                    seams=policy.segment_seams if segmented else None,
+                + (
+                    f"beat_windows={beat_layouts[0]} layouts={len(beat_layouts)} audio_widths={audio_widths}"
+                    if beat_layouts
+                    else context_plan_summary(
+                        total_t,
+                        [p[1] for p in plan],
+                        window,
+                        overlap,
+                        phase=phase,
+                        blend=policy.blend,
+                        stagger=stagger,
+                        max_phase=max_phase if stagger else None,
+                        assignments=[p[0] for p in plan] if segmented else None,
+                        frame_cuts=frame_cuts,
+                        audio_t=audio_t,
+                        audio_window=audio_widths[window],
+                        seams=policy.segment_seams if segmented else None,
+                    )
                 ),
                 handoff_log,
                 flush=True,
@@ -704,6 +803,7 @@ def make_context_wrapper(policy: ContextPolicy):
         writes, reads = _video_fusion_spans(plan, ranges, total_t, policy.handoff)
         for i, (index, v0, v1, _, _, owned, excluded) in enumerate(plan):
             a0, a1 = audio_ranges[i]
+            audio_win = audio_widths[v1 - v0]
             if window_audio and audio_win < audio_t:
                 in_a0 = min(a0, audio_t - audio_win)
                 in_a1 = in_a0 + audio_win

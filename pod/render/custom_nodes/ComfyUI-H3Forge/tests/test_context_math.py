@@ -665,6 +665,17 @@ def test_freenoise_follows_the_actual_window_starts():
             apply_freenoise(original.clone(), 2, bad, 12, seed=0)
 
 
+def test_freenoise_reuses_the_retiring_pool_for_an_unequal_tail():
+    from h3forge.context import _shuffle_window_noise
+
+    noise = torch.arange(13)
+    _shuffle_window_noise(noise, 0, ((0, 6), (3, 13)), seed=12)
+    assert noise[:6].tolist() == list(range(6))
+    assert sorted(noise[6:9].tolist()) == [0, 1, 2]
+    assert torch.equal(noise[6:9], noise[9:12])
+    assert noise[-1] == noise[6]
+
+
 def test_freenoise_wrapper_shuffles_video_only_and_only_when_windowed():
     from types import SimpleNamespace
 
