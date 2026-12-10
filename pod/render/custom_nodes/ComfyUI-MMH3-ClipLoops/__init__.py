@@ -101,10 +101,10 @@ from .takes import (
     frozen_hand_overs,
     guidance,
     guided,
-    latent_seconds,
     plan_take,
     reference_prompts,
     refine_plan,
+    refinement_description,
     seam_frames,
     take_condition,
     take_timing,
@@ -1854,11 +1854,7 @@ def enhance_takes(
             first, last = take["covers"]
             take_lines.append(
                 f"Shot {index} is the long take of beats {first}–{last}: refined in "
-                + (
-                    f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
-                    if refine["count"] > 1
-                    else "one unwindowed pass."
-                )
+                + refinement_description(refine)
             )
     if options.get("validate_only"):
         lines = [

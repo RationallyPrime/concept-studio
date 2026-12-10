@@ -58,6 +58,10 @@ def overlap_latents(settings):
     return max(1, round(settings["overlap_seconds"] * FPS * LATENTS_PER_CYCLE / FRAMES_PER_CYCLE))
 
 
+def minimum_overlap_frames(settings):
+    return math.ceil(settings["overlap_seconds"] * FPS - 1e-9)
+
+
 def take_timing(overrides, frames_per_shot, draft=False):
     """Resolve the shot settings and beat overrides into the single take's frame count."""
     default = align_frame_count(frames_per_shot) / FPS
@@ -65,6 +69,18 @@ def take_timing(overrides, frames_per_shot, draft=False):
     if draft:
         seconds = [min(value, DRAFT_FRAMES / FPS) for value in seconds]
     return align_frame_count(max(5, round(sum(seconds) * FPS))), seconds
+
+
+def beat_window_settings(layouts):
+    return {
+        "window": max(hi - lo for layout in layouts for lo, hi in layout),
+        "overlap": min(
+            (hi - lo for layout in layouts for (_, hi), (lo, _) in itertools.pairwise(layout)),
+            default=0,
+        ),
+        "stagger": len(layouts) > 1,
+        "beat_layouts": layouts,
+    }
 
 
 def plan_take(frames, seconds, settings):
@@ -79,21 +95,17 @@ def plan_take(frames, seconds, settings):
         ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
         beat_layouts = context.plan_beat_windows(
             [0, *(hi for _, hi in ranges)],
-            math.ceil(settings["overlap_seconds"] * FPS - 1e-9),
+            minimum_overlap_frames(settings),
             cap_frames,
             settings["stagger"],
         )
-        bounds = beat_layouts[0]
         return {
             "frames": frames,
             "latent_t": latent_t,
             "count": count,
-            "window": max(hi - lo for layout in beat_layouts for lo, hi in layout),
-            "overlap": bounds[0][1] - bounds[1][0] if count > 1 else 0,
-            "stagger": len(beat_layouts) > 1,
+            **beat_window_settings(beat_layouts),
             "freenoise": bool(settings["freenoise"]),
             "frame_cuts": cuts,
-            "beat_layouts": beat_layouts,
         }
     overlap = overlap_latents(settings)
     window = window_size(latent_t, count, overlap)
@@ -137,12 +149,41 @@ def plan_take(frames, seconds, settings):
 def refine_plan(plan, settings):
     """Refinement runs at the upscaled size, so its windows stay short enough to fit, however long the take's are."""
     cap_seconds = settings["refine_window_seconds"]
-    if "window_layouts" in plan:
-        cap_seconds = min(cap_seconds, forge_module("timeline").TRAINED_MAX_SECONDS)
+    layouts = plan.get("window_layouts")
+    if layouts:
+        timeline = forge_module("timeline")
+        cap_seconds = min(cap_seconds, timeline.TRAINED_MAX_SECONDS)
+        cap_frames = timeline.frames_for_latents(cap_latents(cap_seconds))
+        minimum_frames = minimum_overlap_frames(settings)
+        if not settings["stagger"]:
+            layouts = layouts[:1]
+        if all(
+            window["length_frames"] <= cap_frames
+            and (not index or window["overlap_frames"] >= minimum_frames)
+            for layout in layouts
+            for index, window in enumerate(layout)
+        ):
+            boundaries = forge_module("prompt").video_frame_boundaries(plan["latent_t"])
+            latents = {frame: index for index, frame in enumerate(boundaries)}
+            bounds = tuple(
+                tuple(
+                    (
+                        latents[window["start_frame"]],
+                        latents[window["start_frame"] + window["length_frames"]],
+                    )
+                    for window in layout
+                )
+                for layout in layouts
+            )
+            return {**plan, **beat_window_settings(bounds)}
     cap, count = cap_latents(cap_seconds), plan["count"]
     if plan["latent_t"] <= cap and count == 1:
         return {**plan, "window": plan["latent_t"], "overlap": 0, "stagger": False}
-    overlap = overlap_latents(settings)
+    overlap = (
+        forge_module("context").overlap_latents_for_frames(minimum_overlap_frames(settings))
+        if layouts
+        else overlap_latents(settings)
+    )
     # Windows must exceed the overlap they share; if even the smallest such window is past the cap, no count helps.
     if -(-(overlap + 1) // LATENTS_PER_CYCLE) * LATENTS_PER_CYCLE > cap:
         raise ValueError(
@@ -181,6 +222,19 @@ def window_layouts(plan):
         ]
         for bounds in plan["beat_layouts"]
     ]
+
+
+def refinement_description(plan):
+    if "beat_layouts" in plan and plan["count"] > 1:
+        layouts = window_layouts(plan)
+        sizes = ", ".join(
+            f"{max(layout[index]['length_frames'] for layout in layouts) / FPS:.2f} s"
+            for index in range(plan["count"])
+        )
+        return f"{plan['count']} per-beat windows (maximum lengths {sizes})."
+    if plan["count"] > 1:
+        return f"{plan['count']} windows of {latent_seconds(plan['window']):.1f} s."
+    return "one unwindowed pass."
 
 
 def describe(plan, width, height, refine=None, scale=None, frozen=None, steps=30):
@@ -229,14 +283,7 @@ def describe(plan, width, height, refine=None, scale=None, frozen=None, steps=30
         )
     if refine is not None:
         size = f" at {round(width * scale)}×{round(height * scale)}" if scale else ""
-        lines.append(
-            f"Refinement{size}: "
-            + (
-                f"{refine['count']} windows of {latent_seconds(refine['window']):.1f} s."
-                if refine["count"] > 1
-                else "one unwindowed pass."
-            )
-        )
+        lines.append(f"Refinement{size}: " + refinement_description(refine))
     return lines
 
 

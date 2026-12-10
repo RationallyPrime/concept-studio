@@ -82,12 +82,16 @@ def test_uneven_beats_keep_their_own_window_through_stagger(takes, seconds, over
     plan = takes.plan_take(frames, seconds, settings(overlap, stagger=stagger))
     layouts = takes.window_layouts(plan)
     assert len(layouts) == (3 if stagger else 1)
-    assert (
-        layouts[0]
-        == takes.window_layouts(takes.plan_take(frames, seconds, settings(overlap, stagger=False)))[
-            0
-        ]
-    )
+    if stagger and len(seconds) == 2:
+        assert (
+            layouts[0]
+            == takes.window_layouts(
+                takes.plan_take(frames, seconds, settings(overlap, stagger=False))
+            )[0]
+        )
+        assert len({hi - lo for layout in plan["beat_layouts"] for lo, hi in layout}) == 6
+    if stagger and len(seconds) == 3:
+        assert len({tuple(hi - lo for lo, hi in layout) for layout in plan["beat_layouts"]}) == 1
     for layout in layouts:
         assert len(layout) == len(seconds)
         assert len({w["length_frames"] for w in layout}) == len(seconds)
@@ -122,8 +126,7 @@ def test_refinement_uses_saved_beat_cuts_and_its_own_cap(takes):
     frames, seconds = takes.take_timing([6, 10.5, 8], 0)
     options = {**settings(3), "refine_window_seconds": 8.0}
     plan = takes.plan_take(frames, seconds, options)
-    # Enhance reads the recorded layout for reporting, and uses its existing
-    # equal-window pass to add more windows when the upscale needs them.
+    # A tight upscale cap requires more windows than the base generation.
     saved = {
         k: plan[k] for k in ("frames", "latent_t", "count", "window", "overlap", "frame_cuts")
     } | {"window_layouts": takes.window_layouts(plan)}
@@ -132,6 +135,45 @@ def test_refinement_uses_saved_beat_cuts_and_its_own_cap(takes):
     assert refine["count"] > plan["count"]
     assert refine["window"] <= takes.cap_latents(8.0)
     assert takes.seam_frames(refine) == takes.seam_frames(plan)
+
+
+@pytest.mark.parametrize("stagger", [False, True])
+def test_refinement_reuses_the_saved_per_beat_layout_at_default_cap(takes, stagger):
+    frames, seconds = takes.take_timing([6, 10.5, 8], 0)
+    options = settings(4)
+    plan = takes.plan_take(frames, seconds, options)
+    saved = json.loads(
+        json.dumps(
+            {k: plan[k] for k in ("frames", "latent_t", "count", "freenoise", "frame_cuts")}
+            | {"window_layouts": takes.window_layouts(plan)}
+        )
+    )
+    refine = takes.refine_plan(saved, {**options, "stagger": stagger})
+    expected = plan["beat_layouts"] if stagger else plan["beat_layouts"][:1]
+    assert refine["beat_layouts"] == expected
+    assert takes.window_layouts(refine) == saved["window_layouts"][: len(expected)]
+    assert takes.refinement_description(refine).startswith("3 per-beat windows")
+    assert takes.seam_frames(refine) == takes.seam_frames(plan)
+
+
+def test_refinement_replans_if_the_saved_overlap_is_too_small(takes):
+    frames, seconds = takes.take_timing([6, 11.2], 0)
+    plan = takes.plan_take(frames, seconds, settings(2))
+    saved = {k: plan[k] for k in ("frames", "latent_t", "count", "freenoise", "frame_cuts")}
+    saved["window_layouts"] = takes.window_layouts(plan)
+    refine = takes.refine_plan(saved, settings(4))
+    assert "beat_layouts" not in refine
+    context = takes.forge_module("context")
+    maximum_phase = context.max_stagger_phase(refine["window"], refine["overlap"])
+    frame_grid = takes.forge_module("prompt").video_frame_boundaries(refine["latent_t"])
+    for phase in range(maximum_phase + 1):
+        starts = context.window_starts(
+            refine["latent_t"], refine["window"], refine["overlap"], phase, maximum_phase
+        )
+        assert all(
+            frame_grid[lo + refine["window"]] - frame_grid[next_lo] >= 96
+            for lo, next_lo in pairwise(starts)
+        )
 
 
 @pytest.mark.parametrize("seconds,overlap", [([8, 2, 2], 4), ([8, 6, 4], 10)])

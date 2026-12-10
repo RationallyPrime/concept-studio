@@ -63,6 +63,15 @@ def ordered_halving(value: int) -> float:
     return int(binary[::-1], 2) / (1 << 64)
 
 
+def overlap_latents_for_frames(minimum_frames: int) -> int:
+    """Native latents needed to cover these frames at every cadence offset."""
+    frames = video_frame_boundaries(minimum_frames + _LATENT_CADENCE)
+    return max(
+        bisect_left(frames, frames[start] + minimum_frames) - start
+        for start in range(_LATENT_CADENCE)
+    )
+
+
 def plan_beat_windows(
     cuts: list[int], minimum_frames: int, max_frames: int, stagger: bool
 ) -> tuple[WindowBounds, ...]:
@@ -77,13 +86,7 @@ def plan_beat_windows(
     frames = video_frame_boundaries(total)
     # Use a band wide enough at every residue of the H3 cadence. Its decoded
     # length can vary by a few frames as it moves, but never undershoots.
-    overlap = 0
-    if len(cuts) > 2:
-        cadence = video_frame_boundaries(total + _LATENT_CADENCE)
-        overlap = max(
-            bisect_left(cadence, cadence[start] + minimum_frames) - start
-            for start in range(_LATENT_CADENCE)
-        )
+    overlap = overlap_latents_for_frames(minimum_frames) if len(cuts) > 2 else 0
     lower, upper = [0], [0]
     for index, (cut, right) in enumerate(pairwise(cuts[1:]), 1):
         lower.append(max(index, cut - overlap))
@@ -137,7 +140,37 @@ def plan_beat_windows(
         )
         if bounds not in layouts:
             layouts.append(bounds)
+    if len(layouts) > 1 and len(cuts) > 3:
+        fixed = _fixed_width_layouts(layouts, cuts, frames, max_frames)
+        if fixed:
+            return fixed
     return tuple(layouts)
+
+
+def _fixed_width_layouts(
+    layouts: list[WindowBounds], cuts: list[int], frames: list[int], max_frames: int
+) -> tuple[WindowBounds, ...]:
+    """Reuse one tensor width per beat if every stagger phase still works.
+
+    Each fixed window contains its original span, preserving coverage and the
+    minimum overlap. Widen only as far as a window already ran in another phase.
+    The first and last windows stay at the edges of the take.
+    """
+    widths = [max(hi - lo for lo, hi in spans) for spans in zip(*layouts, strict=True)]
+    total = cuts[-1]
+    fixed = []
+    for layout in layouts:
+        starts = [lo for lo, _ in layout]
+        starts[-1] = total - widths[-1]
+        bounds = tuple((lo, lo + width) for lo, width in zip(starts, widths, strict=True))
+        if any(hi > total or frames[hi] - frames[lo] > max_frames for lo, hi in bounds):
+            return ()
+        for index, ((lo, hi), (next_lo, next_hi)) in enumerate(pairwise(bounds), 2):
+            # The next beat must keep some of its own output under lead hand-off.
+            if lo >= next_lo or hi >= min(next_hi, cuts[index]):
+                return ()
+        fixed.append(bounds)
+    return tuple(fixed) if len(set(fixed)) == len(layouts) else ()
 
 
 def max_stagger_phase(window: int, overlap: int) -> int:
@@ -589,11 +622,13 @@ def apply_freenoise(
 def _shuffle_window_noise(noise, dim, bounds, seed):
     generator = torch.Generator(device="cpu").manual_seed(int(seed))
     for (start, place), (following, stop) in pairwise(bounds):
-        # Unequal windows can add more latents than leave the context. Reuse
-        # the retiring pool cyclically so the whole added tail is correlated.
+        # Unequal windows can add more latents than leave the context.
+        # Re-shuffle the retiring pool for each chunk of the added tail.
         count = stop - place
-        pool = min(following - start, count)
-        order = torch.randperm(pool, generator=generator).repeat(math.ceil(count / pool))[:count]
+        pool = following - start
+        order = torch.cat(
+            [torch.randperm(pool, generator=generator) for _ in range(-(-count // pool))]
+        )[:count]
         order = order + start
         source = noise.index_select(dim, order.to(noise.device))
         noise.narrow(dim, place, count).copy_(source)

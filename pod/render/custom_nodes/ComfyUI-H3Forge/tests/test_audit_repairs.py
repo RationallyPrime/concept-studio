@@ -479,13 +479,25 @@ def test_one_take_uses_each_planned_beat_and_its_audio_ticks():
     layouts = plan_beat_windows(frames, 96, 362, stagger=True)
     policy = ContextPolicy(105, 29, True, handoff="lead", beat_layouts=layouts)
     full = payload["layout"]
+    signatures = []
     for phase, sigma in ((0, 1.0), (1, 0.75), (2, 0.25)):
         calls = []
+        phase_signatures = []
 
-        def forward(local_x, timestep, text, options, calls=calls, phase=phase, **kwargs):
+        def forward(
+            local_x,
+            timestep,
+            text,
+            options,
+            calls=calls,
+            phase=phase,
+            shapes=phase_signatures,
+            **kwargs,
+        ):
             layout = kwargs["minimax_payload"]["layout"]
             index = len(calls)
             lo, hi = layouts[phase][index]
+            shapes.append(layout.signature)
             assert text is payload["h3forge_prompt_segments"][index]
             assert layout._h3forge_video_offset == lo
             assert layout.signature[1] == hi - lo
@@ -512,12 +524,14 @@ def test_one_take_uses_each_planned_beat_and_its_audio_ticks():
             minimax_payload=payload,
         )
         assert len(calls) == 3
+        signatures.append(phase_signatures)
         v0 = a0 = 0
         for value, (v1, a1) in enumerate(calls, 1):
             assert torch.all(video[:, :, v0:v1] == value)
             assert torch.all(audio[..., a0:a1] == value)
             v0, a0 = v1, a1
         assert (v0, a0) == (x[0].shape[2], x[1].shape[-1])
+    assert signatures[0] == signatures[1] == signatures[2]
 
 
 @pytest.mark.parametrize(
