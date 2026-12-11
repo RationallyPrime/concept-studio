@@ -190,14 +190,14 @@ extension StudioSession {
                     let queued = self.compute.jobs.records.contains { $0.remoteID == buildID && $0.state == .waiting }
                     if !completed, !queued { try? FileManager.default.removeItem(at: folder) }
                 }
-                let staged = try await self.stageReferenceSources(prepared, approvedCuts: approvedCuts, in: folder)
+                let staged = try await self.stageReferenceSources(
+                    prepared, approvedCuts: approvedCuts, priorAssetDescription: initialAssetDescription, in: folder
+                )
                 var recorded: BuiltReferenceAsset?
                 let outcome = try await self.gpu.buildReferenceAsset(
                     staged, in: destination, runID: buildID,
                     record: {
-                        recorded = self.recordBuiltReferenceAsset(
-                            $0, request: prepared, initialAssetDescription: initialAssetDescription, in: destination
-                        )
+                        recorded = self.recordBuiltReferenceAsset($0, request: staged, in: destination)
                     },
                     progress: { self.message = $0; onProgress($0) }
                 )
@@ -265,24 +265,25 @@ extension StudioSession {
     private func stageReferenceSources(
         _ request: ReferenceAssetBuildRequest,
         approvedCuts: ApprovedCharacterCuts?,
+        priorAssetDescription: String?,
         in folder: URL
     ) async throws -> ReferenceAssetBuildRequest {
         let copying = Task.detached(priority: .userInitiated) {
             try ProjectReferenceSources.store(request, approvedCuts: approvedCuts, in: folder)
         }
-        let staged = try await withTaskCancellationHandler {
+        var staged = try await withTaskCancellationHandler {
             try await copying.value
         } onCancel: {
             copying.cancel()
         }
         try Task.checkCancellation()
+        staged.priorAssetDescription = priorAssetDescription
         return staged
     }
 
     private func recordBuiltReferenceAsset(
         _ outcome: ReferenceAssetBuildOutcome,
         request: ReferenceAssetBuildRequest,
-        initialAssetDescription: String?,
         in destination: URL
     ) -> BuiltReferenceAsset {
         let built = BuiltReferenceAsset(
@@ -295,14 +296,35 @@ extension StudioSession {
                 state.builtReferenceAssets.append(built)
             }
         }
-        let builtDescription = built.receipt.description.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !builtDescription.isEmpty, var production, production.directory == destination,
-           var asset = production.assets.first(where: { $0.slug == built.slug }),
-           initialAssetDescription == nil || asset.description == initialAssetDescription {
+        syncProductionAssetDescription(
+            from: outcome,
+            expectedPreviousDescription: request.priorAssetDescription,
+            in: destination
+        )
+        return built
+    }
+
+    func syncProductionAssetDescription(
+        from outcome: ReferenceAssetBuildOutcome,
+        expectedPreviousDescription: String?,
+        in origin: URL
+    ) {
+        let builtDescription = outcome.receipt.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !builtDescription.isEmpty else { return }
+        let targetPath = origin.standardizedFileURL
+        if var production, production.directory.standardizedFileURL == targetPath,
+           var asset = production.assets.first(where: { $0.slug == outcome.slug }),
+           expectedPreviousDescription == nil || asset.description == expectedPreviousDescription {
             asset.description = builtDescription
             try? production.storeAsset(asset)
             self.production = production
+            return
         }
-        return built
+        guard (try? ProjectFolderKind.identify(at: origin)) == .production,
+              var diskProduction = try? ProductionProject.open(at: origin),
+              var asset = diskProduction.assets.first(where: { $0.slug == outcome.slug }),
+              expectedPreviousDescription == nil || asset.description == expectedPreviousDescription else { return }
+        asset.description = builtDescription
+        try? diskProduction.storeAsset(asset)
     }
 }

@@ -224,14 +224,18 @@ private extension ReferenceAssetSheet {
                 .fixedSize(horizontal: false, vertical: true)
             TextField(
                 "Optional notes for the captioner (blank writes from scratch from the selected photos)",
-                text: $config.referenceDescription,
+                text: Binding(
+                    get: { config.referenceDescription },
+                    set: { newValue in
+                        guard newValue != config.referenceDescription else { return }
+                        config.referenceDescription = newValue
+                        config.descriptionAuthoredByCaptioner = false
+                    }
+                ),
                 axis: .vertical
             )
             .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
             .accessibilityLabel("RefPack text notes")
-            .onChange(of: config.referenceDescription) { _, _ in
-                config.descriptionAuthoredByCaptioner = false
-            }
             HStack(spacing: 10) {
                 let hasMedia = !selectedImages.isEmpty || !filteredImages.isEmpty
                     || config.voiceClipRelativePath != nil

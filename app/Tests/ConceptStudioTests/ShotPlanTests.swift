@@ -559,4 +559,31 @@ struct ShotRouteReferenceChoiceTests {
         #expect(chosen.buildID == "mara-refpack-2")
         #expect(chosen.strength == 1)
     }
+
+    @Test func switchingBackToRefPackMethodResetsAdapterStrengthWhileKeepingBuildID() {
+        var route = ShotRoute(slug: "mara", method: .refpack, buildID: "mara-refpack-1")
+        route = route.selectingMethod(.adapter)
+        route.strength = 0.65
+        let back = route.selectingMethod(.refpack)
+        #expect(back.method == .refpack)
+        #expect(back.buildID == "mara-refpack-1")
+        #expect(back.strength == 1)
+    }
+
+    @Test func legacyReferenceAndTextRoutesDecodeCleanlyAsRefPack() throws {
+        let json = """
+        {"version":5,"writtenShot":"Hallway.","branches":["manualPrompts"],"controls":{},"routes":[
+          {"slug":"mara","method":"reference","strength":0.7,"buildID":"v1","setPath":"old.safetensors"},
+          {"slug":"cloak","method":"text","description":"Wool cloak.","strength":0.4,"buildID":"stale"},
+          {"slug":"tairn","method":"adapter","strength":0.8,"runID":"run-1","checkpoint":"s.safetensors"}
+        ]}
+        """
+        let decoded = try JSONDecoder().decode(ShotPlan.self, from: Data(json.utf8))
+        #expect(decoded.routes.count == 3)
+        #expect(decoded.routes[0].method == .refpack && decoded.routes[0].strength == 1)
+        #expect(decoded.routes[0].buildID == "v1")
+        #expect(decoded.routes[1].method == .refpack && decoded.routes[1].strength == 1)
+        #expect(decoded.routes[1].buildID == nil)
+        #expect(decoded.routes[2].method == .adapter && decoded.routes[2].strength == 0.8)
+    }
 }

@@ -430,6 +430,15 @@ extension ReferenceAssetTests {
             outputURL: dir.appendingPathComponent("silent.references.safetensors")
         )
         #expect(!silentMap.hasAudioRef && silentMap.allowRawPromptWarning?.contains("Allow Raw Prompt") == true)
+        let headerPreview = try ReferenceAssetSafetensors.previewSceneMap(
+            entries: [
+                SceneBundleEntryInput(fileURL: stillURL, role: .subject),
+                SceneBundleEntryInput(fileURL: stillURL, role: .subject),
+            ],
+            bundleName: "silent"
+        )
+        #expect(headerPreview.groups == silentMap.groups && headerPreview.deduplicatedCount == 1)
+        #expect(headerPreview.visualTokens == silentMap.visualTokens && headerPreview.target == silentMap.target)
 
         let built = ReferenceAssetRecord(
             receipt: ShotsMedia.ReferenceAssetReceipt(

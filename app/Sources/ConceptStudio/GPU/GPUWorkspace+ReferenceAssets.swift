@@ -50,6 +50,9 @@ struct ReferenceAssetBuildRequest: Codable, Equatable, Sendable {
     var config: ConceptReferenceConfig
     let visualInputs: [ReferenceAssetBuildInput]
     let audioInput: ReferenceAssetBuildInput?
+    /// Snapshot of `ProductionAsset.description` when the build was started, used to avoid
+    /// clobbering edits made while the build ran (including across queued/recovered runs).
+    var priorAssetDescription: String?
 }
 
 struct ReferenceAssetBuildOutcome: Equatable, Sendable {

@@ -117,6 +117,35 @@ struct ProjectReferenceLibraryTests {
         #expect(built.description == "Character reference showing Violet.")
         #expect(session.production?.refPackDescription(for: edited, record: built)
             == "Updated RefPack description on asset.")
+
+        // Queued/recovered builds also sync to ProductionAsset when untouched since submission,
+        // and preserve edits made while the build was queued.
+        let v2Receipt = ReferenceAssetReceipt(
+            slug: asset.slug, name: asset.name, trigger: nil, role: .character, conceptType: "identity",
+            description: "Queued v2 RefPack description.", createdAt: "2026-12-11T01:00:00Z"
+        )
+        let v2Outcome = ReferenceAssetBuildOutcome(
+            buildID: "queued-v2", slug: asset.slug,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: asset.slug, buildID: "queued-v2"),
+            outputDirectory: production.directory, receipt: v2Receipt
+        )
+        var queuedRequest = request
+        queuedRequest.priorAssetDescription = "Updated RefPack description on asset."
+        try session.recordReferenceBuild(v2Outcome, request: queuedRequest, in: production.directory)
+        #expect(session.production?.assets.first?.description == "Queued v2 RefPack description.")
+
+        // Stale priorAssetDescription means the user edited the asset while queued: do not overwrite.
+        let v3Receipt = ReferenceAssetReceipt(
+            slug: asset.slug, name: asset.name, trigger: nil, role: .character, conceptType: "identity",
+            description: "Stale v3 caption.", createdAt: "2026-12-11T02:00:00Z"
+        )
+        let v3Outcome = ReferenceAssetBuildOutcome(
+            buildID: "queued-v3", slug: asset.slug,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: asset.slug, buildID: "queued-v3"),
+            outputDirectory: production.directory, receipt: v3Receipt
+        )
+        try session.recordReferenceBuild(v3Outcome, request: queuedRequest, in: production.directory)
+        #expect(session.production?.assets.first?.description == "Queued v2 RefPack description.")
     }
 
     @MainActor @Test func restoringLegacySourcesKeepsConceptOwnerAndBuildSettings() async throws {

@@ -14,6 +14,7 @@ public enum SafetensorsHeader {
     public struct Parsed: Sendable {
         public var headerByteCount: UInt64
         public var tensorNames: [String]
+        public var tensorShapes: [String: [Int]]
         public var metadata: [String: String]
     }
 
@@ -89,22 +90,26 @@ public enum SafetensorsHeader {
         let tensorNames = object.keys.filter { $0 != "__metadata__" }.sorted()
         guard !tensorNames.isEmpty else { throw ReadError.noTensors }
         var intervals: [(start: UInt64, end: UInt64)] = []
+        var tensorShapes: [String: [Int]] = [:]
         for name in tensorNames {
-            let interval = try validateTensor(name: name, raw: object[name], dataSize: dataSize)
-            intervals.append(interval)
+            let validated = try validateTensor(name: name, raw: object[name], dataSize: dataSize)
+            intervals.append((validated.start, validated.end))
+            tensorShapes[name] = validated.shape
         }
         intervals.sort { $0.start != $1.start ? $0.start < $1.start : $0.end < $1.end }
         for index in intervals.indices.dropFirst() where intervals[index - 1].end > intervals[index].start {
             throw ReadError.overlappingTensors
         }
-        return Parsed(headerByteCount: headerLength, tensorNames: tensorNames, metadata: metadata)
+        return Parsed(
+            headerByteCount: headerLength, tensorNames: tensorNames, tensorShapes: tensorShapes, metadata: metadata
+        )
     }
 
     private static func validateTensor(
         name: String,
         raw: Any?,
         dataSize: UInt64
-    ) throws -> (start: UInt64, end: UInt64) {
+    ) throws -> (start: UInt64, end: UInt64, shape: [Int]) {
         guard let entry = raw as? [String: Any],
               let dtype = entry["dtype"] as? String,
               let elementBytes = dtypeByteSizes[dtype],
@@ -118,17 +123,22 @@ public enum SafetensorsHeader {
         else { throw ReadError.invalidTensorEntry(name) }
 
         var elementCount: UInt64 = 1
+        var shape: [Int] = []
+        shape.reserveCapacity(rawShape.count)
         for dimRaw in rawShape {
-            guard let dim = nonNegativeUInt64(dimRaw) else { throw ReadError.invalidTensorEntry(name) }
+            guard let dim = nonNegativeUInt64(dimRaw), let intDim = Int(exactly: dim) else {
+                throw ReadError.invalidTensorEntry(name)
+            }
             let product = elementCount.multipliedReportingOverflow(by: dim)
             guard !product.overflow else { throw ReadError.invalidTensorEntry(name) }
             elementCount = product.partialValue
+            shape.append(intDim)
         }
         let expectedBytes = elementCount.multipliedReportingOverflow(by: elementBytes)
         guard !expectedBytes.overflow, end - start == expectedBytes.partialValue else {
             throw ReadError.invalidTensorEntry(name)
         }
-        return (start, end)
+        return (start, end, shape)
     }
 
     private static func nonNegativeUInt64(_ value: Any) -> UInt64? {

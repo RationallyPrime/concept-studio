@@ -10,6 +10,14 @@ extension ShotRoute {
         updated.strength = 1
         return updated
     }
+
+    /// Entering RefPack mode always resets any prior adapter strength back to native strength (1).
+    func selectingMethod(_ method: Method) -> ShotRoute {
+        var updated = self
+        updated.method = method
+        if method == .refpack { updated.strength = 1 }
+        return updated
+    }
 }
 
 struct ShotRouteEditor: View {
@@ -62,6 +70,8 @@ struct ShotRouteEditor: View {
                 builds = project.refPackBuilds(slug: route.slug)
                 if route.buildID == nil, let latest = builds.first {
                     route = route.choosingRefPack(latest.buildDirectory.lastPathComponent)
+                } else if route.strength != 1 {
+                    route = route.selectingMethod(.refpack)
                 }
             } else if route.method == .adapter, let id = asset?.adapterID,
                       let folder = try? session.adapterLibrary.resolve(id) {
@@ -71,7 +81,10 @@ struct ShotRouteEditor: View {
     }
 
     private var methodPicker: some View {
-        Picker("Method", selection: $route.method) {
+        Picker("Method", selection: Binding(
+            get: { route.method },
+            set: { route = route.selectingMethod($0) }
+        )) {
             ForEach(ShotRoute.Method.allCases, id: \.self) { method in
                 Text(method.title).tag(method)
             }

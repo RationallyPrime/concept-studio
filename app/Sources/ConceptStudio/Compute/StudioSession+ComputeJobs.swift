@@ -160,5 +160,10 @@ extension StudioSession {
             try state.save(to: origin)
             if project?.directory.standardizedFileURL == origin.standardizedFileURL { projectState = state }
         }
+        syncProductionAssetDescription(
+            from: outcome,
+            expectedPreviousDescription: request.priorAssetDescription,
+            in: origin
+        )
     }
 }

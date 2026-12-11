@@ -20,6 +20,24 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         var title: String {
             self == .refpack ? "RefPack" : "Adapter"
         }
+
+        static func decodeLegacy(_ raw: String, codingPath: [CodingKey] = []) throws -> Self {
+            switch raw {
+            case "adapter": .adapter
+            case "refpack", "reference", "text": .refpack
+            default:
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: codingPath,
+                    debugDescription: "Unknown ShotRoute.Method raw value: \(raw)"
+                ))
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            self = try Self.decodeLegacy(raw, codingPath: container.codingPath)
+        }
     }
 
     var id: String {
@@ -38,6 +56,41 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     var checkpoint: String?
     /// The character wearing this outfit in this shot.
     fileprivate(set) var wornBy: String?
+
+    init(
+        slug: String,
+        method: Method = .refpack,
+        strength: Double = 1,
+        buildID: String? = nil,
+        runID: String? = nil,
+        checkpoint: String? = nil,
+        wornBy: String? = nil
+    ) {
+        self.slug = slug
+        self.method = method
+        self.strength = strength
+        self.buildID = buildID
+        self.runID = runID
+        self.checkpoint = checkpoint
+        self.wornBy = wornBy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case slug, method, strength, buildID, runID, checkpoint, wornBy
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try box.decode(String.self, forKey: .slug)
+        let rawMethod = try box.decodeIfPresent(String.self, forKey: .method)
+        method = try rawMethod.map { try Method.decodeLegacy($0, codingPath: box.codingPath) } ?? .refpack
+        let decodedStrength = try box.decodeIfPresent(Double.self, forKey: .strength) ?? 1
+        strength = rawMethod == "reference" || rawMethod == "text" ? 1 : decodedStrength
+        buildID = rawMethod == "text" ? nil : try box.decodeIfPresent(String.self, forKey: .buildID)
+        runID = try box.decodeIfPresent(String.self, forKey: .runID)
+        checkpoint = try box.decodeIfPresent(String.self, forKey: .checkpoint)
+        wornBy = try box.decodeIfPresent(String.self, forKey: .wornBy)
+    }
 }
 
 struct ShotPlan: Codable, Equatable {

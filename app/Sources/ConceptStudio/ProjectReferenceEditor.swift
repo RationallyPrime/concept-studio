@@ -161,11 +161,8 @@ struct ProjectReferenceEditor: View {
             subtitle: "Leave blank to have the captioner write it from the media on build, or enter notes for the "
                 + "captioner to rewrite. Reused automatically in every shot."
         ) {
-            TextField("Optional notes for the captioner", text: $config.referenceDescription, axis: .vertical)
+            TextField("Optional notes for the captioner", text: descriptionBinding, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(2 ... 4)
-                .onChange(of: config.referenceDescription) { _, _ in
-                    config.descriptionAuthoredByCaptioner = false
-                }
             HStack(spacing: 10) {
                 let isBlank = config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
@@ -175,6 +172,17 @@ struct ProjectReferenceEditor: View {
                 if draftingText { ProgressView().controlSize(.small) }
             }
         }
+    }
+
+    private var descriptionBinding: Binding<String> {
+        Binding(
+            get: { config.referenceDescription },
+            set: { newValue in
+                guard newValue != config.referenceDescription else { return }
+                config.referenceDescription = newValue
+                config.descriptionAuthoredByCaptioner = false
+            }
+        )
     }
 
     private var footer: some View {
