@@ -356,6 +356,11 @@ class MMH3ShotPrompts:
                     "seconds": float(entry.get("seconds") or 0),
                     "own_negative": own_negative,
                     "negative": own_negative or shared_negative,
+                    **(
+                        {"refpack_labels": entry["refpack_labels"]}
+                        if "refpack_labels" in entry
+                        else {}
+                    ),
                 }
             )
         for shot in shots:

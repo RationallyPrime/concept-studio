@@ -23,9 +23,10 @@ extension ProductionProject {
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
         let graph = try ShotPlan.graph()
-        let timing = try plan.promptTiming(for: shot)
         let inputs = try freezeRoutes(plan.routes, adapterFolder: adapterFolder)
-        let context = try renderContext(scene: scene, shot: shot, plan: plan)
+        let context = try renderContext(
+            scene: scene, shot: shot, plan: plan, videoLatentLimit: ShotPlan.videoLatents(for: shot.frameCount)
+        )
         var renderScene = context.scene
         guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a shot in this scene.")
@@ -33,22 +34,11 @@ extension ProductionProject {
         let problems = ShotPromptCompiler.problems(prompt, scene: renderScene, referenceMap: context.references)
         guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
         let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
-        let writtenPrompts: [String]?
-        do {
-            let input = ShotPromptWriter.Input(
-                scene: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
-                beatFrames: timing.beatFrames,
-                windowSeconds: timing.windowSeconds,
-                handOverSeconds: timing.handOverSeconds
-            )
-            writtenPrompts = try await writePrompts?(input)
-        } catch {
-            try Task.checkCancellation()
-            writtenPrompts = nil
-        }
-        if writtenPrompts == nil, plan.recipe(for: shot) == .longTake {
-            throw StudioError.message(ShotPromptWriter.longTakeFailure)
-        }
+        let draft = try await plan.writeTakePrompts(
+            for: shot, graph: graph, references: context.references,
+            sceneText: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
+            write: writePrompts
+        )
         // The exporter supplies media only; the recipe resolves the exact selected reference versions
         // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
         renderScene.shots[index].prompt = nil
@@ -60,9 +50,10 @@ extension ProductionProject {
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
         var request = try plan.request(
             for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-            wardrobe: wardrobe, writtenPrompts: writtenPrompts, referenceMap: context.references
+            wardrobe: wardrobe, writtenPrompts: draft.prompts, referenceMap: context.references,
+            windowTiming: draft.timing, refPackWindows: draft.refPackWindows
         )
-        request.promptRewriteFailed = writePrompts.map { _ in writtenPrompts == nil }
+        request.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
         var take = TakeRecord(
             takeID: id,
             shotID: shot.id,
@@ -209,5 +200,61 @@ extension ProductionProject {
         take.origin = "replay"
         take.parentTakeID = original.takeID
         return take
+    }
+}
+
+@MainActor
+private extension ShotPlan {
+    func writeTakePrompts(
+        for shot: Shot,
+        graph: H3CockpitGraph,
+        references: ShotReferenceMap?,
+        sceneText: String,
+        write: ShotPromptWriter.Write?
+    ) async throws -> (timing: ShotWindowTiming, prompts: [String]?, refPackWindows: [TakeRefPackWindow]?) {
+        var timing = try promptTiming(for: shot)
+        func field(_ node: String, _ input: String) -> JSONValue? {
+            graph.value(at: .init(node: node, input: input), overrides: overrides)
+        }
+        let commonTags = ["style", "soundscape", "music"].compactMap { field("35", $0)?.stringValue }
+            .joined(separator: "\n")
+        let stagger = field("27", "continuity.stagger")?.boolValue ?? true
+        let glossary = references?.groups.map { "\($0.name): \($0.windowLabels.joined(separator: " "))" } ?? []
+        while true {
+            let input = ShotPromptWriter.Input(
+                scene: sceneText,
+                beatFrames: timing.beatFrames,
+                windowSeconds: timing.windowSeconds,
+                handOverSeconds: timing.handOverSeconds,
+                referenceGlossary: timing.beatFrames.count > 1 ? glossary : []
+            )
+            let prompts: [String]?
+            do {
+                prompts = try await write?(input)
+            } catch {
+                try Task.checkCancellation()
+                prompts = nil
+            }
+            if timing.beatFrames.count == 1 { return (timing, prompts, nil) }
+            guard let prompts, prompts.count == timing.beatFrames.count else {
+                throw StudioError.message(ShotPromptWriter.longTakeFailure)
+            }
+            guard let references else { return (timing, prompts, nil) }
+            let canvas = try ShotFrame(shot: shot, plan: self).resolution()
+            let windows = Self.refPackWindows(
+                references, prompts: prompts.map { $0 + "\n" + commonTags },
+                timing: timing, canvas: canvas, stagger: stagger
+            )
+            guard let worst = windows.max(by: { $0.totalTokens < $1.totalTokens }),
+                  worst.totalTokens > worst.budgetTokens else { return (timing, prompts, windows) }
+            guard let next = try? promptTiming(for: shot, minimumWindows: timing.beatFrames.count + 1) else {
+                throw StudioError.message(
+                    "A render window needs \(worst.totalTokens) A/V tokens including \(worst.referenceTokens) "
+                        + "RefPack tokens, above its \(worst.budgetTokens)-token budget. "
+                        + "Shorten the take or use fewer references."
+                )
+            }
+            timing = next
+        }
     }
 }

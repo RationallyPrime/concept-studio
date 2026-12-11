@@ -5,8 +5,9 @@ from itertools import pairwise
 from types import ModuleType, SimpleNamespace
 
 import pytest
+import torch
 from test_long_take_handoff import TAKES, WithHandoff, load_takes
-from test_writer_skill import load_writer
+from test_writer_skill import PACK, load_writer
 
 
 @pytest.fixture
@@ -33,6 +34,57 @@ def settings(overlap, *, stagger=True, enabled=True):
         "freenoise": True,
         "window_per_beat": enabled,
     }
+
+
+@pytest.mark.parametrize("saved_per_beat_windows", [False, True])
+def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
+    takes, monkeypatch, saved_per_beat_windows
+):
+    module_name = "window_test_cliploops"
+    parent = ModuleType(module_name)
+    parent.__path__ = [str(PACK)]
+    monkeypatch.setitem(sys.modules, module_name, parent)
+    monkeypatch.setitem(sys.modules, f"{module_name}.takes", takes)
+    monkeypatch.setitem(sys.modules, "nodes", ModuleType("nodes"))
+    monkeypatch.setitem(sys.modules, "folder_paths", ModuleType("folder_paths"))
+    references = importlib.import_module(f"{module_name}.references")
+    frames, seconds = takes.take_timing([8.0, 8.0, 8.0], 0)
+    options = {
+        **settings(3, enabled=saved_per_beat_windows),
+        "max_window_seconds": 15.0,
+        "refine_window_seconds": 8.0,
+    }
+    plan = takes.plan_take(frames, seconds, options)
+    if saved_per_beat_windows:
+        plan["window_layouts"] = takes.window_layouts(plan)
+        del plan["beat_layouts"]
+    cell = torch.zeros(1, 24, 1, 40, 40)
+    refpack = {
+        "groups": [
+            {"role": "character", "role_id": i, "entries": [{"kind": "image", "latent": cell}]}
+            for i in range(1, 4)
+        ],
+    }
+    prompts = ["The cast moves together."] * len(seconds)
+    before = takes.refine_plan(plan, options)
+    assert before["window"] == 55
+    with pytest.raises(ValueError, match="reference tokens"):
+        references.take_refpack_windows(refpack, prompts, seconds, 768, 448, before, 8.0)
+    refined, _, receipt = references.refine_refpack_windows(
+        refpack,
+        prompts,
+        seconds,
+        768,
+        448,
+        plan,
+        options,
+        None,
+    )
+    assert refined["window"] < before["window"]
+    assert all(row["reference_tokens"] == 1200 for row in receipt)
+    assert all(
+        row["reference_tokens"] + row["target_tokens"] <= row["budget_tokens"] for row in receipt
+    )
 
 
 @pytest.mark.parametrize(

@@ -173,6 +173,7 @@ def picture_groups(pictures):
 def prepare_set(bundle, vae):
     """Append converted RefMods and encoded plain pictures in the table's order."""
     references = bundle["set"]
+    pack_group_count = len(references["groups"]) if references else 0
     for name, group in zip(bundle["mods"], bundle["mod_groups"], strict=True):
         references = append_refmod(references, asset_path("refmod", name), group, vae)
     if bundle["pictures"]:
@@ -181,6 +182,9 @@ def prepare_set(bundle, vae):
             bundle["pictures"], picture_groups(bundle["pictures"]), strict=True
         ):
             references = native.append_group(references, group, native.encode_pictures(vae, image))
+    if references is not None:
+        for group in references["groups"][pack_group_count:]:
+            group["shared_in_take"] = True
     return references
 
 
@@ -314,7 +318,73 @@ def refpacks_module():
     return refpacks
 
 
-def refpack_condition(text_encoder, references, prompts, seconds, width, height, frames, sections):
+def take_refpack_windows(
+    references, prompts, seconds, width, height, plan, cap_seconds, declared=None
+):
+    from .takes import cap_latents, forge_module, reference_window_layouts
+
+    windows = forge_module("refpack_windows")
+    layouts, window_audio = reference_window_layouts(plan, seconds)
+    selected = windows.selection(references, prompts, layouts, declared=declared)
+    cap = cap_latents(min(cap_seconds, forge_module("timeline").TRAINED_MAX_SECONDS))
+    receipt = windows.budget(
+        references,
+        selected,
+        layouts,
+        width,
+        height,
+        cap,
+        plan["latent_t"],
+        full_audio_frames=None if window_audio else plan["frames"],
+    )
+    return selected, receipt
+
+
+def refine_refpack_windows(references, prompts, seconds, width, height, plan, settings, declared):
+    from .takes import forge_module, refine_plan
+
+    budget_error = forge_module("refpack_windows").WindowBudgetError
+    refined = refine_plan(plan, settings)
+    while True:
+        try:
+            selection, receipt = take_refpack_windows(
+                references,
+                prompts,
+                seconds,
+                width,
+                height,
+                refined,
+                settings["refine_window_seconds"],
+                declared=declared,
+            )
+            return refined, selection, receipt
+        except budget_error as error:
+            try:
+                refined = refine_plan(plan, settings, window_limit=refined["window"] - 1)
+            except ValueError:
+                raise error from None
+
+
+def describe_refpack_windows(receipt):
+    return [
+        f"Beat {index}: {', '.join(row['labels']) or 'no references'} · "
+        f"{row['reference_tokens']:,} reference + {row['target_tokens']:,} output tokens "
+        f"of {row['budget_tokens']:,}."
+        for index, row in enumerate(receipt or (), 1)
+    ]
+
+
+def refpack_condition(
+    text_encoder,
+    references,
+    prompts,
+    seconds,
+    width,
+    height,
+    frames,
+    sections,
+    window_selection=None,
+):
     """One conditioning for the beats (one beat in a relay shot) against the set: no VAE calls."""
     refpacks = refpacks_module()
     prompt = "\n|\n".join(text.replace("\\", "\\\\").replace("|", "\\|") for text in prompts)
@@ -331,6 +401,7 @@ def refpack_condition(text_encoder, references, prompts, seconds, width, height,
         auto_outfit=False,
         compress_motion=False,
         allow_raw_prompt=True,
+        window_selection=window_selection,
     )
     return positive, latent, details
 

@@ -147,7 +147,9 @@ enum ReferenceAssetSafetensors {
     }
 
     /// Builds the post-bundle tag and token map from safetensors headers alone without loading tensor payloads.
-    static func previewSceneMap(entries: [SceneBundleEntryInput], bundleName: String) throws -> SceneReferenceMap {
+    static func previewSceneMap(
+        entries: [SceneBundleEntryInput], bundleName: String, videoLatentLimit: Int? = nil
+    ) throws -> SceneReferenceMap {
         guard !entries.isEmpty else {
             throw StudioError.message("Select at least one RefPack before creating a scene bundle.")
         }
@@ -155,7 +157,10 @@ enum ReferenceAssetSafetensors {
         try Task.checkCancellation()
         let assigned = assignIdentifiers(loaded)
         let family = combinedTargetFamily(for: assigned)
-        return buildReferenceMap(assigned: assigned, family: family, bundleName: bundleName, dropped: dropped)
+        return buildReferenceMap(
+            assigned: assigned, family: family, bundleName: bundleName, dropped: dropped,
+            videoLatentLimit: videoLatentLimit
+        )
     }
 
     static func visualTokens(forLatentShape shape: [Int]) -> Int {
@@ -375,6 +380,7 @@ private extension ReferenceAssetSafetensors {
             ]
             let trimmedDescription = group.pack.input.description.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedDescription.isEmpty { obj["description"] = .string(trimmedDescription) }
+            if let slug = group.pack.input.slug { obj["slug"] = .string(slug) }
             if let subjectID = group.number.subjectID { obj["subject_id"] = .int(subjectID) }
             return .object(obj)
         }
@@ -388,7 +394,7 @@ private extension ReferenceAssetSafetensors {
     }
 
     static func buildReferenceMap(
-        assigned: [AssignedGroup], family: String, bundleName: String, dropped: Int
+        assigned: [AssignedGroup], family: String, bundleName: String, dropped: Int, videoLatentLimit: Int? = nil
     ) -> SceneReferenceMap {
         var visualTokens = 0
         var audioTokens = 0
@@ -402,7 +408,9 @@ private extension ReferenceAssetSafetensors {
             let mediaTags = group.number.tags
             var groupTokens = 0
             for (entry, kind) in zip(group.pack.entries, group.pack.entryKinds) {
-                let tokens = entryTokenCount(entry: entry, kind: kind, tensorShapes: group.pack.tensorShapes)
+                let tokens = entryTokenCount(
+                    entry: entry, kind: kind, tensorShapes: group.pack.tensorShapes, videoLatentLimit: videoLatentLimit
+                )
                 groupTokens += tokens
                 if kind == .audio { audioTokens += tokens } else { visualTokens += tokens }
             }
@@ -425,13 +433,16 @@ private extension ReferenceAssetSafetensors {
         )
     }
 
-    static func entryTokenCount(entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]]) -> Int {
+    static func entryTokenCount(
+        entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]], videoLatentLimit: Int? = nil
+    ) -> Int {
         if kind == .audio {
             return entry["audio_latent_key"]?.stringValue.flatMap { tensorShapes[$0] }
                 .map(audioTokens(forLatentShape:)) ?? 0
         }
-        return entry["latent_key"]?.stringValue.flatMap { tensorShapes[$0] }
-            .map(visualTokens(forLatentShape:)) ?? 0
+        guard var shape = entry["latent_key"]?.stringValue.flatMap({ tensorShapes[$0] }) else { return 0 }
+        if kind == .video, shape.count == 5, let videoLatentLimit { shape[2] = min(shape[2], videoLatentLimit) }
+        return visualTokens(forLatentShape: shape)
     }
 
     static func formatGroupLabels(
