@@ -310,7 +310,8 @@ struct CockpitPodRentalTests {
 
     static func model(
         _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key",
-        clock: @escaping @Sendable () -> Date = { Date() }
+        clock: @escaping @Sendable () -> Date = { Date() },
+        isReady: @escaping @Sendable (URL) async -> Bool = { $0.host() == "exact123-8188.proxy.runpod.net" }
     ) -> CockpitPodRental {
         CockpitPodRental(
             preferences: preferences, credentials: { key }, transport: wire, clock: clock,
@@ -328,7 +329,7 @@ struct CockpitPodRentalTests {
                 )
             },
             queuedWork: { _ in false },
-            isReady: { $0.host() == "exact123-8188.proxy.runpod.net" }
+            isReady: isReady
         )
     }
 
@@ -385,6 +386,12 @@ actor CockpitRentalWire: HTTPTransport {
     private var statusStarted: CheckedContinuation<Void, Never>?
     private var statusRelease: CheckedContinuation<Void, Never>?
 
+    private var takeInputChunk: (@Sendable () async -> Void)?
+
+    func onTakeInputChunk(_ handler: @escaping @Sendable () async -> Void) {
+        takeInputChunk = handler
+    }
+
     func loseCreateResponse() {
         lostCreateResponse = true
     }
@@ -437,6 +444,7 @@ actor CockpitRentalWire: HTTPTransport {
         let path = request.url?.path
         switch (request.httpMethod, path) {
         case ("PUT", "/take-input"):
+            await takeInputChunk?()
             return try stagedModel(request)
         case ("GET", "/v2/templates/\(CockpitPodInventory.templateID)"):
             return json("""
