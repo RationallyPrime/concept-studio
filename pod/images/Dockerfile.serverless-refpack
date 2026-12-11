@@ -4,6 +4,11 @@
 #
 #   docker buildx bake -f pod/images/production.hcl refpack-serverless
 #
+# or on a published trainer image, which needs no trainer rebuild:
+#
+#   docker buildx build --platform=linux/amd64 -f pod/images/Dockerfile.serverless-refpack \
+#       --build-arg TRAINER_IMAGE=ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit@sha256:<digest> .
+#
 # ai-toolkit's diffusion_models package imports every model on import, so a slimmer image cannot import the
 # VAE modules without the trainer's full dependency set. A slim image is a later optimisation for cold starts.
 #
@@ -18,6 +23,8 @@ LABEL org.opencontainers.image.title="concept-studio-refpack-serverless" \
 
 # runpod 2.4.1 (2026-12-01): the serverless worker SDK (runpod.serverless.start).
 ARG RUNPOD_SDK_VERSION=2.4.1
+# This branch's scripts, so a worker built on a published trainer image runs the same build code.
+COPY pod/scripts/*.py /opt/pod/scripts/
 RUN uv pip install --python /opt/venvs/aitoolkit/bin/python "runpod==${RUNPOD_SDK_VERSION}" \
  && /opt/venvs/aitoolkit/bin/python -c "import runpod, huggingface_hub; print('runpod', runpod.__version__, 'huggingface_hub', huggingface_hub.__version__)" \
  && /opt/venvs/aitoolkit/bin/python /opt/pod/scripts/refpack_serverless.py --check

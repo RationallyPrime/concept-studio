@@ -25,6 +25,7 @@ import re
 import runpy
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -156,6 +157,19 @@ def collect_output(run_dir: Path) -> list[dict[str, Any]]:
     return files
 
 
+def gpu_stats() -> dict[str, Any]:
+    """The GPU and its peak memory for this job, for measuring which cards the endpoint should use."""
+    try:
+        import torch
+    except ImportError:
+        return {}
+    if not torch.cuda.is_available():
+        return {}
+    peak = torch.cuda.max_memory_allocated() / 2**30
+    torch.cuda.reset_peak_memory_stats()
+    return {"gpu": torch.cuda.get_device_name(0), "peak_vram_gb": round(peak, 2)}
+
+
 def handler(
     job: dict[str, Any], *, build: Callable[..., Any] | None = None, vae_files=None
 ) -> dict[str, Any]:
@@ -166,10 +180,15 @@ def handler(
         run_dir = root / "run"
         workspace = root / "workspace"
         try:
+            started = time.monotonic()
+            warm = bool(_loaded_vaes)
             stage_job(job.get("input"), run_dir)
             link_cached_vaes(workspace, cached_vae_files() if vae_files is None else vae_files)
             build(run_dir, workspace=workspace, vae_factory=remembered_vaes(builder["load_vaes"]))
-            return {"files": collect_output(run_dir)}
+            files = collect_output(run_dir)
+            stats = {"seconds": round(time.monotonic() - started, 2), "warm": warm, **gpu_stats()}
+            say(f"built in {stats}")
+            return {"files": files, "stats": stats}
         except ValueError as error:
             say(f"refused: {error}")
             return {"error": str(error)}
