@@ -105,6 +105,8 @@ struct ProjectReferenceEditor: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .frame(width: 650, height: 590)
         .interactiveDismissDisabled(building)
+        .onChange(of: media) { _, _ in config.descriptionAuthoredByCaptioner = false }
+        .onChange(of: companionAudio) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
             CharacterCutReview(inputs: visualInputs) { submit($0) }
         }
@@ -120,6 +122,7 @@ struct ProjectReferenceEditor: View {
             .onChange(of: config.role) { _, _ in
                 media = []
                 companionAudio = nil
+                config.descriptionAuthoredByCaptioner = false
             }
             Text(config.role.guidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)

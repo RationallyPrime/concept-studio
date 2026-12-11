@@ -79,7 +79,10 @@ struct ReferenceAssetSheet: View {
             config.selectedMediaNames = ConceptReferenceConfig.compatibleMediaNames(
                 config.selectedMediaNames, for: newRole
             )
+            config.descriptionAuthoredByCaptioner = false
         }
+        .onChange(of: config.selectedMediaNames) { _, _ in config.descriptionAuthoredByCaptioner = false }
+        .onChange(of: config.voiceClipRelativePath) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
             let inputs = selectedImages.map { image in
                 ReferenceAssetBuildInput(
