@@ -45,6 +45,28 @@ struct ModelLicenceNotice: View {
         }
         return response == .alertFirstButtonReturn && !Task.isCancelled
     }
+
+    /// Asked once per Runpod account, before the first serverless RefPack build creates its endpoint.
+    @MainActor static func reviewRefPackEndpoint() async -> Bool {
+        guard var window = NSApp.keyWindow ?? NSApp.mainWindow, !Task.isCancelled else { return false }
+        while let sheet = window.attachedSheet {
+            window = sheet
+        }
+        let alert = NSAlert()
+        alert.messageText = "Build on your Runpod account"
+        alert.informativeText = "No cloud GPU is running, so Concept Studio will create a serverless build "
+            + "endpoint on your Runpod account and build the RefPack there. The endpoint costs nothing while "
+            + "idle; each build is billed for the seconds its GPU runs. You can delete the endpoint at any time "
+            + "in the Runpod console."
+        alert.addButton(withTitle: "Create and Build")
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        let response = await withTaskCancellationHandler {
+            await alert.beginSheetModal(for: window)
+        } onCancel: {
+            Task { @MainActor in alert.window.sheetParent?.endSheet(alert.window, returnCode: .cancel) }
+        }
+        return response == .alertFirstButtonReturn && !Task.isCancelled
+    }
 }
 
 extension GPUWorkspace {
