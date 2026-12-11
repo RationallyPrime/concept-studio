@@ -72,7 +72,7 @@ the guide as text.
 | RefPack building | Cast & World asset page, each picture's menu, the crop sheet | cut onto white, dress a neutral person in an outfit (the RefPack rules want outfits shown on a person), edit unwanted objects out of a location plate, make more views of a place, make a first picture for an asset that has none |
 | Scene authoring | shot first and last frame sources, plates | a frame or plate made from a prompt plus the cast and place pictures; an edit of an approved frame for the other end of a shot |
 | Shots blockouts | plate section, scene board | a plate made from the blockout's composition guide (the export package already writes one for an outside image model), plate edits |
-| Adapter training | the training set's editor | remove distractions, fix a background or lighting; see the owner question on faces |
+| Adapter training | the training set's editor | remove distractions, fix a background or lighting, or anything else, with a warning that a face may change |
 
 ## Steps
 
@@ -85,13 +85,13 @@ Each step ships on its own and leaves the app working.
    extra views), each a preset prompt in the same sheet.
 4. **Shot frames and plates** in scene authoring.
 5. **Shots blockout plates** from the composition guide.
-6. **Training set edits.**
+6. **Training set edits**, with the face warning.
 
 ## Owner decisions
 
-1. **Faces in training pictures.** An AI edit can change a face a little, which works against a
-   likeness adapter. Should edits in the training set be limited to backgrounds and lighting
-   (face masked out), allowed anywhere with a warning, or allowed freely?
+1. **Faces in training pictures.** Decided 2026-12-11: edits are allowed anywhere in the
+   training set, with a warning that an edit can change a face a little and work against a
+   likeness adapter.
 2. **Default model per job.** Nano Banana 3 is the cheaper one and takes many references;
    GPT Image is the one with markup, transparent backgrounds and live previews. A default per
    job (for example Nano Banana 3 for plates and extra views, GPT Image for markup edits and
