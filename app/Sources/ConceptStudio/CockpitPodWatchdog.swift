@@ -66,25 +66,19 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         """
         let guardPort = "\(Self.jobControlPort)/http"
         let ports = template.ports.contains(guardPort) ? template.ports : template.ports + [guardPort]
-        var arguments: JSONObject = [
+        return [
             "entrypoint": .array([.string("/bin/bash"), .string("-lc")]), "cmd": .array([.string(wrapped)]),
             "ports": .array(ports.map(JSONValue.string)),
         ]
-        if let env = Self.podEnvironment(template.env) { arguments["env"] = env }
-        return arguments
     }
 
     /// The boot command fetches the private H3 kit with `$HF_TOKEN`. RunPod strips a variable named `HF_TOKEN` from
-    /// pods created through the API, whether it comes from the template or the request (2026-12-11: every other
-    /// secret arrived), so the boot failed with 401 and the guard stopped the pod. The Hub token reference also
-    /// travels as `CONCEPTSTUDIO_HF_TOKEN`, which arrives, and the boot wrapper exports `HF_TOKEN` from it.
+    /// pods created through the API (2026-12-11: every other template secret arrived), so the boot failed with 401
+    /// and the guard stopped the pod. The H3 Lab template also carries the Hub token reference as
+    /// `CONCEPTSTUDIO_HF_TOKEN`, which arrives, and the boot wrapper exports `HF_TOKEN` from it. The request itself
+    /// sends no `env`: a pod created with one never got its pod-scoped RunPod key authorized, so the guard could
+    /// not arm.
     static let hubTokenFallback = "CONCEPTSTUDIO_HF_TOKEN"
-
-    static func podEnvironment(_ template: [String: String]?) -> JSONValue? {
-        guard var env = template, !env.isEmpty else { return nil }
-        if let hub = env["HF_TOKEN"] { env[hubTokenFallback] = hub }
-        return .object(JSONObject(env.sorted { $0.key < $1.key }.map { ($0.key, JSONValue.string($0.value)) }))
-    }
 }
 
 struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {

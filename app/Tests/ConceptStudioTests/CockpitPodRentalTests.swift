@@ -27,11 +27,8 @@ struct CockpitPodRentalTests {
         #expect(body["gpu"]?.objectValue?["id"]?.stringValue == CockpitPodInventory.compactGPU)
         #expect(body["gpu"]?.objectValue?["count"]?.intValue == 1)
         #expect(body["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")
-        // The template's secret references travel in the request, the Hub token also under the boot fallback name.
-        let env = try #require(body["env"]?.objectValue)
-        #expect(env["HF_TOKEN"] == .string("{{ RUNPOD_SECRET_hf_token }}"))
-        #expect(env[CockpitPodProtection.hubTokenFallback] == .string("{{ RUNPOD_SECRET_hf_token }}"))
-        #expect(env["H3_PROFILE"] == .string("render"))
+        // The template supplies the environment; the boot wrapper restores HF_TOKEN from the fallback name.
+        #expect(body["env"] == nil)
         let command = try #require(body["cmd"]?.arrayValue?.first?.stringValue)
         #expect(command.hasPrefix(#"export HF_TOKEN="${HF_TOKEN:-${CONCEPTSTUDIO_HF_TOKEN:-}}""#))
         #expect(body["mounts"] == nil)
