@@ -186,7 +186,8 @@ extension GPUWorkspace {
         }
     }
 
-    /// Reassembles the streamed chunks into files, each checked against the size and SHA-256 the worker listed.
+    /// Reassembles the streamed chunks into files, inflates the deflated ones, and checks each against the size
+    /// and SHA-256 the worker listed.
     nonisolated static func decodedServerlessOutputs(_ items: [JSONValue]) throws -> [(file: RunFile, data: Data)] {
         var parts: [String: [Int: Data]] = [:]
         var counts: [String: Int] = [:]
@@ -211,7 +212,19 @@ extension GPUWorkspace {
             guard count > 0, received.count == count, (0 ..< count).allSatisfy({ received[$0] != nil }) else {
                 throw StudioError.message("Part of \(path) was lost on the way back. Build again.")
             }
-            let data = (0 ..< count).reduce(into: Data()) { $0.append(received[$1]!) }
+            let sent = (0 ..< count).reduce(into: Data()) { $0.append(received[$1]!) }
+            let data: Data
+            switch object["encoding"]?.stringValue {
+            case nil:
+                data = sent
+            case "deflate":
+                guard let inflated = try? (sent as NSData).decompressed(using: .zlib) as Data else {
+                    throw StudioError.message("\(path) arrived damaged from the serverless build.")
+                }
+                data = inflated
+            case let other?:
+                throw StudioError.message("The serverless build sent \(path) in an unknown encoding (\(other)).")
+            }
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             guard data.count == size, digest == sha256.lowercased() else {
                 throw StudioError.message("\(path) arrived damaged from the serverless build.")

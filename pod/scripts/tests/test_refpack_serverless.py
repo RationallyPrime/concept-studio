@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import array
 import base64
 import hashlib
 import importlib.util
 import json
+import zlib
 from pathlib import Path
 
 import pytest
@@ -39,7 +41,8 @@ def reassemble(items: list[dict]) -> dict[str, bytes]:
     files = {path: b"".join(base64.b64decode(d) for d in data) for path, data in parts.items()}
     listed = next(item["files"] for item in items if "files" in item)
     for entry in listed:
-        data = files[entry["path"]]
+        assert entry["encoding"] == "deflate"
+        data = files[entry["path"]] = zlib.decompress(files[entry["path"]], -15)
         assert len(data) == entry["size"] and hashlib.sha256(data).hexdigest() == entry["sha256"]
     return files
 
@@ -84,8 +87,30 @@ def test_a_pack_larger_than_one_chunk_streams_in_pieces_under_runpods_item_cap(m
 
     items = run(job({"s0001.png": b"picture"}), build=build, vae_files={})
     pieces = [i for i in items if i.get("path") == "tairn.references.safetensors"]
-    assert [i["chunk"] for i in pieces] == [0, 1, 2, 3] and {i["chunks"] for i in pieces} == {4}
+    expected = -(-len(worker.deflated(pack)) // 3)
+    assert expected > 1
+    assert [i["chunk"] for i in pieces] == list(range(expected)) and {
+        i["chunks"] for i in pieces
+    } == {expected}
     assert reassemble(items)["tairn.references.safetensors"] == pack
+
+
+def test_a_pack_of_float_pixels_streams_back_a_fraction_of_its_size() -> None:
+    # A pack is mostly pictures stored as float32 values k/255; they take only 256 bit patterns.
+    pixels = array.array("f", ((i * 7919 % 256) / 255 for i in range(200_000))).tobytes()
+
+    def build(run_dir, *, workspace, vae_factory):
+        (run_dir / "output/receipt.json").write_text("{}")
+        (run_dir / "output/tairn.references.safetensors").write_bytes(pixels)
+
+    items = run(job({"s0001.png": b"picture"}), build=build, vae_files={})
+    sent = sum(
+        len(base64.b64decode(i["data"]))
+        for i in items
+        if i.get("path") == "tairn.references.safetensors"
+    )
+    assert sent < len(pixels) / 4
+    assert reassemble(items)["tairn.references.safetensors"] == pixels
 
 
 @pytest.mark.parametrize(
