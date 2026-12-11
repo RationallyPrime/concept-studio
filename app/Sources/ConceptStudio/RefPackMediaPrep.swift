@@ -358,8 +358,12 @@ struct RefPackAudioPrepBar: View {
 
     @State private var audit: AudioReferenceAudit?
     @State private var errorText = ""
-    @State private var trimming = false
+    @State private var trimID: UUID?
     @State private var trimTask: Task<Void, Never>?
+
+    private var trimming: Bool {
+        trimID != nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -386,12 +390,12 @@ struct RefPackAudioPrepBar: View {
         .onChange(of: audioURL) { _, _ in
             trimTask?.cancel()
             trimTask = nil
-            trimming = false
+            trimID = nil
         }
         .onDisappear {
             trimTask?.cancel()
             trimTask = nil
-            trimming = false
+            trimID = nil
         }
         .task(id: audioURL) {
             audit = nil
@@ -412,24 +416,27 @@ struct RefPackAudioPrepBar: View {
     private func trim() {
         guard let sourceURL = audioURL, let onTrimmed else { return }
         trimTask?.cancel()
-        trimming = true
+        let operationID = UUID()
+        trimID = operationID
         errorText = ""
         trimTask = Task {
             defer {
-                trimming = false
-                trimTask = nil
+                if trimID == operationID {
+                    trimID = nil
+                    trimTask = nil
+                }
             }
             do {
                 let trimmed = try await Task.detached(priority: .userInitiated) {
                     try RefPackAudioTrimmer.trimLeadingSilence(from: sourceURL)
                 }.value
-                guard !Task.isCancelled, audioURL == sourceURL else {
+                guard !Task.isCancelled, trimID == operationID, audioURL == sourceURL else {
                     try? FileManager.default.removeItem(at: trimmed.outputURL)
                     return
                 }
                 onTrimmed(trimmed.outputURL)
             } catch {
-                if !Task.isCancelled, audioURL == sourceURL {
+                if !Task.isCancelled, trimID == operationID, audioURL == sourceURL {
                     errorText = StudioSession.describe(error)
                 }
             }
