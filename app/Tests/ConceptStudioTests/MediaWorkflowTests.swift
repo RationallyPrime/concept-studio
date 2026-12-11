@@ -9,6 +9,15 @@ import Testing
 import UniformTypeIdentifiers
 
 enum MediaFixtures {
+    /// macOS 26 virtualized CI runners (`VCPHEVC`) deadlock when multiple test threads finalize
+    /// `UTType.heic` `CGImageDestination`s concurrently; serialize HEIC writes process-wide.
+    private static let heicEncodeLock = NSLock()
+
+    static func finalizeDestination(_ destination: CGImageDestination, type: UTType) -> Bool {
+        guard type == .heic else { return CGImageDestinationFinalize(destination) }
+        return heicEncodeLock.withLock { CGImageDestinationFinalize(destination) }
+    }
+
     static func image(width: Int = 80, height: Int = 60) throws -> CGImage {
         let context = try #require(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -23,7 +32,7 @@ enum MediaFixtures {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
-        #expect(CGImageDestinationFinalize(destination))
+        #expect(finalizeDestination(destination, type: type))
         return data as Data
     }
 

@@ -540,7 +540,7 @@ extension ImportFrictionTests {
             kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: dateString],
         ]
         CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        #expect(CGImageDestinationFinalize(destination))
+        #expect(MediaFixtures.finalizeDestination(destination, type: .heic))
         return output as Data
     }
 }
