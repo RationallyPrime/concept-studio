@@ -71,22 +71,21 @@ jobs:
           ln -s "$PWD/$pack" "$RUNNER_TEMP/render-types/cliploops"
           ty check --project "$RUNNER_TEMP/render-types" --config-file "$pack/ty.toml" \
             --python pod/agent/.venv "$RUNNER_TEMP/render-types/cliploops"
-      - name: Stage the two sibling packs for the RefPacks round-trip test
-        run: |
-          while IFS='|' read -r dir repo commit; do
-            case "$dir" in
-              custom_nodes/*RefPacks)
-                mkdir -p "pod/render/$dir"
-                curl --fail --silent --show-error --location --retry 2 \
-                  "https://codeload.github.com/$repo/tar.gz/$commit" |
-                  tar -xz --strip-components=1 -C "pod/render/$dir" ;;
-            esac
-          done < pod/images/render/packs.txt
-          test -f pod/render/custom_nodes/ComfyUI-RefPacks/storage.py
-          test -f pod/render/custom_nodes/ComfyUI-MiniMax-H3-RefPacks/core.py
+      # Keep the old renderer available as a test oracle outside the image and node tree.
+      - uses: actions/checkout@v4
+        with:
+          repository: BExplains/ComfyUI-RefPacks
+          ref: 52a716818e78380324131c9ec09791e545710025
+          path: .refpack-oracle/base
+      - uses: actions/checkout@v4
+        with:
+          repository: BExplains/ComfyUI-MiniMax-H3-RefPacks
+          ref: 0a53e5f5c74211c5e0346719af8e441e0864374f
+          path: .refpack-oracle/h3
       - name: Run imported behavior tests
         env:
           H3FORGE_COMFY_SOURCE: ${{ github.workspace }}/.comfy-fixture
+          REFPACK_PARITY_SOURCE: ${{ github.workspace }}/.refpack-oracle
         run: |
           python="$PWD/pod/agent/.venv/bin/python"
           (cd pod/render/custom_nodes/ComfyUI-H3Forge && "$python" -m pytest tests -q -ra)

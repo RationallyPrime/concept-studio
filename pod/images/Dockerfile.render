@@ -48,6 +48,7 @@ RUN ffmpeg -hide_banner -encoders > /tmp/render-encoders 2>&1 \
 
 COPY pod/render/custom_nodes/ComfyUI-H3Forge/*.py pod/render/custom_nodes/ComfyUI-H3Forge/LICENSE pod/render/custom_nodes/ComfyUI-H3Forge/README.md pod/render/custom_nodes/ComfyUI-H3Forge/VERSION custom_nodes/ComfyUI-H3Forge/
 COPY pod/render/custom_nodes/ComfyUI-H3Forge/h3forge/*.py custom_nodes/ComfyUI-H3Forge/h3forge/
+COPY pod/render/custom_nodes/ComfyUI-H3Forge/docs/REFPACKS-NOTICE.md custom_nodes/ComfyUI-H3Forge/
 COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/*.py custom_nodes/ComfyUI-MMH3-ClipLoops/
 COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/web/ custom_nodes/ComfyUI-MMH3-ClipLoops/web/
 COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/ custom_nodes/ComfyUI-MMH3-ClipLoops/skills/

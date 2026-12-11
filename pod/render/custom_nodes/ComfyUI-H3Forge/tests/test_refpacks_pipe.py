@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import sys
 import types
@@ -21,7 +22,6 @@ from h3forge.context import ContextPolicy, make_context_wrapper
 from h3forge.prompt import make_segmented_extra_conds
 from h3forge.refpacks import (
     encode_refpack_pipe_prompt,
-    resolve_h3_refpacks_core,
     validate_h3_references,
 )
 from test_nodes import _import_nodes
@@ -867,9 +867,9 @@ def test_refpack_pipe_preserves_non_text_token_tag_invariant_and_runs_through_co
 
 
 # ---------------------------------------------------------------------------
-# Test 6: Zero import-time dependency, node registration, lazy core resolution
+# Test 6: The native node is registered without the oracle packs
 # ---------------------------------------------------------------------------
-def test_refpack_pipe_lazy_import_and_node_registration(monkeypatch):
+def test_refpack_pipe_registration_without_external_nodes(monkeypatch):
     # Ensure no RefPacks modules or Comfy nodes mappings exist in sys.modules.
     for mod_name in list(sys.modules):
         if (
@@ -894,84 +894,48 @@ def test_refpack_pipe_lazy_import_and_node_registration(monkeypatch):
     required = nodes.H3ForgeRefPackPipePrompt.INPUT_TYPES()["required"]
     assert required["width"][1]["step"] == 32 and required["height"][1]["step"] == 32
 
-    # Dynamic __getattr__ proxy modules like torch.ops must never false-match.
-    assert "torch.ops" in sys.modules
-    # Without RefPacks installed, resolve_h3_refpacks_core and node.encode raise clear RuntimeError.
-    with pytest.raises(RuntimeError, match="ComfyUI-RefPacks and ComfyUI-MiniMax-H3-RefPacks"):
-        resolve_h3_refpacks_core()
-
     clip = _RecordingH3Clip()
-    with pytest.raises(RuntimeError, match="ComfyUI-RefPacks and ComfyUI-MiniMax-H3-RefPacks"):
-        nodes.H3ForgeRefPackPipePrompt().encode(
-            clip=clip,
-            references=_mixed_references(include_video=False, include_audio=False),
-            prompt="beat 1 | beat 2",
-            width=768,
-            height=448,
-            length=73,
-        )
-    assert clip.tokenize_calls == []
-
-    # Lazy lookup via nodes.NODE_CLASS_MAPPINGS works under arbitrary custom-node folder names.
-    for node_id in ("BExplainsH3RefPackConditioning", "BExplainsRefPackToH3"):
-        fake_pkg = f"custom_dir_{node_id.lower()}"
-        fake_core_mod = types.ModuleType(f"{fake_pkg}.core")
-        fake_core_mod.assemble = _FakeH3RefPacksCore.assemble
-        fake_core_mod.reference_window = _FakeH3RefPacksCore.reference_window
-        fake_core_mod.RAW_PROMPT_SECTIONS = _FakeH3RefPacksCore.RAW_PROMPT_SECTIONS
-        fake_core_mod.VERSION = _FakeH3RefPacksCore.VERSION
-        fake_node_cls = type(node_id, (), {"__module__": f"{fake_pkg}.nodes"})
-        fake_nodes_mod = types.ModuleType("nodes")
-        fake_nodes_mod.NODE_CLASS_MAPPINGS = {node_id: fake_node_cls}
-        monkeypatch.setitem(sys.modules, f"{fake_pkg}.core", fake_core_mod)
-        monkeypatch.setitem(sys.modules, "nodes", fake_nodes_mod)
-        assert resolve_h3_refpacks_core() is fake_core_mod
-        monkeypatch.delitem(sys.modules, f"{fake_pkg}.core")
-        monkeypatch.delitem(sys.modules, "nodes")
-
-    # Fallback lookup scans sys.modules when nodes.NODE_CLASS_MAPPINGS is absent.
-    fallback_core = types.ModuleType("unregistered_h3_refpacks.core")
-    fallback_core.assemble = _FakeH3RefPacksCore.assemble
-    fallback_core.reference_window = _FakeH3RefPacksCore.reference_window
-    fallback_core.RAW_PROMPT_SECTIONS = _FakeH3RefPacksCore.RAW_PROMPT_SECTIONS
-    fallback_core.VERSION = _FakeH3RefPacksCore.VERSION
-    monkeypatch.setitem(sys.modules, "unregistered_h3_refpacks.core", fallback_core)
-    assert resolve_h3_refpacks_core() is fallback_core
+    encode_refpack_pipe_prompt(
+        clip,
+        _mixed_references(include_video=False, include_audio=False),
+        "<Character 1> walks | <Character 1> waves",
+        768,
+        448,
+        73,
+        empty_av_latent=_fake_empty_av_latent,
+    )
+    assert len(clip.tokenize_calls) == 2
+    assert all("<Subject 1>" in text for text, _ in clip.tokenize_calls)
 
 
 # ---------------------------------------------------------------------------
 # Test 7: Real cross-repo end-to-end test against ComfyUI-RefPacks 1.2.0 +
 #         ComfyUI-MiniMax-H3-RefPacks 1.1.3 (.references.safetensors round-trip)
 # ---------------------------------------------------------------------------
-def _find_sibling_refpacks():
-    parent = Path(__file__).resolve().parents[2]
-    refpacks_dir = next(
-        (
-            parent / name
-            for name in ("ComfyUI-RefPacks", "BExplains_RefPacks", "bexplains-refpacks")
-            if (parent / name / "storage.py").is_file()
-        ),
-        None,
-    )
-    h3_refpacks_dir = next(
-        (
-            parent / name
-            for name in ("ComfyUI-MiniMax-H3-RefPacks", "BExplains_H3_RefPacks")
-            if (parent / name / "core.py").is_file()
-        ),
-        None,
-    )
-    return refpacks_dir, h3_refpacks_dir
+def assert_same_payload(actual, want):
+    if isinstance(want, torch.Tensor):
+        torch.testing.assert_close(actual, want, rtol=0, atol=0)
+    elif isinstance(want, SimpleNamespace):
+        assert_same_payload(vars(actual), vars(want))
+    elif isinstance(want, dict):
+        assert actual.keys() == want.keys()
+        for key in want:
+            assert_same_payload(actual[key], want[key])
+    elif isinstance(want, (tuple, list)):
+        assert len(actual) == len(want)
+        for left, right in zip(actual, want, strict=True):
+            assert_same_payload(left, right)
+    else:
+        assert actual == want
 
 
 def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_path):
     pytest.importorskip("safetensors")
     pytest.importorskip("numpy")
-    refpacks_dir, h3_refpacks_dir = _find_sibling_refpacks()
-    if refpacks_dir is None or h3_refpacks_dir is None:
-        pytest.skip(
-            "sibling ComfyUI-RefPacks and ComfyUI-MiniMax-H3-RefPacks checkouts not present"
-        )
+    oracle = os.environ.get("REFPACK_PARITY_SOURCE")
+    if not oracle:
+        pytest.skip("Set REFPACK_PARITY_SOURCE to the pinned v1 oracle checkouts (base/ and h3/).")
+    refpacks_dir, h3_refpacks_dir = Path(oracle) / "base", Path(oracle) / "h3"
 
     # Stub minimal ComfyUI host modules required to import the real packages on CPU.
     nodes = _import_nodes(monkeypatch)
@@ -1021,13 +985,6 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         rp_core = sys.modules["bexplains_refpacks.core"]
         rp_storage = sys.modules["bexplains_refpacks.storage"]
         h3_core = sys.modules[h3_spec.name + ".core"]
-
-        # Register the real upstream node class in stubbed ComfyUI nodes.NODE_CLASS_MAPPINGS
-        # so resolve_h3_refpacks_core() finds the real core module lazily with h3_core=None.
-        comfy_nodes = types.ModuleType("nodes")
-        comfy_nodes.NODE_CLASS_MAPPINGS = dict(h3_pkg.NODE_CLASS_MAPPINGS)
-        monkeypatch.setitem(sys.modules, "nodes", comfy_nodes)
-        assert resolve_h3_refpacks_core() is h3_core
 
         # Build a real mixed RefPack set using real add_pack, save to .references.safetensors, and reload.
         char_pack = h3_core.validate_pack(
@@ -1122,12 +1079,80 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         rp_storage.save_references(refs, bundle_path)
         loaded_refs = rp_storage.load_references(bundle_path)
 
+        from h3forge import refpack_prompt, refpack_set
+
+        native = refpack_set.load_set(bundle_path)
+        assert_same_payload(native, loaded_refs)
+        for compress in (False, True):
+            old_window = h3_core.reference_window(loaded_refs, 73, compress)
+            new_window = refpack_prompt.reference_window(native, 73, compress)
+            assert_same_payload(new_window, old_window)
+            for prompt, raw in (
+                ("<character 1> follows <Motion 1> and speaks with <Audio 1>.", False),
+                ("<Character 1> wears <Picture N>.", False),
+                (
+                    "subject_definitions:\n<Subject 1> is shown in <Picture 1>.\n\nsummary:\n<Subject 1> crosses.",
+                    True,
+                ),
+            ):
+                want = h3_core.assemble(old_window, prompt, "h3_video", allow_raw_prompt=raw)
+                actual = refpack_prompt.assemble(
+                    new_window, prompt, "h3_video", allow_raw_prompt=raw
+                )
+                assert_same_payload(actual, want)
+
+        # A colliding ID must not steal a later free ID from the same incoming file.
+        later = rp_core.add_pack(char_pack, role="character", alias="Guide")
+        later = rp_core.add_pack(char_pack, later, role="character", alias="Pilot")
+        for role in ("item", "location", "style", "subject", "reference"):
+            later = rp_core.add_pack(outfit_pack, later, role=role)
+        native_merge = refpack_set.merge_sets([native, later])
+        oracle_merge = rp_core.merge_bundles([loaded_refs, later])
+        assert_same_payload(native_merge, oracle_merge)
+        prompt = (
+            "<guide> hands <Item 1> to <Pilot> in <Location 1>, with <Style 1> and <Picture 12>."
+        )
+        assert_same_payload(
+            refpack_prompt.assemble(native_merge, prompt, "h3_video"),
+            h3_core.assemble(oracle_merge, prompt, "h3_video"),
+        )
+
+        mixed_group = rp_core.add_pack(
+            {
+                **video_pack,
+                "entries": [
+                    video_pack["entries"][0],
+                    char_pack["entries"][0],
+                    audio_pack["entries"][0],
+                ],
+            },
+            role="reference",
+            alias="Example",
+        )
+        for prompt in ("Follow <Example>.", "summary:\nKeep the original scene."):
+            expected = h3_core.assemble(mixed_group, prompt, "h3_video", allow_raw_prompt=True)
+            actual = refpack_prompt.assemble(mixed_group, prompt, "h3_video", allow_raw_prompt=True)
+            assert_same_payload(actual, expected)
+            assert "<Video 1>, <Picture 1>, <Audio 1>" in actual[3]
+
+        # A role ID is not a media slot. A named audio or video group addresses all of its own entries.
+        for role, pack in (("audio", audio_pack), ("video", video_pack)):
+            first = rp_core.add_pack(pack, role=role)
+            named = rp_core.add_pack(
+                {**pack, "entries": pack["entries"] * 2}, first, role=role, alias="Chase"
+            )
+            prompt = "Follow <Chase>."
+            assert_same_payload(
+                refpack_prompt.assemble(named, prompt, "h3_video"),
+                h3_core.assemble(named, prompt, "h3_video"),
+            )
+
         # 1) Full node execution with real saved .references.safetensors, alias expansion,
         #    auto_outfit, and 175 -> 73 frame video windowing.
         clip = _RecordingH3Clip()
         combined, latent, details = nodes.H3ForgeRefPackPipePrompt().encode(
             clip=clip,
-            references=loaded_refs,
+            references=native,
             prompt="<Character 1> steps onto the platform following <Motion 1> | <Character 1> speaks with <Audio 1>",
             width=768,
             height=448,
@@ -1155,6 +1180,22 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
             and "<Picture 3>" in compiled_1
         )
         assert "Stormy rain at dusk." in compiled_0 and "Stormy rain at dusk." in compiled_1
+
+        legacy_clip = _RecordingH3Clip()
+        oracle_output = encode_refpack_pipe_prompt(
+            legacy_clip,
+            loaded_refs,
+            "<Character 1> steps onto the platform following <Motion 1> | <Character 1> speaks with <Audio 1>",
+            768,
+            448,
+            73,
+            global_prompt="Stormy rain at dusk.",
+            segment_durations="2,3",
+            h3_core=h3_core,
+            empty_av_latent=_fake_empty_av_latent,
+        )
+        assert_same_payload(clip.tokenize_calls, legacy_clip.tokenize_calls)
+        assert_same_payload((combined, latent, details), oracle_output)
 
         blocks = combined[0][1]["minimax_refs"]
         assert [b["kind"] for b in blocks] == ["image", "image", "image", "video", "audio"]
@@ -1216,7 +1257,7 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         clip_full = _RecordingH3Clip()
         full_cond, _, full_details = nodes.H3ForgeRefPackPipePrompt().encode(
             clip=clip_full,
-            references=loaded_refs,
+            references=native,
             prompt="<Character 1> follows <Motion 1> | <Character 1> finishes",
             width=768,
             height=448,

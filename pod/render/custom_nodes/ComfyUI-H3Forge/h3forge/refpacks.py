@@ -1,18 +1,11 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-"""Shared-timeline adapter for pre-encoded BExplains RefPacks bundles.
-
-Keeps zero import-time dependency on ComfyUI-RefPacks or ComfyUI-MiniMax-H3-RefPacks:
-their core module is resolved lazily when the node runs. Each pipe-delimited beat is
-encoded independently against the same pre-encoded reference presentation and latent
-blocks, with zero VAE calls.
-"""
+"""Encode independent beats against one pre-encoded H3 RefPack set."""
 
 from __future__ import annotations
 
-import sys
-import types
 from typing import Any
 
+from . import refpack_prompt, refpack_set
 from .prompt import (
     DEFAULT_SEGMENT_DELIMITER,
     combine_conditioning_segments,
@@ -21,65 +14,8 @@ from .prompt import (
     split_pipe_prompt,
 )
 
-H3_REFPACK_FAMILIES = frozenset(("h3", "h3_image", "h3_video"))
 CANVAS_MULTIPLE = 32
-_CORE_ATTRS = ("assemble", "reference_window", "RAW_PROMPT_SECTIONS", "VERSION")
-
-
-def _is_h3_refpacks_core(mod: Any) -> bool:
-    """Check a module's own namespace without triggering dynamic __getattr__ proxies like torch.ops."""
-    if not isinstance(mod, types.ModuleType):
-        return False
-    ns = vars(mod)
-    return (
-        all(attr in ns for attr in _CORE_ATTRS)
-        and callable(ns["assemble"])
-        and callable(ns["reference_window"])
-        and isinstance(ns["RAW_PROMPT_SECTIONS"], (frozenset, set))
-        and isinstance(ns["VERSION"], int)
-        and not isinstance(ns["VERSION"], bool)
-    )
-
-
-def resolve_h3_refpacks_core(h3_core: Any = None):
-    """Lazily locate the installed ComfyUI-MiniMax-H3-RefPacks core module."""
-    if h3_core is not None:
-        return h3_core
-    comfy_nodes = sys.modules.get("nodes")
-    mappings = getattr(comfy_nodes, "NODE_CLASS_MAPPINGS", None) or {}
-    for node_id in ("BExplainsH3RefPackConditioning", "BExplainsRefPackToH3"):
-        cls = mappings.get(node_id)
-        module_name = getattr(cls, "__module__", "") if cls is not None else ""
-        if "." in module_name:
-            pkg = module_name.rsplit(".", 1)[0]
-            mod = sys.modules.get(pkg + ".core")
-            if _is_h3_refpacks_core(mod):
-                return mod
-    for mod in list(sys.modules.values()):
-        if _is_h3_refpacks_core(mod):
-            return mod
-    raise RuntimeError(
-        "H3 Forge — RefPack Pipe Timeline Prompt requires ComfyUI-RefPacks and "
-        "ComfyUI-MiniMax-H3-RefPacks to be installed."
-    )
-
-
-def validate_h3_references(references: dict) -> None:
-    """Fail fast before latent allocation or Qwen3-VL encoding on empty/foreign sets."""
-    if (
-        not isinstance(references, dict)
-        or not isinstance(references.get("groups"), list)
-        or not references["groups"]
-    ):
-        raise ValueError("Connect a non-empty BEXPLAINS_REFERENCES bundle.")
-    for group in references["groups"]:
-        if not isinstance(group, dict):
-            raise ValueError("Invalid BEXPLAINS_REFERENCES group entry.")
-        family = group.get("target", group.get("source_target", "h3"))
-        if family not in H3_REFPACK_FAMILIES:
-            raise ValueError(
-                f"Pack '{group.get('name', '?')}' is for {family}. Re-encode it using an H3 VAE."
-            )
+validate_h3_references = refpack_set.check_groups
 
 
 def encode_refpack_pipe_prompt(
@@ -120,7 +56,7 @@ def encode_refpack_pipe_prompt(
         raise ValueError("H3 video length must be an integer >= 5 frames.")
 
     validate_h3_references(references)
-    core = resolve_h3_refpacks_core(h3_core)
+    core = refpack_prompt if h3_core is None else h3_core
 
     texts = split_pipe_prompt(prompt, delimiter)
     durations = parse_segment_durations(segment_durations, len(texts))
