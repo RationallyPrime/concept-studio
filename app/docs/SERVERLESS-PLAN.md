@@ -131,6 +131,22 @@ worker's own build time.
 | AMPERE_24 without L4 (RTX A5000) | same, warm | 51 MB | 5 s | 2.9 s | 49 s | 6.1 GB |
 | AMPERE_24 without L4 (RTX A5000) | 10 s 720p clip, warm | 200 MB | 3 s | 67 s | 223 s | 13.2 GB |
 
+### Compressed packs (image `refpack-serverless-20261211-fb561dd`)
+
+A pack is 99.6% the reference pictures stored as float32 pixels, so the worker now deflates each file
+before streaming it (raw DEFLATE, level 6) and the app inflates it and checks size and SHA-256 as before.
+Measured on the app's pools (`AMPERE_24,-NVIDIA L4,ADA_24,ADA_48_PRO`; it landed on a PRO 6000 MIG
+2g.48gb slice):
+
+| Job | Pack | Sent | Delay | Build | Billed | Transfer |
+|---|---:|---:|---:|---:|---:|---:|
+| 6 pictures + voice, cold | 51 MB | 5.8 MB | 33 s | 21 s | 30 s | 7 s |
+| same, warm | 51 MB | 5.8 MB | 0.2 s | 2 s | 11 s | 8 s |
+| 10 s 720p clip, warm | 200 MB | 18.9 MB | 0.2 s | 37 s | 58 s | 21 s |
+
+Uncompressed, the same jobs billed 26–51 s and 164 s on that slice. A live build through the app's own
+code (`GPUWorkspace.buildReferenceAsset`) published the 51 MB pack intact, 63 s from a cold endpoint.
+
 - Packs are far past the 10 MB `/run` result cap, so the worker streams them back in 512 KiB parts
   (Runpod caps one streamed item at 1 MB). Streaming, not building, is most of the billed time:
   about 1.2–1.3 MB/s. Every file arrived intact (size and SHA-256).
