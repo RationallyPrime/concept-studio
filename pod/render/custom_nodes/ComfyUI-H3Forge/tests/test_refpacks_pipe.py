@@ -1117,6 +1117,36 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
             h3_core.assemble(oracle_merge, prompt, "h3_video"),
         )
 
+        mixed_group = rp_core.add_pack(
+            {
+                **video_pack,
+                "entries": [
+                    video_pack["entries"][0],
+                    char_pack["entries"][0],
+                    audio_pack["entries"][0],
+                ],
+            },
+            role="reference",
+            alias="Example",
+        )
+        for prompt in ("Follow <Example>.", "summary:\nKeep the original scene."):
+            expected = h3_core.assemble(mixed_group, prompt, "h3_video", allow_raw_prompt=True)
+            actual = refpack_prompt.assemble(mixed_group, prompt, "h3_video", allow_raw_prompt=True)
+            assert_same_payload(actual, expected)
+            assert "<Video 1>, <Picture 1>, <Audio 1>" in actual[3]
+
+        # A role ID is not a media slot. A named audio or video group addresses all of its own entries.
+        for role, pack in (("audio", audio_pack), ("video", video_pack)):
+            first = rp_core.add_pack(pack, role=role)
+            named = rp_core.add_pack(
+                {**pack, "entries": pack["entries"] * 2}, first, role=role, alias="Chase"
+            )
+            prompt = "Follow <Chase>."
+            assert_same_payload(
+                refpack_prompt.assemble(named, prompt, "h3_video"),
+                h3_core.assemble(named, prompt, "h3_video"),
+            )
+
         # 1) Full node execution with real saved .references.safetensors, alias expansion,
         #    auto_outfit, and 175 -> 73 frame video windowing.
         clip = _RecordingH3Clip()

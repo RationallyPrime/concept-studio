@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
 
-from .refpack_set import FPS, FRAME_STEP, MIN_FRAMES, h3_latent, reference_layout, subject_ids
+from .refpack_set import (
+    FPS,
+    FRAME_STEP,
+    MIN_FRAMES,
+    h3_latent,
+    labels_by_entry,
+    reference_layout,
+    subject_ids,
+)
 from .refpack_set import VERSION as VERSION
 
 RAW_SECTIONS = {
@@ -133,7 +140,7 @@ def is_raw(prompt: str) -> bool:
 
 def compile_text(
     groups: list[dict],
-    media: dict[int, list[str]],
+    media: dict[int, dict[int, str]],
     prompt: str,
     auto_outfit: bool,
     allow_raw_prompt: bool,
@@ -150,7 +157,7 @@ def compile_text(
     outfits = {}
     for index, group in ordered:
         role, role_id, name = group["role"], group["role_id"], group["name"]
-        labels = media[index]
+        labels = [media[index][entry] for entry in range(len(group["entries"]))]
         joined = " and ".join(labels)
         subject = f"<Subject {subjects[index]}>" if index in subjects else ""
         role_tag = f"<{role.title()} {role_id}>"
@@ -169,7 +176,10 @@ def compile_text(
         if role == "outfit":
             outfits[role_tag] = joined
         if alias := group.get("alias"):
-            aliases[f"<{alias}>"] = subject or native.get(role_tag, joined)
+            named_media = (
+                native[role_tag] if role in TYPED_ROLES else " and ".join(media[index].values())
+            )
+            aliases[f"<{alias}>"] = subject or named_media
         report.append(f"{head}: {name} -> {', '.join(labels)}")
         if role in DEFINITIONS:
             items = labels if role in {"motion", "video", "audio"} else [joined]
@@ -248,12 +258,13 @@ def compile_text(
 def assemble(references: dict, prompt: str, task: str, auto_outfit=True, allow_raw_prompt=False):
     if task != "h3_video":
         raise ValueError("RefPack Pipe Prompt requires the H3 video model.")
+    layout = list(reference_layout(references))
     blocks, items = [], []
-    media: dict[int, list[str]] = defaultdict(list)
-    for group, _, entry, label in reference_layout(references):
-        media[group].append(label)
+    for _, _, entry, _ in layout:
         block, item = payload(entry)
         blocks.append(block)
         items.append(item)
-    text, report = compile_text(references["groups"], media, prompt, auto_outfit, allow_raw_prompt)
+    text, report = compile_text(
+        references["groups"], labels_by_entry(layout), prompt, auto_outfit, allow_raw_prompt
+    )
     return text, blocks, items, report

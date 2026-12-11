@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 import types
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -89,7 +90,13 @@ def node(monkeypatch, tmp_path):
     fake = types.ModuleType("nodes")
     fake.NODE_CLASS_MAPPINGS = {"MiniMaxH3RefModsLoader": _FakeModsLoader}
     monkeypatch.setitem(sys.modules, "nodes", fake)
-    monkeypatch.setitem(sys.modules, "folder_paths", SimpleNamespace(models_dir=tmp_path))
+
+    def search(directory, **_):
+        return [str(p.relative_to(directory)) for p in Path(directory).iterdir()], {}
+
+    monkeypatch.setitem(
+        sys.modules, "folder_paths", SimpleNamespace(models_dir=tmp_path, recursive_search=search)
+    )
     root = tmp_path / "refpacks/references"
     root.mkdir(parents=True)
     for name in ("s", "t"):

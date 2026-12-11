@@ -43,8 +43,10 @@ def set_path(name: str) -> Path:
 
 
 def list_sets() -> list[str]:
-    root = set_root()
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob(f"*{SUFFIX}") if p.is_file())
+    from folder_paths import recursive_search
+
+    names, _ = recursive_search(str(set_root()), excluded_dir_names=[".git"])
+    return sorted(name for name in names if name.endswith(SUFFIX))
 
 
 def load_set(path: Path) -> dict:
@@ -267,6 +269,13 @@ def reference_layout(references: dict):
                 if entry["kind"] == kind:
                     number += 1
                     yield group_index, entry_index, entry, f"<{label} {number}>"
+
+
+def labels_by_entry(layout) -> dict[int, dict[int, str]]:
+    labels: dict[int, dict[int, str]] = defaultdict(dict)
+    for group, index, _, label in layout:
+        labels[group][index] = label
+    return labels
 
 
 FPS = 24

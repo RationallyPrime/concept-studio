@@ -78,11 +78,10 @@ def describe_references(references: dict[str, Any]) -> str:
     """Alias, role, picture count and the Picture slots of a loaded reference set."""
     groups = references.get("groups") or []
     lines = [f"RefPack set: {len(groups)} group{'s' if len(groups) != 1 else ''}"]
-    labels = [[] for _ in groups]
-    for index, _, _, label in refpack_set.reference_layout({"groups": groups}):
-        labels[index].append(label[1:-1])
-    for g, slots in zip(groups, labels, strict=True):
+    labels = refpack_set.labels_by_entry(refpack_set.reference_layout({"groups": groups}))
+    for index, g in enumerate(groups):
         kinds = g["entries"]
+        slots = [labels[index][i][1:-1] for i in range(len(kinds))]
         who = g.get("alias") or g.get("name", "?")
         tag = f"<{g['alias']}>" if g.get("alias") else "(no alias; use the numbered tag)"
         lines.append(

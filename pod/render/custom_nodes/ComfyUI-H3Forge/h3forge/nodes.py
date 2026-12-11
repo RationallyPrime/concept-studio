@@ -1242,8 +1242,8 @@ class H3ForgeRefPackPipePrompt:
     CATEGORY = "conditioning/minimax"
     DESCRIPTION = (
         "Independent pipe-delimited timeline prompts against one shared pre-encoded RefPack "
-        "reference set (images, videos, and audio) with zero VAE calls. Requires ComfyUI-RefPacks and "
-        "ComfyUI-MiniMax-H3-RefPacks at execution time. Enable allow_raw_prompt for structured H3 beats "
+        "reference set (images, videos, and audio) with zero VAE calls. "
+        "Enable allow_raw_prompt for structured H3 beats "
         "carrying dialogue (overall_soundscape) or score (non_diegetic_music)."
     )
 
@@ -1716,8 +1716,7 @@ class H3ForgeRefX:
         "Replaced by MMH3 • References in the cockpit. "
         "Picks a reference that was built in the concept-studio app and uses it: a RefPack set fills `references` "
         "(wire it to the RefPack Pipe Prompt), a RefMod fills `mods` (wire it to the Continuum RefMod Bridge). Only "
-        "the matching output is filled. RefX does not build or encode anything. Needs ComfyUI-RefPacks (RefPack) or "
-        "ComfyUI-MiniMaxH3Mod (RefMod) at run time."
+        "the matching output is filled. RefX loads RefPack sets directly and uses ComfyUI-MiniMaxH3Mod for RefMods."
     )
 
     @classmethod
