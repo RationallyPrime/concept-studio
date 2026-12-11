@@ -91,8 +91,12 @@ extension GPUWorkspace {
         guard let image = serverlessWorkerImage, let runpod = provider as? RunPodProvider, !demoMode else {
             throw StudioError.message("Rent a cloud GPU before building.")
         }
-        let (files, manifest) = Self.stagedReferenceInputs(request)
-        let input = try Self.serverlessJobInput(files: files, manifest: manifest)
+        let (rawFiles, rawManifest) = Self.stagedReferenceInputs(request)
+        progress("Preparing reference media for serverless…")
+        let prepared = try await ServerlessReferenceMediaPrep.prepare(files: rawFiles, manifest: rawManifest)
+        defer { prepared.cleanup() }
+        let files = prepared.files
+        let input = try Self.serverlessJobInput(files: files, manifest: prepared.manifest)
         let saved = savedRefPackEndpoint
         if saved == nil, let present = compute?.presentRefPackEndpointNotice {
             guard await present(), !Task.isCancelled else { throw CancellationError() }
@@ -121,18 +125,48 @@ extension GPUWorkspace {
 
     /// The job input: the manifest and every staged file inline, refused when it would pass Runpod's request cap.
     nonisolated static func serverlessJobInput(
-        files: [StagedReferenceInput], manifest: ReferenceAssetManifest
+        files: [StagedReferenceInput],
+        manifest: ReferenceAssetManifest,
+        maxRequestBytes: Int = RunPodServerless.maxRequestBytes
     ) throws -> JSONObject {
         // Sizes come from file metadata first, so an oversized clip is refused without reading it into memory.
-        var total = 0
+        let manifestData = try JSONEncoder().encode(manifest)
+        var total = manifestData.count
+        var largest: (sampleID: String, encodedBytes: Int)?
         for file in files {
             let size = try file.source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            total += (size + 2) / 3 * 4
+            let encodedBytes = (size + 2) / 3 * 4
+            total += encodedBytes
+            if largest == nil || encodedBytes > largest!.encodedBytes {
+                largest = (file.sampleID, encodedBytes)
+            }
         }
-        guard total <= RunPodServerless.maxRequestBytes else {
+        guard total <= maxRequestBytes else {
+            let totalText = ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
+            let limitText = ByteCountFormatter.string(fromByteCount: Int64(maxRequestBytes), countStyle: .file)
+            if let largest {
+                let largestText = ByteCountFormatter.string(
+                    fromByteCount: Int64(largest.encodedBytes), countStyle: .file
+                )
+                if largest.encodedBytes > maxRequestBytes {
+                    throw StudioError.message(
+                        "‘\(largest.sampleID)’ is still too large after preparing for serverless "
+                            + "(\(largestText) encoded, limit \(limitText)). "
+                            + "Trim or remove ‘\(largest.sampleID)’, lower reference megapixels, "
+                            + "or rent a cloud GPU to build it."
+                    )
+                }
+                throw StudioError.message(
+                    "These references are still too large after preparing for serverless "
+                        + "(\(totalText) encoded, limit \(limitText)). "
+                        + "Largest file: ‘\(largest.sampleID)’ (\(largestText)). "
+                        + "Trim or remove ‘\(largest.sampleID)’, use fewer files, "
+                        + "or rent a cloud GPU to build it."
+                )
+            }
             throw StudioError.message(
                 "These references are too large to build without a cloud GPU "
-                    + "(\(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)) encoded). "
+                    + "(\(totalText) encoded, limit \(limitText)). "
                     + "Use fewer or smaller pictures or clips, or rent a cloud GPU and build there."
             )
         }
@@ -140,7 +174,6 @@ extension GPUWorkspace {
         for file in files {
             encoded[file.stagedName] = try .string(Data(contentsOf: file.source).base64EncodedString())
         }
-        let manifestData = try JSONEncoder().encode(manifest)
         return try ["manifest": JSONValue(parsing: manifestData), "files": .object(encoded)]
     }
 
