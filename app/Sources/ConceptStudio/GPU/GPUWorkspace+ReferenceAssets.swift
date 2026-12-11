@@ -72,6 +72,7 @@ extension GPUWorkspace {
         }
         if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
+            if !hasRunningPod, canBuildReferenceServerless { return nil }
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one on the Cloud GPU screen, then come back here."
         }
@@ -164,6 +165,11 @@ extension GPUWorkspace {
         try Self.validateReferenceAssetRequest(request, in: projectDirectory)
         guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
         else { throw CancellationError() }
+        if !hasRunningPod, canBuildReferenceServerless {
+            return try await buildReferenceAssetServerless(
+                request, in: projectDirectory, runID: proposedRunID, record: record, progress: progress
+            )
+        }
         let job = try await beginComputeJob(
             .referenceBuild,
             in: projectDirectory,
@@ -209,41 +215,14 @@ extension GPUWorkspace {
         agent: any PodAgent,
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetManifest {
-        var manifestSources: [ReferenceAssetManifestSource] = []
-        let totalItems = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
-        var uploadedIndex = 0
-        for (index, input) in request.visualInputs.enumerated() {
+        let (files, manifest) = Self.stagedReferenceInputs(request)
+        for (index, file) in files.enumerated() {
             try Task.checkCancellation()
-            uploadedIndex += 1
-            let ext = input.fileURL.pathExtension.lowercased()
-            let stagedName = String(format: "s%04d.%@", index + 1, ext)
-            let size = try Int64(input.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            progress("Uploading \(input.sampleID) (\(uploadedIndex) of \(totalItems))…")
-            try await agent.upload(name: runID, fileName: stagedName, from: input.fileURL, size: size)
-            manifestSources.append(ReferenceAssetManifestSource(
-                filename: stagedName, kind: input.kind, maskFilename: nil, originalName: input.sampleID
-            ))
+            let size = try Int64(file.source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            let label = file.isAudio ? "voice reference \(file.sampleID)" : file.sampleID
+            progress("Uploading \(label) (\(index + 1) of \(files.count))…")
+            try await agent.upload(name: runID, fileName: file.stagedName, from: file.source, size: size)
         }
-        if let audio = request.audioInput {
-            try Task.checkCancellation()
-            uploadedIndex += 1
-            let stagedName = "a0001.\(audio.fileURL.pathExtension.lowercased())"
-            let size = try Int64(audio.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            progress("Uploading voice reference \(audio.sampleID) (\(uploadedIndex) of \(totalItems))…")
-            try await agent.upload(name: runID, fileName: stagedName, from: audio.fileURL, size: size)
-            manifestSources.append(ReferenceAssetManifestSource(
-                filename: stagedName, kind: .audio, maskFilename: nil, originalName: audio.sampleID
-            ))
-        }
-        let manifest = ReferenceAssetManifest(
-            slug: request.slug, name: request.name, trigger: request.trigger,
-            role: request.config.role, conceptType: request.config.role.refModConceptType,
-            description: String(request.config.referenceDescription.prefix(4000)),
-            formats: ["refpack"],
-            referenceMegapixels: request.config.referenceMegapixels,
-            videoFramePolicy: request.config.videoFramePolicy,
-            sources: manifestSources
-        )
         try await uploadManifest(manifest, runID: runID, agent: agent)
         return manifest
     }

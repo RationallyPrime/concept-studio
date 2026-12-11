@@ -53,27 +53,37 @@ calls against the user's billing account, where nothing should vary between user
 
 ### Worker image
 
-- New `pod/images/Dockerfile.serverless-refpack`: a slim CUDA + torch base, the five scripts
-  above, ai-toolkit's VAE modules at the pinned commit the pod images already use, and a
-  Runpod queue handler that wraps `build_reference_asset.py`.
-- Weights (**Owner**, licence): either downloaded from `Comfy-Org/MiniMax-H3` on cold start
-  into the worker (no redistribution, slower first build), or baked into the image (fast cold
-  start; the public GHCR image would then redistribute the VAEs). Runpod's HF model cache does
-  not fit: it caches whole repos, and this one is 535 GB.
-- Built and pushed by the existing image workflow; the app pins the tag it was released with.
+- `pod/images/Dockerfile.serverless-refpack`, bake target `refpack-serverless`: the H3 trainer
+  image plus the Runpod SDK, with `pod/scripts/refpack_serverless.py` as its entrypoint. The
+  handler wraps `build_reference_asset.py` unchanged. A slim CUDA + torch base was the plan, but
+  ai-toolkit's `diffusion_models` package imports every model on import, so the VAE modules need
+  the trainer's whole dependency set. A slimmer image is a later cold-start optimisation.
+- Weights (decided 2026-12-11): the two VAE files sit alone in the public repo
+  [RationallyPrime/MiniMax-H3-VAE](https://huggingface.co/RationallyPrime/MiniMax-H3-VAE),
+  byte-identical to `Comfy-Org/MiniMax-H3` at `e5eb578`, with the licence and `NOTICE` the H3
+  licence asks a redistributor to ship. The endpoint attaches that repo as a Runpod cached model
+  (`/runpod-volume/huggingface-cache`), so download time is not billed. The worker reads the cache
+  offline and falls back to `h3_recipe`'s pinned download if the cache is missing. Owner decision:
+  the licence's territorial clause is ignored until MiniMax asks; then we comply.
+- A warm worker keeps each VAE loaded across jobs.
+- Built and pushed like the other images; the app pins the tag it was released with.
 
 ### Endpoint on the user's account
 
-Created on the first RefPack build, after one confirmation sheet ("Create a build endpoint on
-your Runpod account; it costs nothing while idle"):
+Created on the first RefPack build with no pod running, after one confirmation sheet (once per
+Runpod account):
 
-1. `POST /templates` — serverless template, our image at the app's pinned tag.
-2. `POST /endpoints` — that template; workers min 0, max 1; idle timeout 5 s; execution
-   timeout 10 min (the hung-job guard); GPU list from the measured cards, cheapest first.
-3. Store the endpoint ID in the app's settings. On an app update with a new image tag, `PATCH`
-   the template. A "Remove build endpoint" action deletes both.
+1. `POST /v2/templates`: serverless template, our image, the VAE repo in its env.
+2. GraphQL `saveEndpoint`: that template (linked, not copied); workers min 0, max 1; idle
+   timeout 5 s; execution timeout 10 min (the hung-job guard); FlashBoot; CUDA 13 minimum; the
+   VAE repo in `modelReferences`. REST v2 has no `modelReferences`, which is why this one call is
+   GraphQL. GPU pools 24–48 GB until step 1's measurement picks them.
+3. The endpoint and template IDs are stored per Runpod key. A new image tag `PATCH`es the
+   template. An endpoint deleted in the console is replaced, and its template removed.
+   `removeRefPackEndpoint()` deletes both; where it sits in the UI is open.
 
-The user's existing Runpod key already creates pods, so it can create endpoints.
+Serverless builds stay off until `RunPodServerless.releasedWorkerImage` names a published,
+measured image; a development build can set `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
 
 ### Job transport
 
@@ -106,8 +116,10 @@ Jobs go through `/run` + status polling, never `/runsync` (60 s cap; cold starts
    build time and peak VRAM for a 6-picture pack, a pack with a 10 s clip and audio, and the
    largest pack the app allows; on a 4090, a 5090 and an L40S. **Owner** go: it bills a few
    dollars.
-2. Worker image + handler + CI build; handler tests reuse `test_build_reference_asset.py`.
-3. App: endpoint lifecycle, inline transport, job phases, cancel.
+2. Worker image + handler + CI Dockerfile check. Done; the image is not yet built or pushed.
+3. App: endpoint lifecycle, inline transport, job phases, cancel. Done, behind the image pin.
+   Still to do: resize pictures on the Mac to the build's target size before sending, with a
+   parity test against the worker's resize, so more packs fit under the request cap.
 4. HF transport for large packs.
 5. Acceptance: build a RefPack through the app on a fresh endpoint, then render a take with it
    on a pod; the pack must match one built by the pod path byte for byte. **Owner** go.

@@ -1,0 +1,203 @@
+import ConceptCore
+import Foundation
+
+/// The RefPack build endpoint on the user's own Runpod account (app/docs/SERVERLESS-PLAN.md).
+///
+/// The template goes through REST v2 and is linked, not copied, so a new worker image reaches the endpoint
+/// with one template `PATCH`. The endpoint itself is created over GraphQL (`saveEndpoint`), the only API
+/// that attaches a cached Hugging Face model; REST v2 has no `modelReferences`.
+struct RunPodServerless {
+    /// The worker image the app was released with. Nil until the image is published and measured (plan
+    /// step 1), which keeps serverless builds off in released apps. A development build can name an image
+    /// with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
+    static let releasedWorkerImage: String? = nil
+    static let name = "concept-studio-refpack"
+    /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
+    static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
+    static let vaeRevision = "main"
+    /// 24–48 GB cards; plan step 1 measures which ones, cheapest first. The worker's torch is CUDA 13.
+    static let gpuPools = "ADA_24,ADA_32_PRO,ADA_48_PRO"
+    static let minCudaVersion = "13.0"
+    /// The hung-job guard: a build that runs past this is stopped by Runpod.
+    static let executionTimeout: TimeInterval = 10 * 60
+    /// Runpod caps a job request near 10 MB; base64 makes media a third larger.
+    static let maxRequestBytes = 9 * 1024 * 1024
+
+    struct Endpoint: Codable, Equatable {
+        let endpointID: String
+        let templateID: String
+        var image: String
+    }
+
+    enum JobState: String {
+        case queued = "IN_QUEUE", running = "IN_PROGRESS", completed = "COMPLETED"
+        case failed = "FAILED", cancelled = "CANCELLED", timedOut = "TIMED_OUT"
+    }
+
+    struct Job: Equatable {
+        let state: JobState
+        let output: JSONValue?
+        let error: String?
+    }
+
+    let key: String
+    let transport: any HTTPTransport
+    private let control = URL(string: "https://api.runpod.io/v2")!
+    private let graphql = URL(string: "https://api.runpod.io/graphql")!
+    private let invoke = URL(string: "https://api.runpod.ai/v2")!
+
+    // MARK: Endpoint lifecycle
+
+    /// The saved endpoint when it still exists, with its template on `image`; otherwise a new one.
+    func ensureEndpoint(_ saved: Endpoint?, image: String) async throws -> Endpoint {
+        if var saved, try await exists("serverless/\(saved.endpointID)") {
+            if saved.image != image {
+                _ = try await call(
+                    control.appendingPathComponent("templates/\(saved.templateID)"),
+                    method: "PATCH",
+                    body: ["image": .string(image)]
+                )
+                saved.image = image
+            }
+            return saved
+        }
+        if let saved { try? await remove(templateOnly: saved) }
+        let templateID = try await createTemplate(image: image)
+        do {
+            return try await Endpoint(
+                endpointID: createEndpoint(templateID: templateID),
+                templateID: templateID,
+                image: image
+            )
+        } catch {
+            _ = try? await call(control.appendingPathComponent("templates/\(templateID)"), method: "DELETE")
+            throw error
+        }
+    }
+
+    /// Deletes the endpoint and then its template; Runpod refuses to delete a template an endpoint uses.
+    func remove(_ endpoint: Endpoint) async throws {
+        _ = try await call(
+            control.appendingPathComponent("serverless/\(endpoint.endpointID)"),
+            method: "DELETE",
+            accepting: [404]
+        )
+        try await remove(templateOnly: endpoint)
+    }
+
+    private func remove(templateOnly endpoint: Endpoint) async throws {
+        _ = try await call(
+            control.appendingPathComponent("templates/\(endpoint.templateID)"),
+            method: "DELETE",
+            accepting: [404]
+        )
+    }
+
+    private func createTemplate(image: String) async throws -> String {
+        let body: JSONObject = [
+            "name": .string("\(Self.name)-\(UUID().uuidString.prefix(8).lowercased())"),
+            "image": .string(image),
+            "serverless": .bool(true),
+            "disk": .int(60),
+            "env": .object([
+                "H3_VAE_REPO": .string(Self.vaeRepo),
+                "H3_VAE_REVISION": .string(Self.vaeRevision),
+            ]),
+        ]
+        let reply = try await call(control.appendingPathComponent("templates"), method: "POST", body: body)
+        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
+            throw StudioError.message("Runpod created the build template but returned no ID.")
+        }
+        return id
+    }
+
+    private func createEndpoint(templateID: String) async throws -> String {
+        let query = """
+        mutation SaveEndpoint($input: EndpointInput!) { saveEndpoint(input: $input) { id } }
+        """
+        let input: JSONObject = [
+            "name": .string(Self.name),
+            "templateId": .string(templateID),
+            "gpuIds": .string(Self.gpuPools),
+            "gpuCount": .int(1),
+            "workersMin": .int(0),
+            "workersMax": .int(1),
+            "idleTimeout": .int(5),
+            "scalerType": .string("QUEUE_DELAY"),
+            "scalerValue": .int(4),
+            "executionTimeoutMs": .int(Int(Self.executionTimeout * 1000)),
+            "minCudaVersion": .string(Self.minCudaVersion),
+            "flashBootType": .string("FLASHBOOT"),
+            "modelReferences": .array([.string("https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)")]),
+        ]
+        let reply = try await call(graphql, method: "POST", body: [
+            "query": .string(query), "variables": .object(["input": .object(input)]),
+        ])
+        let root = try JSONValue(parsing: reply.body).objectValue
+        if let message = root?["errors"]?.arrayValue?.first?.objectValue?["message"]?.stringValue {
+            throw StudioError.message("Runpod refused the build endpoint: \(message)")
+        }
+        guard let id = root?["data"]?.objectValue?["saveEndpoint"]?.objectValue?["id"]?.stringValue else {
+            throw StudioError.message("Runpod created the build endpoint but returned no ID.")
+        }
+        return id
+    }
+
+    private func exists(_ path: String) async throws -> Bool {
+        try await call(control.appendingPathComponent(path), accepting: [404]).status != 404
+    }
+
+    // MARK: Jobs
+
+    func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
+        let reply = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/run"),
+            method: "POST",
+            body: ["input": .object(input)]
+        )
+        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
+            throw StudioError.message("Runpod accepted the build but returned no job ID.")
+        }
+        return id
+    }
+
+    func status(of job: String, on endpoint: Endpoint) async throws -> Job {
+        let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
+        let root = try JSONValue(parsing: reply.body).objectValue
+        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
+            throw StudioError.message("Runpod reported an unknown state for build job \(job).")
+        }
+        let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
+        return Job(state: state, output: root?["output"], error: error)
+    }
+
+    func cancel(_ job: String, on endpoint: Endpoint) async throws {
+        _ = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/cancel/\(job)"),
+            method: "POST",
+            accepting: [404]
+        )
+    }
+
+    // MARK: Transport
+
+    private func call(
+        _ url: URL, method: String = "GET", body: JSONObject? = nil, accepting accepted: Set<Int> = []
+    ) async throws -> HTTPResponse {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = JSONValue.object(body).pythonDumpsData()
+        }
+        let response = try await transport.send(request)
+        guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
+            let problem = try? JSONValue(parsing: response.body).objectValue
+            let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
+                ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
+            throw StudioError.message("Runpod serverless: \(detail)")
+        }
+        return response
+    }
+}

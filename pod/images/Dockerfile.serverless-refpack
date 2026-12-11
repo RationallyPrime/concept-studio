@@ -1,0 +1,30 @@
+# concept-studio RefPack worker for a Runpod serverless endpoint on the user's own account.
+# Build context: the repository root. Built from the H3 trainer image, which already carries the pinned
+# ai-toolkit (whose H3 VAE modules the build imports), torch and pod/scripts; see app/docs/SERVERLESS-PLAN.md.
+#
+#   docker buildx bake -f pod/images/production.hcl refpack-serverless
+#
+# ai-toolkit's diffusion_models package imports every model on import, so a slimmer image cannot import the
+# VAE modules without the trainer's full dependency set. A slim image is a later optimisation for cold starts.
+#
+# The VAE weights are not in the image. The endpoint attaches H3_VAE_REPO as a Runpod cached model, mounted
+# under /runpod-volume/huggingface-cache; the worker reads it offline and falls back to h3_recipe's pinned
+# download only if the cache is missing.
+ARG TRAINER_IMAGE=h3-trainer
+FROM ${TRAINER_IMAGE}
+
+LABEL org.opencontainers.image.title="concept-studio-refpack-serverless" \
+      org.opencontainers.image.description="Runpod serverless worker that builds MiniMax H3 RefPacks"
+
+# runpod 2.4.1 (2026-12-01): the serverless worker SDK (runpod.serverless.start).
+ARG RUNPOD_SDK_VERSION=2.4.1
+RUN uv pip install --python /opt/venvs/aitoolkit/bin/python "runpod==${RUNPOD_SDK_VERSION}" \
+ && /opt/venvs/aitoolkit/bin/python -c "import runpod, huggingface_hub; print('runpod', runpod.__version__, 'huggingface_hub', huggingface_hub.__version__)" \
+ && /opt/venvs/aitoolkit/bin/python /opt/pod/scripts/refpack_serverless.py --check
+
+ENV HF_HOME=/runpod-volume/huggingface-cache \
+    H3_VAE_REPO=RationallyPrime/MiniMax-H3-VAE \
+    H3_VAE_REVISION=main \
+    PYTHONUNBUFFERED=1
+WORKDIR /tmp
+ENTRYPOINT ["/opt/venvs/aitoolkit/bin/python", "/opt/pod/scripts/refpack_serverless.py"]

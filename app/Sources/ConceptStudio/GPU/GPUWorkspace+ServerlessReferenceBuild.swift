@@ -1,0 +1,224 @@
+import ConceptCore
+import CryptoKit
+import Foundation
+
+/// One input file of a reference build, under the name the build script receives it by.
+struct StagedReferenceInput: Equatable {
+    let source: URL
+    let stagedName: String
+    let sampleID: String
+    let isAudio: Bool
+}
+
+extension GPUWorkspace {
+    /// The staged names and manifest both build routes send: `s0001.ext`… for pictures and clips, `a0001.ext`
+    /// for the voice.
+    nonisolated static func stagedReferenceInputs(
+        _ request: ReferenceAssetBuildRequest
+    ) -> (files: [StagedReferenceInput], manifest: ReferenceAssetManifest) {
+        var files: [StagedReferenceInput] = []
+        var sources: [ReferenceAssetManifestSource] = []
+        for (index, input) in request.visualInputs.enumerated() {
+            let name = String(format: "s%04d.%@", index + 1, input.fileURL.pathExtension.lowercased())
+            files.append(StagedReferenceInput(
+                source: input.fileURL,
+                stagedName: name,
+                sampleID: input.sampleID,
+                isAudio: false
+            ))
+            sources.append(ReferenceAssetManifestSource(
+                filename: name, kind: input.kind, maskFilename: nil, originalName: input.sampleID
+            ))
+        }
+        if let audio = request.audioInput {
+            let name = "a0001.\(audio.fileURL.pathExtension.lowercased())"
+            files.append(StagedReferenceInput(
+                source: audio.fileURL,
+                stagedName: name,
+                sampleID: audio.sampleID,
+                isAudio: true
+            ))
+            sources.append(ReferenceAssetManifestSource(
+                filename: name, kind: .audio, maskFilename: nil, originalName: audio.sampleID
+            ))
+        }
+        let manifest = ReferenceAssetManifest(
+            slug: request.slug, name: request.name, trigger: request.trigger,
+            role: request.config.role, conceptType: request.config.role.refModConceptType,
+            description: String(request.config.referenceDescription.prefix(4000)),
+            formats: ["refpack"],
+            referenceMegapixels: request.config.referenceMegapixels,
+            videoFramePolicy: request.config.videoFramePolicy,
+            sources: sources
+        )
+        return (files, manifest)
+    }
+
+    /// The image a serverless build runs; nil keeps serverless builds off.
+    var serverlessWorkerImage: String? {
+        ProcessInfo.processInfo.environment["CONCEPT_STUDIO_REFPACK_WORKER_IMAGE"]
+            ?? RunPodServerless.releasedWorkerImage
+    }
+
+    /// With no cloud GPU running, a RefPack builds on a serverless endpoint on the user's Runpod account.
+    var canBuildReferenceServerless: Bool {
+        !demoMode && provider is RunPodProvider && serverlessWorkerImage != nil
+    }
+
+    private var refPackEndpointKey: String {
+        "ConceptStudio.refpackEndpoint.\(runpodKeyFingerprint)"
+    }
+
+    var savedRefPackEndpoint: RunPodServerless.Endpoint? {
+        preferences.data(forKey: refPackEndpointKey)
+            .flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
+    }
+
+    /// Deletes the build endpoint and its template from the user's Runpod account.
+    func removeRefPackEndpoint() async throws {
+        guard let endpoint = savedRefPackEndpoint, let runpod = provider as? RunPodProvider else { return }
+        try await RunPodServerless(key: runpod.key, transport: runpod.transport).remove(endpoint)
+        preferences.removeObject(forKey: refPackEndpointKey)
+    }
+
+    func buildReferenceAssetServerless(
+        _ request: ReferenceAssetBuildRequest,
+        in projectDirectory: URL,
+        runID: String,
+        record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void,
+        progress: @escaping @MainActor (String) -> Void
+    ) async throws -> ReferenceAssetBuildOutcome {
+        guard let image = serverlessWorkerImage, let runpod = provider as? RunPodProvider, !demoMode else {
+            throw StudioError.message("Rent a cloud GPU before building.")
+        }
+        let (files, manifest) = Self.stagedReferenceInputs(request)
+        let input = try Self.serverlessJobInput(files: files, manifest: manifest)
+        let saved = savedRefPackEndpoint
+        if saved == nil, let present = compute?.presentRefPackEndpointNotice {
+            guard await present(), !Task.isCancelled else { throw CancellationError() }
+        }
+        beginAppWork()
+        defer { endAppWork() }
+        let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
+        let key = refPackEndpointKey
+        progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
+        let endpoint = try await client.ensureEndpoint(saved, image: image)
+        if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
+        progress("Sending \(files.count) reference \(files.count == 1 ? "file" : "files") to Runpod…")
+        let job = try await client.submit(input, to: endpoint)
+        let output = try await withTaskCancellationHandler {
+            try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
+        } onCancel: {
+            Task { try? await client.cancel(job, on: endpoint) }
+        }
+        let built = try Self.decodedServerlessOutputs(output)
+        let outcome = try publishServerlessReferenceBuild(
+            built, runID: runID, slug: request.slug, projectDirectory: projectDirectory
+        )
+        try record(outcome)
+        return outcome
+    }
+
+    /// The job input: the manifest and every staged file inline, refused when it would pass Runpod's request cap.
+    nonisolated static func serverlessJobInput(
+        files: [StagedReferenceInput], manifest: ReferenceAssetManifest
+    ) throws -> JSONObject {
+        var encoded = JSONObject()
+        var total = 0
+        for file in files {
+            let data = try Data(contentsOf: file.source)
+            total += (data.count + 2) / 3 * 4
+            guard total <= RunPodServerless.maxRequestBytes else {
+                throw StudioError.message(
+                    "These references are too large to build without a cloud GPU "
+                        + "(\(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)) and more). "
+                        + "Use fewer or smaller pictures or clips, or rent a cloud GPU and build there."
+                )
+            }
+            encoded[file.stagedName] = .string(data.base64EncodedString())
+        }
+        let manifestData = try JSONEncoder().encode(manifest)
+        return try ["manifest": JSONValue(parsing: manifestData), "files": .object(encoded)]
+    }
+
+    @MainActor private static func awaitServerlessBuild(
+        _ job: String, on endpoint: RunPodServerless.Endpoint, client: RunPodServerless,
+        progress: @escaping @MainActor (String) -> Void
+    ) async throws -> JSONValue? {
+        var announced: RunPodServerless.JobState?
+        while true {
+            let status = try await client.status(of: job, on: endpoint)
+            if status.state != announced {
+                announced = status.state
+                switch status.state {
+                case .queued: progress("Waiting for a serverless GPU on Runpod…")
+                case .running: progress("Building on Runpod serverless…")
+                default: break
+                }
+            }
+            switch status.state {
+            case .completed:
+                if let error = status.error { throw StudioError.message("The build was refused: \(error)") }
+                return status.output
+            case .failed:
+                throw StudioError.message("The serverless build failed: \(status.error ?? "no reason given").")
+            case .timedOut:
+                throw StudioError.message("The serverless build ran past its time limit and was stopped.")
+            case .cancelled:
+                throw CancellationError()
+            case .queued, .running:
+                try await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    /// The returned files, each checked against the size and SHA-256 the worker reported for it.
+    nonisolated static func decodedServerlessOutputs(_ output: JSONValue?) throws -> [(file: RunFile, data: Data)] {
+        guard let items = output?.objectValue?["files"]?.arrayValue, !items.isEmpty else {
+            throw StudioError.message("The serverless build returned no files.")
+        }
+        return try items.map { item in
+            guard let object = item.objectValue, let path = object["path"]?.stringValue,
+                  let size = object["size"]?.intValue, let sha256 = object["sha256"]?.stringValue,
+                  let encoded = object["data"]?.stringValue, let data = Data(base64Encoded: encoded) else {
+                throw StudioError.message("The serverless build returned a malformed file entry.")
+            }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard data.count == size, digest == sha256.lowercased() else {
+                throw StudioError.message("\(path) arrived damaged from the serverless build.")
+            }
+            return (RunFile(path: path, size: size, sha256: sha256), data)
+        }
+    }
+
+    /// Writes the files into a hidden folder, checks the receipt against them, then publishes with one rename,
+    /// exactly as a pod build is collected.
+    func publishServerlessReferenceBuild(
+        _ built: [(file: RunFile, data: Data)], runID: String, slug: String, projectDirectory: URL
+    ) throws -> ReferenceAssetBuildOutcome {
+        let files = built.map(\.file)
+        guard files.contains(where: { $0.path == "receipt.json" }) else {
+            throw StudioError.message("Reference asset build \(runID) did not produce receipt.json.")
+        }
+        let destination = ReferenceAssetPaths.buildFolder(slug: slug, buildID: runID, in: projectDirectory)
+        let manager = FileManager.default
+        let staging = destination.deletingLastPathComponent()
+            .appendingPathComponent(".\(UUID().uuidString).partial", isDirectory: true)
+        try manager.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: staging) }
+        for (file, data) in built {
+            guard let url = ReferenceAssetPaths.confinedURL(
+                relativePath: file.path, in: staging, requireExisting: false
+            ) else { throw StudioError.message("The serverless build listed an invalid file: \(file.path).") }
+            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        }
+        let receipt = try verifiedReferenceReceipt(in: staging, runID: runID, files: files, checkLocalSizes: true)
+        try manager.moveItem(at: staging, to: destination)
+        return ReferenceAssetBuildOutcome(
+            buildID: runID, slug: slug,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: slug, buildID: runID),
+            outputDirectory: destination, receipt: receipt
+        )
+    }
+}

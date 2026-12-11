@@ -43,6 +43,7 @@ final class ComputeService {
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored private let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
+    @ObservationIgnored var presentRefPackEndpointNotice: (@MainActor () async -> Bool)?
     var problem: String?
     private var resumeRates = [String: Double]()
     private var admittedAccount: String?

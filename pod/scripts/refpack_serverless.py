@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Runpod serverless worker: build one RefPack from media sent inline with the job.
+
+    python refpack_serverless.py          # inside the refpack-serverless image (runpod.serverless.start)
+
+The job's ``input`` is ``{"manifest": {...}, "files": {"s0001.png": "<base64>", ...}}``: the same
+``manifest.json`` and staged media the pod's build-reference-asset service receives. The build itself is
+``build_reference_asset.build_reference_asset``, unchanged, so a pack built here is the pack the pod builds.
+The output is ``{"files": [{"path", "size", "sha256", "data"}, ...]}`` for every file the build wrote.
+
+The two H3 VAEs come from the Hugging Face cache Runpod mounts for the endpoint's model reference
+(``H3_VAE_REPO`` at ``H3_VAE_REVISION``); they are linked into the workspace where ``h3_recipe`` looks for
+them, so nothing is downloaded. Loaded VAEs stay in memory for the worker's next job.
+
+Stdlib-only at import time, so the tests run without torch or the runpod SDK.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import os
+import re
+import runpy
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+SCRIPTS = Path(__file__).resolve().parent
+VAE_REPO = os.environ.get("H3_VAE_REPO", "RationallyPrime/MiniMax-H3-VAE")
+VAE_REVISION = os.environ.get("H3_VAE_REVISION", "main")
+VAE_ROOT = "models/h3-bf16-quality"  # where h3_recipe.download_vaes looks first
+# Runpod caps a job's request at 10 MB; the result is held to the same size so it can always be returned.
+MAX_RESULT_BYTES = int(os.environ.get("REFPACK_MAX_RESULT_BYTES", str(9 * 1024 * 1024)))
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+_loaded_vaes: dict[str, Any] = {}  # "video" / "audio" -> a VAE already on the GPU
+
+
+def say(message: str) -> None:
+    print(f"[refpack-serverless] {message}", flush=True)
+
+
+def cached_vae_files(cache_lookup: Callable[..., str] | None = None) -> dict[str, Path]:
+    """The two VAE files from the endpoint's Hugging Face cache, keyed like h3_recipe's ASSETS."""
+    recipe = runpy.run_path(str(SCRIPTS / "h3_recipe.py"))
+    assets = recipe["ASSETS"]
+    if cache_lookup is None:
+        from huggingface_hub import hf_hub_download
+
+        def cache_lookup(**kwargs: Any) -> str:
+            return hf_hub_download(local_files_only=True, **kwargs)
+
+    found: dict[str, Path] = {}
+    for key in ("video_vae_path", "audio_vae_path"):
+        filename = assets[key]
+        try:
+            found[filename] = Path(
+                cache_lookup(repo_id=VAE_REPO, filename=filename, revision=VAE_REVISION)
+            )
+        except Exception as error:  # an endpoint without the model reference, or a local run
+            say(
+                f"{filename} is not in the model cache ({type(error).__name__}); the build will download it"
+            )
+    return found
+
+
+def link_cached_vaes(workspace: Path, files: dict[str, Path]) -> None:
+    """Place cached VAEs where h3_recipe.download_vaes reuses them instead of downloading."""
+    for filename, source in files.items():
+        target = workspace / VAE_ROOT / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            target.symlink_to(source)
+
+
+def remembered_vaes(load: Callable[..., tuple[Any, Any]]) -> Callable[..., tuple[Any, Any]]:
+    """Wrap a VAE loader so a warm worker loads each VAE once and keeps it for later jobs."""
+
+    def factory(workspace: Path, *, need_video: bool, need_audio: bool, device: str, **kwargs: Any):
+        load_video = need_video and "video" not in _loaded_vaes
+        load_audio = need_audio and "audio" not in _loaded_vaes
+        if load_video or load_audio:
+            video, audio = load(
+                workspace, need_video=load_video, need_audio=load_audio, device=device, **kwargs
+            )
+            if load_video:
+                _loaded_vaes["video"] = video
+            if load_audio:
+                _loaded_vaes["audio"] = audio
+        return (
+            _loaded_vaes["video"] if need_video else None,
+            _loaded_vaes["audio"] if need_audio else None,
+        )
+
+    return factory
+
+
+def stage_job(job_input: Any, run_dir: Path) -> None:
+    """Write manifest.json and the media into ``run_dir/inputs``, refusing anything the manifest does not name."""
+    import json
+
+    if not isinstance(job_input, dict):
+        raise ValueError("The job input must be an object with manifest and files.")
+    manifest = job_input.get("manifest")
+    files = job_input.get("files")
+    if not isinstance(manifest, dict) or not isinstance(files, dict):
+        raise ValueError("The job input needs a manifest object and a files object.")
+    sources = manifest.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("The manifest lists no sources.")
+    named = {source.get("filename") for source in sources if isinstance(source, dict)}
+    if set(files) != named:
+        raise ValueError("The files sent do not match the sources the manifest names.")
+    inputs = run_dir / "inputs"
+    inputs.mkdir(parents=True)
+    for name, encoded in files.items():
+        if not isinstance(name, str) or not SAFE_NAME.match(name) or name == "manifest.json":
+            raise ValueError(f"Invalid staged file name: {name!r}")
+        if not isinstance(encoded, str):
+            raise ValueError(f"{name} is not base64 text.")
+        try:
+            (inputs / name).write_bytes(base64.b64decode(encoded, validate=True))
+        except binascii.Error as error:
+            raise ValueError(f"{name} is not valid base64.") from error
+    (inputs / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (run_dir / "output").mkdir()
+
+
+def collect_output(run_dir: Path) -> list[dict[str, Any]]:
+    """Every file the build wrote, with its size, sha256 and base64 bytes."""
+    output = run_dir / "output"
+    files: list[dict[str, Any]] = []
+    total = 0
+    for path in sorted(p for p in output.rglob("*") if p.is_file()):
+        data = path.read_bytes()
+        total += len(data)
+        files.append(
+            {
+                "path": path.relative_to(output).as_posix(),
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "data": base64.b64encode(data).decode("ascii"),
+            }
+        )
+    if not any(item["path"] == "receipt.json" for item in files):
+        raise RuntimeError("The build wrote no receipt.json.")
+    if total * 4 // 3 > MAX_RESULT_BYTES:
+        raise ValueError(
+            f"The built pack is {total / 1e6:.1f} MB, too large to return from a serverless job. "
+            "Build it on a rented GPU instead."
+        )
+    return files
+
+
+def handler(
+    job: dict[str, Any], *, build: Callable[..., Any] | None = None, vae_files=None
+) -> dict[str, Any]:
+    builder = runpy.run_path(str(SCRIPTS / "build_reference_asset.py"))
+    build = build or builder["build_reference_asset"]
+    with tempfile.TemporaryDirectory(prefix="refpack-") as scratch:
+        root = Path(scratch)
+        run_dir = root / "run"
+        workspace = root / "workspace"
+        try:
+            stage_job(job.get("input"), run_dir)
+            link_cached_vaes(workspace, cached_vae_files() if vae_files is None else vae_files)
+            build(run_dir, workspace=workspace, vae_factory=remembered_vaes(builder["load_vaes"]))
+            return {"files": collect_output(run_dir)}
+        except ValueError as error:
+            say(f"refused: {error}")
+            return {"error": str(error)}
+
+
+def check() -> int:
+    """Image build check: the build script, the recipe and the SDK load without a GPU or the weights."""
+    import runpod
+
+    builder = runpy.run_path(str(SCRIPTS / "build_reference_asset.py"))
+    assets = runpy.run_path(str(SCRIPTS / "h3_recipe.py"))["ASSETS"]
+    assert callable(builder["build_reference_asset"]) and callable(builder["load_vaes"])
+    say(
+        f"ready: runpod {runpod.__version__}, VAEs {assets['video_vae_path']}, {assets['audio_vae_path']}"
+    )
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["--check"]:
+        return check()
+    import runpod
+
+    runpod.serverless.start({"handler": handler})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
