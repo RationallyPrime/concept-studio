@@ -1,0 +1,38 @@
+import ConceptCore
+import Foundation
+
+extension CockpitPodRental {
+    static func hasSavedRental(_ preferences: UserDefaults) -> Bool {
+        preferences.data(forKey: storageKey) != nil
+    }
+
+    var uncollectedOutputs: [String] {
+        guard let id = receipt?.id else { return [] }
+        return compute?.jobs.uncollectedOutputs(on: id) ?? []
+    }
+
+    static func validPodID(_ id: String) -> Bool {
+        id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil
+    }
+
+    static func retainsStoppedDisk(_ pod: RentedPod) -> Bool {
+        pod.status == "EXITED" || pod.status == "ERROR"
+    }
+
+    /// RunPod refused the start, most often because the stopped pod's host machine has no GPU free. A pod that
+    /// still reads back stopped never started and bills nothing, so the rental returns to stopped instead of
+    /// waiting on a resume RunPod will not confirm.
+    func settleRefusedResume(
+        of stopped: Receipt, id: String, provider: RunPodProvider, error: any Error
+    ) async throws {
+        guard let current = try? await provider.cockpitPod(id: id), Self.retainsStoppedDisk(current) else {
+            throw error
+        }
+        try save(stopped)
+        guard GPUWorkspace.hostHasNoFreeGPU(error) else { throw error }
+        throw StudioError.message(
+            "RunPod has no free GPU on this pod's machine, and a stopped pod can only start there. Try again "
+                + "later, or remove this pod (its output disk is deleted) and rent a new one."
+        )
+    }
+}

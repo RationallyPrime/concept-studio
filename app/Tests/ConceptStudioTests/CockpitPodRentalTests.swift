@@ -101,6 +101,42 @@ struct CockpitPodRentalTests {
         #expect(await wire.requests.count == count)
     }
 
+    @Test func aResumeRefusedByAFullHostLeavesTheRentalStoppedAndRemovable() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComputeStore(preferences: preferences, url: directory.appending(path: "compute.json"))
+        let compute = ComputeService(gpu: makeWorkspace(wire, preferences), rental: rental, store: store)
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        try rental.save(.init(
+            name: "ConceptStudioCockpit-test", account: SavedPod.fingerprint("configured-key"),
+            gpuID: offer.gpuID, approvedRate: offer.price, id: "exact123"
+        ))
+        #expect(await rental.stop())
+        #expect(rental.receipt?.stopped == true)
+
+        await wire.refuseStartsForFullHost()
+        await rental.resume(rental.quote(offer))
+        let problem = [rental.problem, compute.problem].compactMap(\.self).joined()
+        #expect(problem.contains("no free GPU on this pod's machine"))
+        #expect(rental.receipt?.stopped == true)
+        #expect(rental.receipt?.resumeUnconfirmed == nil)
+        #expect(!rental.mayBeBilling)
+
+        // Stop on a pod that never started is already satisfied; RunPod's 409 must not strand the rental.
+        #expect(await rental.stop())
+        #expect(!rental.mayBeBilling)
+
+        // Removed in RunPod's console: the app lets go of it instead of waiting on a readback.
+        await wire.removeOutsideTheApp()
+        await rental.refresh(userInitiated: true)
+        #expect(rental.receipt == nil)
+        #expect(rental.recoveryNotice?.contains("exact123") == true)
+    }
+
     @Test func anUnacknowledgedCreateRecoversTheOriginalPodAcrossRelaunch() async throws {
         let wire = CockpitRentalWire()
         let preferences = Self.preferences()
@@ -381,6 +417,7 @@ actor CockpitRentalWire: HTTPTransport {
     private var podsStatus = 200
     private var podListError: URLError.Code?
     private var stopStatus = 200
+    private var startRefusal: String?
     private var holdStatus = false
     private var statusStarted: CheckedContinuation<Void, Never>?
     private var statusRelease: CheckedContinuation<Void, Never>?
@@ -413,6 +450,15 @@ actor CockpitRentalWire: HTTPTransport {
         """
         {"pods":[{"name":"unrelated-cpu"},\(pod)],"pagination":{"hasNextPage":false}}
         """
+    }
+
+    /// RunPod's answer when a stopped pod's host machine has no GPU free.
+    func refuseStartsForFullHost() {
+        startRefusal = #"{"error":"There are not enough free GPUs on the host machine to start this pod."}"#
+    }
+
+    func removeOutsideTheApp() {
+        removed = true
     }
 
     func setStopStatus(_ updated: Int) {
@@ -503,6 +549,10 @@ actor CockpitRentalWire: HTTPTransport {
 
     private func action(_ body: JSONObject?) -> HTTPResponse {
         if stopStatus != 200, body?["action"]?.stringValue == "stop" { return json("{}", status: stopStatus) }
+        if let startRefusal, body?["action"]?.stringValue == "start" { return json(startRefusal, status: 400) }
+        if status == "EXITED", body?["action"]?.stringValue == "stop" {
+            return json(#"{"error":"action \"stop\" is not valid for status \"EXITED\""}"#, status: 409)
+        }
         status = body?["action"]?.stringValue == "stop" ? "EXITED" : "RUNNING"
         return json(pod)
     }
