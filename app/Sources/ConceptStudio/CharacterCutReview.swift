@@ -71,17 +71,37 @@ struct CharacterCutToggle: View {
 
 struct CharacterCutReview: View {
     var role: RefPackRole = .character
-    let inputs: [ReferenceAssetBuildInput]
     let onFinish: (ApprovedCharacterCuts) -> Void
 
+    /// Fixed when the review opens, so a caller's list changing under the open sheet cannot move it.
+    @State private var inputs: [ReferenceAssetBuildInput]
     @Environment(\.dismiss) private var dismiss
     @State private var cuts = ApprovedCharacterCuts(storage: CharacterCutFiles())
     @State private var index = 0
     @State private var preview: URL?
     @State private var errorText = ""
 
+    init(
+        role: RefPackRole = .character,
+        inputs: [ReferenceAssetBuildInput],
+        onFinish: @escaping (ApprovedCharacterCuts) -> Void
+    ) {
+        self.role = role
+        _inputs = State(initialValue: inputs)
+        self.onFinish = onFinish
+    }
+
     var body: some View {
-        let input = inputs[index]
+        if inputs.indices.contains(index) {
+            review(inputs[index])
+        } else {
+            ContentUnavailableView("No pictures to review", systemImage: "photo")
+                .padding(24).frame(width: 720)
+                .task { dismiss() }
+        }
+    }
+
+    private func review(_ input: ReferenceAssetBuildInput) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Review \(role.cutTargetNoun) cutout \(index + 1) of \(inputs.count)")
                 .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
