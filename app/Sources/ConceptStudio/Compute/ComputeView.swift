@@ -147,6 +147,7 @@ struct ComputeView: View {
                 if let policy = status.idlePolicy { LabeledContent("Idle stop", value: policy) }
                 LabeledContent("This month", value: monthSpend)
                 retainedStorage
+                RefPackServerlessEndpointSection(session: session) { session.errorMessage = $0 }
                 Text(ComputePresentation.spendingNotice)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)

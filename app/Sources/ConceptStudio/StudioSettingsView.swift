@@ -30,6 +30,7 @@ struct StudioSettingsView: View {
     @State private var keyStatusText: [String: String] = [:]
     @State private var checkingAccount: String?
     @State private var keyCheckGeneration = 0
+    @State private var runPodEndpointRevision = 0
     @State private var keyCheckTask: Task<Void, Never>?
     @State private var preferencesNote = ""
     @State private var failure: String?
@@ -237,6 +238,9 @@ struct StudioSettingsView: View {
                         || keyPresence["runpod"] != true)
                     .help("Removes this key from the Mac; it does not revoke it at RunPod.")
             }
+            RefPackServerlessEndpointSection(session: session, refreshToken: runPodEndpointRevision) {
+                failure = $0
+            }
         }
     }
 
@@ -335,6 +339,7 @@ struct StudioSettingsView: View {
         guard ["runpod", "logfire"].contains(name) else { return }
         session.configureGPU()
         session.gpuKeysLoadedFor = session.gpu
+        runPodEndpointRevision &+= 1
     }
 
     private func clearProviderModels(for account: String) {

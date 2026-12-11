@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -36,12 +37,48 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
         if scene.entities.contains(where: { $0.referenceAssetSlug == slug }) { return scene.shots }
         return scene.shots.filter { $0.referenceAssetSlugs.contains(slug) }
     }
+
+    func currentPictureBuildInputs(in directory: URL) -> [ReferenceAssetBuildInput] {
+        pictures.compactMap { picture in
+            guard let file = try? picture.source(in: directory) else { return nil }
+            let original = picture.approvedCut
+                .flatMap { _ in try? picture.source(in: directory, useCut: false) }
+            return ReferenceAssetBuildInput(
+                sampleID: picture.name, fileURL: file, kind: .image, originalURL: original
+            )
+        }
+    }
+
+    /// Rebuilds a prior request using the asset's live pictures (after edits, crops, reorders, or re-cuts)
+    /// while preserving prior build options and companion audio.
+    func rebuiltRequest(
+        from prior: ReferenceAssetBuildRequest,
+        description: String,
+        in directory: URL
+    ) -> ReferenceAssetBuildRequest {
+        let visuals = role.defaultMediaKind == .image && !pictures.isEmpty
+            ? currentPictureBuildInputs(in: directory)
+            : prior.visualInputs
+        var config = prior.config
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        config.referenceDescription = trimmed
+        config.descriptionAuthoredByCaptioner = !trimmed.isEmpty
+        return ReferenceAssetBuildRequest(
+            slug: prior.slug,
+            name: name,
+            trigger: prior.trigger,
+            config: config,
+            visualInputs: visuals.isEmpty ? prior.visualInputs : visuals,
+            audioInput: prior.audioInput,
+            priorAssetDescription: prior.priorAssetDescription
+        )
+    }
 }
 
 struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let name: String
-    let original: String
+    var original: String
     var approvedCut: String?
 
     func source(in project: URL, useCut: Bool = true) throws -> URL {
@@ -157,6 +194,40 @@ extension ProductionProject {
         if let oldCutPath,
            let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldCutPath, base: directory) {
             try? FileManager.default.removeItem(at: oldURL)
+        }
+    }
+
+    /// Crops an existing picture to `rectangle` (normalized top-left coordinates) at native pixel resolution
+    /// without scaling. Clears any prior white cutout so it can be re-cut against the cropped pixels.
+    mutating func cropPicture(_ pictureID: UUID, to rectangle: CGRect, in assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let originalURL = try asset.pictures[index].source(in: directory, useCut: false)
+        let croppedData = try MediaEditor.cropped(Data(contentsOf: originalURL), rectangle: rectangle)
+        let oldOriginalPath = asset.pictures[index].original
+        let oldCutPath = asset.pictures[index].approvedCut
+        let newPath = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString).png"
+        guard let target = ReferenceAssetCatalog.safeRelativeURL(newPath, base: directory) else {
+            throw StudioError.message("Restore this asset’s picture folder.")
+        }
+        var written: URL?
+        do {
+            try FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try croppedData.write(to: target, options: .atomic)
+            written = target
+            asset.pictures[index].original = newPath
+            asset.pictures[index].approvedCut = nil
+            try storeAsset(asset)
+        } catch {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            throw error
+        }
+        for oldPath in [oldOriginalPath, oldCutPath].compactMap(\.self) where oldPath != newPath {
+            if let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldPath, base: directory) {
+                try? FileManager.default.removeItem(at: oldURL)
+            }
         }
     }
 
