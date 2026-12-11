@@ -10,8 +10,8 @@ struct RunPodServerless {
     /// The worker image the app was released with (measured 2026-12-11, app/docs/SERVERLESS-PLAN.md). A
     /// development build can name another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
     static let releasedWorkerImage: String? =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261211-8b2f592"
-            + "@sha256:f7466b4d3c39e99dc3eff584fe9c1150d8f791a338027d1c9d9dd3c2f797cc2a"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261211-fb561dd"
+            + "@sha256:cdd5c33e7dda7cbccfb40c0da30202b630d2b719f8b24ea832b92b6a33869a33"
     static let name = "concept-studio-refpack"
     /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"

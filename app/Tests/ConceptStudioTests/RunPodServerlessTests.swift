@@ -146,11 +146,13 @@ private actor RunPodWire: HTTPTransport {
         }
     }
 
-    /// The worker's stream: each file in parts of `chunk` bytes, then the list of sizes and SHA-256 digests.
+    /// The worker's stream: each file deflated, in parts of `chunk` bytes, then the list of sizes and SHA-256
+    /// digests of the files as written.
     private func workerStream(_ files: [String: Data], chunk: Int = 4, corrupt: String? = nil, drop: Int? = nil)
-        -> [JSONValue] {
+        throws -> [JSONValue] {
         var items: [JSONValue] = []
-        for (path, data) in files.sorted(by: { $0.key < $1.key }) {
+        for (path, original) in files.sorted(by: { $0.key < $1.key }) {
+            let data = try (original as NSData).compressed(using: .zlib) as Data
             let count = max(1, (data.count + chunk - 1) / chunk)
             for index in 0 ..< count where !(path != "receipt.json" && index == drop) {
                 let piece = data[(index * chunk) ..< min(data.count, (index + 1) * chunk)]
@@ -162,7 +164,7 @@ private actor RunPodWire: HTTPTransport {
         }
         items.append(.object(["files": .array(files.sorted { $0.key < $1.key }.map { path, data in
             .object([
-                "path": .string(path), "size": .int(data.count),
+                "path": .string(path), "size": .int(data.count), "encoding": .string("deflate"),
                 "sha256": .string(path == corrupt ? String(repeating: "0", count: 64) : sha256(data)),
             ])
         })]))
@@ -198,6 +200,22 @@ private actor RunPodWire: HTTPTransport {
             atPath: outcome.outputDirectory.deletingLastPathComponent().path
         )
         #expect(siblings == ["refasset-1"])
+    }
+
+    /// The worker deflates with Python's `zlib.compressobj(6, zlib.DEFLATED, -15)`; these bytes came from it.
+    @Test func whatThePythonWorkerDeflatesInflatesHere() throws {
+        let original = Data("refpack refpack refpack".utf8)
+        let items: [JSONValue] = [
+            .object([
+                "path": .string("receipt.json"), "chunk": .int(0), "chunks": .int(1),
+                "data": .string("K0pNK0hMzlYoQqUB"),
+            ]),
+            .object(["files": .array([.object([
+                "path": .string("receipt.json"), "size": .int(original.count), "encoding": .string("deflate"),
+                "sha256": .string(sha256(original)),
+            ])])]),
+        ]
+        #expect(try GPUWorkspace.decodedServerlessOutputs(items).map(\.data) == [original])
     }
 
     @Test func aLostPartIsRefused() throws {

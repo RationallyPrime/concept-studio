@@ -6,7 +6,8 @@
 The job's ``input`` is ``{"manifest": {...}, "files": {"s0001.png": "<base64>", ...}}``: the same
 ``manifest.json`` and staged media the pod's build-reference-asset service receives. The build itself is
 ``build_reference_asset.build_reference_asset``, unchanged, so a pack built here is the pack the pod builds.
-The output is ``{"files": [{"path", "size", "sha256", "data"}, ...]}`` for every file the build wrote.
+Every file the build wrote streams back raw-DEFLATE compressed (a pack is mostly float32 pixels, which shrink
+about ninefold) in base64 parts, then one item lists each file's path, size, SHA-256 and encoding.
 
 The two H3 VAEs come from the Hugging Face cache Runpod mounts for the endpoint's model reference
 (``H3_VAE_REPO`` at ``H3_VAE_REVISION``); they are linked into the workspace where ``h3_recipe`` looks for
@@ -26,6 +27,7 @@ import runpy
 import sys
 import tempfile
 import time
+import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -132,8 +134,15 @@ def stage_job(job_input: Any, run_dir: Path) -> None:
     (run_dir / "output").mkdir()
 
 
+def deflated(data: bytes) -> bytes:
+    """Raw DEFLATE (RFC 1951, no zlib header): what Apple's Compression framework calls zlib."""
+    packer = zlib.compressobj(6, zlib.DEFLATED, -15)
+    return packer.compress(data) + packer.flush()
+
+
 def stream_output(run_dir: Path) -> Iterator[dict[str, Any]]:
-    """Every file the build wrote, as base64 chunks; the closing item lists each file's size and SHA-256."""
+    """Every file the build wrote, deflated, as base64 chunks; the closing item lists each file's size and
+    SHA-256 before compression."""
     output = run_dir / "output"
     paths = sorted(p for p in output.rglob("*") if p.is_file())
     if not any(p.relative_to(output).as_posix() == "receipt.json" for p in paths):
@@ -142,16 +151,24 @@ def stream_output(run_dir: Path) -> Iterator[dict[str, Any]]:
     for path in paths:
         data = path.read_bytes()
         name = path.relative_to(output).as_posix()
-        chunks = max(1, -(-len(data) // CHUNK_BYTES))
+        packed = deflated(data)
+        chunks = max(1, -(-len(packed) // CHUNK_BYTES))
         for index in range(chunks):
-            piece = data[index * CHUNK_BYTES : (index + 1) * CHUNK_BYTES]
+            piece = packed[index * CHUNK_BYTES : (index + 1) * CHUNK_BYTES]
             yield {
                 "path": name,
                 "chunk": index,
                 "chunks": chunks,
                 "data": base64.b64encode(piece).decode("ascii"),
             }
-        listed.append({"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+        listed.append(
+            {
+                "path": name,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "encoding": "deflate",
+            }
+        )
     yield {"files": listed}
 
 
