@@ -70,6 +70,16 @@ extension ShotPlan {
         }
     }
 
+    func clipBudgetCapLatents(for frames: Int, graph: H3CockpitGraph) -> Int {
+        var effective = overrides
+        applyWindowSettings(recipe: .clip, frames: frames, graph: graph, overrides: &effective)
+        // A 15-second clip snaps to 362 frames, the renderer's longest trained window.
+        let trainedFrames = Self.frameCount(seconds: Self.windowCap)
+        let cap = graph.value(at: Self.capAddress, overrides: effective)?.doubleValue
+        let capFrames = cap.map { Int(min($0 * Double(FrameGrid.fps), Double(trainedFrames))) } ?? trainedFrames
+        return Self.videoLatents(for: capFrames)
+    }
+
     /// H3Forge assigns each window to the beat with the most shared video latents, with an
     /// earlier beat winning a tie. A staggered run can use the even or the cadence-snapped
     /// phase-zero layout. Admit a plan only when both give every beat exactly one window.

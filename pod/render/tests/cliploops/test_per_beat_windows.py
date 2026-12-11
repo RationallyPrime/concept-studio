@@ -36,6 +36,34 @@ def settings(overlap, *, stagger=True, enabled=True):
     }
 
 
+@pytest.mark.parametrize("window_per_beat", [False, True])
+def test_single_beat_refpack_budget_counts_unmentioned_media(takes, window_per_beat):
+    windows = takes.forge_module("refpack_windows")
+    options = settings(3, enabled=window_per_beat)
+    refpack = {
+        "groups": [
+            {
+                "role": "character",
+                "role_id": 1,
+                "entries": [{"kind": "image", "latent": torch.zeros(1, 24, 1, 32, 32)}],
+            }
+        ],
+    }
+    for frames in (124, 362):
+        seconds = [frames / 24]
+        plan = takes.plan_take(frames, seconds, options)
+        layouts, window_audio = takes.reference_window_layouts(plan, seconds)
+        selected = windows.selection(refpack, ["Someone crosses the hall."], layouts)
+        assert selected[0][0] == (0,)
+        args = (refpack, selected, layouts, 256, 256, 107, plan["latent_t"])
+        kwargs = {"full_audio_frames": None if window_audio else frames}
+        if frames == 124:
+            assert windows.budget(*args, **kwargs)[0]["reference_tokens"] == 256
+        else:
+            with pytest.raises(windows.WindowBudgetError, match="256 reference tokens"):
+                windows.budget(*args, **kwargs)
+
+
 @pytest.mark.parametrize("saved_per_beat_windows", [False, True])
 def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
     takes, monkeypatch, saved_per_beat_windows

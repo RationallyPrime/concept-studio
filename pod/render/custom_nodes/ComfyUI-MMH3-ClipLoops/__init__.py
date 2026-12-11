@@ -68,6 +68,8 @@ from .production import (
 from .references import (
     MMH3References,
     asset_path,
+    clip_refpack_budget,
+    describe_refpack_budget,
     describe_refpack_windows,
     load_sets,
     prepare_set,
@@ -1355,6 +1357,7 @@ class MMH3GenerateTakes:
             raise ValueError(
                 f"Shot {first - 1} is not saved, so shot {first} has nothing to continue from."
             )
+        pending = [p for p in plan if p["index"] not in keep]
         if options.get("validate_only"):
             lines = [
                 f"Validate only: {run}, shots {indices[0]}–{indices[-1]} at {width}×{height}.",
@@ -1368,6 +1371,14 @@ class MMH3GenerateTakes:
                 )
             if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
+                if refs["set_files"] and (refs["mods"] or refs["pictures"]):
+                    lines.append(
+                        "The full window budget requires encoding the connected pictures and RefMods."
+                    )
+                elif refs["set_files"]:
+                    for p in pending:
+                        receipt = clip_refpack_budget(refs["set"], width, height, p["frames"])
+                        lines.append(f"Shot {p['index']}: {describe_refpack_budget(receipt)}")
             if replace_from is not None:
                 lines.append(
                     f"replace would move shot {replace_from} and every later shot to _rejected."
@@ -1377,14 +1388,16 @@ class MMH3GenerateTakes:
                 "result": (run,),
             }
 
-        pending = [p for p in plan if p["index"] not in keep]
         if refs and pending:
             bodies, sections = reference_prompts_for(
                 shots, [p["spec"] for p in pending], refs, "relay"
             )
             for p, body, shared in zip(pending, bodies, sections, strict=True):
                 p.update(prompt=body, sections=shared)
-        refpack = prepare_set(refs, video_vae) if refs and len(keep) < len(plan) else None
+        refpack = prepare_set(refs, video_vae) if refs and pending else None
+        if refpack is not None and refs["set_files"]:
+            for p in pending:
+                p["refpack_budget"] = clip_refpack_budget(refpack, width, height, p["frames"])
         guidance(
             model, [p["spec"].get("negative") for p in plan if p["index"] not in keep], options
         )
@@ -1462,6 +1475,8 @@ class MMH3GenerateTakes:
                     "created": now_iso(),
                 }
             )
+            if "refpack_budget" in p:
+                record["refpack_budget"] = p["refpack_budget"]
             if workflow:
                 record["workflow"] = workflow
             if start_frame is not anchor:
@@ -1655,7 +1670,7 @@ class MMH3GenerateTakes:
             ]
             if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
-                if set_files and len(beats) > 1 and not (mod_files or refs["pictures"]):
+                if set_files and not (mod_files or refs["pictures"]):
                     texts = [
                         resolve_aliases(beat["inline_prompt"], refs["table"]) for beat in beats
                     ]
@@ -1670,7 +1685,7 @@ class MMH3GenerateTakes:
                         declared=declared,
                     )
                     lines.extend(describe_refpack_windows(receipt))
-                elif set_files and len(beats) > 1:
+                elif set_files:
                     lines.append(
                         "The full window budget requires encoding the connected pictures and RefMods."
                     )
@@ -1693,7 +1708,7 @@ class MMH3GenerateTakes:
 
         refpack = prepare_set(refs, video_vae) if refs else None
         selection = receipt = None
-        if refpack is not None and set_files and len(beats) > 1:
+        if refpack is not None and set_files:
             selection, receipt = take_refpack_windows(
                 refpack,
                 texts,
