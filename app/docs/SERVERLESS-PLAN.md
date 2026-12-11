@@ -82,8 +82,8 @@ Runpod account):
    template. An endpoint deleted in the console is replaced, and its template removed.
    `removeRefPackEndpoint()` deletes both; where it sits in the UI is open.
 
-Serverless builds stay off until `RunPodServerless.releasedWorkerImage` names a published,
-measured image; a development build can set `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
+`RunPodServerless.releasedWorkerImage` pins the measured image; a development build can name
+another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
 
 ### Job transport
 
@@ -109,6 +109,30 @@ Jobs go through `/run` + status polling, never `/runsync` (60 s cap; cold starts
 - RefPack build UI: the button shows "Building on Runpod serverless" with queue, cold start and
   run phases from the job status; cancel calls `/cancel`.
 - DevTrace and tester telemetry: endpoint creation, job phases, cold-start time, cost estimate.
+
+## Measured (2026-12-11)
+
+Image `refpack-serverless-20261211-8b2f592`, synthetic media, one endpoint per pool. Times are
+Runpod's (`delayTime` = queue and cold start, `executionTime` = billed worker time) plus the
+worker's own build time.
+
+| Pool (card it landed on) | Job | Pack | Delay | Build | Billed | Peak VRAM |
+|---|---|---:|---:|---:|---:|---:|
+| ADA_24 (RTX 4090) | 6 pictures + voice, cold | 51 MB | 42 s | 41 s | 78 s | 6.1 GB |
+| ADA_24 (RTX 4090) | same, warm | 51 MB | 2 s | 1.8 s | 33 s | 6.1 GB |
+| ADA_24 (RTX 4090) | 10 s 720p clip, warm | 200 MB | 2 s | 40 s | 173 s | 13.2 GB |
+| ADA_48_PRO (PRO 6000 MIG 2g.48gb) | 6 pictures + voice, cold | 51 MB | 297 s | 21 s | 51 s | 6.2 GB |
+| ADA_48_PRO (PRO 6000 MIG 2g.48gb) | same, warm | 51 MB | 2 s | 1.7 s | 26 s | 6.2 GB |
+| ADA_48_PRO (PRO 6000 MIG 2g.48gb) | 10 s 720p clip, cold | 200 MB | 24 s | 54 s | 164 s | 12.6 GB |
+
+- Packs are far past the 10 MB `/run` result cap, so the worker streams them back in 512 KiB parts
+  (Runpod caps one streamed item at 1 MB). Streaming, not building, is most of the billed time:
+  about 1.2–1.3 MB/s. Every file arrived intact (size and SHA-256).
+- 6–13 GB of VRAM: a 4090 is ample. Pools are `ADA_24,ADA_48_PRO`. No 5090 (`ADA_32_PRO`) was free
+  to measure.
+- Runpod keeps a deleted endpoint's template for up to 90 minutes; removal leaves it.
+- Later: faster transfer (parallel stream reads, or the HF transport of step 4) would cut the
+  billed time for clip packs most.
 
 ## Steps
 

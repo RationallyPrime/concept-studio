@@ -74,6 +74,17 @@ private actor RunPodWire: HTTPTransport {
         #expect(calls.contains("DELETE api.runpod.io/v2/templates/tplOld"))
     }
 
+    @Test func removingAnEndpointSucceedsWhileRunpodStillHoldsItsTemplate() async throws {
+        let endpoint = RunPodServerless.Endpoint(endpointID: "ep1", templateID: "tpl1", image: image)
+        let wire = RunPodWire([
+            "DELETE api.runpod.io/v2/serverless/ep1": (204, ""),
+            "DELETE api.runpod.io/v2/templates/tpl1":
+                (400, #"{"detail": "Template is still held by deleted endpoint ep1, which is pending cleanup."}"#),
+        ])
+        try await RunPodServerless(key: "k", transport: wire).remove(endpoint)
+        #expect(await wire.requests.map(\.method) == ["DELETE", "DELETE"])
+    }
+
     @Test func aGraphQLRefusalNamesItsReasonAndLeavesNoTemplateBehind() async throws {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id": "tpl1"}"#),

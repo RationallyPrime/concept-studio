@@ -7,17 +7,19 @@ import Foundation
 /// with one template `PATCH`. The endpoint itself is created over GraphQL (`saveEndpoint`), the only API
 /// that attaches a cached Hugging Face model; REST v2 has no `modelReferences`.
 struct RunPodServerless {
-    /// The worker image the app was released with. Nil until the image is published and measured (plan
-    /// step 1), which keeps serverless builds off in released apps. A development build can name an image
-    /// with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
-    static let releasedWorkerImage: String? = nil
+    /// The worker image the app was released with (measured 2026-12-11, app/docs/SERVERLESS-PLAN.md). A
+    /// development build can name another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
+    static let releasedWorkerImage: String? =
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261211-8b2f592"
+            + "@sha256:f7466b4d3c39e99dc3eff584fe9c1150d8f791a338027d1c9d9dd3c2f797cc2a"
     static let name = "concept-studio-refpack"
     /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
     /// The commit the VAE files were uploaded in; the worker looks them up offline by it.
     static let vaeRevision = "435c0e192d36bd689a311f55bfb9092197d4e7bb"
-    /// 24–48 GB cards; plan step 1 measures which ones, cheapest first. The worker's torch is CUDA 13.
-    static let gpuPools = "ADA_24,ADA_32_PRO,ADA_48_PRO"
+    /// Measured 2026-12-11: a 6-picture pack peaks at 6 GB and a 10 s clip at 13 GB, so a 4090 is plenty;
+    /// the 48 GB pool is the fallback when no 4090 is free. The worker's torch is CUDA 13.
+    static let gpuPools = "ADA_24,ADA_48_PRO"
     static let minCudaVersion = "13.0"
     /// The hung-job guard: a build that runs past this is stopped by Runpod.
     static let executionTimeout: TimeInterval = 10 * 60
@@ -86,11 +88,13 @@ struct RunPodServerless {
         try await remove(templateOnly: endpoint)
     }
 
+    /// Runpod keeps a deleted endpoint's template for up to 90 minutes (400 "still held"); an idle template
+    /// costs nothing, so it is left for the user's console rather than failing the removal.
     private func remove(templateOnly endpoint: Endpoint) async throws {
         _ = try await call(
             control.appendingPathComponent("templates/\(endpoint.templateID)"),
             method: "DELETE",
-            accepting: [404]
+            accepting: [400, 404]
         )
     }
 
