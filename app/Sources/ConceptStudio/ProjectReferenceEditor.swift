@@ -129,6 +129,9 @@ struct ProjectReferenceEditor: View {
                 media[index] = trimmedURL
             }
         }
+        .onDisappear {
+            if !building { cleanupOwnedTempFiles() }
+        }
     }
 
     private var form: some View {
@@ -141,10 +144,7 @@ struct ProjectReferenceEditor: View {
             .onChange(of: config.role) { _, newRole in
                 media = []
                 companionAudio = nil
-                for url in ownedTrimmedTempURLs {
-                    try? FileManager.default.removeItem(at: url)
-                }
-                ownedTrimmedTempURLs.removeAll()
+                cleanupOwnedTempFiles()
                 cutOntoWhite = newRole.supportsWhiteCut
                 config.descriptionAuthoredByCaptioner = false
             }
@@ -357,6 +357,7 @@ struct ProjectReferenceEditor: View {
                             request, buildID: buildID, approvedCuts: cuts, replacing: true, in: directory
                         )
                     }.value
+                    cleanupOwnedTempFiles()
                     onBuild()
                     dismiss()
                 } catch {
@@ -367,9 +368,16 @@ struct ProjectReferenceEditor: View {
         }
         session.buildReferenceAsset(
             request, in: directory, approvedCuts: cuts, onProgress: { progress = $0 },
-            onSuccess: { _ in building = false; onBuild(); dismiss() },
+            onSuccess: { _ in building = false; cleanupOwnedTempFiles(); onBuild(); dismiss() },
             onFailure: { errorText = $0; building = false },
             onCancelled: { building = false }
         )
+    }
+
+    private func cleanupOwnedTempFiles() {
+        for url in ownedTrimmedTempURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        ownedTrimmedTempURLs.removeAll()
     }
 }
