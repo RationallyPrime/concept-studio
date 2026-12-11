@@ -308,7 +308,7 @@ struct CastAssetPage: View {
                 text: $refPackText,
                 axis: .vertical
             )
-            .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
+            .lineLimit(3...).textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
                 let isBlank = refPackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
@@ -318,7 +318,7 @@ struct CastAssetPage: View {
                 .disabled(writingText || session.busy || !hasMedia)
                 if refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
                     != asset.description.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Button("Save text") { saveRefPackText(refPackText) }
+                    Button("Save text") { saveRefPackText(refPackText, byCaptioner: false) }
                         .disabled(writingText)
                 }
                 if writingText { ProgressView().controlSize(.small) }
@@ -423,7 +423,7 @@ private extension CastAssetPage {
             apply: { written in
                 writingText = false
                 refPackText = written
-                saveRefPackText(written)
+                saveRefPackText(written, byCaptioner: true)
             },
             onFailure: { error in
                 writingText = false
@@ -433,10 +433,11 @@ private extension CastAssetPage {
         )
     }
 
-    func saveRefPackText(_ text: String) {
+    func saveRefPackText(_ text: String, byCaptioner: Bool) {
         guard var current = session.production, current.id == project.id,
               var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
         updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.descriptionByCaptioner = byCaptioner
         do {
             try current.storeAsset(updated)
             session.production = current
