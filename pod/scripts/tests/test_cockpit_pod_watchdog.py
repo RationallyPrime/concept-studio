@@ -23,6 +23,12 @@ with (
     spec.loader.exec_module(watchdog)
 
 
+@pytest.fixture(autouse=True)
+def no_pod_api_key(monkeypatch):
+    # Tests never reach RunPod: the GraphQL route needs the pod's injected key.
+    monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
+
+
 def policy(**overrides):
     return {
         "pod_id": "pod123",
@@ -574,4 +580,89 @@ def test_heartbeat_names_why_the_stop_command_is_missing(monkeypatch):
 
     monkeypatch.setattr(watchdog.shutil, "which", lambda _: None)
     assert watchdog.stop_command("only123") is None
-    assert watchdog.STOP_PROBE["detail"] == "no runpodctl on PATH"
+    assert watchdog.STOP_PROBE["detail"] == "no RUNPOD_API_KEY; no runpodctl on PATH"
+
+
+def test_the_pods_own_key_arms_through_graphql_before_runpodctl(monkeypatch):
+    # 2026-12-11: the injected key read and stopped its pod through GraphQL; runpodctl got Unauthorized.
+    queries = []
+
+    def answer(query):
+        queries.append(query)
+        return {"data": {"pod": {"id": "only123", "desiredStatus": "RUNNING"}}}
+
+    monkeypatch.setattr(watchdog, "graphql", answer)
+    monkeypatch.setattr(
+        watchdog, "runpodctl_stop_command", lambda _: pytest.fail("GraphQL armed the guard")
+    )
+    assert watchdog.stop_command("only123") is watchdog.API_STOP
+    assert queries == ['query { pod(input: {podId: "only123"}) { id desiredStatus } }']
+    assert watchdog.STOP_PROBE["detail"] == "armed through the pod's RunPod API key"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        None,
+        {"errors": [{"message": "Unauthorized"}]},
+        {"data": {"pod": {"id": "other123", "desiredStatus": "RUNNING"}}},
+        {"data": {"pod": {"id": "only123", "desiredStatus": "EXITED"}}},
+    ],
+)
+def test_a_refused_or_foreign_graphql_answer_falls_back_to_runpodctl(monkeypatch, reply):
+    monkeypatch.setattr(watchdog, "graphql", lambda _query: reply)
+    monkeypatch.setattr(watchdog, "runpodctl_stop_command", lambda _: None)
+    assert watchdog.stop_command("only123") is None
+
+
+def test_an_api_stop_retries_until_runpod_accepts_the_pods_own_stop(monkeypatch):
+    class Stopped(Exception):
+        pass
+
+    replies = iter(
+        [None, {"errors": [{"message": "busy"}]}, {"data": {"podStop": {"id": "only123"}}}]
+    )
+    mutations = []
+    sleeps = []
+
+    def answer(query):
+        mutations.append(query)
+        return next(replies)
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        if seconds == 30:
+            raise Stopped
+
+    monkeypatch.setenv("RUNPOD_POD_ID", "only123")
+    monkeypatch.setattr(watchdog, "graphql", answer)
+    monkeypatch.setattr(watchdog.time, "sleep", sleep)
+    with pytest.raises(Stopped):
+        watchdog.request_stop(watchdog.API_STOP, watchdog.Guard(policy(), None, 1000, 1))
+    assert mutations == ['mutation { podStop(input: {podId: "only123"}) { id desiredStatus } }'] * 3
+    assert sleeps == [2, 4, 30]
+
+
+def test_graphql_sends_the_injected_key_and_reports_a_refusal_without_it(monkeypatch):
+    sent = []
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, _limit):
+            return b'{"data": {"pod": null}}'
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, request.get_header("Authorization"), timeout))
+        return Reply()
+
+    monkeypatch.setattr(watchdog.urllib.request, "urlopen", urlopen)
+    assert watchdog.graphql("query { x }") is None
+    assert watchdog.STOP_PROBE["api"] == "no RUNPOD_API_KEY" and sent == []
+    monkeypatch.setenv("RUNPOD_API_KEY", "pod-scoped-test-key")
+    assert watchdog.graphql("query { x }") == {"data": {"pod": None}}
+    assert sent == [("https://api.runpod.io/graphql", "Bearer pod-scoped-test-key", 10)]

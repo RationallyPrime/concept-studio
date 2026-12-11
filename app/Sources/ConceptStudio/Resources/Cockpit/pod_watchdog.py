@@ -234,17 +234,23 @@ def admit_take_input(guard, headers, uptime):
     timeout could stop the pod before the take is submitted. The spending deadline
     is unaffected.
     """
-    if (not guard.job_id or headers.get("X-Take-ID") != guard.job_id or guard.reason
-            or guard.spent(uptime) >= guard.limit):
+    if (
+        not guard.job_id
+        or headers.get("X-Take-ID") != guard.job_id
+        or guard.reason
+        or guard.spent(uptime) >= guard.limit
+    ):
         raise ValueError("A different job owns the guard")
     guard.last_active = max(guard.last_active, uptime)
 
 
 def install_take_chunk(headers, chunk, comfy):
     """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
-    roles = {"adapter": ("models/loras", ".safetensors"),
-             "refmod": ("models/refmods", ".safetensors"),
-             "refpack": ("models/refpacks/references", ".references.safetensors")}
+    roles = {
+        "adapter": ("models/loras", ".safetensors"),
+        "refmod": ("models/refmods", ".safetensors"),
+        "refpack": ("models/refpacks/references", ".references.safetensors"),
+    }
     role = headers.get("X-Input-Role")
     extension = headers.get("X-Input-Format")
     if role in ("source", "placement") and extension in ("mov", "mp4"):
@@ -255,8 +261,11 @@ def install_take_chunk(headers, chunk, comfy):
     offset = int(headers.get("X-Input-Offset", "-1"))
     total = int(headers.get("X-Input-Bytes", "-1"))
     end = offset + len(chunk)
-    if (role not in roles or not re.fullmatch(r"[a-f0-9]{64}", digest)
-            or not (0 <= offset < end <= total)):
+    if (
+        role not in roles
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or not (0 <= offset < end <= total)
+    ):
         raise ValueError("Invalid frozen input chunk")
     group, suffix = roles[role]
     name = "conceptstudio/" + digest + suffix
@@ -365,7 +374,7 @@ def load_ledger(path, pod_id):
 
 
 # Why the last stop-command lookup failed (or what armed it), for the heartbeat. Short, no stdout.
-STOP_PROBE = {"detail": None, "cli": None}
+STOP_PROBE = {"detail": None, "cli": None, "api": None}
 CREDENTIAL = re.compile(rb"(rpa_|hf_|sk-)[A-Za-z0-9_\-]{6,}")
 
 
@@ -397,12 +406,59 @@ def cli_output(args, *, timeout=5, capture=False):
         return None
 
 
+# RunPod injects RUNPOD_API_KEY, scoped to this pod. On 2026-12-11 it read and stopped its own pod
+# through GraphQL, while the image's runpodctl (which predates `pod get`) got Unauthorized from it.
+GRAPHQL_URL = "https://api.runpod.io/graphql"
+API_STOP = ["<RunPod GraphQL podStop>"]
+
+
+def graphql(query):
+    key = os.environ.get("RUNPOD_API_KEY", "")
+    if not key:
+        STOP_PROBE["api"] = "no RUNPOD_API_KEY"
+        return None
+    request = urllib.request.Request(
+        GRAPHQL_URL,
+        data=json.dumps({"query": query}).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as reply:
+            return json.loads(reply.read(65536))
+    except (OSError, ValueError) as error:
+        STOP_PROBE["api"] = f"GraphQL {getattr(error, 'code', type(error).__name__)}"
+        return None
+
+
+def api_stop_command(pod_id):
+    reply = graphql(f'query {{ pod(input: {{podId: "{pod_id}"}}) {{ id desiredStatus }} }}')
+    pod = ((reply or {}).get("data") or {}).get("pod") if isinstance(reply, dict) else None
+    if isinstance(pod, dict) and pod.get("id") == pod_id and pod.get("desiredStatus") == "RUNNING":
+        probe("armed through the pod's RunPod API key")
+        return API_STOP
+    if reply is not None:
+        STOP_PROBE["api"] = "GraphQL returned no running pod with this id"
+    return None
+
+
 def stop_command(pod_id):
+    if not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
+        return probe(f"RUNPOD_POD_ID is {'missing' if not pod_id else 'not a pod id'}")
+    STOP_PROBE["api"] = None
+    command = api_stop_command(pod_id)
+    if command is not None:
+        return command
+    command = runpodctl_stop_command(pod_id)
+    if command is None and STOP_PROBE["api"]:
+        probe(f"{STOP_PROBE['api']}; {STOP_PROBE['detail']}")
+    return command
+
+
+def runpodctl_stop_command(pod_id):
     cli = shutil.which("runpodctl")
     if not cli:
         return probe("no runpodctl on PATH")
-    if not re.fullmatch(r"[a-zA-Z0-9]+", pod_id):
-        return probe(f"RUNPOD_POD_ID is {'missing' if not pod_id else 'not a pod id'}")
     # The platform injects runpodctl plus its pod-scoped identity. Verify an
     # authenticated read of this pod before making a readiness claim.
     reply = cli_output([cli, "pod", "get", pod_id, "--output", "json"], capture=True)
@@ -454,6 +510,16 @@ def stop_command(pod_id):
 def request_stop(command, guard):
     print(f"H3 Lab protection requesting stop ({guard.reason}).", flush=True)
     delay = 2
+    while command is API_STOP:
+        pod_id = os.environ.get("RUNPOD_POD_ID", "")
+        reply = graphql(
+            f'mutation {{ podStop(input: {{podId: "{pod_id}"}}) {{ id desiredStatus }} }}'
+        )
+        accepted = isinstance(reply, dict) and (
+            (reply.get("data") or {}).get("podStop") is not None
+        )
+        time.sleep(30 if accepted else delay)
+        delay = 2 if accepted else min(delay * 2, 30)
     while True:
         legacy = command[1:3] == ["stop", "pod"]
         reply = cli_output(command, timeout=10, capture=legacy)
