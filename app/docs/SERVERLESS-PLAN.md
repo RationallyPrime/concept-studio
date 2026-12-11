@@ -124,12 +124,20 @@ worker's own build time.
 | ADA_48_PRO (PRO 6000 MIG 2g.48gb) | 6 pictures + voice, cold | 51 MB | 297 s | 21 s | 51 s | 6.2 GB |
 | ADA_48_PRO (PRO 6000 MIG 2g.48gb) | same, warm | 51 MB | 2 s | 1.7 s | 26 s | 6.2 GB |
 | ADA_48_PRO (PRO 6000 MIG 2g.48gb) | 10 s 720p clip, cold | 200 MB | 24 s | 54 s | 164 s | 12.6 GB |
+| AMPERE_24 (L4) | 6 pictures + voice, cold | 51 MB | 347 s | 36 s | 80 s | 6.1 GB |
+| AMPERE_24 (L4) | same, second job | 51 MB | 7 s | 33 s | 55 s | 6.1 GB |
+| AMPERE_24 (L4) | 10 s 720p clip, warm | 200 MB | 2 s | 104 s | 265 s | 13.2 GB |
 
 - Packs are far past the 10 MB `/run` result cap, so the worker streams them back in 512 KiB parts
   (Runpod caps one streamed item at 1 MB). Streaming, not building, is most of the billed time:
   about 1.2–1.3 MB/s. Every file arrived intact (size and SHA-256).
-- 6–13 GB of VRAM: a 4090 is ample. Pools are `ADA_24,ADA_48_PRO`. No 5090 (`ADA_32_PRO`) was free
-  to measure.
+- 6–13 GB of VRAM: any 24 GB card is ample. Pools are `AMPERE_24,-NVIDIA L4,ADA_24,ADA_48_PRO`:
+  24 GB Ampere is $0.75/h serverless against $1.34/h for a 4090. The L4 is excluded: it built the
+  clip 2.6× slower than a 4090 (265 s billed against 173 s), so it saved only 14% on a clip and
+  made the user wait longer. The 3090 had no serverless capacity at CUDA 13. No 5090
+  (`ADA_32_PRO`) was free to measure.
+- Cold delay depends on whether the host already has the image: 42 s on the 4090, 297 s on the
+  48 GB slice, 347 s on the L4.
 - Runpod keeps a deleted endpoint's template for up to 90 minutes; removal leaves it.
 - Later: faster transfer (parallel stream reads, or the HF transport of step 4) would cut the
   billed time for clip packs most.
