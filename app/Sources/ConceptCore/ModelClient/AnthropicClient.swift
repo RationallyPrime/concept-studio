@@ -179,6 +179,8 @@ public struct AnthropicClient: ModelClient {
         switch content {
         case .video:
             throw MediaInput.unsupportedVideo()
+        case .audio:
+            throw MediaInput.unsupportedAudio()
         case let .text(text):
             .object(["type": .string("text"), "text": .string(text)])
         case let .image(data, mediaType):

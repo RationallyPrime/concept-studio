@@ -130,7 +130,7 @@ struct ShotStepNavigationTests {
     private func verifyContents(of step: ShotStep, controls: ShotControls, session: StudioSession) async throws {
         let headings: [ShotStep: [String]] = [
             .setup: ["Production", "Run Name", "Run Number", "Creative Direction", "Generation"],
-            .cast: ["In this shot", "Pictures", "Use"],
+            .cast: ["In this shot", "RefPack preview", "Use"],
             .staging: ["Source", "Blocking", "No blocking", "Open Blockout"],
             .takes: ["No takes yet", "Render queues a take for this shot.", "Finishing"],
         ]

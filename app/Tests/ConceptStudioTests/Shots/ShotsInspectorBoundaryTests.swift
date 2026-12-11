@@ -133,19 +133,13 @@ struct ShotsInspectorBoundaryTests {
         #expect(store.document == before)
     }
 
-    @Test func referenceInspectorUsesTotalRefModBudgetAndNativeRawTags() {
-        let audioOnlyRefMod = ShotReferenceMap(
+    @Test func referenceInspectorUsesRefPackBudgetAndNativeRawTags() {
+        let audioOnly = ShotReferenceMap(
             visualTokensRefPack: 0, visualTokensRefMod: 0, audioTokens: 400,
-            totalTokensRefPack: 0, totalTokensRefMod: 400
+            totalTokensRefPack: 400, totalTokensRefMod: 0
         )
-        #expect(ShotsShotReferenceSection.tokenSummary(audioOnlyRefMod).contains("RefMod: 400 tokens"))
-        #expect(!ShotsShotReferenceSection.exceedsRefModCeiling(audioOnlyRefMod))
-
-        let combinedOverBudget = ShotReferenceMap(
-            visualTokensRefPack: 578, visualTokensRefMod: 4900, audioTokens: 320,
-            totalTokensRefPack: 898, totalTokensRefMod: 5220
-        )
-        #expect(ShotsShotReferenceSection.exceedsRefModCeiling(combinedOverBudget))
+        #expect(ShotsShotReferenceSection.tokenSummary(audioOnly).contains("RefPack: 400 tokens"))
+        #expect(ShotsShotReferenceSection.tokenSummary(audioOnly).contains("audio 400"))
 
         let locationGroup = ShotReferenceMap.Group(
             slug: "parapet", name: "Parapet", role: .location, roleID: 1,

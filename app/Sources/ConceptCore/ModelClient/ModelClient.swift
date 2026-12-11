@@ -7,36 +7,57 @@ public enum UserContent: Sendable, Equatable {
     case text(String)
     case image(data: Data, mediaType: String)
     case video(data: Data, mediaType: String)
+    case audio(data: Data, mediaType: String)
 }
 
 public enum MediaInput {
-    /// A video is the exact selected target, never an image substituted for temporal evidence.
+    /// A video or audio clip is the exact selected target, never an image substituted for temporal/sonic evidence.
     public static func content(data: Data, suffix: String) throws -> UserContent {
         if Sources.isVideo(suffix) {
             return .video(data: data, mediaType: Sources.videoMediaType(suffix))
+        }
+        if Sources.isAudio(suffix) {
+            return .audio(data: data, mediaType: Sources.audioMediaType(suffix))
         }
         let image = try Images.providerImage(data, suffix: suffix)
         return .image(data: image.data, mediaType: image.mediaType)
     }
 
-    /// Conservative client limit on the entire encoded video request, including prompts and retries.
+    /// Conservative client limit on the entire encoded video/audio request, including prompts and retries.
     static let maximumVideoRequestBytes = 20 * 1024 * 1024
 
     static func checkVideoRequest(_ body: JSONObject, messages: [ChatMessage]) throws {
-        guard messages.flatMap(\.content).contains(where: {
+        let hasVideo = messages.flatMap(\.content).contains {
             if case .video = $0 { return true }; return false
-        }) else { return }
+        }
+        let hasAudio = messages.flatMap(\.content).contains {
+            if case .audio = $0 { return true }; return false
+        }
+        guard hasVideo || hasAudio else { return }
         guard JSONValue.object(body).pythonDumpsData().count < maximumVideoRequestBytes else {
-            throw ConfigurationError("This video request exceeds the app’s 20 MiB client limit, including "
-                + "the clip, instructions and response schema. Select a shorter segment; no video was sent.")
+            let noun = hasVideo ? "video" : "audio"
+            throw ConfigurationError("This \(noun) request exceeds the app’s 20 MiB client limit, including "
+                + "the clip, instructions and response schema. Select a shorter segment; no \(noun) was sent.")
         }
     }
 
-    static func unsupportedVideo() -> ConfigurationError {
+    public static func unsupportedVideo() -> ConfigurationError {
         ConfigurationError(
             "This provider route does not accept video clips. Choose a video-capable Gemini, OpenRouter or vLLM model "
                 + "or review and save the clip's caption manually. No still frame was sent as a video."
         )
+    }
+
+    public static func unsupportedAudio() -> ConfigurationError {
+        ConfigurationError(
+            "This provider route does not accept audio clips. Choose an audio-capable Gemini, OpenRouter or vLLM model "
+                + "or enter the text manually."
+        )
+    }
+
+    public static func isUnsupportedMediaError(_ error: any Error) -> Bool {
+        guard let config = error as? ConfigurationError else { return false }
+        return config == unsupportedVideo() || config == unsupportedAudio()
     }
 }
 

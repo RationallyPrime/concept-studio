@@ -10,43 +10,21 @@ struct ReferencesView: View {
     @State private var revision = 0
     @State private var editor: ReferenceEditorSelection?
     @State private var importing = false
-    @State private var assembling = false
     @State private var removing: ReferenceAssetRecord?
     @State private var errorText = ""
 
     var body: some View {
-        let bundleEntries = library?.entries.map(\.entry).filter(\.hasRefPack) ?? []
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                actions(canAssemble: !bundleEntries.isEmpty)
+                actions
                 if !errorText.isEmpty { StudioNotice(errorText, symbol: "exclamationmark.triangle") }
-                StudioSection(title: "Reference assets") {
+                StudioSection(title: "RefPacks") {
                     if library == nil {
                         ProgressView().controlSize(.small)
                     } else if library?.entries.isEmpty == true {
-                        StudioNotice("Add media to build your first reference, or import one from another project.")
+                        StudioNotice("Add media to build your first RefPack, or import one from another project.")
                     } else {
                         ForEach(library?.entries ?? []) { assetRow($0) }
-                    }
-                }
-                StudioSection(title: "Scene bundles") {
-                    if library?.bundles.isEmpty == true {
-                        Text("Assemble built RefPacks into a scene bundle.")
-                            .foregroundStyle(StudioStyle.supportingText)
-                    } else {
-                        ForEach(library?.bundles ?? []) { bundle in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(bundle.slug).font(.headline)
-                                    Text(bundle.groups.map(\.name).joined(separator: ", "))
-                                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                                }
-                                Spacer()
-                                Button("Reveal in Finder") {
-                                    NSWorkspace.shared.activateFileViewerSelecting([bundle.url])
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -73,9 +51,6 @@ struct ReferencesView: View {
                 )
             }
         }
-        .sheet(isPresented: $assembling) {
-            SceneBundleSheet(session: session, availableEntries: bundleEntries, onExport: refresh)
-        }
         .alert("Remove reference?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { asset in
@@ -94,23 +69,15 @@ struct ReferencesView: View {
         }
     }
 
-    private func actions(canAssemble: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Button("Add Reference…", systemImage: "plus") { editor = ReferenceEditorSelection() }
-                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(session.busy)
-                Button("Import from Project…", systemImage: "square.and.arrow.down") { importing = true }
-                    .disabled(session.busy || library == nil)
-                Button("Assemble Scene Bundle…", systemImage: "shippingbox") { assembling = true }
-                    .disabled(!canAssemble)
-                Spacer()
-                Button("Cloud GPU", systemImage: "cpu") { session.showTraining(.pods) }
-            }
-            if library != nil, !canAssemble {
-                Text("Build or import a RefPack to assemble a scene bundle.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-            }
+    private var actions: some View {
+        HStack {
+            Button("Build RefPack…", systemImage: "plus") { editor = ReferenceEditorSelection() }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .disabled(session.busy)
+            Button("Import from Project…", systemImage: "square.and.arrow.down") { importing = true }
+                .disabled(session.busy || library == nil)
+            Spacer()
+            Button("Cloud GPU", systemImage: "cpu") { session.showTraining(.pods) }
         }
     }
 
@@ -128,7 +95,7 @@ struct ReferencesView: View {
                     Text("\(asset.name) · \(asset.role.displayName)").font(.headline)
                     HStack(spacing: 10) {
                         Text(asset.slug)
-                        Text("RefPack \(entry.refPackTokens) tokens · RefMod \(entry.refModTokens) tokens")
+                        Text("RefPack \(entry.refPackTokens) tokens")
                             .monospacedDigit()
                         if let date = asset.receipt.createdAt.flatMap({ try? Date.ISO8601FormatStyle().parse($0) }) {
                             Text(date.formatted(date: .abbreviated, time: .shortened))

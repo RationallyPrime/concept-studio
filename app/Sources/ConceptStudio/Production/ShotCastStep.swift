@@ -25,7 +25,7 @@ struct ShotCastStep: View {
                     Button(asset.name) {
                         do {
                             try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
-                            plan.routes.append(ShotRoute(slug: asset.slug, description: asset.description))
+                            plan.routes.append(project.defaultRoute(for: asset.slug))
                             selected = asset.slug
                         } catch { session.errorMessage = StudioSession.describe(error) }
                     }
@@ -39,13 +39,13 @@ struct ShotCastStep: View {
             if let selectedIndex {
                 let route = plan.routes[selectedIndex]
                 if let asset = project.assets.first(where: { $0.slug == route.slug }) {
-                    ShotCastPictures(asset: asset, directory: project.directory, route: route)
+                    ShotCastPreview(asset: asset, project: project, route: route)
                         .id(asset.id)
                 } else {
                     ShotColumnHeading(route.slug, help: ShotStepHelp.pictures)
                 }
             } else {
-                ShotColumnHeading("Pictures", help: ShotStepHelp.pictures)
+                ShotColumnHeading("RefPack preview", help: ShotStepHelp.pictures)
             }
         } right: {
             ShotColumnHeading("Use")
@@ -61,9 +61,6 @@ struct ShotCastStep: View {
                         set: { plan.assignOutfit($0, to: slug, assets: project.assets) }
                     )
                 ).id(slug).disabled(store.isReadOnly)
-            }
-            if session.advancedUser {
-                ShotAdvancedControls(section: .references, plan: $plan).disabled(store.isReadOnly)
             }
         }.textFieldStyle(.roundedBorder)
     }
@@ -85,14 +82,15 @@ struct ShotCastStep: View {
 
     private func row(_ route: ShotRoute) -> some View {
         let asset = project.assets.first { $0.slug == route.slug }
-        let picture = asset?.pictures.first { $0.id == route.pictureID } ?? asset?.pictures.first
+        let preview = (try? asset?.pictures.first?.source(in: project.directory))
+            ?? project.refPackBuilds(slug: route.slug).first?.previewURL
         let current = selectedIndex.map { plan.routes[$0].id == route.id } ?? false
         let issue = project.routeIssue(for: route, adapterFolder: session.adapterLibrary.resolve)
         return Button { selected = route.id } label: {
             HStack(spacing: 7) {
                 Group {
-                    if let url = try? picture?.source(in: project.directory) {
-                        PhotoView(url: url, fill: true)
+                    if let preview {
+                        PhotoView(url: preview, fill: true)
                     } else {
                         Image(systemName: "photo").foregroundStyle(.secondary)
                     }
@@ -106,7 +104,7 @@ struct ShotCastStep: View {
                         .font(.caption).foregroundStyle(InstantPrint.attentionText)
                         .accessibilityLabel(issue)
                 }
-                Text(route.method.rawValue.capitalized).font(.caption).fixedSize()
+                Text(route.method.title).font(.caption).fixedSize()
                     .foregroundStyle(InstantPrint.chipText)
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(InstantPrint.chip, in: RoundedRectangle(cornerRadius: 4))
@@ -139,14 +137,22 @@ struct ShotCastStep: View {
     }
 }
 
-private struct ShotCastPictures: View {
+private struct ShotCastPreview: View {
     let asset: ProductionAsset
-    let directory: URL
+    let project: ProductionProject
     let route: ShotRoute
     @State private var inspected: UUID?
 
     private var selected: ProductionPicture? {
-        asset.pictures.first { $0.id == (inspected ?? route.pictureID) } ?? asset.pictures.first
+        asset.pictures.first { $0.id == inspected } ?? asset.pictures.first
+    }
+
+    private var activeRefPack: ReferenceAssetRecord? {
+        let builds = project.refPackBuilds(slug: asset.slug)
+        if let buildID = route.buildID {
+            return builds.first { $0.buildDirectory.lastPathComponent == buildID }
+        }
+        return builds.first
     }
 
     var body: some View {
@@ -158,15 +164,22 @@ private struct ShotCastPictures: View {
                             .accessibilityAddTraits(.isHeader)
                         ShotInfo(ShotStepHelp.pictures)
                     }
-                    let count = asset.pictures.count
-                    Text("\(asset.role.displayName) · \(count) \(count == 1 ? "picture" : "pictures")")
-                    if route.method == .adapter {
-                        if let run = route.runID, let checkpoint = route.checkpoint {
-                            let label = "\(run) · \(ShotRoute.checkpointTitle(checkpoint))"
-                            Text(label).lineLimit(1).truncationMode(.middle).help(label).textSelection(.enabled)
+                    if route.method == .refpack {
+                        if let build = activeRefPack {
+                            Text("\(asset.role.displayName) · RefPack \(build.totalTokensRefPack) tokens")
+                                .monospacedDigit()
+                            let text = project.refPackDescription(for: asset, record: build)
+                            if !text.isEmpty {
+                                Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                            }
                         } else {
-                            Text("Choose a run and checkpoint")
+                            Text("\(asset.role.displayName) · Build a RefPack in Cast & World")
                         }
+                    } else if let run = route.runID, let checkpoint = route.checkpoint {
+                        let label = "\(run) · \(ShotRoute.checkpointTitle(checkpoint))"
+                        Text(label).lineLimit(1).truncationMode(.middle).help(label).textSelection(.enabled)
+                    } else {
+                        Text("Choose a run and checkpoint")
                     }
                 }
                 .font(.callout).foregroundStyle(.secondary)
@@ -177,11 +190,13 @@ private struct ShotCastPictures: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                         strip(selected)
                     }
-                    .opacity(route.method == .text ? 0.5 : 1)
+                } else if let preview = activeRefPack?.previewURL {
+                    PhotoView(url: preview, fill: false).aspectRatio(4 / 3, contentMode: .fit)
+                        .background(InstantPrint.chip)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
                 }
             }
         }
-        .onChange(of: route.pictureID) { _, _ in inspected = nil }
     }
 
     private func strip(_ selected: ProductionPicture) -> some View {
@@ -204,7 +219,7 @@ private struct ShotCastPictures: View {
     }
 
     @ViewBuilder private func image(_ picture: ProductionPicture, fill: Bool) -> some View {
-        if let url = try? picture.source(in: directory) {
+        if let url = try? picture.source(in: project.directory) {
             PhotoView(url: url, fill: fill)
         } else {
             Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)

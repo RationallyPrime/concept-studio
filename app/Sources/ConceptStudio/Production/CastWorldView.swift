@@ -115,9 +115,9 @@ struct CastWorldView: View {
     private func status(of asset: ProductionAsset) -> String {
         let count = asset.picturesNeedingCut.count
         if count > 0 { return count == 1 ? "1 picture needs work" : "\(count) pictures need work" }
+        if records.contains(where: { $0.slug == asset.slug && $0.hasRefPack }) { return "RefPack ready" }
         if let id = asset.adapterID { return adapterStates[id] ?? "Linked adapter" }
-        if records.contains(where: { $0.slug == asset.slug }) { return "Reference ready" }
-        return asset.pictures.isEmpty ? "Text only" : "Reference ready"
+        return asset.pictures.isEmpty ? "Not built yet" : "Ready to build RefPack"
     }
 }
 
@@ -163,7 +163,6 @@ struct CastAssetEditor: View {
     let onSave: (ProductionAsset) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
-    @State private var description: String
     @State private var role: ReferenceAssetRole
 
     init(session: StudioSession, asset: ProductionAsset? = nil, onSave: @escaping (ProductionAsset) -> Void) {
@@ -171,18 +170,16 @@ struct CastAssetEditor: View {
         self.asset = asset
         self.onSave = onSave
         _name = State(initialValue: asset?.name ?? "")
-        _description = State(initialValue: asset?.description ?? "")
         _role = State(initialValue: asset?.role ?? .character)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(asset == nil ? "Add to Cast & World" : "Edit asset").font(.title2.weight(.semibold))
+            Text(asset == nil ? "Add to Cast & World" : "Rename asset").font(.title2.weight(.semibold))
             TextField("Name", text: $name)
             Picker("Role", selection: $role) {
                 ForEach(ReferenceAssetRole.allCases) { role in Text(role.title).tag(role) }
             }.disabled(asset != nil)
-            TextField("Description for shots", text: $description, axis: .vertical).lineLimit(2 ... 5)
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -198,7 +195,6 @@ struct CastAssetEditor: View {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var changed = asset ?? project.newAsset(name: title, role: role)
         changed.name = title
-        changed.description = description
         do {
             try project.storeAsset(changed)
             session.production = project

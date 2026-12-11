@@ -117,4 +117,42 @@ import Testing
         take.execution.podID = "different-pod"
         #expect(estimate(take, plan) == nil)
     }
+
+    @Test func renderEstimateMatchesCompletedFreeformRefPackTake() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var actor = project.newAsset(name: "Violet", role: .character)
+        actor.description = "Slight young woman with dark hair tipping silver."
+        try project.storeAsset(actor)
+        let built = try writeTestRefPackBuild(
+            in: root, slug: actor.slug, name: actor.name, role: .character,
+            buildID: "v1", description: actor.description, seedByte: 5
+        )
+        var scene = try project.createScene(named: "Courtyard")
+        scene.shots[0].referenceAssetSlugs = [actor.slug]
+        let shot = scene.shots[0]
+        var plan = ShotPlan(
+            writtenShot: "She walks across the wet cobblestones.",
+            routes: [ShotRoute(slug: actor.slug, method: .refpack, buildID: built.buildDirectory.lastPathComponent)]
+        )
+        for endpoint in ShotFrameEndpoint.allCases {
+            plan.setSource(.none, for: endpoint)
+        }
+        var take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(), adapterFolder: { _ in throw CancellationError() }
+        )
+        let leaseStart = Date(timeIntervalSince1970: 100)
+        take.execution.podID = "render-pod"
+        take.execution.state = .done
+        take.execution.remoteStartedAt = leaseStart.addingTimeInterval(60)
+        take.execution.remoteFinishedAt = leaseStart.addingTimeInterval(180)
+        let context = try project.renderContext(scene: scene, shot: shot, plan: plan)
+        let quote = try #require(ShotRenderEstimate.comparable(
+            takes: [take], plan: plan.resolvingBlocking(for: shot, in: scene), shot: shot,
+            sceneRevision: scene.revision, podID: "render-pod", leaseStart: leaseStart, rate: 3,
+            graph: ShotPlan.graph(), referenceMap: context.references
+        ))
+        #expect(quote.seconds == 120 ... 120)
+    }
 }

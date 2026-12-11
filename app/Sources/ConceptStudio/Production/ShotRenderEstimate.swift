@@ -1,6 +1,7 @@
 import ConceptCore
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 /// Comfy's reported execution interval excludes rental startup, idle time and local delivery.
 struct ShotRenderEstimate {
@@ -17,11 +18,18 @@ struct ShotRenderEstimate {
         rental: CockpitPodRental
     ) -> Self? {
         guard let lease = rental.renderLease, let graph = try? ShotPlan.graph() else { return nil }
+        let needsContext = plan.routes.contains { $0.method == .refpack || $0.wornBy != nil }
+        let context: (scene: PrevisScene, references: ShotReferenceMap?)?
+        if needsContext {
+            guard let resolved = try? project.renderContext(scene: scene, shot: shot, plan: plan) else { return nil }
+            context = resolved
+        } else {
+            context = nil
+        }
         let wardrobe: [ShotWardrobe]
         if plan.routes.contains(where: { $0.wornBy != nil }) {
-            guard let context = try? project.renderContext(scene: scene, shot: shot, plan: plan),
-                  let prompt = try? plan.renderPrompt(for: shot) else { return nil }
-            wardrobe = project.wardrobe(for: plan, prompt: prompt, references: context.references)
+            guard let prompt = try? plan.renderPrompt(for: shot) else { return nil }
+            wardrobe = project.wardrobe(for: plan, prompt: prompt, references: context?.references)
         } else {
             wardrobe = []
         }
@@ -34,13 +42,15 @@ struct ShotRenderEstimate {
             leaseStart: lease.start,
             rate: lease.rate,
             graph: graph,
-            wardrobe: wardrobe
+            wardrobe: wardrobe,
+            referenceMap: context?.references
         )
     }
 
     static func comparable(
         takes: [TakeRecord], plan: ShotPlan, shot: Shot, sceneRevision: Int,
-        podID: String, leaseStart: Date, rate: Double, graph: H3CockpitGraph, wardrobe: [ShotWardrobe] = []
+        podID: String, leaseStart: Date, rate: Double, graph: H3CockpitGraph,
+        wardrobe: [ShotWardrobe] = [], referenceMap: ShotReferenceMap? = nil
     ) -> Self? {
         let intervals = takes.compactMap { take -> Double? in
             let written = take.request.promptRewriteFailed == false ? take.request.beats.map(\.text) : nil
@@ -56,7 +66,8 @@ struct ShotRenderEstimate {
                       inputs: take.inputs,
                       graph: graph,
                       wardrobe: wardrobe,
-                      writtenPrompts: written
+                      writtenPrompts: written,
+                      referenceMap: referenceMap
                   ),
                   draft.branches == take.request.branches, draft.expectedFrameCount == take.request.expectedFrameCount
             else { return nil }

@@ -5,53 +5,169 @@ import PrevisCore
 import ShotsMedia
 import Testing
 
+/// Writes a valid BExplains RefPack v1 build (visual images and optional audio)
+/// under a project's reference library.
+func writeTestRefPackBuild(
+    in projectDirectory: URL,
+    slug: String,
+    name: String,
+    role: ReferenceAssetRole,
+    buildID: String = "build-1",
+    description: String = "",
+    imageCount: Int = 1,
+    includeAudio: Bool = false,
+    seedByte: UInt8 = 1
+) throws -> ReferenceAssetRecord {
+    let buildDir = ReferenceAssetCatalog.folder(inProject: projectDirectory)
+        .appendingPathComponent(slug, isDirectory: true)
+        .appendingPathComponent(buildID, isDirectory: true)
+    let refpackDir = buildDir.appendingPathComponent("refpack", isDirectory: true)
+    try FileManager.default.createDirectory(at: refpackDir, withIntermediateDirectories: true)
+
+    var artifacts: [ShotsMedia.ReferenceAssetArtifact] = []
+    if imageCount > 0 {
+        try artifacts.append(writeTestVisualRefPack(
+            in: refpackDir, slug: slug, imageCount: imageCount, seedByte: seedByte
+        ))
+    }
+    if includeAudio {
+        try artifacts.append(writeTestAudioRefPack(in: refpackDir, slug: slug, seedByte: seedByte))
+    }
+    let receipt = ShotsMedia.ReferenceAssetReceipt(
+        slug: slug,
+        name: name,
+        role: role,
+        description: description,
+        visualTokensRefPack: imageCount * 256,
+        audioTokens: includeAudio ? 8 : 0,
+        artifacts: artifacts,
+        createdAt: "2026-12-10T12:00:00Z"
+    )
+    try JSONEncoder().encode(receipt).write(to: buildDir.appendingPathComponent("receipt.json"))
+    return ReferenceAssetRecord(receipt: receipt, buildDirectory: buildDir)
+}
+
+private func writeTestVisualRefPack(
+    in refpackDir: URL, slug: String, imageCount: Int, seedByte: UInt8
+) throws -> ShotsMedia.ReferenceAssetArtifact {
+    var tensors: [String: SafetensorsTensor] = [:]
+    var entries: [JSONValue] = []
+    for index in 0 ..< imageCount {
+        let latentKey = "references.\(index).latent"
+        let visionKey = "references.\(index).vision"
+        let byte = seedByte &+ UInt8(index)
+        tensors[latentKey] = SafetensorsTensor(
+            dtype: "F32", shape: [1, 24, 1, 2, 2], data: Data(repeating: byte, count: 24 * 4 * 4)
+        )
+        tensors[visionKey] = SafetensorsTensor(
+            dtype: "F32", shape: [1, 2, 2, 3], data: Data(repeating: byte, count: 12 * 4)
+        )
+        entries.append(.object([
+            "kind": .string("image"), "latent_key": .string(latentKey), "vision_key": .string(visionKey),
+        ]))
+    }
+    let manifest: JSONValue = .object([
+        "format": .string("bexplains.refpack"), "version": .int(1),
+        "name": .string(slug), "target": .string("h3"), "source_target": .string("h3_video"),
+        "encoder_class": .string("minimax_h3.MiniMaxH3VideoVAE"), "entries": .array(entries),
+    ])
+    let packURL = refpackDir.appendingPathComponent("\(slug).safetensors")
+    try SafetensorsFile(
+        metadata: [ReferenceAssetSafetensors.refPackMetaKey: manifest.pythonDumps()],
+        tensors: tensors
+    ).write(to: packURL)
+    let sizeBytes = try Data(contentsOf: packURL).count
+    let digest = try RunArtifacts.sha256(of: packURL)
+    return .init(
+        kind: .refpackVisual,
+        path: "refpack/\(slug).safetensors",
+        entryCount: imageCount,
+        entryKinds: Array(repeating: .image, count: imageCount),
+        tokens: imageCount * 256,
+        sizeBytes: sizeBytes,
+        sha256: digest
+    )
+}
+
+private func writeTestAudioRefPack(
+    in refpackDir: URL, slug: String, seedByte: UInt8
+) throws -> ShotsMedia.ReferenceAssetArtifact {
+    let key = "references.0.audio_latent"
+    let tensor = SafetensorsTensor(
+        dtype: "F32", shape: [1, 32, 2, 4], data: Data(repeating: seedByte, count: 32 * 2 * 4 * 4)
+    )
+    let manifest: JSONValue = .object([
+        "format": .string("bexplains.refpack"), "version": .int(1),
+        "name": .string("\(slug)-audio"), "target": .string("h3_video"), "source_target": .string("h3_video"),
+        "encoder_class": .string("minimax_h3.MiniMaxH3AudioVAE"),
+        "entries": .array([.object([
+            "kind": .string("audio"), "audio_latent_key": .string(key), "ref_audio_t": .int(4),
+            "duration_seconds": .double(0.1), "source_sample_rate": .int(32000), "vae_sample_rate": .int(32000),
+        ])]),
+    ])
+    let audioURL = refpackDir.appendingPathComponent("\(slug)-audio.safetensors")
+    try SafetensorsFile(
+        metadata: [ReferenceAssetSafetensors.refPackMetaKey: manifest.pythonDumps()],
+        tensors: [key: tensor]
+    ).write(to: audioURL)
+    let sizeBytes = try Data(contentsOf: audioURL).count
+    let digest = try RunArtifacts.sha256(of: audioURL)
+    return .init(
+        kind: .refpackAudio,
+        path: "refpack/\(slug)-audio.safetensors",
+        entryCount: 1,
+        entryKinds: [.audio],
+        tokens: 8,
+        sizeBytes: sizeBytes,
+        sha256: digest
+    )
+}
+
 @Suite("Production render input identity")
 struct ShotInputReplayTests {
-    @Test func assembledSetStagesAtTheReferenceSocketAndNumbersItsOwnMedia() throws {
+    @Test func refPacksAutoBundleAtReferenceSocketAndReuseTheirTextAutomatically() throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        let cast = project.newAsset(name: "Cast", role: .character)
+        var cast = project.newAsset(name: "Reader", role: .character)
+        cast.description = "Slight young woman with a silver-tipped dark braid."
         try project.storeAsset(cast)
         let scene = try project.createScene(named: "Hall")
-        let folder = ReferenceAssetCatalog.folder(inProject: root).appendingPathComponent("bundles")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("cast.references.safetensors")
-        let set = """
-        {"format":"bexplains.references","name":"cast","references":{"target":"h3_video","groups":[
-          {"name":"Reader","role":"character","role_id":1,"subject_id":1,"entries":[{"kind":"image"},{"kind":"audio"}]}
-        ]}}
-        """
-        let tensor = SafetensorsTensor(dtype: "U8", shape: [1], data: Data([1]))
-        try SafetensorsFile(metadata: ["bexplains_references": set], tensors: ["image": tensor])
-            .serialized().write(to: file)
-        let listed = try #require(project.referenceSets().first)
-        #expect(listed.url.standardizedFileURL.path == file.resolvingSymlinksInPath().standardizedFileURL.path)
-        let route = try ShotRoute(
-            slug: cast.slug,
-            method: .reference,
-            setPath: ComputeJobRequest.relative(file, within: root)
+        let built = try writeTestRefPackBuild(
+            in: root, slug: cast.slug, name: cast.name, role: .character,
+            buildID: "v1", description: cast.description, imageCount: 1, includeAudio: true, seedByte: 7
         )
-        var plan = ShotPlan(routes: [route])
+        let route = ShotRoute(slug: cast.slug, method: .refpack, buildID: built.buildDirectory.lastPathComponent)
+        let plan = ShotPlan(routes: [route])
         let context = try project.renderContext(scene: scene, shot: scene.shots[0], plan: plan)
         #expect(context.references?.allValidNativeTags == ["<Picture 1>", "<Audio 1>", "<Subject 1>"])
+        #expect(context.references?.groups.first?.description == cast.description)
+
         let inputs = try project.freezeRoutes(plan.routes, adapterFolder: { _ in throw CancellationError() })
         #expect(inputs.map(\.role) == ["refpack"])
+        let bundledURL = root.appendingPathComponent(inputs[0].retainedPath)
+        #expect(bundledURL.lastPathComponent.hasSuffix(ReferenceAssetPaths.referencesSuffix))
+        let header = try SafetensorsHeader.read(at: bundledURL)
+        let rawMeta = try #require(header.metadata[ReferenceAssetSafetensors.referencesMetaKey])
+        #expect(rawMeta.contains(cast.description))
+
         var shot = scene.shots[0]
         shot.prompt = ShotPrompt(text: "The reader enters.", sceneRevision: scene.revision, writtenBy: "test")
-        let request = try plan.request(for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled())
-        #expect(request.controls["192.item_1"]?.stringValue == "refpack: " + file.lastPathComponent)
+        var withStaleAdvanced = plan
+        withStaleAdvanced.controls["35.reference_sections"] = .string("Stale conflicting definition.")
+        let request = try withStaleAdvanced.request(
+            for: shot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: context.references
+        )
+        #expect(request.controls["192.item_1"]?.stringValue == "refpack: " + bundledURL.lastPathComponent)
         #expect(request.controls["41.unet_name"]?.stringValue == ShotPlan.referenceCheckpoint)
+        let sections = try #require(request.controls["35.reference_sections"]?.stringValue)
+        #expect(sections.contains("subject_definitions:"))
+        #expect(sections.contains(cast.description))
+        #expect(!sections.contains("Stale conflicting definition."))
+        #expect(sections.contains("retention_analysis:"))
+
         let plain = try ShotPlan().request(for: shot, id: UUID(), seed: 2, inputs: [], graph: .bundled())
         #expect(plain.controls["41.unet_name"]?.stringValue == "minimax_h3_fl2va_pruned_bf16.safetensors")
-        plan.routes.append(ShotRoute(slug: "another", method: .reference, pictureID: UUID()))
-        #expect(project.routeIssues(
-            scene: scene,
-            shot: shot,
-            plan: plan,
-            adapterFolder: { _ in throw CancellationError() }
-        )
-        .contains { $0.contains("set numbers its own pictures") })
     }
 
     @Test func knownOutputOnPersistentDiskUsesOnlyTheOriginalAgentsFileRoute() async throws {
@@ -77,7 +193,7 @@ struct ShotInputReplayTests {
         #expect(try Data(contentsOf: destination) == body)
     }
 
-    @MainActor @Test func replayRestoresPictureAndExactRetrievedRunWeightAfterBothChange() throws {
+    @MainActor @Test func replayRestoresAutoBundledRefPackAndExactRetrievedRunWeightAfterBothChange() throws {
         let root = temporaryTestDirectory(), adapter = temporaryTestDirectory()
         defer {
             try? FileManager.default.removeItem(at: root)
@@ -92,11 +208,12 @@ struct ShotInputReplayTests {
         reader.adapterID = adapterID
         try project.storeAsset(reader)
         var room = project.newAsset(name: "Station", role: .location)
-        let picture = ProductionPicture(id: UUID(), name: "Plate", original: "plate.png")
-        let source = root.appendingPathComponent(picture.original)
-        try Data("original plate".utf8).write(to: source)
-        room.pictures = [picture]
+        room.description = "Vaulted stone station concourse with arched iron ribs."
         try project.storeAsset(room)
+        let roomBuild = try writeTestRefPackBuild(
+            in: root, slug: room.slug, name: room.name, role: .location,
+            buildID: "v1", description: room.description, imageCount: 1, seedByte: 11
+        )
         let manager = FileManager.default
         let name = "weights.safetensors"
         var history = ProjectTrainingRecord()
@@ -116,14 +233,16 @@ struct ShotInputReplayTests {
         try history.save(to: adapter)
         let routes = [
             ShotRoute(slug: reader.slug, method: .adapter, strength: 0.6, runID: "chosen", checkpoint: name),
-            ShotRoute(slug: room.slug, method: .reference, pictureID: picture.id),
+            ShotRoute(slug: room.slug, method: .refpack, buildID: roomBuild.buildDirectory.lastPathComponent),
         ]
         let inputs = try project.freezeRoutes(routes, adapterFolder: { id in
             #expect(id == adapterID)
             return adapter
         })
+        #expect(inputs.map(\.role) == ["adapter", "refpack"])
         #expect(inputs[0].sourceID == "\(adapterID)/chosen/\(name)")
         #expect(inputs[0].checkpointVerified == true)
+        let originalBundleBytes = try Data(contentsOf: root.appendingPathComponent(inputs[1].retainedPath))
         let originalID = UUID()
         let request = try ShotPlan(routes: routes)
             .request(for: shot, id: originalID, seed: 114, inputs: inputs, graph: .bundled())
@@ -138,7 +257,8 @@ struct ShotInputReplayTests {
         original.inputs[0].stagedName = "original-staged-model"
         try Data("new weight".utf8).write(to: adapter.appendingPathComponent("results/chosen/\(name)"))
         #expect(throws: StudioError.self) { try project.freezeRoutes(routes, adapterFolder: { _ in adapter }) }
-        try Data("new plate".utf8).write(to: source)
+        let roomPack = try #require(roomBuild.artifactURL(for: .refpackVisual))
+        try Data("tampered pack".utf8).write(to: roomPack)
         let replay = try project.replay(original)
         #expect(replay.id != original.id)
         #expect(replay.parentTakeID == original.id)
@@ -147,7 +267,7 @@ struct ShotInputReplayTests {
         #expect(replay.inputs.map(\.digest) == inputs.map(\.digest))
         #expect(replay.request.submittedPath == nil && replay.inputs[0].stagedName == nil)
         #expect(try replay.inputs.map { try Data(contentsOf: root.appendingPathComponent($0.retainedPath)) }
-            == [Data("chosen".utf8), Data("original plate".utf8)])
+            == [Data("chosen".utf8), originalBundleBytes])
         try Data("damaged".utf8).write(to: root.appendingPathComponent(inputs[0].retainedPath))
         #expect(throws: StudioError.self) { try project.replay(original) }
         try manager.removeItem(at: adapter.appendingPathComponent("results/chosen/\(name)"))

@@ -14,7 +14,32 @@ enum ShotRecipe: String, Codable {
 }
 
 struct ShotRoute: Codable, Equatable, Identifiable {
-    enum Method: String, Codable, CaseIterable { case adapter, reference, text }
+    enum Method: String, Codable, CaseIterable {
+        case refpack, adapter
+
+        var title: String {
+            self == .refpack ? "RefPack" : "Adapter"
+        }
+
+        static func decodeLegacy(_ raw: String, codingPath: [CodingKey] = []) throws -> Self {
+            switch raw {
+            case "adapter": .adapter
+            case "refpack", "reference", "text": .refpack
+            default:
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: codingPath,
+                    debugDescription: "Unknown ShotRoute.Method raw value: \(raw)"
+                ))
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            self = try Self.decodeLegacy(raw, codingPath: container.codingPath)
+        }
+    }
+
     var id: String {
         slug
     }
@@ -24,16 +49,48 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     }
 
     var slug: String
-    var method: Method = .text
-    var description = ""
+    var method: Method = .refpack
     var strength: Double = 1
-    var pictureID: UUID?
     var buildID: String?
-    var setPath: String?
     var runID: String?
     var checkpoint: String?
     /// The character wearing this outfit in this shot.
     fileprivate(set) var wornBy: String?
+
+    init(
+        slug: String,
+        method: Method = .refpack,
+        strength: Double = 1,
+        buildID: String? = nil,
+        runID: String? = nil,
+        checkpoint: String? = nil,
+        wornBy: String? = nil
+    ) {
+        self.slug = slug
+        self.method = method
+        self.strength = strength
+        self.buildID = buildID
+        self.runID = runID
+        self.checkpoint = checkpoint
+        self.wornBy = wornBy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case slug, method, strength, buildID, runID, checkpoint, wornBy
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try box.decode(String.self, forKey: .slug)
+        let rawMethod = try box.decodeIfPresent(String.self, forKey: .method)
+        method = try rawMethod.map { try Method.decodeLegacy($0, codingPath: box.codingPath) } ?? .refpack
+        let decodedStrength = try box.decodeIfPresent(Double.self, forKey: .strength) ?? 1
+        strength = rawMethod == "reference" || rawMethod == "text" ? 1 : decodedStrength
+        buildID = rawMethod == "text" ? nil : try box.decodeIfPresent(String.self, forKey: .buildID)
+        runID = try box.decodeIfPresent(String.self, forKey: .runID)
+        checkpoint = try box.decodeIfPresent(String.self, forKey: .checkpoint)
+        wornBy = try box.decodeIfPresent(String.self, forKey: .wornBy)
+    }
 }
 
 struct ShotPlan: Codable, Equatable {
@@ -203,7 +260,6 @@ struct ShotPlan: Codable, Equatable {
         case "15": ["notes", "crf"].contains(address.input)
         case "49": address == refineDenoise ||
             (address != steps && address != sampler && !address.input.hasPrefix("preset.refine"))
-        case "192": ["refmod_copies", "refmod_retention", "refmods_per_beat", "labels"].contains(address.input)
         case "71": ["anchor_offset", "color_match", "color_match_strength"].contains(address.input)
         case "41", "50", "52", "102", "190", "206", "215:205", "300": true
         default: false
@@ -270,8 +326,7 @@ extension ProductionProject {
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
-                let asset = assets.first { $0.slug == slug }
-                plan.routes.append(ShotRoute(slug: slug, description: asset?.description ?? ""))
+                plan.routes.append(defaultRoute(for: slug))
             }
         }
         return plan

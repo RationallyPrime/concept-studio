@@ -48,7 +48,7 @@ extension TakeRecord {
     var telemetryRoute: TelemetryRoute {
         if finish != nil { return .finish }
         if repair != nil { return .repair }
-        if request.routes.contains(where: { $0.method == .reference }) { return .reference }
+        if request.routes.contains(where: { $0.method == .refpack }) { return .reference }
         return TelemetryRoute(branches: request.branches)
     }
 }

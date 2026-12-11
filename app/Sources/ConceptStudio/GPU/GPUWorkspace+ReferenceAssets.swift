@@ -47,9 +47,12 @@ struct ReferenceAssetBuildRequest: Codable, Equatable, Sendable {
     let slug: String
     let name: String
     var trigger: String?
-    let config: ConceptReferenceConfig
+    var config: ConceptReferenceConfig
     let visualInputs: [ReferenceAssetBuildInput]
     let audioInput: ReferenceAssetBuildInput?
+    /// Snapshot of `ProductionAsset.description` when the build was started, used to avoid
+    /// clobbering edits made while the build ran (including across queued/recovered runs).
+    var priorAssetDescription: String?
 }
 
 struct ReferenceAssetBuildOutcome: Equatable, Sendable {
@@ -95,7 +98,7 @@ extension GPUWorkspace {
             throw StudioError.message("Reference asset name cannot be blank.")
         }
         guard !request.config.requestedFormats.isEmpty else {
-            throw StudioError.message("Enable at least one output format (RefPack or v5 RefMod).")
+            throw StudioError.message("RefPack output format is required.")
         }
         let totalSources = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
         guard (1 ... 256).contains(totalSources) else {
@@ -217,15 +220,8 @@ extension GPUWorkspace {
             let size = try Int64(input.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             progress("Uploading \(input.sampleID) (\(uploadedIndex) of \(totalItems))…")
             try await agent.upload(name: runID, fileName: stagedName, from: input.fileURL, size: size)
-            var stagedMask: String?
-            if request.config.includeRefMod, request.config.useMasksForRefMod, let maskURL = input.maskURL {
-                let maskName = String(format: "m%04d.png", index + 1)
-                let maskSize = try Int64(maskURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                try await agent.upload(name: runID, fileName: maskName, from: maskURL, size: maskSize)
-                stagedMask = maskName
-            }
             manifestSources.append(ReferenceAssetManifestSource(
-                filename: stagedName, kind: input.kind, maskFilename: stagedMask, originalName: input.sampleID
+                filename: stagedName, kind: input.kind, maskFilename: nil, originalName: input.sampleID
             ))
         }
         if let audio = request.audioInput {
@@ -243,12 +239,8 @@ extension GPUWorkspace {
             slug: request.slug, name: request.name, trigger: request.trigger,
             role: request.config.role, conceptType: request.config.role.refModConceptType,
             description: String(request.config.referenceDescription.prefix(4000)),
-            formats: request.config.requestedFormats,
+            formats: ["refpack"],
             referenceMegapixels: request.config.referenceMegapixels,
-            refModResolution: request.config.refModResolution,
-            refModMaxTokens: request.config.refModMaxTokens,
-            refModBudgetPolicy: .error,
-            refModBackgroundRetention: request.config.backgroundRetention,
             videoFramePolicy: request.config.videoFramePolicy,
             sources: manifestSources
         )
@@ -367,229 +359,5 @@ extension GPUWorkspace {
             relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: slug, buildID: runID),
             outputDirectory: destination, receipt: receipt
         )
-    }
-}
-
-@MainActor
-extension StudioSession {
-    func saveReferenceConfig(_ config: ConceptReferenceConfig, for trigger: String) {
-        updateProjectState { state in
-            state.referenceConfigs[trigger] = config
-        }
-    }
-
-    func importVoiceReferenceClip(from sourceURL: URL, slug: String) throws -> String {
-        guard let project else { throw StudioError.message("Open a project before choosing an audio clip.") }
-        let ext = sourceURL.pathExtension.lowercased()
-        guard ReferenceAssetPaths.supportedAudioExtensions.contains(ext) else {
-            throw StudioError.message("Choose a WAV, FLAC, MP3, M4A or OGG audio clip.")
-        }
-        let accessed = sourceURL.startAccessingSecurityScopedResource()
-        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: sourceURL)
-        let folder = ReferenceAssetPaths.audioFolder(in: project.directory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stem = ReferenceAssetSlug.sanitize(sourceURL.deletingPathExtension().lastPathComponent)
-        let fileName = "\(slug)-\(stem).\(ext)"
-        try AtomicFile.write(data, to: folder.appendingPathComponent(fileName))
-        return "\(ProjectAppState.folderName)/\(ReferenceAssetPaths.rootFolderName)/"
-            + "\(ReferenceAssetPaths.audioFolderName)/\(fileName)"
-    }
-
-    nonisolated static func makeReferenceAssetBuildRequest(
-        for concept: Concept,
-        config: ConceptReferenceConfig,
-        in project: StudioProject,
-        built: [BuiltReferenceAsset] = [],
-        records: [ReferenceAssetRecord]? = nil
-    ) throws -> ReferenceAssetBuildRequest {
-        let slug = try ReferenceAssetSlug.forConcept(concept.trigger, among: project.job.concepts)
-        let existing = records ?? ProjectReferenceLibrary.records(in: project.directory)
-        guard !existing.contains(where: { asset in
-            asset.slug.caseInsensitiveCompare(slug) == .orderedSame
-                && asset.receipt.trigger != concept.trigger
-                && ProjectReferenceLibrary.owner(of: asset, in: project.directory, built: built)?.trigger
-                != concept.trigger
-        }) else { throw StudioError.message("A project reference already uses the slug ‘\(slug)’.") }
-        let visualInputs: [ReferenceAssetBuildInput]
-        if config.role == .audio {
-            visualInputs = []
-        } else {
-            let compatible = ConceptReferenceConfig.compatibleMediaNames(config.selectedMediaNames, for: config.role)
-            let selected = compatible.compactMap { name in project.images.first { $0.id == name } }
-            let masks = ReferenceMaskAudit.validMasks(for: selected, in: project.directory)
-            visualInputs = selected.map { image in
-                let kind: RefPackMediaKind = Sources.isVideo(Sources.suffix(of: image.id)) ? .video : .image
-                return ReferenceAssetBuildInput(
-                    sampleID: image.id, fileURL: image.url, kind: kind, maskURL: masks[image.id]
-                )
-            }
-        }
-        let audioInput: ReferenceAssetBuildInput?
-        if let relative = config.voiceClipRelativePath, !relative.isEmpty {
-            guard let confinedURL = config.voiceClipURL(in: project.directory) else {
-                throw StudioError.message(
-                    "The configured audio reference clip is missing or outside this project. Choose it again."
-                )
-            }
-            audioInput = ReferenceAssetBuildInput(
-                sampleID: confinedURL.lastPathComponent, fileURL: confinedURL, kind: .audio
-            )
-        } else {
-            audioInput = nil
-        }
-        return ReferenceAssetBuildRequest(
-            slug: slug, name: concept.trigger, trigger: concept.trigger,
-            config: config, visualInputs: visualInputs, audioInput: audioInput
-        )
-    }
-
-    @discardableResult
-    func draftReferenceDescription(
-        concept: Concept,
-        role: RefPackRole,
-        sampleURLs: [URL],
-        apply: @escaping @MainActor (String) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void,
-        onCancelled: @escaping @MainActor () -> Void = {}
-    ) -> Task<Void, Never>? {
-        let started = perform("Drafting reference description…") {
-            var settled = false
-            defer { if !settled { onCancelled() } }
-            do {
-                let assistant = try StudioAssistant(endpoint: self.endpoint(), demo: self.demoMode)
-                let drafted = try await assistant.draftReferenceDescription(
-                    concept: concept, role: role, sampleURLs: sampleURLs
-                )
-                settled = true
-                apply(drafted)
-                self.message = "Reference description drafted. Review and edit before building."
-            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
-                throw CancellationError()
-            } catch {
-                settled = true
-                onFailure(Self.describe(error))
-                self.message = ""
-            }
-        }
-        guard started else {
-            onFailure(errorMessage ?? "Another action is already in progress.")
-            return nil
-        }
-        return task
-    }
-
-    @discardableResult
-    func buildReferenceAsset(
-        for concept: Concept,
-        config: ConceptReferenceConfig,
-        approvedCuts: ApprovedCharacterCuts? = nil,
-        onProgress: @escaping @MainActor (String) -> Void,
-        onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void,
-        onCancelled: @escaping @MainActor () -> Void = {}
-    ) -> Task<Void, Never>? {
-        guard let project else {
-            onFailure("Open a project before building a reference asset.")
-            return nil
-        }
-        let request: ReferenceAssetBuildRequest
-        do {
-            request = try Self.makeReferenceAssetBuildRequest(
-                for: concept, config: config, in: project, built: projectState.builtReferenceAssets
-            )
-        } catch {
-            onFailure(Self.describe(error))
-            return nil
-        }
-        return buildReferenceAsset(
-            request, approvedCuts: approvedCuts, onProgress: onProgress, onSuccess: onSuccess,
-            onFailure: onFailure, onCancelled: onCancelled
-        )
-    }
-
-    @discardableResult
-    func buildReferenceAsset(
-        _ request: ReferenceAssetBuildRequest,
-        in directory: URL? = nil,
-        approvedCuts: ApprovedCharacterCuts? = nil,
-        onProgress: @escaping @MainActor (String) -> Void,
-        onSuccess: @escaping @MainActor (BuiltReferenceAsset) -> Void,
-        onFailure: @escaping @MainActor (String) -> Void,
-        onCancelled: @escaping @MainActor () -> Void = {}
-    ) -> Task<Void, Never>? {
-        guard let destination = directory ?? project?.directory else {
-            onFailure("Open a project before building a reference asset.")
-            return nil
-        }
-        let started = perform("Building reference asset for \(request.name)…") {
-            var settled = false
-            defer { if !settled { onCancelled() } }
-            do {
-                try GPUWorkspace.validateReferenceAssetRequest(request)
-                let buildID = GPUWorkspace.referenceBuildID()
-                let folder = try ProjectReferenceSources.folder(
-                    for: request.slug, buildID: buildID, in: destination
-                )
-                var completed = false
-                defer {
-                    let queued = self.compute.jobs.records.contains { $0.remoteID == buildID && $0.state == .waiting }
-                    if !completed, !queued { try? FileManager.default.removeItem(at: folder) }
-                }
-                let copying = Task.detached(priority: .userInitiated) {
-                    try ProjectReferenceSources.store(request, approvedCuts: approvedCuts, in: folder)
-                }
-                let staged = try await withTaskCancellationHandler {
-                    try await copying.value
-                } onCancel: {
-                    copying.cancel()
-                }
-                try Task.checkCancellation()
-                var recorded: BuiltReferenceAsset?
-                let outcome = try await self.gpu.buildReferenceAsset(
-                    staged, in: destination, runID: buildID,
-                    record: { outcome in
-                        let built = BuiltReferenceAsset(
-                            buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
-                            relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
-                        )
-                        recorded = built
-                        if let trigger = request.trigger, self.project?.directory == destination {
-                            self.updateProjectState { state in
-                                state.referenceConfigs[trigger] = request.config
-                                state.builtReferenceAssets.append(built)
-                            }
-                        }
-                    },
-                    progress: { line in
-                        self.message = line
-                        onProgress(line)
-                    }
-                )
-                completed = true
-                let built = recorded ?? BuiltReferenceAsset(
-                    buildID: outcome.buildID, slug: outcome.slug, trigger: request.trigger ?? "",
-                    relativeDirectory: outcome.relativeDirectory, receipt: outcome.receipt, createdAt: Date()
-                )
-                settled = true
-                self.message = "Built reference asset \(built.slug)."
-                onSuccess(built)
-            } catch is ComputeJobWaiting {
-                settled = true
-                onCancelled()
-                self.message = "Reference build queued in Compute."
-            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
-                throw CancellationError()
-            } catch {
-                settled = true
-                onFailure(Self.describe(error))
-                self.message = ""
-            }
-        }
-        guard started else {
-            onFailure(errorMessage ?? "Another action is already in progress.")
-            return nil
-        }
-        return task
     }
 }

@@ -185,7 +185,27 @@ enum ReferencePromptTemplate {
         return ShotPromptCompiler.assembleReference(facts, sections: run.output.texts, writtenBy: endpoint.requested)
     }
 
-    private static func subjectDefinitions(_ references: [PromptFacts.Reference]) -> String {
+    static func sharedSections(for references: [PromptFacts.Reference], setting: String = "") -> [String] {
+        guard !references.isEmpty else { return [] }
+        let subjectTags = references.compactMap(\.subjectTag)
+        let summaryText: String
+        if let line = PromptTemplate.sentence(setting) {
+            summaryText = line
+        } else if !subjectTags.isEmpty {
+            let location = references.first { $0.role == .location }
+            let place = location.map { " in the location shown in \(joinTags($0.tags))" } ?? ""
+            summaryText = "\(PromptTemplate.list(subjectTags)) appear\(place)."
+        } else {
+            summaryText = "One continuous shot matching the attached references."
+        }
+        return [
+            "subject_definitions: \(subjectDefinitions(references))",
+            "summary: \(summaryText)",
+            "retention_analysis: \(retentionAnalysis(references))",
+        ]
+    }
+
+    static func subjectDefinitions(_ references: [PromptFacts.Reference]) -> String {
         references.map { ref in
             let tags = joinTags(ref.tags)
             let detail = PromptTemplate.sentence(ref.description)
@@ -226,7 +246,7 @@ enum ReferencePromptTemplate {
         }.joined(separator: "\n")
     }
 
-    private static func retentionAnalysis(_ references: [PromptFacts.Reference]) -> String {
+    static func retentionAnalysis(_ references: [PromptFacts.Reference]) -> String {
         var lines: [String] = []
         for ref in references {
             let tags = joinTags(ref.tags)
@@ -369,6 +389,28 @@ enum ReferencePromptTemplate {
 }
 
 public extension ShotPromptCompiler {
+    /// Shared H3 Ref2VA reference sections (`subject_definitions`, `summary`, `retention_analysis`) built directly
+    /// from the shot's resolved RefPack map and each RefPack's stored text.
+    static func sharedReferenceSections(
+        for referenceMap: ShotReferenceMap,
+        setting: String = ""
+    ) -> [String] {
+        let references = referenceMap.orderedForPrompt.map { group in
+            PromptFacts.Reference(
+                slug: group.slug,
+                name: group.name,
+                role: group.role,
+                roleID: group.roleID,
+                subjectID: group.subjectID,
+                subjectTag: group.subjectTag,
+                tags: group.tags,
+                description: group.description,
+                entityIDs: group.entityIDs
+            )
+        }
+        return ReferencePromptTemplate.sharedSections(for: references, setting: setting)
+    }
+
     package static func outfitReference(tags: [String], wearer: String? = nil) -> String {
         let subject = wearer.map { "\($0) wears" } ?? "Wardrobe follows"
         return "\(subject) the outfit in \(tags.joined(separator: " and "))."

@@ -115,6 +115,8 @@ public struct OpenAIResponsesClient: ModelClient {
             switch part {
             case .video:
                 throw MediaInput.unsupportedVideo()
+            case .audio:
+                throw MediaInput.unsupportedAudio()
             case let .text(text):
                 .object(["type": .string("input_text"), "text": .string(text)])
             case let .image(data, mediaType):

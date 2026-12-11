@@ -32,7 +32,12 @@ struct ProjectReferenceLibraryTests {
             slug: "wardrobe"
         )
         let request = ReferenceAssetBuildRequest(
-            slug: "wardrobe", name: "Wardrobe", trigger: nil, config: ConceptReferenceConfig(role: .outfit),
+            slug: "wardrobe", name: "Wardrobe", trigger: nil,
+            config: ConceptReferenceConfig(
+                role: .outfit,
+                referenceDescription: "Black leather flight vest.",
+                descriptionAuthoredByCaptioner: true
+            ),
             visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
             audioInput: nil
         )
@@ -46,13 +51,101 @@ struct ProjectReferenceLibraryTests {
         #expect(upload.data == image)
         let manifestBytes = try #require(files.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.trigger == nil && manifest.role == .outfit)
+        #expect(manifest.trigger == nil && manifest.role == .outfit && manifest.formats == ["refpack"])
+        #expect(manifest.description == "Black leather flight vest.")
         #expect(project.job.concepts.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: project.imagesDirectory.path).isEmpty)
         let asset = try #require(ProjectReferenceLibrary.records(in: project.directory).first)
         let rebuilt = try #require(ProjectReferenceSources.load(for: asset, in: project.directory))
         #expect(rebuilt.visualInputs.first?.fileURL.path.contains("/reference-assets/sources/wardrobe/") == true)
-        #expect(rebuilt.config.useMasksForRefMod == false)
+        #expect(rebuilt.config.requestedFormats == ["refpack"])
+    }
+
+    @MainActor @Test func buildAutomaticallyWritesRefPackTextWithCaptionerAndSyncsCastAsset() async throws {
+        let folder = temporaryTestDirectory("refpack-auto-caption")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var production = try ProductionProject.create(at: folder.appendingPathComponent("prod"))
+        let asset = production.newAsset(name: "Violet", role: .character)
+        try production.storeAsset(asset)
+        let picture = folder.appendingPathComponent("violet.png")
+        try MediaEditor.png(MediaFixtures.image()).write(to: picture)
+        let artifact = Data("test refpack".utf8)
+        let receipt = ShotsMedia.ReferenceAssetReceipt(
+            slug: asset.slug, name: asset.name, role: .character,
+            description: "Character reference showing Violet.",
+            artifacts: [
+                .init(
+                    kind: .refpackVisual,
+                    path: "refpack/violet.safetensors",
+                    sizeBytes: artifact.count,
+                    sha256: sha256(artifact)
+                ),
+            ]
+        )
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let project = try StudioProject.create(at: folder.appendingPathComponent("helper"))
+        let (session, agent) = try await buildSession(
+            project: project, preferences: preferences.defaults,
+            outputs: ["receipt.json": JSONEncoder().encode(receipt), "refpack/violet.safetensors": artifact],
+            slug: asset.slug
+        )
+        session.demoMode = true
+        session.production = production
+        let request = ReferenceAssetBuildRequest(
+            slug: asset.slug, name: asset.name, trigger: nil,
+            config: ConceptReferenceConfig(role: .character),
+            visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
+            audioInput: nil
+        )
+        let task = session.buildReferenceAsset(
+            request, in: production.directory, onProgress: { _ in }, onSuccess: { _ in },
+            onFailure: { Issue.record("Build failed: \($0)") }
+        )
+        try await #require(task).value
+        let manifestBytes = try #require(await agent.uploads.first { $0.name == "manifest.json" }?.data)
+        let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
+        #expect(manifest.formats == ["refpack"])
+        #expect(manifest.description == "Character reference showing Violet.")
+        #expect(session.production?.assets.first?.description == "Character reference showing Violet.")
+
+        // Receipt stays immutable when the asset text is edited on Cast & World.
+        var edited = try #require(session.production?.assets.first)
+        edited.description = "Updated RefPack description on asset."
+        try session.production?.storeAsset(edited)
+        let built = try #require(ProjectReferenceLibrary.records(in: production.directory).first)
+        #expect(built.description == "Character reference showing Violet.")
+        #expect(session.production?.refPackDescription(for: edited, record: built)
+            == "Updated RefPack description on asset.")
+
+        // Queued/recovered builds also sync to ProductionAsset when untouched since submission,
+        // and preserve edits made while the build was queued.
+        let v2Receipt = ReferenceAssetReceipt(
+            slug: asset.slug, name: asset.name, trigger: nil, role: .character, conceptType: "identity",
+            description: "Queued v2 RefPack description.", createdAt: "2026-12-11T01:00:00Z"
+        )
+        let v2Outcome = ReferenceAssetBuildOutcome(
+            buildID: "queued-v2", slug: asset.slug,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: asset.slug, buildID: "queued-v2"),
+            outputDirectory: production.directory, receipt: v2Receipt
+        )
+        var queuedRequest = request
+        queuedRequest.priorAssetDescription = "Updated RefPack description on asset."
+        try session.recordReferenceBuild(v2Outcome, request: queuedRequest, in: production.directory)
+        #expect(session.production?.assets.first?.description == "Queued v2 RefPack description.")
+
+        // Stale priorAssetDescription means the user edited the asset while queued: do not overwrite.
+        let v3Receipt = ReferenceAssetReceipt(
+            slug: asset.slug, name: asset.name, trigger: nil, role: .character, conceptType: "identity",
+            description: "Stale v3 caption.", createdAt: "2026-12-11T02:00:00Z"
+        )
+        let v3Outcome = ReferenceAssetBuildOutcome(
+            buildID: "queued-v3", slug: asset.slug,
+            relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: asset.slug, buildID: "queued-v3"),
+            outputDirectory: production.directory, receipt: v3Receipt
+        )
+        try session.recordReferenceBuild(v3Outcome, request: queuedRequest, in: production.directory)
+        #expect(session.production?.assets.first?.description == "Queued v2 RefPack description.")
     }
 
     @MainActor @Test func restoringLegacySourcesKeepsConceptOwnerAndBuildSettings() async throws {
@@ -63,21 +156,19 @@ struct ProjectReferenceLibraryTests {
         project.job = try Job(concepts: [concept])
         let image = try MediaEditor.png(MediaFixtures.image())
         let picture = project.imagesDirectory.appendingPathComponent("portrait.png")
-        let mask = directory.appendingPathComponent("mask.png")
         try image.write(to: picture)
-        try image.write(to: mask)
         project.images = [ProjectImage(url: picture)]
 
         let config = ConceptReferenceConfig(
-            role: .character, selectedMediaNames: [picture.lastPathComponent],
-            useMasksForRefMod: true, backgroundRetention: 0.4,
-            referenceMegapixels: 0.5, refModResolution: 512, refModMaxTokens: 8192, videoFramePolicy: .trimTail
+            role: .character, referenceDescription: "Silver-tipped dark braid.",
+            descriptionAuthoredByCaptioner: true, selectedMediaNames: [picture.lastPathComponent],
+            referenceMegapixels: 0.5, videoFramePolicy: .trimTail
         )
         let artifact = Data("fixture".utf8)
         let owned = try writeOwnedBuild(in: directory, concept: concept, config: config, picture: picture, image: image)
         let priorRequest = ReferenceAssetBuildRequest(
             slug: "violet", name: "Violet", trigger: nil, config: config,
-            visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image, maskURL: mask)],
+            visualInputs: [.init(sampleID: picture.lastPathComponent, fileURL: picture, kind: .image)],
             audioInput: nil
         )
         try ProjectReferenceSources.save(priorRequest, buildID: owned.buildID, in: directory)
@@ -88,7 +179,6 @@ struct ProjectReferenceLibraryTests {
         detachedReceipt.createdAt = "2026-02-01T00:00:00Z"
         try JSONEncoder().encode(detachedReceipt)
             .write(to: legacy.buildDirectory.appendingPathComponent("receipt.json"))
-        try artifact.write(to: legacy.buildDirectory.appendingPathComponent("mod.safetensors"))
         let state = ProjectAppState(referenceConfigs: [concept.trigger: config], builtReferenceAssets: [owned])
         let missing = ReferenceScreenLibrary(project: project, state: state)
         let row = try #require(missing.entries.first)
@@ -96,10 +186,10 @@ struct ProjectReferenceLibraryTests {
         #expect(row.entry.rebuildRequest == nil)
         let restoration = try #require(row.restoration)
         #expect(restoration.trigger == concept.trigger)
-        #expect(restoration.config == config && restoration.maskCount == 1 && !restoration.cutOntoWhite)
+        #expect(restoration.config == config && !restoration.cutOntoWhite)
         let saved = ReferenceAssetBuildRequest(
             slug: "violet", name: "Violet", trigger: restoration.trigger, config: restoration.config,
-            visualInputs: [.init(sampleID: "portrait.png", fileURL: picture, kind: .image, maskURL: mask)],
+            visualInputs: [.init(sampleID: "portrait.png", fileURL: picture, kind: .image)],
             audioInput: nil
         )
         // The catalog snapshot retains the absence of media until explicitly refreshed.
@@ -108,7 +198,6 @@ struct ProjectReferenceLibraryTests {
         let refreshed = ReferenceScreenLibrary(project: project, state: state)
         let request = try #require(refreshed.entries.first?.entry.rebuildRequest)
         #expect(request.trigger == concept.trigger && request.config == config)
-        #expect(try Data(contentsOf: #require(request.visualInputs.first?.maskURL)) == image)
 
         let conceptRequest = try StudioSession.makeReferenceAssetBuildRequest(
             for: concept, config: config, in: project, built: [owned]
@@ -131,7 +220,6 @@ struct ProjectReferenceLibraryTests {
             project: project, preferences: preferences.defaults, outputs: [
                 "receipt.json": JSONEncoder().encode(owned.receipt),
                 "pack.safetensors": artifact,
-                "mod.safetensors": artifact,
             ], slug: "violet"
         )
         session.projectState = state
@@ -149,16 +237,13 @@ struct ProjectReferenceLibraryTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let build = try writeBuild(in: directory, id: "older", date: "2026-02-01T00:00:00Z")
         let media = directory.appendingPathComponent("portrait.png")
-        let mask = directory.appendingPathComponent("mask.png")
         try Data("portrait".utf8).write(to: media)
-        try Data("mask".utf8).write(to: mask)
         let config = ConceptReferenceConfig(
-            role: .character, includeRefPack: false, useMasksForRefMod: true, backgroundRetention: 0.7,
-            referenceMegapixels: 0.5, refModResolution: 768, refModMaxTokens: 8192, videoFramePolicy: .trimTail
+            role: .character, referenceMegapixels: 0.5, videoFramePolicy: .trimTail
         )
         let request = ReferenceAssetBuildRequest(
             slug: build.slug, name: build.name, trigger: nil, config: config,
-            visualInputs: [.init(sampleID: "portrait.png", fileURL: media, kind: .image, maskURL: mask)],
+            visualInputs: [.init(sampleID: "portrait.png", fileURL: media, kind: .image)],
             audioInput: nil
         )
         try ProjectReferenceSources.save(request, buildID: "older", in: directory)
@@ -167,11 +252,11 @@ struct ProjectReferenceLibraryTests {
         let row = ReferenceLibraryEntry(asset: build, in: directory)
         let restoration = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
         #expect(row.rebuildRequest == nil)
-        #expect(restoration.config == config && restoration.maskCount == 1)
+        #expect(restoration.config == config)
         #expect(restoration.missingSettings.isEmpty && restoration.trigger == nil && !restoration.cutOntoWhite)
     }
 
-    @Test func recoversVideoFramePolicyFromLegacyHeaderAndDisclosesAbsentTokenCeiling() throws {
+    @Test func recoversVideoFramePolicyFromLegacyHeader() throws {
         let directory = temporaryTestDirectory("reference-legacy-receipt")
         defer { try? FileManager.default.removeItem(at: directory) }
         let build = try writeBuild(in: directory, id: "older", date: "2026-02-01T00:00:00Z")
@@ -183,15 +268,13 @@ struct ProjectReferenceLibraryTests {
         ).write(to: pack)
         let lowLevel = ReferenceAssetReceipt(
             slug: build.slug, name: build.name, role: .reference, conceptType: "generic",
-            referenceMegapixels: 0.65, refModResolution: 704, refModMasked: true,
-            refModBackgroundRetention: 0.8,
+            referenceMegapixels: 0.65,
             sources: [
-                .init(filename: "portrait.png", kind: .image, masked: true),
+                .init(filename: "portrait.png", kind: .image),
                 .init(filename: "clip.mp4", kind: .video),
             ],
             artifacts: [
                 .init(kind: "refpack_visual", path: "pack.safetensors", entryKinds: [.video]),
-                .init(kind: "refmod", path: "mod.safetensors"),
             ]
         )
         let receiptURL = build.buildDirectory.appendingPathComponent("receipt.json")
@@ -200,17 +283,13 @@ struct ProjectReferenceLibraryTests {
         let row = ReferenceLibraryEntry(asset: asset, in: directory)
         let restoration = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
         #expect(restoration.config.referenceMegapixels == 0.65)
-        #expect(restoration.config.refModResolution == 704 && restoration.config.backgroundRetention == 0.8)
         #expect(restoration.config.videoFramePolicy == .trimTail)
-        #expect(restoration.config.useMasksForRefMod && restoration.maskCount == 1)
-        #expect(restoration.missingSettings == ["RefMod max tokens"])
+        #expect(restoration.missingSettings.isEmpty)
 
         var portable = lowLevel
-        portable.refModMaxTokens = 8192
         portable.videoFramePolicy = .padFinalFrame
         try JSONEncoder().encode(portable).write(to: receiptURL)
         let recovered = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
-        #expect(recovered.config.refModMaxTokens == 8192)
         #expect(recovered.config.videoFramePolicy == .padFinalFrame)
         #expect(recovered.missingSettings.isEmpty)
     }
@@ -318,23 +397,23 @@ struct ProjectReferenceLibraryTests {
         #expect(Array(UnsafeBufferPointer(start: pixels + 4, count: 3)) == [255, 255, 255])
         #expect(Array(UnsafeBufferPointer(start: pixels + 8, count: 3)) == [255, 255, 255])
     }
+}
 
-    private func expectUploadedManifest(
+private extension ProjectReferenceLibraryTests {
+    func expectUploadedManifest(
         from agent: FakeReferenceAssetAgent, matching request: ReferenceAssetBuildRequest
     ) async throws {
         let uploads = await agent.uploads
         let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
         #expect(manifest.trigger == request.trigger && manifest.slug == request.slug)
+        #expect(manifest.formats == ["refpack"])
         #expect(manifest.referenceMegapixels == request.config.referenceMegapixels)
-        #expect(manifest.refModResolution == request.config.refModResolution)
-        #expect(manifest.refModMaxTokens == request.config.refModMaxTokens)
         #expect(manifest.videoFramePolicy == request.config.videoFramePolicy)
-        #expect(manifest.refModBackgroundRetention == request.config.backgroundRetention)
-        #expect(manifest.sources.first?.maskFilename == "m0001.png")
+        #expect(manifest.sources.first?.maskFilename == nil)
     }
 
-    private func writeOwnedBuild(
+    func writeOwnedBuild(
         in directory: URL, concept: Concept, config: ConceptReferenceConfig, picture: URL, image: Data
     ) throws -> BuiltReferenceAsset {
         let initial = try writeBuild(in: directory, id: "concept-build", date: "2026-01-01T00:00:00Z")
@@ -344,24 +423,19 @@ struct ProjectReferenceLibraryTests {
                 kind: "refpack_visual", path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
                 sha256: sha256(artifact)
             ),
-            .init(
-                kind: "refmod", path: "mod.safetensors", tokens: 1, sizeBytes: artifact.count,
-                sha256: sha256(artifact)
-            ),
         ]
         let originalReceipt = ReferenceAssetReceipt(
             slug: "violet", name: "Violet", trigger: concept.trigger, role: .character, conceptType: "identity",
-            referenceMegapixels: config.referenceMegapixels, refModResolution: config.refModResolution,
-            refModMasked: true, refModBackgroundRetention: config.backgroundRetention,
+            description: config.referenceDescription,
+            referenceMegapixels: config.referenceMegapixels, videoFramePolicy: config.videoFramePolicy,
             sources: [.init(
-                filename: "s0001.png", originalName: picture.lastPathComponent, kind: .image, masked: true,
+                filename: "s0001.png", originalName: picture.lastPathComponent, kind: .image,
                 sha256: sha256(image)
             )],
             artifacts: artifacts, createdAt: "2026-01-01T00:00:00Z"
         )
         try JSONEncoder().encode(originalReceipt)
             .write(to: initial.buildDirectory.appendingPathComponent("receipt.json"))
-        try artifact.write(to: initial.buildDirectory.appendingPathComponent("mod.safetensors"))
         return BuiltReferenceAsset(
             buildID: "concept-build", slug: "violet", trigger: concept.trigger,
             relativeDirectory: ReferenceAssetPaths.relativeBuildDirectory(slug: "violet", buildID: "concept-build"),
@@ -369,7 +443,7 @@ struct ProjectReferenceLibraryTests {
         )
     }
 
-    @MainActor private func buildSession(
+    @MainActor func buildSession(
         project: StudioProject, preferences: UserDefaults, outputs: [String: Data], slug: String
     ) async throws -> (StudioSession, FakeReferenceAssetAgent) {
         let session = makeTestSession(preferences: preferences)
@@ -384,7 +458,7 @@ struct ProjectReferenceLibraryTests {
         return (session, agent)
     }
 
-    private func mask(_ values: [UInt8]) throws -> CGImage {
+    func mask(_ values: [UInt8]) throws -> CGImage {
         let provider = try #require(CGDataProvider(data: Data(values) as CFData))
         return try #require(CGImage(
             width: values.count, height: 1, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: values.count,
@@ -393,7 +467,7 @@ struct ProjectReferenceLibraryTests {
         ))
     }
 
-    private func writeBuild(in project: URL, id: String?, date: String) throws -> ReferenceAssetRecord {
+    func writeBuild(in project: URL, id: String?, date: String) throws -> ReferenceAssetRecord {
         let slugFolder = ReferenceAssetPaths.rootFolder(in: project).appendingPathComponent("violet", isDirectory: true)
         let directory = id.map { slugFolder.appendingPathComponent($0, isDirectory: true) } ?? slugFolder
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

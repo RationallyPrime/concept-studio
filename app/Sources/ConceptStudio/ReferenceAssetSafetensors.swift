@@ -9,6 +9,7 @@ struct SceneBundleEntryInput: Equatable, Sendable {
     var sourceFile: String?
     var slug: String?
     var description = ""
+    var contentDigest: String?
 }
 
 struct SceneReferenceGroupMap: Codable, Equatable, Sendable, Identifiable {
@@ -100,23 +101,30 @@ enum ReferenceAssetSafetensors {
             + "contains dialogue or music, or RefPacks will inject 'No dialogue.' and 'No music is requested.'"
 
     static func bundleInputs(
-        for assets: [ReferenceAssetRecord]
+        for assets: [ReferenceAssetRecord],
+        descriptions: [String: String] = [:]
     ) -> [SceneBundleEntryInput] {
         var result: [SceneBundleEntryInput] = []
         for asset in assets {
+            let override = descriptions[asset.slug]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let description = override.isEmpty ? asset.receipt.description : override
             if let visualURL = asset.artifactURL(for: .refpackVisual) {
+                let digest = asset.artifact(for: .refpackVisual)?.sha256.trimmingCharacters(in: .whitespacesAndNewlines)
                 result.append(SceneBundleEntryInput(
                     fileURL: visualURL, role: asset.receipt.role,
-                    sourceFile: "\(asset.slug).safetensors", slug: asset.slug, description: asset.receipt.description
+                    sourceFile: "\(asset.slug).safetensors", slug: asset.slug, description: description,
+                    contentDigest: digest?.isEmpty == false ? digest?.lowercased() : nil
                 ))
             }
             if let audioURL = asset.artifactURL(for: .refpackAudio) {
+                let digest = asset.artifact(for: .refpackAudio)?.sha256.trimmingCharacters(in: .whitespacesAndNewlines)
                 result.append(SceneBundleEntryInput(
                     fileURL: audioURL,
                     role: .audio,
                     sourceFile: "\(asset.slug)-audio.safetensors",
                     slug: asset.slug,
-                    description: asset.receipt.description
+                    description: description,
+                    contentDigest: digest?.isEmpty == false ? digest?.lowercased() : nil
                 ))
             }
         }
@@ -138,8 +146,16 @@ enum ReferenceAssetSafetensors {
         return assembled.map
     }
 
+    /// Builds the post-bundle tag and token map from safetensors headers alone without loading tensor payloads.
     static func previewSceneMap(entries: [SceneBundleEntryInput], bundleName: String) throws -> SceneReferenceMap {
-        try buildBundle(entries: entries, bundleName: bundleName).map
+        guard !entries.isEmpty else {
+            throw StudioError.message("Select at least one RefPack before creating a scene bundle.")
+        }
+        let (loaded, dropped) = try loadAndDeduplicateHeaders(entries)
+        try Task.checkCancellation()
+        let assigned = assignIdentifiers(loaded)
+        let family = combinedTargetFamily(for: assigned)
+        return buildReferenceMap(assigned: assigned, family: family, bundleName: bundleName, dropped: dropped)
     }
 
     static func visualTokens(forLatentShape shape: [Int]) -> Int {
@@ -160,7 +176,8 @@ enum ReferenceAssetSafetensors {
 private extension ReferenceAssetSafetensors {
     struct LoadedPack {
         let input: SceneBundleEntryInput
-        let file: SafetensorsFile
+        let file: SafetensorsFile?
+        let tensorShapes: [String: [Int]]
         let name: String
         let target: String
         let sourceTarget: String
@@ -215,21 +232,55 @@ private extension ReferenceAssetSafetensors {
                 dropped += 1
                 continue
             }
-            let pack = try parseRefPack(file: SafetensorsFile.read(from: rawData), input: input)
-            if let required = input.role.requiredMediaKind, !pack.entryKinds.allSatisfy({ $0 == required }) {
-                throw StudioError.message(
-                    "Role ‘\(input.role.rawValue)’ requires \(required.rawValue) references, "
-                        + "but \(input.fileURL.lastPathComponent) contains incompatible entries."
-                )
-            }
+            let file = try SafetensorsFile.read(from: rawData)
+            let pack = try parseRefPack(
+                metadata: file.metadata, tensorShapes: file.tensors.mapValues(\.shape), file: file, input: input
+            )
+            try validateRoleCompatibility(pack)
             loaded.append(pack)
         }
         return (loaded, dropped)
     }
 
-    static func parseRefPack(file: SafetensorsFile, input: SceneBundleEntryInput) throws -> LoadedPack {
+    static func loadAndDeduplicateHeaders(_ entries: [SceneBundleEntryInput]) throws -> ([LoadedPack], Int) {
+        var seenKeys = Set<String>()
+        var loaded: [LoadedPack] = []
+        var dropped = 0
+        for input in entries {
+            try Task.checkCancellation()
+            let key = input.contentDigest.map { "sha256:\($0)" }
+                ?? "path:\(input.fileURL.standardizedFileURL.resolvingSymlinksInPath().path)"
+            if !seenKeys.insert(key).inserted {
+                dropped += 1
+                continue
+            }
+            let header = try SafetensorsHeader.read(at: input.fileURL)
+            let pack = try parseRefPack(
+                metadata: header.metadata, tensorShapes: header.tensorShapes, file: nil, input: input
+            )
+            try validateRoleCompatibility(pack)
+            loaded.append(pack)
+        }
+        return (loaded, dropped)
+    }
+
+    static func validateRoleCompatibility(_ pack: LoadedPack) throws {
+        if let required = pack.input.role.requiredMediaKind, !pack.entryKinds.allSatisfy({ $0 == required }) {
+            throw StudioError.message(
+                "Role ‘\(pack.input.role.rawValue)’ requires \(required.rawValue) references, "
+                    + "but \(pack.input.fileURL.lastPathComponent) contains incompatible entries."
+            )
+        }
+    }
+
+    static func parseRefPack(
+        metadata: [String: String],
+        tensorShapes: [String: [Int]],
+        file: SafetensorsFile?,
+        input: SceneBundleEntryInput
+    ) throws -> LoadedPack {
         let fileName = input.fileURL.lastPathComponent
-        guard let rawManifest = file.metadata[refPackMetaKey],
+        guard let rawManifest = metadata[refPackMetaKey],
               let manifest = try JSONValue(parsing: rawManifest).objectValue,
               manifest["format"]?.stringValue == refPackFormat,
               manifest["version"]?.intValue == refPackVersion,
@@ -247,12 +298,12 @@ private extension ReferenceAssetSafetensors {
                   let kind = RefPackMediaKind(rawValue: kindRaw) else {
                 throw StudioError.message("\(fileName) contains an unsupported entry kind.")
             }
-            try validateEntryTensors(object, kind: kind, file: file, fileName: fileName)
+            try validateEntryTensors(object, kind: kind, tensorShapes: tensorShapes, fileName: fileName)
             entryObjects.append(object)
             kinds.append(kind)
         }
         return LoadedPack(
-            input: input, file: file, name: name, target: target,
+            input: input, file: file, tensorShapes: tensorShapes, name: name, target: target,
             sourceTarget: manifest["source_target"]?.stringValue ?? target,
             encoderClass: manifest["encoder_class"]?.stringValue ?? "unspecified",
             entries: entryObjects, entryKinds: kinds
@@ -260,19 +311,19 @@ private extension ReferenceAssetSafetensors {
     }
 
     static func validateEntryTensors(
-        _ entry: JSONObject, kind: RefPackMediaKind, file: SafetensorsFile, fileName: String
+        _ entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]], fileName: String
     ) throws {
         if kind == .audio {
-            guard let key = entry["audio_latent_key"]?.stringValue, file.tensors[key]?.shape.count == 4 else {
+            guard let key = entry["audio_latent_key"]?.stringValue, tensorShapes[key]?.count == 4 else {
                 throw StudioError.message("\(fileName) has an audio entry without a valid 4D audio_latent tensor.")
             }
             return
         }
         guard let latentKey = entry["latent_key"]?.stringValue,
-              let latent = file.tensors[latentKey], (4 ... 5).contains(latent.shape.count), latent.shape.first == 1,
+              let latentShape = tensorShapes[latentKey], (4 ... 5).contains(latentShape.count), latentShape.first == 1,
               let visionKey = entry["vision_key"]?.stringValue,
-              let vision = file.tensors[visionKey], vision.shape.count == 4, vision.shape.last == 3,
-              kind != .image || vision.shape.first == 1 else {
+              let visionShape = tensorShapes[visionKey], visionShape.count == 4, visionShape.last == 3,
+              kind != .image || visionShape.first == 1 else {
             throw StudioError.message("\(fileName) is missing valid \(kind.rawValue) latent or vision tensors.")
         }
     }
@@ -305,7 +356,7 @@ private extension ReferenceAssetSafetensors {
                 var record = JSONObject(originalEntry.pairs.filter { !keyFieldNames.contains($0.key) })
                 for field in tensorFields {
                     guard let oldKey = originalEntry[field + "_key"]?.stringValue,
-                          let tensor = group.pack.file.tensors[oldKey] else { continue }
+                          let tensor = group.pack.file?.tensors[oldKey] else { continue }
                     let newKey = "groups.\(group.index).entries.\(ei).\(field)"
                     outputTensors[newKey] = tensor
                     record[field + "_key"] = .string(newKey)
@@ -322,6 +373,8 @@ private extension ReferenceAssetSafetensors {
                 "source_file": .string(group.pack.input.sourceFile ?? group.pack.input.fileURL.lastPathComponent),
                 "target": .string(group.pack.target),
             ]
+            let trimmedDescription = group.pack.input.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDescription.isEmpty { obj["description"] = .string(trimmedDescription) }
             if let subjectID = group.number.subjectID { obj["subject_id"] = .int(subjectID) }
             return .object(obj)
         }
@@ -349,7 +402,7 @@ private extension ReferenceAssetSafetensors {
             let mediaTags = group.number.tags
             var groupTokens = 0
             for (entry, kind) in zip(group.pack.entries, group.pack.entryKinds) {
-                let tokens = entryTokenCount(entry: entry, kind: kind, file: group.pack.file)
+                let tokens = entryTokenCount(entry: entry, kind: kind, tensorShapes: group.pack.tensorShapes)
                 groupTokens += tokens
                 if kind == .audio { audioTokens += tokens } else { visualTokens += tokens }
             }
@@ -372,12 +425,12 @@ private extension ReferenceAssetSafetensors {
         )
     }
 
-    static func entryTokenCount(entry: JSONObject, kind: RefPackMediaKind, file: SafetensorsFile) -> Int {
+    static func entryTokenCount(entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]]) -> Int {
         if kind == .audio {
-            return entry["audio_latent_key"]?.stringValue.flatMap { file.tensors[$0]?.shape }
+            return entry["audio_latent_key"]?.stringValue.flatMap { tensorShapes[$0] }
                 .map(audioTokens(forLatentShape:)) ?? 0
         }
-        return entry["latent_key"]?.stringValue.flatMap { file.tensors[$0]?.shape }
+        return entry["latent_key"]?.stringValue.flatMap { tensorShapes[$0] }
             .map(visualTokens(forLatentShape:)) ?? 0
     }
 

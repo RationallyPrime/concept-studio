@@ -40,65 +40,48 @@ extension ShotPlan {
 }
 
 extension ProductionProject {
-    /// Planning entity bindings identify participants. The production route decides which of them
-    /// actually own a picture socket, contribute words, or condition the model with a named build.
+    /// Planning entity bindings identify participants. Each RefPack route contributes its exact
+    /// post-bundle native tags and captioner-written RefPack text automatically.
     func renderContext(scene: PrevisScene, shot: Shot, plan: ShotPlan) throws
         -> (scene: PrevisScene, references: ShotReferenceMap?) {
         guard let index = scene.shots.firstIndex(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a shot in this scene.")
         }
         var copy = scene
-        let referenceSlugs = Set(plan.routes.filter { $0.method == .reference }.map(\.slug))
-        for index in copy.entities.indices {
-            if let slug = copy.entities[index].referenceAssetSlug, !referenceSlugs.contains(slug) {
-                copy.entities[index].referenceAssetSlug = nil
+        let refPackSlugs = Set(plan.routes.filter { $0.method == .refpack }.map(\.slug))
+        for entityIndex in copy.entities.indices {
+            if let slug = copy.entities[entityIndex].referenceAssetSlug, !refPackSlugs.contains(slug) {
+                copy.entities[entityIndex].referenceAssetSlug = nil
             }
         }
-        copy.shots[index].referenceAssetSlugs.removeAll { !referenceSlugs.contains($0) }
-        var numbering = ReferenceGroupNumbering()
-        var groups: [ShotReferenceMap.Group] = []
-        var descriptions: [String] = []
-        for route in plan.routes {
-            guard let asset = assets.first(where: { $0.slug == route.slug }) else { continue }
-            switch route.method {
-            case .text: descriptions.append(route.description)
-            case .adapter: break
-            case .reference:
-                if let path = route.setPath {
-                    let set = try referenceSet(at: path)
-                    for member in set.groups {
-                        let number = numbering.next(role: member.role, entries: member.entryKinds)
-                        groups.append(ShotReferenceMap.Group(
-                            slug: asset.slug, name: member.name, role: member.role, roleID: number.roleID,
-                            subjectID: number.subjectID, subjectTag: number.subjectID.map { "<Subject \($0)>" },
-                            tags: number.tags, mediaKinds: member.entryKinds, description: member.name
-                        ))
-                    }
-                } else if let build = route.buildID {
-                    guard let record = referenceBuilds(slug: route.slug).first(where: {
-                        $0.buildDirectory.lastPathComponent == build
-                    }) else { throw StudioError.message("Restore \(asset.name)'s selected RefMod build \(build).") }
-                    // A RefMod patches the model. Only pictures occupy native picture-tag positions.
-                    descriptions.append(record.description)
-                } else if route.pictureID != nil {
-                    let number = numbering.next(role: asset.role, entries: [.image])
-                    groups.append(ShotReferenceMap.Group(
-                        slug: asset.slug, name: asset.name, role: asset.role,
-                        roleID: number.roleID, subjectID: number.subjectID,
-                        subjectTag: number.subjectID.map { "<Subject \($0)>" }, tags: number.tags,
-                        mediaKinds: [.image], description: asset.description,
-                        entityIDs: scene.entities.filter { $0.referenceAssetSlug == asset.slug }.map(\.id)
-                    ))
-                }
-            }
+        copy.shots[index].referenceAssetSlugs.removeAll { !refPackSlugs.contains($0) }
+
+        let selection = try resolvedRefPackSelection(for: plan.routes)
+        guard !selection.records.isEmpty else { return (copy, nil) }
+
+        let bundleMap = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "shot")
+        let groups: [ShotReferenceMap.Group] = bundleMap.groups.map { group in
+            let slug = group.slug ?? group.name
+            let assetName = assets.first { $0.slug == slug }?.name ?? group.name
+            return ShotReferenceMap.Group(
+                slug: slug,
+                name: assetName,
+                role: group.role,
+                roleID: group.roleID,
+                subjectID: group.subjectID,
+                subjectTag: group.subjectID.map { "<Subject \($0)>" },
+                tags: group.mediaTags,
+                mediaKinds: group.entryKinds,
+                description: group.description,
+                entityIDs: scene.entities.filter { $0.referenceAssetSlug == slug }.map(\.id)
+            )
         }
-        copy.shots[index].notes.description = ([shot.notes.description] + descriptions)
-            .filter { !$0.isEmpty }.joined(separator: "\n")
-        let map = groups.isEmpty ? nil : ShotReferenceMap(
+        let allKinds = groups.flatMap(\.mediaKinds)
+        let map = ShotReferenceMap(
             groups: groups,
-            pictureCount: numbering.mediaCounts[.image] ?? 0,
-            videoCount: numbering.mediaCounts[.video] ?? 0,
-            audioCount: numbering.mediaCounts[.audio] ?? 0,
+            pictureCount: allKinds.count { $0 == .image },
+            videoCount: allKinds.count { $0 == .video },
+            audioCount: allKinds.count { $0 == .audio },
             allowRawPromptRequired: true
         )
         return (copy, map)
@@ -106,7 +89,7 @@ extension ProductionProject {
 }
 
 /// The shot plan owns the relationship. Resolve its words against the very same numbered
-/// groups as the submitted picture sockets and RefPacks, after all routes have been numbered.
+/// RefPack groups as the auto-bundled `.references.safetensors` set.
 struct ShotWardrobe {
     let outfitSlug: String
     let sentence: String
@@ -126,19 +109,17 @@ extension ProductionProject {
                   let character = assets.first(where: { $0.slug == wearer }),
                   let outfit = assets.first(where: { $0.slug == route.slug }) else { return nil }
             let tag = group(for: character)?.subjectTag
-            // Freeform Shot text has no subject definitions. Refer to its cast by name.
-            let who = tag.flatMap { definitions.contains($0) ? $0 : nil } ?? character.name
-            if route.method == .reference, let tags = group(for: outfit)?.tags, !tags.isEmpty {
+            let who = tag.flatMap { definitions.isEmpty || definitions.contains($0) ? $0 : nil } ?? character.name
+            if route.method == .refpack, let tags = group(for: outfit)?.tags, !tags.isEmpty {
                 return ShotWardrobe(
                     outfitSlug: route.slug,
                     sentence: ShotPromptCompiler.outfitReference(tags: tags, wearer: who),
                     unassignedSentence: ShotPromptCompiler.outfitReference(tags: tags)
                 )
             }
-            let detail = route.method == .text ? ": " + route.description : "."
             return ShotWardrobe(
                 outfitSlug: route.slug,
-                sentence: "\(who) wears \(outfit.name)" + detail,
+                sentence: "\(who) wears \(outfit.name).",
                 unassignedSentence: nil
             )
         }

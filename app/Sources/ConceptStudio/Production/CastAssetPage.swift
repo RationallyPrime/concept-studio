@@ -26,6 +26,9 @@ struct CastAssetPage: View {
     @State private var movies: [SceneID: [ShotID: URL]] = [:]
     @State private var routes: [ShotRoute] = []
     @State private var progress = ""
+    @State private var refPackText = ""
+    @State private var writingText = false
+    @State private var textError = ""
     @State private var buildEntry: ReferenceLibraryEntry?
     /// Bumped when the build sheet closes: restoring source media changes the files the entry is derived
     /// from without changing the build record.
@@ -45,26 +48,15 @@ struct CastAssetPage: View {
                     Text(assetSubtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top, spacing: 24) {
+                    refPackSection.frame(maxWidth: .infinity, alignment: .leading)
                     adapterSection.frame(maxWidth: .infinity, alignment: .leading)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("When it isn't the adapter").font(.headline)
-                        Divider()
-                        Text("A shot can bring \(asset.name) in through a reference picture or build.")
-                        if asset.requiresCut {
-                            Text("Cut pictures onto plain white so the original background stays out of the scene.")
-                        }
-                    }.font(.callout).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                refPackTextSection
                 pictures
                 usedIn
-                DisclosureGroup("Reference build and asset settings") {
+                DisclosureGroup("Asset settings") {
                     if asset.adapterID != nil { adapterPicker }
-                    if !asset.description.isEmpty {
-                        Text("Description for shots").font(.headline)
-                        Text(asset.description)
-                    }
-                    referenceBuild
-                    Button("Edit asset…") { editing = true }
+                    Button("Rename asset…") { editing = true }
                 }
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -79,6 +71,12 @@ struct CastAssetPage: View {
             buildEntry = await Task.detached(priority: .userInitiated) { [build, directory = project.directory] in
                 build.map { ReferenceLibraryEntry(asset: $0, in: directory) }
             }.value
+        }
+        .onChange(of: asset.description, initial: true) { _, newValue in
+            refPackText = newValue.isEmpty ? (build?.description ?? "") : newValue
+        }
+        .onChange(of: build?.description) { _, newValue in
+            if refPackText.isEmpty, let newValue, !newValue.isEmpty { refPackText = newValue }
         }
         .task(id: asset.adapterID) { await loadAdapter() }
         .task(id: project.scenes) { loadUsage() }
@@ -170,14 +168,20 @@ struct CastAssetPage: View {
     private var pictures: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Reference pictures").font(.headline)
+                Text("RefPack source pictures").font(.headline)
                 Text("· \(asset.pictures.count) of them" + (buildEntry.map {
-                    " · \($0.refModTokens) RefMod tokens"
+                    " · \($0.refPackTokens) RefPack tokens"
                 } ?? "")).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if asset.role.defaultMediaKind == .image {
                     CastLink("Add pictures") { addPictures() }
                 }
+            }
+            if asset.requiresCut {
+                Text(
+                    "Cut pictures onto plain white before building the RefPack so original backdrops stay out of shots."
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
             if !asset.pictures.isEmpty {
                 LazyVGrid(
@@ -197,38 +201,82 @@ struct CastAssetPage: View {
             } else if let source = buildEntry?.previewURL {
                 PrintPanel(padding: 6) {
                     PhotoView(url: source, fill: false).frame(height: 128)
-                    Text("Build preview").font(.caption)
+                    Text("RefPack preview").font(.caption)
                 }.frame(maxWidth: 220)
             }
         }
     }
 
-    private var referenceBuild: some View {
-        StudioSection(title: "Reference build") {
-            if let buildEntry {
-                Text("RefPack \(buildEntry.refPackTokens) tokens · RefMod \(buildEntry.refModTokens) tokens")
-                    .monospacedDigit()
+    private var refPackSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("RefPack").font(.headline)
+            Divider()
+            if let buildEntry, buildEntry.hasRefPack {
+                Text("Built · \(buildEntry.refPackTokens) tokens")
+                    .font(.callout).monospacedDigit()
                 if let request = buildEntry.rebuildRequest {
-                    Button("Rebuild with saved source media") {
+                    Button("Rebuild RefPack") {
+                        var updated = request
+                        let trimmed = refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            updated.config.referenceDescription = trimmed
+                            updated.config.descriptionAuthoredByCaptioner = true
+                        }
                         session.buildReferenceAsset(
-                            request, in: project.directory, onProgress: { progress = $0 },
+                            updated, in: project.directory, onProgress: { progress = $0 },
                             onSuccess: { _ in progress = ""; refresh() },
                             onFailure: { progress = ""; session.errorMessage = $0 },
                             onCancelled: { progress = "" }
                         )
                     }.disabled(session.busy || session.gpu.referenceAssetUnavailableReason != nil)
                 } else {
-                    Text("The build is missing source media. Add its original files to rebuild.")
-                    Button("Restore missing source media…") { buildAction = .restore }
+                    Text("Source media is missing. Restore its original files to rebuild.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Button("Restore source media…") { buildAction = .restore }
                 }
+            } else {
+                Text("Build a RefPack to reuse \(asset.name) across shots.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
-            Button(buildEntry == nil ? "Prepare reference build…" : "Prepare new reference build…") {
+            Button(buildEntry?.hasRefPack == true ? "Build new RefPack…" : "Build RefPack…") {
                 buildAction = .prepare
             }.disabled(session.busy)
             if !progress.isEmpty { ProgressView(progress) }
             if let rate = session.gpu.referenceAssetHourlyRate {
-                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).").font(.caption)
+                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var refPackTextSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("RefPack text").font(.headline)
+                Text("Reused automatically whenever this RefPack is attached to a shot.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            TextField(
+                "Leave empty to write from scratch with the captioner, or add notes to rewrite",
+                text: $refPackText,
+                axis: .vertical
+            )
+            .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
+            HStack(spacing: 10) {
+                let isBlank = refPackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
+                Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
+                    rewriteRefPackText()
+                }
+                .disabled(writingText || session.busy || !hasMedia)
+                if refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    != asset.description.trimmingCharacters(in: .whitespacesAndNewlines) {
+                    Button("Save text") { saveRefPackText(refPackText) }
+                        .disabled(writingText)
+                }
+                if writingText { ProgressView().controlSize(.small) }
+            }
+            if !textError.isEmpty { StudioNotice(textError, symbol: "exclamationmark.triangle") }
         }
     }
 
@@ -240,7 +288,7 @@ struct CastAssetPage: View {
         let name = asset.kindLabel.lowercased()
         let kind = (name.first.map { "aeiou".contains($0) } == true ? "an " : "a ") + name
         let count = usedScenes.reduce(0) { $0 + asset.usedShots(in: $1).count }
-        let means = Set(routes.map(\.method.rawValue)).sorted().map { $0 == "text" ? "text" : "the " + $0 }
+        let means = Set(routes.map(\.method.title)).sorted().map { "the " + $0 }
         return kind + " · in \(count) \(count == 1 ? "shot" : "shots") across "
             + "\(usedScenes.count) \(usedScenes.count == 1 ? "scene" : "scenes")"
             + (means.isEmpty ? "" : " · enters shots through " + means.joined(separator: " and "))
@@ -299,25 +347,70 @@ struct CastAssetPage: View {
             return .init(title: "Add pictures", context: asset.name, detail: detail) { addPictures() }
         }
         return .init(
-            title: buildEntry == nil ? "Prepare reference…" : "Prepare new build…",
+            title: buildEntry == nil ? "Build RefPack…" : "Build new RefPack…",
             context: asset.name,
             detail: detail,
             disabled: session.busy
         ) { buildAction = .prepare }
     }
+}
 
-    private func reconnect(_ id: UUID) {
+private extension CastAssetPage {
+    var captionerMedia: (visuals: [URL], audio: URL?) {
+        let pictures = asset.pictures.compactMap { try? $0.source(in: project.directory) }
+        let visuals = pictures.isEmpty
+            ? (buildEntry?.rebuildRequest?.visualInputs.map(\.fileURL) ?? [])
+            : pictures
+        return (visuals, buildEntry?.rebuildRequest?.audioInput?.fileURL)
+    }
+
+    func rewriteRefPackText() {
+        textError = ""
+        writingText = true
+        let media = captionerMedia
+        session.writeRefPackDescription(
+            name: asset.name,
+            role: asset.role,
+            userNotes: refPackText,
+            sampleURLs: media.visuals,
+            audioURL: media.audio,
+            apply: { written in
+                writingText = false
+                refPackText = written
+                saveRefPackText(written)
+            },
+            onFailure: { error in
+                writingText = false
+                textError = error
+            },
+            onCancelled: { writingText = false }
+        )
+    }
+
+    func saveRefPackText(_ text: String) {
+        guard var current = session.production, current.id == project.id else { return }
+        var updated = asset
+        updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try current.storeAsset(updated)
+            session.production = current
+        } catch {
+            textError = StudioSession.describe(error)
+        }
+    }
+
+    func reconnect(_ id: UUID) {
         if let folder = ProjectAccess.chooseFolder(prompt: "Link adapter") { session.relinkAdapter(id, to: folder) }
     }
 
-    private func addPictures() {
+    func addPictures() {
         pictureFiles = ProjectAccess.chooseImages()
         guard !pictureFiles.isEmpty else { return }
         reviewingExisting = false
         if asset.requiresCut { reviewing = true } else { savePictures(cuts: [:]) }
     }
 
-    private func savePictures(cuts: [URL: URL]) {
+    func savePictures(cuts: [URL: URL]) {
         guard var current = session.production, current.id == project.id else { return }
         do {
             if reviewingExisting {
@@ -329,7 +422,7 @@ struct CastAssetPage: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    private func link(_ id: UUID?) {
+    func link(_ id: UUID?) {
         guard var current = session.production, current.id == project.id else { return }
         var linked = asset
         linked.adapterID = id
@@ -339,7 +432,7 @@ struct CastAssetPage: View {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    private func loadAdapter() async {
+    func loadAdapter() async {
         training = nil
         adapterSummary = nil
         guard let id = asset.adapterID, let folder = try? session.adapterLibrary.resolve(id) else { return }
@@ -350,7 +443,7 @@ struct CastAssetPage: View {
         if !Task.isCancelled { adapterSummary = summary }
     }
 
-    private func loadUsage() {
+    func loadUsage() {
         var selectedRoutes: [ShotRoute] = []
         var thumbnails: [SceneID: [ShotID: URL]] = [:]
         for scene in usedScenes {
@@ -397,11 +490,8 @@ private struct CastPicturePrint: View {
                             Text(picture.name).font(.headline)
                             Text(picture.approvedCut == nil ? "Original picture" : "Approved on white")
                             if let estimate {
-                                Text(
-                                    "Estimated RefPack \(estimate.refPackTokens) · "
-                                        + "RefMod \(estimate.refModTokens) tokens"
-                                )
-                                .font(.caption).monospacedDigit()
+                                Text("Estimated RefPack \(estimate.refPackTokens) tokens")
+                                    .font(.caption).monospacedDigit()
                             }
                             if !note.isEmpty { Text(note) }
                         }.padding(12).frame(width: 240, alignment: .leading)

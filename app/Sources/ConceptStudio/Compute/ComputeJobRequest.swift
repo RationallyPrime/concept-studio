@@ -69,7 +69,8 @@ extension ComputeJobRequest {
                 trigger: request.trigger,
                 config: request.config,
                 visualInputs: request.visualInputs.map(relocate),
-                audioInput: request.audioInput.map(relocate)
+                audioInput: request.audioInput.map(relocate),
+                priorAssetDescription: request.priorAssetDescription
             ))
         case let .upscale(inputs, model, target, output):
             return try .upscale(

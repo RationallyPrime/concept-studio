@@ -1,4 +1,5 @@
 import Foundation
+import ShotsMedia
 
 // MARK: - Wire Contract (podagent build-reference-asset)
 
@@ -25,10 +26,10 @@ struct ReferenceAssetManifest: Codable, Equatable, Sendable {
     var description = ""
     let formats: [String]
     let referenceMegapixels: Double
-    let refModResolution: Int
-    let refModMaxTokens: Int
+    var refModResolution = H3ReferenceBudget.shared.refmodResolution
+    var refModMaxTokens = H3ReferenceBudget.shared.refmodMaxTokens
     var refModBudgetPolicy: RefModBudgetPolicy = .error
-    let refModBackgroundRetention: Double
+    var refModBackgroundRetention = 0.0
     let videoFramePolicy: RefPackVideoFramePolicy
     let sources: [ReferenceAssetManifestSource]
 
@@ -164,7 +165,7 @@ struct ReferenceAssetReceipt: Equatable, Sendable {
     var videoVAEFile: String?
     var audioVAEFile: String?
     var referenceMegapixels = ConceptReferenceConfig.defaultReferenceMegapixels
-    var refModResolution = ConceptReferenceConfig.defaultRefModResolution
+    var refModResolution = H3ReferenceBudget.shared.refmodResolution
     var refModMaxTokens: Int?
     var videoFramePolicy: RefPackVideoFramePolicy?
     var refModMasked = false
@@ -219,7 +220,7 @@ extension ReferenceAssetReceipt: Codable {
         referenceMegapixels = try box.decodeIfPresent(Double.self, forKey: .referenceMegapixels)
             ?? ConceptReferenceConfig.defaultReferenceMegapixels
         refModResolution = try box.decodeIfPresent(Int.self, forKey: .refModResolution)
-            ?? ConceptReferenceConfig.defaultRefModResolution
+            ?? H3ReferenceBudget.shared.refmodResolution
         refModMaxTokens = try box.decodeIfPresent(Int.self, forKey: .refModMaxTokens)
         videoFramePolicy = try box.decodeIfPresent(RefPackVideoFramePolicy.self, forKey: .videoFramePolicy)
         refModMasked = try box.decodeIfPresent(Bool.self, forKey: .refModMasked) ?? false

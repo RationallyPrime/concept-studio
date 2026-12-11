@@ -24,13 +24,13 @@ struct ShotOutfitAssignmentTests {
         let keeperIndex = try #require(plan.routes.firstIndex { $0.slug == keeper.slug })
         let cloakIndex = try #require(plan.routes.firstIndex { $0.slug == cloak.slug })
         plan.routes[keeperIndex].method = .adapter
-        plan.routes[cloakIndex].method = .reference
+        plan.routes[cloakIndex].method = .refpack
         plan.assignOutfit(cloak.slug, to: keeper.slug, assets: project.assets)
         #expect(plan.outfit(wornBy: keeper.slug) == cloak.slug)
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
         #expect(reopened == plan)
-        #expect(reopened.routes[cloakIndex].method == .reference && reopened.routes[keeperIndex].method == .adapter)
+        #expect(reopened.routes[cloakIndex].method == .refpack && reopened.routes[keeperIndex].method == .adapter)
 
         plan.assignOutfit(hat.slug, to: keeper.slug, assets: project.assets)
         plan.assignOutfit(key.slug, to: keeper.slug, assets: project.assets)
@@ -47,31 +47,32 @@ struct ShotOutfitAssignmentTests {
         #expect(plan.routes.allSatisfy { $0.wornBy == nil })
     }
 
-    @MainActor @Test func versionThreeTextOutfitRetainsTheExactSubmittedPromptAfterMigration() async throws {
+    @MainActor @Test func refPackOutfitAutoBundlesAndReusesRefPackDescriptionWithoutUserAction() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        let coat = project.newAsset(name: "Coat", role: .outfit)
+        var coat = project.newAsset(name: "Coat", role: .outfit)
+        coat.description = "A long dark wool coat with brass buttons."
         try project.storeAsset(coat)
-        let scene = try project.createScene(named: "Hall")
+        let build = try writeTestRefPackBuild(
+            in: root, slug: coat.slug, name: coat.name, role: .outfit, description: coat.description
+        )
+        var scene = try project.createScene(named: "Hall")
+        scene.shots[0].referenceAssetSlugs = [coat.slug]
         let shot = scene.shots[0]
-        let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let legacy = """
-        {"version":3,"writtenShot":"The keeper waits.","branches":["manualPrompts"],"controls":{},
-        "routes":[{"slug":"\(coat.slug)","method":"text","description":"A long wool coat.","strength":1}]}
-        """
-        let url = folder.appendingPathComponent("plan.json")
-        try Data(legacy.utf8).write(to: url)
-        let plan = try project.plan(sceneID: scene.id, shot: shot)
-        #expect(plan.version == ShotPlan.currentVersion)
-        #expect(plan.routes.count == 1 && plan.routes.first?.wornBy == nil)
+        var plan = try project.plan(sceneID: scene.id, shot: shot)
+        plan.writtenShot = "The keeper waits."
+        plan.branches.insert(.manualPrompts)
+        #expect(plan.routes.first?.method == .refpack
+            && plan.routes.first?.buildID == build.buildDirectory.lastPathComponent)
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
         let take = try await project.freezeTake(scene: scene, shot: shot, plan: reopened, catalog: .bundled()) { _ in
             throw CancellationError()
         }
         #expect(take.request.reviewedPrompt == "The keeper waits.")
-        #expect(take.request.beats.map(\.text) == ["A long wool coat.\nThe keeper waits."])
+        #expect(take.request.beats.map(\.text) == ["The keeper waits."])
+        #expect(take.request.controls["35.reference_sections"]?.stringValue?
+            .contains("A long dark wool coat with brass buttons.") == true)
     }
 }

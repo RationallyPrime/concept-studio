@@ -174,6 +174,8 @@ public struct ChatGPTModelClient: ModelClient {
                     guard let prepareVideo else { throw MediaInput.unsupportedVideo() }
                     content += try await prepareVideo(data, mediaType)
                     try Task.checkCancellation()
+                } else if case .audio = part {
+                    throw MediaInput.unsupportedAudio()
                 } else {
                     content.append(part)
                 }

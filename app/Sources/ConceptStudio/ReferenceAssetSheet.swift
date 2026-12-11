@@ -11,7 +11,6 @@ struct ReferenceAssetSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var config: ConceptReferenceConfig
-    @State private var validMasks: [String: URL] = [:]
     @State private var videoInfos: [String: VideoInfo] = [:]
     @State private var faceAngles: [String: FaceAngleBucket] = [:]
     @State private var audioAudit: AudioReferenceAudit?
@@ -61,10 +60,8 @@ struct ReferenceAssetSheet: View {
                     if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
                 }
                 Divider()
-                ReferenceBuildOptions(
-                    config: $config, maskCount: validMasks.count, canRestoreMasks: (restoration?.maskCount ?? 0) > 0
-                )
-                .disabled(building)
+                ReferenceBuildOptions(config: $config)
+                    .disabled(building)
                 if let notice = restoration?.settingsNotice { StudioNotice(notice) }
                 if let latestBuilt {
                     Divider()
@@ -82,14 +79,16 @@ struct ReferenceAssetSheet: View {
             config.selectedMediaNames = ConceptReferenceConfig.compatibleMediaNames(
                 config.selectedMediaNames, for: newRole
             )
+            config.descriptionAuthoredByCaptioner = false
         }
+        .onChange(of: config.selectedMediaNames) { _, _ in config.descriptionAuthoredByCaptioner = false }
+        .onChange(of: config.voiceClipRelativePath) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
             let inputs = selectedImages.map { image in
                 ReferenceAssetBuildInput(
                     sampleID: image.id,
                     fileURL: image.url,
-                    kind: .image,
-                    maskURL: validMasks[image.id]
+                    kind: .image
                 )
             }
             CharacterCutReview(inputs: inputs, onFinish: { startBuild($0) })
@@ -102,7 +101,6 @@ struct ReferenceAssetSheet: View {
         budgetSummary: ReferenceBudgetSummary,
         hasValidVoiceClip: Bool
     ) -> String? {
-        guard !config.requestedFormats.isEmpty else { return "Enable RefPack or v5 RefMod to build." }
         if let relative = config.voiceClipRelativePath, !relative.isEmpty, !hasValidVoiceClip {
             return "The saved audio clip is missing or outside this project. Choose an audio clip again or remove it."
         }
@@ -116,11 +114,7 @@ struct ReferenceAssetSheet: View {
                     + "\(config.role.displayName) role."
             }
         }
-        if config.includeRefMod, budgetSummary.exceedsRefModCeiling {
-            return "RefMod estimate (\(budgetSummary.refModTotalTokens) tok) exceeds the "
-                + "\(config.refModMaxTokens)-token ceiling. Remove samples, lower RefMod resolution, "
-                + "raise the ceiling, or turn off v5 RefMod."
-        }
+        _ = budgetSummary
         return nil
     }
 
@@ -171,21 +165,18 @@ struct ReferenceAssetSheet: View {
                 )
                 return ReferenceTokenCalculator.estimateVideo(
                     width: width, height: height, frameCount: frames, fps: fps,
-                    referenceMegapixels: config.referenceMegapixels,
-                    refModResolution: config.refModResolution, policy: config.videoFramePolicy
+                    referenceMegapixels: config.referenceMegapixels, policy: config.videoFramePolicy
                 )
             }
             let width = analysis?.width ?? 0, height = analysis?.height ?? 0
             guard width > 0, height > 0 else { return nil }
             return ReferenceTokenCalculator.estimateStill(
-                width: width, height: height,
-                referenceMegapixels: config.referenceMegapixels, refModResolution: config.refModResolution
+                width: width, height: height, referenceMegapixels: config.referenceMegapixels
             )
         }
         return ReferenceTokenCalculator.budgetSummary(
             estimates: estimates,
-            audioDurationSeconds: audioAudit?.durationSeconds,
-            refModCeiling: config.refModMaxTokens
+            audioDurationSeconds: audioAudit?.durationSeconds
         )
     }
 
@@ -198,11 +189,7 @@ struct ReferenceAssetSheet: View {
     }
 
     private var validationError: String? {
-        if config.includeRefMod, config.useMasksForRefMod, let restoration,
-           selectedImages.count(where: { validMasks[$0.id] != nil }) < restoration.maskCount {
-            return "Select images with the original RefMod masks, or turn masks off in Export formats."
-        }
-        return Self.validationMessage(
+        Self.validationMessage(
             for: config,
             selectedMediaNames: selectedImages.map(\.id),
             budgetSummary: budgetSummary,
@@ -219,17 +206,18 @@ private extension ReferenceAssetSheet {
                 Text(concept.trigger).font(InstantPrint.display(size: 20)).tracking(1.2)
             }
             Text(
-                "Start a project reference from these Concept photos. Building uses your cloud GPU."
+                "Build a reusable RefPack from these Concept photos. Building uses your cloud GPU."
             )
             .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
-            StudioTermsHelp(terms: [.safetensors, .mask, .sface, .cloudGPU])
+            StudioTermsHelp(terms: [.safetensors, .sface, .cloudGPU])
         }
     }
 
     var roleAndDescriptionSection: some View {
         StudioSection(
-            title: "Role and prompt hint",
-            subtitle: "Choose how ComfyUI RefPacks and MiniMax H3 identify this reference."
+            title: "Role and RefPack text",
+            subtitle: "Leave notes blank to have the captioner write the RefPack text from scratch on build, or "
+                + "add notes for it to rewrite. Reused automatically wherever this RefPack is used."
         ) {
             Picker("RefPack role", selection: $config.role) {
                 ForEach(RefPackRole.conceptPickerCases) { role in Text(role.title).tag(role) }
@@ -237,18 +225,29 @@ private extension ReferenceAssetSheet {
             Text(config.role.guidance)
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("RefMod concept type: \(config.role.refModConceptType)")
-                .font(.caption).foregroundStyle(StudioStyle.supportingText)
             TextField(
-                "Short invariant description used as prompt_hint (e.g. visual traits, build, materials)",
-                text: $config.referenceDescription,
+                "Optional notes for the captioner (blank writes from scratch from the selected photos)",
+                text: Binding(
+                    get: { config.referenceDescription },
+                    set: { newValue in
+                        guard newValue != config.referenceDescription else { return }
+                        config.referenceDescription = newValue
+                        config.descriptionAuthoredByCaptioner = false
+                    }
+                ),
                 axis: .vertical
             )
             .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
-            .accessibilityLabel("Reference description")
+            .accessibilityLabel("RefPack text notes")
             HStack(spacing: 10) {
-                Button("Draft with AI", systemImage: "sparkles") { draftDescription() }
-                    .disabled(draftingDescription || building || session.busy)
+                let hasMedia = !selectedImages.isEmpty || !filteredImages.isEmpty
+                    || config.voiceClipRelativePath != nil
+                Button(
+                    config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "Write with captioner" : "Rewrite with captioner",
+                    systemImage: "sparkles"
+                ) { draftDescription() }
+                    .disabled(draftingDescription || building || session.busy || !hasMedia)
                 if draftingDescription {
                     ProgressView().controlSize(.small)
                     Button("Cancel") { activeDraftTask?.cancel(); session.cancel() }
@@ -262,8 +261,8 @@ private extension ReferenceAssetSheet {
     var voiceClipSection: some View {
         StudioSection(
             title: config.role == .audio ? "Audio reference clip" : "Optional voice reference clip",
-            subtitle: "Copied into the project's reference-assets/audio folder. "
-                + "Exported as a companion RefPack audio file and v5 RefMod audio member."
+            subtitle: "Copied into the project's reference-assets/audio folder and exported as a companion RefPack "
+                + "audio file."
         ) {
             HStack(spacing: 10) {
                 Button("Choose audio clip…", systemImage: "waveform") { chooseVoiceClip() }
@@ -318,8 +317,7 @@ private extension ReferenceAssetSheet {
                             selected: config.selectedMediaNames.contains(image.id),
                             analysis: session.analyses[image.id],
                             angle: faceAngles[image.id],
-                            isSoloMatch: soloMatchIDs.contains(image.id),
-                            hasMask: validMasks[image.id] != nil
+                            isSoloMatch: soloMatchIDs.contains(image.id)
                         ) { toggleSample(image.id) }
                     }
                 }
@@ -330,15 +328,8 @@ private extension ReferenceAssetSheet {
     var curationToolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                if config.includeRefPack {
-                    let label = "RefPack \(budgetSummary.refPackTotalTokens) / \(budgetSummary.h3Ceiling) tok"
-                    PrintStateChip(state: budgetSummary.exceedsH3Ceiling ? .attention(label) : .other(label))
-                }
-                if config.includeRefMod {
-                    let cap = config.refModMaxTokens > 0 ? " / \(config.refModMaxTokens)" : ""
-                    let label = "RefMod \(budgetSummary.refModTotalTokens)\(cap) tok"
-                    PrintStateChip(state: budgetSummary.exceedsRefModCeiling ? .attention(label) : .other(label))
-                }
+                let label = "RefPack \(budgetSummary.refPackTotalTokens) / \(budgetSummary.h3Ceiling) tok"
+                PrintStateChip(state: budgetSummary.exceedsH3Ceiling ? .attention(label) : .other(label))
                 Spacer()
                 Button("Clear") { config.selectedMediaNames = [] }
             }
@@ -351,15 +342,12 @@ private extension ReferenceAssetSheet {
                     Task { await auditFaceAngles() }
                 }
                 .disabled(auditingAngles || filteredImages.isEmpty)
-                if !validMasks.isEmpty {
-                    PrintStateChip(state: .other("\(validMasks.count) masks ready (RefMod only)"))
-                }
             }
         }
     }
 
     func builtSummarySection(_ built: BuiltReferenceAsset) -> some View {
-        StudioSection(title: "Latest built asset") {
+        StudioSection(title: "Latest built RefPack") {
             PrintPanel(padding: 12) {
                 HStack(spacing: 12) {
                     if let project = session.project, let preview = built.previewURL(in: project.directory) {
@@ -370,11 +358,8 @@ private extension ReferenceAssetSheet {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(built.slug) · \(built.receipt.role.displayName)")
                             .font(.headline).foregroundStyle(InstantPrint.ink)
-                        Text(
-                            "RefPack: \(built.totalRefPackTokens) tok · RefMod: \(built.totalRefModTokens) tok · "
-                                + "\(built.receipt.artifacts.count) file(s)"
-                        )
-                        .font(.callout).monospacedDigit().foregroundStyle(InstantPrint.inkSecondary)
+                        Text("RefPack: \(built.totalRefPackTokens) tok · \(built.receipt.artifacts.count) file(s)")
+                            .font(.callout).monospacedDigit().foregroundStyle(InstantPrint.inkSecondary)
                     }
                     Spacer()
                 }
@@ -444,9 +429,6 @@ private extension ReferenceAssetSheet {
 
     func loadInitialAuditData() async {
         guard let project = session.project else { return }
-        validMasks = await Task.detached(priority: .userInitiated) {
-            ReferenceMaskAudit.validMasks(for: project.images, in: project.directory)
-        }.value
         refreshAudioAudit()
         for image in project.images where Sources.isVideo(Sources.suffix(of: image.id)) {
             if let info = try? await MediaEditor.videoInfo(url: image.url) { videoInfos[image.id] = info }
@@ -487,13 +469,18 @@ private extension ReferenceAssetSheet {
     func draftDescription() {
         draftingDescription = true
         buildError = ""
-        let urls = (selectedImages.isEmpty ? Array(filteredImages.prefix(4)) : selectedImages).map(\.url)
+        let urls = config.role == .audio
+            ? []
+            : (selectedImages.isEmpty ? Array(filteredImages.prefix(4)) : selectedImages).map(\.url)
+        let audioURL = session.project.flatMap { config.voiceClipURL(in: $0.directory) }
         let reset: @MainActor () -> Void = { draftingDescription = false; activeDraftTask = nil }
         activeDraftTask = session.draftReferenceDescription(
-            concept: concept, role: config.role, sampleURLs: urls,
+            concept: concept, role: config.role, sampleURLs: urls, audioURL: audioURL,
+            userNotes: config.referenceDescription,
             apply: { drafted in
                 reset()
                 config.referenceDescription = drafted
+                config.descriptionAuthoredByCaptioner = true
                 session.saveReferenceConfig(config, for: concept.trigger)
             },
             onFailure: { reset(); buildError = $0 }, onCancelled: reset
@@ -501,12 +488,6 @@ private extension ReferenceAssetSheet {
     }
 
     func startBuild(_ cuts: ApprovedCharacterCuts? = nil) {
-        if config.includeRefMod, config.useMasksForRefMod, let restoration,
-           selectedImages.count(where: { validMasks[$0.id] != nil && cuts?.files[$0.url] == nil }) < restoration
-               .maskCount {
-            buildError = "Keep the original for masked images, or turn RefMod masks off in Export formats."
-            return
-        }
         session.saveReferenceConfig(config, for: concept.trigger)
         building = true
         buildError = ""

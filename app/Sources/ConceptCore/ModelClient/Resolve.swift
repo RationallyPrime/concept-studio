@@ -146,7 +146,7 @@ public extension Endpoints {
         case .openrouter:
             return OpenAICompatibleClient(
                 baseURL: OpenAICompatibleClient.openRouterBaseURL, apiKey: apiKey, model: spec.model,
-                transport: transport, reasoningDialect: .openRouter, acceptsVideo: true
+                transport: transport, reasoningDialect: .openRouter, acceptsVideo: true, acceptsAudio: true
             )
         case .vercel:
             return OpenAICompatibleClient(
@@ -159,7 +159,8 @@ public extension Endpoints {
                 throw ConfigurationError("kind vllm needs base_url")
             }
             return OpenAICompatibleClient(
-                baseURL: base, apiKey: apiKey, model: spec.model, transport: transport, acceptsVideo: true
+                baseURL: base, apiKey: apiKey, model: spec.model, transport: transport,
+                acceptsVideo: true, acceptsAudio: true
             )
         case .anthropic:
             return AnthropicClient(apiKey: apiKey ?? "", model: spec.model, transport: transport)
