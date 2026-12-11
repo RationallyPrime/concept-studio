@@ -26,7 +26,7 @@ import runpy
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +34,9 @@ SCRIPTS = Path(__file__).resolve().parent
 VAE_REPO = os.environ.get("H3_VAE_REPO", "RationallyPrime/MiniMax-H3-VAE")
 VAE_REVISION = os.environ.get("H3_VAE_REVISION", "main")
 VAE_ROOT = "models/h3-bf16-quality"  # where h3_recipe.download_vaes looks first
-# Runpod caps a job's request at 10 MB; the result is held to the same size so it can always be returned.
-MAX_RESULT_BYTES = int(os.environ.get("REFPACK_MAX_RESULT_BYTES", str(9 * 1024 * 1024)))
+# A built pack (tens of MB) is far past the 10 MB /run result cap, so it streams back. Runpod caps one
+# streamed item at 1 MB; 512 KiB of bytes is about 700 KB of base64 plus its JSON envelope.
+CHUNK_BYTES = int(os.environ.get("REFPACK_CHUNK_BYTES", str(512 * 1024)))
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 _loaded_vaes: dict[str, Any] = {}  # "video" / "audio" -> a VAE already on the GPU
@@ -131,30 +132,27 @@ def stage_job(job_input: Any, run_dir: Path) -> None:
     (run_dir / "output").mkdir()
 
 
-def collect_output(run_dir: Path) -> list[dict[str, Any]]:
-    """Every file the build wrote, with its size, sha256 and base64 bytes."""
+def stream_output(run_dir: Path) -> Iterator[dict[str, Any]]:
+    """Every file the build wrote, as base64 chunks; the closing item lists each file's size and SHA-256."""
     output = run_dir / "output"
-    files: list[dict[str, Any]] = []
-    total = 0
-    for path in sorted(p for p in output.rglob("*") if p.is_file()):
-        data = path.read_bytes()
-        total += len(data)
-        files.append(
-            {
-                "path": path.relative_to(output).as_posix(),
-                "size": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "data": base64.b64encode(data).decode("ascii"),
-            }
-        )
-    if not any(item["path"] == "receipt.json" for item in files):
+    paths = sorted(p for p in output.rglob("*") if p.is_file())
+    if not any(p.relative_to(output).as_posix() == "receipt.json" for p in paths):
         raise RuntimeError("The build wrote no receipt.json.")
-    if total * 4 // 3 > MAX_RESULT_BYTES:
-        raise ValueError(
-            f"The built pack is {total / 1e6:.1f} MB, too large to return from a serverless job. "
-            "Build it on a rented GPU instead."
-        )
-    return files
+    listed = []
+    for path in paths:
+        data = path.read_bytes()
+        name = path.relative_to(output).as_posix()
+        chunks = max(1, -(-len(data) // CHUNK_BYTES))
+        for index in range(chunks):
+            piece = data[index * CHUNK_BYTES : (index + 1) * CHUNK_BYTES]
+            yield {
+                "path": name,
+                "chunk": index,
+                "chunks": chunks,
+                "data": base64.b64encode(piece).decode("ascii"),
+            }
+        listed.append({"path": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+    yield {"files": listed}
 
 
 def gpu_stats() -> dict[str, Any]:
@@ -172,26 +170,28 @@ def gpu_stats() -> dict[str, Any]:
 
 def handler(
     job: dict[str, Any], *, build: Callable[..., Any] | None = None, vae_files=None
-) -> dict[str, Any]:
+) -> Iterator[dict[str, Any]]:
+    """Streams the built files back (see stream_output), then the build's stats; a refusal is one error item."""
     builder = runpy.run_path(str(SCRIPTS / "build_reference_asset.py"))
     build = build or builder["build_reference_asset"]
     with tempfile.TemporaryDirectory(prefix="refpack-") as scratch:
         root = Path(scratch)
         run_dir = root / "run"
         workspace = root / "workspace"
+        started = time.monotonic()
+        warm = bool(_loaded_vaes)
         try:
-            started = time.monotonic()
-            warm = bool(_loaded_vaes)
             stage_job(job.get("input"), run_dir)
             link_cached_vaes(workspace, cached_vae_files() if vae_files is None else vae_files)
             build(run_dir, workspace=workspace, vae_factory=remembered_vaes(builder["load_vaes"]))
-            files = collect_output(run_dir)
-            stats = {"seconds": round(time.monotonic() - started, 2), "warm": warm, **gpu_stats()}
-            say(f"built in {stats}")
-            return {"files": files, "stats": stats}
         except ValueError as error:
             say(f"refused: {error}")
-            return {"error": str(error)}
+            yield {"error": str(error)}
+            return
+        stats = {"seconds": round(time.monotonic() - started, 2), "warm": warm, **gpu_stats()}
+        say(f"built in {stats}")
+        yield from stream_output(run_dir)
+        yield {"stats": stats}
 
 
 def check() -> int:
@@ -212,7 +212,8 @@ def main(argv: list[str]) -> int:
         return check()
     import runpod  # ty: ignore  # runpod is only in the worker image
 
-    runpod.serverless.start({"handler": handler})
+    # The stream is the result; aggregating it would hit the 10 MB result cap again.
+    runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
     return 0
 
 

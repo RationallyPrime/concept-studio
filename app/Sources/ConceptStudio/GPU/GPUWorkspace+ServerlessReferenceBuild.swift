@@ -106,12 +106,12 @@ extension GPUWorkspace {
         if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
         progress("Sending \(files.count) reference \(files.count == 1 ? "file" : "files") to Runpod…")
         let job = try await client.submit(input, to: endpoint)
-        let output = try await withTaskCancellationHandler {
+        let items = try await withTaskCancellationHandler {
             try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
         } onCancel: {
             Task { try? await client.cancel(job, on: endpoint) }
         }
-        let built = try Self.decodedServerlessOutputs(output)
+        let built = try Self.decodedServerlessOutputs(items)
         let outcome = try publishServerlessReferenceBuild(
             built, runID: runID, slug: request.slug, projectDirectory: projectDirectory
         )
@@ -123,66 +123,95 @@ extension GPUWorkspace {
     nonisolated static func serverlessJobInput(
         files: [StagedReferenceInput], manifest: ReferenceAssetManifest
     ) throws -> JSONObject {
-        var encoded = JSONObject()
+        // Sizes come from file metadata first, so an oversized clip is refused without reading it into memory.
         var total = 0
         for file in files {
-            let data = try Data(contentsOf: file.source)
-            total += (data.count + 2) / 3 * 4
-            guard total <= RunPodServerless.maxRequestBytes else {
-                throw StudioError.message(
-                    "These references are too large to build without a cloud GPU "
-                        + "(\(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)) and more). "
-                        + "Use fewer or smaller pictures or clips, or rent a cloud GPU and build there."
-                )
-            }
-            encoded[file.stagedName] = .string(data.base64EncodedString())
+            let size = try file.source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            total += (size + 2) / 3 * 4
+        }
+        guard total <= RunPodServerless.maxRequestBytes else {
+            throw StudioError.message(
+                "These references are too large to build without a cloud GPU "
+                    + "(\(ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)) encoded). "
+                    + "Use fewer or smaller pictures or clips, or rent a cloud GPU and build there."
+            )
+        }
+        var encoded = JSONObject()
+        for file in files {
+            encoded[file.stagedName] = try .string(Data(contentsOf: file.source).base64EncodedString())
         }
         let manifestData = try JSONEncoder().encode(manifest)
         return try ["manifest": JSONValue(parsing: manifestData), "files": .object(encoded)]
     }
 
+    /// Reads the worker's stream until the job ends. A built pack is tens of MB, past the 10 MB result cap,
+    /// so the worker streams it in chunks rather than returning it.
     @MainActor private static func awaitServerlessBuild(
         _ job: String, on endpoint: RunPodServerless.Endpoint, client: RunPodServerless,
         progress: @escaping @MainActor (String) -> Void
-    ) async throws -> JSONValue? {
+    ) async throws -> [JSONValue] {
         var announced: RunPodServerless.JobState?
+        var items: [JSONValue] = []
         while true {
-            let status = try await client.status(of: job, on: endpoint)
-            if status.state != announced {
-                announced = status.state
-                switch status.state {
+            let read = try await client.stream(of: job, on: endpoint)
+            items += read.items
+            if let error = items.lazy.compactMap({ $0.objectValue?["error"]?.stringValue }).first {
+                throw StudioError.message("The build was refused: \(error)")
+            }
+            if read.state != announced || !read.items.isEmpty {
+                announced = read.state
+                switch read.state {
                 case .queued: progress("Waiting for a serverless GPU on Runpod…")
-                case .running: progress("Building on Runpod serverless…")
+                case .running:
+                    let parts = items.count(where: { $0.objectValue?["chunk"] != nil })
+                    progress(parts == 0 ? "Building on Runpod serverless…" : "Receiving the RefPack (\(parts) parts)…")
                 default: break
                 }
             }
-            switch status.state {
+            switch read.state {
             case .completed:
-                if let error = status.error { throw StudioError.message("The build was refused: \(error)") }
-                return status.output
+                // A last read collects anything streamed after the read that saw the job finish.
+                items += try await client.stream(of: job, on: endpoint).items
+                return items
             case .failed:
-                throw StudioError.message("The serverless build failed: \(status.error ?? "no reason given").")
+                let status = try? await client.status(of: job, on: endpoint)
+                throw StudioError.message("The serverless build failed: \(status?.error ?? "no reason given").")
             case .timedOut:
                 throw StudioError.message("The serverless build ran past its time limit and was stopped.")
             case .cancelled:
                 throw CancellationError()
             case .queued, .running:
-                try await Task.sleep(for: .seconds(3))
+                if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             }
         }
     }
 
-    /// The returned files, each checked against the size and SHA-256 the worker reported for it.
-    nonisolated static func decodedServerlessOutputs(_ output: JSONValue?) throws -> [(file: RunFile, data: Data)] {
-        guard let items = output?.objectValue?["files"]?.arrayValue, !items.isEmpty else {
-            throw StudioError.message("The serverless build returned no files.")
-        }
-        return try items.map { item in
-            guard let object = item.objectValue, let path = object["path"]?.stringValue,
-                  let size = object["size"]?.intValue, let sha256 = object["sha256"]?.stringValue,
+    /// Reassembles the streamed chunks into files, each checked against the size and SHA-256 the worker listed.
+    nonisolated static func decodedServerlessOutputs(_ items: [JSONValue]) throws -> [(file: RunFile, data: Data)] {
+        var parts: [String: [Int: Data]] = [:]
+        var counts: [String: Int] = [:]
+        for item in items {
+            guard let object = item.objectValue, let index = object["chunk"]?.intValue else { continue }
+            guard let path = object["path"]?.stringValue, let count = object["chunks"]?.intValue,
                   let encoded = object["data"]?.stringValue, let data = Data(base64Encoded: encoded) else {
-                throw StudioError.message("The serverless build returned a malformed file entry.")
+                throw StudioError.message("The serverless build streamed a malformed part.")
             }
+            parts[path, default: [:]][index] = data
+            counts[path] = count
+        }
+        guard let listed = items.lazy.compactMap({ $0.objectValue?["files"]?.arrayValue }).first, !listed.isEmpty
+        else { throw StudioError.message("The serverless build finished without listing its files.") }
+        return try listed.map { entry in
+            guard let object = entry.objectValue, let path = object["path"]?.stringValue,
+                  let size = object["size"]?.intValue, let sha256 = object["sha256"]?.stringValue else {
+                throw StudioError.message("The serverless build listed a malformed file.")
+            }
+            let received = parts[path] ?? [:]
+            let count = counts[path] ?? 0
+            guard count > 0, received.count == count, (0 ..< count).allSatisfy({ received[$0] != nil }) else {
+                throw StudioError.message("Part of \(path) was lost on the way back. Build again.")
+            }
+            let data = (0 ..< count).reduce(into: Data()) { $0.append(received[$1]!) }
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             guard data.count == size, digest == sha256.lowercased() else {
                 throw StudioError.message("\(path) arrived damaged from the serverless build.")

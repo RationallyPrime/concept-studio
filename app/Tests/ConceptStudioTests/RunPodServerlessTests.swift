@@ -131,14 +131,27 @@ private actor RunPodWire: HTTPTransport {
         }
     }
 
-    private func workerOutput(_ files: [String: Data], corrupt: String? = nil) -> JSONValue {
-        .object(["files": .array(files.sorted { $0.key < $1.key }.map { path, data in
+    /// The worker's stream: each file in parts of `chunk` bytes, then the list of sizes and SHA-256 digests.
+    private func workerStream(_ files: [String: Data], chunk: Int = 4, corrupt: String? = nil, drop: Int? = nil)
+        -> [JSONValue] {
+        var items: [JSONValue] = []
+        for (path, data) in files.sorted(by: { $0.key < $1.key }) {
+            let count = max(1, (data.count + chunk - 1) / chunk)
+            for index in 0 ..< count where !(path != "receipt.json" && index == drop) {
+                let piece = data[(index * chunk) ..< min(data.count, (index + 1) * chunk)]
+                items.append(.object([
+                    "path": .string(path), "chunk": .int(index), "chunks": .int(count),
+                    "data": .string(Data(piece).base64EncodedString()),
+                ]))
+            }
+        }
+        items.append(.object(["files": .array(files.sorted { $0.key < $1.key }.map { path, data in
             .object([
                 "path": .string(path), "size": .int(data.count),
                 "sha256": .string(path == corrupt ? String(repeating: "0", count: 64) : sha256(data)),
-                "data": .string(data.base64EncodedString()),
             ])
-        })])
+        })]))
+        return items
     }
 
     private func builtPack() throws -> [String: Data] {
@@ -159,7 +172,7 @@ private actor RunPodWire: HTTPTransport {
     @Test func returnedFilesArePublishedAsOneBuildFolder() throws {
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: project) }
-        let built = try GPUWorkspace.decodedServerlessOutputs(workerOutput(builtPack()))
+        let built = try GPUWorkspace.decodedServerlessOutputs(workerStream(builtPack()))
         let outcome = try GPUWorkspace(demoMode: true).publishServerlessReferenceBuild(
             built, runID: "refasset-1", slug: "violet", projectDirectory: project
         )
@@ -172,10 +185,16 @@ private actor RunPodWire: HTTPTransport {
         #expect(siblings == ["refasset-1"])
     }
 
+    @Test func aLostPartIsRefused() throws {
+        #expect(throws: StudioError.self) {
+            try GPUWorkspace.decodedServerlessOutputs(workerStream(builtPack(), drop: 1))
+        }
+    }
+
     @Test func aFileDamagedInTransitIsRefused() throws {
         #expect(throws: StudioError.self) {
             try GPUWorkspace.decodedServerlessOutputs(
-                workerOutput(builtPack(), corrupt: "refpack/violet.safetensors")
+                workerStream(builtPack(), corrupt: "refpack/violet.safetensors")
             )
         }
     }

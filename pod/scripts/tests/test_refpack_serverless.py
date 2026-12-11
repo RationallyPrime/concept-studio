@@ -27,6 +27,23 @@ def job(files: dict[str, bytes], names: list[str] | None = None) -> dict:
     }
 
 
+def run(job_payload: dict, **kwargs) -> list[dict]:
+    return list(worker.handler(job_payload, **kwargs))
+
+
+def reassemble(items: list[dict]) -> dict[str, bytes]:
+    parts: dict[str, list[str]] = {}
+    for item in items:
+        if "chunk" in item:
+            parts.setdefault(item["path"], []).append(item["data"])
+    files = {path: b"".join(base64.b64decode(d) for d in data) for path, data in parts.items()}
+    listed = next(item["files"] for item in items if "files" in item)
+    for entry in listed:
+        data = files[entry["path"]]
+        assert len(data) == entry["size"] and hashlib.sha256(data).hexdigest() == entry["sha256"]
+    return files
+
+
 def fake_build(seen: dict):
     def build(run_dir: Path, *, workspace: Path, vae_factory) -> None:
         seen["manifest"] = json.loads((run_dir / "inputs/manifest.json").read_text())
@@ -44,18 +61,31 @@ def test_a_job_builds_from_its_inline_media_and_returns_every_output_file(tmp_pa
     cached = tmp_path / "cache-video.safetensors"
     cached.write_bytes(b"vae")
     seen: dict = {}
-    result = worker.handler(
+    items = run(
         job({"s0001.png": b"picture"}),
         build=fake_build(seen),
         vae_files={"vae/minimax_h3_video_vae_fp16.safetensors": cached},
     )
     assert seen["manifest"]["slug"] == "tairn" and seen["media"] == b"picture"
     assert seen["linked"] == ["models/h3-bf16-quality/vae/minimax_h3_video_vae_fp16.safetensors"]
-    files = {item["path"]: item for item in result["files"]}
+    files = reassemble(items)
     assert set(files) == {"receipt.json", "tairn.references.safetensors"}
-    pack = files["tairn.references.safetensors"]
-    assert base64.b64decode(pack["data"]) == b"pack"
-    assert pack["size"] == 4 and pack["sha256"] == hashlib.sha256(b"pack").hexdigest()
+    assert files["tairn.references.safetensors"] == b"pack"
+    assert "stats" in items[-1]
+
+
+def test_a_pack_larger_than_one_chunk_streams_in_pieces_under_runpods_item_cap(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "CHUNK_BYTES", 3)
+    pack = bytes(range(10))
+
+    def build(run_dir, *, workspace, vae_factory):
+        (run_dir / "output/receipt.json").write_text("{}")
+        (run_dir / "output/tairn.references.safetensors").write_bytes(pack)
+
+    items = run(job({"s0001.png": b"picture"}), build=build, vae_files={})
+    pieces = [i for i in items if i.get("path") == "tairn.references.safetensors"]
+    assert [i["chunk"] for i in pieces] == [0, 1, 2, 3] and {i["chunks"] for i in pieces} == {4}
+    assert reassemble(items)["tairn.references.safetensors"] == pack
 
 
 @pytest.mark.parametrize(
@@ -67,20 +97,13 @@ def test_a_job_builds_from_its_inline_media_and_returns_every_output_file(tmp_pa
     ],
 )
 def test_a_job_is_refused_when_its_files_and_manifest_disagree(files, names, message) -> None:
-    result = worker.handler(job(files, names), build=fake_build({}), vae_files={})
-    assert message in result["error"]
+    assert message in run(job(files, names), build=fake_build({}), vae_files={})[0]["error"]
 
 
 def test_bad_base64_is_refused() -> None:
     bad = job({"s0001.png": b"x"})
     bad["input"]["files"]["s0001.png"] = "not base64!"
-    assert "not valid base64" in worker.handler(bad, build=fake_build({}), vae_files={})["error"]
-
-
-def test_a_pack_too_large_to_return_is_refused(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(worker, "MAX_RESULT_BYTES", 10)
-    result = worker.handler(job({"s0001.png": b"picture"}), build=fake_build({}), vae_files={})
-    assert "too large to return" in result["error"]
+    assert "not valid base64" in run(bad, build=fake_build({}), vae_files={})[0]["error"]
 
 
 def test_a_warm_worker_loads_each_vae_once(tmp_path: Path) -> None:

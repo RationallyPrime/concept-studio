@@ -166,9 +166,22 @@ extension GPUWorkspace {
         guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
         else { throw CancellationError() }
         if !hasRunningPod, canBuildReferenceServerless {
-            return try await buildReferenceAssetServerless(
-                request, in: projectDirectory, runID: proposedRunID, record: record, progress: progress
-            )
+            // A queued build from Compute is settled here, so it leaves the queue whichever way the build ends.
+            let queued = computeJobs?.records.first {
+                $0.kind == .referenceBuild && $0.state == .waiting && $0.remoteID == proposedRunID
+            }?.id
+            do {
+                let outcome = try await buildReferenceAssetServerless(
+                    request, in: projectDirectory, runID: proposedRunID, record: record, progress: progress
+                )
+                try updateComputeJob(queued, .done, detail: outcome.relativeDirectory)
+                return outcome
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try? updateComputeJob(queued, .failed, detail: error.localizedDescription)
+                throw error
+            }
         }
         let job = try await beginComputeJob(
             .referenceBuild,

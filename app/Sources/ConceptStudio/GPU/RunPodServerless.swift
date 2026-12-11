@@ -171,6 +171,17 @@ struct RunPodServerless {
         return Job(state: state, output: root?["output"], error: error)
     }
 
+    /// The items the worker streamed since the last read, and the job's state.
+    func stream(of job: String, on endpoint: Endpoint) async throws -> (state: JobState, items: [JSONValue]) {
+        let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/stream/\(job)"))
+        let root = try JSONValue(parsing: reply.body).objectValue
+        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
+            throw StudioError.message("Runpod reported an unknown state for build job \(job).")
+        }
+        let items = root?["stream"]?.arrayValue?.compactMap { $0.objectValue?["output"] } ?? []
+        return (state, items)
+    }
+
     func cancel(_ job: String, on endpoint: Endpoint) async throws {
         _ = try await call(
             invoke.appendingPathComponent("\(endpoint.endpointID)/cancel/\(job)"),
