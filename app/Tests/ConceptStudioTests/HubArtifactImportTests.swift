@@ -147,6 +147,9 @@ struct HubArtifactImportTests {
 
         try Self.adapterBytes(width: 8).write(to: file)
         #expect(try HubImportedAdapter.inspect(file, metadata: []) == nil)
+        #expect(throws: StudioError.self) {
+            try HubImportedAdapter.inspect(file, metadata: [.object(["pipeline_tag": .string("text-to-image")])])
+        }
         #expect(try HubImportedAdapter.inspect(file, metadata: [
             .object(["model": .object(["model_kwargs": .object(["partition": .string("fl2va_pruned")])])]),
         ]) == .fl2va)

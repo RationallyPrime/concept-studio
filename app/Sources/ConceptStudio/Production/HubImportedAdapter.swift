@@ -34,14 +34,14 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
 
     static func inspect(_ file: URL, metadata: [JSONValue]) throws -> H3VideoVariant? {
         let header = try SafetensorsHeader.read(at: file)
-        try validateWeights(header)
         var evidence = metadata.flatMap(modelValues)
         evidence += modelValues(.object(JSONObject(header.metadata.map { ($0.key, .string($0.value)) })))
         let normalized = evidence.map { value in
             value.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
         }
         if normalized.contains(where: {
-            $0.replacingOccurrences(of: "_", with: "").contains("h3image") || $0 == "image" || $0 == "image_only"
+            $0.replacingOccurrences(of: "_", with: "").contains("h3image")
+                || ["image", "image_only", "text_to_image", "image_to_image"].contains($0)
         }) {
             throw StudioError.message("This adapter targets H3 Image. Choose an H3 video adapter.")
         }
@@ -52,6 +52,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
             throw StudioError
                 .message("The adapter's model metadata identifies a different model family. Choose H3 video.")
         }
+        try validateWeights(header)
         var variants = Set<H3VideoVariant>()
         for value in normalized + header.tensorNames.map({ $0.lowercased() }) {
             if value.contains("fl2va") { variants.insert(.fl2va) }
@@ -66,6 +67,7 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         let fields: Set = [
             "base_model", "base_model_name_or_path", "model_family", "model_type", "model_variant", "partition",
             "variant", "arch", "ss_base_model_version", "ss_sd_model_name", "modelspec.architecture", "name_or_path",
+            "pipeline_tag",
             "model_name", "checkpoint", "model", "target_model",
         ]
         return object.pairs.flatMap { key, child in
