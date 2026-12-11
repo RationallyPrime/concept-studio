@@ -185,11 +185,11 @@ final class CockpitPodRental {
             starting.connectOnReady = true
             try save(starting)
             pod = nil
-            do {
-                if let updated = try await provider.start(id: id) { try await confirm(updated, provider: provider) }
-            } catch {
+            let updated: RentedPod?
+            do { updated = try await provider.start(id: id) } catch where GPUWorkspace.hostHasNoFreeGPU(error) {
                 try await settleRefusedResume(of: receipt, id: id, provider: provider, error: error)
             }
+            if let updated { try await confirm(updated, provider: provider) }
         }
     }
 

@@ -19,17 +19,17 @@ extension CockpitPodRental {
         pod.status == "EXITED" || pod.status == "ERROR"
     }
 
-    /// RunPod refused the start, most often because the stopped pod's host machine has no GPU free. A pod that
-    /// still reads back stopped never started and bills nothing, so the rental returns to stopped instead of
-    /// waiting on a resume RunPod will not confirm.
+    /// RunPod rejected the start because the stopped pod's host machine has no GPU free: an explicit refusal, so
+    /// the start was not accepted. A pod that still reads back stopped bills nothing, and the rental returns to
+    /// stopped instead of waiting on a resume RunPod will not confirm. Transport failures and any other error keep
+    /// the resume unconfirmed, since RunPod may have accepted it.
     func settleRefusedResume(
         of stopped: Receipt, id: String, provider: RunPodProvider, error: any Error
-    ) async throws {
+    ) async throws -> Never {
         guard let current = try? await provider.cockpitPod(id: id), Self.retainsStoppedDisk(current) else {
             throw error
         }
         try save(stopped)
-        guard GPUWorkspace.hostHasNoFreeGPU(error) else { throw error }
         throw StudioError.message(
             "RunPod has no free GPU on this pod's machine, and a stopped pod can only start there. Try again "
                 + "later, or remove this pod (its output disk is deleted) and rent a new one."
