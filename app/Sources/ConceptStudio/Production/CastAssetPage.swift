@@ -10,7 +10,6 @@ struct CastAssetPage: View {
     let refresh: () -> Void
 
     @State private var editing = false
-    @State private var reviewing = false
     private enum BuildAction: String, Identifiable {
         case prepare, restore
         var id: Self {
@@ -24,9 +23,16 @@ struct CastAssetPage: View {
         let originalURL: URL
     }
 
+    /// The pictures a cut review opens with, fixed when it opens. A `sheet(isPresented:)` reading page state
+    /// could draw before that state was set and review picture 1 of 0.
+    private struct CutReview: Identifiable {
+        let id = UUID()
+        let files: [URL]
+        let existing: Bool
+    }
+
     @State private var buildAction: BuildAction?
-    @State private var pictureFiles: [URL] = []
-    @State private var reviewingExisting = false
+    @State private var cutReview: CutReview?
     @State private var recutTarget: PictureTarget?
     @State private var cropTarget: PictureTarget?
     @State private var pendingRecutAfterCropID: UUID?
@@ -70,13 +76,13 @@ struct CastAssetPage: View {
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $editing) { CastAssetEditor(session: session, asset: asset) { _ in } }
-        .sheet(isPresented: $reviewing) {
+        .sheet(item: $cutReview) { review in
             CharacterCutReview(
                 role: asset.role,
-                inputs: pictureFiles.map {
+                inputs: review.files.map {
                     ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
                 }
-            ) { cuts in savePictures(cuts: cuts.files) }
+            ) { cuts in savePictures(review.files, existing: review.existing, cuts: cuts.files) }
         }
         .sheet(item: $recutTarget) { target in
             CharacterCutReview(
@@ -368,10 +374,9 @@ struct CastAssetPage: View {
         if missing > 0 {
             return .init(title: "Cut onto white", context: asset.name, detail: detail) {
                 do {
-                    pictureFiles = try asset.picturesNeedingCut
+                    let files = try asset.picturesNeedingCut
                         .map { try $0.source(in: project.directory, useCut: false) }
-                    reviewingExisting = true
-                    reviewing = !pictureFiles.isEmpty
+                    if !files.isEmpty { cutReview = CutReview(files: files, existing: true) }
                 } catch { session.errorMessage = StudioSession.describe(error) }
             }
         }
@@ -445,19 +450,22 @@ private extension CastAssetPage {
     }
 
     func addPictures() {
-        pictureFiles = ProjectAccess.chooseImages()
-        guard !pictureFiles.isEmpty else { return }
-        reviewingExisting = false
-        if asset.requiresCut { reviewing = true } else { savePictures(cuts: [:]) }
+        let files = ProjectAccess.chooseImages()
+        guard !files.isEmpty else { return }
+        if asset.requiresCut {
+            cutReview = CutReview(files: files, existing: false)
+        } else {
+            savePictures(files, existing: false, cuts: [:])
+        }
     }
 
-    func savePictures(cuts: [URL: URL]) {
+    func savePictures(_ files: [URL], existing: Bool, cuts: [URL: URL]) {
         guard var current = session.production, current.id == project.id else { return }
         do {
-            if reviewingExisting {
+            if existing {
                 try current.approveCuts(cuts, for: asset.id)
             } else {
-                try current.addPictures(pictureFiles, cuts: cuts, to: asset.id)
+                try current.addPictures(files, cuts: cuts, to: asset.id)
             }
             session.production = current
         } catch { session.errorMessage = StudioSession.describe(error) }
