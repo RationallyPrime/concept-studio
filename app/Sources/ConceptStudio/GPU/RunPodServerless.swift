@@ -17,9 +17,11 @@ struct RunPodServerless {
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
     /// The commit the VAE files were uploaded in; the worker looks them up offline by it.
     static let vaeRevision = "435c0e192d36bd689a311f55bfb9092197d4e7bb"
-    /// Measured 2026-12-11: a 6-picture pack peaks at 6 GB and a 10 s clip at 13 GB, so a 4090 is plenty;
-    /// the 48 GB pool is the fallback when no 4090 is free. The worker's torch is CUDA 13.
-    static let gpuPools = "ADA_24,ADA_48_PRO"
+    /// Measured 2026-12-11: a 6-picture pack peaks at 6 GB and a 10 s clip at 13 GB, so any 24 GB card is
+    /// plenty. The cheapest pool goes first: 24 GB Ampere at $0.75/h, then the 4090 at $1.34/h, then 48 GB.
+    /// The L4 is left out of the Ampere pool: it built a 10 s clip 2.6× slower than a 4090, which ate most of
+    /// the price gap. The worker's torch is CUDA 13.
+    static let gpuPools = "AMPERE_24,-NVIDIA L4,ADA_24,ADA_48_PRO"
     static let minCudaVersion = "13.0"
     /// The hung-job guard: a build that runs past this is stopped by Runpod.
     static let executionTimeout: TimeInterval = 10 * 60
