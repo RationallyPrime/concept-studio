@@ -92,10 +92,10 @@ Each step ships on its own and leaves the app working.
 1. **Faces in training pictures.** Decided 2026-12-11: edits are allowed anywhere in the
    training set, with a warning that an edit can change a face a little and work against a
    likeness adapter.
-2. **Default model per job.** Nano Banana 3 is the cheaper one and takes many references;
-   GPT Image is the one with markup, transparent backgrounds and live previews. A default per
-   job (for example Nano Banana 3 for plates and extra views, GPT Image for markup edits and
-   cut-outs), or one default everywhere with a switch in the sheet?
+2. **Default model per job.** Decided 2026-12-11: the model is picked per job, mixing and
+   matching. Some users have only a Gemini key, some only an OpenAI key, some both, so each job
+   offers the models the user's keys reach, remembers the user's choice for that job, and never
+   requires a particular provider.
 3. **Marking made pictures.** Show a small mark on pictures that were made or edited by a model,
    or keep the receipt only?
 4. **The pod's GPT Image node.** Keep it for cockpit runs, or retire it once shot frames and
