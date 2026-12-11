@@ -58,7 +58,8 @@ struct ProjectReferenceEditor: View {
         }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
-        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil))
+        let hasUncutPictures = productionAsset?.picturesNeedingCut.isEmpty == false
+        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil || hasUncutPictures))
     }
 
     private var asset: ReferenceAssetRecord? {
@@ -87,6 +88,10 @@ struct ProjectReferenceEditor: View {
         return url.map { ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .audio) }
     }
 
+    private var inputsNeedingCut: [ReferenceAssetBuildInput] {
+        visualInputs.filter { $0.kind == .image && $0.originalURL == nil }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -108,7 +113,7 @@ struct ProjectReferenceEditor: View {
         .onChange(of: media) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .onChange(of: companionAudio) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
-            CharacterCutReview(inputs: visualInputs) { submit($0) }
+            CharacterCutReview(role: config.role, inputs: inputsNeedingCut) { submit($0) }
         }
     }
 
@@ -119,12 +124,13 @@ struct ProjectReferenceEditor: View {
                 ForEach(roles) { role in Text(role.title).tag(role) }
             }
             .disabled(asset != nil || productionAsset != nil)
-            .onChange(of: config.role) { _, _ in
+            .onChange(of: config.role) { _, newRole in
                 media = []
                 companionAudio = nil
+                cutOntoWhite = newRole.supportsWhiteCut
                 config.descriptionAuthoredByCaptioner = false
             }
-            Text(config.role.guidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(config.role.prepGuidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -140,7 +146,10 @@ struct ProjectReferenceEditor: View {
                         .accessibilityLabel("Remove \(url.lastPathComponent)")
                 }
             }
-            if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
+            if config.role.supportsWhiteCut, media.isEmpty || !inputsNeedingCut.isEmpty {
+                CharacterCutToggle(role: config.role, isOn: $cutOntoWhite)
+            }
+            RefPackVisualPrepBanner(role: config.role, urls: visualInputs.map(\.fileURL), showGuidance: false)
             if entry?.hasCompanionAudio == true {
                 HStack {
                     Button("Choose Companion Audio…", systemImage: "waveform") {
@@ -154,6 +163,15 @@ struct ProjectReferenceEditor: View {
                 }
                 Text("This build includes companion audio. Add its source clip to keep audio when rebuilding.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
+            if let audioURL = audioInput?.fileURL {
+                RefPackAudioPrepBar(audioURL: audioURL, disabled: building) { trimmedURL in
+                    if config.role == .audio {
+                        media = [trimmedURL]
+                    } else {
+                        companionAudio = trimmedURL
+                    }
+                }
             }
         }
     }
@@ -209,7 +227,11 @@ struct ProjectReferenceEditor: View {
                 .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(asset == nil ? "Build RefPack on GPU Pod" : "Save Source Media") {
-                    if config.role == .character, cutOntoWhite { reviewingCuts = true } else { submit() }
+                    if config.role.supportsWhiteCut, cutOntoWhite, !inputsNeedingCut.isEmpty {
+                        reviewingCuts = true
+                    } else {
+                        submit()
+                    }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
@@ -238,10 +260,14 @@ struct ProjectReferenceEditor: View {
         }
         let urls = chooseFiles(suffixes: suffixes, multiple: config.role != .audio)
         guard !urls.isEmpty else { return }
+        let hadUncut = !inputsNeedingCut.isEmpty
         if config.role == .audio {
             media = urls
         } else {
             media += urls.filter { !media.contains($0) }
+        }
+        if config.role.supportsWhiteCut, !hadUncut, !inputsNeedingCut.isEmpty {
+            cutOntoWhite = true
         }
     }
 

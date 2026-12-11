@@ -59,16 +59,18 @@ struct ApprovedCharacterCuts: Sendable {
 }
 
 struct CharacterCutToggle: View {
+    var role: RefPackRole = .character
     @Binding var isOn: Bool
 
     var body: some View {
-        Toggle("Cut character pictures onto white on this Mac", isOn: $isOn)
+        Toggle("Cut \(role.cutTargetNoun) pictures onto white on this Mac", isOn: $isOn)
         Text("Review each cutout next to its original before the build.")
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
     }
 }
 
 struct CharacterCutReview: View {
+    var role: RefPackRole = .character
     let inputs: [ReferenceAssetBuildInput]
     let onFinish: (ApprovedCharacterCuts) -> Void
 
@@ -81,7 +83,7 @@ struct CharacterCutReview: View {
     var body: some View {
         let input = inputs[index]
         VStack(alignment: .leading, spacing: 16) {
-            Text("Review character cutout \(index + 1) of \(inputs.count)")
+            Text("Review \(role.cutTargetNoun) cutout \(index + 1) of \(inputs.count)")
                 .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Text(input.sampleID).foregroundStyle(StudioStyle.supportingText)
             HStack(alignment: .top, spacing: 16) {

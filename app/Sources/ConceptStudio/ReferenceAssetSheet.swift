@@ -57,7 +57,9 @@ struct ReferenceAssetSheet: View {
                 if config.role != .audio {
                     Divider()
                     curationSection
-                    if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
+                    if config.role.supportsWhiteCut {
+                        CharacterCutToggle(role: config.role, isOn: $cutOntoWhite)
+                    }
                 }
                 Divider()
                 ReferenceBuildOptions(config: $config)
@@ -84,14 +86,7 @@ struct ReferenceAssetSheet: View {
         .onChange(of: config.selectedMediaNames) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .onChange(of: config.voiceClipRelativePath) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
-            let inputs = selectedImages.map { image in
-                ReferenceAssetBuildInput(
-                    sampleID: image.id,
-                    fileURL: image.url,
-                    kind: .image
-                )
-            }
-            CharacterCutReview(inputs: inputs, onFinish: { startBuild($0) })
+            CharacterCutReview(role: config.role, inputs: cuttableImages) { startBuild($0) }
         }
     }
 
@@ -180,8 +175,11 @@ struct ReferenceAssetSheet: View {
         )
     }
 
-    private var angleSpread: FaceAngleSpread {
-        ReferenceFaceAudit.summarizeAngles(selectedImages.map { faceAngles[$0.id] ?? .unknown })
+    private var cuttableImages: [ReferenceAssetBuildInput] {
+        selectedImages.compactMap { image in
+            guard !Sources.isVideo(Sources.suffix(of: image.id)) else { return nil }
+            return ReferenceAssetBuildInput(sampleID: image.id, fileURL: image.url, kind: .image)
+        }
     }
 
     private var unavailableReason: String? {
@@ -270,10 +268,6 @@ private extension ReferenceAssetSheet {
                 if let relative = config.voiceClipRelativePath {
                     Text(URL(fileURLWithPath: relative).lastPathComponent)
                         .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                    if let audioAudit {
-                        let secs = String(format: "%.1f", audioAudit.durationSeconds)
-                        PrintStateChip(state: .other("\(secs) s · \(audioAudit.estimatedAudioTokens) tok"))
-                    }
                     Button("Remove") {
                         config.voiceClipRelativePath = nil
                         audioAudit = nil
@@ -284,8 +278,17 @@ private extension ReferenceAssetSheet {
                     Text("None selected").font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             }
-            if let warning = audioAudit?.leadingSilenceWarning {
-                StudioNotice(warning, symbol: "exclamationmark.triangle")
+            if let project = session.project, let audioURL = config.voiceClipURL(in: project.directory) {
+                RefPackAudioPrepBar(audioURL: audioURL, disabled: building) { trimmedURL in
+                    defer { try? FileManager.default.removeItem(at: trimmedURL) }
+                    do {
+                        config.voiceClipRelativePath = try session.importVoiceReferenceClip(
+                            from: trimmedURL, slug: slug
+                        )
+                        session.saveReferenceConfig(config, for: concept.trigger)
+                        refreshAudioAudit()
+                    } catch { audioAuditError = StudioSession.describe(error) }
+                }
             }
             if !audioAuditError.isEmpty { StudioNotice(audioAuditError, symbol: "exclamationmark.triangle") }
         }
@@ -294,17 +297,14 @@ private extension ReferenceAssetSheet {
     var curationSection: some View {
         StudioSection(
             title: "Curated reference subset (\(selectedImages.count) selected)",
-            subtitle: "Start with clear media and clean backdrops. Check the token estimate before building."
+            subtitle: config.role.prepGuidance
         ) {
             curationToolbar
-            if angleSpread.classifiedTotal > 0 {
-                let extra = angleSpread.unknown > 0 ? " · Other \(angleSpread.unknown)" : ""
-                Text(
-                    "Detected face angles: Front \(angleSpread.front) · 3/4 \(angleSpread.threeQuarter) · "
-                        + "Profile \(angleSpread.profile)\(extra)"
-                )
-                .font(.caption).monospacedDigit().foregroundStyle(StudioStyle.supportingText)
-            }
+            RefPackVisualPrepBanner(
+                role: config.role,
+                urls: selectedImages.map(\.url),
+                showGuidance: false
+            )
             if filteredImages.isEmpty {
                 let mediaName = config.role.requiredMediaKind?.rawValue ?? "media"
                 StudioNotice("No matching \(mediaName) samples in this project.")
@@ -408,7 +408,11 @@ private extension ReferenceAssetSheet {
                     Button("Open Cloud GPU") { session.showTraining(.pods); dismiss() }
                 }
                 Button("Build on GPU Pod", systemImage: "cpu") {
-                    if config.role == .character, cutOntoWhite { reviewingCuts = true } else { startBuild() }
+                    if config.role.supportsWhiteCut, cutOntoWhite, !cuttableImages.isEmpty {
+                        reviewingCuts = true
+                    } else {
+                        startBuild()
+                    }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
