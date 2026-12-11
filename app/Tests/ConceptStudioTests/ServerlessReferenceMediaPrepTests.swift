@@ -9,16 +9,16 @@ import ShotsMedia
 import Testing
 import UniformTypeIdentifiers
 
-@Suite("Serverless RefPack phone media preparation")
+@Suite("Serverless RefPack phone media preparation", .serialized)
 struct ServerlessReferenceMediaPrepTests {
     @Test func phoneHEICAndWhiteCutPNGShrinkWithOrientationParityAndPixelEquivalence() async throws {
         let dir = temporaryTestDirectory("serverless-phone-pictures")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // 12 MP landscape buffer tagged EXIF Orientation 6 -> upright portrait 3024 x 4032.
+        // 4:3 landscape phone HEIC (>1.5x RefPack target) tagged EXIF Orientation 6 -> upright portrait 1350 x 1800.
         let heicURL = dir.appendingPathComponent("IMG_0001.heic")
-        try writeDetailedImage(to: heicURL, width: 4032, height: 3024, type: .heic, orientation: 6, whiteBorder: false)
+        try writeDetailedImage(to: heicURL, width: 1800, height: 1350, type: .heic, orientation: 6, whiteBorder: false)
         // 12 MP white-cut PNG (large uncompressed cutout).
         let cutURL = dir.appendingPathComponent("violet-cut.png")
         try writeDetailedImage(to: cutURL, width: 4032, height: 3024, type: .png, orientation: 1, whiteBorder: true)
@@ -49,7 +49,7 @@ struct ServerlessReferenceMediaPrepTests {
         let heicImage = try MediaEditor.orientedImage(Data(contentsOf: prepared.files[0].source))
         let cap = H3ReferenceBudget.shared.refpackShortEdgeCap
         let origHEICTarget = ReferenceTokenCalculator.refPackResizeArea(
-            width: 3024, height: 4032, megapixels: 0.7, shortEdgeCap: cap
+            width: 1350, height: 1800, megapixels: 0.7, shortEdgeCap: cap
         )
         let prepHEICTarget = ReferenceTokenCalculator.refPackResizeArea(
             width: heicImage.width, height: heicImage.height, megapixels: 0.7, shortEdgeCap: cap
@@ -129,16 +129,16 @@ struct ServerlessReferenceMediaPrepTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // 1920x1080 buffer with 90° CW rotation -> portrait 1080x1920, 45 frames @ 30 fps = 1.5 s.
+        // 1280x720 buffer with 90° CW rotation -> portrait 720x1280 (>0.7 MP), 45 frames @ 30 fps = 1.5 s.
         // At 24 fps -> 36 frames -> H3 causal grid 17n+5 snaps to 22 (trimTail) or 39 (padFinalFrame).
         let movURL = dir.appendingPathComponent("phone.mov")
-        try await writeRotatedVideo(to: movURL, width: 1920, height: 1080, fps: 30, frameCount: 45, rotate90: true)
+        try await writeRotatedVideo(to: movURL, width: 1280, height: 720, fps: 30, frameCount: 45, rotate90: true)
 
         let rawFile = StagedReferenceInput(
             source: movURL, stagedName: "s0001.mov", sampleID: "phone.mov", isAudio: false
         )
         let expectedDims = ReferenceTokenCalculator.refPackResizeArea(
-            width: 1080, height: 1920, megapixels: 0.7, shortEdgeCap: nil
+            width: 720, height: 1280, megapixels: 0.7, shortEdgeCap: nil
         )
 
         let trimManifest = makeManifest(
@@ -275,7 +275,9 @@ struct ServerlessReferenceMediaPrepTests {
             #expect(error.localizedDescription.contains("hallway_4k.mp4"))
         }
     }
+}
 
+extension ServerlessReferenceMediaPrepTests {
     // MARK: - Helpers
 
     private func makeManifest(
@@ -306,36 +308,61 @@ struct ServerlessReferenceMediaPrepTests {
         orientation: Int,
         whiteBorder: Bool
     ) throws {
-        let insetX = whiteBorder ? width / 5 : 0
-        let insetY = whiteBorder ? height / 5 : 0
-        var pixels = [UInt8](repeating: 255, count: width * height * 4)
-        for y in insetY ..< (height - insetY) {
-            let gy = (y * 200) / max(1, height) + 24
+        let tileSize = 128
+        var tilePixels = [UInt8](repeating: 255, count: tileSize * tileSize * 4)
+        for y in 0 ..< tileSize {
             let rowHash = UInt32(truncatingIfNeeded: y) &* 19_349_663
-            for x in insetX ..< (width - insetX) {
-                let gx = (x * 200) / max(1, width) + 24
-                let grain = Int(((UInt32(truncatingIfNeeded: x) &* 73_856_093 ^ rowHash) >> 13) & 15) - 7
-                let offset = (y * width + x) * 4
-                pixels[offset] = UInt8(min(255, max(0, gx + grain)))
-                pixels[offset + 1] = UInt8(min(255, max(0, gy + grain)))
-                pixels[offset + 2] = UInt8(min(255, max(0, ((gx + gy) / 2) + grain)))
-                pixels[offset + 3] = 255
+            for x in 0 ..< tileSize {
+                let hash = (UInt32(truncatingIfNeeded: x) &* 73_856_093 ^ rowHash) >> 13
+                let offset = (y * tileSize + x) * 4
+                tilePixels[offset] = UInt8(160 + Int(hash & 63))
+                tilePixels[offset + 1] = UInt8(160 + Int((hash >> 6) & 63))
+                tilePixels[offset + 2] = UInt8(160 + Int((hash >> 12) & 63))
+                tilePixels[offset + 3] = 255
             }
         }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(
-                  width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                  bytesPerRow: width * 4, space: colorSpace,
+        guard let tileProvider = CGDataProvider(data: Data(tilePixels) as CFData),
+              let tile = CGImage(
+                  width: tileSize, height: tileSize, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: tileSize * 4, space: colorSpace,
                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+                  provider: tileProvider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
               ),
+              let ctx = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ),
+              let gradient = CGGradient(
+                  colorsSpace: colorSpace,
+                  colors: [
+                      CGColor(colorSpace: colorSpace, components: [0.22, 0.35, 0.85, 1])!,
+                      CGColor(colorSpace: colorSpace, components: [0.88, 0.52, 0.28, 1])!,
+                  ] as CFArray,
+                  locations: [0, 1]
+              ) else {
+            throw StudioError.message("Could not create test image context.")
+        }
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let insetX = whiteBorder ? width / 5 : 0
+        let insetY = whiteBorder ? height / 5 : 0
+        ctx.clip(to: CGRect(x: insetX, y: insetY, width: width - 2 * insetX, height: height - 2 * insetY))
+        ctx.draw(tile, in: CGRect(x: 0, y: 0, width: tileSize, height: tileSize), byTiling: true)
+        ctx.setBlendMode(.multiply)
+        ctx.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: insetX, y: insetY),
+            end: CGPoint(x: width - insetX, y: height - insetY),
+            options: []
+        )
+        guard let image = ctx.makeImage(),
               let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
             throw StudioError.message("Could not create test image destination.")
         }
         let props: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else {
+        guard MediaFixtures.finalizeDestination(dest, type: type) else {
             throw StudioError.message("Could not finalize test image.")
         }
     }
