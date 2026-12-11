@@ -468,6 +468,7 @@
       "reference_assets": {
         "minimum_vae_edge": 320,
         "refpack_short_edge_cap": 2048,
+        "refpack_heavy_token_warning": 5120,
         "spatial_multiple": 32,
         "latent_patch_edge": 2,
         "latent_frames_first": 2,

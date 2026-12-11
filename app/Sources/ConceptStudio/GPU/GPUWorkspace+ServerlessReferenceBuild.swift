@@ -95,32 +95,46 @@ extension GPUWorkspace {
         progress("Preparing reference media for serverless…")
         let prepared = try await ServerlessReferenceMediaPrep.prepare(files: rawFiles, manifest: rawManifest)
         defer { prepared.cleanup() }
-        let files = prepared.files
-        let input = try Self.serverlessJobInput(files: files, manifest: prepared.manifest)
+        beginAppWork()
+        defer { endAppWork() }
+        let built = try await IncrementalRefPackBuild.build(
+            prepared, in: projectDirectory, image: image
+        ) { files, manifest in
+            let input = try Self.serverlessJobInput(files: files, manifest: manifest)
+            return try await runServerlessReferenceBuild(
+                input, fileCount: files.count, image: image, runpod: runpod, progress: progress
+            )
+        }
+        try Task.checkCancellation()
+        progress("Saving the RefPack…")
+        let outcome = try publishServerlessReferenceBuild(
+            built, runID: runID, slug: request.slug, projectDirectory: projectDirectory
+        )
+        try record(outcome)
+        return outcome
+    }
+
+    private func runServerlessReferenceBuild(
+        _ input: JSONObject, fileCount: Int, image: String, runpod: RunPodProvider,
+        progress: @escaping @MainActor (String) -> Void
+    ) async throws -> [IncrementalRefPackBuild.Output] {
         let saved = savedRefPackEndpoint
         if saved == nil, let present = compute?.presentRefPackEndpointNotice {
             guard await present(), !Task.isCancelled else { throw CancellationError() }
         }
-        beginAppWork()
-        defer { endAppWork() }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
         let endpoint = try await client.ensureEndpoint(saved, image: image)
         if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
-        progress("Sending \(files.count) reference \(files.count == 1 ? "file" : "files") to Runpod…")
+        progress("Sending \(fileCount) reference \(fileCount == 1 ? "file" : "files") to Runpod…")
         let job = try await client.submit(input, to: endpoint)
         let items = try await withTaskCancellationHandler {
             try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
         } onCancel: {
             Task { try? await client.cancel(job, on: endpoint) }
         }
-        let built = try Self.decodedServerlessOutputs(items)
-        let outcome = try publishServerlessReferenceBuild(
-            built, runID: runID, slug: request.slug, projectDirectory: projectDirectory
-        )
-        try record(outcome)
-        return outcome
+        return try Self.decodedServerlessOutputs(items)
     }
 
     /// The job input: the manifest and every staged file inline, refused when it would pass Runpod's request cap.

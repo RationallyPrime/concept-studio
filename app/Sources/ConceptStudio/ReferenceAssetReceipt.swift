@@ -21,8 +21,8 @@ struct ReferenceAssetManifest: Codable, Equatable, Sendable {
     let slug: String
     let name: String
     var trigger: String?
-    let role: RefPackRole
-    let conceptType: String
+    var role: RefPackRole
+    var conceptType: String
     var description = ""
     let formats: [String]
     let referenceMegapixels: Double
@@ -31,7 +31,7 @@ struct ReferenceAssetManifest: Codable, Equatable, Sendable {
     var refModBudgetPolicy: RefModBudgetPolicy = .error
     var refModBackgroundRetention = 0.0
     let videoFramePolicy: RefPackVideoFramePolicy
-    let sources: [ReferenceAssetManifestSource]
+    var sources: [ReferenceAssetManifestSource]
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
@@ -49,7 +49,7 @@ struct ReferenceAssetManifest: Codable, Equatable, Sendable {
 }
 
 struct ReferenceAssetReceiptSource: Equatable, Sendable {
-    let filename: String
+    var filename: String
     var originalName: String?
     let kind: RefPackMediaKind
     var masked = false
@@ -154,14 +154,15 @@ extension ReferenceAssetArtifact: Codable {
 struct ReferenceAssetReceipt: Equatable, Sendable {
     var schemaVersion = 1
     let slug: String
-    let name: String
+    var name: String
     var trigger: String?
-    let role: RefPackRole
-    let conceptType: String
+    var role: RefPackRole
+    var conceptType: String
     var description = ""
     var modelFamily = "minimax-h3"
     var vaeSourceRepo = "Comfy-Org/MiniMax-H3"
     var vaeSourceRevision = ""
+    var serverlessWorkerImage: String?
     var videoVAEFile: String?
     var audioVAEFile: String?
     var referenceMegapixels = ConceptReferenceConfig.defaultReferenceMegapixels
@@ -186,6 +187,7 @@ struct ReferenceAssetReceipt: Equatable, Sendable {
         case modelFamily = "model_family"
         case vaeSourceRepo = "vae_source_repo"
         case vaeSourceRevision = "vae_source_revision"
+        case serverlessWorkerImage = "serverless_worker_image"
         case videoVAEFile = "video_vae_file"
         case audioVAEFile = "audio_vae_file"
         case referenceMegapixels = "reference_megapixels"
@@ -215,6 +217,7 @@ extension ReferenceAssetReceipt: Codable {
         modelFamily = try box.decodeIfPresent(String.self, forKey: .modelFamily) ?? "minimax-h3"
         vaeSourceRepo = try box.decodeIfPresent(String.self, forKey: .vaeSourceRepo) ?? ""
         vaeSourceRevision = try box.decodeIfPresent(String.self, forKey: .vaeSourceRevision) ?? ""
+        serverlessWorkerImage = try box.decodeIfPresent(String.self, forKey: .serverlessWorkerImage)
         videoVAEFile = try box.decodeIfPresent(String.self, forKey: .videoVAEFile)
         audioVAEFile = try box.decodeIfPresent(String.self, forKey: .audioVAEFile)
         referenceMegapixels = try box.decodeIfPresent(Double.self, forKey: .referenceMegapixels)
