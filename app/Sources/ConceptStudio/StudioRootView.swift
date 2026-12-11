@@ -172,7 +172,6 @@ struct StudioRootView: View {
         case .castWorld: return [project, "Cast & World"].compactMap(\.self).joined(separator: " › ")
         case .cockpit: return "Cockpit"
         case .shots: return "Adapter folder › Shots"
-        case .references: return "Adapter folder › References"
         }
     }
 
@@ -285,7 +284,6 @@ struct StudioRootView: View {
                 .id(session.selectedSceneID)
         case .compute: ComputeView(session: session)
         case .adapterLibrary: AdapterLibraryView(session: session)
-        case .references: ReferencesView(session: session).id(session.project?.directory)
         case .shots: ShotsWorkspaceView(session: session)
         case .training, .adapter:
             trainingScreen.onChange(of: TrainingScreenVisit(session: session), initial: true) { _, visit in

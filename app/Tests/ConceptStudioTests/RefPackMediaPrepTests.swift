@@ -1,5 +1,8 @@
 import AVFoundation
+import ConceptCore
 @testable import ConceptStudio
+import CoreGraphics
+import CoreVideo
 import Foundation
 import ShotsMedia
 import Testing
@@ -206,6 +209,128 @@ struct RefPackMediaPrepTests {
         #expect(!locationControls.containsText("onto white on this Mac"))
     }
 
+    @Test func productionAssetCropPicturePreservesNativePixelsClearsStaleCutAndSyncsRebuildRequest() throws {
+        let root = temporaryTestDirectory("cast-crop-and-rebuild")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let character = project.newAsset(name: "Violet", role: .character)
+        try project.storeAsset(character)
+
+        let portrait = root.appendingPathComponent("portrait.png")
+        let portrait2 = root.appendingPathComponent("portrait2.png")
+        let oldCut = root.appendingPathComponent("old-cut.png")
+        try makeSolidPNG(width: 100, height: 80).write(to: portrait)
+        try makeSolidPNG(width: 64, height: 64).write(to: portrait2)
+        try makeSolidPNG(width: 100, height: 80).write(to: oldCut)
+        try project.addPictures([portrait, portrait2], cuts: [portrait: oldCut], to: character.id)
+
+        let added = try #require(project.assets.first).pictures
+        let first = added[0]
+        let second = added[1]
+        let prevOriginal = try first.source(in: root, useCut: false)
+        let prevCut = try first.source(in: root)
+
+        try project.cropPicture(first.id, to: CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.5), in: character.id)
+
+        let reloadedAsset = try #require(ProductionProject.open(at: root).assets.first)
+        let croppedPic = try #require(reloadedAsset.pictures.first { $0.id == first.id })
+        #expect(croppedPic.name == first.name && croppedPic.approvedCut == nil)
+        #expect(!FileManager.default.fileExists(atPath: prevOriginal.path))
+        #expect(!FileManager.default.fileExists(atPath: prevCut.path))
+        let croppedImage = try MediaEditor.orientedImage(Data(contentsOf: croppedPic.source(in: root)))
+        #expect(croppedImage.width == 50 && croppedImage.height == 40)
+
+        // Move second picture ahead of first and verify rebuiltRequest tracks live asset.pictures order.
+        try project.movePicture(second.id, offset: -1, in: character.id)
+        let reordered = try #require(ProductionProject.open(at: root).assets.first)
+        let audio = ReferenceAssetBuildInput(
+            sampleID: "voice.wav", fileURL: root.appendingPathComponent("voice.wav"), kind: .audio
+        )
+        let prior = ReferenceAssetBuildRequest(
+            slug: reordered.slug,
+            name: "Old Name",
+            trigger: nil,
+            config: ConceptReferenceConfig(
+                role: .character, referenceDescription: "Stale text.", descriptionAuthoredByCaptioner: true,
+                referenceMegapixels: 0.5, videoFramePolicy: .trimTail
+            ),
+            visualInputs: [ReferenceAssetBuildInput(sampleID: "stale.png", fileURL: portrait, kind: .image)],
+            audioInput: audio
+        )
+        let rebuilt = reordered.rebuiltRequest(from: prior, description: "", in: root)
+        #expect(rebuilt.name == "Violet")
+        #expect(rebuilt.visualInputs.map(\.sampleID) == [second.name, first.name])
+        #expect(rebuilt.audioInput == audio)
+        #expect(rebuilt.config.referenceMegapixels == 0.5 && rebuilt.config.videoFramePolicy == .trimTail)
+        #expect(rebuilt.config.referenceDescription.isEmpty && !rebuilt.config.descriptionAuthoredByCaptioner)
+    }
+
+    @Test func videoTrimmerTrimsRangeWithoutRescalingNativeDimensions() async throws {
+        let dir = temporaryTestDirectory("refpack-video-trim")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let source = dir.appendingPathComponent("clip.mp4")
+        try await writeTestMP4(to: source, width: 320, height: 240, fps: 15, frameCount: 30)
+
+        let destination = dir.appendingPathComponent("clip-trimmed.mp4")
+        let result = try await RefPackVideoTrimmer.trim(
+            from: source, startSeconds: 0.5, endSeconds: 1.5, to: destination
+        )
+        #expect(result.outputURL == destination)
+        #expect(result.width == 320 && result.height == 240)
+        #expect(result.durationSeconds >= 0.85 && result.durationSeconds <= 1.15)
+
+        await #expect(throws: Error.self) {
+            _ = try await RefPackVideoTrimmer.trim(from: source, startSeconds: 0.5, endSeconds: 0.7)
+        }
+    }
+
+    @MainActor @Test func serverlessUIAndEndpointControlsReflectServerlessState() async throws {
+        let root = temporaryTestDirectory("serverless-ui-controls")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = StudioSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "rp_test_key_for_ui", transport: OfflineTestTransport())
+        #expect(session.gpu.refPackBuildUsesServerless)
+        #expect(session.gpu.refPackBuildActionTitle == "Build RefPack")
+        #expect(session.gpu.refPackBuildSummary?.contains("Runpod serverless") == true)
+
+        var production = try ProductionProject.create(at: root)
+        let asset = production.newAsset(name: "Xaden", role: .character)
+        try production.storeAsset(asset)
+        session.production = production
+
+        let editorControls = ShotControls(
+            content: ProjectReferenceEditor(session: session, directory: root, productionAsset: asset) {},
+            size: CGSize(width: 650, height: 590)
+        )
+        defer { editorControls.close() }
+        try await editorControls.requireText(
+            "Builds on Runpod serverless — no pod rental, billed only while encoding."
+        )
+
+        let saved = RunPodServerless.Endpoint(
+            endpointID: "ep_test_123", templateID: "tpl_test_456", image: "ghcr.io/test/refpack:v1"
+        )
+        let fingerprint = session.gpu.runpodKeyFingerprint
+        try preferences.defaults.set(
+            JSONEncoder().encode(saved),
+            forKey: "ConceptStudio.refpackEndpoint.\(fingerprint)"
+        )
+        let endpointControls = ShotControls(
+            content: RefPackServerlessEndpointSection(session: session) { _ in },
+            size: CGSize(width: 480, height: 180)
+        )
+        defer { endpointControls.close() }
+        try await endpointControls.requireText("ep_test_123")
+        try await endpointControls.requireText("Remove build endpoint")
+    }
+
     private func writeWAV(
         to url: URL,
         sampleRate: Double,
@@ -258,5 +383,64 @@ struct RefPackMediaPrepTests {
             samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: Int(buffer.frameLength)))
         }
         return samples
+    }
+
+    private func makeSolidPNG(width: Int, height: Int) throws -> Data {
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { throw StudioError.message("Could not allocate test bitmap.") }
+        context.setFillColor(red: 0.25, green: 0.5, blue: 0.75, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = context.makeImage() else { throw StudioError.message("Could not render test image.") }
+        return try MediaEditor.png(image)
+    }
+
+    private func writeTestMP4(to url: URL, width: Int, height: Int, fps: Int32, frameCount: Int) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+        ]
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input, sourcePixelBufferAttributes: attributes
+        )
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for index in 0 ..< frameCount {
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            var buffer: CVPixelBuffer?
+            let status = CVPixelBufferCreate(
+                kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &buffer
+            )
+            #expect(status == kCVReturnSuccess)
+            let pixelBuffer = try #require(buffer)
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            if let base = CVPixelBufferGetBaseAddress(pixelBuffer) {
+                memset(base, Int32((index * 7) % 255), CVPixelBufferGetBytesPerRow(pixelBuffer) * height)
+            }
+            CVPixelBufferUnlockBaseAddress(pixelBuffer, [])
+            let pts = CMTime(value: CMTimeValue(index), timescale: fps)
+            #expect(adaptor.append(pixelBuffer, withPresentationTime: pts))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if let error = writer.error { throw error }
+    }
+}
+
+private struct OfflineTestTransport: HTTPTransport {
+    func send(_: URLRequest) async throws -> HTTPResponse {
+        HTTPResponse(status: 500, body: Data())
     }
 }

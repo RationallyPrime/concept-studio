@@ -18,7 +18,7 @@ struct CastAssetPage: View {
         }
     }
 
-    private struct RecutTarget: Identifiable {
+    private struct PictureTarget: Identifiable {
         let id: UUID
         let name: String
         let originalURL: URL
@@ -27,7 +27,9 @@ struct CastAssetPage: View {
     @State private var buildAction: BuildAction?
     @State private var pictureFiles: [URL] = []
     @State private var reviewingExisting = false
-    @State private var recutTarget: RecutTarget?
+    @State private var recutTarget: PictureTarget?
+    @State private var cropTarget: PictureTarget?
+    @State private var pendingRecutAfterCropID: UUID?
     @State private var training: ProjectTrainingRecord?
     @State private var adapterSummary: AdapterDisplaySummary?
     @State private var movies: [SceneID: [ShotID: URL]] = [:]
@@ -84,6 +86,21 @@ struct CastAssetPage: View {
                 replaceCut(cuts.files[target.originalURL], for: target.id)
             }
         }
+        .sheet(item: $cropTarget, onDismiss: {
+            guard let id = pendingRecutAfterCropID else { return }
+            pendingRecutAfterCropID = nil
+            beginRecut(pictureID: id)
+        }, content: { target in
+            RefPackPictureCropSheet(
+                pictureName: target.name,
+                imageURL: target.originalURL,
+                role: asset.role
+            ) { rectangle, recutAfter in
+                if cropPicture(target.id, to: rectangle), recutAfter {
+                    pendingRecutAfterCropID = target.id
+                }
+            }
+        })
         .sheet(item: $buildAction, onDismiss: { buildSheetClosings += 1 }, content: buildSheet)
         .task(id: BuildEntryKey(build: build, closings: buildSheetClosings)) {
             buildEntry = await Task.detached(priority: .userInitiated) { [build, directory = project.directory] in
@@ -216,6 +233,7 @@ struct CastAssetPage: View {
                             needsCut: asset.requiresCut && picture.approvedCut == nil,
                             canMoveEarlier: index > 0,
                             canMoveLater: index + 1 < asset.pictures.count,
+                            onCrop: { beginCrop(for: picture) },
                             onRecut: { beginRecut(for: picture) },
                             onRevertToOriginal: { replaceCut(nil, for: picture.id) },
                             onMoveEarlier: { movePicture(picture.id, offset: -1) },
@@ -242,12 +260,9 @@ struct CastAssetPage: View {
                     .font(.callout).monospacedDigit()
                 if let request = buildEntry.rebuildRequest {
                     Button("Rebuild RefPack") {
-                        var updated = request
-                        let trimmed = refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            updated.config.referenceDescription = trimmed
-                            updated.config.descriptionAuthoredByCaptioner = true
-                        }
+                        let updated = asset.rebuiltRequest(
+                            from: request, description: refPackText, in: project.directory
+                        )
                         session.buildReferenceAsset(
                             updated, in: project.directory, onProgress: { progress = $0 },
                             onSuccess: { _ in progress = ""; refresh() },
@@ -268,8 +283,8 @@ struct CastAssetPage: View {
                 buildAction = .prepare
             }.disabled(session.busy)
             if !progress.isEmpty { ProgressView(progress) }
-            if let rate = session.gpu.referenceAssetHourlyRate {
-                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).")
+            if let summary = session.gpu.refPackBuildSummary {
+                Text(summary)
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -448,10 +463,39 @@ private extension CastAssetPage {
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
+    func beginCrop(for picture: ProductionPicture) {
+        do {
+            let original = try picture.source(in: project.directory, useCut: false)
+            cropTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
+        } catch {
+            session.errorMessage = StudioSession.describe(error)
+        }
+    }
+
+    @discardableResult
+    func cropPicture(_ pictureID: UUID, to rectangle: CGRect) -> Bool {
+        guard var current = session.production, current.id == project.id else { return false }
+        do {
+            try current.cropPicture(pictureID, to: rectangle, in: asset.id)
+            session.production = current
+            return true
+        } catch {
+            session.errorMessage = StudioSession.describe(error)
+            return false
+        }
+    }
+
+    func beginRecut(pictureID: UUID) {
+        guard let current = session.production, current.id == project.id,
+              let latestAsset = current.assets.first(where: { $0.id == asset.id }),
+              let picture = latestAsset.pictures.first(where: { $0.id == pictureID }) else { return }
+        beginRecut(for: picture)
+    }
+
     func beginRecut(for picture: ProductionPicture) {
         do {
             let original = try picture.source(in: project.directory, useCut: false)
-            recutTarget = RecutTarget(id: picture.id, name: picture.name, originalURL: original)
+            recutTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
         } catch {
             session.errorMessage = StudioSession.describe(error)
         }

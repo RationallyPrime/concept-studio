@@ -8,6 +8,7 @@ struct CastPicturePrint: View {
     let needsCut: Bool
     let canMoveEarlier: Bool
     let canMoveLater: Bool
+    let onCrop: () -> Void
     let onRecut: () -> Void
     let onRevertToOriginal: () -> Void
     let onMoveEarlier: () -> Void
@@ -110,6 +111,10 @@ struct CastPicturePrint: View {
                     showingOriginal.toggle()
                 }
             }
+            Button("Crop picture…") {
+                details = false
+                onCrop()
+            }
             if role.supportsWhiteCut {
                 Button(hasCut ? "Re-cut onto white…" : "Cut onto white…") {
                     details = false
@@ -146,6 +151,7 @@ struct CastPicturePrint: View {
         if hasCut {
             Button(showingOriginal ? "Show on white" : "Show original") { showingOriginal.toggle() }
         }
+        Button("Crop picture…") { onCrop() }
         if role.supportsWhiteCut {
             Button(hasCut ? "Re-cut onto white…" : "Cut onto white…") { onRecut() }
             if hasCut { Button("Revert to original") { showingOriginal = false; onRevertToOriginal() } }

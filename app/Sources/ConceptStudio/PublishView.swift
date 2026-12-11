@@ -42,8 +42,6 @@ struct PublishView: View {
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
-                Divider()
-                referenceAssetsSection
                 StudioTermsHelp(terms: StudioStep.publish.definitionTerms)
                 Text(
                     "Continue to Cloud GPU to choose one for training and review its price. "
@@ -85,13 +83,6 @@ struct PublishView: View {
         }
         .onAppear { session.preparePublishing() }
         .onChange(of: session.providerCredentialRevision) { _, _ in session.preparePublishing() }
-    }
-
-    private var referenceAssetsSection: some View {
-        StudioSection(title: "Reference assets & bundles") {
-            Button("Open References…", systemImage: "square.stack") { session.workspace = .references }
-                .disabled(session.project == nil)
-        }
     }
 
     private var publishActionNote: String {

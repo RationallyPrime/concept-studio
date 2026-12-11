@@ -48,7 +48,7 @@ extension RefPackRole {
     }
 }
 
-/// Non-blocking visual preflight report shared by Cast & World, ProjectReferenceEditor, and ReferenceAssetSheet.
+/// Non-blocking visual preflight report shared by Cast & World and ProjectReferenceEditor.
 struct RefPackVisualPrepAudit: Equatable, Sendable {
     let warnings: [String]
     let angleSpread: FaceAngleSpread
@@ -307,8 +307,7 @@ enum RefPackAudioTrimmer {
     }
 }
 
-/// Shared non-blocking visual media prep banner used by Cast & World,
-/// ProjectReferenceEditor, and ReferenceAssetSheet.
+/// Shared non-blocking visual media prep banner used by Cast & World and ProjectReferenceEditor.
 struct RefPackVisualPrepBanner: View {
     let role: RefPackRole
     let urls: [URL]
