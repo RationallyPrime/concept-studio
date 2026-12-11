@@ -43,31 +43,76 @@ enum ServerlessReferenceMediaPrep {
         megapixels: Double,
         oversample: Double = pictureOversampleFactor
     ) -> (width: Int, height: Int) {
+        preparedVisualDimensions(
+            width: width,
+            height: height,
+            megapixels: megapixels,
+            shortEdgeCap: H3ReferenceBudget.shared.refpackShortEdgeCap,
+            oversample: oversample,
+            alignMultiple: 1
+        )
+    }
+
+    /// Computes a prepared video size close to `refpack_dims` (even dimensions for H.264)
+    /// while guaranteeing the worker's second `refpack_dims` pass lands on the exact same size as the original.
+    static func targetVideoDimensions(
+        width: Int,
+        height: Int,
+        megapixels: Double
+    ) -> (width: Int, height: Int) {
+        preparedVisualDimensions(
+            width: width,
+            height: height,
+            megapixels: megapixels,
+            shortEdgeCap: nil,
+            oversample: 1.0,
+            alignMultiple: 2
+        )
+    }
+
+    private static func preparedVisualDimensions(
+        width: Int,
+        height: Int,
+        megapixels: Double,
+        shortEdgeCap: Int?,
+        oversample: Double,
+        alignMultiple: Int
+    ) -> (width: Int, height: Int) {
         guard width > 0, height > 0 else { return (width, height) }
-        let cap = H3ReferenceBudget.shared.refpackShortEdgeCap
         let workerTarget = ReferenceTokenCalculator.refPackResizeArea(
-            width: width, height: height, megapixels: megapixels, shortEdgeCap: cap
+            width: width, height: height, megapixels: megapixels, shortEdgeCap: shortEdgeCap
         )
         let desiredW = Double(workerTarget.width) * max(1.0, oversample)
         let desiredH = Double(workerTarget.height) * max(1.0, oversample)
         if Double(width) <= desiredW, Double(height) <= desiredH {
             return (width, height)
         }
-        let scale = min(1.0, max(desiredW / Double(width), desiredH / Double(height)))
-        let candidateW = min(width, max(workerTarget.width, Int((Double(width) * scale).rounded())))
-        let candidateH = min(height, max(workerTarget.height, Int((Double(height) * scale).rounded())))
-        let check = ReferenceTokenCalculator.refPackResizeArea(
-            width: candidateW, height: candidateH, megapixels: megapixels, shortEdgeCap: cap
-        )
-        if check == workerTarget {
-            return (candidateW, candidateH)
+        func matchesTarget(_ candW: Int, _ candH: Int) -> Bool {
+            ReferenceTokenCalculator.refPackResizeArea(
+                width: candW, height: candH, megapixels: megapixels, shortEdgeCap: shortEdgeCap
+            ) == workerTarget
         }
-        let exactW = min(width, workerTarget.width)
-        let exactH = min(height, workerTarget.height)
-        let exactCheck = ReferenceTokenCalculator.refPackResizeArea(
-            width: exactW, height: exactH, megapixels: megapixels, shortEdgeCap: cap
-        )
-        return exactCheck == workerTarget ? (exactW, exactH) : (candidateW, candidateH)
+        func align(_ value: Double, cap: Int) -> Int {
+            let m = max(1, alignMultiple)
+            let snapped = max(m, Int((value / Double(m)).rounded()) * m)
+            return min(cap, snapped)
+        }
+        if oversample <= 1.0,
+           workerTarget.width <= width, workerTarget.height <= height,
+           matchesTarget(workerTarget.width, workerTarget.height) {
+            return workerTarget
+        }
+        let baseScale = min(1.0, max(desiredW / Double(width), desiredH / Double(height)))
+        for step in 0 ... 40 {
+            let scale = min(1.0, baseScale * (1.0 + Double(step) * 0.015))
+            let candW = max(alignMultiple, align(Double(width) * scale, cap: width))
+            let candH = max(alignMultiple, align(Double(height) * scale, cap: height))
+            if matchesTarget(candW, candH) {
+                return (candW, candH)
+            }
+            if scale >= 1.0 { break }
+        }
+        return (width, height)
     }
 
     static func prepare(

@@ -164,6 +164,47 @@ struct ServerlessReferenceMediaPrepTests {
         #expect(paddedTimeline.times.count == 39)
     }
 
+    @Test func preparedVisualDimensionsAlwaysPreserveWorkerRefPackGeometryAcrossAspectRatios() {
+        let sizes = [
+            (1080, 2400), // Non-idempotent at exact 576x1248 -> 576x1216 unless adjusted
+            (2400, 1080),
+            (4032, 3024),
+            (3024, 4032),
+            (3840, 2160),
+            (2160, 3840),
+            (2560, 1080),
+            (2048, 2048),
+            (1440, 1920),
+        ]
+        let cap = H3ReferenceBudget.shared.refpackShortEdgeCap
+        for megapixels in [0.5, 0.7, 1.0] {
+            for (width, height) in sizes {
+                let expectedVideo = ReferenceTokenCalculator.refPackResizeArea(
+                    width: width, height: height, megapixels: megapixels, shortEdgeCap: nil
+                )
+                let prepVideo = ServerlessReferenceMediaPrep.targetVideoDimensions(
+                    width: width, height: height, megapixels: megapixels
+                )
+                #expect(prepVideo.width.isMultiple(of: 2) && prepVideo.height.isMultiple(of: 2))
+                #expect(ReferenceTokenCalculator.refPackResizeArea(
+                    width: prepVideo.width, height: prepVideo.height, megapixels: megapixels, shortEdgeCap: nil
+                ) == expectedVideo)
+
+                let expectedImage = ReferenceTokenCalculator.refPackResizeArea(
+                    width: width, height: height, megapixels: megapixels, shortEdgeCap: cap
+                )
+                for oversample in [1.0, ServerlessReferenceMediaPrep.pictureOversampleFactor] {
+                    let prepImage = ServerlessReferenceMediaPrep.targetImageDimensions(
+                        width: width, height: height, megapixels: megapixels, oversample: oversample
+                    )
+                    #expect(ReferenceTokenCalculator.refPackResizeArea(
+                        width: prepImage.width, height: prepImage.height, megapixels: megapixels, shortEdgeCap: cap
+                    ) == expectedImage)
+                }
+            }
+        }
+    }
+
     @Test func largeVoiceClipsResampleTo32kHzAndShrinkIntoServerlessCap() async throws {
         let dir = temporaryTestDirectory("serverless-phone-audio")
         defer { try? FileManager.default.removeItem(at: dir) }

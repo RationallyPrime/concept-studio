@@ -20,8 +20,8 @@ extension ServerlessReferenceMediaPrep {
         defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
 
         let info = try await MediaEditor.videoInfo(url: sourceURL)
-        let targetSize = ReferenceTokenCalculator.refPackResizeArea(
-            width: info.width, height: info.height, megapixels: megapixels, shortEdgeCap: nil
+        let targetSize = targetVideoDimensions(
+            width: info.width, height: info.height, megapixels: megapixels
         )
         let timeline = await (try? MediaEditor.videoTimeline(url: sourceURL))
         let (sourceFrameCount, effectiveFPS) = resolvedVideoTiming(info: info, timeline: timeline)
@@ -283,10 +283,7 @@ extension ServerlessReferenceMediaPrep {
         while emitted < targetFrames, let sample = output.copyNextSampleBuffer() {
             try checkCancellation()
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            while !input.isReadyForMoreMediaData {
-                try checkCancellation()
-                Thread.sleep(forTimeInterval: 0.002)
-            }
+            try waitForVideoWriterInput(input, writer: writer, checkCancellation: checkCancellation)
             let pts = CMTime(value: Int64(emitted), timescale: timescale)
             guard adaptor.append(pixelBuffer, withPresentationTime: pts) else {
                 throw writer.error ?? StudioError.message("Failed while encoding prepared video clip.")
@@ -295,6 +292,9 @@ extension ServerlessReferenceMediaPrep {
             lastPixelBuffer = pixelBuffer
             emitted += 1
         }
+        if reader.status == .failed {
+            throw reader.error ?? StudioError.message("Video decoding failed during serverless preparation.")
+        }
         if reader.status == .reading {
             reader.cancelReading()
         }
@@ -302,16 +302,29 @@ extension ServerlessReferenceMediaPrep {
             throw reader.error ?? StudioError.message("No video frames could be decoded for serverless preparation.")
         }
         while emitted < targetFrames {
-            try checkCancellation()
-            while !input.isReadyForMoreMediaData {
-                try checkCancellation()
-                Thread.sleep(forTimeInterval: 0.002)
-            }
+            try waitForVideoWriterInput(input, writer: writer, checkCancellation: checkCancellation)
             let pts = CMTime(value: Int64(emitted), timescale: timescale)
             guard adaptor.append(finalFrame, withPresentationTime: pts) else {
                 throw writer.error ?? StudioError.message("Failed while padding prepared video clip.")
             }
             emitted += 1
+        }
+    }
+
+    private static func waitForVideoWriterInput(
+        _ input: AVAssetWriterInput,
+        writer: AVAssetWriter,
+        checkCancellation: () throws -> Void
+    ) throws {
+        while !input.isReadyForMoreMediaData {
+            try checkCancellation()
+            guard writer.status == .writing else {
+                throw writer.error ?? StudioError.message("Video encoder stopped unexpectedly during preparation.")
+            }
+            Thread.sleep(forTimeInterval: 0.002)
+        }
+        guard writer.status == .writing else {
+            throw writer.error ?? StudioError.message("Video encoder stopped unexpectedly during preparation.")
         }
     }
 
