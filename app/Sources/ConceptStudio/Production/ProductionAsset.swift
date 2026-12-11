@@ -280,6 +280,7 @@ extension ProductionProject {
             name: source.name,
             role: source.role,
             description: source.description,
+            descriptionByCaptioner: source.descriptionByCaptioner,
             adapterID: source.adapterID
         )
         let destinationAccess = directory.startAccessingSecurityScopedResource()
