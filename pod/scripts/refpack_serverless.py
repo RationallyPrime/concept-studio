@@ -196,7 +196,7 @@ def handler(
 
 def check() -> int:
     """Image build check: the build script, the recipe and the SDK load without a GPU or the weights."""
-    import runpod
+    import runpod  # ty: ignore  # runpod is only in the worker image
 
     builder = runpy.run_path(str(SCRIPTS / "build_reference_asset.py"))
     assets = runpy.run_path(str(SCRIPTS / "h3_recipe.py"))["ASSETS"]
@@ -210,7 +210,7 @@ def check() -> int:
 def main(argv: list[str]) -> int:
     if argv == ["--check"]:
         return check()
-    import runpod
+    import runpod  # ty: ignore  # runpod is only in the worker image
 
     runpod.serverless.start({"handler": handler})
     return 0
