@@ -74,10 +74,10 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         return arguments
     }
 
-    /// The boot command fetches the private H3 kit with `$HF_TOKEN`. A pod created from the template through the
-    /// API did not receive the template's `HF_TOKEN` (2026-12-11: every other secret arrived), so the boot failed
-    /// with 401 and the guard stopped the pod. The template's environment, RunPod secret references only, goes in
-    /// the request itself, and the Hub token also travels under a second name the boot wrapper falls back to.
+    /// The boot command fetches the private H3 kit with `$HF_TOKEN`. RunPod strips a variable named `HF_TOKEN` from
+    /// pods created through the API, whether it comes from the template or the request (2026-12-11: every other
+    /// secret arrived), so the boot failed with 401 and the guard stopped the pod. The Hub token reference also
+    /// travels as `CONCEPTSTUDIO_HF_TOKEN`, which arrives, and the boot wrapper exports `HF_TOKEN` from it.
     static let hubTokenFallback = "CONCEPTSTUDIO_HF_TOKEN"
 
     static func podEnvironment(_ template: [String: String]?) -> JSONValue? {
