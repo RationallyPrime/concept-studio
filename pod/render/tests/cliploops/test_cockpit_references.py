@@ -289,6 +289,7 @@ def test_manual_shot_keeps_dialogue_soundscape_music_and_only_substitutes_aliase
         "auto_outfit": False,
         "compress_motion": False,
         "allow_raw_prompt": True,
+        "window_selection": None,
     }
     argument = encode.call_args.args[2]
     assert argument.split("\n|\n")[0].replace(r"\|", "|").replace(r"\\", "\\") == expected

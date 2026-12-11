@@ -42,7 +42,7 @@ extension ShotPlan {
 extension ProductionProject {
     /// Planning entity bindings identify participants. Each RefPack route contributes its exact
     /// post-bundle native tags and captioner-written RefPack text automatically.
-    func renderContext(scene: PrevisScene, shot: Shot, plan: ShotPlan) throws
+    func renderContext(scene: PrevisScene, shot: Shot, plan: ShotPlan, videoLatentLimit: Int? = nil) throws
         -> (scene: PrevisScene, references: ShotReferenceMap?) {
         guard let index = scene.shots.firstIndex(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a shot in this scene.")
@@ -59,7 +59,9 @@ extension ProductionProject {
         let selection = try resolvedRefPackSelection(for: plan.routes)
         guard !selection.records.isEmpty else { return (copy, nil) }
 
-        let bundleMap = try ReferenceAssetSafetensors.previewSceneMap(entries: selection.entries, bundleName: "shot")
+        let bundleMap = try ReferenceAssetSafetensors.previewSceneMap(
+            entries: selection.entries, bundleName: "shot", videoLatentLimit: videoLatentLimit
+        )
         let groups: [ShotReferenceMap.Group] = bundleMap.groups.map { group in
             let slug = group.slug ?? group.name
             let assetName = assets.first { $0.slug == slug }?.name ?? group.name
@@ -70,10 +72,12 @@ extension ProductionProject {
                 roleID: group.roleID,
                 subjectID: group.subjectID,
                 subjectTag: group.subjectID.map { "<Subject \($0)>" },
+                roleAlias: group.roleAlias,
                 tags: group.mediaTags,
                 mediaKinds: group.entryKinds,
                 description: group.description,
-                entityIDs: scene.entities.filter { $0.referenceAssetSlug == slug }.map(\.id)
+                entityIDs: scene.entities.filter { $0.referenceAssetSlug == slug }.map(\.id),
+                windowTokens: group.tokens
             )
         }
         let allKinds = groups.flatMap(\.mediaKinds)

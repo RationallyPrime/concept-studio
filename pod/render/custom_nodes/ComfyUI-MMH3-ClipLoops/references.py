@@ -314,7 +314,46 @@ def refpacks_module():
     return refpacks
 
 
-def refpack_condition(text_encoder, references, prompts, seconds, width, height, frames, sections):
+def take_refpack_windows(references, prompts, seconds, width, height, plan, cap_seconds):
+    from .takes import cap_latents, forge_module, reference_window_layouts
+
+    windows = forge_module("refpack_windows")
+    layouts, window_audio = reference_window_layouts(plan, seconds)
+    selected = windows.selection(references, prompts, layouts)
+    cap = cap_latents(min(cap_seconds, forge_module("timeline").TRAINED_MAX_SECONDS))
+    receipt = windows.budget(
+        references,
+        selected,
+        layouts,
+        width,
+        height,
+        cap,
+        plan["latent_t"],
+        full_audio_frames=None if window_audio else plan["frames"],
+    )
+    return selected, receipt
+
+
+def describe_refpack_windows(receipt):
+    return [
+        f"Beat {index}: {', '.join(row['labels']) or 'no references'} · "
+        f"{row['reference_tokens']:,} RefPack + {row['target_tokens']:,} output tokens "
+        f"of {row['budget_tokens']:,}."
+        for index, row in enumerate(receipt or (), 1)
+    ]
+
+
+def refpack_condition(
+    text_encoder,
+    references,
+    prompts,
+    seconds,
+    width,
+    height,
+    frames,
+    sections,
+    window_selection=None,
+):
     """One conditioning for the beats (one beat in a relay shot) against the set: no VAE calls."""
     refpacks = refpacks_module()
     prompt = "\n|\n".join(text.replace("\\", "\\\\").replace("|", "\\|") for text in prompts)
@@ -331,6 +370,7 @@ def refpack_condition(text_encoder, references, prompts, seconds, width, height,
         auto_outfit=False,
         compress_motion=False,
         allow_raw_prompt=True,
+        window_selection=window_selection,
     )
     return positive, latent, details
 

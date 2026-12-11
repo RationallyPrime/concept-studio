@@ -65,7 +65,15 @@ from .production import (
     StudioSaveRepair,
     StudioUpscalePlacement,
 )
-from .references import MMH3References, asset_path, load_sets, prepare_set, refmod_group
+from .references import (
+    MMH3References,
+    asset_path,
+    describe_refpack_windows,
+    load_sets,
+    prepare_set,
+    refmod_group,
+    take_refpack_windows,
+)
 from .runs import (
     Stopwatch,
     cleanup,
@@ -115,6 +123,7 @@ from .writer import (
     MMH3ShotPromptWriter,
     model_status,
     reference_prompts_for,
+    resolve_aliases,
 )
 
 WEB_DIRECTORY = "./web"
@@ -528,24 +537,37 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
     if modern:
         saved["mods"] = take["refmods"]
     refpack, references = record_references(directory, saved, video_vae)
+    settings = take_settings(record, options)
+    refined = refine_plan(plan, settings)
+    prompts = [
+        beat.get(
+            "body", beat["prompt"].removeprefix(f"{sections}\n\n") if modern else beat["prompt"]
+        )
+        for beat in beats
+    ]
+    seconds = [beat["seconds"] for beat in beats]
+    width, height = shape[-1] * 16, shape[-2] * 16
+    selection = None
+    if refpack is not None and saved["sets"] and len(beats) > 1:
+        selection, _ = take_refpack_windows(
+            refpack, prompts, seconds, width, height, refined, settings["refine_window_seconds"]
+        )
     positive = take_condition(
         text_encoder,
         video_vae,
-        [
-            beat["prompt"].removeprefix(f"{sections}\n\n") if modern else beat["prompt"]
-            for beat in beats
-        ],
-        [beat["seconds"] for beat in beats],
-        shape[-1] * 16,
-        shape[-2] * 16,
+        prompts,
+        seconds,
+        width,
+        height,
         record["frames"],
         guides,
         options,
         references,
         sections,
         refpack,
+        selection,
     )[0]
-    return positive, windowed(model, refine_plan(plan, take_settings(record, options)))
+    return positive, windowed(model, refined)
 
 
 def enhance_one(
@@ -1604,6 +1626,20 @@ class MMH3GenerateTakes:
             ]
             if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
+                if set_files and len(beats) > 1 and not (mod_files or refs["pictures"]):
+                    texts = [
+                        resolve_aliases(beat["inline_prompt"], refs["table"]) for beat in beats
+                    ]
+                    _, receipt = take_refpack_windows(
+                        refs["set"],
+                        texts,
+                        seconds,
+                        width,
+                        height,
+                        plan,
+                        options["take"]["max_window_seconds"],
+                    )
+                    lines.extend(describe_refpack_windows(receipt))
             if replace_from is not None:
                 lines.append(f"Would move shot {replace_from} and every later shot to _rejected.")
             return {
@@ -1622,6 +1658,15 @@ class MMH3GenerateTakes:
         ]
 
         refpack = prepare_set(refs, video_vae) if refs else None
+        selection = receipt = None
+        if refpack is not None and set_files and len(beats) > 1:
+            selection, receipt = take_refpack_windows(
+                refpack, texts, seconds, width, height, plan, options["take"]["max_window_seconds"]
+            )
+            scope = forge_module("refpacks").scoped_text
+            encoded = [
+                scope(text, dropped) for text, (_, dropped) in zip(encoded, selection, strict=True)
+            ]
         take_model = guided(model, text_encoder, [beat.get("negative") for beat in beats], options)
         directory.mkdir(parents=True, exist_ok=True)
         if replace_from is not None:
@@ -1661,6 +1706,7 @@ class MMH3GenerateTakes:
             (),
             sections,
             refpack,
+            selection,
         )
         watch.lap("condition")
         latent = sample(windowed(take_model, plan), positive, latent, seed, options, frozen=frozen)
@@ -1708,6 +1754,7 @@ class MMH3GenerateTakes:
                     "refmods": mod_files,
                     "reference_revision": refs["revision"] if refs else [],
                     "refpack_sets": set_files,
+                    **({"refpack_windows": receipt} if receipt is not None else {}),
                     "plan": {
                         **{
                             key: plan[key]
@@ -1727,6 +1774,7 @@ class MMH3GenerateTakes:
                             "index": beat["index"],
                             "text": beat["text"],
                             "prompt": text,
+                            **({"body": beat["prompt"]} if selection is not None else {}),
                             "source_prompt": source,
                             "seconds": s,
                             "negative": beat.get("negative", ""),
@@ -1758,6 +1806,7 @@ class MMH3GenerateTakes:
                 ),
                 *describe(plan, width, height, frozen=frozen, steps=generation_steps(options)),
                 *([f"RefPack sets: {', '.join(set_files)}."] if set_files else []),
+                *describe_refpack_windows(receipt),
                 timing_line(f"take {first}–{last}", record["timing"]),
             ]
         )

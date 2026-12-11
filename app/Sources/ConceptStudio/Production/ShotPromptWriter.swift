@@ -14,6 +14,7 @@ enum ShotPromptWriter {
         let beatFrames: [Int]
         let windowSeconds: Double
         var handOverSeconds = ShotPlan.windowOverlap
+        var referenceGlossary: [String] = []
 
         var message: String {
             let lengths = beatFrames.enumerated().map { index, frames in
@@ -24,7 +25,8 @@ enum ShotPromptWriter {
             let overlap = beatFrames.count > 1
                 ? ["Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
                     + "the beat before."] : []
-            return (["Window count: \(beatFrames.count)"] + lengths + overlap).joined(separator: "\n")
+            let references = referenceGlossary.isEmpty ? [] : ["RefPack labels:"] + referenceGlossary
+            return (["Window count: \(beatFrames.count)"] + lengths + overlap + references).joined(separator: "\n")
                 + "\n\nScene:\n" + scene
         }
     }

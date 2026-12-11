@@ -19,6 +19,7 @@ struct TakeRequest: Codable {
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []
     var beats: [TakeBeat] = []
+    var refPackWindows: [TakeRefPackWindow]?
     var promptRewriteFailed: Bool?
     var reviewedPrompt = ""
     var labels: [String: String] = [:]
@@ -59,12 +60,13 @@ extension ShotPlan {
         graph: H3CockpitGraph,
         wardrobe: [ShotWardrobe] = [],
         writtenPrompts: [String]? = nil,
-        referenceMap: ShotReferenceMap? = nil
+        referenceMap: ShotReferenceMap? = nil,
+        windowTiming: ShotWindowTiming? = nil
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
         let recipe = recipe(for: shot)
-        let lengths = try promptTiming(for: shot).beatFrames
+        let lengths = try (windowTiming ?? promptTiming(for: shot)).beatFrames
         let compiled = manualPrompt(prompt, wardrobe: wardrobe)
         guard recipe == .clip || writtenPrompts?.count == lengths.count else {
             throw StudioError.message(ShotPromptWriter.longTakeFailure)

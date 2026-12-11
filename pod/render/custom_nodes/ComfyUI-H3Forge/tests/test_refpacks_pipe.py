@@ -17,6 +17,7 @@ import fake_minimax
 import pytest
 import torch
 from fake_minimax import PackedLayout
+from h3forge import refpack_windows
 from h3forge.beat_refs import BEAT_REFS_KEY, parse_beat_refs
 from h3forge.context import ContextPolicy, make_context_wrapper
 from h3forge.prompt import make_segmented_extra_conds
@@ -339,6 +340,114 @@ class _CondBox:
 
     def _copy_with(self, cond):
         return _CondBox(cond)
+
+
+def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(monkeypatch):
+    fake_minimax.install(monkeypatch)
+    mixed = _mixed_references(include_video=False)
+    performer, voice = mixed["groups"]
+    actors = [
+        {
+            **performer,
+            "slug": f"actor-{n}",
+            "role_id": n,
+            "subject_id": n,
+            "entries": [performer["entries"][0]],
+        }
+        for n in range(1, 5)
+    ]
+    refs = {**mixed, "groups": [*actors, {**voice, "slug": "actor-4"}]}
+    prompts = [f"detailed_description: <Subject {n}> enters." for n in range(1, 5)]
+    bounds = ((0, 10), (9, 19), (18, 28), (27, 37))
+    layouts = [[(i, lo, hi) for i, (lo, hi) in enumerate(bounds)]]
+    selection = refpack_windows.selection(refs, prompts, layouts)
+    keeps = tuple(keep for keep, _ in selection)
+    assert keeps == ((0, 1), (0, 1, 2), (1, 2, 3, 4), (2, 3, 4))
+    assert "<subject 4>" in selection[0][1] and "<audio 1>" in selection[0][1]
+
+    class Clip:
+        encoded = []
+
+        def tokenize(self, text, minimax_ref_items=()):
+            counters = {"image": 0, "audio": 0}
+            prefix = ""
+            for item in minimax_ref_items:
+                kind = item["type"]
+                counters[kind] += 1
+                label = "Picture" if kind == "image" else "Audio"
+                prefix += f"<{label} {counters[kind]}>: " + ("\u25a0" if kind == "image" else "")
+            return {"h3": [[(char, 1.0) for char in prefix + text]]}
+
+        def encode_from_tokens_scheduled(self, tokens):
+            stream = "".join(char for char, _ in tokens["h3"][0])
+            self.encoded.append(stream)
+            tags = torch.tensor([2 if char == "\u25a0" else 1 for char in stream])
+            context = torch.full((1, len(stream), 2), float(len(self.encoded) - 1))
+            return [[context, {"minimax_token_tags": tags}]]
+
+    clip = Clip()
+    combined, latent, _ = encode_refpack_pipe_prompt(
+        clip,
+        refs,
+        "|".join(prompts),
+        64,
+        64,
+        124,
+        global_prompt="subject_definitions: <Subject 1> uses <Picture 1>.\n<Subject 4> uses <Picture 4>.",
+        allow_raw_prompt=True,
+        empty_av_latent=_fake_empty_av_latent,
+        window_selection=selection,
+    )
+    assert clip.encoded[-1].startswith("<Picture 3>: \u25a0<Picture 4>: \u25a0<Audio 1>: ")
+    assert "<Subject 1>" not in clip.encoded[-1]
+    assert "<Picture 4>" not in clip.encoded[0]
+    primary, meta = combined[0]
+    assert meta["h3forge_refpack_selection"] == (5, keeps)
+    blocks = meta["minimax_refs"]
+    video, audio = latent["samples"].tensors
+    full = PackedLayout(primary.shape[1], 37, 4, 4, audio.shape[-1], refs=blocks)
+    payload = {
+        "layout": full,
+        "refs": blocks,
+        "cond_video_latents": [b["latent"] for b in blocks if "latent" in b],
+        "cond_audio_latents": [blocks[4]["audio_latent"]],
+    }
+    extra = make_segmented_extra_conds(
+        lambda **_: {"c_crossattn": _CondBox(primary), "minimax_payload": _CondBox(payload)},
+        SimpleNamespace(get_dtype_inference=lambda: primary.dtype),
+        SimpleNamespace(preprocess_text_embeds=lambda x: x),
+    )
+    conds = extra(device="cpu", prompt_type="positive", **meta)
+
+    class Executor:
+        class_obj = SimpleNamespace(patch_size=(1, 2, 2))
+        seen = []
+
+        def __call__(self, x, timestep, context, options, *, minimax_payload, **kwargs):
+            beat = int(context[0, 0, 0])
+            local = minimax_payload["refs"]
+            assert [id(block) for block in local] == [id(blocks[i]) for i in keeps[beat]]
+            assert len(minimax_payload["cond_audio_latents"]) == (beat >= 2)
+            assert minimax_payload["text_token_tags"].numel() == context.shape[1]
+            self.seen.append(beat)
+            return [torch.zeros_like(item) for item in x]
+
+    executor = Executor()
+    make_context_wrapper(
+        ContextPolicy(10, 1, False, segment_seams="blend", beat_layouts=(bounds,))
+    )(
+        executor,
+        [video, audio],
+        torch.tensor([1000]),
+        primary,
+        {},
+        minimax_payload=conds["minimax_payload"].cond,
+    )
+    assert executor.seen == [0, 1, 2, 3]
+    report = refpack_windows.budget(refs, selection, layouts, 64, 64, 18, 37)
+    assert [window["reference_tokens"] for window in report] == [8, 12, 36, 32]
+    with pytest.raises(ValueError, match="RefPack tokens"):
+        refpack_windows.budget(refs, selection, layouts, 64, 64, 10, 37)
 
 
 # ---------------------------------------------------------------------------

@@ -712,6 +712,20 @@ def make_context_wrapper(policy: ContextPolicy):
         ref_keeps = beat_ref_keeps(payload.get("refs"), beat_refs, len(prompts), positive=positive)
         if ref_keeps is not None and step == 0:
             print(f"{LOG} per-beat RefMods: {beat_refs.describe()}", flush=True)
+        if positive and (refpack_selection := payload.get("h3forge_refpack_selection")) is not None:
+            pack_count, pack_keeps = refpack_selection
+            refs = payload.get("refs") or ()
+            if pack_count > len(refs) or len(pack_keeps) != len(prompts):
+                raise ValueError("RefPack window selection does not match the conditioning.")
+            other = tuple(range(pack_count, len(refs)))
+            ref_keeps = [
+                (*pack_keep, *other)
+                if mod_keep is None
+                else tuple(i for i in (*pack_keep, *other) if i in mod_keep)
+                for pack_keep, mod_keep in zip(
+                    pack_keeps, ref_keeps or [None] * len(prompts), strict=True
+                )
+            ]
         if not beat_layouts and total_t <= window and not segmented:
             if step == 0:
                 print(

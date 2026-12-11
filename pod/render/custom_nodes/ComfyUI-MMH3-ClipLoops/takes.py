@@ -304,6 +304,34 @@ def encoded_prompt(sections, body):
     return f"{sections}\n\n{body}" if sections else body
 
 
+def reference_window_layouts(plan, seconds):
+    """All window/beat assignments the context wrapper can sample across stagger phases."""
+    if "beat_layouts" in plan:
+        return [
+            [(index, lo, hi) for index, (lo, hi) in enumerate(layout)]
+            for layout in plan["beat_layouts"]
+        ], True
+    context, prompt = forge_module("context"), forge_module("prompt")
+    total, window, overlap = (plan[key] for key in ("latent_t", "window", "overlap"))
+    ranges, _ = prompt.segment_ranges(total, len(seconds), [str(s) for s in seconds])
+    max_phase = context.max_stagger_phase(window, overlap) if plan["stagger"] else 0
+    layouts = [
+        [
+            (index, lo, hi)
+            for index, lo, hi, *_ in context._blended_segment_windows(
+                total, window, overlap, ranges, phase, max_phase
+            )
+        ]
+        for phase in range(max_phase + 1)
+    ]
+    window_audio = (
+        len(layouts[0]) == len(seconds)
+        and len({index for index, _, _ in layouts[0]}) == len(seconds)
+        and all(hi - lo <= window for lo, hi in ranges)
+    )
+    return layouts, window_audio
+
+
 def take_condition(
     text_encoder,
     vae,
@@ -317,6 +345,7 @@ def take_condition(
     references=(),
     sections="",
     refpack=None,
+    window_selection=None,
 ):
     """One encoding per beat, combined into H3Forge's timeline conditioning, then each guide image anchored at its
     pixel frame. Every window sees every guide at its place in the take. With references or shared reference
@@ -327,7 +356,15 @@ def take_condition(
         from .references import refpack_condition
 
         positive, latent, _ = refpack_condition(
-            text_encoder, refpack, prompts, seconds, width, height, frames, sections
+            text_encoder,
+            refpack,
+            prompts,
+            seconds,
+            width,
+            height,
+            frames,
+            sections,
+            window_selection,
         )
         frame_count = latent["samples"].tensors[0].shape[2]
         if frame_count != video_latent_t(frames):

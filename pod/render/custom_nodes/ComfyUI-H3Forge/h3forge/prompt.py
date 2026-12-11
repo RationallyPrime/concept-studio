@@ -237,6 +237,8 @@ def make_segmented_extra_conds(
 
         payload["h3forge_prompt_segments"] = tuple(processed)
         payload["h3forge_prompt_segment_tags"] = kwargs["h3forge_prompt_segment_tags"]
+        if "h3forge_refpack_selection" in kwargs and not negative:
+            payload["h3forge_refpack_selection"] = kwargs["h3forge_refpack_selection"]
         # This full layout is a coordinate template only. Local calls contain
         # each segment's real tokens, with refs/targets at one common origin.
         layout = payload.get("layout")
@@ -263,6 +265,8 @@ def make_segmented_extra_conds(
 def combine_conditioning_segments(
     conditionings: Sequence,
     durations: Sequence[Duration] | None = None,
+    *,
+    refpack_selection=None,
 ):
     """Combine independently encoded MiniMax conditionings into one timeline.
 
@@ -310,8 +314,8 @@ def combine_conditioning_segments(
                 raise ValueError(
                     f"pipe prompt segments 1 and {index} have different shared {key} payloads"
                 )
-        # Text lengths may differ; the shared vision presentation may not.
-        for value in (0, 2):
+        # A sparse RefPack view has its own vision slots. Ordinary timelines share them.
+        for value in (0, 2) if refpack_selection is None else ():
             if not torch.equal(
                 torch.where(tags[0] == value)[0], torch.where(tags[index - 1] == value)[0]
             ):
@@ -325,6 +329,8 @@ def combine_conditioning_segments(
     primary_meta["h3forge_prompt_segment_tags"] = tuple(tags)
     primary_meta["h3forge_prompt_segment_count"] = len(encoded)
     primary_meta["h3forge_prompt_segment_durations"] = resolved_durations
+    if refpack_selection is not None:
+        primary_meta["h3forge_refpack_selection"] = refpack_selection
     return [[encoded[0], primary_meta]]
 
 
