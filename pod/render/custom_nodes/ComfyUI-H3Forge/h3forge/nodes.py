@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import torch
 from comfy.patcher_extension import WrappersMP
 
-from . import refx, renoise
+from . import refpack_set, refx, renoise
 from .attention import LOG, feta_active, feta_scheduled, make_attention_override, prune_run_caches
 from .beat_refs import BEAT_REFS_KEY, parse_beat_refs
 from .context import (
@@ -1241,7 +1241,7 @@ class H3ForgeRefPackPipePrompt:
     FUNCTION = "encode"
     CATEGORY = "conditioning/minimax"
     DESCRIPTION = (
-        "Independent pipe-delimited timeline prompts against one shared pre-encoded BExplains RefPacks "
+        "Independent pipe-delimited timeline prompts against one shared pre-encoded RefPack "
         "reference set (images, videos, and audio) with zero VAE calls. Requires ComfyUI-RefPacks and "
         "ComfyUI-MiniMax-H3-RefPacks at execution time. Enable allow_raw_prompt for structured H3 beats "
         "carrying dialogue (overall_soundscape) or score (non_diegetic_music)."
@@ -1733,11 +1733,9 @@ class H3ForgeRefX:
         if kind == "none":
             raise ValueError("Pick a saved RefPack set or RefMod in H3 Forge — RefX.")
         if kind == "refpack":
-            loader = refx.require_node("BExplainsLoadRefPacksReferences", "ComfyUI-RefPacks")
-            loaded = loader().load(name)[0]
-            if references is not None:
-                merge = refx.require_node("BExplainsMergeRefPackBundles", "ComfyUI-RefPacks")
-                loaded = merge().merge(references, loaded)[0]
+            loaded = refpack_set.load_set(refpack_set.set_path(name))
+            if references and references["groups"]:
+                loaded = refpack_set.merge_sets([references, loaded])
             preview = refx.describe_references(loaded)
             print(f"{LOG} RefX loaded RefPack set {name}", flush=True)
             return (loaded, [], "", preview)

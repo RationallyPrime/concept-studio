@@ -7,6 +7,8 @@ import types
 from unittest import mock
 
 import pytest
+import torch
+from safetensors.torch import save_file
 from test_cockpit_lazy_model import load_cockpit
 from test_writer_skill import PACK, load_writer
 
@@ -17,51 +19,6 @@ SECTIONS = (
 )
 
 
-def reference_layout(references):
-    for kind, label in (("image", "Picture"), ("video", "Video"), ("audio", "Audio")):
-        n = 0
-        for gi, group in enumerate(references["groups"]):
-            for ei, entry in enumerate(group["entries"]):
-                if entry["kind"] == kind:
-                    n += 1
-                    yield gi, ei, entry, f"<{label} {n}>"
-
-
-class SetLoader:
-    def load(self, filename):
-        return (
-            {
-                "groups": [
-                    {
-                        "role": "outfit",
-                        "role_id": 1,
-                        "name": "Xaden flight leathers",
-                        "entries": [{"kind": "image"}, {"kind": "image"}],
-                    }
-                ]
-            },
-        )
-
-
-class AddPack:
-    def add(self, refpack, role, references=None, alias=""):
-        groups = references["groups"] if references else []
-        return ({"groups": [*groups, {**refpack, "role": role, "alias": alias}]},)
-
-
-class PackLatent:
-    def pack(self, latent, vision_images, kind, name):
-        return (
-            {"name": name, "entries": [{"kind": kind, "latent": latent, "vision": vision_images}]},
-        )
-
-
-class EncodeImages:
-    def encode(self, vae, images, name, reference_megapixels):
-        assert reference_megapixels == 0.7
-        return ({"name": name, "entries": [{"kind": "image"}] * images.shape[0]},)
-
-
 @pytest.fixture
 def refs(monkeypatch, tmp_path):
     refmod_loader = types.ModuleType("refmod_loader")
@@ -69,25 +26,39 @@ def refs(monkeypatch, tmp_path):
     refmod_loader.Loader = type("Loader", (), {"__module__": refmod_loader.__name__})
     monkeypatch.setitem(sys.modules, refmod_loader.__name__, refmod_loader)
     nodes = types.SimpleNamespace(
-        NODE_CLASS_MAPPINGS={
-            "BExplainsLoadRefPacksReferences": SetLoader,
-            "MiniMaxH3RefModsLoader": refmod_loader.Loader,
-            "BExplainsAddRefPack": AddPack,
-            "BExplainsH3PackLatent": PackLatent,
-            "BExplainsH3EncodeImages": EncodeImages,
-        }
+        NODE_CLASS_MAPPINGS={"MiniMaxH3RefModsLoader": refmod_loader.Loader}
     )
     monkeypatch.setitem(sys.modules, "nodes", nodes)
     monkeypatch.setitem(sys.modules, "folder_paths", types.SimpleNamespace(models_dir=tmp_path))
     for subfolder in ("refpacks/references", "refmods"):
         (tmp_path / subfolder).mkdir(parents=True)
-    spec = importlib.util.spec_from_file_location("reference_station", PACK / "references.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(
-        module,
-        "refpacks_core",
-        lambda: (None, types.SimpleNamespace(reference_layout=reference_layout)),
+
+    def load_module(name, path):
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    module = load_module("reference_station", PACK / "references.py")
+    forge = PACK.parent / "ComfyUI-H3Forge" / "h3forge"
+    native = load_module("refpack_set", forge / "refpack_set.py")
+    refpacks = types.ModuleType("forge.refpacks")
+    refpacks.refpack_set = native
+    nodes.NODE_CLASS_MAPPINGS["H3ForgeRefPackPipePrompt"] = type(
+        "Pipe", (), {"__module__": "forge.nodes"}
+    )
+    monkeypatch.setitem(sys.modules, "forge.refpacks", refpacks)
+    group = {
+        "role": "outfit",
+        "role_id": 1,
+        "name": "Xaden flight leathers",
+        "entries": [{"kind": "image", "latent_key": "latent", "vision_key": "vision"}] * 2,
+    }
+    manifest = {"format": "bexplains.references", "version": 1, "references": {"groups": [group]}}
+    save_file(
+        {"latent": torch.ones(1, 24, 1, 2, 2), "vision": torch.zeros(1, 8, 8, 3)},
+        tmp_path / "refpacks/references/leathers.references.safetensors",
+        metadata={"bexplains_references": json.dumps(manifest)},
     )
     return module
 
@@ -107,7 +78,7 @@ def test_lists_picks_in_display_order(refs):
 
 def test_seed_sidecar_once_and_read_it_back(refs, tmp_path):
     asset = tmp_path / "refpacks/references/leathers.references.safetensors"
-    asset.write_bytes(b"unchanged")
+    original = asset.read_bytes()
     node = refs.MMH3References()
     pick = {"item_1": "refpack: leathers.references.safetensors"}
     before = node.IS_CHANGED(**pick)
@@ -126,12 +97,12 @@ def test_seed_sidecar_once_and_read_it_back(refs, tmp_path):
         "model", labels="Outfit 1: This must not overwrite the sidecar.", **pick
     )["result"]
     assert later["table"] == bundle["table"]
-    assert asset.read_bytes() == b"unchanged"
+    assert asset.read_bytes() == original
 
 
 def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
     refmod_path = tmp_path / "refmods/oak-bank.safetensors"
-    latent = mock.Mock()
+    latent = torch.zeros(1, 24, 1, 2, 2)
     file = mock.MagicMock()
     file.__enter__.return_value = file
     file.metadata.return_value = {
@@ -147,7 +118,7 @@ def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
     monkeypatch.setitem(
         sys.modules, "safetensors", types.SimpleNamespace(safe_open=mock.Mock(return_value=file))
     )
-    picture = types.SimpleNamespace(shape=(1,))
+    picture = torch.zeros(1, 32, 32, 3)
     monkeypatch.setattr(refs, "picture_revision", lambda pictures: ["plain"])
     model, bundle, report = refs.MMH3References().collect(
         "model",
@@ -172,7 +143,15 @@ def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
         "default_retention": "Retain the river edge.",
     }
     vae = mock.Mock()
-    vae.decode.return_value = mock.MagicMock(ndim=4)
+    vae.first_stage_model = type("MiniMaxH3VideoVAE", (), {})()
+    vae.not_video = False
+    vae.decode.return_value = picture
+    vae.encode.return_value = latent
+    monkeypatch.setitem(
+        sys.modules,
+        "comfy_extras.nodes_minimax_h3",
+        types.SimpleNamespace(_resize=lambda value, *_: value),
+    )
     chain = refs.prepare_set(bundle, vae)
     assert [row["labels"] for row in refs.reference_table(chain["groups"])] == [
         row["labels"] for row in bundle["table"]
@@ -186,8 +165,7 @@ def test_references_without_picks_and_picture_gaps(refs):
     assert (model, bundle["table"], preview) == ("model", [], "No references picked.")
     with pytest.raises(ValueError, match="without gaps"):
         refs.MMH3References().collect("model", picture_2=object())
-    refs.nodes.NODE_CLASS_MAPPINGS.clear()
-    with pytest.raises(RuntimeError, match="ComfyUI-RefPacks"):
+    with pytest.raises(FileNotFoundError, match=r"missing\.references\.safetensors"):
         refs.MMH3References().collect("model", item_1="refpack: missing.references.safetensors")
 
 
@@ -291,8 +269,8 @@ def test_manual_shot_keeps_dialogue_soundscape_music_and_only_substitutes_aliase
     encode = mock.Mock(return_value=("positive", "latent", "report"))
     monkeypatch.setattr(
         refs,
-        "refpacks_core",
-        lambda: (types.SimpleNamespace(encode_refpack_pipe_prompt=encode), None),
+        "refpacks_module",
+        lambda: types.SimpleNamespace(encode_refpack_pipe_prompt=encode),
     )
     refs.refpack_condition(
         "clip",
