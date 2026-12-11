@@ -161,15 +161,7 @@ enum RefPackAudioTrimmer {
             .appendingPathComponent(".\(UUID().uuidString)-\(targetURL.lastPathComponent)")
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
-        let outputSettings: [String: Any] = [
-            AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: sampleRate,
-            AVNumberOfChannelsKey: Int(format.channelCount),
-            AVLinearPCMBitDepthKey: 16,
-            AVLinearPCMIsFloatKey: false,
-            AVLinearPCMIsBigEndianKey: false,
-            AVLinearPCMIsNonInterleaved: false,
-        ]
+        let outputSettings = Self.outputSettings(for: inputFile)
         let writtenFrames = try writeTrimmed(
             from: sourceURL,
             skipping: startFrame,
@@ -189,6 +181,34 @@ enum RefPackAudioTrimmer {
             trimmedSeconds: Double(startFrame) / sampleRate,
             remainingDurationSeconds: Double(writtenFrames) / sampleRate
         )
+    }
+
+    private static func outputSettings(for inputFile: AVAudioFile) -> [String: Any] {
+        let format = inputFile.processingFormat
+        let fileSettings = inputFile.fileFormat.settings
+        let isPCM = (fileSettings[AVFormatIDKey] as? UInt32) == kAudioFormatLinearPCM
+        let sourceBitDepth = fileSettings[AVLinearPCMBitDepthKey] as? Int
+        let sourceIsFloat = (fileSettings[AVLinearPCMIsFloatKey] as? Bool) ?? false
+        if isPCM, !sourceIsFloat, sourceBitDepth == 16 {
+            return [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: format.sampleRate,
+                AVNumberOfChannelsKey: Int(format.channelCount),
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+        }
+        return [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: Int(format.channelCount),
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
     }
 
     private static func defaultTrimmedURL(for sourceURL: URL) -> URL {
@@ -339,6 +359,7 @@ struct RefPackAudioPrepBar: View {
     @State private var audit: AudioReferenceAudit?
     @State private var errorText = ""
     @State private var trimming = false
+    @State private var trimTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -362,6 +383,16 @@ struct RefPackAudioPrepBar: View {
                 StudioNotice(errorText, symbol: "exclamationmark.triangle")
             }
         }
+        .onChange(of: audioURL) { _, _ in
+            trimTask?.cancel()
+            trimTask = nil
+            trimming = false
+        }
+        .onDisappear {
+            trimTask?.cancel()
+            trimTask = nil
+            trimming = false
+        }
         .task(id: audioURL) {
             audit = nil
             errorText = ""
@@ -379,18 +410,28 @@ struct RefPackAudioPrepBar: View {
     }
 
     private func trim() {
-        guard let audioURL, let onTrimmed else { return }
+        guard let sourceURL = audioURL, let onTrimmed else { return }
+        trimTask?.cancel()
         trimming = true
         errorText = ""
-        Task {
-            defer { trimming = false }
+        trimTask = Task {
+            defer {
+                trimming = false
+                trimTask = nil
+            }
             do {
                 let trimmed = try await Task.detached(priority: .userInitiated) {
-                    try RefPackAudioTrimmer.trimLeadingSilence(from: audioURL)
+                    try RefPackAudioTrimmer.trimLeadingSilence(from: sourceURL)
                 }.value
+                guard !Task.isCancelled, audioURL == sourceURL else {
+                    try? FileManager.default.removeItem(at: trimmed.outputURL)
+                    return
+                }
                 onTrimmed(trimmed.outputURL)
             } catch {
-                errorText = StudioSession.describe(error)
+                if !Task.isCancelled, audioURL == sourceURL {
+                    errorText = StudioSession.describe(error)
+                }
             }
         }
     }

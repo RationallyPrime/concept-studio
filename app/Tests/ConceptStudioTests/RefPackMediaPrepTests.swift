@@ -81,7 +81,7 @@ struct RefPackMediaPrepTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let source = dir.appendingPathComponent("voice.wav")
-        try writeWAV(to: source, sampleRate: 16000, leadingSilence: 1.0, toneSeconds: 0.8)
+        try writeWAV(to: source, sampleRate: 16000, leadingSilence: 1.0, toneSeconds: 0.8, amplitude: 1.25)
 
         let before = try AudioReferenceAudit.inspect(url: source)
         #expect(before.hasLeadingSilenceWarning && before.leadingSilenceSeconds >= 0.95)
@@ -95,6 +95,26 @@ struct RefPackMediaPrepTests {
         #expect(after.sampleRate == 16000)
         #expect(!after.hasLeadingSilenceWarning && after.leadingSilenceSeconds <= 0.05)
         #expect(after.durationSeconds >= 0.78 && after.durationSeconds <= 0.85)
+
+        // Verify float32 source precision is preserved without 16-bit quantization or clipping.
+        let originalSamples = try readMonoFloatSamples(from: source)
+        let trimmedSamples = try readMonoFloatSamples(from: destination)
+        let skipped = originalSamples.count - trimmedSamples.count
+        #expect(skipped == Int((result.trimmedSeconds * 16000).rounded()))
+        let peakAfter = trimmedSamples.map { abs($0) }.max() ?? 0
+        #expect(peakAfter > 1.2)
+        for index in 0 ..< trimmedSamples.count {
+            #expect(abs(trimmedSamples[index] - originalSamples[skipped + index]) < 1e-6)
+        }
+
+        // Verify 16-bit integer PCM stays 16-bit integer PCM with exact sample preservation.
+        let int16Source = dir.appendingPathComponent("voice16.wav")
+        try writeWAV(to: int16Source, sampleRate: 16000, leadingSilence: 0.6, toneSeconds: 0.4, int16: true)
+        let int16Dest = dir.appendingPathComponent("voice16-trimmed.wav")
+        _ = try RefPackAudioTrimmer.trimLeadingSilence(from: int16Source, to: int16Dest)
+        let int16File = try AVAudioFile(forReading: int16Dest)
+        #expect((int16File.fileFormat.settings[AVLinearPCMBitDepthKey] as? Int) == 16)
+        #expect((int16File.fileFormat.settings[AVLinearPCMIsFloatKey] as? Bool) == false)
 
         let silent = dir.appendingPathComponent("silent.wav")
         try writeWAV(to: silent, sampleRate: 16000, leadingSilence: 0.5, toneSeconds: 0)
@@ -186,7 +206,14 @@ struct RefPackMediaPrepTests {
         #expect(!locationControls.containsText("onto white on this Mac"))
     }
 
-    private func writeWAV(to url: URL, sampleRate: Double, leadingSilence: Double, toneSeconds: Double) throws {
+    private func writeWAV(
+        to url: URL,
+        sampleRate: Double,
+        leadingSilence: Double,
+        toneSeconds: Double,
+        amplitude: Float = 0.5,
+        int16: Bool = false
+    ) throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1))
         let silenceFrames = Int((leadingSilence * sampleRate).rounded())
         let toneFrames = Int((toneSeconds * sampleRate).rounded())
@@ -198,9 +225,38 @@ struct RefPackMediaPrepTests {
             channel[index] = 0
         }
         for index in 0 ..< toneFrames {
-            channel[silenceFrames + index] = 0.5 * sin(Float(index) * 2 * .pi * 440 / Float(sampleRate))
+            channel[silenceFrames + index] = amplitude * sin(Float(index) * 2 * .pi * 440 / Float(sampleRate))
         }
-        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        let settings: [String: Any] = if int16 {
+            [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVSampleRateKey: sampleRate,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+            ]
+        } else {
+            format.settings
+        }
+        let file = try AVAudioFile(forWriting: url, settings: settings)
         try file.write(from: buffer)
+    }
+
+    private func readMonoFloatSamples(from url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let chunkFrames: AVAudioFrameCount = 4096
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunkFrames))
+        var samples: [Float] = []
+        samples.reserveCapacity(Int(file.length))
+        while file.framePosition < file.length {
+            buffer.frameLength = 0
+            try file.read(into: buffer, frameCount: chunkFrames)
+            guard buffer.frameLength > 0 else { break }
+            let ptr = try #require(buffer.floatChannelData)[0]
+            samples.append(contentsOf: UnsafeBufferPointer(start: ptr, count: Int(buffer.frameLength)))
+        }
+        return samples
     }
 }

@@ -414,8 +414,8 @@ private extension CastAssetPage {
     }
 
     func saveRefPackText(_ text: String) {
-        guard var current = session.production, current.id == project.id else { return }
-        var updated = asset
+        guard var current = session.production, current.id == project.id,
+              var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
         updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             try current.storeAsset(updated)
@@ -482,8 +482,8 @@ private extension CastAssetPage {
     }
 
     func link(_ id: UUID?) {
-        guard var current = session.production, current.id == project.id else { return }
-        var linked = asset
+        guard var current = session.production, current.id == project.id,
+              var linked = current.assets.first(where: { $0.id == asset.id }) else { return }
         linked.adapterID = id
         do {
             try current.storeAsset(linked)
