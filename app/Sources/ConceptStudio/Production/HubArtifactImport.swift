@@ -284,7 +284,10 @@ extension ProductionProject {
             guard detectedVariant == nil || detectedVariant == variant else {
                 throw StudioError.message("The selected video variant conflicts with the adapter metadata.")
             }
-            if asset.hubAdapters.contains(where: { $0.source == file.origin }) { return asset }
+            if let existing = asset.hubAdapters.first(where: { $0.source == file.origin }) {
+                try existing.install(file.url, into: directory, restoring: true)
+                return asset
+            }
             let adapter = HubImportedAdapter(id: UUID(), source: file.origin, variant: variant, trigger: trigger)
             try adapter.install(file.url, into: directory)
             asset.importedAdapters = asset.hubAdapters + [adapter]

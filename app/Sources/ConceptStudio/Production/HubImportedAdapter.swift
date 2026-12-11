@@ -37,7 +37,6 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         try validateWeights(header)
         var evidence = metadata.flatMap(modelValues)
         evidence += modelValues(.object(JSONObject(header.metadata.map { ($0.key, .string($0.value)) })))
-        evidence += header.tensorNames
         let normalized = evidence.map { value in
             value.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_")
         }
@@ -46,8 +45,15 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         }) {
             throw StudioError.message("This adapter targets H3 Image. Choose an H3 video adapter.")
         }
+        if normalized.contains(where: { value in
+            ["stable_diffusion", "sdxl", "flux", "wan2", "wan_2", "ltx", "qwen_image", "z_image"]
+                .contains(where: value.contains)
+        }) {
+            throw StudioError
+                .message("The adapter's model metadata identifies a different model family. Choose H3 video.")
+        }
         var variants = Set<H3VideoVariant>()
-        for value in normalized {
+        for value in normalized + header.tensorNames.map({ $0.lowercased() }) {
             if value.contains("fl2va") { variants.insert(.fl2va) }
             if value.contains("ref2va") || value.contains("transformer_ref") { variants.insert(.ref2va) }
         }
@@ -73,41 +79,98 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
 
     private static func validateWeights(_ header: SafetensorsHeader.Parsed) throws {
         let weights = header.tensorShapes
-        var hasH3Pair = false
-        for (key, shape) in weights {
-            let normalized = key.lowercased()
-            let adaLN = normalized.contains("adaln_proj") || normalized.contains("norm_out.linear")
-                || normalized.contains("norm_out_linear")
-            if adaLN, normalized.hasSuffix(".diff"), shape.count == 2, shape[1] != 8 {
-                throw StudioError
-                    .message("This AdaLN delta does not fit the pruned H3 checkpoint. Its input must be 8-wide.")
-            }
-            let mates = [(".lora_a.weight", ".lora_B.weight"), (".lora_down.weight", ".lora_up.weight")]
-            guard let pair = mates.first(where: { normalized.hasSuffix($0.0) }) else { continue }
-            if normalized.contains("time_embedder") {
-                throw StudioError
-                    .message("The adapter targets the full H3 time embedder, which the pruned checkpoint omits.")
-            }
-            if adaLN, shape.count == 2, shape[1] != 8 {
-                throw StudioError.message(
-                    "This adapter uses \(shape[1])-wide AdaLN weights. ConceptStudio's pruned H3 checkpoints require 8."
-                )
-            }
-            let root = String(key.dropLast(pair.0.count))
-            guard let output = weights[root + pair.1], shape.count == 2, output.count == 2,
-                  shape[0] > 0, shape[1] > 0, output[0] > 0, output[1] == shape[0] else {
+        var checked = Set<String>()
+        var targets = Set<String>()
+        for key in weights.keys.sorted() where !checked.contains(key) {
+            guard let pair = pairSuffixes.first(where: { key.hasSuffix($0.input) }) else { continue }
+            let root = String(key.dropLast(pair.input.count))
+            let target = try prunedTarget(root)
+            let outputKey = root + pair.output
+            guard let input = weights[key], let output = weights[outputKey], input.count == 2, output.count == 2,
+                  input[0] > 0, output[1] == input[0] else {
                 throw StudioError.message("The adapter has a missing or incompatible LoRA weight pair for \(root).")
             }
-            let h3Modules = ["qkv_proj", "out_proj", "adaln_proj", "mlp.fc1", "mlp.fc2", "mlp_fc1", "mlp_fc2"]
-            if normalized.contains("blocks.") || normalized.contains("blocks_"),
-               h3Modules.contains(where: normalized.contains) {
-                hasH3Pair = true
+            try validateShape([output[0], input[1]], expected: target.shape, root: root)
+            guard targets.insert(target.name).inserted else {
+                throw StudioError.message("The adapter contains multiple LoRA updates for \(target.name).")
+            }
+            checked.formUnion([key, outputKey])
+            if let alpha = weights[root + ".alpha"], alpha.isEmpty || alpha == [1] {
+                checked.insert(root + ".alpha")
             }
         }
-        guard hasH3Pair else {
-            throw StudioError.message("This file has no supported H3 LoRA weight pairs.")
+        for key in weights.keys.sorted() where !checked.contains(key) {
+            guard key.hasSuffix(".diff"), let shape = weights[key] else {
+                throw StudioError.message("This adapter contains an unsupported LoRA tensor (\(key)).")
+            }
+            let root = String(key.dropLast(".diff".count))
+            try validateShape(shape, expected: prunedTarget(root).shape, root: root)
+        }
+        guard !targets.isEmpty else { throw StudioError.message("This file has no supported H3 LoRA weight pairs.") }
+    }
+
+    /// These suffixes are accepted by the render pod's ComfyUI LoRA loader.
+    private static let pairSuffixes = [
+        (input: ".lora_A.weight", output: ".lora_B.weight"),
+        (input: ".lora_down.weight", output: ".lora_up.weight"),
+        (input: "_lora.down.weight", output: "_lora.up.weight"),
+        (input: ".lora.down.weight", output: ".lora.up.weight"),
+        (input: ".lora_A", output: ".lora_B"),
+        (input: ".lora_linear_layer.down.weight", output: ".lora_linear_layer.up.weight"),
+        (input: ".lora_A.default.weight", output: ".lora_B.default.weight"),
+    ]
+
+    private static func validateShape(_ shape: [Int], expected: [Int], root: String) throws {
+        if expected.last == 8, shape.count == 2, shape[1] != 8 {
+            throw StudioError.message(
+                "This adapter uses \(shape[1])-wide AdaLN weights. ConceptStudio's pruned H3 checkpoints require 8."
+            )
+        }
+        guard shape == expected else {
+            throw StudioError.message("The pruned H3 checkpoint expects \(expected) for \(root), but found \(shape).")
         }
     }
+
+    private static func prunedTarget(_ root: String) throws -> (name: String, shape: [Int]) {
+        guard let name = renderWeightNames[root], let shape = prunedWeightShapes[name] else {
+            throw StudioError.message("The pruned H3 video checkpoints have no supported LoRA target named \(root).")
+        }
+        return (name, shape)
+    }
+
+    private static let renderWeightNames: [String: String] = Dictionary(uniqueKeysWithValues: prunedWeightShapes.keys
+        .flatMap { name in
+            [
+                (name, name),
+                ("diffusion_model." + name, name),
+                ("lora_unet_" + name.replacingOccurrences(of: ".", with: "_"), name),
+            ]
+        })
+
+    /// Native pruned FL2VA and Singularity Ref2VA share these linear weight shapes.
+    private static let prunedWeightShapes: [String: [Int]] = {
+        let attentionAndMLP = [
+            "attn.qkv_proj": [21504, 5376], "attn.out_proj": [5376, 7168],
+            "mlp.fc1": [28672, 5376], "mlp.fc2": [5376, 14336],
+        ]
+        var shapes = [
+            "audio_patch_proj": [5376, 32], "condition_proj": [5376, 5120], "video_patch_proj": [5376, 96],
+            "final_layer.audio_out": [32, 5376], "final_layer.video_out": [96, 5376],
+            "final_layer.adaln_proj.linear": [10752, 8],
+        ]
+        for index in 0 ..< 50 {
+            for (name, shape) in attentionAndMLP {
+                shapes["blocks.\(index).\(name)"] = shape
+            }
+            shapes["blocks.\(index).adaln_proj.linear"] = [96768, 8]
+        }
+        for index in 0 ..< 2 {
+            for (name, shape) in attentionAndMLP {
+                shapes["token_refiner.blocks.\(index).\(name)"] = shape
+            }
+        }
+        return shapes
+    }()
 }
 
 extension HubImportedAdapter {
@@ -115,23 +178,31 @@ extension HubImportedAdapter {
         project.appendingPathComponent(relativePath).deletingLastPathComponent()
     }
 
-    func install(_ file: URL, into project: URL) throws {
+    func install(_ file: URL, into project: URL, restoring: Bool = false) throws {
         guard let target = ReferenceAssetPaths.confinedURL(
             relativePath: relativePath, in: project, requireExisting: false
         ) else { throw StudioError.message("The adapter destination is outside this project.") }
         let manager = FileManager.default
+        let exists = manager.fileExists(atPath: target.path)
+        if restoring, exists, try RunArtifacts.sha256(of: target) == source.sha256 { return }
         let folder = target.deletingLastPathComponent()
-        let parent = folder.deletingLastPathComponent()
-        try manager.createDirectory(at: parent, withIntermediateDirectories: true)
-        let pending = parent.appendingPathComponent(".\(UUID().uuidString).partial")
-        try manager.createDirectory(at: pending, withIntermediateDirectories: false)
-        defer { try? manager.removeItem(at: pending) }
-        let copy = pending.appendingPathComponent(target.lastPathComponent)
-        try manager.copyItem(at: file, to: copy)
-        guard try RunArtifacts.sha256(of: copy) == source.sha256 else {
-            throw StudioError.message("The adapter differs from the imported Hugging Face bytes.")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pending = folder.appendingPathComponent(".\(UUID().uuidString).partial")
+        do {
+            defer { try? manager.removeItem(at: pending) }
+            try manager.copyItem(at: file, to: pending)
+            guard try RunArtifacts.sha256(of: pending) == source.sha256 else {
+                throw StudioError.message("The adapter differs from the imported Hugging Face bytes.")
+            }
+            try Task.checkCancellation()
+            if restoring, exists {
+                _ = try manager.replaceItemAt(target, withItemAt: pending)
+            } else {
+                try manager.moveItem(at: pending, to: target)
+            }
+        } catch {
+            if !restoring { try? manager.removeItem(at: folder) }
+            throw error
         }
-        try Task.checkCancellation()
-        try manager.moveItem(at: pending, to: folder)
     }
 }

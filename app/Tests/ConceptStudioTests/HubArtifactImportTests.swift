@@ -56,14 +56,10 @@ struct HubArtifactImportTests {
             preparedAdapter, into: nil, name: "Lena", role: .character, variant: variant, trigger: trigger,
             useSuggestedDescription: false
         )
-        let again = try project.importHubArtifact(
-            preparedAdapter, into: actor.id, name: "", role: .character, variant: variant, trigger: trigger,
-            useSuggestedDescription: false
-        )
-        #expect(again.hubAdapters.count == 1)
         let adapter = try #require(actor.hubAdapters.first)
         #expect(adapter.source.commit == Self.sha && adapter.source.repo == "artist/assets")
         #expect(try adapter.source.sha256 == Self.digest(#require(files["actor.safetensors"])))
+        try Self.checkAdapterRestore(&project, actor: actor, adapter: adapter, prepared: preparedAdapter)
 
         let preparedPack = try await HubArtifactImport.prepare(
             path: "room/receipt.json", kind: .refPack, catalog: catalog, client: client
@@ -105,6 +101,28 @@ struct HubArtifactImportTests {
         try Self.checkMixedGraph(in: &project, routes: [actorRoute, roomRoute], inputs: inputs, text: room.description)
     }
 
+    private static func checkAdapterRestore(
+        _ project: inout ProductionProject, actor: ProductionAsset, adapter: HubImportedAdapter,
+        prepared: HubArtifactImport
+    ) throws {
+        let stored = project.directory.appendingPathComponent(adapter.relativePath)
+        try FileManager.default.removeItem(at: stored)
+        for _ in 0 ..< 2 {
+            let again = try project.importHubArtifact(
+                prepared, into: actor.id, name: "", role: .character, variant: adapter.variant,
+                trigger: adapter.trigger,
+                useSuggestedDescription: false
+            )
+            #expect(again.hubAdapters == [adapter])
+            #expect(try RunArtifacts.sha256(of: stored) == adapter.source.sha256)
+            try Data("invalid local copy".utf8).write(to: stored)
+        }
+        _ = try project.importHubArtifact(
+            prepared, into: actor.id, name: "", role: .character, variant: adapter.variant, trigger: adapter.trigger,
+            useSuggestedDescription: false
+        )
+    }
+
     private static func checkMixedGraph(
         in project: inout ProductionProject, routes: [ShotRoute], inputs: [TakeInput], text: String
     ) throws {
@@ -135,6 +153,32 @@ struct HubArtifactImportTests {
         #expect(throws: StudioError.self) {
             try HubImportedAdapter.inspect(file, metadata: [.object(["base_model": .string("MiniMax-H3-Image")])])
         }
+    }
+
+    @Test func checksEveryPairAgainstThePrunedCheckpoint() throws {
+        let folder = temporaryTestDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("adapter.safetensors")
+        let stem = "diffusion_model.blocks.0.attn.qkv_proj"
+        try SafetensorsFile(tensors: Self.pair(stem, input: 2, output: 3)).serialized().write(to: file)
+        #expect(throws: StudioError.self) { try HubImportedAdapter.inspect(file, metadata: []) }
+
+        let attention = Self.pair(stem, input: 5376, output: 21504)
+        try SafetensorsFile(tensors: attention).serialized().write(to: file)
+        #expect(try HubImportedAdapter
+            .inspect(file, metadata: [.object(["base_model": .string("h3-fl2va")])]) == .fl2va)
+        #expect(throws: StudioError.self) {
+            try HubImportedAdapter.inspect(
+                file,
+                metadata: [.object(["base_model": .string("black-forest-labs/FLUX.1-dev")])]
+            )
+        }
+        let fullAdaLN = Self.pair(
+            "lora_unet_blocks_20_adaln_proj_linear", input: 2688, output: 96768, suffix: ".default.weight"
+        )
+        try SafetensorsFile(tensors: attention.merging(fullAdaLN) { first, _ in first }).serialized().write(to: file)
+        #expect(throws: StudioError.self) { try HubImportedAdapter.inspect(file, metadata: []) }
     }
 
     @Test func standalonePackSuggestsTextWithoutReplacingTheAsset() async throws {
@@ -173,11 +217,18 @@ struct HubArtifactImportTests {
     }
 
     private static func adapterBytes(width: Int) throws -> Data {
-        let stem = "diffusion_model.blocks.20.adaln_proj.linear"
-        return try SafetensorsFile(tensors: [
-            stem + ".lora_A.weight": .init(dtype: "F32", shape: [2, width], data: Data(count: 8 * width)),
-            stem + ".lora_B.weight": .init(dtype: "F32", shape: [96768, 2], data: Data(count: 96768 * 8)),
-        ]).serialized()
+        try SafetensorsFile(tensors: pair(
+            "diffusion_model.blocks.20.adaln_proj.linear", input: width, output: 96768
+        )).serialized()
+    }
+
+    private static func pair(
+        _ stem: String, input: Int, output: Int, suffix: String = ".weight"
+    ) -> [String: SafetensorsTensor] {
+        [
+            stem + ".lora_A" + suffix: .init(dtype: "F32", shape: [2, input], data: Data(count: 8 * input)),
+            stem + ".lora_B" + suffix: .init(dtype: "F32", shape: [output, 2], data: Data(count: output * 8)),
+        ]
     }
 
     private static func digest(_ bytes: Data) -> String {
