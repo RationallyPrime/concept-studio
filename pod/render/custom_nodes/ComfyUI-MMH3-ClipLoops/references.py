@@ -173,6 +173,7 @@ def picture_groups(pictures):
 def prepare_set(bundle, vae):
     """Append converted RefMods and encoded plain pictures in the table's order."""
     references = bundle["set"]
+    pack_group_count = len(references["groups"]) if references else 0
     for name, group in zip(bundle["mods"], bundle["mod_groups"], strict=True):
         references = append_refmod(references, asset_path("refmod", name), group, vae)
     if bundle["pictures"]:
@@ -181,6 +182,9 @@ def prepare_set(bundle, vae):
             bundle["pictures"], picture_groups(bundle["pictures"]), strict=True
         ):
             references = native.append_group(references, group, native.encode_pictures(vae, image))
+    if references is not None:
+        for group in references["groups"][pack_group_count:]:
+            group["shared_in_take"] = True
     return references
 
 
@@ -314,12 +318,14 @@ def refpacks_module():
     return refpacks
 
 
-def take_refpack_windows(references, prompts, seconds, width, height, plan, cap_seconds):
+def take_refpack_windows(
+    references, prompts, seconds, width, height, plan, cap_seconds, declared=None
+):
     from .takes import cap_latents, forge_module, reference_window_layouts
 
     windows = forge_module("refpack_windows")
     layouts, window_audio = reference_window_layouts(plan, seconds)
-    selected = windows.selection(references, prompts, layouts)
+    selected = windows.selection(references, prompts, layouts, declared=declared)
     cap = cap_latents(min(cap_seconds, forge_module("timeline").TRAINED_MAX_SECONDS))
     receipt = windows.budget(
         references,
@@ -334,10 +340,35 @@ def take_refpack_windows(references, prompts, seconds, width, height, plan, cap_
     return selected, receipt
 
 
+def refine_refpack_windows(references, prompts, seconds, width, height, plan, settings, declared):
+    from .takes import forge_module, refine_plan
+
+    budget_error = forge_module("refpack_windows").WindowBudgetError
+    refined = refine_plan(plan, settings)
+    while True:
+        try:
+            selection, receipt = take_refpack_windows(
+                references,
+                prompts,
+                seconds,
+                width,
+                height,
+                refined,
+                settings["refine_window_seconds"],
+                declared=declared,
+            )
+            return refined, selection, receipt
+        except budget_error as error:
+            try:
+                refined = refine_plan(plan, settings, window_limit=refined["window"] - 1)
+            except ValueError:
+                raise error from None
+
+
 def describe_refpack_windows(receipt):
     return [
         f"Beat {index}: {', '.join(row['labels']) or 'no references'} · "
-        f"{row['reference_tokens']:,} RefPack + {row['target_tokens']:,} output tokens "
+        f"{row['reference_tokens']:,} reference + {row['target_tokens']:,} output tokens "
         f"of {row['budget_tokens']:,}."
         for index, row in enumerate(receipt or (), 1)
     ]

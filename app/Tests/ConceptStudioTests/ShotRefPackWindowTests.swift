@@ -1,5 +1,6 @@
 import ConceptCore
 @testable import ConceptStudio
+import Foundation
 import PrevisCore
 import Testing
 
@@ -46,6 +47,9 @@ struct ShotRefPackWindowTests {
         #expect(take.request.controls["27.shot_count"] == .int(3))
         #expect(take.request.controls["41.unet_name"] == .string(ShotPlan.referenceCheckpoint))
         let windows = try #require(take.request.refPackWindows)
+        let boxesJSON = try #require(take.request.controls["35.shots_json"]?.stringValue)
+        let boxes = try #require(JSONSerialization.jsonObject(with: Data(boxesJSON.utf8)) as? [[String: Any]])
+        #expect(boxes.compactMap { $0["refpack_labels"] as? [String] } == windows.map(\.beatLabels))
         #expect(windows.map { Set($0.labels) } == [
             ["<Picture 1>", "<Picture 2>", "<Audio 1>"],
             ["<Picture 1>", "<Picture 2>", "<Picture 3>", "<Audio 1>"],

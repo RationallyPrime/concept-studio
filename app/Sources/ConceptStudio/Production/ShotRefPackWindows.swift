@@ -3,6 +3,7 @@ import PrevisCore
 import ShotsMedia
 
 struct TakeRefPackWindow: Codable, Equatable {
+    let beatLabels: [String]
     let labels: [String]
     let referenceTokens: Int
     let targetTokens: Int
@@ -52,6 +53,7 @@ extension ShotPlan {
             }
             let selected = kept.sorted().map { groups[$0] }
             return TakeRefPackWindow(
+                beatLabels: own[index].sorted().flatMap { groups[$0].tags },
                 labels: selected.flatMap(\.tags),
                 referenceTokens: selected.reduce(0) { $0 + ($1.windowTokens ?? 0) },
                 targetTokens: generated,

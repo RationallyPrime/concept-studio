@@ -364,6 +364,17 @@ def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(mon
     keeps = tuple(keep for keep, _ in selection)
     assert keeps == ((0, 1), (0, 1, 2), (1, 2, 3, 4), (2, 3, 4))
     assert "<subject 4>" in selection[0][1] and "<audio 1>" in selection[0][1]
+    declared = [[f"<Picture {n}>"] for n in range(1, 5)]
+    assert refpack_windows.selection(refs, prompts, layouts, declared=declared) == selection
+    with pytest.raises(ValueError, match="outside its frozen RefPack selection"):
+        refpack_windows.selection(refs, [*prompts[:3], prompts[0]], layouts, declared=declared)
+    with pytest.raises(ValueError, match="valid take-wide labels"):
+        refpack_windows.selection(refs, prompts, layouts, declared=[*declared[:3], ["<Picture 5>"]])
+    shared = {
+        **refs,
+        "groups": [*actors[:3], {**actors[3], "shared_in_take": True}, refs["groups"][4]],
+    }
+    assert 3 in refpack_windows.selection(shared, prompts, layouts)[0][0]
 
     class Clip:
         encoded = []
@@ -446,7 +457,7 @@ def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(mon
     assert executor.seen == [0, 1, 2, 3]
     report = refpack_windows.budget(refs, selection, layouts, 64, 64, 18, 37)
     assert [window["reference_tokens"] for window in report] == [8, 12, 36, 32]
-    with pytest.raises(ValueError, match="RefPack tokens"):
+    with pytest.raises(ValueError, match="reference tokens"):
         refpack_windows.budget(refs, selection, layouts, 64, 64, 10, 37)
 
 

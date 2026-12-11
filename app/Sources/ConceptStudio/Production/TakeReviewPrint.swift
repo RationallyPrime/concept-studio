@@ -125,7 +125,8 @@ struct TakeSettingsDetails: View {
             ForEach(take.request.beats.indices, id: \.self) { index in
                 let beat = take.request.beats[index]
                 row("Beat \(index + 1) · \(beat.frameCount) frames", beat.text)
-                if let window = take.request.refPackWindows?[index] {
+                if let windows = take.request.refPackWindows, windows.indices.contains(index) {
+                    let window = windows[index]
                     let labels = window.labels.isEmpty ? "No references" : window.labels.joined(separator: ", ")
                     row("Window references", labels)
                     row(

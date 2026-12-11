@@ -146,14 +146,17 @@ def plan_take(frames, seconds, settings):
     return {**plan, "starts": starts, "shared": shared}
 
 
-def refine_plan(plan, settings):
+def refine_plan(plan, settings, window_limit=None):
     """Refinement runs at the upscaled size, so its windows stay short enough to fit, however long the take's are."""
     cap_seconds = settings["refine_window_seconds"]
     layouts = plan.get("window_layouts")
     if layouts:
         timeline = forge_module("timeline")
         cap_seconds = min(cap_seconds, timeline.TRAINED_MAX_SECONDS)
-        cap_frames = timeline.frames_for_latents(cap_latents(cap_seconds))
+        cap = cap_latents(cap_seconds)
+        cap_frames = timeline.frames_for_latents(
+            min(cap, window_limit) if window_limit is not None else cap
+        )
         minimum_frames = minimum_overlap_frames(settings)
         if not settings["stagger"]:
             layouts = layouts[:1]
@@ -177,6 +180,8 @@ def refine_plan(plan, settings):
             )
             return {**plan, **beat_window_settings(bounds)}
     cap, count = cap_latents(cap_seconds), plan["count"]
+    if window_limit is not None:
+        cap = min(cap, window_limit)
     if plan["latent_t"] <= cap and count == 1:
         return {**plan, "window": plan["latent_t"], "overlap": 0, "stagger": False}
     overlap = (

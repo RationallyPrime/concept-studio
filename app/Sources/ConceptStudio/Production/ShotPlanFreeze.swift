@@ -51,10 +51,9 @@ extension ProductionProject {
         var request = try plan.request(
             for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
             wardrobe: wardrobe, writtenPrompts: draft.prompts, referenceMap: context.references,
-            windowTiming: draft.timing
+            windowTiming: draft.timing, refPackWindows: draft.refPackWindows
         )
         request.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
-        request.refPackWindows = draft.refPackWindows
         var take = TakeRecord(
             takeID: id,
             shotID: shot.id,

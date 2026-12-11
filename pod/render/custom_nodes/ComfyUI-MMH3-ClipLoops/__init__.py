@@ -71,6 +71,7 @@ from .references import (
     describe_refpack_windows,
     load_sets,
     prepare_set,
+    refine_refpack_windows,
     refmod_group,
     take_refpack_windows,
 )
@@ -521,6 +522,35 @@ def take_settings(record, options):
     return options.get("take") or record["take"]["settings"]
 
 
+def take_bodies(take):
+    sections = take["settings"].get("reference_sections", "")
+    return [
+        beat.get(
+            "body",
+            beat["prompt"].removeprefix(f"{sections}\n\n") if "refmods" in take else beat["prompt"],
+        )
+        for beat in take["beats"]
+    ]
+
+
+def take_refinement_plan(record, options, plan, width, height, refpack, prompts):
+    take = record["take"]
+    settings = take_settings(record, options)
+    beats = take["beats"]
+    if refpack is not None and take.get("refpack_sets") and len(beats) > 1:
+        return refine_refpack_windows(
+            refpack,
+            prompts,
+            [beat["seconds"] for beat in beats],
+            width,
+            height,
+            plan,
+            settings,
+            [beat.get("refpack_labels") for beat in beats],
+        )
+    return refine_plan(plan, settings), None, None
+
+
 def take_refinement(directory, record, model, text_encoder, video_vae, shape, anchor, options):
     """A take refines in one windowed pass at the upscaled size, with its beats and guides, so seams stay closed."""
     take = record["take"]
@@ -537,21 +567,12 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
     if modern:
         saved["mods"] = take["refmods"]
     refpack, references = record_references(directory, saved, video_vae)
-    settings = take_settings(record, options)
-    refined = refine_plan(plan, settings)
-    prompts = [
-        beat.get(
-            "body", beat["prompt"].removeprefix(f"{sections}\n\n") if modern else beat["prompt"]
-        )
-        for beat in beats
-    ]
+    prompts = take_bodies(take)
     seconds = [beat["seconds"] for beat in beats]
     width, height = shape[-1] * 16, shape[-2] * 16
-    selection = None
-    if refpack is not None and saved["sets"] and len(beats) > 1:
-        selection, _ = take_refpack_windows(
-            refpack, prompts, seconds, width, height, refined, settings["refine_window_seconds"]
-        )
+    refined, selection, _ = take_refinement_plan(
+        record, options, plan, width, height, refpack, prompts
+    )
     positive = take_condition(
         text_encoder,
         video_vae,
@@ -585,6 +606,7 @@ def enhance_one(
     reference_image=None,
     ref_image_size="match",
     anchor=None,
+    replace_index=None,
 ):
     if not record.get("latent"):
         raise ValueError(
@@ -695,14 +717,12 @@ def enhance_one(
     images, audio = decode(latent, video_vae, audio_vae, options)
     del latent, video, original_audio
     watch.lap("decode")
-    extra = {}
+    extra, last_frame = {}, None
     if refinement_enabled(options):
         # The next shot's refinement starts from this frame, as its generation started from the unrefined one.
         offset = min(record.get("anchor_offset", 0), len(images) - 1)
         extra["last_frame"] = f"{Path(record['video']).stem}_{suffix}_last.png"
-        save_frame(
-            directory / extra["last_frame"], images[len(images) - 1 - offset : len(images) - offset]
-        )
+        last_frame = images[len(images) - 1 - offset : len(images) - offset].clone()
     pixel = options.get("pixel_upscale") or {}
     if pixel.get("method") == "seedvr2" and record.get("take"):
         # Upscaled slice by slice as the frames are written; its time lands in the stages that read it.
@@ -711,11 +731,18 @@ def enhance_one(
         images = seedvr2_upscale(images, pixel)
         watch.lap("seedvr2")
     path = directory / f"{Path(record['video']).stem}_{suffix}.mp4"
-    if path.exists():
+    if path.exists() and replace_index is None:
         raise FileExistsError(f"{path.name} already exists; choose another enhancement suffix.")
     temporary = path.with_suffix(".part.mp4")
     result = stream_enhanced(temporary, images, record["fps"], audio, options, crf, interp, watch)
+    if replace_index is not None:
+        prior = record.get("enhancements", {}).get(suffix, {}).get("video", path.name)
+        move_to_rejected(
+            directory, [directory / prior], f"enhancement-{suffix}-shot{replace_index:04d}"
+        )
     temporary.replace(path)
+    if last_frame is not None:
+        save_frame(directory / extra["last_frame"], last_frame)
     return {
         "video": path.name,
         **result,
@@ -1551,6 +1578,7 @@ class MMH3GenerateTakes:
         set_files = refs["set_files"] if refs else []
         mod_files = refs["mods"] if refs else []
         source_prompts = [beat["inline_prompt"] if refs else beat["prompt"] for beat in beats]
+        declared = [beat.get("refpack_labels") for beat in beats]
 
         indices = range(first, last + 1)
         existing = sorted(
@@ -1638,8 +1666,13 @@ class MMH3GenerateTakes:
                         height,
                         plan,
                         options["take"]["max_window_seconds"],
+                        declared=declared,
                     )
                     lines.extend(describe_refpack_windows(receipt))
+                elif set_files and len(beats) > 1:
+                    lines.append(
+                        "The full window budget requires encoding the connected pictures and RefMods."
+                    )
             if replace_from is not None:
                 lines.append(f"Would move shot {replace_from} and every later shot to _rejected.")
             return {
@@ -1661,7 +1694,14 @@ class MMH3GenerateTakes:
         selection = receipt = None
         if refpack is not None and set_files and len(beats) > 1:
             selection, receipt = take_refpack_windows(
-                refpack, texts, seconds, width, height, plan, options["take"]["max_window_seconds"]
+                refpack,
+                texts,
+                seconds,
+                width,
+                height,
+                plan,
+                options["take"]["max_window_seconds"],
+                declared=declared,
             )
             scope = forge_module("refpacks").scoped_text
             encoded = [
@@ -1775,6 +1815,11 @@ class MMH3GenerateTakes:
                             "text": beat["text"],
                             "prompt": text,
                             **({"body": beat["prompt"]} if selection is not None else {}),
+                            **(
+                                {"refpack_labels": beat["refpack_labels"]}
+                                if "refpack_labels" in beat
+                                else {}
+                            ),
                             "source_prompt": source,
                             "seconds": s,
                             "negative": beat.get("negative", ""),
@@ -1899,12 +1944,30 @@ def enhance_takes(
                 "frames": record["frames"],
                 "latent_t": video_latent_t(record["frames"]),
             }
-            refine = refine_plan(plan, take_settings(record, options))
+            refpack = receipt = None
+            has_pack_windows = take.get("refpack_sets") and len(take["beats"]) > 1
+            needs_encode = options.get("upscale") or take.get("references") or take.get("refmods")
+            if has_pack_windows and not needs_encode:
+                refpack = load_sets(take["refpack_sets"])
+            refine, _, receipt = take_refinement_plan(
+                record,
+                options,
+                plan,
+                record.get("width"),
+                record.get("height"),
+                refpack,
+                take_bodies(take),
+            )
             first, last = take["covers"]
             take_lines.append(
                 f"Shot {index} is the long take of beats {first}–{last}: refined in "
                 + refinement_description(refine)
             )
+            take_lines.extend(describe_refpack_windows(receipt))
+            if has_pack_windows and needs_encode:
+                take_lines.append(
+                    "The final refinement budget is checked after preparing the canvas and references."
+                )
     if options.get("validate_only"):
         lines = [
             f"Validate only: would enhance the takes of shots {todo} in {run} as {suffix!r}.",
@@ -1918,15 +1981,6 @@ def enhance_takes(
         }
     if problems:
         raise RuntimeError("\n".join(problems))
-    for index in replaced:
-        record = manifest["clips"][str(index)]
-        old = record.get("enhancements", {}).pop(suffix, None)
-        move_to_rejected(
-            directory,
-            [directory / (old or {}).get("video", f"{Path(record['video']).stem}_{suffix}.mp4")],
-            f"enhancement-{suffix}-shot{index:04d}",
-        )
-    write_json(directory / "manifest.json", manifest)
     reference_image = load_frame(directory / manifest["reference_image"]) if reference else None
     workflow = write_workflow(directory, prompt, extra_pnginfo)
     interp = load_interpolator(options)
@@ -1954,6 +2008,7 @@ def enhance_takes(
             reference_image=reference_image,
             ref_image_size=manifest.get("ref_image_size", "match"),
             anchor=anchor,
+            replace_index=index if index in replaced else None,
         )
         if workflow:
             enhanced["workflow"] = workflow
