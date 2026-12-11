@@ -36,7 +36,10 @@ def settings(overlap, *, stagger=True, enabled=True):
     }
 
 
-def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(takes, monkeypatch):
+@pytest.mark.parametrize("saved_per_beat_windows", [False, True])
+def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
+    takes, monkeypatch, saved_per_beat_windows
+):
     module_name = "window_test_cliploops"
     parent = ModuleType(module_name)
     parent.__path__ = [str(PACK)]
@@ -47,11 +50,14 @@ def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(tak
     references = importlib.import_module(f"{module_name}.references")
     frames, seconds = takes.take_timing([8.0, 8.0, 8.0], 0)
     options = {
-        **settings(3, enabled=False),
+        **settings(3, enabled=saved_per_beat_windows),
         "max_window_seconds": 15.0,
         "refine_window_seconds": 8.0,
     }
     plan = takes.plan_take(frames, seconds, options)
+    if saved_per_beat_windows:
+        plan["window_layouts"] = takes.window_layouts(plan)
+        del plan["beat_layouts"]
     cell = torch.zeros(1, 24, 1, 40, 40)
     refpack = {
         "groups": [

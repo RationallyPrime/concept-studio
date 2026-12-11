@@ -153,10 +153,7 @@ def refine_plan(plan, settings, window_limit=None):
     if layouts:
         timeline = forge_module("timeline")
         cap_seconds = min(cap_seconds, timeline.TRAINED_MAX_SECONDS)
-        cap = cap_latents(cap_seconds)
-        cap_frames = timeline.frames_for_latents(
-            min(cap, window_limit) if window_limit is not None else cap
-        )
+        cap_frames = timeline.frames_for_latents(cap_latents(cap_seconds))
         minimum_frames = minimum_overlap_frames(settings)
         if not settings["stagger"]:
             layouts = layouts[:1]
@@ -178,7 +175,10 @@ def refine_plan(plan, settings, window_limit=None):
                 )
                 for layout in layouts
             )
-            return {**plan, **beat_window_settings(bounds)}
+            if window_limit is None or all(
+                hi - lo <= window_limit for layout in bounds for lo, hi in layout
+            ):
+                return {**plan, **beat_window_settings(bounds)}
     cap, count = cap_latents(cap_seconds), plan["count"]
     if window_limit is not None:
         cap = min(cap, window_limit)

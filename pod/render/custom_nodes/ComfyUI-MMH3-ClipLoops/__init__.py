@@ -1606,6 +1606,7 @@ class MMH3GenerateTakes:
                 or [b.get("source_prompt", b["prompt"]) for b in saved["take"]["beats"]]
                 != source_prompts
                 or [b.get("seconds") for b in saved["take"]["beats"]] != list(seconds)
+                or [b.get("refpack_labels") for b in saved["take"]["beats"]] != declared
                 or len(saved["take"].get("references", []))
                 != (sum(image.shape[0] for image in refs["pictures"]) if refs else 0)
                 or (refs and saved["take"].get("reference_revision") != refs["revision"])
