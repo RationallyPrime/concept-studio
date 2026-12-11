@@ -461,7 +461,7 @@ extension CockpitPodRental {
 }
 
 extension CockpitPodRental {
-    static let guardStartupAllowance: TimeInterval = 25 * 60
+    static let guardStartupAllowance: TimeInterval = 15 * 60
     private func confirm(
         _ current: RentedPod, provider: RunPodProvider, forStop: Bool = false, reason: TelemetryEndReason? = nil
     ) async throws {

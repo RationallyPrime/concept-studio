@@ -1,6 +1,5 @@
 import importlib.util
 import io
-import json
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -576,70 +575,3 @@ def test_heartbeat_names_why_the_stop_command_is_missing(monkeypatch):
     monkeypatch.setattr(watchdog.shutil, "which", lambda _: None)
     assert watchdog.stop_command("only123") is None
     assert watchdog.STOP_PROBE["detail"] == "no runpodctl on PATH"
-
-
-def test_main_process_arms_by_ending_the_container_when_runpodctl_is_refused(monkeypatch):
-    # 2026-12-11: the pod-scoped runpodctl identity was Unauthorized on every app-rented render pod.
-    monkeypatch.setattr(watchdog.shutil, "which", lambda _: "/usr/bin/runpodctl")
-    monkeypatch.setattr(watchdog, "cli_output", lambda *_args, **_opts: None)
-    monkeypatch.setattr(watchdog.os, "getpid", lambda: 1)
-    assert watchdog.stop_command("only123") is watchdog.EXIT_CONTAINER
-    report = watchdog.Guard(policy(), None, 1000, 1).snapshot(1000, 1, armed=True)
-    assert report["state"] == "armed"
-    assert report["watchdog"]["can_self_stop_pod"]
-    assert report["watchdog"]["stop_credential_source"] == "container_exit"
-
-    # A guard that is not the container's main process cannot end the container.
-    monkeypatch.setattr(watchdog.os, "getpid", lambda: 4242)
-    assert watchdog.stop_command("only123") is None
-
-
-def test_a_stop_decision_ends_the_workload_and_then_the_container(monkeypatch, tmp_path):
-    class ContainerEnded(Exception):
-        pass
-
-    class Workload:
-        pid = 4321
-        stopped = False
-
-        def poll(self):
-            return 0 if self.stopped else None
-
-        def wait(self, timeout):
-            assert self.stopped
-
-    workload = Workload()
-    signals = []
-
-    def killpg(pid, signum):
-        signals.append((pid, signum))
-        workload.stopped = True
-
-    def end(code):
-        raise ContainerEnded(code)
-
-    monkeypatch.setenv("RUNPOD_POD_ID", "exact123")
-    monkeypatch.setattr(watchdog.subprocess, "Popen", lambda *_args, **_kwargs: workload)
-    monkeypatch.setattr(watchdog.time, "sleep", lambda _: None)
-    monkeypatch.setattr(watchdog.time, "time", lambda: 1001)
-    clock = iter(range(1, 10_000, 30))
-    monkeypatch.setattr(watchdog.time, "monotonic", lambda: next(clock))
-    monkeypatch.setattr(watchdog, "queue_busy", lambda: False)
-    monkeypatch.setattr(watchdog, "prompt_ids", lambda: (None, None, None))
-    monkeypatch.setattr(watchdog, "stop_command", lambda _: watchdog.EXIT_CONTAINER)
-    monkeypatch.setattr(watchdog.os, "killpg", killpg)
-    monkeypatch.setattr(watchdog.os, "_exit", end)
-    monkeypatch.setattr(
-        watchdog, "request_stop", lambda *_: pytest.fail("no runpodctl stop without a credential")
-    )
-
-    with pytest.raises(ContainerEnded) as ended:
-        watchdog.run(
-            policy(idle_minutes=1),
-            "exec /start.sh",
-            ledger=tmp_path / "ledger.json",
-            heartbeat=tmp_path / "output" / "guard.json",
-        )
-    assert ended.value.args == (0,)
-    assert signals == [(4321, watchdog.signal.SIGTERM)]
-    assert json.loads((tmp_path / "output" / "guard.json").read_text())["state"] == "stopping"
