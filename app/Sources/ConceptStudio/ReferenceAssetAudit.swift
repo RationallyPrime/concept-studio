@@ -53,6 +53,11 @@ struct FaceAngleSpread: Equatable, Sendable {
     }
 }
 
+struct FaceInspection: Equatable, Sendable {
+    let faceCount: Int
+    let angle: FaceAngleBucket
+}
+
 enum ReferenceFaceAudit {
     static let frontMaxNoseOffset = 0.14
     static let threeQuarterMaxNoseOffset = 0.34
@@ -116,15 +121,24 @@ enum ReferenceFaceAudit {
     }
 
     static func detectAngle(for imageURL: URL) -> FaceAngleBucket {
+        inspect(for: imageURL).angle
+    }
+
+    static func inspect(for imageURL: URL) -> FaceInspection {
         guard !Sources.isVideo(Sources.suffix(of: imageURL.lastPathComponent)),
-              let cgImage = try? SFaceRecognizer.image(imageURL) else { return .unknown }
+              let cgImage = try? SFaceRecognizer.image(imageURL) else {
+            return FaceInspection(faceCount: 0, angle: .unknown)
+        }
         let rectangles = VNDetectFaceRectanglesRequest()
         rectangles.revision = VNDetectFaceRectanglesRequestRevision3
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up)
         guard (try? handler.perform([rectangles])) != nil,
-              let observations = rectangles.results,
-              observations.count == 1,
-              let face = observations.first else { return .unknown }
+              let observations = rectangles.results else {
+            return FaceInspection(faceCount: 0, angle: .unknown)
+        }
+        guard observations.count == 1, let face = observations.first else {
+            return FaceInspection(faceCount: observations.count, angle: .unknown)
+        }
         let landmarks = VNDetectFaceLandmarksRequest()
         landmarks.revision = VNDetectFaceLandmarksRequestRevision3
         landmarks.inputFaceObservations = [face]
@@ -132,12 +146,28 @@ enum ReferenceFaceAudit {
         let size = CGSize(width: cgImage.width, height: cgImage.height)
         if let marked = landmarks.results?.first?.landmarks,
            let points = extractFivePoints(marked, size: size) {
-            return classifyAngle(fivePoints: points, yawRadians: face.yaw?.doubleValue)
+            let angle = classifyAngle(fivePoints: points, yawRadians: face.yaw?.doubleValue)
+            return FaceInspection(faceCount: 1, angle: angle)
         }
         if let yaw = face.yaw?.doubleValue {
-            return classifyAngle(fivePoints: [], yawRadians: yaw)
+            return FaceInspection(faceCount: 1, angle: classifyAngle(fivePoints: [], yawRadians: yaw))
         }
-        return .unknown
+        return FaceInspection(faceCount: 1, angle: .unknown)
+    }
+
+    /// Lightweight local Vision check for whether a still picture shows a person or face.
+    /// Used strictly for non-blocking outfit (wearer) and location (empty-plate) advisories.
+    static func detectHumanOrFace(in imageURL: URL) -> Bool {
+        guard !Sources.isVideo(Sources.suffix(of: imageURL.lastPathComponent)),
+              let cgImage = try? SFaceRecognizer.image(imageURL) else { return false }
+        let faces = VNDetectFaceRectanglesRequest()
+        faces.revision = VNDetectFaceRectanglesRequestRevision3
+        let humans = VNDetectHumanRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up)
+        guard (try? handler.perform([faces, humans])) != nil else { return false }
+        let hasFace = !(faces.results?.isEmpty ?? true)
+        let hasHuman = humans.results?.contains(where: { $0.confidence >= 0.5 }) ?? false
+        return hasFace || hasHuman
     }
 
     private static func extractFivePoints(_ landmarks: VNFaceLandmarks2D, size: CGSize) -> [CGPoint]? {
@@ -205,6 +235,8 @@ struct AudioReferenceAudit: Equatable, Sendable {
         url: URL,
         threshold: Float = defaultAmplitudeThreshold
     ) throws -> AudioReferenceAudit {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         let sampleRate = format.sampleRate

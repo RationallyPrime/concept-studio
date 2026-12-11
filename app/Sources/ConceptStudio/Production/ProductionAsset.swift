@@ -24,7 +24,7 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     }
 
     var requiresCut: Bool {
-        role.isSubjectRole || role == .outfit
+        role.supportsWhiteCut
     }
 
     var picturesNeedingCut: [ProductionPicture] {
@@ -126,6 +126,62 @@ extension ProductionProject {
             }
             throw error
         }
+    }
+
+    /// Replaces an existing picture's approved white cutout with a fresh cut, or reverts to its original (`nil`).
+    mutating func replaceCut(_ cutURL: URL?, for pictureID: UUID, in assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let oldCutPath = asset.pictures[index].approvedCut
+        var written: URL?
+        do {
+            if let cutURL {
+                let path = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString)-cut.png"
+                guard let target = ReferenceAssetCatalog.safeRelativeURL(path, base: directory) else {
+                    throw StudioError.message("Restore this asset’s picture folder.")
+                }
+                try FileManager.default.createDirectory(
+                    at: target.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try FileManager.default.copyItem(at: cutURL, to: target)
+                written = target
+                asset.pictures[index].approvedCut = path
+            } else {
+                asset.pictures[index].approvedCut = nil
+            }
+            try storeAsset(asset)
+        } catch {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            throw error
+        }
+        if let oldCutPath,
+           let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldCutPath, base: directory) {
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+    }
+
+    /// Removes one source picture from an asset and cleans up its stored original and cutout files.
+    mutating func removePicture(_ pictureID: UUID, from assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let removed = asset.pictures.remove(at: index)
+        try storeAsset(asset)
+        for relative in [removed.original, removed.approvedCut].compactMap(\.self) {
+            if let url = ReferenceAssetCatalog.safeRelativeURL(relative, base: directory) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Moves a picture by `offset` (`-1` earlier, `+1` later) within the asset's ordered reference pictures.
+    mutating func movePicture(_ pictureID: UUID, offset: Int, in assetID: UUID) throws {
+        guard offset != 0, var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let destination = index + offset
+        guard asset.pictures.indices.contains(destination) else { return }
+        let item = asset.pictures.remove(at: index)
+        asset.pictures.insert(item, at: destination)
+        try storeAsset(asset)
     }
 
     /// A copy has a fresh asset identity and independent picture/build bytes. The library link stays cross-project.
