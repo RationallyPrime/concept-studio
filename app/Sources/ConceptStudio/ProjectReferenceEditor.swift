@@ -50,11 +50,9 @@ struct ProjectReferenceEditor: View {
         _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
         let initialConfig = Self.initialConfig(productionAsset: productionAsset, restoration: restoration)
         var pictures: [ReferenceAssetBuildInput] = []
-        if let productionAsset {
-            if let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
-                pictures = productionAsset.currentPictureBuildInputs(in: directory)
-                _media = State(initialValue: pictures.map(\.fileURL))
-            }
+        if let productionAsset, let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
+            pictures = productionAsset.currentPictureBuildInputs(in: directory)
+            _media = State(initialValue: pictures.map(\.fileURL))
         }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
