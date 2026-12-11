@@ -159,7 +159,7 @@ class Guard:
             can_self_stop_pod=armed,
             stop_confirmed=False,
             keep_running_when_idle=self.policy.get("keep_running_when_idle", False),
-            stop_credential_source="pod_env" if armed else "none",
+            stop_credential_source=(STOP_SOURCE["source"] if armed else "none"),
             outputs_unsettled=False,
             triggered_reason={"budget": "budget_cap_reached", "idle": "idle_timeout_reached"}.get(
                 self.reason
@@ -234,17 +234,23 @@ def admit_take_input(guard, headers, uptime):
     timeout could stop the pod before the take is submitted. The spending deadline
     is unaffected.
     """
-    if (not guard.job_id or headers.get("X-Take-ID") != guard.job_id or guard.reason
-            or guard.spent(uptime) >= guard.limit):
+    if (
+        not guard.job_id
+        or headers.get("X-Take-ID") != guard.job_id
+        or guard.reason
+        or guard.spent(uptime) >= guard.limit
+    ):
         raise ValueError("A different job owns the guard")
     guard.last_active = max(guard.last_active, uptime)
 
 
 def install_take_chunk(headers, chunk, comfy):
     """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
-    roles = {"adapter": ("models/loras", ".safetensors"),
-             "refmod": ("models/refmods", ".safetensors"),
-             "refpack": ("models/refpacks/references", ".references.safetensors")}
+    roles = {
+        "adapter": ("models/loras", ".safetensors"),
+        "refmod": ("models/refmods", ".safetensors"),
+        "refpack": ("models/refpacks/references", ".references.safetensors"),
+    }
     role = headers.get("X-Input-Role")
     extension = headers.get("X-Input-Format")
     if role in ("source", "placement") and extension in ("mov", "mp4"):
@@ -255,8 +261,11 @@ def install_take_chunk(headers, chunk, comfy):
     offset = int(headers.get("X-Input-Offset", "-1"))
     total = int(headers.get("X-Input-Bytes", "-1"))
     end = offset + len(chunk)
-    if (role not in roles or not re.fullmatch(r"[a-f0-9]{64}", digest)
-            or not (0 <= offset < end <= total)):
+    if (
+        role not in roles
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or not (0 <= offset < end <= total)
+    ):
         raise ValueError("Invalid frozen input chunk")
     group, suffix = roles[role]
     name = "conceptstudio/" + digest + suffix
@@ -397,7 +406,41 @@ def cli_output(args, *, timeout=5, capture=False):
         return None
 
 
+# The container's own main process ending stops the pod with no RunPod credential: RunPod marks a pod
+# whose container exits EXITED and bills only its disk. The pod-scoped runpodctl identity was
+# Unauthorized on every app-rented render pod on 2026-12-11, so it cannot be the only way to stop.
+EXIT_CONTAINER = ["<end the container>"]
+STOP_SOURCE = {"source": "none"}
+
+
 def stop_command(pod_id):
+    command = runpodctl_stop_command(pod_id)
+    if command is not None:
+        STOP_SOURCE["source"] = "pod_env"
+        return command
+    if os.getpid() == 1:
+        probe(f"armed by ending the container; {STOP_PROBE['detail']}")
+        STOP_SOURCE["source"] = "container_exit"
+        return EXIT_CONTAINER
+    return None
+
+
+def end_container(workload, guard):
+    """As PID 1, end the workload and then this process, so the container exits and the pod stops."""
+    print(f"H3 Lab protection ending the container ({guard.reason}).", flush=True)
+    if workload is not None and workload.poll() is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(workload.pid, signal.SIGTERM)
+        try:
+            workload.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(workload.pid, signal.SIGKILL)
+    sys.stdout.flush()
+    os._exit(0)
+
+
+def runpodctl_stop_command(pod_id):
     cli = shutil.which("runpodctl")
     if not cli:
         return probe("no runpodctl on PATH")
@@ -607,6 +650,8 @@ def run(
             guard.observe(uptime, activity)
             with contextlib.suppress(OSError, ValueError):
                 publish(uptime)
+        if guard.reason and command is EXIT_CONTAINER:
+            end_container(workload, guard)
         if guard.reason and command is not None:
             request_stop(command, guard)
         remaining_seconds = (guard.limit - guard.spent(uptime)) * 3600 / guard.rate
