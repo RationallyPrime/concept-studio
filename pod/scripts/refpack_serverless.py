@@ -32,7 +32,7 @@ from typing import Any
 
 SCRIPTS = Path(__file__).resolve().parent
 VAE_REPO = os.environ.get("H3_VAE_REPO", "RationallyPrime/MiniMax-H3-VAE")
-VAE_REVISION = os.environ.get("H3_VAE_REVISION", "main")
+VAE_REVISION = os.environ.get("H3_VAE_REVISION", "435c0e192d36bd689a311f55bfb9092197d4e7bb")
 VAE_ROOT = "models/h3-bf16-quality"  # where h3_recipe.download_vaes looks first
 # A built pack (tens of MB) is far past the 10 MB /run result cap, so it streams back. Runpod caps one
 # streamed item at 1 MB; 512 KiB of bytes is about 700 KB of base64 plus its JSON envelope.

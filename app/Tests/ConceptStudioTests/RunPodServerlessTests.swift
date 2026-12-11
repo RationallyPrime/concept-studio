@@ -40,7 +40,11 @@ private actor RunPodWire: HTTPTransport {
         #expect(input["templateId"] == .string("tpl1"))
         #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
         #expect(input["modelReferences"] ==
-            .array([.string("https://huggingface.co/RationallyPrime/MiniMax-H3-VAE:main")]))
+            .array(
+                [.string(
+                    "https://huggingface.co/RationallyPrime/MiniMax-H3-VAE:435c0e192d36bd689a311f55bfb9092197d4e7bb"
+                )]
+            ))
     }
 
     @Test func aNewWorkerImageUpdatesTheSavedTemplateInPlace() async throws {

@@ -14,7 +14,8 @@ struct RunPodServerless {
     static let name = "concept-studio-refpack"
     /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
-    static let vaeRevision = "main"
+    /// The commit the VAE files were uploaded in; the worker looks them up offline by it.
+    static let vaeRevision = "435c0e192d36bd689a311f55bfb9092197d4e7bb"
     /// 24–48 GB cards; plan step 1 measures which ones, cheapest first. The worker's torch is CUDA 13.
     static let gpuPools = "ADA_24,ADA_32_PRO,ADA_48_PRO"
     static let minCudaVersion = "13.0"

@@ -31,7 +31,7 @@ RUN uv pip install --python /opt/venvs/aitoolkit/bin/python "runpod==${RUNPOD_SD
 
 ENV HF_HOME=/runpod-volume/huggingface-cache \
     H3_VAE_REPO=RationallyPrime/MiniMax-H3-VAE \
-    H3_VAE_REVISION=main \
+    H3_VAE_REVISION=435c0e192d36bd689a311f55bfb9092197d4e7bb \
     PYTHONUNBUFFERED=1
 WORKDIR /tmp
 ENTRYPOINT ["/opt/venvs/aitoolkit/bin/python", "/opt/pod/scripts/refpack_serverless.py"]
