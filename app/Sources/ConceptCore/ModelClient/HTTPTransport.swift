@@ -64,6 +64,11 @@ public struct HTTPStreamResponse: Sendable {
     }
 }
 
+/// File downloads land on disk without buffering their payload in memory.
+public protocol HTTPDownloadTransport: HTTPTransport {
+    func download(_ request: URLRequest, to destination: URL) async throws -> Int
+}
+
 public protocol HTTPStreamingTransport: HTTPTransport {
     func stream(_ request: URLRequest) async throws -> HTTPStreamResponse
 }
@@ -74,7 +79,7 @@ public protocol HTTPStreamingTransport: HTTPTransport {
 /// Errors from URLSession (`URLError`) propagate unchanged; each caller wraps them in its own
 /// error type (`ModelError.transport`, `HubError.transport`). A non-HTTP response is reported as
 /// `URLError(.badServerResponse)`.
-public struct URLSessionTransport: HTTPStreamingTransport {
+public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport {
     public let session: URLSession
     public let timeout: TimeInterval
 
@@ -109,6 +114,20 @@ public struct URLSessionTransport: HTTPStreamingTransport {
             headers[name.lowercased()] = value
         }
         return HTTPResponse(status: http.statusCode, headers: headers, body: data)
+    }
+
+    public func download(_ request: URLRequest, to destination: URL) async throws -> Int {
+        var request = request
+        request.timeoutInterval = timeout
+        let delegate = RedirectDelegate(original: request.url)
+        let (temporary, response) = try await session.download(for: request, delegate: delegate)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try Task.checkCancellation()
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if response.statusCode == 200 {
+            try FileManager.default.moveItem(at: temporary, to: destination)
+        }
+        return response.statusCode
     }
 
     public func stream(_ request: URLRequest) async throws -> HTTPStreamResponse {

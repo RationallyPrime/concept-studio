@@ -73,10 +73,7 @@ struct CastAssetPage: View {
             }.value
         }
         .onChange(of: asset.description, initial: true) { _, newValue in
-            refPackText = newValue.isEmpty ? (build?.description ?? "") : newValue
-        }
-        .onChange(of: build?.description) { _, newValue in
-            if refPackText.isEmpty, let newValue, !newValue.isEmpty { refPackText = newValue }
+            refPackText = newValue
         }
         .task(id: asset.adapterID) { await loadAdapter() }
         .task(id: project.scenes) { loadUsage() }
@@ -135,6 +132,13 @@ struct CastAssetPage: View {
                     }
                 } else {
                     CastLink("Reconnect adapter folder…") { reconnect(id) }
+                }
+            }
+            ForEach(asset.hubAdapters) { adapter in
+                Text("\(adapter.name) · \(adapter.variant.title)")
+                    .font(.callout).lineLimit(2).help(adapter.source.repo + "/" + adapter.source.path)
+                if !adapter.trigger.isEmpty {
+                    Text(adapter.trigger).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             if asset.adapterID == nil { adapterPicker }

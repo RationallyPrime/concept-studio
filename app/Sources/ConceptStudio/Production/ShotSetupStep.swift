@@ -19,6 +19,19 @@ struct ShotSetupStep: View {
         project.assets.filter { asset in plan.routes.contains { $0.slug == asset.slug } }
     }
 
+    private var selectedAdapters: [ProductionAsset] {
+        project.assets.filter { asset in
+            plan.routes.contains { $0.slug == asset.slug && $0.method == .adapter && $0.importedAdapterID == nil }
+        }
+    }
+
+    private var importedTriggers: [String] {
+        plan.routes.compactMap { route in
+            guard route.method == .adapter, let id = route.importedAdapterID else { return nil }
+            return project.assets.first { $0.slug == route.slug }?.hubAdapters.first { $0.id == id }?.trigger
+        }.filter { !$0.isEmpty }
+    }
+
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading("Production", help: ShotStepHelp.production)
@@ -47,8 +60,10 @@ struct ShotSetupStep: View {
             Text(priceBasis).font(.callout).foregroundStyle(.secondary)
         }
         .textFieldStyle(.roundedBorder)
-        .task(id: bound.compactMap(\.adapterID)) {
-            triggers = bound.compactMap(\.adapterID).flatMap { (try? session.adapterLibrary.triggers(for: $0)) ?? [] }
+        .task(id: selectedAdapters.compactMap(\.adapterID)) {
+            triggers = selectedAdapters.compactMap(\.adapterID).flatMap {
+                (try? session.adapterLibrary.triggers(for: $0)) ?? []
+            }
         }
     }
 
@@ -106,7 +121,7 @@ struct ShotSetupStep: View {
             ShotWritingEditor(
                 title: "Shot",
                 text: Binding(get: { plan.shotText(for: shot) }, set: { plan.writtenShot = $0 }),
-                readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers
+                readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers + importedTriggers
             )
             .field(height: 174)
         }
