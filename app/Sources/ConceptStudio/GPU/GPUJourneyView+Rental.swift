@@ -38,6 +38,9 @@ extension GPUJourneyView {
                         : "One GPU captions while the others train.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }.formStyle(.columns)
+                if !workspace.hasProvider, !workspace.demoMode {
+                    RunPodAccountPrompt()
+                }
                 if workspace.gatedModelWithoutHubToken != nil || session.huggingFace.status.needsSignIn {
                     HuggingFaceAccountView(session: session)
                 }
@@ -159,7 +162,8 @@ extension GPUJourneyView {
     private var spending: some View {
         StudioSection(
             title: "Control your spending",
-            subtitle: "RunPod bills you directly. ConceptStudio is not part of RunPod and receives none of that money."
+            subtitle: "RunPod bills you directly. ConceptStudio is not part of RunPod; "
+                + "sign-up links in the app use a referral link."
         ) {
             Form {
                 if workspace.quotedHourlyRate > 0 || workspace.hasRunningPod {

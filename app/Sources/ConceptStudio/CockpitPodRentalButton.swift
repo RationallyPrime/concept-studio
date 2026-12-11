@@ -90,6 +90,9 @@ struct CockpitPodRentalSheet: View {
             }
             if let problem = rental.problem {
                 Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                if problem == "Add your RunPod key in Settings." {
+                    RunPodAccountPrompt(message: nil)
+                }
             }
             HStack {
                 Spacer()
