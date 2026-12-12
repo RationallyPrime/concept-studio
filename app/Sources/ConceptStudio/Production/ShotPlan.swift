@@ -54,6 +54,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     var buildID: String?
     var runID: String?
     var checkpoint: String?
+    var importedAdapterID: UUID?
     /// The character wearing this outfit in this shot.
     fileprivate(set) var wornBy: String?
 
@@ -64,6 +65,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         buildID: String? = nil,
         runID: String? = nil,
         checkpoint: String? = nil,
+        importedAdapterID: UUID? = nil,
         wornBy: String? = nil
     ) {
         self.slug = slug
@@ -72,11 +74,12 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         self.buildID = buildID
         self.runID = runID
         self.checkpoint = checkpoint
+        self.importedAdapterID = importedAdapterID
         self.wornBy = wornBy
     }
 
     private enum CodingKeys: String, CodingKey {
-        case slug, method, strength, buildID, runID, checkpoint, wornBy
+        case slug, method, strength, buildID, runID, checkpoint, wornBy, importedAdapterID
     }
 
     init(from decoder: Decoder) throws {
@@ -89,6 +92,7 @@ struct ShotRoute: Codable, Equatable, Identifiable {
         buildID = rawMethod == "text" ? nil : try box.decodeIfPresent(String.self, forKey: .buildID)
         runID = try box.decodeIfPresent(String.self, forKey: .runID)
         checkpoint = try box.decodeIfPresent(String.self, forKey: .checkpoint)
+        importedAdapterID = try box.decodeIfPresent(UUID.self, forKey: .importedAdapterID)
         wornBy = try box.decodeIfPresent(String.self, forKey: .wornBy)
     }
 }

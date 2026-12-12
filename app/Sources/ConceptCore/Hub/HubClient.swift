@@ -1,6 +1,5 @@
 // Hugging Face Hub HTTP API with an injected token: list, download, create, commit (with LFS).
-// Python counterpart: huggingface_hub as used by sources/hf.py. Only the dataset repo type is
-// spoken; the imagefolder source and sink are built on top of it.
+// Python counterpart: huggingface_hub as used by sources/hf.py. Dataset commits and read-only model files.
 
 import CryptoKit
 import Foundation
@@ -134,38 +133,6 @@ public struct HubClient: Sendable {
     }
 
     // MARK: - Public API
-
-    /// GET /api/datasets/{repo}/tree/{revision}?recursive=true, following the Link next cursor.
-    /// Directory entries (which a recursive listing may still include) are dropped.
-    public func listFiles(repo: RepoID, revision: String = "main") async throws -> [HubFile] {
-        var next: URL? = try url(
-            "/api/datasets/\(HubClient.encodePath(repo.id))/tree/\(HubClient.encodeSegment(revision))",
-            query: "recursive=true"
-        )
-        var files: [HubFile] = []
-        while let page = next {
-            let response = try await send(request("GET", page, authorized: isOwnHost(page)))
-            guard let items = try parseJSON(response.body).arrayValue else {
-                throw HubError.malformed("tree listing is not a JSON array")
-            }
-            for item in items {
-                if let file = try HubFile(treeItem: item) {
-                    files.append(file)
-                }
-            }
-            next = try HubClient.nextLink(in: response.headers)
-        }
-        return files
-    }
-
-    /// GET /datasets/{repo}/resolve/{revision}/{path}
-    public func download(repo: RepoID, path: String, revision: String = "main") async throws -> Data {
-        let target = try url(
-            "/datasets/\(HubClient.encodePath(repo.id))/resolve/\(HubClient.encodeSegment(revision))/"
-                + HubClient.encodePath(path)
-        )
-        return try await send(request("GET", target)).body
-    }
 
     /// POST /api/repos/create; 409 is success when existOK.
     public func createRepo(_ repo: RepoID, private isPrivate: Bool = false, existOK: Bool = true) async throws {
@@ -449,7 +416,7 @@ public struct HubClient: Sendable {
 
     // MARK: - Requests
 
-    private func url(_ path: String, query: String? = nil) throws -> URL {
+    func url(_ path: String, query: String? = nil) throws -> URL {
         var base = endpoint.absoluteString
         while base.hasSuffix("/") {
             base.removeLast()
@@ -459,11 +426,11 @@ public struct HubClient: Sendable {
         return url
     }
 
-    private func isOwnHost(_ url: URL) -> Bool {
+    func isOwnHost(_ url: URL) -> Bool {
         url.host()?.lowercased() == endpoint.host()?.lowercased()
     }
 
-    private func request(_ method: String, _ url: URL, authorized: Bool = true) async throws -> URLRequest {
+    func request(_ method: String, _ url: URL, authorized: Bool = true) async throws -> URLRequest {
         var request = URLRequest(url: url)
         request.httpMethod = method
         if authorized, let token = try await tokenProvider(), !token.isEmpty {
@@ -481,7 +448,7 @@ public struct HubClient: Sendable {
 
     /// Sends through the transport, mapping failures to `HubError`: thrown errors become
     /// `.transport`, non-2xx statuses outside `accepting` become `.http` with a truncated body.
-    private func send(_ request: URLRequest, accepting: Set<Int> = []) async throws -> HTTPResponse {
+    func send(_ request: URLRequest, accepting: Set<Int> = []) async throws -> HTTPResponse {
         let response: HTTPResponse
         do {
             response = try await transport.send(request)
@@ -496,7 +463,7 @@ public struct HubClient: Sendable {
         return response
     }
 
-    private func parseJSON(_ data: Data) throws -> JSONValue {
+    func parseJSON(_ data: Data) throws -> JSONValue {
         do {
             return try JSONValue(parsing: data)
         } catch {

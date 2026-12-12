@@ -14,6 +14,10 @@ struct ShotCastStep: View {
         plan.routes.firstIndex { $0.slug == selected } ?? plan.routes.indices.first
     }
 
+    private var takeVariant: H3VideoVariant {
+        H3VideoVariant(hasRefPack: plan.routes.contains { $0.method == .refpack })
+    }
+
     var body: some View {
         ShotStepColumns(minimumSideWidth: 212) {
             ShotColumnHeading("In this shot", help: ShotStepHelp.cast)
@@ -53,6 +57,7 @@ struct ShotCastStep: View {
                 let slug = plan.routes[selectedIndex].slug
                 ShotRouteEditor(
                     session: session, project: project, route: $plan.routes[selectedIndex],
+                    takeVariant: takeVariant,
                     outfits: plan.routes.compactMap { route in
                         project.assets.first { $0.slug == route.slug && $0.role == .outfit }
                     },
@@ -86,6 +91,7 @@ struct ShotCastStep: View {
             ?? project.refPackBuilds(slug: route.slug).first?.previewURL
         let current = selectedIndex.map { plan.routes[$0].id == route.id } ?? false
         let issue = project.routeIssue(for: route, adapterFolder: session.adapterLibrary.resolve)
+            ?? project.adapterVariantWarning(for: route, takeVariant: takeVariant)
         return Button { selected = route.id } label: {
             HStack(spacing: 7) {
                 Group {
@@ -168,13 +174,16 @@ private struct ShotCastPreview: View {
                         if let build = activeRefPack {
                             Text("\(asset.role.displayName) · RefPack \(build.totalTokensRefPack) tokens")
                                 .monospacedDigit()
-                            let text = project.refPackDescription(for: asset, record: build)
+                            let text = asset.description
                             if !text.isEmpty {
                                 Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                             }
                         } else {
                             Text("\(asset.role.displayName) · Build a RefPack in Cast & World")
                         }
+                    } else if let adapter = asset.hubAdapters.first(where: { $0.id == route.importedAdapterID }) {
+                        Text("\(adapter.name) · \(adapter.variant.title)").lineLimit(1).truncationMode(.middle)
+                        if !adapter.trigger.isEmpty { Text(adapter.trigger).textSelection(.enabled) }
                     } else if let run = route.runID, let checkpoint = route.checkpoint {
                         let label = "\(run) · \(ShotRoute.checkpointTitle(checkpoint))"
                         Text(label).lineLimit(1).truncationMode(.middle).help(label).textSelection(.enabled)
