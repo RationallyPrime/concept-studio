@@ -43,17 +43,28 @@ struct RefPackCaptionerTests {
         let sample = dir.appendingPathComponent("violet.png")
         try MediaEditor.png(MediaFixtures.image()).write(to: sample)
 
-        let fromScratchClient = CapturingClient(reply: "Slight young woman with dark braid tipping silver.")
+        let fromScratchClient = CapturingClient(reply: "Preserve the appearance of the person in the photograph.")
         let scratchAssistant = StudioAssistant(endpoint: ResolvedEndpoint(client: fromScratchClient), demo: false)
         let written = try await scratchAssistant.writeRefPackDescription(
             name: "Violet", role: .character, userNotes: "", sampleURLs: [sample]
         )
-        #expect(written == "Slight young woman with dark braid tipping silver.")
+        #expect(written == "Preserve the appearance of the person in the photograph.")
         #expect(fromScratchClient.seenInstructions.first?.contains("from scratch") == true)
+        #expect(fromScratchClient.seenInstructions.first?.contains("Do not infer or list physical traits") == true)
         #expect(fromScratchClient.seenPrompts.first?.contains("User notes: none") == true)
         #expect(fromScratchClient.seenContents.first?.contains(where: {
             if case .image = $0 { return true }; return false
         }) == true)
+
+        let notes = "Keep the silver tips of her braid."
+        let castClient = CapturingClient(reply: notes)
+        let cast = StudioAssistant(endpoint: ResolvedEndpoint(client: castClient), demo: false)
+        let direction = try await cast.writeRefPackDescription(
+            name: "Violet", role: .character, userNotes: notes, sampleURLs: [sample]
+        )
+        #expect(direction == notes)
+        #expect(castClient.seenPrompts.first?.contains(notes) == true)
+        #expect(castClient.seenInstructions.first?.contains("Keep every explicit factual detail") == true)
 
         let rewriteClient = CapturingClient(reply: "Massive 15 m tall black dragon with ridged horns.")
         let rewriteAssistant = StudioAssistant(endpoint: ResolvedEndpoint(client: rewriteClient), demo: false)

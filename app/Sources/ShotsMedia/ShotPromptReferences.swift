@@ -187,34 +187,25 @@ enum ReferencePromptTemplate {
 
     static func sharedSections(for references: [PromptFacts.Reference], setting: String = "") -> [String] {
         guard !references.isEmpty else { return [] }
-        let subjectTags = references.compactMap(\.subjectTag)
-        let summaryText: String
-        if let line = PromptTemplate.sentence(setting) {
-            summaryText = line
-        } else if !subjectTags.isEmpty {
-            let location = references.first { $0.role == .location }
-            let place = location.map { " in the location shown in \(joinTags($0.tags))" } ?? ""
-            summaryText = "\(PromptTemplate.list(subjectTags)) appear\(place)."
-        } else {
-            summaryText = "One continuous shot matching the attached references."
-        }
         return [
             "subject_definitions: \(subjectDefinitions(references))",
-            "summary: \(summaryText)",
+            "summary: \(summary(for: references, setting: setting))",
             "retention_analysis: \(retentionAnalysis(references))",
         ]
     }
 
     static func subjectDefinitions(_ references: [PromptFacts.Reference]) -> String {
-        references.map { ref in
+        let visuals = references.filter { $0.role != .audio }
+        return references.map { ref in
             let tags = joinTags(ref.tags)
+            let supplies = ref.tags.count == 1 ? "supplies" : "supply"
+            let defines = ref.tags.count == 1 ? "defines" : "define"
             let detail = PromptTemplate.sentence(ref.description)
             let subjectTag = ref.subjectTag ?? "<Subject \(ref.roleID)>"
             switch ref.role {
             case .character:
-                let tail = detail.map { " \($0)" } ?? " These pictures show the same person."
-                return "\(subjectTag) is one person whose identity, facial features, hairstyle and body "
-                    + "proportions are shown in \(tags).\(tail)"
+                let tail = detail.map { " \($0)" } ?? ""
+                return "\(subjectTag) is the person shown in \(tags).\(tail)"
             case .subject:
                 let tail = detail.map { " \($0)" } ?? " Preserve its defining visual features."
                 return "\(subjectTag) is one subject shown in \(tags).\(tail)"
@@ -222,26 +213,29 @@ enum ReferencePromptTemplate {
                 let tail = detail.map { " \($0)" } ?? " Preserve its shape, proportions, colors and materials."
                 return "\(subjectTag) is one object shown in \(tags).\(tail)"
             case .outfit:
-                return detail.map { "\(tags) supplies the outfit reference: \($0)" }
-                    ?? "\(tags) supplies the outfit reference; it does not define an additional person."
+                return detail.map { "\(tags) \(supplies) the outfit reference: \($0)" }
+                    ?? "\(tags) \(supplies) the outfit only."
             case .location:
-                return detail.map { "\(tags) defines the location, environment and architecture: \($0)" }
-                    ?? "\(tags) defines the location, environment and architecture."
+                return detail.map { "\(tags) \(defines) the location, environment and architecture: \($0)" }
+                    ?? "\(tags) \(defines) the location, environment and architecture."
             case .style:
-                return detail.map { "\(tags) supplies the visual style reference: \($0)" }
-                    ?? "\(tags) supplies the visual style reference without defining an additional subject."
+                return detail.map { "\(tags) \(supplies) the visual style reference: \($0)" }
+                    ?? "\(tags) \(supplies) the visual style reference without defining an additional subject."
             case .motion:
-                return detail.map { "\(tags) supplies the requested motion, poses and movement: \($0)" }
-                    ?? "\(tags) supplies the requested motion, poses and movement."
+                return detail.map { "\(tags) \(supplies) the requested motion, poses and movement: \($0)" }
+                    ?? "\(tags) \(supplies) the requested motion, poses and movement."
             case .video:
-                return detail.map { "\(tags) supplies the source performance and movement: \($0)" }
-                    ?? "\(tags) supplies the source performance and movement."
+                return detail.map { "\(tags) \(supplies) the source performance and movement: \($0)" }
+                    ?? "\(tags) \(supplies) the source performance and movement."
             case .audio:
-                return detail.map { "\(tags) supplies an audio reference: \($0)" }
-                    ?? "\(tags) supplies an audio reference; use it as requested in the shot."
+                // A companion voice shares its asset's text. Bind it to the performer without repeating it.
+                let visual = visuals.first { $0.slug == ref.slug }
+                let target = visual?.subjectTag.map { " for \($0)" } ?? ""
+                let tail = visual?.description == ref.description ? nil : detail
+                return "\(tags) \(supplies) an audio reference\(target)" + (tail.map { ": \($0)" } ?? ".")
             case .reference:
-                return detail.map { "\(tags) supplies a visual reference: \($0)" }
-                    ?? "\(tags) supplies a visual reference."
+                return detail.map { "\(tags) \(supplies) a visual reference: \($0)" }
+                    ?? "\(tags) \(supplies) a visual reference."
             }
         }.joined(separator: "\n")
     }
@@ -280,20 +274,19 @@ enum ReferencePromptTemplate {
         return lines.isEmpty ? "Preserve the explicitly referenced visual content." : lines.joined(separator: "\n")
     }
 
+    private static func summary(for references: [PromptFacts.Reference], setting: String) -> String {
+        if let line = PromptTemplate.sentence(setting) { return line }
+        let subjects = references.compactMap(\.subjectTag)
+        let locations = references.filter { $0.role == .location }.flatMap(\.tags)
+        let cast = subjects.isEmpty ? "" : " of \(PromptTemplate.list(subjects))"
+        let place = locations.isEmpty ? "" : " in the location shown in \(joinTags(locations))"
+        let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
+        return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
+    }
+
     private static func summary(_ facts: PromptFacts) -> String {
-        let subjectTags = facts.references.compactMap(\.subjectTag)
-        var parts: [String] = []
-        if let setting = PromptTemplate.sentence(facts.setting) {
-            parts.append(setting)
-        } else if !subjectTags.isEmpty {
-            let location = facts.references.first { $0.role == .location }
-            let place = location.map { " in the location shown in \(joinTags($0.tags))" } ?? ""
-            parts.append("\(PromptTemplate.list(subjectTags)) appear\(place).")
-        } else {
-            parts.append("One continuous shot matching the attached references.")
-        }
-        parts.append(PromptTemplate.camera(facts.cameraLegs, around: cameraTarget(facts)))
-        return parts.joined(separator: " ")
+        let scene = summary(for: facts.references, setting: facts.setting)
+        return scene + " " + PromptTemplate.camera(facts.cameraLegs, around: cameraTarget(facts))
     }
 
     private static func detailedDescription(_ facts: PromptFacts) -> String {

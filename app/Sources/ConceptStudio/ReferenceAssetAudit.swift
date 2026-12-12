@@ -413,9 +413,10 @@ extension StudioAssistant {
     private static func roleRule(for role: RefPackRole) -> String {
         switch role {
         case .character:
-            "Describe only the person's invariant visual traits visible in the pictures (apparent age, build, "
-                + "skin tone, facial structure, hair color and style, permanent marks). Ignore backdrops, poses, "
-                + "and temporary lighting."
+            "Let the reference media establish the person's appearance and body proportions. "
+                + "State what to preserve from the views provided. Do not infer or list physical traits such as "
+                + "haircut, age, build or complexion. Include specific traits only when supplied in the user's "
+                + "notes or key traits. Ignore clothing and background unless explicitly requested."
         case .subject:
             "Describe only the creature or subject's invariant visual traits visible in the pictures "
                 + "(silhouette, proportions, coloring, markings, texture, anatomy). Ignore backdrops and lighting."
