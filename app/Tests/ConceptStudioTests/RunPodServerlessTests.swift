@@ -25,6 +25,169 @@ private actor RunPodWire: HTTPTransport {
 @MainActor struct RunPodServerlessTests {
     private let image = "ghcr.io/rationallyprime/concept-studio-refpack-serverless:test"
 
+    @Test(arguments: ServerlessRenderRoute.allCases)
+    func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: ServerlessRenderRoute) async throws {
+        let wire = RunPodWire([
+            "POST api.runpod.io/v2/templates": (200, #"{"id":"template"}"#),
+            "POST api.runpod.io/graphql": (200, #"{"data":{"saveEndpoint":{"id":"queue"}}}"#),
+            "POST api.runpod.ai/v2/queue/run": (200, #"{"id":"take"}"#),
+        ])
+        let client = RunPodServerless(key: "key", transport: wire, render: route)
+        let endpoint = try await client.ensureEndpoint(nil, image: ServerlessRenderRoute.image)
+        _ = try await client.submit(["graph": .object([:])], to: endpoint)
+        let requests = await wire.requests
+        #expect(requests[0].body?["env"]?.objectValue == route.environment)
+        #expect(route.environment["RENDER_REVISION"]?.stringValue == route.revision)
+        #expect(route.environment["HF_TOKEN"]?.stringValue == PodSecrets.reference(ServerlessRenderRoute.secret))
+        let input = try #require(requests[1].body?["variables"]?.objectValue?["input"]?.objectValue)
+        #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
+        #expect(input["gpuIds"] == .string("BLACKWELL_96"))
+        #expect(input["modelReferences"] == .array([.string(route.reference)]))
+        #expect(input["executionTimeoutMs"] == .int(900_000))
+        #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
+        #expect(ServerlessRenderRoute.fl2va.reference != ServerlessRenderRoute.ref2va.reference)
+    }
+
+    @Test func hubResolutionMatchesOnlyTheFrozenDigestAndChecksThePinnedPath() async throws {
+        let digest = String(repeating: "b", count: 64)
+        let revision = String(repeating: "1", count: 40)
+        let wire = RunPodWire([
+            "GET huggingface.co/api/models/me/room": (200, """
+            {"sha":"\(revision)","siblings":[
+              {"rfilename":"room.safetensors","size":4,"lfs":{"sha256":"old"}},
+              {"rfilename":"my room.safetensors","size":7,"lfs":{"sha256":"\(digest)"}}]}
+            """),
+            "HEAD huggingface.co/me/room/resolve/\(revision)/my room.safetensors": (200, ""),
+        ])
+        let hub = RenderHub(token: "key", transport: wire)
+        let files = try await hub.resolve([digest], repositories: ["me/room"])
+        #expect(files[digest]?.bytes == 7)
+        #expect(files[digest]?.url == "https://huggingface.co/me/room/resolve/\(revision)/my%20room.safetensors")
+        await #expect(throws: StudioError.self) {
+            try await hub.resolve(["missing"], repositories: ["me/room"])
+        }
+        let paths = await wire.requests.map(\.path)
+        #expect(paths.count == 3 && paths.allSatisfy { $0.hasPrefix("huggingface.co/") })
+    }
+
+    @Test func publishingTokenCannotBecomeAWorkerSecret() async {
+        let wire = RunPodWire([
+            "GET huggingface.co/api/whoami-v2": (200, #"{"auth":{"accessToken":{"role":"write"}}}"#),
+        ])
+        await #expect(throws: StudioError.self) {
+            try await RenderHub(token: "key", transport: wire).checkAccess(.fl2va)
+        }
+        #expect(await wire.requests.count == 1)
+    }
+
+    @Test func sceneLayoutAndAdapterAreBoundWithoutSendingAnyOfTheirTensorBytes() throws {
+        let id = UUID()
+        let graph = try H3CockpitGraph.bundled()
+        let nodes = try graph.prompt(
+            for: .init(scene: "A train arrives.", seconds: 5, shotCount: 1, seed: 4),
+            stage: .generateOnly, branches: [.manualPrompts],
+            overrides: [
+                .init(node: "35", input: "shots_json"): .string(#"[{"text":"A train arrives.","seconds":5}]"#),
+                .init(node: "41", input: "unet_name"): .string(ShotPlan.referenceCheckpoint),
+                .init(
+                    node: "35",
+                    input: "reference_sections"
+                ): .string("subject_definitions: A station in <Picture 1>."),
+            ]
+        )
+        let sha = String(repeating: "1", count: 64)
+        let ref = String(repeating: "2", count: 64)
+        let bundle = String(repeating: "3", count: 64)
+        var take = TakeRecord(
+            takeID: id, shotID: "train", sceneRevision: 1,
+            request: TakeRequest(recipeID: .clip, seed: 4, expectedFrameCount: 124, graph: nodes),
+            inputs: [
+                TakeInput(
+                    role: "adapter",
+                    slot: "actor",
+                    strength: 0.7,
+                    socket: CockpitLoRAValues.rows,
+                    digest: sha,
+                    retainedPath: "unused"
+                ),
+                TakeInput(
+                    role: "refpack",
+                    slot: "station",
+                    socket: .init(node: "192", input: "item_1"),
+                    digest: bundle,
+                    retainedPath: "unused",
+                    bundleLayout: SceneBundleLayout(
+                        header: Data([1, 2]),
+                        parts: ["target": .init(digest: ref, key: "source")]
+                    )
+                ),
+            ]
+        )
+        let pins = Dictionary(uniqueKeysWithValues: [sha, ref].map {
+            (
+                $0,
+                RenderHubFile(
+                    url: "https://huggingface.co/me/repo/resolve/\(String(repeating: "0", count: 40))/\($0)",
+                    sha256: $0,
+                    bytes: 1_000_000_000
+                )
+            )
+        })
+        #expect(take.requiredHubDigests == [sha, ref])
+        let payload = try take.prepareHubTake(files: pins, directory: FileManager.default.temporaryDirectory)
+        #expect(try ServerlessRenderRoute(graph: take.request.graph) == .ref2va)
+        #expect(take.inputs.first?.stagedName == "conceptstudio/\(sha).safetensors")
+        let assets = try #require(payload["assets"]?.objectValue)
+        let scene = assets["conceptstudio/\(bundle).references.safetensors"]?.objectValue
+        #expect(scene?["sources"]?.objectValue?[ref] == pins[ref]?.value)
+        #expect(scene?["layout"]?.objectValue?["header"]?.stringValue == "AQI=")
+        #expect(JSONValue.object(payload).pythonDumpsData().count < 100_000)
+    }
+
+    @Test func checkedRenderEndpointMustStillScaleToZeroAndHaveItsPinnedImage() async throws {
+        let route = ServerlessRenderRoute.fl2va
+        let endpoint = RunPodServerless.Endpoint(
+            endpointID: "queue",
+            templateID: "template",
+            image: ServerlessRenderRoute.image
+        )
+        for minimum in [0, 1] {
+            let config: JSONObject = [
+                "image": .string(endpoint.image), "env": .object(route.environment),
+                "timeout": .int(900_000), "workers": .object([
+                    "min": .int(minimum),
+                    "max": .int(1),
+                    "idleTimeout": .int(5),
+                ]),
+                "gpu": .object(["count": .int(1), "pools": .array([.string("BLACKWELL_96")])]),
+            ]
+            let wire = RunPodWire(["GET api.runpod.io/v2/serverless/queue": (
+                200,
+                JSONValue.object(config).pythonDumps()
+            )])
+            let client = RunPodServerless(key: "key", transport: wire, render: route)
+            if minimum == 0 {
+                try await client.verifyRenderEndpoint(endpoint, route: route)
+            } else {
+                await #expect(throws: StudioError.self) {
+                    try await client.verifyRenderEndpoint(endpoint, route: route)
+                }
+            }
+        }
+    }
+
+    @Test func excessiveServerlessRateStopsBeforeAdmission() async throws {
+        let wire = RunPodWire([
+            "GET api.runpod.io/v2/catalog/gpus": (
+                200,
+                #"{"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":10}}]}"#
+            ),
+        ])
+        let client = RunPodServerless(key: "key", transport: wire, render: .fl2va)
+        await #expect(throws: StudioError.self) { try await client.renderRate() }
+        #expect(await wire.requests.count == 1)
+    }
+
     @Test func aFirstBuildCreatesALinkedTemplateAndAnEndpointWithTheCachedVAEs() async throws {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id": "tpl1"}"#),
@@ -230,5 +393,36 @@ private actor RunPodWire: HTTPTransport {
                 workerStream(builtPack(), corrupt: "refpack/violet.safetensors")
             )
         }
+    }
+}
+
+extension ReferenceAssetTests {
+    func verifyWorkerAssembly(_ entries: [SceneBundleEntryInput], bundleURL: URL) throws {
+        let dir = bundleURL.deletingLastPathComponent()
+        let frozen = try ReferenceAssetSafetensors.freezeBundle(
+            entries: entries, bundleName: "parapet-scene", outputURL: dir.appendingPathComponent("mac")
+        )
+        try JSONEncoder().encode(frozen.layout).write(to: dir.appendingPathComponent("layout.json"))
+        let scripts = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("pod/scripts")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.currentDirectoryURL = scripts
+        process.arguments = ["python3", "-c", """
+        import hashlib, json, sys
+        from pathlib import Path
+        from render_serverless import assemble
+        root = Path(sys.argv[1])
+        files = [Path(p) for p in sys.argv[2:]]
+        assemble(json.loads((root / "layout.json").read_bytes()),
+                 {hashlib.sha256(p.read_bytes()).hexdigest(): p for p in files}, root / "worker")
+        """, dir.path] + entries.map(\.fileURL.path)
+        try process.run()
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        let expected = try Data(contentsOf: bundleURL)
+        let actual = try Data(contentsOf: dir.appendingPathComponent("worker"))
+        #expect(expected == actual)
     }
 }

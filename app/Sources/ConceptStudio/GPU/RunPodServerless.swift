@@ -1,7 +1,7 @@
 import ConceptCore
 import Foundation
 
-/// The RefPack build endpoint on the user's own Runpod account (app/docs/SERVERLESS-PLAN.md).
+/// Queue endpoints on the user's own Runpod account (app/docs/SERVERLESS-PLAN.md).
 ///
 /// The template goes through REST v2 and is linked, not copied, so a new worker image reaches the endpoint
 /// with one template `PATCH`. The endpoint itself is created over GraphQL (`saveEndpoint`), the only API
@@ -43,10 +43,12 @@ struct RunPodServerless {
         let state: JobState
         let output: JSONValue?
         let error: String?
+        var executionMilliseconds: Int?
     }
 
     let key: String
     let transport: any HTTPTransport
+    var render: ServerlessRenderRoute?
     private let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
     private let invoke = URL(string: "https://api.runpod.ai/v2")!
@@ -101,19 +103,20 @@ struct RunPodServerless {
     }
 
     private func createTemplate(image: String) async throws -> String {
+        let name = render?.name ?? Self.name
         let body: JSONObject = [
-            "name": .string("\(Self.name)-\(UUID().uuidString.prefix(8).lowercased())"),
+            "name": .string("\(name)-\(UUID().uuidString.prefix(8).lowercased())"),
             "image": .string(image),
             "serverless": .bool(true),
             "disk": .int(60),
-            "env": .object([
+            "env": .object(render?.environment ?? [
                 "H3_VAE_REPO": .string(Self.vaeRepo),
                 "H3_VAE_REVISION": .string(Self.vaeRevision),
             ]),
         ]
         let reply = try await call(control.appendingPathComponent("templates"), method: "POST", body: body)
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
-            throw StudioError.message("Runpod created the build template but returned no ID.")
+            throw StudioError.message("Runpod created the worker template but returned no ID.")
         }
         return id
     }
@@ -122,30 +125,32 @@ struct RunPodServerless {
         let query = """
         mutation SaveEndpoint($input: EndpointInput!) { saveEndpoint(input: $input) { id } }
         """
+        let reference = render?.reference ?? "https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)"
         let input: JSONObject = [
-            "name": .string(Self.name),
+            "name": .string(render?.name ?? Self.name),
             "templateId": .string(templateID),
-            "gpuIds": .string(Self.gpuPools),
+            "gpuIds": .string(render == nil ? Self.gpuPools : ServerlessRenderRoute.pool),
             "gpuCount": .int(1),
             "workersMin": .int(0),
             "workersMax": .int(1),
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int(Self.executionTimeout * 1000)),
+            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : ServerlessRenderRoute.timeout) *
+                    1000)),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
-            "modelReferences": .array([.string("https://huggingface.co/\(Self.vaeRepo):\(Self.vaeRevision)")]),
+            "modelReferences": .array([.string(reference)]),
         ]
         let reply = try await call(graphql, method: "POST", body: [
             "query": .string(query), "variables": .object(["input": .object(input)]),
         ])
         let root = try JSONValue(parsing: reply.body).objectValue
         if let message = root?["errors"]?.arrayValue?.first?.objectValue?["message"]?.stringValue {
-            throw StudioError.message("Runpod refused the build endpoint: \(message)")
+            throw StudioError.message("Runpod refused the worker endpoint: \(message)")
         }
         guard let id = root?["data"]?.objectValue?["saveEndpoint"]?.objectValue?["id"]?.stringValue else {
-            throw StudioError.message("Runpod created the build endpoint but returned no ID.")
+            throw StudioError.message("Runpod created the worker endpoint but returned no ID.")
         }
         return id
     }
@@ -154,16 +159,61 @@ struct RunPodServerless {
         try await call(control.appendingPathComponent(path), accepting: [404]).status != 404
     }
 
+    func verifyRenderEndpoint(_ endpoint: Endpoint, route: ServerlessRenderRoute) async throws {
+        let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
+        let config = try JSONValue(parsing: reply.body).objectValue
+        let workers = config?["workers"]?.objectValue
+        let gpu = config?["gpu"]?.objectValue
+        guard config?["image"]?.stringValue == ServerlessRenderRoute.image,
+              route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
+              config?["timeout"]?.intValue == Int(ServerlessRenderRoute.timeout * 1000),
+              workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
+              workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
+              gpu?["pools"]?.arrayValue == [.string(ServerlessRenderRoute.pool)] else {
+            throw StudioError
+                .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
+        }
+    }
+
+    func renderRate() async throws -> Double {
+        var url = control.appendingPathComponent("catalog/gpus")
+        url.append(queryItems: [
+            URLQueryItem(name: "include", value: "AVAILABILITY"),
+            URLQueryItem(name: "product", value: "SERVERLESS"),
+            URLQueryItem(name: "minCudaVersion", value: Self.minCudaVersion),
+        ])
+        let reply = try await call(url)
+        let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
+        let prices = rows.compactMap(\.objectValue).filter {
+            $0["pool"]?.stringValue == ServerlessRenderRoute.pool
+        }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
+        guard let price = prices.max(), price > 0, price <= ServerlessRenderRoute.maximumRate else {
+            throw StudioError.message("Cannot confirm the 96 GB serverless rate within the approved price.")
+        }
+        return price
+    }
+
     // MARK: Jobs
+
+    func submission(_ input: JSONObject) throws -> JSONObject {
+        var body: JSONObject = ["input": .object(input)]
+        if render != nil {
+            body["policy"] = .object([
+                "executionTimeout": .int(Int(ServerlessRenderRoute.timeout * 1000)), "ttl": .int(1_200_000),
+            ])
+            guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
+                throw StudioError.message("This take exceeds the queue request limit. Reduce the guide media.")
+            }
+        }
+        return body
+    }
 
     func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
         let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/run"),
-            method: "POST",
-            body: ["input": .object(input)]
+            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: submission(input)
         )
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
-            throw StudioError.message("Runpod accepted the build but returned no job ID.")
+            throw StudioError.message("Runpod accepted the job but returned no ID.")
         }
         return id
     }
@@ -172,10 +222,15 @@ struct RunPodServerless {
         let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
         let root = try JSONValue(parsing: reply.body).objectValue
         guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for build job \(job).")
+            throw StudioError.message("Runpod reported an unknown state for job \(job).")
         }
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
-        return Job(state: state, output: root?["output"], error: error)
+        return Job(
+            state: state,
+            output: root?["output"],
+            error: error,
+            executionMilliseconds: root?["executionTime"]?.intValue
+        )
     }
 
     /// The items the worker streamed since the last read, and the job's state.
@@ -183,7 +238,7 @@ struct RunPodServerless {
         let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/stream/\(job)"))
         let root = try JSONValue(parsing: reply.body).objectValue
         guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for build job \(job).")
+            throw StudioError.message("Runpod reported an unknown state for job \(job).")
         }
         let items = root?["stream"]?.arrayValue?.compactMap { $0.objectValue?["output"] } ?? []
         return (state, items)

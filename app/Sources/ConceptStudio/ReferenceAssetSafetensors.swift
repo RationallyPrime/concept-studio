@@ -3,6 +3,17 @@ import CryptoKit
 import Foundation
 import ShotsMedia
 
+/// The renderer copies tensor bytes. Only the Mac assigns tags, text, order and the exact header.
+struct SceneBundleLayout: Codable, Sendable, Equatable {
+    struct Part: Codable, Sendable, Equatable {
+        let digest: String
+        let key: String
+    }
+
+    let header: Data
+    let parts: [String: Part]
+}
+
 struct SceneBundleEntryInput: Equatable, Sendable {
     let fileURL: URL
     let role: RefPackRole
@@ -136,14 +147,24 @@ enum ReferenceAssetSafetensors {
         entries: [SceneBundleEntryInput], outputURL: URL, bundleName: String? = nil, writeMapURL: URL? = nil
     ) throws -> SceneReferenceMap {
         let resolvedName = bundleName ?? defaultBundleName(for: outputURL)
-        let assembled = try buildBundle(entries: entries, bundleName: resolvedName)
-        try assembled.file.write(to: outputURL)
+        let assembled = try freezeBundle(entries: entries, bundleName: resolvedName, outputURL: outputURL)
         if let writeMapURL {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try AtomicFile.write(encoder.encode(assembled.map), to: writeMapURL)
         }
         return assembled.map
+    }
+
+    static func freezeBundle(
+        entries: [SceneBundleEntryInput], bundleName: String, outputURL: URL
+    ) throws -> (map: SceneReferenceMap, layout: SceneBundleLayout) {
+        let bundle = try buildBundle(entries: entries, bundleName: bundleName)
+        let data = try bundle.file.serialized()
+        try AtomicFile.write(data, to: outputURL)
+        let payloadBytes = bundle.file.tensors.values.reduce(0) { $0 + $1.data.count }
+        let layout = SceneBundleLayout(header: data.dropLast(payloadBytes), parts: bundle.parts)
+        return (bundle.map, layout)
     }
 
     /// Builds the post-bundle tag and token map from safetensors headers alone without loading tensor payloads.
@@ -212,7 +233,7 @@ private extension ReferenceAssetSafetensors {
     static func buildBundle(
         entries: [SceneBundleEntryInput],
         bundleName: String
-    ) throws -> (file: SafetensorsFile, map: SceneReferenceMap) {
+    ) throws -> (file: SafetensorsFile, map: SceneReferenceMap, parts: [String: SceneBundleLayout.Part]) {
         guard !entries.isEmpty else {
             throw StudioError.message("Select at least one RefPack before creating a scene bundle.")
         }
@@ -220,16 +241,17 @@ private extension ReferenceAssetSafetensors {
         try Task.checkCancellation()
         let assigned = assignIdentifiers(loaded)
         let family = combinedTargetFamily(for: assigned)
-        let file = buildContainer(assigned: assigned, family: family, bundleName: bundleName)
+        var parts: [String: SceneBundleLayout.Part] = [:]
+        let file = buildContainer(assigned: assigned, family: family, bundleName: bundleName, parts: &parts)
         let map = buildReferenceMap(assigned: assigned, family: family, bundleName: bundleName, dropped: dropped)
-        return (file, map)
+        return (file, map, parts)
     }
 
     static func loadAndDeduplicate(_ entries: [SceneBundleEntryInput]) throws -> ([LoadedPack], Int) {
         var seenHashes = Set<String>()
         var loaded: [LoadedPack] = []
         var dropped = 0
-        for input in entries {
+        for var input in entries {
             try Task.checkCancellation()
             let rawData = try Data(contentsOf: input.fileURL, options: .mappedIfSafe)
             let digest = SHA256.hash(data: rawData).map { String(format: "%02x", $0) }.joined()
@@ -237,6 +259,7 @@ private extension ReferenceAssetSafetensors {
                 dropped += 1
                 continue
             }
+            input.contentDigest = digest
             let file = try SafetensorsFile.read(from: rawData)
             let pack = try parseRefPack(
                 metadata: file.metadata, tensorShapes: file.tensors.mapValues(\.shape), file: file, input: input
@@ -353,7 +376,10 @@ private extension ReferenceAssetSafetensors {
         return families.count == 1 ? (families.first ?? "mixed") : "mixed"
     }
 
-    static func buildContainer(assigned: [AssignedGroup], family: String, bundleName: String) -> SafetensorsFile {
+    static func buildContainer(
+        assigned: [AssignedGroup], family: String, bundleName: String,
+        parts: inout [String: SceneBundleLayout.Part]
+    ) -> SafetensorsFile {
         var outputTensors: [String: SafetensorsTensor] = [:]
         let keyFieldNames = Set(tensorFields.map { $0 + "_key" })
         let savedGroups: [JSONValue] = assigned.map { group in
@@ -364,6 +390,9 @@ private extension ReferenceAssetSafetensors {
                           let tensor = group.pack.file?.tensors[oldKey] else { continue }
                     let newKey = "groups.\(group.index).entries.\(ei).\(field)"
                     outputTensors[newKey] = tensor
+                    if let digest = group.pack.input.contentDigest {
+                        parts[newKey] = .init(digest: digest, key: oldKey)
+                    }
                     record[field + "_key"] = .string(newKey)
                 }
                 return .object(record)

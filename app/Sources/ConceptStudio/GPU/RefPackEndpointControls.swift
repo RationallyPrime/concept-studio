@@ -33,6 +33,10 @@ struct RefPackServerlessEndpointSection: View {
 
     var body: some View {
         Group {
+            ForEach(ServerlessRenderRoute.allCases, id: \.rawValue) { route in
+                RenderEndpointControl(session: session, route: route, onError: onError)
+                    .id(session.gpu.runpodKeyFingerprint + route.rawValue + String(refreshToken))
+            }
             if let endpoint {
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledContent("RefPack endpoint", value: endpoint.endpointID).textSelection(.enabled)
@@ -85,6 +89,43 @@ struct RefPackServerlessEndpointSection: View {
                 try await session.gpu.removeRefPackEndpoint()
             } catch {
                 onError(StudioSession.describe(error))
+            }
+        }
+    }
+}
+
+private struct RenderEndpointControl: View {
+    let session: StudioSession
+    let route: ServerlessRenderRoute
+    var onError: (String) -> Void
+    @State private var confirming = false
+    @State private var removed = false
+    @State private var removing = false
+
+    var body: some View {
+        if !session.demoMode, !removed, let endpoint = session.gpu.renderEndpoint(route) {
+            LabeledContent(route.rawValue.uppercased() + " render queue") {
+                Text(endpoint.endpointID).textSelection(.enabled)
+                Button("Remove…", role: .destructive) { confirming = true }
+                    .disabled(removing || session.busy || session.compute.jobs.records.contains {
+                        $0.externalEndpoint == endpoint.queueURL && $0.state.occupiesGPU
+                    })
+            }
+            .confirmationDialog("Remove this render endpoint and its template?", isPresented: $confirming) {
+                Button("Remove render endpoint", role: .destructive) {
+                    guard let provider = session.gpu.provider as? RunPodProvider else { return }
+                    let key = session.gpu.renderEndpointKey(route)
+                    removing = true
+                    Task {
+                        defer { removing = false }
+                        do {
+                            try await RunPodServerless(key: provider.key, transport: provider.transport)
+                                .remove(endpoint)
+                            session.gpu.preferences.removeObject(forKey: key)
+                            removed = true
+                        } catch { onError(StudioSession.describe(error)) }
+                    }
+                }
             }
         }
     }

@@ -22,6 +22,9 @@ struct ShotPage: View {
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
+    @State private var reviewingServerless = false
+    @State private var readToken = ""
+    @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
         session.compute.jobs.records.filter {
@@ -102,8 +105,33 @@ struct ShotPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             stepContent
+            if !session.demoMode, !store.isReadOnly {
+                HStack {
+                    if let job = jobs
+                        .first(where: { $0.externalEndpoint?.host == "api.runpod.ai" && $0.state.occupiesGPU }) {
+                        Text(job.detail)
+                        Spacer()
+                        Button("Stop serverless take") {
+                            if let take = takes.first(where: { $0.id == job.id }) { stopTake(take) }
+                        }
+                        .disabled(job.remoteID == nil)
+                    } else {
+                        Spacer()
+                        Button("Render on RunPod Serverless…") {
+                            if session.gpu.provider == nil { session.configureGPU() }
+                            guard session.gpu.provider is RunPodProvider else {
+                                session.errorMessage = "Connect RunPod in Settings to render serverless."
+                                return
+                            }
+                            readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
+                            reviewingServerless = true
+                        }.disabled(!canRender || session.busy)
+                    }
+                }.padding(8)
+            }
             status
         }
+        .sheet(isPresented: $reviewingServerless) { serverlessSheet.onDisappear { readToken = "" } }
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
         .modifier(TakeChoiceModifier(
@@ -304,6 +332,15 @@ struct ShotPage: View {
             do {
                 if job.state == .waiting {
                     try session.compute.jobs.cancelWaiting(job.id)
+                } else if let endpoint = take.execution.renderEndpoint, let id = job.remoteID,
+                          let provider = session.gpu.provider as? RunPodProvider,
+                          try session.gpu.renderEndpoint(ServerlessRenderRoute(graph: take.request.graph)) == endpoint {
+                    try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(
+                        id,
+                        on: endpoint
+                    )
+                    try session.compute.jobs.confirmStopRequest(job.id)
+                    if !session.busy { session.checkComputeJob(job) }
                 } else if let prompt = livePrompt, prompt.client == take.id {
                     let client = try CockpitComfyClient(baseURL: prompt.server)
                     if try await client.stop(promptID: prompt.prompt) {
@@ -390,8 +427,12 @@ struct ShotPage: View {
 
 extension ShotPage {
     func enqueue() {
+        enqueue(serverlessToken: nil)
+    }
+
+    private func enqueue(serverlessToken: String?) {
         guard canRender, let draft, session.flushShots() else { return }
-        session.perform("Preparing \(shot.name) for Compute…", gate: .edit) {
+        session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
             do {
                 let estimate = ShotRenderEstimate.current(
                     takes: takes,
@@ -410,6 +451,12 @@ extension ShotPage {
                     writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
                     adapterFolder: session.adapterLibrary.resolve
                 )
+                if let serverlessToken {
+                    try await session.submitHubRender(
+                        frozen, project: project, sceneID: scene.id, repositories: renderRepos, token: serverlessToken
+                    )
+                    return
+                }
                 if let estimate {
                     frozen.cost.quotedJobUSD = estimate.dollars
                     frozen.cost.quoteBasis = estimate.description
@@ -433,5 +480,50 @@ extension ShotPage {
                 session.workspace = .compute
             } else { session.compute.jobs.ready() }
         }
+    }
+}
+
+private extension ShotPage {
+    var serverlessSheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Render one take on RunPod").font(.title2)
+            Text(
+                "One 96 GB worker at up to \(StudioMoney.perHour(ServerlessRenderRoute.maximumRate)). "
+                    + "The job times out after \(Int(ServerlessRenderRoute.timeout / 60)) minutes. "
+                    + "Startup and five seconds of idle time are also billed. The queue scales to zero."
+            )
+            Text(
+                "Concept Studio creates a queue for the selected checkpoint on your RunPod account. "
+                    + "The worker reads your adapter and RefPack files directly from Hugging Face."
+            )
+            if let draft, draft.routes.contains(where: { $0.method == .adapter }),
+               draft.routes.contains(where: { $0.method == .refpack }) {
+                Label(
+                    "This take uses Ref2VA. Check that your adapters were trained for Ref2VA.",
+                    systemImage: "exclamationmark.triangle"
+                )
+            }
+            TextField("Hub model repos, separated by commas", text: $renderRepos)
+            Text("Use owner/name or owner/name@revision. Published training repos are included automatically.")
+                .font(.caption)
+            SecureField("Hugging Face read token", text: $readToken)
+            Text(
+                "Saved in Keychain and as a RunPod secret. "
+                    + "Grant read access to the gated render model and your asset repos."
+            )
+            .font(.caption)
+            HStack {
+                Link(
+                    "Render model access",
+                    destination: URL(string: "https://huggingface.co/" + ServerlessRenderRoute.repo)!
+                )
+                Spacer()
+                Button("Cancel") { reviewingServerless = false }
+                Button("Render one take") {
+                    reviewingServerless = false
+                    enqueue(serverlessToken: readToken)
+                }.disabled(readToken.isEmpty)
+            }
+        }.padding(24).frame(width: 520)
     }
 }

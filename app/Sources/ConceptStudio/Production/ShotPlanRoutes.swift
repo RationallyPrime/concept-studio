@@ -118,6 +118,7 @@ extension ProductionProject {
         var identity: String
         var expectedDigest: String?
         var scope: URL?
+        var publishedRepo: String?
     }
 
     func routeIssues(scene: PrevisScene, shot: Shot, plan: ShotPlan, adapterFolder: (UUID) throws -> URL) -> [String] {
@@ -167,9 +168,11 @@ extension ProductionProject {
             let run = ProjectTrainingRecord.load(from: folder).runs.first { $0.runID == runID }
             let checksum = ([run?.retrievedCheckpoint].compactMap(\.self) + (run?.checkpoints ?? []))
                 .first { $0.path == weight }?.sha256
-            return RouteSource(
+            var source = RouteSource(
                 url: url, role: "adapter", identity: "\(id)/\(runID)/\(weight)", expectedDigest: checksum, scope: folder
             )
+            if case let .pushed(repo) = run?.result?.state { source.publishedRepo = repo }
+            return source
         case .refpack:
             let record = try refPackRecord(for: route, asset: asset)
             let artifactKind: ShotsMedia.ReferenceAssetArtifact.Kind = record.artifactURL(for: .refpackVisual) != nil
@@ -255,6 +258,7 @@ extension ProductionProject {
                 }
                 input.checkpointVerified = true
             }
+            input.publishedRepo = source.publishedRepo
             inputs.append(input)
         }
         let selection = try resolvedRefPackSelection(for: routes, verifyDigests: true)
@@ -264,10 +268,10 @@ extension ProductionProject {
             try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: tempFolder) }
             let bundleURL = tempFolder.appendingPathComponent(bundleName + ReferenceAssetPaths.referencesSuffix)
-            try ReferenceAssetSafetensors.assembleSceneBundle(
-                entries: selection.entries, outputURL: bundleURL, bundleName: bundleName
+            let frozen = try ReferenceAssetSafetensors.freezeBundle(
+                entries: selection.entries, bundleName: bundleName, outputURL: bundleURL
             )
-            let input = try retainTakeInput(
+            var input = try retainTakeInput(
                 bundleURL,
                 role: "refpack",
                 slot: bundleName,
@@ -275,6 +279,8 @@ extension ProductionProject {
                 strength: 1,
                 socket: H3CockpitFieldAddress(node: "192", input: "item_1")
             )
+            input.bundleLayout = frozen.layout
+            input.bundleBytes = try bundleURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
             inputs.append(input)
         }
         return inputs

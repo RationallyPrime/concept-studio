@@ -92,7 +92,10 @@ struct ComputeJobsView: View {
                 if let remote = job.remoteID { LabeledContent("Remote job", value: remote).textSelection(.enabled) }
                 if let pod = job.podID { LabeledContent("Pod ID", value: pod).textSelection(.enabled) }
                 if let url = job.externalEndpoint {
-                    LabeledContent("External Comfy connection", value: url.absoluteString).textSelection(.enabled)
+                    LabeledContent(
+                        url.host == "api.runpod.ai" ? "RunPod queue" : "External Comfy connection",
+                        value: url.absoluteString
+                    ).textSelection(.enabled)
                 }
                 if let limit = job.ceiling { LabeledContent("Approved ceiling", value: StudioMoney.format(limit)) }
                 if !job.detail.isEmpty { Text(job.detail).textSelection(.enabled) }
