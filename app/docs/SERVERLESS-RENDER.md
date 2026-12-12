@@ -135,6 +135,12 @@ The CPU parity test also compares the actual bytes for a scene with duplicate
 assets, stills, video and audio. Neither the installed app UI nor a 20-second
 GPU render was exercised in this acceptance.
 
+The app now pins `render-serverless-20261212-d75dd0c`, built from main at
+`d75dd0c`. Its source differs from the accepted image's only in the render
+nodes: they rebuild changed RefPack media only, and no longer refuse or re-plan
+references for their size. The worker script and graph are the same. It passed
+the container start check and the CI graph contract. It has not run a GPU job.
+
 ## CPU checks and build
 
 From the repo root with the pod agent environment installed:

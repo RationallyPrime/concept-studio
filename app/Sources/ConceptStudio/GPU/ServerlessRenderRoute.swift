@@ -2,8 +2,8 @@ import ConceptCore
 import Foundation
 
 extension H3VideoVariant {
-    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d920936"
-        + "@sha256:cfc6dd230124e39af5f99595a9a8cad58039e1956a87e12a3b12263d4918870e"
+    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d75dd0c"
+        + "@sha256:ffe4411be6c356b5bd93f48a998fb8060729cf277ff84c3421d0278a8d6aa5f8"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let pool = "BLACKWELL_96"
     static let timeout: TimeInterval = 900
