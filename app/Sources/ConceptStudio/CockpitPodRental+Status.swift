@@ -19,6 +19,11 @@ extension CockpitPodRental {
         pod.status == "EXITED" || pod.status == "ERROR"
     }
 
+    /// RunPod's 409 refusal to stop a pod that is already stopped (`action "stop" is not valid for status "EXITED"`).
+    static func stopRefusedForStoppedPod(_ error: any Error) -> Bool {
+        error.localizedDescription.contains("is not valid for status")
+    }
+
     /// RunPod rejected the start because the stopped pod's host machine has no GPU free: an explicit refusal, so
     /// the start was not accepted. A pod that still reads back stopped bills nothing, and the rental returns to
     /// stopped instead of waiting on a resume RunPod will not confirm. Transport failures and any other error keep

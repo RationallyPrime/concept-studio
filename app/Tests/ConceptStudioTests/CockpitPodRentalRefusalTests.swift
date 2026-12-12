@@ -64,4 +64,31 @@ extension CockpitPodRentalTests {
         #expect(rental.mayBeBilling)
         withExtendedLifetime(compute) {}
     }
+
+    @Test(arguments: [true, false])
+    func onlyRunPodsRefusalToStopAStoppedPodSettlesAnUnconfirmedResume(refused: Bool) async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ComputeStore(preferences: preferences, url: directory.appending(path: "compute.json"))
+        let compute = ComputeService(gpu: makeWorkspace(wire, preferences), rental: rental, store: store)
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        try rental.save(.init(
+            name: "ConceptStudioCockpit-test", account: SavedPod.fingerprint("configured-key"),
+            gpuID: offer.gpuID, approvedRate: offer.price, id: "exact123"
+        ))
+        #expect(await rental.stop())
+        await wire.loseStartResponse()
+        await rental.resume(rental.quote(offer))
+        #expect(rental.receipt?.resumeUnconfirmed == true)
+
+        // RunPod's 409 says the pod is stopped; a failed stop call with an old stopped row says nothing.
+        if !refused { await wire.setStopStatus(500) }
+        #expect(await rental.stop() == refused)
+        #expect(rental.mayBeBilling == !refused)
+        withExtendedLifetime(compute) {}
+    }
 }

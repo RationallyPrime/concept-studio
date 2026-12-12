@@ -313,8 +313,8 @@ final class CockpitPodRental {
         accountForRunningPod(current, receipt: &matched, at: clock())
         matched.stopAwaitingReadback = true
         try save(matched, forStop: true)
-        do { try await provider.stop(id: current.id) } catch {
-            // RunPod refuses to stop a stopped pod (a resume it never started); reading it back stopped confirms.
+        do { try await provider.stop(id: current.id) } catch where Self.stopRefusedForStoppedPod(error) {
+            // RunPod's 409 for a stopped pod (a resume it never started), then a stopped readback, confirms.
             guard let updated = try? await provider.cockpitPod(id: current.id), (try? match(updated)) != nil,
                   updated.status == "EXITED" || updated.status == "TERMINATED" else { throw error }
             matched.resumeUnconfirmed = nil
