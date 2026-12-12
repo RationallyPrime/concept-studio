@@ -60,6 +60,10 @@ struct ProductionAssetTests {
         try Data([1, 2]).write(to: picture)
         try Data([3, 4]).write(to: cut)
         try source.addPictures([picture], cuts: [picture: cut], to: person.id)
+        var described = try #require(source.assets.first)
+        described.description = "A woman with short grey hair."
+        described.descriptionByCaptioner = true
+        try source.storeAsset(described)
         let receipt = ShotsMedia.ReferenceAssetReceipt(
             slug: person.slug,
             name: person.name,
@@ -78,6 +82,7 @@ struct ProductionAssetTests {
         let asset = try #require(reopened.assets.first { $0.id == copied.id })
         #expect(asset.id != person.id)
         #expect(asset.slug != local.slug)
+        #expect(asset.description == "A woman with short grey hair." && asset.descriptionByCaptioner == true)
         let saved = try #require(asset.pictures.first)
         #expect(try Data(contentsOf: saved.source(in: target.directory, useCut: false)) == Data([1, 2]))
         #expect(try Data(contentsOf: saved.source(in: target.directory)) == Data([3, 4]))

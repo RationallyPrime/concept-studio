@@ -48,19 +48,30 @@ struct ProjectReferenceEditor: View {
         self.restoration = restoration
         self.onBuild = onBuild
         _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
-        var initialConfig = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        let initialConfig = Self.initialConfig(productionAsset: productionAsset, restoration: restoration)
         var pictures: [ReferenceAssetBuildInput] = []
-        if let productionAsset {
-            initialConfig.referenceDescription = productionAsset.description
-            if let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
-                pictures = productionAsset.currentPictureBuildInputs(in: directory)
-                _media = State(initialValue: pictures.map(\.fileURL))
-            }
+        if let productionAsset, let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
+            pictures = productionAsset.currentPictureBuildInputs(in: directory)
+            _media = State(initialValue: pictures.map(\.fileURL))
         }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
         let hasUncutPictures = productionAsset?.picturesNeedingCut.isEmpty == false
         _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil || hasUncutPictures))
+    }
+
+    /// The build settings the editor opens with. A Cast & World asset brings its RefPack text; text the captioner
+    /// already wrote goes into the build as it is, while the user's own notes go to the captioner to rewrite.
+    static func initialConfig(
+        productionAsset: ProductionAsset?, restoration: ReferenceSourceRestoration?
+    ) -> ConceptReferenceConfig {
+        var config = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        if let productionAsset {
+            config.referenceDescription = productionAsset.description
+            config.descriptionAuthoredByCaptioner = productionAsset.descriptionByCaptioner == true
+                && !productionAsset.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return config
     }
 
     private var asset: ReferenceAssetRecord? {
@@ -214,7 +225,7 @@ struct ProjectReferenceEditor: View {
                 + "captioner to rewrite. Reused automatically in every shot."
         ) {
             TextField("Optional notes for the captioner", text: descriptionBinding, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(2 ... 4)
+                .textFieldStyle(.roundedBorder).lineLimit(3...)
             HStack(spacing: 10) {
                 let isBlank = config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
@@ -246,6 +257,9 @@ struct ProjectReferenceEditor: View {
                 }.font(.callout)
             } else if asset == nil, let reason = session.gpu.referenceAssetUnavailableReason {
                 Text(reason).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                if !session.demoMode, !session.gpu.hasProvider {
+                    RunPodAccountPrompt(message: nil)
+                }
             } else if asset == nil, let summary = session.gpu.refPackBuildSummary {
                 Text(summary)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)

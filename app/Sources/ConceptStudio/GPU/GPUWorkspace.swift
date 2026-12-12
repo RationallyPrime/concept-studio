@@ -237,7 +237,12 @@ final class GPUWorkspace {
     @ObservationIgnored let uploader: any FileUploading
     @ObservationIgnored let downloader: any FileDownloading
     @ObservationIgnored let sleepGuard: SleepAssertion
-    @ObservationIgnored var provider: (any GPUProvider)?
+    /// Observed mirror of `provider != nil` so account-setup prompts update when the RunPod key changes.
+    private(set) var hasProvider = false
+    @ObservationIgnored var provider: (any GPUProvider)? {
+        didSet { hasProvider = provider != nil }
+    }
+
     @ObservationIgnored var agent: (any PodAgent)?
     /// Observed: whether training reads a published dataset or uploads directly depends on it.
     var hubToken = ""
@@ -327,6 +332,7 @@ final class GPUWorkspace {
         captionModel = Self.rememberedCaptionModel(preferences) ?? captionModel
         if demoMode {
             provider = DemoGPUProvider()
+            hasProvider = true
             imageName = "demo"
             message = "Demo cloud GPUs are simulated. No account, network or money is used."
         }

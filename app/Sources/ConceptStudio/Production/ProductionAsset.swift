@@ -9,6 +9,9 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     var name: String
     var role: ReferenceAssetRole
     var description = ""
+    /// True when the captioner wrote `description` (or a build used it as the RefPack text); false or absent
+    /// when it is the user's own notes, which a build sends to the captioner to rewrite.
+    var descriptionByCaptioner: Bool?
     var adapterID: UUID?
     var pictures: [ProductionPicture] = []
 
@@ -277,6 +280,7 @@ extension ProductionProject {
             name: source.name,
             role: source.role,
             description: source.description,
+            descriptionByCaptioner: source.descriptionByCaptioner,
             adapterID: source.adapterID
         )
         let destinationAccess = directory.startAccessingSecurityScopedResource()

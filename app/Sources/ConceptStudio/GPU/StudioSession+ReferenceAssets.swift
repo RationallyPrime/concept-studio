@@ -316,6 +316,7 @@ extension StudioSession {
            var asset = production.assets.first(where: { $0.slug == outcome.slug }),
            expectedPreviousDescription == nil || asset.description == expectedPreviousDescription {
             asset.description = builtDescription
+            asset.descriptionByCaptioner = true
             try? production.storeAsset(asset)
             self.production = production
             return
@@ -325,6 +326,7 @@ extension StudioSession {
               var asset = diskProduction.assets.first(where: { $0.slug == outcome.slug }),
               expectedPreviousDescription == nil || asset.description == expectedPreviousDescription else { return }
         asset.description = builtDescription
+        asset.descriptionByCaptioner = true
         try? diskProduction.storeAsset(asset)
     }
 }

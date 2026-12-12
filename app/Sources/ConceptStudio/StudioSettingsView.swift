@@ -225,6 +225,12 @@ struct StudioSettingsView: View {
                 SecureField("RunPod API key", text: $runPodKey, prompt: Text("Paste API key"))
                     .help("Saved in this Mac’s Keychain and used only for RunPod account actions.")
             }.formStyle(.columns)
+            HStack(spacing: 16) {
+                RunPodSignUpLink()
+                Link("API key settings", destination: RunPodProvider.apiKeysURL)
+                    .foregroundStyle(StudioStyle.accent)
+                    .help("Opens RunPod’s settings page to create or copy an API key; this app creates nothing.")
+            }
             HStack(spacing: 12) {
                 Button(checkingAccount == "runpod" ? "Checking key…" : "Save and check key") {
                     saveAdditionalKey("runpod", value: runPodKey)

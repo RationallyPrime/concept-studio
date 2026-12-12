@@ -49,6 +49,9 @@ struct ComputeView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        if !session.gpu.hasProvider, !session.demoMode {
+                            RunPodAccountPrompt()
+                        }
                         TimelineView(.periodic(from: .now, by: 5)) { context in
                             summary(session.compute.presentation(at: context.date))
                         }
