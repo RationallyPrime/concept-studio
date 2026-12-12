@@ -1,0 +1,282 @@
+"""Render one frozen Concept Studio take. See app/docs/SERVERLESS-RENDER.md."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+REPO = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
+REVISION = "0c6f0875b0e6e9535ebcf179513de4e827a370ea"
+CACHE = Path("/runpod-volume/huggingface-cache/hub")
+COMFY = Path("/opt/ComfyUI")
+PYTHON = "/opt/render-venv/bin/python"
+GRAPH = Path("/opt/render/fixed-graph.json")
+CHUNK = 512 * 1024
+SERVER = "http://127.0.0.1:8188"
+SHA256 = re.compile("[0-9a-f]{64}")
+
+
+def snapshot() -> Path:
+    revision = os.getenv("RENDER_REVISION", REVISION)
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("RENDER_REVISION must be a Hub commit SHA.")
+    return CACHE / ("models--" + REPO.replace("/", "--")) / "snapshots" / revision
+
+
+def link_models(cache: Path, models: Path, checkpoint: str) -> None:
+    """Resolve the exact mounted snapshot, including on a variant-specific endpoint."""
+    if not (cache / "inventory.json").is_file():
+        raise ValueError(f"Missing render cache inventory at {cache}. Check the model reference.")
+    for entry in json.loads((cache / "inventory.json").read_text()):
+        name = Path(entry["path"])
+        if name.is_absolute() or ".." in name.parts or name.suffix != ".safetensors":
+            raise ValueError("Invalid model path in cache inventory.")
+        if name.parent == Path("diffusion_models") and name.name != checkpoint:
+            continue
+        source = cache / name
+        if not source.is_file() or source.stat().st_size != entry["bytes"]:
+            raise ValueError(f"Missing or incomplete cached model {name}.")
+        # Hub snapshots normally point at LFS blobs named by digest. Verify flat copies once
+        # per load when the mount does not supply the content address.
+        blob = source.resolve()
+        if blob.parent.name == "blobs" and SHA256.fullmatch(blob.name):
+            digest = blob.name
+        else:
+            with source.open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+        if digest != entry["sha256"]:
+            raise ValueError(f"Cached model digest mismatch for {name}.")
+        target = models / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(source)
+    if not (models / "diffusion_models" / checkpoint).is_file():
+        raise ValueError("The selected checkpoint is absent from this endpoint's cache.")
+
+
+def check_graph(graph: dict, template: dict) -> None:
+    allowed = template["base"] | template["optional"]
+    for key, node in graph.items():
+        if key not in allowed or node["class_type"] != allowed[key]["class_type"]:
+            raise ValueError(f"Unexpected render node {key}.")
+    if {"81", "86", "87", "111", "112", "127"} & graph.keys():
+        raise ValueError("Send only the app's generate-only graph with prepared prompts.")
+    if (
+        graph["71"]["inputs"]["action"] != "generate"
+        or graph["27"]["inputs"]["continuity"] != "one take"
+    ):
+        raise ValueError("Expected one new take.")
+    if graph["15"]["inputs"]["validate_only"]:
+        raise ValueError("A validation graph produces no movie.")
+    name = graph["41"]["inputs"]["unet_name"]
+    if Path(name).name != name or not name.endswith(".safetensors"):
+        raise ValueError("Invalid checkpoint name.")
+    if name == template["base"]["41"]["inputs"]["unet_name"] and any(
+        value != "(none)"
+        for key, value in graph["192"]["inputs"].items()
+        if key.startswith("item_")
+    ):
+        raise ValueError("A take with a RefPack requires the Ref2VA checkpoint.")
+
+
+def inputs_for(graph: dict) -> dict[str, Path]:
+    """The graph already carries the same staged names and strengths as on a pod."""
+    paths = {}
+    for key in ("88", "90", "92", "94", "96", "98", "100"):
+        if key in graph:
+            name = graph[key]["inputs"]["video" if key == "100" else "image"]
+            if not re.fullmatch(r"[0-9a-f]{64}\.(png|jpe?g|webp|mov|mp4)", name, re.I):
+                raise ValueError("Expected a staged image or control clip filename.")
+            paths[name] = Path("input") / name
+    for row in graph["155"]["inputs"]["loras"]["__value__"]:
+        if row.get("active"):
+            name = row["name"]
+            if not re.fullmatch(r"conceptstudio/[0-9a-f]{64}\.safetensors", name):
+                raise ValueError("Expected a staged adapter name.")
+            paths[name] = Path("models/loras") / name
+    for key, choice in graph["192"]["inputs"].items():
+        if key.startswith("item_") and choice != "(none)":
+            if not re.fullmatch(
+                r"refpack: conceptstudio/[0-9a-f]{64}\.references\.safetensors", choice
+            ):
+                raise ValueError("Expected a staged RefPack name.")
+            name = choice.removeprefix("refpack: ")
+            paths[name] = Path("models/refpacks/references") / name
+    return paths
+
+
+def fetch(asset: dict, destination: Path) -> None:
+    """A Hub commit URL or a short-lived signed GET on the operator's storage host."""
+    url = asset["url"]
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.port:
+        raise ValueError("Expected an HTTPS asset URL.")
+    request = Request(url)
+    if parsed.hostname == "huggingface.co":
+        if not re.fullmatch(r"/(?:datasets/)?[\w.-]+/[\w.-]+/resolve/[0-9a-f]{40}/.+", parsed.path):
+            raise ValueError("Pin the Hub asset to its commit.")
+        if token := os.getenv("HF_TOKEN"):
+            request.add_unredirected_header("Authorization", f"Bearer {token}")
+    elif parsed.hostname != os.getenv("RENDER_ASSET_HOST"):
+        raise ValueError("Configure RENDER_ASSET_HOST for signed object URLs.")
+    try:
+        with urlopen(request, timeout=90) as response, destination.open("xb") as out:
+            shutil.copyfileobj(response, out, length=1024 * 1024)
+    except URLError:
+        raise ValueError("Could not read the frozen input. Check access and URL expiry.") from None
+
+
+def stage_inputs(graph: dict, assets: dict, root: Path) -> None:
+    paths = inputs_for(graph)
+    if paths.keys() != assets.keys():
+        raise ValueError("Supply exactly the files named by the take graph.")
+    for name, relative in paths.items():
+        asset = assets[name]
+        digest = asset["sha256"]
+        if not SHA256.fullmatch(digest) or Path(name).name.split(".")[0] != digest:
+            raise ValueError("Invalid frozen input digest.")
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if "data" in asset:
+            path.write_bytes(base64.b64decode(asset["data"], validate=True))
+        else:
+            fetch(asset, path)
+        with path.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+                raise ValueError(f"Digest mismatch for {name}.")
+
+
+def api(route: str, body: dict | None = None) -> dict:
+    request = Request(
+        SERVER + route,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as error:
+        raise RuntimeError(f"Comfy rejected {route} (HTTP {error.code}).") from None
+
+
+@contextmanager
+def comfy(root: Path, *, cpu: bool = False):
+    """One isolated Comfy process per take. Release its models before streaming."""
+    args = [PYTHON, "main.py", "--offline", "--listen", "127.0.0.1", "--port", "8188"]
+    if cpu:
+        args.append("--cpu")
+    for name in ("models", "input", "output", "user", "temp"):
+        (root / name).mkdir(exist_ok=True)
+        args.extend([f"--{name}-directory", str(root / name)])
+    env = {
+        key: value for key, value in os.environ.items() if key not in {"HF_TOKEN", "RUNPOD_API_KEY"}
+    }
+    env["PATH"] = str(Path(PYTHON).parent) + os.pathsep + os.environ["PATH"]
+    with subprocess.Popen(args, cwd=COMFY, env=env) as child:
+        try:
+            deadline = time.monotonic() + 180
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    api("/system_stats")
+                    break
+                except URLError:
+                    time.sleep(0.5)
+            else:
+                raise RuntimeError("The local Comfy process did not start.")
+            yield child
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def render(graph: dict, root: Path) -> Path:
+    with comfy(root) as child:
+        submitted = api("/prompt", {"prompt": graph})
+        prompt_id = submitted["prompt_id"]
+        if submitted.get("node_errors"):
+            raise RuntimeError("Comfy rejected a take node.")
+        deadline = time.monotonic() + int(os.getenv("RENDER_TIMEOUT_SECONDS", "3300"))
+        while child.poll() is None and time.monotonic() < deadline:
+            result = api(f"/history/{prompt_id}").get(prompt_id)
+            if result:
+                if result["status"]["status_str"] != "success":
+                    raise RuntimeError("Comfy failed to render the take.")
+                movies = result["outputs"].get("71", {}).get("images", [])
+                if len(movies) != 1 or movies[0].get("type") != "output":
+                    raise RuntimeError("The take must deliver exactly one movie.")
+                movie = movies[0]
+                output = root / "output"
+                path = (output / movie["subfolder"] / movie["filename"]).resolve()
+                if (
+                    not path.is_relative_to(output.resolve())
+                    or path.suffix != ".mp4"
+                    or not path.stat().st_size
+                ):
+                    raise RuntimeError("Invalid take output.")
+                return path
+            time.sleep(1)
+        raise RuntimeError("Comfy stopped or timed out before delivering the take.")
+
+
+def stream(movie: Path) -> Iterator[dict[str, Any]]:
+    size = movie.stat().st_size
+    digest = hashlib.sha256()
+    with movie.open("rb") as file:
+        for index, chunk in enumerate(iter(lambda: file.read(CHUNK), b"")):
+            digest.update(chunk)
+            yield {
+                "path": movie.name,
+                "chunk": index,
+                "chunks": (size + CHUNK - 1) // CHUNK,
+                "data": base64.b64encode(chunk).decode("ascii"),
+            }
+    yield {"files": [{"path": movie.name, "size": size, "sha256": digest.hexdigest()}]}
+
+
+def handler(job: dict) -> Iterator[dict[str, Any]]:
+    started = time.monotonic()
+    payload = job["input"]
+    graph = payload["graph"]
+    check_graph(graph, json.loads(GRAPH.read_text()))
+    with tempfile.TemporaryDirectory(prefix="take-") as scratch:
+        root = Path(scratch)
+        link_models(snapshot(), root / "models", graph["41"]["inputs"]["unet_name"])
+        stage_inputs(graph, payload.get("assets", {}), root)
+        staged = time.monotonic()
+        movie = render(graph, root)
+        rendered = time.monotonic()
+        yield from stream(movie)
+        yield {
+            "stats": {
+                "stage_s": staged - started,
+                "render_s": rendered - staged,
+                "stream_s": time.monotonic() - rendered,
+            }
+        }
+
+
+if __name__ == "__main__":
+    import runpod  # ty: ignore  # Installed in the dedicated worker venv.
+
+    if sys.argv[1:] == ["--check"]:
+        assert json.loads(GRAPH.read_text())["base"]["71"]["class_type"] == "MMH3GenerateTakes"
+        print("Render worker ready", runpod.__version__)
+    else:
+        runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})

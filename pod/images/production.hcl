@@ -36,3 +36,10 @@ target "refpack-serverless" {
   contexts = { h3-trainer = "target:h3-trainer" }
   tags = ["concept-studio-refpack-serverless:dev"]
 }
+
+target "render-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-render"
+  args = { RENDER_IMAGE = "render-runtime" }
+  contexts = { render-runtime = "target:render-runtime" }
+  tags = ["concept-studio-render-serverless:dev"]
+}

@@ -1,0 +1,14 @@
+# Build from the repository root with production.hcl's render-serverless target.
+ARG RENDER_IMAGE=render-runtime
+FROM ${RENDER_IMAGE}
+LABEL org.opencontainers.image.title="concept-studio-render-serverless" \
+      org.opencontainers.image.description="Render one ConceptStudio take on a Runpod queue worker"
+# Keep the SDK's dependencies out of Comfy's interpreter.
+RUN /usr/bin/python3.12 -m venv /opt/worker \
+ && /opt/worker/bin/python -m pip install runpod==2.4.1
+COPY app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json /opt/render/
+COPY pod/scripts/render_serverless.py /opt/render/
+RUN /opt/worker/bin/python /opt/render/render_serverless.py --check
+ENV PYTHONUNBUFFERED=1
+WORKDIR /tmp
+ENTRYPOINT ["/opt/worker/bin/python", "/opt/render/render_serverless.py"]
