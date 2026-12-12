@@ -329,15 +329,16 @@ extension ReferenceAssetTests {
 
         let bundleURL = dir.appendingPathComponent("parapet-scene.references.safetensors")
         let mapURL = dir.appendingPathComponent("parapet-scene.reference-map.json")
+        let entries = [
+            SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Violet"),
+            SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Dup Violet"),
+            SceneBundleEntryInput(fileURL: tairnURL, role: .subject, description: "Dragon"),
+            SceneBundleEntryInput(fileURL: daggerURL, role: .item, description: "Dagger"),
+            SceneBundleEntryInput(fileURL: flightURL, role: .motion, description: "Flight"),
+            SceneBundleEntryInput(fileURL: audioURL, role: .audio, description: "Voice"),
+        ]
         let map = try ReferenceAssetSafetensors.assembleSceneBundle(
-            entries: [
-                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Violet"),
-                SceneBundleEntryInput(fileURL: violetURL, role: .character, description: "Dup Violet"),
-                SceneBundleEntryInput(fileURL: tairnURL, role: .subject, description: "Dragon"),
-                SceneBundleEntryInput(fileURL: daggerURL, role: .item, description: "Dagger"),
-                SceneBundleEntryInput(fileURL: flightURL, role: .motion, description: "Flight"),
-                SceneBundleEntryInput(fileURL: audioURL, role: .audio, description: "Voice"),
-            ],
+            entries: entries,
             outputURL: bundleURL,
             writeMapURL: mapURL
         )
@@ -357,6 +358,7 @@ extension ReferenceAssetTests {
         #expect(metaObj["format"]?.stringValue == "bexplains.references" && metaObj["version"]?.intValue == 1)
         #expect(try JSONDecoder().decode(SceneReferenceMap.self, from: Data(contentsOf: mapURL)) == map)
         try verifyUpstreamPythonRefPacksRoundTrip(bundleURL: bundleURL, expectedReport: map.reportLines)
+        try verifyWorkerAssembly(entries, bundleURL: bundleURL)
     }
 
     private func verifyUpstreamPythonRefPacksRoundTrip(bundleURL: URL, expectedReport: [String]) throws {

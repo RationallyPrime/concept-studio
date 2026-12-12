@@ -13,7 +13,7 @@ on:
       - 'pod/images/Dockerfile.base'
       - 'pod/images/Dockerfile.aitoolkit'
       - 'pod/images/Dockerfile.captioning'
-      - 'pod/images/Dockerfile.serverless-refpack'
+      - 'pod/images/Dockerfile.serverless-*'
       - 'pod/images/production.hcl'
       - 'pod/images/*.py'
       - 'pod/images/*.sh'
@@ -127,12 +127,12 @@ jobs:
         run: |
           # Bake's --check rejects target: contexts, so check the graph and each Dockerfile separately.
           docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print production > /dev/null
-          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless > /dev/null
+          docker buildx bake -f pod/images/production.hcl --set '*.platform=linux/amd64' --print refpack-serverless render-serverless > /dev/null
           # Linting resolves each FROM; a public stand-in replaces the chain's unpublished parents.
-          for dockerfile in render base aitoolkit captioning production serverless-refpack; do
+          for dockerfile in render base aitoolkit captioning production serverless-refpack serverless-render; do
             docker build --check --platform linux/amd64 \
               --build-arg 'BUILDKIT_DOCKERFILE_CHECK=skip=FromPlatformFlagConstDisallowed;error=true' \
-              --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \
+              --build-arg RENDER_IMAGE=ubuntu:24.04 --build-arg BASE_IMAGE=ubuntu:24.04 --build-arg TRAINER_IMAGE=ubuntu:24.04 \
               -f "pod/images/Dockerfile.$dockerfile" .
           done
       # The assembled image is about 51 GB, more than a hosted runner can build and load.

@@ -1,0 +1,150 @@
+import ConceptCore
+import Foundation
+
+extension H3VideoVariant {
+    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d920936"
+        + "@sha256:cfc6dd230124e39af5f99595a9a8cad58039e1956a87e12a3b12263d4918870e"
+    static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
+    static let pool = "BLACKWELL_96"
+    static let timeout: TimeInterval = 900
+    static let secret = "conceptstudio_render_read"
+    static let maximumRate = 4.0
+
+    var name: String {
+        "concept-studio-" + rawValue
+    }
+
+    var revision: String {
+        switch self {
+        case .fl2va: "41cacf3a1e5d340a1d5a5667f1e5e72c1fbff0b9"
+        case .ref2va: "3c8cbd87412df3c81a6b46fd942b52e6279395d9"
+        }
+    }
+
+    var reference: String {
+        "https://huggingface.co/\(Self.repo):\(revision)"
+    }
+
+    var environment: JSONObject {
+        [
+            "RENDER_REVISION": .string(revision),
+            "RENDER_INVENTORY_SHA256": .string(self == .fl2va
+                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
+                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042"),
+            "RENDER_TIMEOUT_SECONDS": .string(String(Int(Self.timeout) - 80)),
+            "HF_TOKEN": .string(PodSecrets.reference(Self.secret)),
+        ]
+    }
+
+    init(graph: JSONObject) throws {
+        let field = H3CockpitFieldAddress(node: "41", input: "unet_name")
+        guard let checkpoint = H3CockpitGraph.value(at: field, in: graph)?.stringValue else {
+            throw StudioError.message("The frozen take has no checkpoint.")
+        }
+        if checkpoint == ShotPlan.referenceCheckpoint {
+            self = .ref2va
+        } else if try checkpoint == (H3CockpitGraph.bundled()).value(at: field)?.stringValue {
+            self = .fl2va
+        } else {
+            throw StudioError.message("The serverless renderer has no cache for \(checkpoint).")
+        }
+    }
+}
+
+/// A resolved file is recorded on the take. Never follow a moving Hub branch during rendering.
+struct RenderHubFile: Codable, Equatable, Sendable {
+    let url: String
+    let sha256: String
+    let bytes: Int
+
+    var value: JSONValue {
+        .object(["url": .string(url), "sha256": .string(sha256), "bytes": .int(bytes)])
+    }
+}
+
+struct RenderHub {
+    let token: String
+    let transport: any HTTPTransport
+
+    private func request(_ url: URL, method: String = "GET") async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let response = try await transport.send(request)
+        guard (200 ..< 300).contains(response.status) else {
+            throw StudioError.message("Check Hub read access to \(url.path) (HTTP \(response.status)).")
+        }
+        return response.body
+    }
+
+    func checkAccess(_ route: H3VideoVariant) async throws {
+        let data = try await request(URL(string: "https://huggingface.co/api/whoami-v2")!)
+        let auth = try JSONValue(parsing: data).objectValue?["auth"]?.objectValue?["accessToken"]?.objectValue
+        let role = auth?["role"]?.stringValue
+        let scopes = auth?["fineGrained"]?.objectValue
+        let permissions = (scopes?["scoped"]?.arrayValue ?? []).flatMap {
+            $0.objectValue?["permissions"]?.arrayValue ?? []
+        } + (scopes?["global"]?.arrayValue ?? [])
+        guard role == "read" || (role == "fineGrained" && !permissions.isEmpty &&
+            permissions.allSatisfy { $0.stringValue?.hasSuffix(".read") == true }) else {
+            throw StudioError
+                .message("Use a separate Hugging Face read token. Publishing credentials stay on this Mac.")
+        }
+        let url =
+            URL(
+                string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
+            )!
+        _ = try await request(url, method: "HEAD")
+    }
+
+    func resolve(
+        _ digests: Set<String>,
+        repositories: [String],
+        origins: [HubArtifactOrigin] = []
+    ) async throws -> [String: RenderHubFile] {
+        var found: [String: RenderHubFile] = [:]
+        var visited = Set<String>()
+        let imported = Dictionary(origins.map { ($0.sha256, $0) }, uniquingKeysWith: { first, _ in first })
+        let pinned = origins.map { ($0.kind == .dataset ? "datasets/" : "") + $0.repo + "@" + $0.commit }
+        let client = HubClient(token: token, transport: transport)
+        for raw in pinned + repositories where found.count < digests.count && visited.insert(raw).inserted {
+            let pieces = raw.split(separator: "@", maxSplits: 1)
+            let dataset = pieces.first?.hasPrefix("datasets/") == true
+            let id = try RepoID(String((pieces.first ?? "").dropFirst(dataset ? 9 : 0)))
+            guard id.namespace != nil else { throw StudioError.message("Enter a Hub repository as owner/name.") }
+            let kind = dataset ? "datasets" : "models"
+            var url = URL(string: "https://huggingface.co/api/\(kind)/\(id.id)")!
+            if pieces.count == 2 {
+                guard pieces[1].wholeMatch(of: /[a-zA-Z0-9_.-]+/) != nil, !pieces[1].contains("..") else {
+                    throw StudioError.message("Use a Hub commit SHA or branch name after @.")
+                }
+                url.append(path: "revision/\(pieces[1])")
+            }
+            url.append(queryItems: [URLQueryItem(name: "blobs", value: "true")])
+            let info = try await JSONValue(parsing: request(url)).objectValue
+            guard let revision = info?["sha"]?.stringValue, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil,
+                  let rows = info?["siblings"]?.arrayValue else {
+                throw StudioError.message("Could not pin the Hub revision for \(id.id).")
+            }
+            for row in rows.compactMap(\.objectValue) {
+                guard let sha = row["lfs"]?.objectValue?["sha256"]?.stringValue, digests.contains(sha),
+                      found[sha] == nil, let bytes = row["size"]?.intValue, bytes > 0,
+                      let path = row["rfilename"]?.stringValue,
+                      !path.split(separator: "/").contains("..") else { continue }
+                let kind: HubRepositoryKind = dataset ? .dataset : .model
+                if let source = imported[sha] {
+                    guard source.kind == kind, source.repo == id.id, source.path == path,
+                          source.commit == revision else { continue }
+                }
+                let file = try client.downloadURL(repo: id, path: path, revision: revision, kind: kind)
+                _ = try await request(file, method: "HEAD")
+                found[sha] = RenderHubFile(url: file.absoluteString, sha256: sha, bytes: bytes)
+            }
+        }
+        if let missing = digests.subtracting(found.keys).sorted().first {
+            throw StudioError
+                .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories.")
+        }
+        return found
+    }
+}

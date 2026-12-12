@@ -38,7 +38,7 @@ public extension HubClient {
         return sha
     }
 
-    private func downloadURL(repo: RepoID, path: String, revision: String, kind: HubRepositoryKind) throws -> URL {
+    package func downloadURL(repo: RepoID, path: String, revision: String, kind: HubRepositoryKind) throws -> URL {
         try url(
             "\(kind.downloadPrefix)/\(Self.encodePath(repo.id))/resolve/\(Self.encodeSegment(revision))/"
                 + Self.encodePath(path)

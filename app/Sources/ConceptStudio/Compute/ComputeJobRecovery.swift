@@ -32,6 +32,10 @@ extension StudioSession {
                 )
                 return
             }
+            if take.execution.renderEndpoint != nil {
+                try await followHubRender(take, project: project, sceneID: sceneID)
+                return
+            }
             if try compute.jobs.recoverPreparation(job, ifUnsubmitted: {
                 guard take.execution.submittedAt == nil else { return false }
                 take.execution.state = .waiting

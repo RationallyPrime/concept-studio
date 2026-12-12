@@ -13,6 +13,10 @@ struct TakeInput: Codable, Equatable {
     var stagedName: String?
     /// The frozen digest matched the agent’s checksum for the selected run and path.
     var checkpointVerified: Bool?
+    var bundleLayout: SceneBundleLayout?
+    var bundleBytes: Int?
+    var publishedRepo: String?
+    var hubSources: [HubArtifactOrigin]?
 }
 
 struct TakeMedia: Codable, Equatable {
@@ -74,6 +78,8 @@ struct TakeExecution: Codable {
     var state = ComputeJob.State.waiting
     let attemptID: UUID
     var server: URL?
+    var renderEndpoint: RunPodServerless.Endpoint?
+    var hubFiles: [String: RenderHubFile]?
     var podID: String?
     var hardware: String?
     var promptID: String?
