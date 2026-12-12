@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import Synchronization
 import Testing
 
 @MainActor
@@ -359,6 +360,44 @@ extension CockpitComfyClientTests {
 
 @MainActor
 extension CockpitComfyClientTests {
+    /// 2026-12-11: a 358 MB adapter upload through the RunPod proxy overlapped a timed-out health read, and every
+    /// take failed with "The render lease changed" although the pod and its protection never changed.
+    @Test func aHealthReadThatTimesOutDuringAnUploadDoesNotFailTheTake() async throws {
+        let f = try ExecutionFixture()
+        defer { f.clean() }
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let wire = CockpitRentalWire()
+        let healthy = Mutex(true)
+        let rental = CockpitPodRentalTests.model(prefs, wire: wire, isReady: { url in
+            healthy.withLock { $0 } && url.host() == "exact123-8188.proxy.runpod.net"
+        })
+        await rental.refreshOffers()
+        try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
+        await rental.refresh()
+        let weight = f.folder.appending(path: "adapter.safetensors")
+        let bytes = Data(repeating: 5, count: 4 * 1024 * 1024 + 3)
+        try bytes.write(to: weight)
+        let input = try f.project.retainTakeInput(
+            weight, role: "adapter", slot: "Xaden", sourceID: "adapter/hub", strength: 1,
+            socket: CockpitLoRAValues.rows
+        )
+        let interrupted = Mutex(false)
+        await wire.onTakeInputChunk {
+            guard !interrupted.withLock({ $0 }) else { return }
+            interrupted.withLock { $0 = true }
+            healthy.withLock { $0 = false }
+            await rental.refresh()
+            healthy.withLock { $0 = true }
+        }
+        let take = f.take(inputs: [input])
+        let name = try await rental.installTakeInput(input, file: weight, takeID: take.id)
+        #expect(interrupted.withLock { $0 })
+        #expect(name == "conceptstudio/" + input.digest + ".safetensors")
+        let chunks = await wire.requests.filter { $0.url?.path() == "/take-input" }
+        #expect(chunks.compactMap(\.httpBody).reduce(Data(), +) == bytes)
+    }
+
     @Test func productionTakeRechecksSpendingGuardAfterStaging() async throws {
         let f = try ExecutionFixture()
         defer { f.clean() }
