@@ -1,10 +1,8 @@
 import ConceptCore
 import Foundation
 
-enum ServerlessRenderRoute: String, Codable, CaseIterable {
-    case fl2va, ref2va
-
-    static let image = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d920936"
+extension H3VideoVariant {
+    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d920936"
         + "@sha256:cfc6dd230124e39af5f99595a9a8cad58039e1956a87e12a3b12263d4918870e"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let pool = "BLACKWELL_96"
@@ -79,7 +77,7 @@ struct RenderHub {
         return response.body
     }
 
-    func checkAccess(_ route: ServerlessRenderRoute) async throws {
+    func checkAccess(_ route: H3VideoVariant) async throws {
         let data = try await request(URL(string: "https://huggingface.co/api/whoami-v2")!)
         let auth = try JSONValue(parsing: data).objectValue?["auth"]?.objectValue?["accessToken"]?.objectValue
         let role = auth?["role"]?.stringValue
@@ -94,15 +92,22 @@ struct RenderHub {
         }
         let url =
             URL(
-                string: "https://huggingface.co/\(ServerlessRenderRoute.repo)/resolve/\(route.revision)/inventory.json"
+                string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
             )!
         _ = try await request(url, method: "HEAD")
     }
 
-    func resolve(_ digests: Set<String>, repositories: [String]) async throws -> [String: RenderHubFile] {
+    func resolve(
+        _ digests: Set<String>,
+        repositories: [String],
+        origins: [HubArtifactOrigin] = []
+    ) async throws -> [String: RenderHubFile] {
         var found: [String: RenderHubFile] = [:]
         var visited = Set<String>()
-        for raw in repositories where found.count < digests.count && visited.insert(raw).inserted {
+        let imported = Dictionary(origins.map { ($0.sha256, $0) }, uniquingKeysWith: { first, _ in first })
+        let pinned = origins.map { ($0.kind == .dataset ? "datasets/" : "") + $0.repo + "@" + $0.commit }
+        let client = HubClient(token: token, transport: transport)
+        for raw in pinned + repositories where found.count < digests.count && visited.insert(raw).inserted {
             let pieces = raw.split(separator: "@", maxSplits: 1)
             let dataset = pieces.first?.hasPrefix("datasets/") == true
             let id = try RepoID(String((pieces.first ?? "").dropFirst(dataset ? 9 : 0)))
@@ -126,9 +131,12 @@ struct RenderHub {
                       found[sha] == nil, let bytes = row["size"]?.intValue, bytes > 0,
                       let path = row["rfilename"]?.stringValue,
                       !path.split(separator: "/").contains("..") else { continue }
-                let prefix = dataset ? "datasets/" : ""
-                let file = URL(string: "https://huggingface.co/\(prefix)\(id.id)/resolve/\(revision)")!
-                    .appending(path: path)
+                let kind: HubRepositoryKind = dataset ? .dataset : .model
+                if let source = imported[sha] {
+                    guard source.kind == kind, source.repo == id.id, source.path == path,
+                          source.commit == revision else { continue }
+                }
+                let file = try client.downloadURL(repo: id, path: path, revision: revision, kind: kind)
                 _ = try await request(file, method: "HEAD")
                 found[sha] = RenderHubFile(url: file.absoluteString, sha256: sha, bytes: bytes)
             }

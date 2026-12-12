@@ -9,14 +9,14 @@ extension RunPodServerless.Endpoint {
 
 extension GPUWorkspace {
     var renderTokenKey: String {
-        "\(ServerlessRenderRoute.secret).\(runpodKeyFingerprint)"
+        "\(H3VideoVariant.secret).\(runpodKeyFingerprint)"
     }
 
-    func renderEndpointKey(_ route: ServerlessRenderRoute) -> String {
+    func renderEndpointKey(_ route: H3VideoVariant) -> String {
         "ConceptStudio.render.\(runpodKeyFingerprint).\(route.rawValue).\(route.revision)"
     }
 
-    func renderEndpoint(_ route: ServerlessRenderRoute) -> RunPodServerless.Endpoint? {
+    func renderEndpoint(_ route: H3VideoVariant) -> RunPodServerless.Endpoint? {
         preferences.data(forKey: renderEndpointKey(route))
             .flatMap { try? JSONDecoder().decode(RunPodServerless.Endpoint.self, from: $0) }
     }
@@ -34,7 +34,7 @@ extension StudioSession {
             throw StudioError.message("Finish the current Compute queue and stop any rental before using serverless.")
         }
         var take = original
-        let route = try ServerlessRenderRoute(graph: take.request.graph)
+        let route = try H3VideoVariant(graph: take.request.graph)
         let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
         let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
@@ -42,28 +42,29 @@ extension StudioSession {
         try await hub.checkAccess(route)
         let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
         let pins = try await hub.resolve(
-            take.requiredHubDigests, repositories: repos + take.inputs.compactMap(\.publishedRepo)
+            take.requiredHubDigests, repositories: repos + take.inputs.compactMap(\.publishedRepo),
+            origins: take.inputs.flatMap { $0.hubSources ?? [] }
         )
         take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
         let payload = try take.prepareHubTake(files: pins, directory: project.directory)
         _ = try runpod.submission(payload)
         let rate = try await runpod.renderRate()
-        let budget = rate * ServerlessRenderRoute.timeout / 3600
+        let budget = rate * H3VideoVariant.timeout / 3600
         guard gpu.runpodKeyFingerprint == account, compute.rental.spendingLimit >= budget else {
             throw StudioError.message("Check the RunPod account and spending limit in Compute.")
         }
         try Task.checkCancellation()
         try keyStore.save(token, account: gpu.renderTokenKey)
-        try await provider.storeSecret(name: ServerlessRenderRoute.secret, value: token)
+        try await provider.storeSecret(name: H3VideoVariant.secret, value: token)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
-        let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: ServerlessRenderRoute.image)
+        let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: H3VideoVariant.renderImage)
         guard gpu.runpodKeyFingerprint == account else { throw StudioError.message("The RunPod account changed.") }
         try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
         try await runpod.verifyRenderEndpoint(endpoint, route: route)
         try Task.checkCancellation()
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
-        take.execution.modelRevisions = [ServerlessRenderRoute.repo: route.revision]
+        take.execution.modelRevisions = [H3VideoVariant.repo: route.revision]
         take.execution.imageDigest = endpoint.image.components(separatedBy: "@").last
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
@@ -83,6 +84,12 @@ extension StudioSession {
             take.execution.state = .submitted
             try project.saveTake(take, sceneID: sceneID)
             try jobs.update(take.id, state: .submitted, remoteID: job, detail: "Queued on RunPod.")
+        } catch let refusal as RunPodServerless.SubmissionRejected {
+            take.execution.state = .failed
+            take.execution.failure = refusal.localizedDescription
+            try project.saveTake(take, sceneID: sceneID)
+            try jobs.update(take.id, state: .failed, detail: refusal.localizedDescription)
+            throw refusal
         } catch {
             if take.execution.submittedAt == nil {
                 try jobs.cancelWaiting(take.id)
@@ -94,7 +101,7 @@ extension StudioSession {
 
     func followHubRender(_ original: TakeRecord, project: ProductionProject, sceneID: String) async throws {
         var take = original
-        let route = try ServerlessRenderRoute(graph: take.request.graph)
+        let route = try H3VideoVariant(graph: take.request.graph)
         guard let provider = gpu.provider as? RunPodProvider, let endpoint = take.execution.renderEndpoint,
               endpoint == gpu.renderEndpoint(route), let job = take.execution.promptID,
               let row = compute.jobs.records.first(where: { $0.id == take.id }),

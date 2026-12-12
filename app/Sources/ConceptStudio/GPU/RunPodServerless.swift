@@ -48,7 +48,7 @@ struct RunPodServerless {
 
     let key: String
     let transport: any HTTPTransport
-    var render: ServerlessRenderRoute?
+    var render: H3VideoVariant?
     private let control = URL(string: "https://api.runpod.io/v2")!
     private let graphql = URL(string: "https://api.runpod.io/graphql")!
     private let invoke = URL(string: "https://api.runpod.ai/v2")!
@@ -129,14 +129,14 @@ struct RunPodServerless {
         let input: JSONObject = [
             "name": .string(render?.name ?? Self.name),
             "templateId": .string(templateID),
-            "gpuIds": .string(render == nil ? Self.gpuPools : ServerlessRenderRoute.pool),
+            "gpuIds": .string(render == nil ? Self.gpuPools : H3VideoVariant.pool),
             "gpuCount": .int(1),
             "workersMin": .int(0),
             "workersMax": .int(1),
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : ServerlessRenderRoute.timeout) *
+            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : H3VideoVariant.timeout) *
                     1000)),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
@@ -159,17 +159,17 @@ struct RunPodServerless {
         try await call(control.appendingPathComponent(path), accepting: [404]).status != 404
     }
 
-    func verifyRenderEndpoint(_ endpoint: Endpoint, route: ServerlessRenderRoute) async throws {
+    func verifyRenderEndpoint(_ endpoint: Endpoint, route: H3VideoVariant) async throws {
         let reply = try await call(control.appendingPathComponent("serverless/\(endpoint.endpointID)"))
         let config = try JSONValue(parsing: reply.body).objectValue
         let workers = config?["workers"]?.objectValue
         let gpu = config?["gpu"]?.objectValue
-        guard config?["image"]?.stringValue == ServerlessRenderRoute.image,
+        guard config?["image"]?.stringValue == H3VideoVariant.renderImage,
               route.environment.pairs.allSatisfy({ config?["env"]?.objectValue?[$0.key] == $0.value }),
-              config?["timeout"]?.intValue == Int(ServerlessRenderRoute.timeout * 1000),
+              config?["timeout"]?.intValue == Int(H3VideoVariant.timeout * 1000),
               workers?["min"]?.intValue == 0, workers?["max"]?.intValue == 1,
               workers?["idleTimeout"]?.intValue == 5, gpu?["count"]?.intValue == 1,
-              gpu?["pools"]?.arrayValue == [.string(ServerlessRenderRoute.pool)] else {
+              gpu?["pools"]?.arrayValue == [.string(H3VideoVariant.pool)] else {
             throw StudioError
                 .message("The render endpoint settings changed. Check this queue in RunPod before rendering.")
         }
@@ -185,12 +185,19 @@ struct RunPodServerless {
         let reply = try await call(url)
         let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
         let prices = rows.compactMap(\.objectValue).filter {
-            $0["pool"]?.stringValue == ServerlessRenderRoute.pool
+            $0["pool"]?.stringValue == H3VideoVariant.pool
         }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
-        guard let price = prices.max(), price > 0, price <= ServerlessRenderRoute.maximumRate else {
+        guard let price = prices.max(), price > 0, price <= H3VideoVariant.maximumRate else {
             throw StudioError.message("Cannot confirm the 96 GB serverless rate within the approved price.")
         }
         return price
+    }
+
+    struct SubmissionRejected: LocalizedError {
+        let detail: String
+        var errorDescription: String? {
+            "RunPod rejected the render request. " + detail
+        }
     }
 
     // MARK: Jobs
@@ -199,7 +206,7 @@ struct RunPodServerless {
         var body: JSONObject = ["input": .object(input)]
         if render != nil {
             body["policy"] = .object([
-                "executionTimeout": .int(Int(ServerlessRenderRoute.timeout * 1000)), "ttl": .int(1_200_000),
+                "executionTimeout": .int(Int(H3VideoVariant.timeout * 1000)), "ttl": .int(1_200_000),
             ])
             guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
                 throw StudioError.message("This take exceeds the queue request limit. Reduce the guide media.")
@@ -269,6 +276,10 @@ struct RunPodServerless {
             let problem = try? JSONValue(parsing: response.body).objectValue
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
                 ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
+            if render != nil, url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
+               response.status != 408 {
+                throw SubmissionRejected(detail: detail)
+            }
             throw StudioError.message("Runpod serverless: \(detail)")
         }
         return response

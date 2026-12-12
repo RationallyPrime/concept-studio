@@ -334,7 +334,7 @@ struct ShotPage: View {
                     try session.compute.jobs.cancelWaiting(job.id)
                 } else if let endpoint = take.execution.renderEndpoint, let id = job.remoteID,
                           let provider = session.gpu.provider as? RunPodProvider,
-                          try session.gpu.renderEndpoint(ServerlessRenderRoute(graph: take.request.graph)) == endpoint {
+                          try session.gpu.renderEndpoint(H3VideoVariant(graph: take.request.graph)) == endpoint {
                     try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(
                         id,
                         on: endpoint
@@ -488,24 +488,27 @@ private extension ShotPage {
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
             Text(
-                "One 96 GB worker at up to \(StudioMoney.perHour(ServerlessRenderRoute.maximumRate)). "
-                    + "The job times out after \(Int(ServerlessRenderRoute.timeout / 60)) minutes. "
+                "One 96 GB worker at up to \(StudioMoney.perHour(H3VideoVariant.maximumRate)). "
+                    + "The job times out after \(Int(H3VideoVariant.timeout / 60)) minutes. "
                     + "Startup and five seconds of idle time are also billed. The queue scales to zero."
             )
             Text(
                 "Concept Studio creates a queue for the selected checkpoint on your RunPod account. "
                     + "The worker reads your adapter and RefPack files directly from Hugging Face."
             )
-            if let draft, draft.routes.contains(where: { $0.method == .adapter }),
-               draft.routes.contains(where: { $0.method == .refpack }) {
-                Label(
-                    "This take uses Ref2VA. Check that your adapters were trained for Ref2VA.",
-                    systemImage: "exclamationmark.triangle"
-                )
+            if let draft {
+                let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
+                ForEach(draft.routes) { route in
+                    if let warning = project.adapterVariantWarning(for: route, takeVariant: variant) {
+                        Label(route.slug + " · " + warning, systemImage: "exclamationmark.triangle")
+                    }
+                }
             }
             TextField("Hub model repos, separated by commas", text: $renderRepos)
-            Text("Use owner/name or owner/name@revision. Published training repos are included automatically.")
-                .font(.caption)
+            Text(
+                "Use owner/name or owner/name@revision. Imports and published runs are automatic."
+            )
+            .font(.caption)
             SecureField("Hugging Face read token", text: $readToken)
             Text(
                 "Saved in Keychain and as a RunPod secret. "
@@ -515,7 +518,7 @@ private extension ShotPage {
             HStack {
                 Link(
                     "Render model access",
-                    destination: URL(string: "https://huggingface.co/" + ServerlessRenderRoute.repo)!
+                    destination: URL(string: "https://huggingface.co/" + H3VideoVariant.repo)!
                 )
                 Spacer()
                 Button("Cancel") { reviewingServerless = false }

@@ -95,7 +95,10 @@ struct HubArtifactImportTests {
         }
         let weights = try #require(inputs.first { $0.role == "adapter" })
         #expect(weights.checkpointVerified == true && weights.digest == adapter.source.sha256)
-        #expect(inputs.contains { $0.role == "refpack" })
+        #expect(weights.hubSources == [adapter.source])
+        let pack = try #require(inputs.first { $0.role == "refpack" })
+        #expect(pack.hubSources?.count == 2)
+        #expect(Set(pack.hubSources?.map(\.sha256) ?? []) == Set(pack.bundleLayout?.parts.values.map(\.digest) ?? []))
         #expect(await wire.requests.allSatisfy { $0.contains(Self.sha) || $0.hasSuffix("/revision/main") })
 
         try Self.checkMixedGraph(in: &project, routes: [actorRoute, roomRoute], inputs: inputs, text: room.description)

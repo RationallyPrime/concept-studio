@@ -33,7 +33,7 @@ struct RefPackServerlessEndpointSection: View {
 
     var body: some View {
         Group {
-            ForEach(ServerlessRenderRoute.allCases, id: \.rawValue) { route in
+            ForEach(H3VideoVariant.allCases, id: \.rawValue) { route in
                 RenderEndpointControl(session: session, route: route, onError: onError)
                     .id(session.gpu.runpodKeyFingerprint + route.rawValue + String(refreshToken))
             }
@@ -96,7 +96,7 @@ struct RefPackServerlessEndpointSection: View {
 
 private struct RenderEndpointControl: View {
     let session: StudioSession
-    let route: ServerlessRenderRoute
+    let route: H3VideoVariant
     var onError: (String) -> Void
     @State private var confirming = false
     @State private var removed = false

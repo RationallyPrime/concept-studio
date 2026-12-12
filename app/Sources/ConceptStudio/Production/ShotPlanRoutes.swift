@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -111,6 +112,7 @@ extension ProductionProject {
         var expectedDigest: String?
         var scope: URL?
         var publishedRepo: String?
+        var imported: HubArtifactOrigin?
     }
 
     func routeIssues(scene: PrevisScene, shot: Shot, plan: ShotPlan, adapterFolder: (UUID) throws -> URL) -> [String] {
@@ -163,7 +165,8 @@ extension ProductionProject {
                       let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory)
                 else { throw StudioError.message("Restore the selected imported adapter for \(asset.name).") }
                 return RouteSource(
-                    url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256
+                    url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256,
+                    imported: adapter.source
                 )
             }
             guard let id = asset.adapterID, let runID = route.runID, let weight = route.checkpoint else {
@@ -271,6 +274,7 @@ extension ProductionProject {
                 input.checkpointVerified = true
             }
             input.publishedRepo = source.publishedRepo
+            input.hubSources = source.imported.map { [$0] }
             inputs.append(input)
         }
         let selection = try resolvedRefPackSelection(for: routes, verifyDigests: true)
@@ -291,6 +295,8 @@ extension ProductionProject {
                 strength: 1,
                 socket: H3CockpitFieldAddress(node: "192", input: "item_1")
             )
+            let origins = selection.records.flatMap { $0.receipt.hubSources ?? [] }
+            if !origins.isEmpty { input.hubSources = origins }
             input.bundleLayout = frozen.layout
             input.bundleBytes = try bundleURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
             inputs.append(input)

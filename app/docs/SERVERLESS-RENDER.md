@@ -15,7 +15,7 @@ Enter extra model repositories as `owner/name` or `owner/name@revision`, separat
 by commas. Prefix dataset repos with `datasets/`. Published training destinations
 are included automatically. The app matches the frozen SHA-256 to Hub LFS metadata,
 checks the pinned file with HEAD and records the URL, size and digest on the take.
-A newer file at the same path cannot replace it. For a previous build, name the
+A newer file at the same path cannot replace it. For an older local build, name the
 revision that still contains its bytes. The project needs its local builds for
 the existing preview and freeze steps. The render route never publishes assets.
 
@@ -108,6 +108,32 @@ base64 data. Use the same digest in the filename and the asset record.
   the resulting bytes against the `files` record's size and SHA-256. MP4 chunks
   use no deflate. The last item contains staging, render and streaming times.
   Confirm the job succeeded before keeping the file.
+
+## Acceptance on 12 December 2026
+
+The release image at `render-serverless-20261212-d920936` ran both app payloads
+on RTX PRO 6000 Blackwell Server Edition workers. The harness submitted jobs to
+the two test queues using an existing RunPod Hub secret. The Swift client
+verified both returned streams and the 107-frame clock. Both MP4s decoded
+in full with 928 × 512 H.264 video at 24 fps and AAC audio.
+
+| Frozen graph | Queue delay | Worker execution | Staging | Comfy | Stream |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FL2VA, Turbo 4 | 3.31 s | 85.09 s | 0.003 s | 81.43 s | 3.30 s |
+| Ref2VA, Pika Flex 6, private adapter and four-picture location | 3.57 s | 67.45 s | 2.34 s | 60.86 s | 3.88 s |
+
+These are individual jobs on different hosts after cache provisioning. The
+first Ref2VA assignment spent over five minutes preparing the model before
+running a job. Do not use these queue times to predict a new user's first take.
+The first FL2VA test spent 249.17 seconds in staging and 32.59 in Comfy.
+Removing the redundant verification pass reduced overall execution from
+284.94 to 85.09 seconds on the repeat. Cold weight loading still costs time.
+
+The Mac's 22,710,080-byte scene and the worker's reconstruction both hashed to
+`a500d0e089b97079023fe6e9318df3ce0ff288ba9f7fc4a65975997802322f5f`.
+The CPU parity test also compares the actual bytes for a scene with duplicate
+assets, stills, video and audio. Neither the installed app UI nor a 20-second
+GPU render was exercised in this acceptance.
 
 ## CPU checks and build
 

@@ -16,6 +16,7 @@ struct TakeInput: Codable, Equatable {
     var bundleLayout: SceneBundleLayout?
     var bundleBytes: Int?
     var publishedRepo: String?
+    var hubSources: [HubArtifactOrigin]?
 }
 
 struct TakeMedia: Codable, Equatable {

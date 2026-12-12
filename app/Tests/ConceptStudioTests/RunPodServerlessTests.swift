@@ -25,27 +25,27 @@ private actor RunPodWire: HTTPTransport {
 @MainActor struct RunPodServerlessTests {
     private let image = "ghcr.io/rationallyprime/concept-studio-refpack-serverless:test"
 
-    @Test(arguments: ServerlessRenderRoute.allCases)
-    func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: ServerlessRenderRoute) async throws {
+    @Test(arguments: H3VideoVariant.allCases)
+    func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: H3VideoVariant) async throws {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id":"template"}"#),
             "POST api.runpod.io/graphql": (200, #"{"data":{"saveEndpoint":{"id":"queue"}}}"#),
             "POST api.runpod.ai/v2/queue/run": (200, #"{"id":"take"}"#),
         ])
         let client = RunPodServerless(key: "key", transport: wire, render: route)
-        let endpoint = try await client.ensureEndpoint(nil, image: ServerlessRenderRoute.image)
+        let endpoint = try await client.ensureEndpoint(nil, image: H3VideoVariant.renderImage)
         _ = try await client.submit(["graph": .object([:])], to: endpoint)
         let requests = await wire.requests
         #expect(requests[0].body?["env"]?.objectValue == route.environment)
         #expect(route.environment["RENDER_REVISION"]?.stringValue == route.revision)
-        #expect(route.environment["HF_TOKEN"]?.stringValue == PodSecrets.reference(ServerlessRenderRoute.secret))
+        #expect(route.environment["HF_TOKEN"]?.stringValue == PodSecrets.reference(H3VideoVariant.secret))
         let input = try #require(requests[1].body?["variables"]?.objectValue?["input"]?.objectValue)
         #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
         #expect(input["gpuIds"] == .string("BLACKWELL_96"))
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
         #expect(input["executionTimeoutMs"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
-        #expect(ServerlessRenderRoute.fl2va.reference != ServerlessRenderRoute.ref2va.reference)
+        #expect(H3VideoVariant.fl2va.reference != H3VideoVariant.ref2va.reference)
     }
 
     @Test func hubResolutionMatchesOnlyTheFrozenDigestAndChecksThePinnedPath() async throws {
@@ -68,6 +68,29 @@ private actor RunPodWire: HTTPTransport {
         }
         let paths = await wire.requests.map(\.path)
         #expect(paths.count == 3 && paths.allSatisfy { $0.hasPrefix("huggingface.co/") })
+    }
+
+    @Test func anImportKeepsItsExactPathEvenWithDuplicateBlobs() async throws {
+        let sha = String(repeating: "2", count: 64)
+        let pin = HubArtifactOrigin(
+            kind: .dataset,
+            repo: "user/sets",
+            commit: String(repeating: "a", count: 40),
+            path: "sets/room.safetensors",
+            sha256: sha
+        )
+        let wire = RunPodWire([
+            "GET huggingface.co/api/datasets/user/sets/revision/\(pin.commit)": (200, """
+            {"sha":"\(pin.commit)","siblings":[
+            {"rfilename":"other.safetensors","size":42,"lfs":{"sha256":"\(sha)"}},
+            {"rfilename":"sets/room.safetensors","size":42,"lfs":{"sha256":"\(sha)"}}]}
+            """),
+            "HEAD huggingface.co/datasets/user/sets/resolve/\(pin.commit)/sets/room.safetensors": (200, ""),
+        ])
+        let hub = RenderHub(token: "read", transport: wire)
+        let files = try await hub.resolve([sha], repositories: [], origins: [pin])
+        #expect(files[sha]?.url.hasSuffix("/sets/room.safetensors") == true)
+        #expect(await wire.requests.count == 2)
     }
 
     @Test func publishingTokenCannotBecomeAWorkerSecret() async {
@@ -135,7 +158,7 @@ private actor RunPodWire: HTTPTransport {
         })
         #expect(take.requiredHubDigests == [sha, ref])
         let payload = try take.prepareHubTake(files: pins, directory: FileManager.default.temporaryDirectory)
-        #expect(try ServerlessRenderRoute(graph: take.request.graph) == .ref2va)
+        #expect(try H3VideoVariant(graph: take.request.graph) == .ref2va)
         #expect(take.inputs.first?.stagedName == "conceptstudio/\(sha).safetensors")
         let assets = try #require(payload["assets"]?.objectValue)
         let scene = assets["conceptstudio/\(bundle).references.safetensors"]?.objectValue
@@ -145,11 +168,11 @@ private actor RunPodWire: HTTPTransport {
     }
 
     @Test func checkedRenderEndpointMustStillScaleToZeroAndHaveItsPinnedImage() async throws {
-        let route = ServerlessRenderRoute.fl2va
+        let route = H3VideoVariant.fl2va
         let endpoint = RunPodServerless.Endpoint(
             endpointID: "queue",
             templateID: "template",
-            image: ServerlessRenderRoute.image
+            image: H3VideoVariant.renderImage
         )
         for minimum in [0, 1] {
             let config: JSONObject = [
@@ -174,6 +197,15 @@ private actor RunPodWire: HTTPTransport {
                 }
             }
         }
+    }
+
+    @Test func aRejectedRenderIsNotResubmittedOrTreatedAsAnUnknownJob() async {
+        let wire = RunPodWire(["POST api.runpod.ai/v2/ep/run": (409, #"{"message":"paused"}"#)])
+        let client = RunPodServerless(key: "key", transport: wire, render: .fl2va)
+        await #expect(throws: RunPodServerless.SubmissionRejected.self) {
+            try await client.submit([:], to: .init(endpointID: "ep", templateID: "tpl", image: image))
+        }
+        #expect(await wire.requests.count == 1)
     }
 
     @Test func excessiveServerlessRateStopsBeforeAdmission() async throws {
