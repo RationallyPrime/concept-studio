@@ -8,6 +8,8 @@ ConceptStudio takes you from a folder of examples (or your Apple Photos library)
 | --- | --- |
 | ![Review captions beside your training images](docs/images/readme-review.png) | ![Follow training with live learning curves](docs/images/readme-monitor.png) |
 
+**[Roadmap · The Reykjavík Festival of Impossible Shots](ROADMAP.md)** — Why a teaspoon, a windowpane suit and a fifteen-metre dragon are on the same call sheet.
+
 ## Install on macOS
 
 ConceptStudio ships as a **signed, notarised `.dmg`** for **macOS 15 or later** (Apple Silicon). No Xcode, no cloning, no terminal.
