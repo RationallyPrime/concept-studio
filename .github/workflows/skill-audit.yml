@@ -1,0 +1,50 @@
+# Weekly bounded skill audit. The writing-skills procedure and current owner
+# authorization govern repair, independent acceptance and delivery. This wake
+# does not authorize automatic issue creation or default-branch writes.
+# The helper watermarks the audit window from the previous successful
+# run of this workflow, so a delayed or dropped schedule cannot leave skill
+# commits between two consecutive windows.
+#
+# Adopt alongside review-loop.yml (same HIVE_BOT_TOKEN secret). The audit
+# seat defaults to theoros; recast with the SKILL_AUDIT_ACTOR repository
+# variable, never a code edit. A window with no skill-corpus commits posts
+# nothing.
+name: skill-audit
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch: {}
+
+concurrency:
+  group: weave-skill-audit
+  cancel-in-progress: false
+
+env:
+  HIVE_CHANNEL: C0BGBEQQQHH
+  SKILL_AUDIT_ACTOR: ${{ vars.SKILL_AUDIT_ACTOR }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  wake-skill-audit:
+    name: Wake the weekly skill audit (routing only — not a test gate)
+    runs-on: ${{ fromJSON(github.event.repository.private && '["self-hosted","cx53"]' || '["ubuntu-latest"]') }}
+    steps:
+      # The helper executes with a Slack credential. Always load it from the
+      # trusted default branch, never from a PR head.
+      - name: Checkout trusted review-loop helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Wake the audit seat if skills changed in the audit window
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HIVE_BOT_TOKEN: ${{ secrets.HIVE_BOT_TOKEN }}
+          LOGFIRE_TOKEN: ${{ secrets.LOGFIRE_TOKEN }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: python3 .github/scripts/review_loop.py skill-audit
