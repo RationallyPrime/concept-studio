@@ -179,7 +179,7 @@ public struct Runner: Sendable {
     // MARK: - One sample
 
     /// `runner.py::_guarded`: any error that escapes `process` becomes a `failed` outcome with no
-    /// record, noted as `"<TypeName>: <description>"`.
+    /// record, noted with the error's own sentence.
     private func guarded(
         _ sample: Sample, sink: some CaptionSink,
         onPartialCaption: (@Sendable (String, String) async -> Void)?
@@ -194,8 +194,10 @@ public struct Runner: Sendable {
         return outcome
     }
 
+    /// An error that describes itself is shown as written. Any other gets its type name in front, because
+    /// the system's stock sentence for it says nothing about what failed.
     static func describe(_ error: any Error) -> String {
-        "\(type(of: error)): \(error.localizedDescription)"
+        error is any LocalizedError ? error.localizedDescription : "\(type(of: error)): \(error.localizedDescription)"
     }
 
     /// The record every captioned sample starts from (`runner.py::_base_record`, status rejected).

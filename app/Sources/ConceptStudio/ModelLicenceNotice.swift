@@ -24,10 +24,6 @@ struct ModelLicenceNotice: View {
     /// A reference editor or the rental sheet may already be presented. A native window alert can be read
     /// above either one and leaves its link available without closing the notice or starting the job.
     @MainActor static func review(_ licence: ModelRow.License) async -> Bool {
-        guard var window = NSApp.keyWindow ?? NSApp.mainWindow, !Task.isCancelled else { return false }
-        while let sheet = window.attachedSheet {
-            window = sheet
-        }
         let alert = NSAlert()
         alert.messageText = "Model licence"
         alert.informativeText = licence.notice
@@ -38,6 +34,20 @@ struct ModelLicenceNotice: View {
         }
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        return await accepted(alert)
+    }
+
+    /// Shows the alert as a sheet on the frontmost window. With no window to attach to (every window closed
+    /// or minimised) it is shown on its own, so the question is still asked instead of counting as declined.
+    @MainActor private static func accepted(_ alert: NSAlert) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard var window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            NSApp.activate()
+            return alert.runModal() == .alertFirstButtonReturn && !Task.isCancelled
+        }
+        while let sheet = window.attachedSheet {
+            window = sheet
+        }
         let response = await withTaskCancellationHandler {
             await alert.beginSheetModal(for: window)
         } onCancel: {
@@ -48,24 +58,15 @@ struct ModelLicenceNotice: View {
 
     /// Asked once per Runpod account, before the first serverless RefPack build creates its endpoint.
     @MainActor static func reviewRefPackEndpoint() async -> Bool {
-        guard var window = NSApp.keyWindow ?? NSApp.mainWindow, !Task.isCancelled else { return false }
-        while let sheet = window.attachedSheet {
-            window = sheet
-        }
         let alert = NSAlert()
         alert.messageText = "Build on your Runpod account"
-        alert.informativeText = "No cloud GPU is running, so Concept Studio will create a serverless build "
+        alert.informativeText = "No cloud GPU is running, so ConceptStudio will create a serverless build "
             + "endpoint on your Runpod account and build the RefPack there. The endpoint costs nothing while "
             + "idle; each build is billed for the seconds its GPU runs. You can delete the endpoint at any time "
             + "in the Runpod console."
         alert.addButton(withTitle: "Create and Build")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
-        let response = await withTaskCancellationHandler {
-            await alert.beginSheetModal(for: window)
-        } onCancel: {
-            Task { @MainActor in alert.window.sheetParent?.endSheet(alert.window, returnCode: .cancel) }
-        }
-        return response == .alertFirstButtonReturn && !Task.isCancelled
+        return await accepted(alert)
     }
 }
 
