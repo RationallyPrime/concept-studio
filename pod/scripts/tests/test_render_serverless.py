@@ -263,3 +263,29 @@ def test_bundle_uses_verified_warm_inputs_and_checks_final_bytes(graph, monkeypa
     (tmp_path / "cache" / sha).write_bytes(raw[:-1] + b"X")
     with pytest.raises(ValueError, match="Digest mismatch"):
         worker.stage_inputs(graph, {name: asset}, tmp_path / "four", tmp_path / "cache")
+
+
+def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+
+    data = b"adapter"
+    sha = digest(data)
+    name = "conceptstudio/" + sha + ".safetensors"
+    graph["155"]["inputs"]["loras"]["__value__"] = [dict(name=name, active=True, strength=0.7)]
+    worker.stage_inputs(
+        graph, {name: dict(sha256=sha, data=base64.b64encode(data).decode())}, tmp_path
+    )
+
+    def launch(args, cwd, env):
+        assert Path(args[1]).is_absolute()
+        assert (cwd / Path(name).name).read_bytes() == data
+        assert "HF_TOKEN" not in env
+        process = MagicMock()
+        process.__enter__.return_value.poll.return_value = None
+        return process
+
+    monkeypatch.setattr(worker.subprocess, "Popen", launch)
+    monkeypatch.setattr(worker, "api", lambda route: {})
+    monkeypatch.setenv("HF_TOKEN", "test")
+    with worker.comfy(tmp_path, cpu=True):
+        pass

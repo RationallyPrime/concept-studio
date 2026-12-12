@@ -280,7 +280,11 @@ def api(route: str, body: dict | None = None) -> dict:
 @contextmanager
 def comfy(root: Path, *, cpu: bool = False):
     """One isolated Comfy process per take. Release its models before streaming."""
-    args = [PYTHON, "main.py", "--offline", "--listen", "127.0.0.1", "--port", "8188"]
+    # The pinned LoRA Manager defaults to basename lookup until its first UI scan.
+    # Give its headless loader the job's own verified files as its working directory.
+    adapters = root / "models/loras/conceptstudio"
+    adapters.mkdir(parents=True, exist_ok=True)
+    args = [PYTHON, str(COMFY / "main.py"), "--offline", "--listen", "127.0.0.1", "--port", "8188"]
     if cpu:
         args.append("--cpu")
     for name in ("models", "input", "output", "user", "temp"):
@@ -290,7 +294,7 @@ def comfy(root: Path, *, cpu: bool = False):
         key: value for key, value in os.environ.items() if key not in {"HF_TOKEN", "RUNPOD_API_KEY"}
     }
     env["PATH"] = str(Path(PYTHON).parent) + os.pathsep + os.environ["PATH"]
-    with subprocess.Popen(args, cwd=COMFY, env=env) as child:
+    with subprocess.Popen(args, cwd=adapters, env=env) as child:
         try:
             deadline = time.monotonic() + 180
             while child.poll() is None and time.monotonic() < deadline:
