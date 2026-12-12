@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -13,7 +14,8 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -140,24 +142,121 @@ def fetch(asset: dict, destination: Path) -> None:
         raise ValueError("Could not read the frozen input. Check access and URL expiry.") from None
 
 
-def stage_inputs(graph: dict, assets: dict, root: Path) -> None:
+def verify(path: Path, digest: str, size: int | None = None) -> None:
+    with path.open("rb") as file:
+        if (size is not None and path.stat().st_size != size) or hashlib.file_digest(
+            file, "sha256"
+        ).hexdigest() != digest:
+            raise ValueError(f"Digest mismatch for {path.name}.")
+
+
+def read_header(file):
+    length = int.from_bytes(file.read(8), "little")
+    if not 0 < length <= 100_000_000:
+        raise ValueError("Invalid safetensors header size.")
+    return json.loads(file.read(length)), length + 8
+
+
+def assemble(layout: dict, sources: dict[str, Path], target: Path) -> None:
+    """Copy tensor payloads in the Mac's exact order, preserving its serialized header."""
+    header = base64.b64decode(layout["header"], validate=True)
+    spec, start = read_header(io.BytesIO(header))
+    spec.pop("__metadata__")
+    if start != len(header) or spec.keys() != layout["parts"].keys():
+        raise ValueError("Scene header and tensor map disagree.")
+    with ExitStack() as stack, target.open("xb") as out:
+        out.write(header)
+        opened = {}
+        for name, tensor in sorted(spec.items(), key=lambda row: row[1]["data_offsets"][0]):
+            part = layout["parts"][name]
+            digest = part["digest"]
+            if digest not in opened:
+                file = stack.enter_context(sources[digest].open("rb"))
+                opened[digest] = (file, *read_header(file))
+            file, tensors, offset = opened[digest]
+            origin = tensors[part["key"]]
+            left, right = origin["data_offsets"]
+            begin, end = tensor["data_offsets"]
+            if (
+                left < 0
+                or right <= left
+                or begin != out.tell() - start
+                or end - begin != right - left
+                or origin["dtype"] != tensor["dtype"]
+                or origin["shape"] != tensor["shape"]
+            ):
+                raise ValueError("Scene tensor does not match the selected build.")
+            file.seek(offset + left)
+            remaining = right - left
+            while remaining:
+                chunk = file.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError("Truncated RefPack tensor.")
+                out.write(chunk)
+                remaining -= len(chunk)
+
+
+def download(asset: dict, cache: Path) -> Path:
+    digest = asset["sha256"]
+    if not SHA256.fullmatch(digest):
+        raise ValueError("Invalid Hub digest.")
+    file = cache / digest
+    if not file.exists():
+        with tempfile.TemporaryDirectory(dir=cache) as tmp:
+            staged = Path(tmp) / digest
+            fetch(asset, staged)
+            verify(staged, digest, asset.get("bytes"))
+            staged.replace(file)
+    else:
+        verify(file, digest, asset.get("bytes"))
+    return file
+
+
+def stage_inputs(graph: dict, assets: dict, root: Path, cache: Path | None = None) -> None:
     paths = inputs_for(graph)
     if paths.keys() != assets.keys():
         raise ValueError("Supply exactly the files named by the take graph.")
-    for name, relative in paths.items():
-        asset = assets[name]
+    cache = cache or root / "assets"
+    cache.mkdir(exist_ok=True)
+    needed = {}
+    for name, asset in assets.items():
         digest = asset["sha256"]
         if not SHA256.fullmatch(digest) or Path(name).name.split(".")[0] != digest:
             raise ValueError("Invalid frozen input digest.")
+        if "layout" in asset:
+            if not name.endswith(".references.safetensors"):
+                raise ValueError("Only a RefPack can have a scene layout.")
+            parts = asset["layout"]["parts"].values()
+            if {p["digest"] for p in parts} != set(asset["sources"]):
+                raise ValueError("Supply exactly the packs used by the scene.")
+            for key, source in asset["sources"].items():
+                if source["sha256"] != key:
+                    raise ValueError("Wrong RefPack source.")
+                needed[key] = source
+        elif "data" not in asset:
+            needed[digest] = asset
+    # Keep only the current job's verified inputs between invocations of this worker.
+    for old in cache.iterdir():
+        if old.name not in needed and old.is_file():
+            old.unlink()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        files = dict(
+            zip(
+                needed, pool.map(lambda asset: download(asset, cache), needed.values()), strict=True
+            )
+        )
+    for name, relative in paths.items():
+        asset = assets[name]
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        if "data" in asset:
+        if "layout" in asset:
+            assemble(asset["layout"], files, path)
+        elif "data" in asset:
             path.write_bytes(base64.b64decode(asset["data"], validate=True))
         else:
-            fetch(asset, path)
-        with path.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() != digest:
-                raise ValueError(f"Digest mismatch for {name}.")
+            path.hardlink_to(files[asset["sha256"]])
+            continue
+        verify(path, asset["sha256"], asset.get("bytes"))
 
 
 def api(route: str, body: dict | None = None) -> dict:
@@ -217,7 +316,15 @@ def render(graph: dict, root: Path) -> Path:
             result = api(f"/history/{prompt_id}").get(prompt_id)
             if result:
                 if result["status"]["status_str"] != "success":
-                    raise RuntimeError("Comfy failed to render the take.")
+                    errors = [
+                        row[1]
+                        for row in result["status"].get("messages", [])
+                        if row[0] == "execution_error"
+                    ]
+                    node = errors[-1] if errors else {}
+                    raise RuntimeError(
+                        f"Comfy failed to render the take at {node.get('node_type')}: {str(node.get('exception_message', ''))[:480]}"
+                    )
                 movies = result["outputs"].get("71", {}).get("images", [])
                 if len(movies) != 1 or movies[0].get("type") != "output":
                     raise RuntimeError("The take must deliver exactly one movie.")
@@ -250,16 +357,29 @@ def stream(movie: Path) -> Iterator[dict[str, Any]]:
     yield {"files": [{"path": movie.name, "size": size, "sha256": digest.hexdigest()}]}
 
 
-def handler(job: dict) -> Iterator[dict[str, Any]]:
+def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]:
     started = time.monotonic()
     payload = job["input"]
     graph = payload["graph"]
     check_graph(graph, json.loads(GRAPH.read_text()))
     with tempfile.TemporaryDirectory(prefix="take-") as scratch:
         root = Path(scratch)
-        link_models(snapshot(), root / "models", graph["41"]["inputs"]["unet_name"])
-        stage_inputs(graph, payload.get("assets", {}), root)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            linked = pool.submit(
+                link_models, snapshot(), root / "models", graph["41"]["inputs"]["unet_name"]
+            )
+            stage_inputs(graph, payload.get("assets", {}), root, cache)
+            linked.result()
         staged = time.monotonic()
+        if cache is not None:
+            yield {
+                "phase": "rendering",
+                "bundles": [
+                    asset["sha256"]
+                    for asset in payload.get("assets", {}).values()
+                    if "layout" in asset
+                ],
+            }
         movie = render(graph, root)
         rendered = time.monotonic()
         yield from stream(movie)
@@ -279,4 +399,10 @@ if __name__ == "__main__":
         assert json.loads(GRAPH.read_text())["base"]["71"]["class_type"] == "MMH3GenerateTakes"
         print("Render worker ready", runpod.__version__)
     else:
-        runpod.serverless.start({"handler": handler, "return_aggregate_stream": False})
+        with tempfile.TemporaryDirectory(prefix="hub-") as cache_dir:
+
+            def serve(job: dict):
+                yield {"phase": "staging"}
+                yield from handler(job, cache=Path(cache_dir))
+
+            runpod.serverless.start({"handler": serve, "return_aggregate_stream": False})
