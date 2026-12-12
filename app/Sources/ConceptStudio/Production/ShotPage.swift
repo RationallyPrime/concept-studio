@@ -497,6 +497,21 @@ private extension ShotPage {
                     + "The worker reads your adapter and RefPack files directly from Hugging Face."
             )
             if let draft {
+                let pending = project.refPacksPendingPublication(for: draft.routes)
+                if !pending.isEmpty {
+                    let bytes = pending.flatMap(RefPackPublishing.pending).reduce(0) { $0 + $1.bytes }
+                    let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                    let owner = session.huggingFace.username
+                    Label(
+                        "\(pending.count) RefPack\(pending.count == 1 ? " is" : "s are") only on this Mac (\(size)). "
+                            + "Any the worker cannot find in your repos upload first to your private repo "
+                            + "\(owner ?? "your-name")/\(RefPackPublishing.repoName). "
+                            + (owner == nil
+                                ? "Sign in to Hugging Face in Settings to allow that."
+                                : "A fine-grained read token needs that repo added."),
+                        systemImage: "arrow.up.circle"
+                    )
+                }
                 let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
                 ForEach(draft.routes) { route in
                     if let warning = project.adapterVariantWarning(for: route, takeVariant: variant) {
