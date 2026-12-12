@@ -41,10 +41,7 @@ extension StudioSession {
         message = "Checking Hugging Face access and frozen files…"
         try await hub.checkAccess(route)
         let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        let pins = try await hub.resolve(
-            take.requiredHubDigests, repositories: repos + take.inputs.compactMap(\.publishedRepo),
-            origins: take.inputs.flatMap { $0.hubSources ?? [] }
-        )
+        let pins = try await pinHubFiles(for: &take, in: project, hub: hub, repositories: repos)
         take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
         let payload = try take.prepareHubTake(files: pins, directory: project.directory)
         _ = try runpod.submission(payload)
@@ -97,6 +94,32 @@ extension StudioSession {
             throw error
         }
         try await followHubRender(take, project: project, sceneID: sceneID)
+    }
+
+    /// Pin every frozen file on the Hub. RefPacks the worker cannot find yet go to the user's
+    /// private repo first, before anything is charged.
+    private func pinHubFiles(
+        for take: inout TakeRecord, in project: ProductionProject, hub: RenderHub, repositories: [String]
+    ) async throws -> [String: RenderHubFile] {
+        let digests = take.requiredHubDigests
+        let known = repositories + take.inputs.compactMap(\.publishedRepo)
+        var origins = take.inputs.flatMap { $0.hubSources ?? [] }
+        let pins = try await hub.resolve(digests, repositories: known, origins: origins, allowMissing: true)
+        guard pins.count < digests.count else { return pins }
+        let local = project.refPackBuilds(holding: digests.subtracting(pins.keys))
+        let added = local.isEmpty ? [] : try await publishRefPacks(local)
+        origins += added
+        for index in take.inputs.indices where take.inputs[index].role == "refpack" && !added.isEmpty {
+            take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
+        }
+        do {
+            return try await hub.resolve(digests, repositories: known, origins: origins)
+        } catch let error as StudioError where !added.isEmpty {
+            throw StudioError.message(
+                "The RefPacks are in \(added[0].repo). Give the read token access to that repo, "
+                    + "then render again. " + error.localizedDescription
+            )
+        }
     }
 
     func followHubRender(_ original: TakeRecord, project: ProductionProject, sceneID: String) async throws {
