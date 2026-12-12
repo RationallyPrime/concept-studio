@@ -27,7 +27,10 @@ struct CockpitPodRentalTests {
         #expect(body["gpu"]?.objectValue?["id"]?.stringValue == CockpitPodInventory.compactGPU)
         #expect(body["gpu"]?.objectValue?["count"]?.intValue == 1)
         #expect(body["gpu"]?.objectValue?["minCudaVersion"]?.stringValue == "13.0")
+        // The template supplies the environment; the boot wrapper restores HF_TOKEN from the fallback name.
         #expect(body["env"] == nil)
+        let command = try #require(body["cmd"]?.arrayValue?.first?.stringValue)
+        #expect(command.hasPrefix(#"export HF_TOKEN="${HF_TOKEN:-${CONCEPTSTUDIO_HF_TOKEN:-}}""#))
         #expect(body["mounts"] == nil)
         #expect(body["ports"] == .array([.string("8188/http"), .string("8801/http")]))
         #expect(rental.mayBeBilling)
@@ -465,6 +468,7 @@ actor CockpitRentalWire: HTTPTransport {
         case ("GET", "/v2/templates/\(CockpitPodInventory.templateID)"):
             return json("""
             {"name":"H3 Lab (boot-v2)","disk":500,"ports":["8188/http"],
+             "env":{"HF_TOKEN":"{{ RUNPOD_SECRET_hf_token }}","H3_PROFILE":"render"},
              "entrypoint":["/bin/bash","-lc"],
              "cmd":["curl -fsSL https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh -o /tmp/boot.sh && exec bash /tmp/boot.sh"],
              "mounts":{"persistent":{"size":20,"path":"/outputs"}}}

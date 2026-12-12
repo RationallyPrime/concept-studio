@@ -58,6 +58,7 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         ]).pythonDumps()
         let escapedBoot = original.replacingOccurrences(of: "'", with: "'\"'\"'")
         let wrapped = """
+        export HF_TOKEN="${HF_TOKEN:-${\(Self.hubTokenFallback):-}}"
         guard_dir=$(mktemp -d) || exit 1
         printf '%s' '\(source)' | base64 -d > "$guard_dir/pod_watchdog.py" || exit 1
         printf '%s' '\(evaluatorSource)' | base64 -d > "$guard_dir/compute_policy.py" || exit 1
@@ -70,6 +71,14 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "ports": .array(ports.map(JSONValue.string)),
         ]
     }
+
+    /// The boot command fetches the private H3 kit with `$HF_TOKEN`. RunPod strips a variable named `HF_TOKEN` from
+    /// pods created through the API (2026-12-11: every other template secret arrived), so the boot failed with 401
+    /// and the guard stopped the pod. The H3 Lab template also carries the Hub token reference as
+    /// `CONCEPTSTUDIO_HF_TOKEN`, which arrives, and the boot wrapper exports `HF_TOKEN` from it. The request itself
+    /// sends no `env`: a pod created with one never got its pod-scoped RunPod key authorized, so the guard could
+    /// not arm.
+    static let hubTokenFallback = "CONCEPTSTUDIO_HF_TOKEN"
 }
 
 struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
