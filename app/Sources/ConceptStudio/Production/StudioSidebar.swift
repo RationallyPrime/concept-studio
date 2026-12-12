@@ -16,7 +16,7 @@ struct StudioSidebar: View {
 
     private var journey: Bool {
         session.project != nil && (session.workspace.isTraining ||
-            [.references, .cockpit, .shots].contains(session.workspace))
+            [.cockpit, .shots].contains(session.workspace))
     }
 
     var body: some View {
@@ -157,10 +157,6 @@ struct StudioSidebar: View {
 
     private var folderMaterial: some View {
         VStack(alignment: .leading, spacing: 0) {
-            row("References", "square.stack", selected: session.workspace == .references) {
-                guard session.flushShots() else { return }
-                session.workspace = .references
-            }
             row("Shots", "film", selected: session.workspace == .shots) {
                 guard session.flushShots(), session.adapterShots != nil else { return }
                 session.workspace = .shots

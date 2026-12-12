@@ -25,6 +25,7 @@ struct ConceptStudioApp: App {
     @State private var session: StudioSession = {
         let session = StudioSession()
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
+        session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
         return session
     }()
 

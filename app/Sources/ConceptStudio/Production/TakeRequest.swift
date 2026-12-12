@@ -19,6 +19,7 @@ struct TakeRequest: Codable {
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []
     var beats: [TakeBeat] = []
+    var refPackWindows: [TakeRefPackWindow]?
     var promptRewriteFailed: Bool?
     var reviewedPrompt = ""
     var labels: [String: String] = [:]
@@ -59,12 +60,14 @@ extension ShotPlan {
         graph: H3CockpitGraph,
         wardrobe: [ShotWardrobe] = [],
         writtenPrompts: [String]? = nil,
-        referenceMap: ShotReferenceMap? = nil
+        referenceMap: ShotReferenceMap? = nil,
+        windowTiming: ShotWindowTiming? = nil,
+        refPackWindows: [TakeRefPackWindow]? = nil
     ) throws -> TakeRequest {
         let prompt = try renderPrompt(for: shot)
         let reviewed = prompt.text
         let recipe = recipe(for: shot)
-        let lengths = try promptTiming(for: shot).beatFrames
+        let lengths = try (windowTiming ?? promptTiming(for: shot)).beatFrames
         let compiled = manualPrompt(prompt, wardrobe: wardrobe)
         guard recipe == .clip || writtenPrompts?.count == lengths.count else {
             throw StudioError.message(ShotPromptWriter.longTakeFailure)
@@ -82,12 +85,16 @@ extension ShotPlan {
         effective[.init(node: "71", input: "if_exists")] = .string("error")
         effective[.init(node: "27", input: "continuity")] = .string("one take")
         applyWindowSettings(recipe: recipe, frames: shot.frameCount, graph: graph, overrides: &effective)
-        let boxes = beats.map { beat in
-            JSONValue.object([
+        let boxes = beats.enumerated().map { index, beat in
+            var box: JSONObject = [
                 "text": .string(beat.text),
                 "seconds": .double(Double(beat.frameCount) / Double(FrameGrid.fps)),
                 "seed_offset": .int(0),
-            ])
+            ]
+            if let refPackWindows {
+                box["refpack_labels"] = .array(refPackWindows[index].beatLabels.map(JSONValue.string))
+            }
+            return JSONValue.object(box)
         }
         effective[.init(node: "35", input: "shots_json")] = .string(JSONValue.array(boxes).pythonDumps())
         let autoSections: [String]
@@ -122,6 +129,7 @@ extension ShotPlan {
             routes: routes,
             guideFrames: [0] + shot.guideFrames + [shot.frameCount - 1],
             beats: beats,
+            refPackWindows: refPackWindows,
             reviewedPrompt: reviewed
         )
         request.recipeVersion = 2

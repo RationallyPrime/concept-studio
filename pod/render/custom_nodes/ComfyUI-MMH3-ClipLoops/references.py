@@ -28,12 +28,7 @@ def node_class(name, pack):
 def list_choices(pack_files=None, mod_names=None):
     """Saved RefPack sets, then saved RefMods, as the packs' own loaders list them."""
     if pack_files is None:
-        try:
-            import folder_paths
-
-            pack_files = list(folder_paths.get_filename_list("bexplains_refpacks_references"))
-        except Exception:
-            pack_files = []
+        pack_files = refpacks_module().refpack_set.list_sets()
     if mod_names is None:
         loader = nodes.NODE_CLASS_MAPPINGS.get("MiniMaxH3RefModsLoader")
         try:
@@ -58,30 +53,19 @@ def load_sets(files, *, bundles=None):
     """One merged RefPack set from saved set files, in order."""
     if not files:
         return None
+    native = refpacks_module().refpack_set
     if bundles is None:
-        loader = node_class("BExplainsLoadRefPacksReferences", "ComfyUI-RefPacks")()
-        bundles = [loader.load(name)[0] for name in files]
-    sets = bundles
-    if len(sets) == 1:
-        return sets[0]
-    return node_class("BExplainsMergeRefPackBundles", "ComfyUI-RefPacks")().merge(
-        *sets[:2], **{f"bundle_{n}": s for n, s in enumerate(sets[2:], 3)}
-    )[0]
+        bundles = [native.load_set(native.set_path(name)) for name in files]
+    return bundles[0] if len(bundles) == 1 else native.merge_sets(bundles)
 
 
 def asset_path(kind, name):
-    import folder_paths
-
     if kind == "refmod":
         loader = node_class("MiniMaxH3RefModsLoader", "ComfyUI-MiniMaxH3Mod")
         find_mod = sys.modules[loader.__module__]._find_mod_path
         return Path(f"{find_mod(name.removesuffix('.safetensors'))}.safetensors")
 
-    root = Path(folder_paths.models_dir) / "refpacks/references"
-    path = (root / name).resolve()
-    if not name or Path(name).is_absolute() or not path.is_relative_to(root.resolve()):
-        raise ValueError(f"Invalid {kind} asset path: {name}")
-    return path
+    return refpacks_module().refpack_set.set_path(name)
 
 
 def sidecar_path(asset):
@@ -157,11 +141,9 @@ def refmod_group(asset):
 
 
 def append_refmod(references, asset, group, vae):
-    # The upstream importer uses this same Pack Latent node after reconstruction.
-    # It only reads standalone assets under models/refpacks, while the cockpit uses models/refmods.
     from safetensors import safe_open
 
-    packer = node_class("BExplainsH3PackLatent", "ComfyUI-MiniMax-H3-RefPacks")()
+    native = refpacks_module().refpack_set
     entries = []
     with safe_open(str(asset), framework="pt", device="cpu") as file:
         for entry in group["entries"]:
@@ -170,20 +152,10 @@ def append_refmod(references, asset, group, vae):
             pixels = vae.decode(latent)
             if pixels.ndim == 5:
                 pixels = pixels.reshape(-1, *pixels.shape[-3:])
-            pack = packer.pack(
-                {"samples": latent},
-                pixels[:1] if kind == "image" else pixels,
-                kind,
-                name=group["name"],
-            )[0]
-            entries.extend(pack["entries"])
-    return add_pack(references, {**pack, "entries": entries}, group)
-
-
-def add_pack(references, pack, group):
-    return node_class("BExplainsAddRefPack", "ComfyUI-RefPacks")().add(
-        pack, group["role"], references=references
-    )[0]
+            entries.append(
+                native.visual_entry(kind, latent, pixels[:1] if kind == "image" else pixels)
+            )
+    return native.append_group(references, group, entries)
 
 
 def picture_groups(pictures):
@@ -201,15 +173,18 @@ def picture_groups(pictures):
 def prepare_set(bundle, vae):
     """Append converted RefMods and encoded plain pictures in the table's order."""
     references = bundle["set"]
+    pack_group_count = len(references["groups"]) if references else 0
     for name, group in zip(bundle["mods"], bundle["mod_groups"], strict=True):
         references = append_refmod(references, asset_path("refmod", name), group, vae)
     if bundle["pictures"]:
-        encoder = node_class("BExplainsH3EncodeImages", "ComfyUI-MiniMax-H3-RefPacks")()
+        native = refpacks_module().refpack_set
         for image, group in zip(
             bundle["pictures"], picture_groups(bundle["pictures"]), strict=True
         ):
-            pack = encoder.encode(vae, image, group["name"], reference_megapixels=0.7)[0]
-            references = add_pack(references, pack, group)
+            references = native.append_group(references, group, native.encode_pictures(vae, image))
+    if references is not None:
+        for group in references["groups"][pack_group_count:]:
+            group["shared_in_take"] = True
     return references
 
 
@@ -237,7 +212,7 @@ def reference_table(groups):
     """Use the pinned receiver's numbering for the saved and the pending groups alike."""
     if not groups:
         return []
-    _, core = refpacks_core()
+    core = refpacks_module().refpack_set
     labels = [[] for _ in groups]
     for gi, _, _, label in core.reference_layout({"groups": groups}):
         labels[gi].append(label)
@@ -331,7 +306,7 @@ def asset_stamp(path):
         return None
 
 
-def refpacks_core():
+def refpacks_module():
     forge = nodes.NODE_CLASS_MAPPINGS.get("H3ForgeRefPackPipePrompt")
     if forge is None:
         raise RuntimeError(
@@ -340,12 +315,78 @@ def refpacks_core():
     import sys
 
     refpacks = sys.modules[forge.__module__.rsplit(".", 1)[0] + ".refpacks"]
-    return refpacks, refpacks.resolve_h3_refpacks_core()
+    return refpacks
 
 
-def refpack_condition(text_encoder, references, prompts, seconds, width, height, frames, sections):
+def take_refpack_windows(
+    references, prompts, seconds, width, height, plan, cap_seconds, declared=None
+):
+    from .takes import cap_latents, forge_module, reference_window_layouts
+
+    windows = forge_module("refpack_windows")
+    layouts, window_audio = reference_window_layouts(plan, seconds)
+    selected = windows.selection(references, prompts, layouts, declared=declared)
+    cap = cap_latents(min(cap_seconds, forge_module("timeline").TRAINED_MAX_SECONDS))
+    receipt = windows.budget(
+        references,
+        selected,
+        layouts,
+        width,
+        height,
+        cap,
+        plan["latent_t"],
+        full_audio_frames=None if window_audio else plan["frames"],
+    )
+    return selected, receipt
+
+
+def refine_refpack_windows(references, prompts, seconds, width, height, plan, settings, declared):
+    from .takes import forge_module, refine_plan
+
+    budget_error = forge_module("refpack_windows").WindowBudgetError
+    refined = refine_plan(plan, settings)
+    while True:
+        try:
+            selection, receipt = take_refpack_windows(
+                references,
+                prompts,
+                seconds,
+                width,
+                height,
+                refined,
+                settings["refine_window_seconds"],
+                declared=declared,
+            )
+            return refined, selection, receipt
+        except budget_error as error:
+            try:
+                refined = refine_plan(plan, settings, window_limit=refined["window"] - 1)
+            except ValueError:
+                raise error from None
+
+
+def describe_refpack_windows(receipt):
+    return [
+        f"Beat {index}: {', '.join(row['labels']) or 'no references'} · "
+        f"{row['reference_tokens']:,} reference + {row['target_tokens']:,} output tokens "
+        f"of {row['budget_tokens']:,}."
+        for index, row in enumerate(receipt or (), 1)
+    ]
+
+
+def refpack_condition(
+    text_encoder,
+    references,
+    prompts,
+    seconds,
+    width,
+    height,
+    frames,
+    sections,
+    window_selection=None,
+):
     """One conditioning for the beats (one beat in a relay shot) against the set: no VAE calls."""
-    refpacks, _ = refpacks_core()
+    refpacks = refpacks_module()
     prompt = "\n|\n".join(text.replace("\\", "\\\\").replace("|", "\\|") for text in prompts)
     positive, latent, details = refpacks.encode_refpack_pipe_prompt(
         text_encoder,
@@ -360,6 +401,7 @@ def refpack_condition(text_encoder, references, prompts, seconds, width, height,
         auto_outfit=False,
         compress_motion=False,
         allow_raw_prompt=True,
+        window_selection=window_selection,
     )
     return positive, latent, details
 
@@ -455,10 +497,7 @@ class MMH3References:
 
         assets = [asset_path("refpack", name) for name in set_files]
         mods = [asset_path("refmod", name) for name in mod_names]
-        bundles = []
-        if set_files:
-            loader = node_class("BExplainsLoadRefPacksReferences", "ComfyUI-RefPacks")()
-            bundles = [loader.load(name)[0] for name in set_files]
+        bundles = [refpacks_module().refpack_set.load_set(path) for path in assets]
         references = load_sets(set_files, bundles=bundles)
         mod_groups = [
             {**refmod_group(path), "alias": name.removesuffix(".safetensors")}

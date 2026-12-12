@@ -10,7 +10,6 @@ struct CastAssetPage: View {
     let refresh: () -> Void
 
     @State private var editing = false
-    @State private var reviewing = false
     private enum BuildAction: String, Identifiable {
         case prepare, restore
         var id: Self {
@@ -18,9 +17,25 @@ struct CastAssetPage: View {
         }
     }
 
+    private struct PictureTarget: Identifiable {
+        let id: UUID
+        let name: String
+        let originalURL: URL
+    }
+
+    /// The pictures a cut review opens with, fixed when it opens. A `sheet(isPresented:)` reading page state
+    /// could draw before that state was set and review picture 1 of 0.
+    private struct CutReview: Identifiable {
+        let id = UUID()
+        let files: [URL]
+        let existing: Bool
+    }
+
     @State private var buildAction: BuildAction?
-    @State private var pictureFiles: [URL] = []
-    @State private var reviewingExisting = false
+    @State private var cutReview: CutReview?
+    @State private var recutTarget: PictureTarget?
+    @State private var cropTarget: PictureTarget?
+    @State private var pendingRecutAfterCropID: UUID?
     @State private var training: ProjectTrainingRecord?
     @State private var adapterSummary: AdapterDisplaySummary?
     @State private var movies: [SceneID: [ShotID: URL]] = [:]
@@ -61,11 +76,37 @@ struct CastAssetPage: View {
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $editing) { CastAssetEditor(session: session, asset: asset) { _ in } }
-        .sheet(isPresented: $reviewing) {
-            CharacterCutReview(inputs: pictureFiles.map {
-                ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
-            }) { cuts in savePictures(cuts: cuts.files) }
+        .sheet(item: $cutReview) { review in
+            CharacterCutReview(
+                role: asset.role,
+                inputs: review.files.map {
+                    ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .image)
+                }
+            ) { cuts in savePictures(review.files, existing: review.existing, cuts: cuts.files) }
         }
+        .sheet(item: $recutTarget) { target in
+            CharacterCutReview(
+                role: asset.role,
+                inputs: [ReferenceAssetBuildInput(sampleID: target.name, fileURL: target.originalURL, kind: .image)]
+            ) { cuts in
+                replaceCut(cuts.files[target.originalURL], for: target.id)
+            }
+        }
+        .sheet(item: $cropTarget, onDismiss: {
+            guard let id = pendingRecutAfterCropID else { return }
+            pendingRecutAfterCropID = nil
+            beginRecut(pictureID: id)
+        }, content: { target in
+            RefPackPictureCropSheet(
+                pictureName: target.name,
+                imageURL: target.originalURL,
+                role: asset.role
+            ) { rectangle, recutAfter in
+                if cropPicture(target.id, to: rectangle), recutAfter {
+                    pendingRecutAfterCropID = target.id
+                }
+            }
+        })
         .sheet(item: $buildAction, onDismiss: { buildSheetClosings += 1 }, content: buildSheet)
         .task(id: BuildEntryKey(build: build, closings: buildSheetClosings)) {
             buildEntry = await Task.detached(priority: .userInitiated) { [build, directory = project.directory] in
@@ -181,11 +222,12 @@ struct CastAssetPage: View {
                     CastLink("Add pictures") { addPictures() }
                 }
             }
-            if asset.requiresCut {
-                Text(
-                    "Cut pictures onto plain white before building the RefPack so original backdrops stay out of shots."
-                )
-                .font(.caption).foregroundStyle(.secondary)
+            RefPackVisualPrepBanner(
+                role: asset.role,
+                urls: asset.pictures.compactMap { try? $0.source(in: project.directory) }
+            )
+            if let audioURL = buildEntry?.rebuildRequest?.audioInput?.fileURL {
+                RefPackAudioPrepBar(audioURL: audioURL)
             }
             if !asset.pictures.isEmpty {
                 LazyVGrid(
@@ -193,12 +235,20 @@ struct CastAssetPage: View {
                     alignment: .leading,
                     spacing: 14
                 ) {
-                    ForEach(asset.pictures) { picture in
+                    ForEach(Array(asset.pictures.enumerated()), id: \.element.id) { index, picture in
                         CastPicturePrint(
                             picture: picture,
                             directory: project.directory,
                             role: asset.role,
-                            needsCut: asset.requiresCut && picture.approvedCut == nil
+                            needsCut: asset.requiresCut && picture.approvedCut == nil,
+                            canMoveEarlier: index > 0,
+                            canMoveLater: index + 1 < asset.pictures.count,
+                            onCrop: { beginCrop(for: picture) },
+                            onRecut: { beginRecut(for: picture) },
+                            onRevertToOriginal: { replaceCut(nil, for: picture.id) },
+                            onMoveEarlier: { movePicture(picture.id, offset: -1) },
+                            onMoveLater: { movePicture(picture.id, offset: 1) },
+                            onRemove: { removePicture(picture.id) }
                         )
                     }
                 }
@@ -220,12 +270,9 @@ struct CastAssetPage: View {
                     .font(.callout).monospacedDigit()
                 if let request = buildEntry.rebuildRequest {
                     Button("Rebuild RefPack") {
-                        var updated = request
-                        let trimmed = refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            updated.config.referenceDescription = trimmed
-                            updated.config.descriptionAuthoredByCaptioner = true
-                        }
+                        let updated = asset.rebuiltRequest(
+                            from: request, description: refPackText, in: project.directory
+                        )
                         session.buildReferenceAsset(
                             updated, in: project.directory, onProgress: { progress = $0 },
                             onSuccess: { _ in progress = ""; refresh() },
@@ -246,8 +293,8 @@ struct CastAssetPage: View {
                 buildAction = .prepare
             }.disabled(session.busy)
             if !progress.isEmpty { ProgressView(progress) }
-            if let rate = session.gpu.referenceAssetHourlyRate {
-                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).")
+            if let summary = session.gpu.refPackBuildSummary {
+                Text(summary)
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -265,7 +312,7 @@ struct CastAssetPage: View {
                 text: $refPackText,
                 axis: .vertical
             )
-            .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
+            .lineLimit(3...).textFieldStyle(.roundedBorder)
             HStack(spacing: 10) {
                 let isBlank = refPackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 let hasMedia = !captionerMedia.visuals.isEmpty || captionerMedia.audio != nil
@@ -275,7 +322,7 @@ struct CastAssetPage: View {
                 .disabled(writingText || session.busy || !hasMedia)
                 if refPackText.trimmingCharacters(in: .whitespacesAndNewlines)
                     != asset.description.trimmingCharacters(in: .whitespacesAndNewlines) {
-                    Button("Save text") { saveRefPackText(refPackText) }
+                    Button("Save text") { saveRefPackText(refPackText, byCaptioner: false) }
                         .disabled(writingText)
                 }
                 if writingText { ProgressView().controlSize(.small) }
@@ -331,10 +378,9 @@ struct CastAssetPage: View {
         if missing > 0 {
             return .init(title: "Cut onto white", context: asset.name, detail: detail) {
                 do {
-                    pictureFiles = try asset.picturesNeedingCut
+                    let files = try asset.picturesNeedingCut
                         .map { try $0.source(in: project.directory, useCut: false) }
-                    reviewingExisting = true
-                    reviewing = !pictureFiles.isEmpty
+                    if !files.isEmpty { cutReview = CutReview(files: files, existing: true) }
                 } catch { session.errorMessage = StudioSession.describe(error) }
             }
         }
@@ -381,7 +427,7 @@ private extension CastAssetPage {
             apply: { written in
                 writingText = false
                 refPackText = written
-                saveRefPackText(written)
+                saveRefPackText(written, byCaptioner: true)
             },
             onFailure: { error in
                 writingText = false
@@ -391,10 +437,11 @@ private extension CastAssetPage {
         )
     }
 
-    func saveRefPackText(_ text: String) {
-        guard var current = session.production, current.id == project.id else { return }
-        var updated = asset
+    func saveRefPackText(_ text: String, byCaptioner: Bool) {
+        guard var current = session.production, current.id == project.id,
+              var updated = current.assets.first(where: { $0.id == asset.id }) else { return }
         updated.description = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.descriptionByCaptioner = byCaptioner
         do {
             try current.storeAsset(updated)
             session.production = current
@@ -408,27 +455,92 @@ private extension CastAssetPage {
     }
 
     func addPictures() {
-        pictureFiles = ProjectAccess.chooseImages()
-        guard !pictureFiles.isEmpty else { return }
-        reviewingExisting = false
-        if asset.requiresCut { reviewing = true } else { savePictures(cuts: [:]) }
+        let files = ProjectAccess.chooseImages()
+        guard !files.isEmpty else { return }
+        if asset.requiresCut {
+            cutReview = CutReview(files: files, existing: false)
+        } else {
+            savePictures(files, existing: false, cuts: [:])
+        }
     }
 
-    func savePictures(cuts: [URL: URL]) {
+    func savePictures(_ files: [URL], existing: Bool, cuts: [URL: URL]) {
         guard var current = session.production, current.id == project.id else { return }
         do {
-            if reviewingExisting {
+            if existing {
                 try current.approveCuts(cuts, for: asset.id)
             } else {
-                try current.addPictures(pictureFiles, cuts: cuts, to: asset.id)
+                try current.addPictures(files, cuts: cuts, to: asset.id)
             }
             session.production = current
         } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
-    func link(_ id: UUID?) {
+    func beginCrop(for picture: ProductionPicture) {
+        do {
+            let original = try picture.source(in: project.directory, useCut: false)
+            cropTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
+        } catch {
+            session.errorMessage = StudioSession.describe(error)
+        }
+    }
+
+    @discardableResult
+    func cropPicture(_ pictureID: UUID, to rectangle: CGRect) -> Bool {
+        guard var current = session.production, current.id == project.id else { return false }
+        do {
+            try current.cropPicture(pictureID, to: rectangle, in: asset.id)
+            session.production = current
+            return true
+        } catch {
+            session.errorMessage = StudioSession.describe(error)
+            return false
+        }
+    }
+
+    func beginRecut(pictureID: UUID) {
+        guard let current = session.production, current.id == project.id,
+              let latestAsset = current.assets.first(where: { $0.id == asset.id }),
+              let picture = latestAsset.pictures.first(where: { $0.id == pictureID }) else { return }
+        beginRecut(for: picture)
+    }
+
+    func beginRecut(for picture: ProductionPicture) {
+        do {
+            let original = try picture.source(in: project.directory, useCut: false)
+            recutTarget = PictureTarget(id: picture.id, name: picture.name, originalURL: original)
+        } catch {
+            session.errorMessage = StudioSession.describe(error)
+        }
+    }
+
+    func replaceCut(_ cutURL: URL?, for pictureID: UUID) {
         guard var current = session.production, current.id == project.id else { return }
-        var linked = asset
+        do {
+            try current.replaceCut(cutURL, for: pictureID, in: asset.id)
+            session.production = current
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    func removePicture(_ pictureID: UUID) {
+        guard var current = session.production, current.id == project.id else { return }
+        do {
+            try current.removePicture(pictureID, from: asset.id)
+            session.production = current
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    func movePicture(_ pictureID: UUID, offset: Int) {
+        guard var current = session.production, current.id == project.id else { return }
+        do {
+            try current.movePicture(pictureID, offset: offset, in: asset.id)
+            session.production = current
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    func link(_ id: UUID?) {
+        guard var current = session.production, current.id == project.id,
+              var linked = current.assets.first(where: { $0.id == asset.id }) else { return }
         linked.adapterID = id
         do {
             try current.storeAsset(linked)
@@ -461,58 +573,5 @@ private extension CastAssetPage {
         }
         movies = thumbnails
         routes = selectedRoutes
-    }
-}
-
-private struct CastPicturePrint: View {
-    let picture: ProductionPicture
-    let directory: URL
-    let role: ReferenceAssetRole
-    let needsCut: Bool
-    @State private var estimate: ReferenceVisualEstimate?
-    @State private var note = ""
-    @State private var details = false
-
-    var body: some View {
-        let source = try? picture.source(in: directory)
-        return PrintPanel(padding: 6) {
-            VStack(alignment: .leading, spacing: 5) {
-                if let source { PhotoView(url: source, fill: true).frame(height: 168).clipped() }
-                Text(picture.name).font(.caption.weight(.semibold)).lineLimit(1)
-                Button { details = true } label: {
-                    let issue = needsCut || !note.isEmpty
-                    Text(needsCut ? "Needs cut onto white" : note.isEmpty ? "Ready" : "Needs attention")
-                        .font(.caption).foregroundStyle(issue ? InstantPrint.attentionText : InstantPrint.chipText)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(
-                            issue ? InstantPrint.attention : InstantPrint.chip,
-                            in: RoundedRectangle(cornerRadius: 4)
-                        )
-                }.buttonStyle(.plain).help("Picture details and token estimate")
-                    .popover(isPresented: $details) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(picture.name).font(.headline)
-                            Text(picture.approvedCut == nil ? "Original picture" : "Approved on white")
-                            if let estimate {
-                                Text("Estimated RefPack \(estimate.refPackTokens) tokens")
-                                    .font(.caption).monospacedDigit()
-                            }
-                            if !note.isEmpty { Text(note) }
-                        }.padding(12).frame(width: 240, alignment: .leading)
-                    }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .task(id: source) {
-            guard let source else { note = "Picture missing. Add its original file."; return }
-            do {
-                let size = try await MediaViewerFileInfo.read(source)
-                estimate = ReferenceTokenCalculator.estimateStill(width: size.width, height: size.height)
-                if role == .character {
-                    let angle = await Task.detached(priority: .utility) { ReferenceFaceAudit.detectAngle(for: source) }
-                        .value
-                    note = angle == .unknown ? "Face angle unavailable. Check that one face is clearly visible." : ""
-                }
-            } catch { note = "Picture cannot be read. Add a readable copy." }
-        }
     }
 }

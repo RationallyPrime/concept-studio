@@ -1022,3 +1022,228 @@ def test_load_video_tensor_matches_ffmpeg_autorotate_on_rotated_clips(
     assert tuple(ref.shape[:2]) == expected_hw
     assert fps == pytest.approx(24.0, abs=0.5)
     assert torch.allclose(frames[0], ref, atol=2e-2)
+
+
+@requires_torch
+def test_serverless_shrunk_media_matches_pod_originals_refpack(tmp_path: Path) -> None:
+    """A RefPack built from Mac-prepared serverless media matches one built from raw pod originals."""
+    import shutil
+
+    import torch
+    import torch.nn.functional as F
+    from PIL import Image
+    from safetensors.torch import load_file
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg and ffprobe required")
+
+    class WaveformAudioVAE:
+        HOP_LENGTH = 800
+
+        def encode(self, waveform: Any) -> Any:
+            # Deterministic energy-preserving projection per 800-sample hop so audio equivalence is measured.
+            b, _, samples = waveform.shape
+            t = math.ceil(samples / self.HOP_LENGTH)
+            pad = t * self.HOP_LENGTH - samples
+            padded = F.pad(waveform.float(), (0, pad)) if pad else waveform.float()
+            framed = padded.reshape(b, 1, t, self.HOP_LENGTH)
+            mean_val = framed.mean(dim=-1)
+            rms_val = (framed.pow(2).mean(dim=-1) + 1e-8).sqrt()
+            return torch.cat(
+                [mean_val.expand(b, 16, t), rms_val.expand(b, 16, t)], dim=1
+            ).contiguous()
+
+    # 1. Raw pod-like phone originals: 4032x3024 white-cut PNG, 1920x1080 30fps clip, 96kHz stereo WAV.
+    orig_dir = tmp_path / "pod_run" / "inputs"
+    prep_dir = tmp_path / "serverless_run" / "inputs"
+    orig_dir.mkdir(parents=True)
+    prep_dir.mkdir(parents=True)
+
+    # Rich white-cut still (4032x3024 -> RefPack target 960x736 at 0.7 MP; Mac prepares 1.5x = 1440x1104 JPEG).
+    w_orig, h_orig = 4032, 3024
+    raw_img = Image.new("RGB", (w_orig, h_orig), (255, 255, 255))
+    inner = Image.new("RGB", (2400, 1800))
+    inner_bytes = bytearray(2400 * 1800 * 3)
+    for y in range(1800):
+        gy = (y * 200) // 1800 + 25
+        row_off = y * 2400 * 3
+        for x in range(0, 2400, 8):
+            gx = (x * 200) // 2400 + 25
+            b_val = ((gx + gy) // 2) & 255
+            for k in range(8):
+                off = row_off + (x + k) * 3
+                inner_bytes[off] = gx
+                inner_bytes[off + 1] = gy
+                inner_bytes[off + 2] = b_val
+    inner.frombytes(bytes(inner_bytes))
+    raw_img.paste(inner, (816, 612))
+    orig_png = orig_dir / "s0001.png"
+    raw_img.save(orig_png, format="PNG")
+
+    rp_w, rp_h = builder.refpack_dims(w_orig, h_orig, 0.7)
+    prep_w, prep_h = round(rp_w * 1.5), round(rp_h * 1.5)
+    assert builder.refpack_dims(prep_w, prep_h, 0.7) == (rp_w, rp_h)
+    prep_jpg = prep_dir / "s0001.jpg"
+    raw_img.resize((prep_w, prep_h), Image.Resampling.LANCZOS).save(
+        prep_jpg, format="JPEG", quality=92
+    )
+
+    # 1920x1080 30fps 1.5s clip -> at 24fps trim_tail snaps to 22 frames (17*1+5) at 1120x640.
+    vid_w, vid_h = builder.refpack_dims(1920, 1080, 0.7, short_edge=None)
+    orig_clip = orig_dir / "s0002.mp4"
+    prep_clip = prep_dir / "s0002.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1920x1080:rate=30:duration=1.5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(orig_clip),
+        ],
+        check=True,
+        timeout=60,
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(orig_clip),
+            "-vf",
+            f"fps=24,scale={vid_w}:{vid_h}:flags=lanczos",
+            "-frames:v",
+            "22",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-b:v",
+            "2500k",
+            str(prep_clip),
+        ],
+        check=True,
+        timeout=60,
+    )
+
+    # 96 kHz stereo WAV -> 32 kHz 16-bit stereo WAV.
+    orig_wav = orig_dir / "a0001.wav"
+    prep_wav = prep_dir / "a0001.wav"
+    _make_wav(orig_wav, sample_rate=96000, channels=2, duration_s=2.0)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(orig_wav),
+            "-ar",
+            "32000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(prep_wav),
+        ],
+        check=True,
+        timeout=60,
+    )
+
+    def _write_manifest(folder: Path, img_name: str) -> None:
+        manifest = {
+            "schema_version": 1,
+            "slug": "violet",
+            "name": "Violet",
+            "trigger": None,
+            "role": "reference",
+            "concept_type": "generic",
+            "description": "Equivalence check",
+            "formats": ["refpack"],
+            "reference_megapixels": 0.7,
+            "video_frame_policy": "trim tail",
+            "sources": [
+                {
+                    "filename": img_name,
+                    "kind": "image",
+                    "mask_filename": None,
+                    "original_name": "still.png",
+                },
+                {
+                    "filename": "s0002.mp4",
+                    "kind": "video",
+                    "mask_filename": None,
+                    "original_name": "clip.mp4",
+                },
+                {
+                    "filename": "a0001.wav",
+                    "kind": "audio",
+                    "mask_filename": None,
+                    "original_name": "voice.wav",
+                },
+            ],
+        }
+        (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    _write_manifest(orig_dir, "s0001.png")
+    _write_manifest(prep_dir, "s0001.jpg")
+
+    def _factory(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+        return FakeVideoVAE(), WaveformAudioVAE()
+
+    pod_receipt = builder.build_reference_asset(
+        tmp_path / "pod_run", workspace=tmp_path, vae_factory=_factory, device="cpu"
+    )
+    srv_receipt = builder.build_reference_asset(
+        tmp_path / "serverless_run", workspace=tmp_path, vae_factory=_factory, device="cpu"
+    )
+
+    assert srv_receipt["visual_tokens_refpack"] == pod_receipt["visual_tokens_refpack"]
+    assert srv_receipt["audio_tokens"] == pod_receipt["audio_tokens"]
+    for pod_src, srv_src in zip(pod_receipt["sources"], srv_receipt["sources"], strict=True):
+        assert srv_src.get("refpack_width") == pod_src.get("refpack_width")
+        assert srv_src.get("refpack_height") == pod_src.get("refpack_height")
+        assert srv_src.get("refpack_frames") == pod_src.get("refpack_frames")
+        assert srv_src["refpack_latent_shape"] == pod_src["refpack_latent_shape"]
+        assert srv_src["tokens_refpack"] == pod_src["tokens_refpack"]
+
+    pod_visual = load_file(str(tmp_path / "pod_run" / "output" / "refpack" / "violet.safetensors"))
+    srv_visual = load_file(
+        str(tmp_path / "serverless_run" / "output" / "refpack" / "violet.safetensors")
+    )
+    assert set(srv_visual) == set(pod_visual)
+    for key in pod_visual:
+        a = pod_visual[key].float().reshape(-1)
+        b = srv_visual[key].float().reshape(-1)
+        assert a.shape == b.shape
+        cos = float(F.cosine_similarity(a.unsqueeze(0), b.unsqueeze(0)).item())
+        mae = float((a - b).abs().mean().item())
+        assert cos > 0.995, f"{key}: cosine similarity {cos:.5f} too low"
+        assert mae < 0.03, f"{key}: MAE {mae:.5f} too high"
+
+    pod_audio = load_file(
+        str(tmp_path / "pod_run" / "output" / "refpack" / "violet-audio.safetensors")
+    )
+    srv_audio = load_file(
+        str(tmp_path / "serverless_run" / "output" / "refpack" / "violet-audio.safetensors")
+    )
+    assert set(srv_audio) == set(pod_audio)
+    for key in pod_audio:
+        a = pod_audio[key].float().reshape(-1)
+        b = srv_audio[key].float().reshape(-1)
+        assert a.shape == b.shape
+        cos = float(F.cosine_similarity(a.unsqueeze(0), b.unsqueeze(0)).item())
+        assert cos > 0.999, f"{key}: audio cosine similarity {cos:.5f} too low"

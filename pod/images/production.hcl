@@ -29,3 +29,10 @@ target "production" {
   contexts = { report-trainer = "target:report-trainer" }
   tags = ["concept-studio-production:dev"]
 }
+
+target "refpack-serverless" {
+  dockerfile = "pod/images/Dockerfile.serverless-refpack"
+  args = { TRAINER_IMAGE = "h3-trainer" }
+  contexts = { h3-trainer = "target:h3-trainer" }
+  tags = ["concept-studio-refpack-serverless:dev"]
+}

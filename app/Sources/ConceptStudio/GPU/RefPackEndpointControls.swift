@@ -1,0 +1,91 @@
+import SwiftUI
+
+extension GPUWorkspace {
+    /// True when the next RefPack build will route through Runpod serverless instead of a rented pod.
+    var refPackBuildUsesServerless: Bool {
+        !hasRunningPod && canBuildReferenceServerless
+    }
+
+    var refPackBuildActionTitle: String {
+        refPackBuildUsesServerless ? "Build RefPack" : "Build RefPack on GPU Pod"
+    }
+
+    var refPackBuildSummary: String? {
+        if refPackBuildUsesServerless {
+            return "Builds on Runpod serverless — no pod rental, billed only while encoding."
+        }
+        if let rate = referenceAssetHourlyRate {
+            return "Uses your running cloud GPU at \(StudioMoney.perHour(rate))."
+        }
+        return nil
+    }
+}
+
+/// Shows the saved Runpod serverless RefPack build endpoint and lets the user delete it cleanly.
+struct RefPackServerlessEndpointSection: View {
+    @Bindable var session: StudioSession
+    var refreshToken = 0
+    var onError: (String) -> Void
+
+    @State private var endpoint: RunPodServerless.Endpoint?
+    @State private var removing = false
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        Group {
+            if let endpoint {
+                VStack(alignment: .leading, spacing: 6) {
+                    LabeledContent("RefPack endpoint", value: endpoint.endpointID).textSelection(.enabled)
+                    Text("Serverless build endpoint on your Runpod account · scales to zero ($0/hr idle).")
+                        .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(removing ? "Removing build endpoint…" : "Remove build endpoint", role: .destructive) {
+                        confirmingRemoval = true
+                    }
+                    .disabled(removing || session.busy || session.gpu.isBusy || session.demoMode)
+                    .help("Deletes the RefPack serverless endpoint and template from your Runpod account.")
+                }
+            }
+        }
+        .onAppear { reload() }
+        .onChange(of: refreshToken) { _, _ in reload() }
+        .onChange(of: session.demoMode) { _, _ in reload() }
+        .onChange(of: session.providerCredentialRevision) { _, _ in reload() }
+        .onChange(of: session.gpu.isBusy) { _, _ in reload() }
+        .confirmationDialog(
+            "Remove the Runpod RefPack build endpoint?",
+            isPresented: $confirmingRemoval
+        ) {
+            Button("Remove build endpoint", role: .destructive) { removeEndpoint() }
+            Button("Keep endpoint", role: .cancel) {}
+        } message: {
+            Text(
+                "Deletes the serverless endpoint from your Runpod account. "
+                    + "The next RefPack build without a running pod will create a fresh one."
+            )
+        }
+    }
+
+    private func reload() {
+        if !session.demoMode, session.gpu.provider == nil, session.gpuKeysLoadedFor !== session.gpu {
+            session.configureGPU()
+            session.gpuKeysLoadedFor = session.gpu
+        }
+        endpoint = session.demoMode ? nil : session.gpu.savedRefPackEndpoint
+    }
+
+    private func removeEndpoint() {
+        removing = true
+        Task {
+            defer {
+                removing = false
+                reload()
+            }
+            do {
+                try await session.gpu.removeRefPackEndpoint()
+            } catch {
+                onError(StudioSession.describe(error))
+            }
+        }
+    }
+}

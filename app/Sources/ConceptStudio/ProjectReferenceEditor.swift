@@ -20,10 +20,18 @@ struct ProjectReferenceEditor: View {
     @State private var companionAudio: URL?
     @State private var cutOntoWhite: Bool
     @State private var reviewingCuts = false
+    @State private var trimmingVideo: VideoTrimTarget?
+    @State private var ownedTrimmedTempURLs: Set<URL> = []
     @State private var draftingText = false
+
     @State private var building = false
     @State private var progress = ""
     @State private var errorText = ""
+
+    private struct VideoTrimTarget: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
 
     init(
         session: StudioSession,
@@ -40,25 +48,30 @@ struct ProjectReferenceEditor: View {
         self.restoration = restoration
         self.onBuild = onBuild
         _name = State(initialValue: productionAsset?.name ?? entry?.asset.name ?? "")
-        var initialConfig = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        let initialConfig = Self.initialConfig(productionAsset: productionAsset, restoration: restoration)
         var pictures: [ReferenceAssetBuildInput] = []
-        if let productionAsset {
-            initialConfig.referenceDescription = productionAsset.description
-            if let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
-                pictures = productionAsset.pictures.compactMap { picture in
-                    guard let file = try? picture.source(in: directory) else { return nil }
-                    return ReferenceAssetBuildInput(
-                        sampleID: picture.name, fileURL: file, kind: .image,
-                        originalURL: picture.approvedCut
-                            .flatMap { _ in try? picture.source(in: directory, useCut: false) }
-                    )
-                }
-                _media = State(initialValue: pictures.map(\.fileURL))
-            }
+        if let productionAsset, let directory, entry == nil, productionAsset.role.defaultMediaKind == .image {
+            pictures = productionAsset.currentPictureBuildInputs(in: directory)
+            _media = State(initialValue: pictures.map(\.fileURL))
         }
         productionInputs = Dictionary(pictures.map { ($0.fileURL, $0) }, uniquingKeysWith: { first, _ in first })
         _config = State(initialValue: initialConfig)
-        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil))
+        let hasUncutPictures = productionAsset?.picturesNeedingCut.isEmpty == false
+        _cutOntoWhite = State(initialValue: restoration?.cutOntoWhite ?? (productionAsset == nil || hasUncutPictures))
+    }
+
+    /// The build settings the editor opens with. A Cast & World asset brings its RefPack text; text the captioner
+    /// already wrote goes into the build as it is, while the user's own notes go to the captioner to rewrite.
+    static func initialConfig(
+        productionAsset: ProductionAsset?, restoration: ReferenceSourceRestoration?
+    ) -> ConceptReferenceConfig {
+        var config = restoration?.config ?? ConceptReferenceConfig(role: productionAsset?.role ?? .character)
+        if let productionAsset {
+            config.referenceDescription = productionAsset.description
+            config.descriptionAuthoredByCaptioner = productionAsset.descriptionByCaptioner == true
+                && !productionAsset.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return config
     }
 
     private var asset: ReferenceAssetRecord? {
@@ -87,6 +100,10 @@ struct ProjectReferenceEditor: View {
         return url.map { ReferenceAssetBuildInput(sampleID: $0.lastPathComponent, fileURL: $0, kind: .audio) }
     }
 
+    private var inputsNeedingCut: [ReferenceAssetBuildInput] {
+        visualInputs.filter { $0.kind == .image && $0.originalURL == nil }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -108,7 +125,23 @@ struct ProjectReferenceEditor: View {
         .onChange(of: media) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .onChange(of: companionAudio) { _, _ in config.descriptionAuthoredByCaptioner = false }
         .sheet(isPresented: $reviewingCuts) {
-            CharacterCutReview(inputs: visualInputs) { submit($0) }
+            CharacterCutReview(role: config.role, inputs: inputsNeedingCut) { submit($0) }
+        }
+        .sheet(item: $trimmingVideo) { target in
+            RefPackVideoTrimSheet(videoURL: target.url) { trimmedURL in
+                guard let index = media.firstIndex(of: target.url) else {
+                    try? FileManager.default.removeItem(at: trimmedURL)
+                    return
+                }
+                if ownedTrimmedTempURLs.remove(target.url) != nil {
+                    try? FileManager.default.removeItem(at: target.url)
+                }
+                ownedTrimmedTempURLs.insert(trimmedURL)
+                media[index] = trimmedURL
+            }
+        }
+        .onDisappear {
+            if !building { cleanupOwnedTempFiles() }
         }
     }
 
@@ -119,12 +152,14 @@ struct ProjectReferenceEditor: View {
                 ForEach(roles) { role in Text(role.title).tag(role) }
             }
             .disabled(asset != nil || productionAsset != nil)
-            .onChange(of: config.role) { _, _ in
+            .onChange(of: config.role) { _, newRole in
                 media = []
                 companionAudio = nil
+                cleanupOwnedTempFiles()
+                cutOntoWhite = newRole.supportsWhiteCut
                 config.descriptionAuthoredByCaptioner = false
             }
-            Text(config.role.guidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(config.role.prepGuidance).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -136,11 +171,23 @@ struct ProjectReferenceEditor: View {
                 HStack {
                     Text(productionInputs[url]?.sampleID ?? url.lastPathComponent).lineLimit(1)
                     Spacer()
-                    Button("Remove") { media.removeAll { $0 == url } }
-                        .accessibilityLabel("Remove \(url.lastPathComponent)")
+                    if Sources.isVideo(Sources.suffix(of: url.lastPathComponent)) {
+                        Button("Trim…") { trimmingVideo = VideoTrimTarget(url: url) }
+                            .disabled(building)
+                    }
+                    Button("Remove") {
+                        media.removeAll { $0 == url }
+                        if ownedTrimmedTempURLs.remove(url) != nil {
+                            try? FileManager.default.removeItem(at: url)
+                        }
+                    }
+                    .accessibilityLabel("Remove \(url.lastPathComponent)")
                 }
             }
-            if config.role == .character { CharacterCutToggle(isOn: $cutOntoWhite) }
+            if config.role.supportsWhiteCut, media.isEmpty || !inputsNeedingCut.isEmpty {
+                CharacterCutToggle(role: config.role, isOn: $cutOntoWhite)
+            }
+            RefPackVisualPrepBanner(role: config.role, urls: visualInputs.map(\.fileURL), showGuidance: false)
             if entry?.hasCompanionAudio == true {
                 HStack {
                     Button("Choose Companion Audio…", systemImage: "waveform") {
@@ -155,6 +202,19 @@ struct ProjectReferenceEditor: View {
                 Text("This build includes companion audio. Add its source clip to keep audio when rebuilding.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
+            if let audioURL = audioInput?.fileURL {
+                RefPackAudioPrepBar(audioURL: audioURL, disabled: building) { trimmedURL in
+                    if ownedTrimmedTempURLs.remove(audioURL) != nil {
+                        try? FileManager.default.removeItem(at: audioURL)
+                    }
+                    ownedTrimmedTempURLs.insert(trimmedURL)
+                    if config.role == .audio {
+                        media = [trimmedURL]
+                    } else {
+                        companionAudio = trimmedURL
+                    }
+                }
+            }
         }
     }
 
@@ -165,7 +225,7 @@ struct ProjectReferenceEditor: View {
                 + "captioner to rewrite. Reused automatically in every shot."
         ) {
             TextField("Optional notes for the captioner", text: descriptionBinding, axis: .vertical)
-                .textFieldStyle(.roundedBorder).lineLimit(2 ... 4)
+                .textFieldStyle(.roundedBorder).lineLimit(3...)
             HStack(spacing: 10) {
                 let isBlank = config.referenceDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Button(isBlank ? "Write with captioner" : "Rewrite with captioner", systemImage: "sparkles") {
@@ -197,8 +257,11 @@ struct ProjectReferenceEditor: View {
                 }.font(.callout)
             } else if asset == nil, let reason = session.gpu.referenceAssetUnavailableReason {
                 Text(reason).font(.callout).foregroundStyle(StudioStyle.supportingText)
-            } else if asset == nil, let rate = session.gpu.referenceAssetHourlyRate {
-                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)).")
+                if !session.demoMode, !session.gpu.hasProvider {
+                    RunPodAccountPrompt(message: nil)
+                }
+            } else if asset == nil, let summary = session.gpu.refPackBuildSummary {
+                Text(summary)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             HStack {
@@ -208,8 +271,12 @@ struct ProjectReferenceEditor: View {
                 .disabled(building && asset != nil)
                 .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(asset == nil ? "Build RefPack on GPU Pod" : "Save Source Media") {
-                    if config.role == .character, cutOntoWhite { reviewingCuts = true } else { submit() }
+                Button(asset == nil ? session.gpu.refPackBuildActionTitle : "Save Source Media") {
+                    if config.role.supportsWhiteCut, cutOntoWhite, !inputsNeedingCut.isEmpty {
+                        reviewingCuts = true
+                    } else {
+                        submit()
+                    }
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
@@ -238,10 +305,14 @@ struct ProjectReferenceEditor: View {
         }
         let urls = chooseFiles(suffixes: suffixes, multiple: config.role != .audio)
         guard !urls.isEmpty else { return }
+        let hadUncut = !inputsNeedingCut.isEmpty
         if config.role == .audio {
             media = urls
         } else {
             media += urls.filter { !media.contains($0) }
+        }
+        if config.role.supportsWhiteCut, !hadUncut, !inputsNeedingCut.isEmpty {
+            cutOntoWhite = true
         }
     }
 
@@ -300,6 +371,7 @@ struct ProjectReferenceEditor: View {
                             request, buildID: buildID, approvedCuts: cuts, replacing: true, in: directory
                         )
                     }.value
+                    cleanupOwnedTempFiles()
                     onBuild()
                     dismiss()
                 } catch {
@@ -310,9 +382,16 @@ struct ProjectReferenceEditor: View {
         }
         session.buildReferenceAsset(
             request, in: directory, approvedCuts: cuts, onProgress: { progress = $0 },
-            onSuccess: { _ in building = false; onBuild(); dismiss() },
+            onSuccess: { _ in building = false; cleanupOwnedTempFiles(); onBuild(); dismiss() },
             onFailure: { errorText = $0; building = false },
             onCancelled: { building = false }
         )
+    }
+
+    private func cleanupOwnedTempFiles() {
+        for url in ownedTrimmedTempURLs {
+            try? FileManager.default.removeItem(at: url)
+        }
+        ownedTrimmedTempURLs.removeAll()
     }
 }

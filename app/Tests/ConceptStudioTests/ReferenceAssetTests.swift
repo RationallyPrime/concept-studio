@@ -190,14 +190,6 @@ struct ReferenceAssetTests {
         state.referenceConfigs["TAIRN"] = config
         let decoded = try JSONDecoder().decode(ProjectAppState.self, from: JSONEncoder().encode(state))
         #expect(decoded == state)
-
-        let summary = ReferenceBudgetSummary(refPackVisualTokens: 1734, audioTokens: 320, h3Ceiling: 8192)
-        #expect(ReferenceAssetSheet.validationMessage(
-            for: config, selectedMediaNames: ["tairn_01.png"], budgetSummary: summary, hasValidVoiceClip: false
-        ) == nil)
-        #expect(ReferenceAssetSheet.validationMessage(
-            for: config, selectedMediaNames: [], budgetSummary: summary, hasValidVoiceClip: false
-        )?.contains("Select at least one") == true)
     }
 
     @Test func audioRoleBuildDropsHiddenProjectImagesAndPrunesRoleMedia() async throws {

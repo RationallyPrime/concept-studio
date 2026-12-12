@@ -1,18 +1,11 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-"""Shared-timeline adapter for pre-encoded BExplains RefPacks bundles.
-
-Keeps zero import-time dependency on ComfyUI-RefPacks or ComfyUI-MiniMax-H3-RefPacks:
-their core module is resolved lazily when the node runs. Each pipe-delimited beat is
-encoded independently against the same pre-encoded reference presentation and latent
-blocks, with zero VAE calls.
-"""
+"""Encode independent beats against one pre-encoded H3 RefPack set."""
 
 from __future__ import annotations
 
-import sys
-import types
 from typing import Any
 
+from . import refpack_prompt, refpack_set, refpack_windows
 from .prompt import (
     DEFAULT_SEGMENT_DELIMITER,
     combine_conditioning_segments,
@@ -21,65 +14,58 @@ from .prompt import (
     split_pipe_prompt,
 )
 
-H3_REFPACK_FAMILIES = frozenset(("h3", "h3_image", "h3_video"))
 CANVAS_MULTIPLE = 32
-_CORE_ATTRS = ("assemble", "reference_window", "RAW_PROMPT_SECTIONS", "VERSION")
+validate_h3_references = refpack_set.check_groups
 
 
-def _is_h3_refpacks_core(mod: Any) -> bool:
-    """Check a module's own namespace without triggering dynamic __getattr__ proxies like torch.ops."""
-    if not isinstance(mod, types.ModuleType):
-        return False
-    ns = vars(mod)
-    return (
-        all(attr in ns for attr in _CORE_ATTRS)
-        and callable(ns["assemble"])
-        and callable(ns["reference_window"])
-        and isinstance(ns["RAW_PROMPT_SECTIONS"], (frozenset, set))
-        and isinstance(ns["VERSION"], int)
-        and not isinstance(ns["VERSION"], bool)
-    )
+def scoped_text(compiled, dropped):
+    """Remove glossary/summary entries that would name unavailable reference slots."""
+    if not dropped:
+        return compiled
+    lines = []
+    shared = False
+    for line in compiled.splitlines():
+        header = refpack_prompt.RAW_HEADER.match(line)
+        if header:
+            shared = header.group().split(":")[0].strip().lower() in {
+                "subject_definitions",
+                "summary",
+                "retention_analysis",
+            }
+        if shared and refpack_windows.tags(line) & dropped:
+            if header:
+                lines.append(header.group().rstrip())
+        else:
+            lines.append(line)
+    return "\n".join(lines)
 
 
-def resolve_h3_refpacks_core(h3_core: Any = None):
-    """Lazily locate the installed ComfyUI-MiniMax-H3-RefPacks core module."""
-    if h3_core is not None:
-        return h3_core
-    comfy_nodes = sys.modules.get("nodes")
-    mappings = getattr(comfy_nodes, "NODE_CLASS_MAPPINGS", None) or {}
-    for node_id in ("BExplainsH3RefPackConditioning", "BExplainsRefPackToH3"):
-        cls = mappings.get(node_id)
-        module_name = getattr(cls, "__module__", "") if cls is not None else ""
-        if "." in module_name:
-            pkg = module_name.rsplit(".", 1)[0]
-            mod = sys.modules.get(pkg + ".core")
-            if _is_h3_refpacks_core(mod):
-                return mod
-    for mod in list(sys.modules.values()):
-        if _is_h3_refpacks_core(mod):
-            return mod
-    raise RuntimeError(
-        "H3 Forge — RefPack Pipe Timeline Prompt requires ComfyUI-RefPacks and "
-        "ComfyUI-MiniMax-H3-RefPacks to be installed."
-    )
+def tokenize_selected(clip, text, items, labels, keep):
+    """Use native vision slots and timestamps with their original take-wide labels."""
 
+    def entries(value):
+        (key,) = value
+        (batch,) = value[key]
+        if key != encoder:
+            raise ValueError("RefPack windows require one MiniMax H3 tokenizer stream.")
+        return batch
 
-def validate_h3_references(references: dict) -> None:
-    """Fail fast before latent allocation or Qwen3-VL encoding on empty/foreign sets."""
-    if (
-        not isinstance(references, dict)
-        or not isinstance(references.get("groups"), list)
-        or not references["groups"]
-    ):
-        raise ValueError("Connect a non-empty BEXPLAINS_REFERENCES bundle.")
-    for group in references["groups"]:
-        if not isinstance(group, dict):
-            raise ValueError("Invalid BEXPLAINS_REFERENCES group entry.")
-        family = group.get("target", group.get("source_target", "h3"))
-        if family not in H3_REFPACK_FAMILIES:
+    tokens = clip.tokenize(text)
+    (encoder,) = tokens
+    result = []
+    for index in keep:
+        item = items[index]
+        native_label = refpack_set.MEDIA_LABELS[item["type"]]
+        prefix = entries(clip.tokenize(f"<{native_label} 1>: "))
+        slot = entries(clip.tokenize("", minimax_ref_items=[item]))
+        if slot[: len(prefix)] != prefix:
             raise ValueError(
-                f"Pack '{group.get('name', '?')}' is for {family}. Re-encode it using an H3 VAE."
+                "The MiniMax H3 tokenizer did not emit the expected RefPack slot label."
             )
+        result.extend(entries(clip.tokenize(f"{labels[index]}: ")))
+        result.extend(slot[len(prefix) :])
+    result.extend(entries(tokens))
+    return {encoder: [result]}
 
 
 def encode_refpack_pipe_prompt(
@@ -98,6 +84,7 @@ def encode_refpack_pipe_prompt(
     allow_raw_prompt: bool = False,
     h3_core: Any = None,
     empty_av_latent=None,
+    window_selection=None,
 ):
     """Compile a multi-beat H3Forge timeline against one shared pre-encoded RefPack set.
 
@@ -120,7 +107,7 @@ def encode_refpack_pipe_prompt(
         raise ValueError("H3 video length must be an integer >= 5 frames.")
 
     validate_h3_references(references)
-    core = resolve_h3_refpacks_core(h3_core)
+    core = refpack_prompt if h3_core is None else h3_core
 
     texts = split_pipe_prompt(prompt, delimiter)
     durations = parse_segment_durations(segment_durations, len(texts))
@@ -132,6 +119,13 @@ def encode_refpack_pipe_prompt(
         from comfy_extras.nodes_minimax_h3 import _empty_av_latent as empty_av_latent
     latent, actual_length = empty_av_latent(width, height, length)
     windowed = core.reference_window(references, actual_length, compress_motion)
+    if window_selection is not None and len(window_selection) != len(texts):
+        raise ValueError("RefPack window selection must have one entry per prompt.")
+    labels = (
+        [label for _, _, _, label in refpack_set.reference_layout(windowed)]
+        if window_selection
+        else []
+    )
 
     compiled_texts: list[str] = []
     shared_blocks = None
@@ -152,7 +146,12 @@ def encode_refpack_pipe_prompt(
             mapping = report
 
     conditionings = []
-    for compiled in compiled_texts:
+    packed_selection = None
+    if window_selection is not None and any(
+        len(keep) < len(labels) for keep, _ in window_selection
+    ):
+        packed_selection = (len(labels), tuple(keep for keep, _ in window_selection))
+    for index, compiled in enumerate(compiled_texts):
         # Each compiled entry came from an assembled beat above.
         assert shared_items is not None and shared_blocks is not None
         # Copy the outer list, per-item dicts, and timestamp lists per beat so an in-place
@@ -161,7 +160,13 @@ def encode_refpack_pipe_prompt(
             {**item, "timestamps": list(item["timestamps"])} if "timestamps" in item else dict(item)
             for item in shared_items
         ]
-        tokens = clip.tokenize(compiled, minimax_ref_items=beat_items)
+        keep, dropped = window_selection[index] if window_selection is not None else (None, set())
+        if keep is not None and len(keep) < len(beat_items):
+            compiled = scoped_text(compiled, dropped)
+            compiled_texts[index] = compiled
+            tokens = tokenize_selected(clip, compiled, beat_items, labels, keep)
+        else:
+            tokens = clip.tokenize(compiled, minimax_ref_items=beat_items)
         cond = clip.encode_from_tokens_scheduled(tokens)
         if not cond or any("minimax_token_tags" not in c[1] for c in cond):
             raise ValueError(
@@ -171,7 +176,9 @@ def encode_refpack_pipe_prompt(
         cond = [[c, {**meta, "minimax_refs": list(shared_blocks)}] for c, meta in cond]
         conditionings.append(cond)
 
-    combined = combine_conditioning_segments(conditionings, durations)
+    combined = combine_conditioning_segments(
+        conditionings, durations, refpack_selection=packed_selection
+    )
     # Attach BExplains audit payload on the combined primary entry after segment verification.
     combined[0][1]["bexplains_refpacks"] = {
         "version": core.VERSION,

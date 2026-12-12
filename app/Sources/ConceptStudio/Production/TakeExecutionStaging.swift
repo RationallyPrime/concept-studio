@@ -142,9 +142,11 @@ extension CockpitPodRental {
             endpoint = RunPodProvider.proxyURL(podID: lease.id, port: CockpitPodProtection.jobControlPort)
             token = try policy.jobToken(accountKey: provider.key)
             transport = provider.transport
+            // A health read that times out clears readyURL for a moment; a long upload through the proxy often
+            // overlaps one. The lease is this pod, still running, still under the approved protection.
             verify = {
-                guard self.readyURL != nil, !self.stopRequested, self.receipt?.protection == policy,
-                      self.receipt?.id == lease.id else {
+                guard !self.stopRequested, self.receipt?.protection == policy, self.receipt?.id == lease.id,
+                      self.pod?.id == lease.id, self.pod?.isRunning == true else {
                     throw StudioError.message("The render lease changed while uploading the frozen input.")
                 }
             }

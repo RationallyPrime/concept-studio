@@ -59,29 +59,51 @@ struct ApprovedCharacterCuts: Sendable {
 }
 
 struct CharacterCutToggle: View {
+    var role: RefPackRole = .character
     @Binding var isOn: Bool
 
     var body: some View {
-        Toggle("Cut character pictures onto white on this Mac", isOn: $isOn)
+        Toggle("Cut \(role.cutTargetNoun) pictures onto white on this Mac", isOn: $isOn)
         Text("Review each cutout next to its original before the build.")
             .font(.callout).foregroundStyle(StudioStyle.supportingText)
     }
 }
 
 struct CharacterCutReview: View {
-    let inputs: [ReferenceAssetBuildInput]
+    var role: RefPackRole = .character
     let onFinish: (ApprovedCharacterCuts) -> Void
 
+    /// Fixed when the review opens, so a caller's list changing under the open sheet cannot move it.
+    @State private var inputs: [ReferenceAssetBuildInput]
     @Environment(\.dismiss) private var dismiss
     @State private var cuts = ApprovedCharacterCuts(storage: CharacterCutFiles())
     @State private var index = 0
     @State private var preview: URL?
     @State private var errorText = ""
 
+    init(
+        role: RefPackRole = .character,
+        inputs: [ReferenceAssetBuildInput],
+        onFinish: @escaping (ApprovedCharacterCuts) -> Void
+    ) {
+        self.role = role
+        _inputs = State(initialValue: inputs)
+        self.onFinish = onFinish
+    }
+
     var body: some View {
-        let input = inputs[index]
+        if inputs.indices.contains(index) {
+            review(inputs[index])
+        } else {
+            ContentUnavailableView("No pictures to review", systemImage: "photo")
+                .padding(24).frame(width: 720)
+                .task { dismiss() }
+        }
+    }
+
+    private func review(_ input: ReferenceAssetBuildInput) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Review character cutout \(index + 1) of \(inputs.count)")
+            Text("Review \(role.cutTargetNoun) cutout \(index + 1) of \(inputs.count)")
                 .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Text(input.sampleID).foregroundStyle(StudioStyle.supportingText)
             HStack(alignment: .top, spacing: 16) {

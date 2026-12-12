@@ -83,9 +83,10 @@ The two in-repo packs are documented in the
 | ComfyUI-VideoHelperSuite | `775ae691` from user-nodes, for the optional control-video loader. | GPL-3.0 |
 | ComfyUI-Licon-H3-INT8-Backend | `a3f03b75`, boot pin for the Native/Legacy selector. Its installer verifies and unpacks the private-to-the-pack Kitchen 0.2.35 extension from its public wheel manifest. Core retains its own Kitchen version. | Apache-2.0 |
 | ComfyUI-MiniMaxH3Mod | `54f93eb6`, boot pin. The References node calls its RefMods loader and Continuum bridge when an operator selects a RefMod. | MIT |
-| ComfyUI-RefPacks / ComfyUI-MiniMax-H3-RefPacks | `52a71681` / `0a53e5f5`, boot pins (1.3.0). H3Forge and References use these public implementations to compile reference bundles. Both directory names are significant. | MIT / MIT |
 | MiniMax H3 latent upscaler | `1ddcc33e`, the main-branch tree whose files and archive time match the kit's 0.2.2 directory. The tag differs in two README files. The existing Enhance path calls `MinimaxH3LatentUpscaler3D`. | No licence file or licence field at this revision (its parent, LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, is MIT). Not baked into the image: `start-comfy.sh` fetches this pinned commit on the pod at startup (`render/runtime-packs.txt`), so the published image does not redistribute it. |
 | ComfyUI Nvidia VFX Nodes | `38d790de`, version 0.2.1. Its shipped files match the final overlay. Existing Enhance calls the RTX VSR, frame generation and HDR nodes at execution time. | Apache-2.0 (node code), NVIDIA SDK licence (bindings/runtime) |
+
+H3Forge reads RefPack v1 bundles directly. The two original BExplains packages are pinned in the CPU parity workflow and are not installed in the render image.
 
 The kit installs NVIDIA VFX bindings `0.2.0.0` after restoring its older snapshot. The build pins NVIDIA's CPython 3.12 Linux wheel and verifies its published digest.
 SageAttention3 (Apache-2.0) uses the same upstream wheel for CPython 3.12, CUDA 13 and Torch 2.10.

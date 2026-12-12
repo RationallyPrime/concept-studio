@@ -30,6 +30,7 @@ struct StudioSettingsView: View {
     @State private var keyStatusText: [String: String] = [:]
     @State private var checkingAccount: String?
     @State private var keyCheckGeneration = 0
+    @State private var runPodEndpointRevision = 0
     @State private var keyCheckTask: Task<Void, Never>?
     @State private var preferencesNote = ""
     @State private var failure: String?
@@ -224,6 +225,12 @@ struct StudioSettingsView: View {
                 SecureField("RunPod API key", text: $runPodKey, prompt: Text("Paste API key"))
                     .help("Saved in this Mac’s Keychain and used only for RunPod account actions.")
             }.formStyle(.columns)
+            HStack(spacing: 16) {
+                RunPodSignUpLink()
+                Link("API key settings", destination: RunPodProvider.apiKeysURL)
+                    .foregroundStyle(StudioStyle.accent)
+                    .help("Opens RunPod’s settings page to create or copy an API key; this app creates nothing.")
+            }
             HStack(spacing: 12) {
                 Button(checkingAccount == "runpod" ? "Checking key…" : "Save and check key") {
                     saveAdditionalKey("runpod", value: runPodKey)
@@ -236,6 +243,9 @@ struct StudioSettingsView: View {
                     .disabled(session.demoMode || session.busy || checkingAccount != nil
                         || keyPresence["runpod"] != true)
                     .help("Removes this key from the Mac; it does not revoke it at RunPod.")
+            }
+            RefPackServerlessEndpointSection(session: session, refreshToken: runPodEndpointRevision) {
+                failure = $0
             }
         }
     }
@@ -335,6 +345,7 @@ struct StudioSettingsView: View {
         guard ["runpod", "logfire"].contains(name) else { return }
         session.configureGPU()
         session.gpuKeysLoadedFor = session.gpu
+        runPodEndpointRevision &+= 1
     }
 
     private func clearProviderModels(for account: String) {

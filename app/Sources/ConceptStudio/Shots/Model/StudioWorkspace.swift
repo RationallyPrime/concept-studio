@@ -1,7 +1,7 @@
 import Foundation
 
 enum StudioWorkspace: Equatable, Sendable {
-    case training, references, shots, cockpit, adapterLibrary, compute
+    case training, shots, cockpit, adapterLibrary, compute
     case adapter(UUID)
     case production(UUID), castWorld(UUID)
     case sceneShots(UUID, String), sceneEdit(UUID, String)

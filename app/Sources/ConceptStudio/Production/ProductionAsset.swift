@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -8,6 +9,9 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     var name: String
     var role: ReferenceAssetRole
     var description = ""
+    /// True when the captioner wrote `description` (or a build used it as the RefPack text); false or absent
+    /// when it is the user's own notes, which a build sends to the captioner to rewrite.
+    var descriptionByCaptioner: Bool?
     var adapterID: UUID?
     var importedAdapters: [HubImportedAdapter]?
 
@@ -30,7 +34,7 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     }
 
     var requiresCut: Bool {
-        role.isSubjectRole || role == .outfit
+        role.supportsWhiteCut
     }
 
     var picturesNeedingCut: [ProductionPicture] {
@@ -42,12 +46,48 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
         if scene.entities.contains(where: { $0.referenceAssetSlug == slug }) { return scene.shots }
         return scene.shots.filter { $0.referenceAssetSlugs.contains(slug) }
     }
+
+    func currentPictureBuildInputs(in directory: URL) -> [ReferenceAssetBuildInput] {
+        pictures.compactMap { picture in
+            guard let file = try? picture.source(in: directory) else { return nil }
+            let original = picture.approvedCut
+                .flatMap { _ in try? picture.source(in: directory, useCut: false) }
+            return ReferenceAssetBuildInput(
+                sampleID: picture.name, fileURL: file, kind: .image, originalURL: original
+            )
+        }
+    }
+
+    /// Rebuilds a prior request using the asset's live pictures (after edits, crops, reorders, or re-cuts)
+    /// while preserving prior build options and companion audio.
+    func rebuiltRequest(
+        from prior: ReferenceAssetBuildRequest,
+        description: String,
+        in directory: URL
+    ) -> ReferenceAssetBuildRequest {
+        let visuals = role.defaultMediaKind == .image && !pictures.isEmpty
+            ? currentPictureBuildInputs(in: directory)
+            : prior.visualInputs
+        var config = prior.config
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        config.referenceDescription = trimmed
+        config.descriptionAuthoredByCaptioner = !trimmed.isEmpty
+        return ReferenceAssetBuildRequest(
+            slug: prior.slug,
+            name: name,
+            trigger: prior.trigger,
+            config: config,
+            visualInputs: visuals.isEmpty ? prior.visualInputs : visuals,
+            audioInput: prior.audioInput,
+            priorAssetDescription: prior.priorAssetDescription
+        )
+    }
 }
 
 struct ProductionPicture: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     let name: String
-    let original: String
+    var original: String
     var approvedCut: String?
 
     func source(in project: URL, useCut: Bool = true) throws -> URL {
@@ -134,6 +174,96 @@ extension ProductionProject {
         }
     }
 
+    /// Replaces an existing picture's approved white cutout with a fresh cut, or reverts to its original (`nil`).
+    mutating func replaceCut(_ cutURL: URL?, for pictureID: UUID, in assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let oldCutPath = asset.pictures[index].approvedCut
+        var written: URL?
+        do {
+            if let cutURL {
+                let path = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString)-cut.png"
+                guard let target = ReferenceAssetCatalog.safeRelativeURL(path, base: directory) else {
+                    throw StudioError.message("Restore this asset’s picture folder.")
+                }
+                try FileManager.default.createDirectory(
+                    at: target.deletingLastPathComponent(), withIntermediateDirectories: true
+                )
+                try FileManager.default.copyItem(at: cutURL, to: target)
+                written = target
+                asset.pictures[index].approvedCut = path
+            } else {
+                asset.pictures[index].approvedCut = nil
+            }
+            try storeAsset(asset)
+        } catch {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            throw error
+        }
+        if let oldCutPath,
+           let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldCutPath, base: directory) {
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+    }
+
+    /// Crops an existing picture to `rectangle` (normalized top-left coordinates) at native pixel resolution
+    /// without scaling. Clears any prior white cutout so it can be re-cut against the cropped pixels.
+    mutating func cropPicture(_ pictureID: UUID, to rectangle: CGRect, in assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let originalURL = try asset.pictures[index].source(in: directory, useCut: false)
+        let croppedData = try MediaEditor.cropped(Data(contentsOf: originalURL), rectangle: rectangle)
+        let oldOriginalPath = asset.pictures[index].original
+        let oldCutPath = asset.pictures[index].approvedCut
+        let newPath = "Cast & World/\(asset.id.uuidString)/pictures/\(UUID().uuidString).png"
+        guard let target = ReferenceAssetCatalog.safeRelativeURL(newPath, base: directory) else {
+            throw StudioError.message("Restore this asset’s picture folder.")
+        }
+        var written: URL?
+        do {
+            try FileManager.default.createDirectory(
+                at: target.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try croppedData.write(to: target, options: .atomic)
+            written = target
+            asset.pictures[index].original = newPath
+            asset.pictures[index].approvedCut = nil
+            try storeAsset(asset)
+        } catch {
+            if let written { try? FileManager.default.removeItem(at: written) }
+            throw error
+        }
+        for oldPath in [oldOriginalPath, oldCutPath].compactMap(\.self) where oldPath != newPath {
+            if let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldPath, base: directory) {
+                try? FileManager.default.removeItem(at: oldURL)
+            }
+        }
+    }
+
+    /// Removes one source picture from an asset and cleans up its stored original and cutout files.
+    mutating func removePicture(_ pictureID: UUID, from assetID: UUID) throws {
+        guard var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let removed = asset.pictures.remove(at: index)
+        try storeAsset(asset)
+        for relative in [removed.original, removed.approvedCut].compactMap(\.self) {
+            if let url = ReferenceAssetCatalog.safeRelativeURL(relative, base: directory) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Moves a picture by `offset` (`-1` earlier, `+1` later) within the asset's ordered reference pictures.
+    mutating func movePicture(_ pictureID: UUID, offset: Int, in assetID: UUID) throws {
+        guard offset != 0, var asset = assets.first(where: { $0.id == assetID }),
+              let index = asset.pictures.firstIndex(where: { $0.id == pictureID }) else { return }
+        let destination = index + offset
+        guard asset.pictures.indices.contains(destination) else { return }
+        let item = asset.pictures.remove(at: index)
+        asset.pictures.insert(item, at: destination)
+        try storeAsset(asset)
+    }
+
     /// A copy has a fresh asset identity and independent picture/build bytes. The library link stays cross-project.
     @discardableResult
     mutating func copyAsset(
@@ -156,6 +286,7 @@ extension ProductionProject {
             name: source.name,
             role: source.role,
             description: source.description,
+            descriptionByCaptioner: source.descriptionByCaptioner,
             adapterID: source.adapterID,
             importedAdapters: source.importedAdapters
         )

@@ -49,6 +49,9 @@ struct ComputeView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        if !session.gpu.hasProvider, !session.demoMode {
+                            RunPodAccountPrompt()
+                        }
                         TimelineView(.periodic(from: .now, by: 5)) { context in
                             summary(session.compute.presentation(at: context.date))
                         }
@@ -147,6 +150,7 @@ struct ComputeView: View {
                 if let policy = status.idlePolicy { LabeledContent("Idle stop", value: policy) }
                 LabeledContent("This month", value: monthSpend)
                 retainedStorage
+                RefPackServerlessEndpointSection(session: session) { session.errorMessage = $0 }
                 Text(ComputePresentation.spendingNotice)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)

@@ -22,6 +22,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         public var description: String
         public var entityIDs: [EntityID]
         public var packagePath: String?
+        public var windowTokens: Int?
 
         public init(
             slug: String,
@@ -35,7 +36,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             mediaKinds: [ReferenceMediaKind] = [],
             description: String = "",
             entityIDs: [EntityID] = [],
-            packagePath: String? = nil
+            packagePath: String? = nil,
+            windowTokens: Int? = nil
         ) {
             self.slug = slug
             self.name = name
@@ -49,6 +51,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             self.description = description
             self.entityIDs = entityIDs
             self.packagePath = packagePath
+            self.windowTokens = windowTokens
         }
     }
 
