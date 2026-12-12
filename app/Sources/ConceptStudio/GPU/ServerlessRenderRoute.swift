@@ -5,6 +5,8 @@ extension H3VideoVariant {
     static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261212-d75dd0c"
         + "@sha256:ffe4411be6c356b5bd93f48a998fb8060729cf277ff84c3421d0278a8d6aa5f8"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
+    static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
+    static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!
     static let pool = "BLACKWELL_96"
     static let timeout: TimeInterval = 900
     static let secret = "conceptstudio_render_read"
@@ -66,19 +68,54 @@ struct RenderHub {
     let token: String
     let transport: any HTTPTransport
 
-    private func request(_ url: URL, method: String = "GET") async throws -> Data {
+    private enum AccessTarget {
+        case tokenCheck
+        case renderModel
+        case repository(String)
+
+        func failureMessage(status: Int) -> String {
+            switch self {
+            case .tokenCheck:
+                if status == 401 || status == 403 {
+                    return "Hugging Face rejected this read token (HTTP \(status)). "
+                        + "Paste a valid read token from Hugging Face Token Settings."
+                }
+                return "Could not verify the Hugging Face read token (HTTP \(status)). Try again."
+            case .renderModel:
+                if [401, 403, 404].contains(status) {
+                    return "This read token cannot access the gated render model \(H3VideoVariant.repo) "
+                        + "(HTTP \(status)). Request access on its Hugging Face page with the token’s account, "
+                        + "and grant read permission to that repo if you use a fine-grained token."
+                }
+                return "Could not check access to the render model \(H3VideoVariant.repo) (HTTP \(status)). Try again."
+            case let .repository(repo):
+                if status == 401 || status == 403 {
+                    return "This read token does not have read permission for \(repo) (HTTP \(status)). "
+                        + "Grant read access to that repo on Hugging Face, or use a read token from an account "
+                        + "that can read it."
+                }
+                if status == 404 {
+                    return "Could not find \(repo) on Hugging Face (HTTP 404). "
+                        + "Check the repository name or grant this read token read access if it is private."
+                }
+                return "Could not read \(repo) from Hugging Face (HTTP \(status)). Try again."
+            }
+        }
+    }
+
+    private func request(_ url: URL, method: String = "GET", target: AccessTarget) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let response = try await transport.send(request)
         guard (200 ..< 300).contains(response.status) else {
-            throw StudioError.message("Check Hub read access to \(url.path) (HTTP \(response.status)).")
+            throw StudioError.message(target.failureMessage(status: response.status))
         }
         return response.body
     }
 
     func checkAccess(_ route: H3VideoVariant) async throws {
-        let data = try await request(URL(string: "https://huggingface.co/api/whoami-v2")!)
+        let data = try await request(URL(string: "https://huggingface.co/api/whoami-v2")!, target: .tokenCheck)
         let auth = try JSONValue(parsing: data).objectValue?["auth"]?.objectValue?["accessToken"]?.objectValue
         let role = auth?["role"]?.stringValue
         let scopes = auth?["fineGrained"]?.objectValue
@@ -94,7 +131,7 @@ struct RenderHub {
             URL(
                 string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
             )!
-        _ = try await request(url, method: "HEAD")
+        _ = try await request(url, method: "HEAD", target: .renderModel)
     }
 
     func resolve(
@@ -114,6 +151,7 @@ struct RenderHub {
             let id = try RepoID(String((pieces.first ?? "").dropFirst(dataset ? 9 : 0)))
             guard id.namespace != nil else { throw StudioError.message("Enter a Hub repository as owner/name.") }
             let kind = dataset ? "datasets" : "models"
+            let repoLabel = dataset ? "datasets/\(id.id)" : id.id
             var url = URL(string: "https://huggingface.co/api/\(kind)/\(id.id)")!
             if pieces.count == 2 {
                 guard pieces[1].wholeMatch(of: /[a-zA-Z0-9_.-]+/) != nil, !pieces[1].contains("..") else {
@@ -122,7 +160,7 @@ struct RenderHub {
                 url.append(path: "revision/\(pieces[1])")
             }
             url.append(queryItems: [URLQueryItem(name: "blobs", value: "true")])
-            let info = try await JSONValue(parsing: request(url)).objectValue
+            let info = try await JSONValue(parsing: request(url, target: .repository(repoLabel))).objectValue
             guard let revision = info?["sha"]?.stringValue, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil,
                   let rows = info?["siblings"]?.arrayValue else {
                 throw StudioError.message("Could not pin the Hub revision for \(id.id).")
@@ -138,7 +176,7 @@ struct RenderHub {
                           source.commit == revision else { continue }
                 }
                 let file = try client.downloadURL(repo: id, path: path, revision: revision, kind: kind)
-                _ = try await request(file, method: "HEAD")
+                _ = try await request(file, method: "HEAD", target: .repository(repoLabel))
                 found[sha] = RenderHubFile(url: file.absoluteString, sha256: sha, bytes: bytes)
             }
         }

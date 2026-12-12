@@ -1,0 +1,153 @@
+import ConceptCore
+import ShotsMedia
+import SwiftUI
+
+struct ServerlessRenderSheet: View {
+    let session: StudioSession
+    let project: ProductionProject
+    let draft: ShotPlan?
+    @Binding var renderRepos: String
+    @Binding var readToken: String
+    let onCancel: () -> Void
+    let onSubmit: (String) -> Void
+
+    private var hasRunPod: Bool {
+        session.gpu.hasProvider && session.gpu.provider is RunPodProvider
+    }
+
+    private var trimmedToken: String {
+        readToken.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var trimmedRepos: String {
+        renderRepos.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var pendingRefPacks: [ReferenceAssetRecord] {
+        draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
+    }
+
+    private var variant: H3VideoVariant {
+        H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
+    }
+
+    private var canUploadLocalRefPacks: Bool {
+        session.huggingFace.isConnected && session.huggingFace.username != nil
+    }
+
+    private var submitBlockedReason: String? {
+        if !hasRunPod {
+            return "Add your RunPod API key in Settings first."
+        }
+        if !pendingRefPacks.isEmpty, !canUploadLocalRefPacks, trimmedRepos.isEmpty {
+            return "Sign in to Hugging Face in Settings to upload local RefPacks, "
+                + "or enter a Hub repo that already holds them."
+        }
+        if trimmedToken.isEmpty {
+            return "Paste a Hugging Face read token first."
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Render one take on RunPod").font(.title2)
+            Text(
+                "One 96 GB worker at up to \(StudioMoney.perHour(H3VideoVariant.maximumRate)). "
+                    + "The job times out after \(Int(H3VideoVariant.timeout / 60)) minutes. "
+                    + "Startup and five seconds of idle time are also billed. The queue scales to zero."
+            )
+            Text(
+                "ConceptStudio creates a queue for the \(variant.rawValue.uppercased()) checkpoint on your RunPod "
+                    + "account. The worker reads your adapters and RefPacks directly from Hugging Face."
+            )
+            if !hasRunPod {
+                RunPodAccountPrompt(message: "Add your RunPod API key in Settings to render on RunPod Serverless.")
+            }
+            Text(
+                "You need three things:\n"
+                    + "1. A Hugging Face read token, pasted below. It is separate from the Hugging Face sign-in "
+                    + "in Settings.\n"
+                    + "2. Access to the gated render model (\(H3VideoVariant.repo)) for that token’s account. "
+                    + "Request it on the model page below.\n"
+                    + "3. Any adapters this shot uses already on the Hub, in a repo the token can read. "
+                    + "Local-only RefPacks upload automatically to your private dataset repo before RunPod is charged."
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            if !pendingRefPacks.isEmpty {
+                localRefPackNotice
+            }
+            if let draft {
+                ForEach(draft.routes) { route in
+                    if let warning = project.adapterVariantWarning(for: route, takeVariant: variant) {
+                        Label(route.slug + " · " + warning, systemImage: "exclamationmark.triangle")
+                    }
+                }
+            }
+            TextField("Hub model repos, separated by commas", text: $renderRepos)
+            Text(
+                "Use owner/name or owner/name@revision. Imports and published runs are automatic."
+            )
+            .font(.caption)
+            SecureField("Hugging Face read token", text: $readToken)
+            Text(
+                "Saved in Keychain and as a RunPod secret. "
+                    + "The token must be able to read the gated render model and your asset repos."
+            )
+            .font(.caption)
+            HStack {
+                Link("Render model access", destination: H3VideoVariant.modelPageURL)
+                Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+                Spacer()
+                Button("Cancel", action: onCancel)
+                Button("Render one take") {
+                    onSubmit(trimmedToken)
+                }
+                .disabled(submitBlockedReason != nil)
+                .help(submitBlockedReason ?? "Starts a paid RunPod Serverless take.")
+            }
+        }
+        .padding(24)
+        .frame(width: 540)
+    }
+
+    private var localRefPackNotice: some View {
+        let pendingFiles = pendingRefPacks.flatMap(RefPackPublishing.pending)
+        let bytes = pendingFiles.reduce(0) { $0 + $1.bytes }
+        let totalSize = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        let hasVisual = pendingRefPacks.contains { $0.artifact(for: .refpackVisual) != nil }
+        let items = pendingRefPacks.map(Self.describePending).joined(separator: ", ")
+        let visualNote = hasVisual ? " Visual RefPacks carry encoded reference pictures." : ""
+        let destination = if canUploadLocalRefPacks, let owner = session.huggingFace.username {
+            "Any not already in your repos upload first to your private Hugging Face dataset "
+                + "datasets/\(owner)/\(RefPackPublishing.repoName) before RunPod is charged. "
+                + "A fine-grained read token needs read access to that dataset repo."
+        } else {
+            "Sign in to Hugging Face in Settings to upload them to your private "
+                + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo below that already holds them."
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(
+                "Only on this Mac (\(totalSize)): \(items).\(visualNote) \(destination)",
+                systemImage: "arrow.up.circle"
+            )
+            .fixedSize(horizontal: false, vertical: true)
+            if !canUploadLocalRefPacks {
+                SettingsLink { Text("Open Settings") }
+            }
+        }
+    }
+
+    private static func describePending(_ record: ReferenceAssetRecord) -> String {
+        let files = RefPackPublishing.pending(record)
+        let bytes = files.reduce(0) { $0 + $1.bytes }
+        let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        let kinds = files.compactMap { file -> String? in
+            if file.path.hasSuffix(".visual.safetensors") { return "visual" }
+            if file.path.hasSuffix(".audio.safetensors") { return "audio" }
+            return nil
+        }
+        let summary = kinds.isEmpty ? size : "\(kinds.joined(separator: " + ")), \(size)"
+        return "\(record.name) (\(summary))"
+    }
+}

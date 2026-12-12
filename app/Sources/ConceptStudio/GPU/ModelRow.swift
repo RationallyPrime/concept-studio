@@ -210,6 +210,10 @@ struct ModelRow: Sendable, Identifiable, Equatable {
         "\(displayName) · \(video == nil ? "images" : "images and video")"
             + (recipeStatus == .unverified ? " · Unverified recipe" : "")
     }
+
+    var huggingFaceURL: URL? {
+        URL(string: "https://huggingface.co/\(modelRef)")
+    }
 }
 
 // MARK: - Reading a row

@@ -54,7 +54,10 @@ struct CockpitPodRejection: LocalizedError {
         switch status {
         case 401, 403: "RunPod could not accept your key. Check it in Settings."
         case 402: "RunPod reports insufficient account balance. Add funds in RunPod."
-        case 404: "The H3 Lab template is unavailable to this RunPod account."
+        case 404:
+            "The H3 Lab pod template is unavailable to this RunPod account. "
+                + "Pod rendering requires access to the H3 Lab boot kit; "
+                + "use Render on RunPod Serverless… on the shot page instead."
         case 409, 429: "This GPU is no longer available. Refresh the GPU list."
         default: "RunPod declined the H3 rental (HTTP \(status)). Refresh the offers and try again."
         }
@@ -96,9 +99,21 @@ extension RunPodProvider {
     }
 
     func cockpitInventory() async throws -> CockpitPodInventory {
-        async let templateData = response("templates/\(CockpitPodInventory.templateID)").body
+        async let templateResult = response(
+            "templates/\(CockpitPodInventory.templateID)",
+            accepting: [403, 404]
+        )
         async let secureOffers = catalog(.secure, count: 1, minCudaVersion: CockpitPodInventory.minimumCUDA)
-        let template = try await JSONDecoder().decode(CockpitPodInventory.Template.self, from: templateData)
+        let templateResponse = try await templateResult
+        if templateResponse.status == 404 {
+            throw CockpitPodRejection(status: 404)
+        }
+        if templateResponse.status == 403 {
+            // Confirm whether the RunPod key itself is rejected or only the private template is inaccessible.
+            _ = try await secureOffers
+            throw CockpitPodRejection(status: 404)
+        }
+        let template = try JSONDecoder().decode(CockpitPodInventory.Template.self, from: templateResponse.body)
         guard template.ports.contains("\(CockpitPodInventory.port)/http"),
               let storage = template.mounts?.persistent, storage.path == "/outputs", storage.size > 0 else {
             throw StudioError.message("The H3 Lab template needs a ComfyUI HTTP port and persistent /outputs storage.")

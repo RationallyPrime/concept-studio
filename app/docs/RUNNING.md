@@ -5,8 +5,9 @@ Prepare your examples, generate captions, train on a cloud GPU and bring the LoR
 one Mac app. ConceptStudio runs on **macOS 15 or newer**, with no terminal or local GPU required.
 
 The release is signed and notarised for macOS. Open ConceptStudio from Finder and approve
-Keychain access when asked to connect your saved accounts. Choose **Try the demo** to explore
-the workflow, or **New project…** to start with your own media.
+Keychain access when asked to connect your saved accounts. Choose **Open the demo** to explore
+adapter training offline, **Train an adapter** to start with your own media, or **Start a scene**
+to plan and render shots.
 
 ## App updates
 
@@ -43,7 +44,7 @@ cancels outstanding requests. Previously sent reports remain visible locally.
 
 ## First run: the offline demo
 
-Choose **Try the demo** in Welcome to explore the complete workflow with 24 synthetic
+Choose **Open the demo** in Welcome to explore the complete adapter-training workflow with 24 synthetic
 portraits, prepared captions and simulated cloud services. The demo simulates the model and cloud services, uses no account credentials and incurs no charges.
 To explore it entirely offline, turn off beta reports and automatic app updates. Its Demo badge stays visible; Apple Photos import is
 disabled. Close the project to return to Welcome and connect your accounts.
@@ -77,9 +78,9 @@ training model in the model picker and explore the techniques behind it in Help.
 
 ## A real project
 
-Choose **New project…**, name it in the macOS Save panel and choose its parent folder.
+Choose **Train an adapter**, name the project in the macOS Save panel and choose its parent folder.
 ConceptStudio remembers the last parent. An existing project opens; an unrelated existing
-folder is refused. **New project from Hugging Face dataset…** on Welcome and File accepts
+folder is refused. **Train from a Hugging Face dataset…** in the Welcome **More options** menu and File menu accepts
 `owner/name` or a dataset URL, including `/tree/<revision>/<subfolder>`. Save the suggested
 project name and location to start importing. Define the first concept on Concepts. The project folder holds your media, references, settings and
 captions. Mark a caption **Final** to protect it from future model runs. Projects move between
@@ -96,10 +97,13 @@ manual account key. A single OpenRouter, Vercel AI Gateway or Pydantic AI Gatewa
 access to its model catalog. Direct providers are available too. Add your RunPod API key in
 the publishing and training section.
 
-Choose **Sign in with Hugging Face** in Accounts & settings, Publish or Training. Your browser
+Choose **Sign in with Hugging Face** in Accounts & settings, Publish, Cloud GPU or Training. Your browser
 asks permission to read your public profile, create and update repositories, and download gated
 models you already have access to. The connection stays in Keychain; projects contain no
-credentials. Gate approval and model licences still belong to your Hugging Face account.
+credentials. Gate approval and model licences still belong to your Hugging Face account. The default
+training model (**FLUX.1-dev**, `black-forest-labs/FLUX.1-dev`) is gated on Hugging Face; accept its
+licence on the model page before renting a GPU, or select an ungated model to train without a Hugging
+Face account.
 
 A pasted Hugging Face write token remains available under **Advanced user → Advanced: paste a
 Hugging Face token**. Saving one explicitly switches the connection to that token. A browser

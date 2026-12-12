@@ -149,6 +149,17 @@ struct GPUJourneyView: View {
                     + "on your Mac.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
+                if !workspace.demoMode, let gated = workspace.exactModelRow, gated.source.gated,
+                   !gated.license.showNotice {
+                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. Accept its licence on "
+                        + "Hugging Face with the same account before renting a GPU.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let url = gated.huggingFaceURL {
+                        Link("Open \(gated.displayName) on Hugging Face", destination: url)
+                            .foregroundStyle(StudioStyle.accent)
+                    }
+                }
                 HuggingFaceAccountView(session: session)
                 StudioTermsHelp(terms: [.baseModel, .trainer, .gatedModel, .secureVsCommunityCloud, .safetensors])
             }
