@@ -8,6 +8,7 @@ struct CastWorldView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var adding = false
     @State private var importing = false
+    @State private var importingHub = false
     @State private var records: [ReferenceAssetRecord] = []
     @State private var revision = 0
     @State private var adapterStates: [UUID: String] = [:]
@@ -53,6 +54,7 @@ struct CastWorldView: View {
                     }.listStyle(.plain).scrollContentBackground(.hidden)
                     Divider()
                     CastLink("Bring in from another project…") { importing = true }
+                    CastLink("Import from Hugging Face…") { importingHub = true }
                 }
                 .padding(12).frame(minWidth: 170, idealWidth: 232, maxWidth: 254, maxHeight: .infinity, alignment: .top)
                 if let asset = project.assets.first(where: { $0.id == session.castSelection }) {
@@ -106,6 +108,12 @@ struct CastWorldView: View {
             .sheet(isPresented: $adding) {
                 CastAssetEditor(session: session) { asset in session.castSelection = asset.id }
             }
+            .sheet(isPresented: $importingHub) {
+                HubArtifactImportSheet(session: session, project: project) { asset in
+                    session.castSelection = asset.id
+                    revision += 1
+                }
+            }
             .sheet(isPresented: $importing) {
                 CastAssetCopySheet(session: session) { asset in session.castSelection = asset.id; revision += 1 }
             }
@@ -116,6 +124,7 @@ struct CastWorldView: View {
         let count = asset.picturesNeedingCut.count
         if count > 0 { return count == 1 ? "1 picture needs work" : "\(count) pictures need work" }
         if records.contains(where: { $0.slug == asset.slug && $0.hasRefPack }) { return "RefPack ready" }
+        if !asset.hubAdapters.isEmpty { return "Imported adapter ready" }
         if let id = asset.adapterID { return adapterStates[id] ?? "Linked adapter" }
         return asset.pictures.isEmpty ? "Not built yet" : "Ready to build RefPack"
     }

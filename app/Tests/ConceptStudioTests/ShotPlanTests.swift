@@ -326,9 +326,9 @@ struct ShotPlanTests {
         let scene = try project.createScene(named: "Room")
         var bound = scene
         bound.shots[0].referenceAssetSlugs = [asset.slug]
-        // Pinned older build keeps its own immutable receipt caption; latest build uses live asset description.
+        // Build selection pins media. Both builds get their description from the asset.
         let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(routes: [route]))
-        #expect(context.references?.groups.first?.description == "Tall leaded windows wet with rain.")
+        #expect(context.references?.groups.first?.description == "Live caption for latest build.")
         #expect(context.references?.groups.first?.tags == ["<Picture 1>"])
         let latestContext = try project.renderContext(
             scene: bound, shot: bound.shots[0], plan: .init(routes: [latestRoute])
@@ -344,7 +344,7 @@ struct ShotPlanTests {
         #expect(ref.role == "refpack" && ref.sourceID == "\(asset.id)/v1")
         #expect(original.controls["192.item_1"]?.stringValue ==
             "refpack: " + URL(fileURLWithPath: ref.retainedPath).lastPathComponent)
-        #expect(original.controls["35.reference_sections"]?.stringValue?.contains("Tall leaded windows wet with rain.")
+        #expect(original.controls["35.reference_sections"]?.stringValue?.contains("Live caption for latest build.")
             == true)
 
         // Tampering with the source RefPack bytes refuses a fresh freeze while retained bundle bytes stay intact.

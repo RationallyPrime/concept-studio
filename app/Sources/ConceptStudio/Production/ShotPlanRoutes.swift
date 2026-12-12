@@ -37,21 +37,13 @@ extension ProductionProject {
         if let latest = refPackBuilds(slug: slug).first {
             return ShotRoute(slug: slug, method: .refpack, buildID: latest.buildDirectory.lastPathComponent)
         }
-        if assets.first(where: { $0.slug == slug })?.adapterID != nil {
-            return ShotRoute(slug: slug, method: .adapter)
+        if let asset = assets.first(where: { $0.slug == slug }) {
+            if let adapter = asset.hubAdapters.last {
+                return ShotRoute(slug: slug, method: .adapter, importedAdapterID: adapter.id)
+            }
+            if asset.adapterID != nil { return ShotRoute(slug: slug, method: .adapter) }
         }
         return ShotRoute(slug: slug, method: .refpack)
-    }
-
-    /// The latest RefPack build uses the live text on the asset (falling back to its build receipt);
-    /// older pinned builds always keep the immutable caption recorded in their own receipt.
-    func refPackDescription(for asset: ProductionAsset, record: ReferenceAssetRecord) -> String {
-        let isLatest = refPackBuilds(slug: asset.slug).first?.buildDirectory == record.buildDirectory
-        if isLatest {
-            let live = asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !live.isEmpty { return live }
-        }
-        return record.description.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     struct ResolvedRefPackSelection {
@@ -88,7 +80,7 @@ extension ProductionProject {
                 }
             }
             records.append(record)
-            descriptions[asset.slug] = refPackDescription(for: asset, record: record)
+            descriptions[asset.slug] = asset.description
             identities.append("\(asset.id)/\(record.buildDirectory.lastPathComponent)")
         }
         let entries = ReferenceAssetSafetensors.bundleInputs(for: records, descriptions: descriptions)
@@ -144,6 +136,18 @@ extension ProductionProject {
         } catch { return error.localizedDescription }
     }
 
+    func adapterVariantWarning(for route: ShotRoute, takeVariant: H3VideoVariant) -> String? {
+        guard route.method == .adapter,
+              let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
+        let variant: H3VideoVariant? = if let id = route.importedAdapterID {
+            asset.hubAdapters.first { $0.id == id }?.variant
+        } else {
+            route.runID != nil && route.checkpoint != nil ? .fl2va : nil
+        }
+        guard let variant, variant != takeVariant else { return nil }
+        return "This adapter was trained for \(variant.title). This take uses \(takeVariant.title)."
+    }
+
     func routeSource(_ route: ShotRoute, adapterFolder: (UUID) throws -> URL) throws -> RouteSource? {
         guard let asset = assets.first(where: { $0.slug == route.slug }) else {
             throw StudioError.message("Restore \(route.slug) in Cast & World or remove its blocking binding.")
@@ -153,6 +157,14 @@ extension ProductionProject {
         }
         switch route.method {
         case .adapter:
+            if let importedID = route.importedAdapterID {
+                guard let adapter = asset.hubAdapters.first(where: { $0.id == importedID }),
+                      let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory)
+                else { throw StudioError.message("Restore the selected imported adapter for \(asset.name).") }
+                return RouteSource(
+                    url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256
+                )
+            }
             guard let id = asset.adapterID, let runID = route.runID, let weight = route.checkpoint else {
                 throw StudioError.message("Select a retrieved H3 run and checkpoint for \(asset.name).")
             }
