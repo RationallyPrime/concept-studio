@@ -264,6 +264,9 @@ struct ProjectReferenceEditor: View {
                 Text(summary)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
+            if !building, let missing = missingInput {
+                Text(missing).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
             HStack {
                 Button(building && asset == nil ? "Cancel Build" : "Close") {
                     if building { session.cancel() } else { dismiss() }
@@ -282,12 +285,19 @@ struct ProjectReferenceEditor: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(building || draftingText || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || media.isEmpty || needsCompanionAudio
-                    || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    || missingInput != nil)
             }
         }
         .padding(16)
         .instantPrintGround()
+    }
+
+    /// What the form still lacks before its main button can run, in the order the form asks for it.
+    private var missingInput: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Give the RefPack a name." }
+        if media.isEmpty { return "Choose source media." }
+        if needsCompanionAudio { return "Choose the companion audio source clip." }
+        return nil
     }
 
     private var needsCompanionAudio: Bool {

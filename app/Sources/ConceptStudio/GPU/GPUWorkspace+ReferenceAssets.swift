@@ -74,7 +74,7 @@ extension GPUWorkspace {
         if !hasRunningPod || agent == nil {
             if !hasRunningPod, canBuildReferenceServerless { return nil }
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
-                + "Rent one on the Cloud GPU screen, then come back here."
+                + "Rent one in Compute, then come back here."
         }
         if isTraining { return "The cloud GPU is training. Build reference assets after the run finishes." }
         if isBusy || isStopping {

@@ -114,7 +114,8 @@ extension GPUWorkspace {
             guard hasRunningPod else { clearRefreshFailure(); return }
             guard let agent else {
                 if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
-                throw StudioError.message("Open Settings to restore this cloud GPU’s saved connection.")
+                throw StudioError.message("This cloud GPU is running, but no RunPod API key is saved to reach it. "
+                    + "Add the key under RunPod in Settings.")
             }
             try await pollAgentState(
                 agent: agent, startRevision: startRevision,
