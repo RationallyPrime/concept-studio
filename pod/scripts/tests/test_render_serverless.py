@@ -204,3 +204,62 @@ def test_failed_or_unexpected_output_never_streams(graph, tmp_path, monkeypatch,
     )
     with pytest.raises(RuntimeError):
         worker.render(graph, tmp_path)
+
+
+def test_pinned_mount_checks_inventory_and_lengths_without_rereading_weights(
+    graph, monkeypatch, tmp_path
+):
+    root = cache(REF)
+    inv = root / "inventory.json"
+    monkeypatch.setenv("RENDER_INVENTORY_SHA256", digest(inv.read_bytes()))
+
+    def no_hash(*args):
+        pytest.fail("Cold worker read fixed weights twice")
+
+    monkeypatch.setattr(hashlib, "file_digest", no_hash)
+    worker.link_models(root, tmp_path / "models", REF)
+    (root / "diffusion_models" / REF).write_bytes(b"x")
+    with pytest.raises(ValueError, match="incomplete"):
+        worker.link_models(root, tmp_path / "other", REF)
+    inv.write_text("[]")
+    with pytest.raises(ValueError, match="inventory"):
+        worker.link_models(root, tmp_path / "other", REF)
+
+
+def test_bundle_uses_verified_warm_inputs_and_checks_final_bytes(graph, monkeypatch, tmp_path):
+    def header(key):
+        body = json.dumps(
+            {key: dict(data_offsets=[0, 3], shape=[3], dtype="U8"), "__metadata__": {}}
+        ).encode()
+        return len(body).to_bytes(8, "little") + body
+
+    raw = header("old") + b"abc"
+    sha = digest(raw)
+    data = header("new") + b"abc"
+    name = "conceptstudio/" + digest(data) + ".references.safetensors"
+    graph["192"]["inputs"]["item_1"] = "refpack: " + name
+    layout = dict(
+        header=base64.b64encode(header("new")).decode(), parts={"new": dict(digest=sha, key="old")}
+    )
+    asset = dict(
+        layout=layout,
+        sources={sha: dict(sha256=sha, bytes=len(raw), url="https://example.org")},
+        sha256=digest(data),
+    )
+    requests = []
+
+    def fetch(source, dest):
+        requests.append(source)
+        dest.write_bytes(raw)
+
+    monkeypatch.setattr(worker, "fetch", fetch)
+    for run in ("one", "two"):
+        worker.stage_inputs(graph, {name: asset}, tmp_path / run, tmp_path / "cache")
+        assert (tmp_path / run / "models/refpacks/references" / name).read_bytes() == data
+    assert len(requests) == 1
+    layout["header"] = base64.b64encode(header("new").replace(b"U8", b"I8")).decode()
+    with pytest.raises(ValueError, match="tensor"):
+        worker.stage_inputs(graph, {name: asset}, tmp_path / "three", tmp_path / "cache")
+    (tmp_path / "cache" / sha).write_bytes(raw[:-1] + b"X")
+    with pytest.raises(ValueError, match="Digest mismatch"):
+        worker.stage_inputs(graph, {name: asset}, tmp_path / "four", tmp_path / "cache")

@@ -44,7 +44,11 @@ def link_models(cache: Path, models: Path, checkpoint: str) -> None:
     """Resolve the exact mounted snapshot, including on a variant-specific endpoint."""
     if not (cache / "inventory.json").is_file():
         raise ValueError(f"Missing render cache inventory at {cache}. Check the model reference.")
-    for entry in json.loads((cache / "inventory.json").read_text()):
+    inventory = (cache / "inventory.json").read_bytes()
+    pin = os.getenv("RENDER_INVENTORY_SHA256")
+    if pin and hashlib.sha256(inventory).hexdigest() != pin:
+        raise ValueError("Mounted inventory differs from the release.")
+    for entry in json.loads(inventory):
         name = Path(entry["path"])
         if name.is_absolute() or ".." in name.parts or name.suffix != ".safetensors":
             raise ValueError("Invalid model path in cache inventory.")
@@ -53,16 +57,17 @@ def link_models(cache: Path, models: Path, checkpoint: str) -> None:
         source = cache / name
         if not source.is_file() or source.stat().st_size != entry["bytes"]:
             raise ValueError(f"Missing or incomplete cached model {name}.")
-        # Hub snapshots normally point at LFS blobs named by digest. Verify flat copies once
-        # per load when the mount does not supply the content address.
+        # RunPod mounts flat files from an immutable revision. A second full read of these
+        # weights cost 249 s on Blackwell. Trust that mount only with the release inventory.
+        # Still check LFS addresses when present and hash unpinned flat copies.
         blob = source.resolve()
         if blob.parent.name == "blobs" and SHA256.fullmatch(blob.name):
-            digest = blob.name
-        else:
+            if blob.name != entry["sha256"]:
+                raise ValueError(f"Cached model digest mismatch for {name}.")
+        elif not pin or cache != snapshot():
             with source.open("rb") as file:
-                digest = hashlib.file_digest(file, "sha256").hexdigest()
-        if digest != entry["sha256"]:
-            raise ValueError(f"Cached model digest mismatch for {name}.")
+                if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
+                    raise ValueError(f"Cached model digest mismatch for {name}.")
         target = models / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(source)
