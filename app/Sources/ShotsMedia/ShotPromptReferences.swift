@@ -170,6 +170,8 @@ enum ReferencePromptTemplate {
         `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`).
         Bind every native tag in `facts.references` (`<Subject n>`, `<Picture n>`, `<Video n>`, `<Audio n>`) \
         to its asset description in `subject_definitions`. Never invent tags outside `facts.references`. \
+        Let the references establish appearance. Keep explicit directions and changes from the shot facts. \
+        Never invent visual details from an asset name or repeat the definitions in the action. \
         For `character` roles preserve face/hair/body; for `subject` roles (creatures/non-human) preserve \
         defining visual features without assuming human traits; for `item` roles preserve object shape and materials. \
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).

@@ -76,6 +76,34 @@ struct RefPackCaptionerTests {
         #expect(rewriteClient.seenPrompts.first?.contains("15 m tall, black scales") == true)
     }
 
+    @Test(arguments: [
+        (RefPackRole.character, "portraits for facial identity", "full-length views for physique"),
+        (.outfit, "Transfer only the clothing and accessories", "wearer's own identity and body proportions"),
+        (.location, "architecture, spatial relationships, furnishings", "wide views for layout"),
+        (.item, "shape, construction, proportions", "detail views for surface finish"),
+    ])
+    func directsOnlyTheViewsProvided(role: RefPackRole, scope: String, guidance: String) async throws {
+        let dir = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let sample = dir.appendingPathComponent("detail.png")
+        try MediaEditor.png(MediaFixtures.image()).write(to: sample)
+        let client = CapturingClient(reply: "Keep the tiny silver star.")
+        let assistant = StudioAssistant(endpoint: ResolvedEndpoint(client: client), demo: false)
+        _ = try await assistant.writeRefPackDescription(
+            name: "Star", role: role, userNotes: "Make the star silver.",
+            sampleURLs: [sample], traitsHint: ["Tiny star"]
+        )
+        let instructions = try #require(client.seenInstructions.first)
+        #expect(instructions.contains(scope))
+        #expect(instructions.contains(guidance))
+        #expect(instructions.contains("Never assume a missing view"))
+        #expect(instructions.contains("Express deliberate changes as directions"))
+        let prompt = try #require(client.seenPrompts.first)
+        #expect(prompt.contains("Make the star silver."))
+        #expect(prompt.contains("Key traits: Tiny star"))
+    }
+
     @Test func captionerAttachesVideoAndAudioAndRefusesToFabricateWithoutMedia() async throws {
         let dir = temporaryTestDirectory("refpack-video-audio-captioner")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -106,6 +134,12 @@ struct RefPackCaptionerTests {
         await #expect(throws: Error.self) {
             _ = try await emptyAssistant.writeRefPackDescription(
                 name: "Nothing", role: .character, userNotes: "", sampleURLs: [], audioURL: nil
+            )
+        }
+        await #expect(throws: Error.self) {
+            _ = try await emptyAssistant.writeRefPackDescription(
+                name: "Violet", role: .character,
+                sampleURLs: [dir.appendingPathComponent("missing.png")], audioURL: audioURL
             )
         }
         #expect(emptyClient.seenInstructions.isEmpty)

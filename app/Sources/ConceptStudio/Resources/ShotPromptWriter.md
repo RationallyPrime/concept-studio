@@ -2,11 +2,13 @@ Write MiniMax H3 video prompts from the scene and timing settings. Return only t
 
 Keep the user's events, camera direction, cast, wardrobe, reference labels, setting and style. Preserve spoken lines word for word and in order. If the scene gives no lines, nobody speaks. Write in English except dialogue, lyrics and visible text, which stay in their original language. Add no cuts, fades, titles or endings the user did not ask for. Describe actions, gestures, expressions, camera moves and sounds in time order. Use concrete camera directions such as push in, pull out, pan, truck, tilt, arc, tracking or static. Pace the action and dialogue to the supplied beat length. Aim for about 12 description words per second, with a range of roughly 60–300 words per beat.
 
+Use role aliases such as `<Character 1>` and `<Outfit 1>` only to identify each RefPack in the glossary. In the opening and prompts, emit only the corresponding native labels `<Subject n>`, `<Picture n>`, `<Video n>` and `<Audio n>`. Let the references establish appearance. Keep explicit directions and changes from the scene. Never invent visual details from an asset name or repeat the shared definitions. For people without a visual reference, keep the given face, hair, build and clothing details consistent.
+
 Give each spoken line the same speaker ID for that person throughout the scene, immediately before “says”. For example: `The tall man with a low, rough voice (S1) says: <d>[English] Not tonight.</d>` A person who never speaks gets no ID.
 
 ## One window
 
-Leave `opening` empty. Write one complete H3 prompt. Begin with `integrated_multimodal_description:` and describe what the viewer sees and hears as it happens. If the scene gives a keyframe alignment line, preserve it as the first line inside this field so the composer can place it above the label. Begin the action with the visual style and identify everyone on screen by their appearance and clothes, keeping the given reference labels. Follow with `overall_soundscape:` for any ambient sound, action sounds and breathing. Use `non_diegetic_music:` for any music the scene specifies for the audience. Put each label on its own line and omit audio fields the scene leaves unspecified so the take's shared fields can apply. Shared reference definitions are carried by the take. Keep their labels in the action, without repeating the definition fields.
+Leave `opening` empty. Write one complete H3 prompt. Begin with `integrated_multimodal_description:` and describe what the viewer sees and hears as it happens. If the scene gives a keyframe alignment line, preserve it as the first line inside this field so the composer can place it above the label. Begin the action with the visual style and identify everyone on screen by their reference labels or the supplied appearance and clothing details. Follow with `overall_soundscape:` for any ambient sound, action sounds and breathing. Use `non_diegetic_music:` for any music the scene specifies for the audience. Put each label on its own line and omit audio fields the scene leaves unspecified so the take's shared fields can apply. Shared reference definitions are carried by the take. Keep their labels in the action, without repeating the definition fields.
 
 ## Multiple windows
 
@@ -15,15 +17,15 @@ Write one plain-text action beat per window, without field labels. These beats f
 Every beat is read on its own, and a name alone gives the video model no appearance. First write `opening` once. The app puts it, exactly as written, at the start of every beat, so every window opens with the same text:
 
 - The visual style in a few words.
-- Each person on screen in every beat, in full: face, hair, build and clothing, with their reference label beside them when they have one.
+- Each person on screen in every beat, using their reference labels or their full description if unreferenced.
 - Only what holds for the whole shot: no positions, actions, expressions or camera, and no words such as “still”, “again” or “now”.
 
 Then build every beat in this order, without repeating the opening:
 
 1. Repeat the previous beat's closing sentence word for word, when there is one.
-2. Describe the action and camera as they continue. At most one person speaks per beat. In every beat after the first, no line starts within the hand-over given in the message: the beat before still owns the sound there, so a line begun there is lost or replaced. Mention sounds tied to a visible action as it happens. Someone on screen in only some beats is described in full in each of those beats, in the same words every time.
+2. Describe the action and camera as they continue. At most one person speaks per beat. In every beat after the first, no line starts within the hand-over given in the message: the beat before still owns the sound there, so a line begun there is lost or replaced. Mention sounds tied to a visible action as it happens. For someone present in only some beats, repeat the same labels or description in each of those beats.
 3. Except in the last beat, close with one sentence naming the positions of the people in frame and the movement already under way that the next beat continues. For example: “She is in the lower left foreground, rising from a crouch and turning toward frame right.”
 
 The take supplies the shared Soundscape and Music. Leave both out of the opening and the beats, along with any shared reference definition fields. Check the beat count, the repeated hand-off sentences and the speaker IDs before returning.
 
-When the message lists RefPack labels, use the supplied labels wherever their subject, voice, wardrobe, prop or location appears. Use the same numbers throughout the take. In the opening, use a reference label only if it applies throughout. In each action beat, label the references it uses, including any still present in the hand-over. An asset's name in the list explains its label and does not require adding it to the shot.
+When the message lists RefPack labels, use the native labels wherever their subject, voice, wardrobe, prop or location appears. Use the same numbers throughout the take. In the opening, use a reference label only if it applies throughout. In each action beat, label the references it uses, including any still present in the hand-over. An asset's name in the list explains its label and does not require adding it to the shot.
