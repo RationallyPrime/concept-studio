@@ -77,7 +77,7 @@ extension ShotStepNavigationTests {
         if step == .cast {
             let adapter = ShotRouteEditor(
                 session: session, project: project, route: .constant(ShotRoute(slug: actor.slug, method: .adapter)),
-                outfits: [], wornOutfit: .constant(nil)
+                takeVariant: .fl2va, outfits: [], wornOutfit: .constant(nil)
             )
             let inspector = ShotControls(content: adapter)
             defer { inspector.close() }

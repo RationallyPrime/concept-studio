@@ -71,7 +71,8 @@ enum ProjectReferenceLibrary {
     }
 
     static func importBuild(
-        _ source: ReferenceAssetRecord, from sourceProject: URL, as slug: String, into project: URL
+        _ source: ReferenceAssetRecord, from sourceProject: URL, as slug: String, into project: URL,
+        asAdditionalBuild: Bool = false
     ) throws {
         guard ReferenceAssetSlug.isValid(slug), !ReferenceAssetSlug.reservedFolderNames.contains(slug.lowercased())
         else { throw StudioError.message("Choose a different reference name.") }
@@ -90,7 +91,7 @@ enum ProjectReferenceLibrary {
                 try ProjectReferenceSources.save(sources, buildID: buildID, replacing: true, in: project)
                 return
             }
-            guard current.slug == slug, canUpdate(current, from: source) else {
+            guard current.slug == slug, asAdditionalBuild || canUpdate(current, from: source) else {
                 throw StudioError.message("This project already contains this build or a newer one.")
             }
         }

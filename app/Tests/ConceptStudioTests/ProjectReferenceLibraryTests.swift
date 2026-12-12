@@ -115,7 +115,7 @@ struct ProjectReferenceLibraryTests {
         try session.production?.storeAsset(edited)
         let built = try #require(ProjectReferenceLibrary.records(in: production.directory).first)
         #expect(built.description == "Character reference showing Violet.")
-        #expect(session.production?.refPackDescription(for: edited, record: built)
+        #expect(session.production?.assets.first { $0.id == edited.id }?.description
             == "Updated RefPack description on asset.")
 
         // Queued/recovered builds also sync to ProductionAsset when untouched since submission,

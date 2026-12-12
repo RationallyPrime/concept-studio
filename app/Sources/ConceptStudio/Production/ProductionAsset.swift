@@ -13,6 +13,12 @@ struct ProductionAsset: Identifiable, Codable, Equatable, Sendable {
     /// when it is the user's own notes, which a build sends to the captioner to rewrite.
     var descriptionByCaptioner: Bool?
     var adapterID: UUID?
+    var importedAdapters: [HubImportedAdapter]?
+
+    var hubAdapters: [HubImportedAdapter] {
+        importedAdapters ?? []
+    }
+
     var pictures: [ProductionPicture] = []
 
     var id: UUID {
@@ -281,7 +287,8 @@ extension ProductionProject {
             role: source.role,
             description: source.description,
             descriptionByCaptioner: source.descriptionByCaptioner,
-            adapterID: source.adapterID
+            adapterID: source.adapterID,
+            importedAdapters: source.importedAdapters
         )
         let destinationAccess = directory.startAccessingSecurityScopedResource()
         defer { if destinationAccess { directory.stopAccessingSecurityScopedResource() } }
@@ -299,6 +306,20 @@ extension ProductionProject {
                     assetID: copy.id,
                     written: &written
                 ))
+            }
+            for adapter in source.hubAdapters {
+                if let existing = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory) {
+                    guard try RunArtifacts.sha256(of: existing) == adapter.source.sha256 else {
+                        throw StudioError.message("Restore the imported adapter in this project.")
+                    }
+                    continue
+                }
+                guard let file = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: original)
+                else {
+                    throw StudioError.message("Restore the imported adapter in the source project.")
+                }
+                try adapter.install(file, into: directory)
+                written.append(adapter.folder(in: directory))
             }
             if let build {
                 try ProjectReferenceLibrary.importBuild(build, from: original, as: slug, into: directory)

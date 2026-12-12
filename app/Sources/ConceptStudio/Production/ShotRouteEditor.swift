@@ -24,6 +24,7 @@ struct ShotRouteEditor: View {
     let session: StudioSession
     let project: ProductionProject
     @Binding var route: ShotRoute
+    let takeVariant: H3VideoVariant
     let outfits: [ProductionAsset]
     @Binding var wornOutfit: String?
     @State private var checkpoints: [String: [String]] = [:]
@@ -73,9 +74,12 @@ struct ShotRouteEditor: View {
                 } else if route.strength != 1 {
                     route = route.selectingMethod(.refpack)
                 }
-            } else if route.method == .adapter, let id = asset?.adapterID,
-                      let folder = try? session.adapterLibrary.resolve(id) {
-                checkpoints = ShotPlan.checkpoints(in: folder)
+            } else if route.method == .adapter {
+                if let id = asset?.adapterID, let folder = try? session.adapterLibrary.resolve(id) {
+                    checkpoints = ShotPlan.checkpoints(in: folder)
+                } else if route.importedAdapterID == nil {
+                    route.importedAdapterID = asset?.hubAdapters.last?.id
+                }
             }
         }
     }
@@ -92,6 +96,29 @@ struct ShotRouteEditor: View {
     }
 
     @ViewBuilder private var adapterSettings: some View {
+        if let adapters = asset?.hubAdapters, !adapters.isEmpty {
+            field("Adapter", help: ShotStepHelp.adapter, selection: $route.importedAdapterID) {
+                Text(asset?.adapterID == nil ? "Choose an imported adapter" : "Retrieved training checkpoint")
+                    .tag(nil as UUID?)
+                ForEach(adapters) { adapter in
+                    Text("\(adapter.name) · \(adapter.variant.title) · \(adapter.source.commit.prefix(7))")
+                        .tag(Optional(adapter.id))
+                }
+                if let id = route.importedAdapterID, !adapters.contains(where: { $0.id == id }) {
+                    Text("Imported adapter missing").tag(Optional(id)).disabled(true)
+                }
+            }
+        }
+        if route.importedAdapterID == nil, asset?.hubAdapters.isEmpty != false || asset?.adapterID != nil {
+            trainingCheckpointSettings
+        }
+        if let warning = project.adapterVariantWarning(for: route, takeVariant: takeVariant) {
+            StudioNotice(warning, symbol: "exclamationmark.triangle")
+        }
+        if session.advancedUser { strength }
+    }
+
+    @ViewBuilder private var trainingCheckpointSettings: some View {
         field("Run", help: ShotStepHelp.adapter, selection: Binding(get: { route.runID }, set: { run in
             var updated = route
             updated.runID = run
@@ -117,7 +144,6 @@ struct ShotRouteEditor: View {
                 Text(unique ? title : "\(title) (\(index + 1))").tag(Optional(weights[index]))
             }
         }
-        if session.advancedUser { strength }
         if let adapter = asset?.adapterID {
             Button("Open training run") { session.openAdapter(adapter) }.buttonStyle(.link)
         }
@@ -147,7 +173,10 @@ struct ShotRouteEditor: View {
                 }
                 ForEach(builds, id: \.buildDirectory) { record in
                     let id = record.buildDirectory.lastPathComponent
-                    Text("\(id) (\(record.totalTokensRefPack) tok)").tag(Optional(id))
+                    let label = record.receipt.hubSources?.first.map {
+                        "\(($0.path as NSString).lastPathComponent) · \($0.commit.prefix(7))"
+                    } ?? id
+                    Text("\(label) (\(record.totalTokensRefPack) tok)").tag(Optional(id))
                 }
             }
         }

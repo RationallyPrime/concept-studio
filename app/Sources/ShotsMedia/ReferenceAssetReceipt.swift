@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 
 /// One emitted `.safetensors` artifact inside a `receipt.json` v1 file.
@@ -104,6 +105,7 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
     public var artifacts: [ReferenceAssetArtifact]
     public var warnings: [String]
     public var createdAt: String?
+    public var hubSources: [HubArtifactOrigin]?
 
     public init(
         schemaVersion: Int = ReferenceAssetReceipt.supportedSchemaVersion,
@@ -120,7 +122,8 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         previewPath: String? = nil,
         artifacts: [ReferenceAssetArtifact] = [],
         warnings: [String] = [],
-        createdAt: String? = nil
+        createdAt: String? = nil,
+        hubSources: [HubArtifactOrigin]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.slug = slug
@@ -137,6 +140,7 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         self.artifacts = artifacts
         self.warnings = warnings
         self.createdAt = createdAt
+        self.hubSources = hubSources
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -149,6 +153,7 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         case visualTokensRefMod = "visual_tokens_refmod"
         case audioTokens = "audio_tokens"
         case createdAt = "created_at"
+        case hubSources = "hub_sources"
     }
 
     public init(from decoder: Decoder) throws {
@@ -168,5 +173,6 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         artifacts = try c.decodeIfPresent([ReferenceAssetArtifact].self, forKey: .artifacts) ?? []
         warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        hubSources = try c.decodeIfPresent([HubArtifactOrigin].self, forKey: .hubSources)
     }
 }

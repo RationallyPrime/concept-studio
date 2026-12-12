@@ -117,8 +117,8 @@ enum ReferenceAssetSafetensors {
     ) -> [SceneBundleEntryInput] {
         var result: [SceneBundleEntryInput] = []
         for asset in assets {
-            let override = descriptions[asset.slug]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let description = override.isEmpty ? asset.receipt.description : override
+            let description = (descriptions[asset.slug] ?? asset.receipt.description)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             if let visualURL = asset.artifactURL(for: .refpackVisual) {
                 let digest = asset.artifact(for: .refpackVisual)?.sha256.trimmingCharacters(in: .whitespacesAndNewlines)
                 result.append(SceneBundleEntryInput(
