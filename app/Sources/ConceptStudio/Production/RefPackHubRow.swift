@@ -44,5 +44,6 @@ struct RefPackHubRow: View {
             }
         }
         .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        .task { if !session.demoMode, !session.huggingFace.isConnected { await session.huggingFace.load() } }
     }
 }

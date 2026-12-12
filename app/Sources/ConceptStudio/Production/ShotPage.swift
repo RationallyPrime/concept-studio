@@ -131,7 +131,10 @@ struct ShotPage: View {
             }
             status
         }
-        .sheet(isPresented: $reviewingServerless) { serverlessSheet.onDisappear { readToken = "" } }
+        .sheet(isPresented: $reviewingServerless) {
+            serverlessSheet.onDisappear { readToken = "" }
+                .task { if !session.demoMode, !session.huggingFace.isConnected { await session.huggingFace.load() } }
+        }
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)
         .modifier(TakeChoiceModifier(

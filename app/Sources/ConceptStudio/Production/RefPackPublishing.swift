@@ -150,6 +150,8 @@ extension ProductionProject {
 
 extension StudioSession {
     func publishRefPacks(_ records: [ReferenceAssetRecord]) async throws -> [HubArtifactOrigin] {
+        // Only the Settings page loads the sign-in; a render straight after launch has not seen it yet.
+        if !demoMode, !huggingFace.isConnected { await huggingFace.load() }
         guard !demoMode, huggingFace.isConnected, let owner = huggingFace.username else {
             throw StudioError.message("Sign in to Hugging Face in Settings so the RefPacks can be uploaded.")
         }
