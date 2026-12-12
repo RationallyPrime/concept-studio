@@ -4,97 +4,208 @@ import Foundation
 import ShotsMedia
 import Testing
 
-@Suite("RefPack publishing")
-struct RefPackPublishingTests {
-    private final class Hub: HTTPTransport, @unchecked Sendable {
-        private let lock = NSLock()
-        private var seen: [String] = []
-        private var puts = 0
-        var isPrivate = true
+/// A Hub that remembers what it holds, for both the publishing client and the worker's read token.
+final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var files: [String: (oid: String, size: Int)] = [:]
+    private var commits = 0
+    private var puts = 0
+    private var open = false
+    private var readable = true
 
-        var requests: [String] {
-            lock.withLock { seen }
-        }
-
-        var uploads: Int {
-            lock.withLock { puts }
-        }
-
-        func send(_ request: URLRequest) async throws -> HTTPResponse {
-            let path = request.url?.path ?? ""
-            lock.withLock { seen.append("\(request.httpMethod ?? "GET") \(path)") }
-            func json(_ value: Any) throws -> HTTPResponse {
-                try HTTPResponse(status: 200, body: JSONSerialization.data(withJSONObject: value))
-            }
-            let body = (request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any]
-            if path.hasSuffix("/preupload/main") {
-                let files = (body?["files"] as? [[String: Any]] ?? []).map {
-                    ["path": $0["path"] ?? "", "uploadMode": "lfs"]
-                }
-                return try json(["files": files])
-            }
-            if path.hasSuffix("/info/lfs/objects/batch") {
-                let objects = (body?["objects"] as? [[String: Any]] ?? []).map {
-                    ["oid": $0["oid"] ?? "", "actions": ["upload": ["href": "https://cdn.example/\($0["oid"] ?? "")"]]]
-                }
-                return try json(["objects": objects])
-            }
-            if request.httpMethod == "PUT" {
-                lock.withLock { puts += 1 }
-                return HTTPResponse(status: 200)
-            }
-            if path.contains("/commit/") {
-                return try json([
-                    "commitOid": String(repeating: "c", count: 40), "commitUrl": "https://huggingface.co/commit",
-                ])
-            }
-            return try json(["private": isPrivate])
-        }
+    var uploads: Int {
+        lock.withLock { puts }
     }
 
-    @Test func publishesPendingFilesOnceAndPinsThemOnTheReceipt() async throws {
+    var commitCount: Int {
+        lock.withLock { commits }
+    }
+
+    var head: String {
+        lock.withLock { String(format: "%040x", commits + 1) }
+    }
+
+    func makePublic() {
+        lock.withLock { open = true }
+    }
+
+    func revokeRead() {
+        lock.withLock { readable = false }
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        let path = request.url?.path ?? ""
+        let method = request.httpMethod ?? "GET"
+        func json(_ value: Any) throws -> HTTPResponse {
+            try HTTPResponse(status: 200, body: JSONSerialization.data(withJSONObject: value))
+        }
+        let body = request.httpBody ?? Data()
+        let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        if method == "PUT" {
+            lock.withLock { puts += 1 }
+            return HTTPResponse(status: 200)
+        }
+        if method == "HEAD" { return HTTPResponse(status: 200) }
+        if path.hasSuffix("/preupload/main") {
+            return try json(["files": (object?["files"] as? [[String: Any]] ?? []).map {
+                ["path": $0["path"] ?? "", "uploadMode": "lfs"]
+            }])
+        }
+        if path.hasSuffix("/info/lfs/objects/batch") {
+            let held = lock.withLock { Set(files.values.map(\.oid)) }
+            return try json(["objects": (object?["objects"] as? [[String: Any]] ?? []).map { item in
+                let oid = item["oid"] as? String ?? ""
+                return held.contains(oid) ? ["oid": oid]
+                    : ["oid": oid, "actions": ["upload": ["href": "https://cdn.example/\(oid)"]]]
+            }])
+        }
+        if path.contains("/commit/") {
+            let lines = (String(bytes: body, encoding: .utf8) ?? "").split(separator: "\n")
+            lock.withLock {
+                for line in lines {
+                    guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                          row["key"] as? String == "lfsFile", let value = row["value"] as? [String: Any],
+                          let file = value["path"] as? String, let oid = value["oid"] as? String else { continue }
+                    files[file] = (oid, value["size"] as? Int ?? 0)
+                }
+                commits += 1
+            }
+            return try json(["commitOid": head, "commitUrl": "https://huggingface.co/commit"])
+        }
+        let held = lock.withLock { files }
+        if path.contains("/tree/") {
+            return try json(held.map { [
+                "type": "file",
+                "path": $0.key,
+                "oid": "blob",
+                "lfs": ["oid": $0.value.oid, "size": $0.value.size],
+            ] })
+        }
+        if path.contains("/revision/") {
+            guard lock.withLock({ readable }) else { return HTTPResponse(status: 404) }
+            return try json(["sha": head, "siblings": held.map {
+                ["rfilename": $0.key, "size": $0.value.size, "lfs": ["sha256": $0.value.oid]]
+            }])
+        }
+        return try json(["private": !lock.withLock { open }])
+    }
+}
+
+@MainActor @Suite("RefPack publishing")
+struct RefPackPublishingTests {
+    private let hub = RefPackTestHub()
+
+    private var client: HubClient {
+        HubClient(token: "write", transport: hub)
+    }
+
+    private func publish(_ records: [ReferenceAssetRecord]) async throws -> [HubArtifactOrigin] {
+        try await RefPackPublishing.publish(records, owner: "artist", client: client)
+    }
+
+    /// A person with a voice and an outfit, bound to one five-second shot.
+    private func fitting(
+        at root: URL
+    ) async throws -> (project: ProductionProject, freeze: () async throws -> TakeRecord) {
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Fitting")
+        var routes: [ShotRoute] = []
+        for (index, role) in [ReferenceAssetRole.character, .outfit].enumerated() {
+            let asset = project.newAsset(name: index == 0 ? "Ava" : "Suit", role: role)
+            try project.storeAsset(asset)
+            _ = try writeTestRefPackBuild(
+                in: root, slug: asset.slug, name: asset.name, role: role, buildID: "v1",
+                includeAudio: index == 0, seedByte: UInt8(index + 1), latentEdge: 32
+            )
+            routes.append(ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1"))
+        }
+        var plan = ShotPlan(writtenShot: "Someone tries the suit on.", routes: routes, requestedSeconds: 5)
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
+        let (frozenProject, frozenPlan) = (project, plan)
+        return (project, {
+            try await frozenProject.freezeTake(
+                scene: scene, shot: scene.shots[0], plan: frozenPlan, catalog: .bundled(),
+                adapterFolder: { _ in throw CancellationError() }
+            )
+        })
+    }
+
+    @Test func aPersonAndAnOutfitUploadOnceAndEveryLaterTakeReusesThem() async throws {
         let root = temporaryTestDirectory("refpack-publish")
         defer { try? FileManager.default.removeItem(at: root) }
-        let project = try ProductionProject.create(at: root)
-        let built = try writeTestRefPackBuild(
-            in: root, slug: "room", name: "Room", role: .location, includeAudio: true
-        )
-        let pending = RefPackPublishing.pending(built)
-        #expect(pending.map(\.path) == ["room/build-1.visual.safetensors", "room/build-1.audio.safetensors"])
-        #expect(project.refPackBuilds(holding: [pending[0].sha256]).map(\.slug) == ["room"])
+        let (project, freeze) = try await fitting(at: root)
+        let frozen = try await freeze()
+        let worker = RenderHub(token: "read", transport: hub)
+        var publications = 0
+        var first = frozen
+        let pins = try await worker.pin(&first, in: project, repositories: []) {
+            publications += 1
+            return try await publish($0)
+        }
+        // Ava's pictures, Ava's voice and the suit: one upload each, one commit.
+        #expect(hub.uploads == 3 && hub.commitCount == 1 && publications == 1)
+        #expect(Set(pins.keys) == frozen.requiredHubDigests)
+        #expect(pins.values.allSatisfy { $0.url.contains("artist/conceptstudio-refpacks/resolve/\(hub.head)/") })
 
-        let hub = Hub()
-        let client = HubClient(token: "fixture", transport: hub)
-        let origins = try await RefPackPublishing.publish([built, built], owner: "artist", client: client)
-        #expect(origins.map(\.sha256) == pending.map(\.sha256))
-        #expect(origins.allSatisfy {
-            $0.kind == .dataset && $0.repo == "artist/conceptstudio-refpacks"
-                && $0.commit == String(repeating: "c", count: 40)
-        })
-        #expect(hub.uploads == 2)
-        #expect(hub.requests.first == "POST /api/repos/create")
+        let ava = try #require(project.refPackBuilds(slug: "ava").first)
+        #expect(RefPackPublishing.pending(ava).isEmpty && ava.receipt.hubSources?.count == 2)
+        // A stills-only renderer asks for the pictures and never receives the voice.
+        let pictures = try #require(ava.publishedOrigin(.refpackVisual))
+        #expect(pictures.path == "ava/v1.visual.safetensors")
+        #expect(pictures.sha256 != ava.publishedOrigin(.refpackAudio)?.sha256)
 
-        let saved = try #require(project.refPackBuilds(slug: "room").first)
-        #expect(saved.receipt.hubSources == origins)
-        #expect(saved.receipt.artifacts == built.receipt.artifacts)
-        #expect(RefPackPublishing.pending(saved).isEmpty)
-        #expect(project.refPackBuilds(holding: [pending[0].sha256]).isEmpty)
-        #expect(try await RefPackPublishing.publish([saved], owner: "artist", client: client).isEmpty)
-        #expect(hub.uploads == 2)
+        // The take frozen before publication and a take frozen after it both reuse the pins.
+        for var later in try await [frozen, freeze()] {
+            let again = try await worker.pin(&later, in: project, repositories: []) { _ in
+                publications += 1
+                return []
+            }
+            #expect(again == pins)
+        }
+        #expect(hub.uploads == 3 && hub.commitCount == 1 && publications == 1)
     }
 
-    @Test func refusesAPublicRepoBeforeUploading() async throws {
+    @Test func aCopiedProjectPinsBytesAlreadyOnTheHubWithoutUploading() async throws {
+        let root = temporaryTestDirectory("refpack-publish-original")
+        let copy = temporaryTestDirectory("refpack-publish-copy")
+        defer { [root, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let original = try writeTestRefPackBuild(in: root, slug: "room", name: "Room", role: .location)
+        let published = try await publish([original])
+        // The same build in another folder has no recorded origin.
+        let moved = try writeTestRefPackBuild(in: copy, slug: "room", name: "Room", role: .location)
+        #expect(RefPackPublishing.pending(moved).count == 1)
+        let reused = try await publish([moved])
+        #expect(reused.map(\.path) == published.map(\.path) && reused.map(\.sha256) == published.map(\.sha256))
+        #expect(hub.uploads == 1 && hub.commitCount == 1)
+    }
+
+    @Test func aPublicRepoIsRefusedBeforeAnyUpload() async throws {
         let root = temporaryTestDirectory("refpack-publish-public")
         defer { try? FileManager.default.removeItem(at: root) }
         let built = try writeTestRefPackBuild(in: root, slug: "room", name: "Room", role: .location)
-        let hub = Hub()
-        hub.isPrivate = false
-        await #expect(throws: StudioError.self) {
-            try await RefPackPublishing.publish(
-                [built], owner: "artist", client: HubClient(token: "fixture", transport: hub)
-            )
+        hub.makePublic()
+        await #expect(throws: StudioError.self) { try await publish([built]) }
+        #expect(hub.uploads == 0 && RefPackPublishing.pending(built).count == 1)
+    }
+
+    @Test func aSourceTheReadTokenCannotReachStopsBeforeUploadOrRental() async throws {
+        let root = temporaryTestDirectory("refpack-publish-unreadable")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, freeze) = try await fitting(at: root)
+        let frozen = try await freeze()
+        _ = try await publish(["ava", "suit"].compactMap { project.refPackBuilds(slug: $0).first })
+        hub.revokeRead()
+        var take = frozen
+        var publications = 0
+        do {
+            _ = try await RenderHub(token: "read", transport: hub).pin(&take, in: project, repositories: []) { _ in
+                publications += 1
+                return []
+            }
+            Issue.record("An unreadable source must stop the render.")
+        } catch {
+            #expect(StudioSession.describe(error).contains("cannot read artist/conceptstudio-refpacks"))
         }
-        #expect(hub.uploads == 0)
-        #expect(RefPackPublishing.pending(built).count == 1)
+        #expect(publications == 0 && hub.uploads == 3 && hub.commitCount == 1)
     }
 }

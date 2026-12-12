@@ -516,8 +516,8 @@ private extension ShotPage {
                     + "in Settings.\n"
                     + "2. Access to the gated render model for that token’s account. Request it on the model "
                     + "page (link below).\n"
-                    + "3. Every adapter and RefPack this shot uses already on the Hub, in a repo the token "
-                    + "can read."
+                    + "3. Every adapter this shot uses on the Hub, in a repo the token can read. RefPacks built "
+                    + "here are uploaded for you when the worker cannot find them."
             )
             .fixedSize(horizontal: false, vertical: true)
             if let draft {
@@ -526,15 +526,17 @@ private extension ShotPage {
                     let bytes = pending.flatMap(RefPackPublishing.pending).reduce(0) { $0 + $1.bytes }
                     let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
                     let owner = session.huggingFace.username
+                    let names = pending.map(\.name).joined(separator: ", ")
                     Label(
-                        "\(pending.count) RefPack\(pending.count == 1 ? " is" : "s are") only on this Mac (\(size)). "
-                            + "Any the worker cannot find in your repos upload first to your private repo "
-                            + "\(owner ?? "your-name")/\(RefPackPublishing.repoName). "
+                        "Only on this Mac: \(names) (\(size)). Any the worker cannot find in your repos upload "
+                            + "first to your private repo \(owner ?? "your-name")/\(RefPackPublishing.repoName). "
+                            + "A RefPack holds recognisable pictures of what it shows. "
                             + (owner == nil
                                 ? "Sign in to Hugging Face in Settings to allow that."
                                 : "A fine-grained read token needs that repo added."),
                         systemImage: "arrow.up.circle"
                     )
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
                 ForEach(draft.routes) { route in

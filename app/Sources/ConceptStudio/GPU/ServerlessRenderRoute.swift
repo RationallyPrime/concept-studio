@@ -122,7 +122,15 @@ struct RenderHub {
                 url.append(path: "revision/\(pieces[1])")
             }
             url.append(queryItems: [URLQueryItem(name: "blobs", value: "true")])
-            let info = try await JSONValue(parsing: request(url)).objectValue
+            let info: JSONObject?
+            do {
+                info = try await JSONValue(parsing: request(url)).objectValue
+            } catch is StudioError {
+                throw StudioError.message(
+                    "The read token cannot read \(id.id). Give it read access to that repo on Hugging Face, "
+                        + "then render again. Nothing was uploaded or rented."
+                )
+            }
             guard let revision = info?["sha"]?.stringValue, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil,
                   let rows = info?["siblings"]?.arrayValue else {
                 throw StudioError.message("Could not pin the Hub revision for \(id.id).")

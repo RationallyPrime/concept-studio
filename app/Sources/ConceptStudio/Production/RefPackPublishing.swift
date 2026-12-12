@@ -54,15 +54,23 @@ enum RefPackPublishing {
         } catch is ConfigurationError {
             throw StudioError.message("\(repo.id) is public. Make it private on Hugging Face, then publish again.")
         }
-        let commit = try await client.commit(
-            repo: repo, operations: builds.flatMap(\.1).map { .addFile(path: $0.path, url: $0.url) },
+        // Bytes already in the repo (a copied project, an earlier upload) are pinned where they are.
+        let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
+        let stored = try await client.listFiles(repo: repo, revision: head).filter(\.isLFS)
+        let present = Dictionary(stored.map { ($0.oid, $0.path) }, uniquingKeysWith: { first, _ in first })
+        let missing = builds.flatMap(\.1).filter { present[$0.sha256] == nil }
+        var seenPaths = Set<String>()
+        let uploads = missing.filter { seenPaths.insert($0.path).inserted }
+        let commit = uploads.isEmpty ? head : try await client.commit(
+            repo: repo, operations: uploads.map { .addFile(path: $0.path, url: $0.url) },
             message: "Publish RefPacks from Concept Studio", onProgress: onProgress
-        )
+        ).commitOID
         var published: [HubArtifactOrigin] = []
         for (record, files) in builds {
             let origins = files.map {
                 HubArtifactOrigin(
-                    kind: .dataset, repo: repo.id, commit: commit.commitOID, path: $0.path, sha256: $0.sha256
+                    kind: .dataset, repo: repo.id, commit: commit, path: present[$0.sha256] ?? $0.path,
+                    sha256: $0.sha256
                 )
             }
             try save(origins, on: record)
@@ -87,11 +95,50 @@ enum RefPackPublishing {
     }
 }
 
+extension ReferenceAssetRecord {
+    /// Where one artifact of this build lives on the Hub. A stills-only renderer asks for the
+    /// visual file alone, so companion audio never travels with it.
+    func publishedOrigin(_ kind: ShotsMedia.ReferenceAssetArtifact.Kind) -> HubArtifactOrigin? {
+        guard let digest = artifact(for: kind)?.sha256.lowercased(), !digest.isEmpty else { return nil }
+        return receipt.hubSources?.last { $0.sha256 == digest }
+    }
+}
+
+@MainActor
+extension RenderHub {
+    /// Pin every frozen file on the Hub. A source the read token cannot reach stops here, before
+    /// any upload or rental. Only RefPack files that no readable repo holds are published.
+    func pin(
+        _ take: inout TakeRecord, in project: ProductionProject, repositories: [String],
+        publish: @MainActor ([ReferenceAssetRecord]) async throws -> [HubArtifactOrigin]
+    ) async throws -> [String: RenderHubFile] {
+        let digests = take.requiredHubDigests
+        let known = repositories + take.inputs.compactMap(\.publishedRepo)
+        var origins = take.inputs.flatMap { $0.hubSources ?? [] }
+        // A build published after this take was frozen is already pinned on its receipt.
+        origins += project.refPackOrigins(holding: digests.subtracting(origins.map(\.sha256)))
+        let pins = try await resolve(digests, repositories: known, origins: origins, allowMissing: true)
+        guard pins.count < digests.count else { return pins }
+        let local = project.refPackBuilds(holding: digests.subtracting(pins.keys))
+        let added = local.isEmpty ? [] : try await publish(local)
+        origins += added
+        for index in take.inputs.indices where take.inputs[index].role == "refpack" && !added.isEmpty {
+            take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
+        }
+        return try await resolve(digests, repositories: known, origins: origins)
+    }
+}
+
 extension ProductionProject {
     /// Builds in this production whose RefPack files a serverless take would have to upload.
     func refPacksPendingPublication(for routes: [ShotRoute]) -> [ReferenceAssetRecord] {
         ((try? resolvedRefPackSelection(for: routes))?.records ?? [])
             .filter { !RefPackPublishing.pending($0).isEmpty }
+    }
+
+    func refPackOrigins(holding digests: Set<String>) -> [HubArtifactOrigin] {
+        ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: directory))
+            .flatMap { $0.receipt.hubSources ?? [] }.filter { digests.contains($0.sha256) }
     }
 
     func refPackBuilds(holding digests: Set<String>) -> [ReferenceAssetRecord] {
