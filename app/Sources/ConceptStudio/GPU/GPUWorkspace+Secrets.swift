@@ -202,8 +202,9 @@ extension GPUWorkspace {
     func checkModelDownloadsWithoutHubToken() throws {
         if let row = gatedModelWithoutHubToken {
             throw StudioError.message("\(row.shortName) needs your Hugging Face account to download. "
-                + "Sign in with Hugging Face in Settings, then remove this cloud GPU and rent a Secure Cloud "
-                + "GPU to train it.")
+                + "Sign in with Hugging Face in Settings, accept the licence on the model page, then remove "
+                + "this cloud GPU and rent a Secure Cloud GPU to train it. Models that are not gated need no "
+                + "account.")
         }
         guard hubTokenKeptOffCloudGPU, let row = exactModelRow, row.source.gated else { return }
         throw StudioError.message("\(row.shortName) needs your Hugging Face account to download, and this "

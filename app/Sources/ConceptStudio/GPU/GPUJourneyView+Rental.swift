@@ -41,6 +41,13 @@ extension GPUJourneyView {
                 if !workspace.hasProvider, !workspace.demoMode {
                     RunPodAccountPrompt()
                 }
+                if let gated = workspace.gatedModelWithoutHubToken {
+                    Text("\(gated.shortName) is a gated model. To train it, sign in with Hugging Face below and "
+                        + "accept its licence on the model’s Hugging Face page with the same account. "
+                        + "Models that are not gated train without a Hugging Face account.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if workspace.gatedModelWithoutHubToken != nil || session.huggingFace.status.needsSignIn {
                     HuggingFaceAccountView(session: session)
                 }

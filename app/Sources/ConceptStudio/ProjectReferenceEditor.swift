@@ -266,6 +266,9 @@ struct ProjectReferenceEditor: View {
                 Text(summary)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
+            if !building, let missing = missingInput {
+                Text(missing).font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
             if let asset, asset.hasRefPack { hubRow(asset) }
             HStack {
                 Button(building && asset == nil ? "Cancel Build" : "Close") {
@@ -285,43 +288,19 @@ struct ProjectReferenceEditor: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(building || draftingText || session.busy
                     || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || media.isEmpty || needsCompanionAudio
-                    || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    || missingInput != nil)
             }
         }
         .padding(16)
         .instantPrintGround()
     }
 
-    /// Serverless renders upload a missing RefPack themselves. This is the same upload, ahead of time.
-    private func hubRow(_ asset: ReferenceAssetRecord) -> some View {
-        let repo = publishedRepo ?? (RefPackPublishing.pending(asset).isEmpty
-            ? asset.receipt.hubSources?.last?.repo : nil)
-        return HStack {
-            if publishing {
-                ProgressView().controlSize(.small)
-                Text("Uploading to your private Hub repo…")
-            } else if let repo {
-                Label("On the Hub · \(repo)", systemImage: "checkmark.circle")
-            } else {
-                Label("Only on this Mac", systemImage: "internaldrive")
-                Button("Publish to Hub") {
-                    publishing = true
-                    errorText = ""
-                    Task {
-                        do {
-                            publishedRepo = try await session.publishRefPacks([asset]).last?.repo
-                        } catch {
-                            errorText = StudioSession.describe(error)
-                        }
-                        publishing = false
-                    }
-                }
-                .disabled(building || session.busy || session.demoMode)
-                .help("Uploads this RefPack to a private repo on your Hugging Face account for serverless renders.")
-            }
-        }
-        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+    /// What the form still lacks before its main button can run, in the order the form asks for it.
+    private var missingInput: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Give the RefPack a name." }
+        if media.isEmpty { return "Choose source media." }
+        if needsCompanionAudio { return "Choose the companion audio source clip." }
+        return nil
     }
 
     private var needsCompanionAudio: Bool {
@@ -427,5 +406,38 @@ struct ProjectReferenceEditor: View {
             try? FileManager.default.removeItem(at: url)
         }
         ownedTrimmedTempURLs.removeAll()
+    }
+}
+
+private extension ProjectReferenceEditor {
+    /// Serverless renders upload a missing RefPack themselves. This is the same upload, ahead of time.
+    func hubRow(_ asset: ReferenceAssetRecord) -> some View {
+        let repo = publishedRepo ?? (RefPackPublishing.pending(asset).isEmpty
+            ? asset.receipt.hubSources?.last?.repo : nil)
+        return HStack {
+            if publishing {
+                ProgressView().controlSize(.small)
+                Text("Uploading to your private Hub repo…")
+            } else if let repo {
+                Label("On the Hub · \(repo)", systemImage: "checkmark.circle")
+            } else {
+                Label("Only on this Mac", systemImage: "internaldrive")
+                Button("Publish to Hub") {
+                    publishing = true
+                    errorText = ""
+                    Task {
+                        do {
+                            publishedRepo = try await session.publishRefPacks([asset]).last?.repo
+                        } catch {
+                            errorText = StudioSession.describe(error)
+                        }
+                        publishing = false
+                    }
+                }
+                .disabled(building || session.busy || session.demoMode)
+                .help("Uploads this RefPack to a private repo on your Hugging Face account for serverless renders.")
+            }
+        }
+        .font(.callout).foregroundStyle(StudioStyle.supportingText)
     }
 }
