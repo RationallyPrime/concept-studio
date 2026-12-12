@@ -1,14 +1,10 @@
-"""Take-wide RefPack labels, overlap selection and packed A/V row budgets."""
+"""Take-wide RefPack labels, overlap selection and A/V token counts."""
 
 from __future__ import annotations
 
 from itertools import combinations
 
 from . import refpack_prompt, refpack_set
-
-
-class WindowBudgetError(ValueError):
-    """A layout needs shorter windows or fewer reference rows."""
 
 
 def tags(text: str) -> set[str]:
@@ -103,34 +99,21 @@ def reference_rows(entry, take_latents):
     return time * ((shape[-2] + 1) // 2) * ((shape[-1] + 1) // 2)
 
 
-def budget(references, selected, layouts, width, height, cap, take_latents, full_audio_frames=None):
-    allowance = target_rows(cap, width, height)
+def receipt(references, selected, layouts, width, height, take_latents, full_audio_frames=None):
+    """What each window carries, for the record. References are never refused for their size."""
     media = list(refpack_set.reference_layout(references))
     costs = [reference_rows(entry, take_latents) for _, _, entry, _ in media]
     longest = [0] * len(selected)
     for windows in layouts:
         for index, lo, hi in windows:
             longest[index] = max(longest[index], hi - lo)
-    receipt = []
-    for index, ((keep, _), length) in enumerate(zip(selected, longest, strict=True), 1):
-        ref_rows = sum(costs[i] for i in keep)
-        rows = target_rows(length, width, height, full_audio_frames=full_audio_frames)
-        if rows + ref_rows > allowance:
-            remedy = (
-                "Shorten the clip or use fewer references."
-                if len(selected) == 1
-                else "Add a beat, reduce overlap or use fewer references."
-            )
-            raise WindowBudgetError(
-                f"Beat {index} needs {rows + ref_rows:,} A/V tokens including {ref_rows:,} reference tokens, "
-                f"above its {allowance:,}-token window budget. {remedy}"
-            )
-        receipt.append(
-            {
-                "labels": [media[i][3] for i in keep],
-                "reference_tokens": ref_rows,
-                "target_tokens": rows,
-                "budget_tokens": allowance,
-            }
-        )
-    return receipt
+    return [
+        {
+            "labels": [media[i][3] for i in keep],
+            "reference_tokens": sum(costs[i] for i in keep),
+            "target_tokens": target_rows(
+                length, width, height, full_audio_frames=full_audio_frames
+            ),
+        }
+        for (keep, _), length in zip(selected, longest, strict=True)
+    ]

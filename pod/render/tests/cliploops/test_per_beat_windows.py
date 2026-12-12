@@ -37,7 +37,7 @@ def settings(overlap, *, stagger=True, enabled=True):
 
 
 @pytest.mark.parametrize("window_per_beat", [False, True])
-def test_single_beat_refpack_budget_counts_unmentioned_media(takes, window_per_beat):
+def test_single_beat_refpack_counts_unmentioned_media_at_any_length(takes, window_per_beat):
     windows = takes.forge_module("refpack_windows")
     options = settings(3, enabled=window_per_beat)
     refpack = {
@@ -55,17 +55,20 @@ def test_single_beat_refpack_budget_counts_unmentioned_media(takes, window_per_b
         layouts, window_audio = takes.reference_window_layouts(plan, seconds)
         selected = windows.selection(refpack, ["Someone crosses the hall."], layouts)
         assert selected[0][0] == (0,)
-        args = (refpack, selected, layouts, 256, 256, 107, plan["latent_t"])
-        kwargs = {"full_audio_frames": None if window_audio else frames}
-        if frames == 124:
-            assert windows.budget(*args, **kwargs)[0]["reference_tokens"] == 256
-        else:
-            with pytest.raises(windows.WindowBudgetError, match="256 reference tokens"):
-                windows.budget(*args, **kwargs)
+        receipt = windows.receipt(
+            refpack,
+            selected,
+            layouts,
+            256,
+            256,
+            plan["latent_t"],
+            full_audio_frames=None if window_audio else frames,
+        )
+        assert receipt[0]["reference_tokens"] == 256
 
 
 @pytest.mark.parametrize("saved_per_beat_windows", [False, True])
-def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
+def test_refinement_keeps_its_windows_however_heavy_the_references(
     takes, monkeypatch, saved_per_beat_windows
 ):
     module_name = "window_test_cliploops"
@@ -96,8 +99,6 @@ def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
     prompts = ["The cast moves together."] * len(seconds)
     before = takes.refine_plan(plan, options)
     assert before["window"] == 55
-    with pytest.raises(ValueError, match="reference tokens"):
-        references.take_refpack_windows(refpack, prompts, seconds, 768, 448, before, 8.0)
     refined, _, receipt = references.refine_refpack_windows(
         refpack,
         prompts,
@@ -108,11 +109,8 @@ def test_refinement_can_use_shorter_windows_when_references_spend_the_budget(
         options,
         None,
     )
-    assert refined["window"] < before["window"]
+    assert refined["window"] == before["window"]
     assert all(row["reference_tokens"] == 1200 for row in receipt)
-    assert all(
-        row["reference_tokens"] + row["target_tokens"] <= row["budget_tokens"] for row in receipt
-    )
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,7 @@ extension ShotPlan {
 
     /// Beat lengths, the window length, and the hand-over: how far into each later beat the window before still
     /// reaches, which under the lead hand-off owns the sound there, so the prompt writer keeps lines out of it.
-    func promptTiming(for shot: Shot, minimumWindows: Int = 2) throws -> ShotWindowTiming {
+    func promptTiming(for shot: Shot) throws -> ShotWindowTiming {
         guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError) }
         let framesPerSecond = Double(FrameGrid.fps)
         guard recipe(for: shot) == .longTake
@@ -39,7 +39,7 @@ extension ShotPlan {
         // to a multiple of five video latents.
         let latents = Self.videoLatents(for: shot.frameCount)
         let overlap = Self.windowOverlapLatents
-        for count in minimumWindows ..< (H3CockpitGraph.shotCountRange.upperBound + 1) {
+        for count in 2 ..< (H3CockpitGraph.shotCountRange.upperBound + 1) {
             let required = latents + (count - 1) * overlap
             let window = (required + count * 5 - 1) / (count * 5) * 5
             if window > Self.windowCapLatents { continue }
@@ -68,16 +68,6 @@ extension ShotPlan {
                 overrides[Self.capAddress] = .double(seconds.nextUp)
             }
         }
-    }
-
-    func clipBudgetCapLatents(for frames: Int, graph: H3CockpitGraph) -> Int {
-        var effective = overrides
-        applyWindowSettings(recipe: .clip, frames: frames, graph: graph, overrides: &effective)
-        // A 15-second clip snaps to 362 frames, the renderer's longest trained window.
-        let trainedFrames = Self.frameCount(seconds: Self.windowCap)
-        let cap = graph.value(at: Self.capAddress, overrides: effective)?.doubleValue
-        let capFrames = cap.map { Int(min($0 * Double(FrameGrid.fps), Double(trainedFrames))) } ?? trainedFrames
-        return Self.videoLatents(for: capFrames)
     }
 
     /// H3Forge assigns each window to the beat with the most shared video latents, with an

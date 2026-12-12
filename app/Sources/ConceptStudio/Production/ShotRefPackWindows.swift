@@ -7,11 +7,6 @@ struct TakeRefPackWindow: Codable, Equatable {
     let labels: [String]
     let referenceTokens: Int
     let targetTokens: Int
-    let budgetTokens: Int
-
-    var totalTokens: Int {
-        referenceTokens + targetTokens
-    }
 }
 
 extension ShotReferenceMap.Group {
@@ -21,15 +16,14 @@ extension ShotReferenceMap.Group {
 }
 
 extension ShotPlan {
-    /// This is the no-reference window allowance on the same canvas. The selected RefPack
-    /// rows spend from it along with the generated video and audio rows.
+    /// Which RefPack groups each window carries, with their token counts for the take's record.
+    /// References are never refused or re-planned for their size.
     static func refPackWindows(
         _ references: ShotReferenceMap,
         prompts: [String],
         timing: ShotWindowTiming,
         canvas: ShotCanvas,
-        stagger: Bool,
-        capLatents: Int = windowCapLatents
+        stagger: Bool
     ) -> [TakeRefPackWindow] {
         let tags = prompts.map { text in
             Set(text.matches(of: /<[^<>\n]+>/).map { $0.output.lowercased() })
@@ -46,7 +40,6 @@ extension ShotPlan {
         }
         let neighbors = overlappingWindows(timing, stagger: stagger)
         let generated = targetWindowTokens(timing.windowLatents, canvas: canvas)
-        let allowance = targetWindowTokens(capLatents, canvas: canvas)
         return own.indices.map { index in
             var kept = own[index]
             for neighbor in neighbors[index] {
@@ -57,8 +50,7 @@ extension ShotPlan {
                 beatLabels: own[index].sorted().flatMap { groups[$0].tags },
                 labels: selected.flatMap(\.tags),
                 referenceTokens: selected.reduce(0) { $0 + ($1.windowTokens ?? 0) },
-                targetTokens: generated,
-                budgetTokens: allowance
+                targetTokens: generated
             )
         }
     }

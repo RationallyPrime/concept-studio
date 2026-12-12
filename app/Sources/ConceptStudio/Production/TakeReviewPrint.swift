@@ -131,7 +131,7 @@ struct TakeSettingsDetails: View {
                     row("Window references", labels)
                     row(
                         "Window tokens",
-                        "\(window.totalTokens) / \(window.budgetTokens) · \(window.referenceTokens) references"
+                        "\(window.targetTokens) output · \(window.referenceTokens) references"
                     )
                 }
             }

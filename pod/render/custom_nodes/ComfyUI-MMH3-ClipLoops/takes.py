@@ -146,7 +146,7 @@ def plan_take(frames, seconds, settings):
     return {**plan, "starts": starts, "shared": shared}
 
 
-def refine_plan(plan, settings, window_limit=None):
+def refine_plan(plan, settings):
     """Refinement runs at the upscaled size, so its windows stay short enough to fit, however long the take's are."""
     cap_seconds = settings["refine_window_seconds"]
     layouts = plan.get("window_layouts")
@@ -175,13 +175,8 @@ def refine_plan(plan, settings, window_limit=None):
                 )
                 for layout in layouts
             )
-            if window_limit is None or all(
-                hi - lo <= window_limit for layout in bounds for lo, hi in layout
-            ):
-                return {**plan, **beat_window_settings(bounds)}
+            return {**plan, **beat_window_settings(bounds)}
     cap, count = cap_latents(cap_seconds), plan["count"]
-    if window_limit is not None:
-        cap = min(cap, window_limit)
     if plan["latent_t"] <= cap and count == 1:
         return {**plan, "window": plan["latent_t"], "overlap": 0, "stagger": False}
     overlap = (

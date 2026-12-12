@@ -212,7 +212,7 @@ private extension ShotPlan {
         sceneText: String,
         write: ShotPromptWriter.Write?
     ) async throws -> (timing: ShotWindowTiming, prompts: [String]?, refPackWindows: [TakeRefPackWindow]?) {
-        var timing = try promptTiming(for: shot)
+        let timing = try promptTiming(for: shot)
         func field(_ node: String, _ input: String) -> JSONValue? {
             graph.value(at: .init(node: node, input: input), overrides: overrides)
         }
@@ -220,45 +220,30 @@ private extension ShotPlan {
             .joined(separator: "\n")
         let stagger = field("27", "continuity.stagger")?.boolValue ?? true
         let glossary = references?.groups.map { "\($0.name): \($0.windowLabels.joined(separator: " "))" } ?? []
-        while true {
-            let input = ShotPromptWriter.Input(
-                scene: sceneText,
-                beatFrames: timing.beatFrames,
-                windowSeconds: timing.windowSeconds,
-                handOverSeconds: timing.handOverSeconds,
-                referenceGlossary: timing.beatFrames.count > 1 ? glossary : []
-            )
-            let prompts: [String]?
-            do {
-                prompts = try await write?(input)
-            } catch {
-                try Task.checkCancellation()
-                prompts = nil
-            }
-            let isClip = timing.beatFrames.count == 1
-            guard isClip || prompts?.count == timing.beatFrames.count else {
-                throw StudioError.message(ShotPromptWriter.longTakeFailure)
-            }
-            guard let references else { return (timing, prompts, nil) }
-            let canvas = try ShotFrame(shot: shot, plan: self).resolution()
-            let windows = Self.refPackWindows(
-                references, prompts: isClip ? [""] : (prompts ?? []).map { $0 + "\n" + commonTags },
-                timing: timing, canvas: canvas, stagger: stagger,
-                capLatents: isClip ? clipBudgetCapLatents(for: shot.frameCount, graph: graph) : Self.windowCapLatents
-            )
-            guard let worst = windows.max(by: { $0.totalTokens < $1.totalTokens }),
-                  worst.totalTokens > worst.budgetTokens else { return (timing, prompts, windows) }
-            guard !isClip,
-                  let next = try? promptTiming(for: shot, minimumWindows: timing.beatFrames.count + 1) else {
-                let largest = references.groups.max { ($0.windowTokens ?? 0) < ($1.windowTokens ?? 0) }
-                    .map { " Largest RefPack group: \($0.name) (\($0.windowTokens ?? 0) tokens)." } ?? ""
-                throw StudioError.message(
-                    "A render window needs \(worst.totalTokens) A/V tokens including \(worst.referenceTokens) "
-                        + "RefPack tokens, above its \(worst.budgetTokens)-token budget. "
-                        + "Shorten the take or use fewer references." + (isClip ? largest : "")
-                )
-            }
-            timing = next
+        let input = ShotPromptWriter.Input(
+            scene: sceneText,
+            beatFrames: timing.beatFrames,
+            windowSeconds: timing.windowSeconds,
+            handOverSeconds: timing.handOverSeconds,
+            referenceGlossary: timing.beatFrames.count > 1 ? glossary : []
+        )
+        let prompts: [String]?
+        do {
+            prompts = try await write?(input)
+        } catch {
+            try Task.checkCancellation()
+            prompts = nil
         }
+        let isClip = timing.beatFrames.count == 1
+        guard isClip || prompts?.count == timing.beatFrames.count else {
+            throw StudioError.message(ShotPromptWriter.longTakeFailure)
+        }
+        guard let references else { return (timing, prompts, nil) }
+        let canvas = try ShotFrame(shot: shot, plan: self).resolution()
+        let windows = Self.refPackWindows(
+            references, prompts: isClip ? [""] : (prompts ?? []).map { $0 + "\n" + commonTags },
+            timing: timing, canvas: canvas, stagger: stagger
+        )
+        return (timing, prompts, windows)
     }
 }
