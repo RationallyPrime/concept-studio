@@ -96,7 +96,8 @@ Each step ships on its own and leaves the app working.
    matching. Some users have only a Gemini key, some only an OpenAI key, some both, so each job
    offers the models the user's keys reach, remembers the user's choice for that job, and never
    requires a particular provider.
-3. **Marking made pictures.** Show a small mark on pictures that were made or edited by a model,
-   or keep the receipt only?
+3. **Marking made pictures.** Decided 2026-12-12: pictures that were made or edited by a model
+   show a small mark on their thumbnail in the app, as well as keeping the receipt. The mark is
+   in the app only; nothing is drawn into the picture or its exports.
 4. **The pod's GPT Image node.** Keep it for cockpit runs, or retire it once shot frames and
    plates are made from the Mac?
