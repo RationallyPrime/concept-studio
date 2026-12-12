@@ -336,7 +336,7 @@ struct CockpitPodRentalTests {
         )
     }
 
-    private static func preferences() -> UserDefaults {
+    static func preferences() -> UserDefaults {
         UserDefaults(suiteName: "CockpitPodRentalTests.\(UUID().uuidString)")!
     }
 }
@@ -385,6 +385,8 @@ actor CockpitRentalWire: HTTPTransport {
     private var podsStatus = 200
     private var podListError: URLError.Code?
     private var stopStatus = 200
+    private var startRefusal: String?
+    private var lostStartResponse = false
     private var holdStatus = false
     private var statusStarted: CheckedContinuation<Void, Never>?
     private var statusRelease: CheckedContinuation<Void, Never>?
@@ -423,6 +425,20 @@ actor CockpitRentalWire: HTTPTransport {
         """
         {"pods":[{"name":"unrelated-cpu"},\(pod)],"pagination":{"hasNextPage":false}}
         """
+    }
+
+    /// RunPod's answer when a stopped pod's host machine has no GPU free.
+    func refuseStartsForFullHost() {
+        startRefusal = #"{"error":"There are not enough free GPUs on the host machine to start this pod."}"#
+    }
+
+    /// The start reply never arrives, and the pod still reads back as its old stopped row.
+    func loseStartResponse() {
+        lostStartResponse = true
+    }
+
+    func removeOutsideTheApp() {
+        removed = true
     }
 
     func setStopStatus(_ updated: Int) {
@@ -496,7 +512,7 @@ actor CockpitRentalWire: HTTPTransport {
             return HTTPResponse(status: 204)
         case ("POST", "/v2/pods/exact123/action"):
             let body = try JSONValue(parsing: #require(request.httpBody)).objectValue
-            return action(body)
+            return try action(body)
         default:
             Issue.record("Unexpected \(request.httpMethod ?? "") \(path ?? "")")
             return HTTPResponse(status: 500)
@@ -513,8 +529,13 @@ actor CockpitRentalWire: HTTPTransport {
         return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).\#(ext)"}"#)
     }
 
-    private func action(_ body: JSONObject?) -> HTTPResponse {
+    private func action(_ body: JSONObject?) throws -> HTTPResponse {
         if stopStatus != 200, body?["action"]?.stringValue == "stop" { return json("{}", status: stopStatus) }
+        if let startRefusal, body?["action"]?.stringValue == "start" { return json(startRefusal, status: 400) }
+        if lostStartResponse, body?["action"]?.stringValue == "start" { throw URLError(.networkConnectionLost) }
+        if status == "EXITED", body?["action"]?.stringValue == "stop" {
+            return json(#"{"error":"action \"stop\" is not valid for status \"EXITED\""}"#, status: 409)
+        }
         status = body?["action"]?.stringValue == "stop" ? "EXITED" : "RUNNING"
         return json(pod)
     }

@@ -8,9 +8,6 @@ final class CockpitPodRental {
     @ObservationIgnored weak var compute: ComputeService?
     static let namePrefix = "ConceptStudioCockpit-"
     static let storageKey = "ConceptStudio.cockpitPodRental"
-    static func hasSavedRental(_ preferences: UserDefaults) -> Bool {
-        preferences.data(forKey: storageKey) != nil
-    }
 
     private let preferences: UserDefaults
     private let credentials: () throws -> String
@@ -188,7 +185,11 @@ final class CockpitPodRental {
             starting.connectOnReady = true
             try save(starting)
             pod = nil
-            if let updated = try await provider.start(id: id) { try await confirm(updated, provider: provider) }
+            let updated: RentedPod?
+            do { updated = try await provider.start(id: id) } catch where GPUWorkspace.hostHasNoFreeGPU(error) {
+                try await settleRefusedResume(of: receipt, id: id, provider: provider, error: error)
+            }
+            if let updated { try await confirm(updated, provider: provider) }
         }
     }
 
@@ -216,18 +217,13 @@ final class CockpitPodRental {
                 if receipt.id == nil {
                     try clearMissingRental(named: receipt.name)
                 } else {
-                    throw StudioError.message("RunPod did not return the tracked pod's stopped status.")
+                    forgetRemovedPod(receipt)
                 }
                 return
             }
             try await stop(current, provider: provider, reason: .user)
         }
         return completed && !mayBeBilling
-    }
-
-    var uncollectedOutputs: [String] {
-        guard let id = receipt?.id else { return [] }
-        return compute?.jobs.uncollectedOutputs(on: id) ?? []
     }
 
     func remove(approvedOutputs: Set<String> = [], podID: String? = nil) async {
@@ -267,9 +263,7 @@ final class CockpitPodRental {
         guard let receipt else { return }
         if let id = receipt.id {
             guard let current = try await provider.cockpitPod(id: id) else {
-                if receipt.resumeUnconfirmed == true || receipt
-                    .stopAwaitingReadback == true { throw StudioError.message("Stop is awaiting RunPod readback.") }
-                try save(nil)
+                forgetRemovedPod(receipt)
                 return
             }
             try await confirm(current, provider: provider)
@@ -280,6 +274,12 @@ final class CockpitPodRental {
         } else {
             throw StudioError.message("RunPod has no matching pod yet. Use Recover rental to clear the request.")
         }
+    }
+
+    /// A 404 under the rental's own key (`perform` checks it): gone, billing nothing, whatever awaited readback.
+    private func forgetRemovedPod(_ receipt: Receipt) {
+        try? save(nil)
+        recoveryNotice = "RunPod has no pod \(receipt.id ?? receipt.name) any more. You can rent again."
     }
 
     private func clearMissingRental(named name: String) throws {
@@ -293,14 +293,6 @@ final class CockpitPodRental {
             throw StudioError.message("RunPod returned a different pod. Check the rental in RunPod.")
         }
         return receipt
-    }
-
-    static func validPodID(_ id: String) -> Bool {
-        id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil
-    }
-
-    private static func retainsStoppedDisk(_ pod: RentedPod) -> Bool {
-        pod.status == "EXITED" || pod.status == "ERROR"
     }
 
     private func stop(_ current: RentedPod, provider: RunPodProvider, reason: TelemetryEndReason) async throws {
@@ -321,7 +313,15 @@ final class CockpitPodRental {
         accountForRunningPod(current, receipt: &matched, at: clock())
         matched.stopAwaitingReadback = true
         try save(matched, forStop: true)
-        try await provider.stop(id: current.id)
+        do { try await provider.stop(id: current.id) } catch where Self.stopRefusedForStoppedPod(error) {
+            // RunPod's 409 for a stopped pod (a resume it never started), then a stopped readback, confirms.
+            guard let updated = try? await provider.cockpitPod(id: current.id), (try? match(updated)) != nil,
+                  updated.status == "EXITED" || updated.status == "TERMINATED" else { throw error }
+            matched.resumeUnconfirmed = nil
+            try save(matched, forStop: true)
+            try await confirm(updated, provider: provider, forStop: true, reason: reason)
+            return
+        }
         for attempt in 0 ..< 8 {
             guard let updated = try await provider.cockpitPod(id: current.id)
             else { throw StudioError.message("RunPod did not return the stopped pod.") }
