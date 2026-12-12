@@ -25,10 +25,17 @@ struct ShotRefPackWindowTests {
             requestedSeconds: seconds
         )
         plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
+        var labelled = false
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
+            writePrompts: { input in
+                // Without its labels the writer invents the subject and the text overrides the reference.
+                labelled = input.message.contains("Ava: <Subject 1>")
+                return ["integrated_multimodal_description: <Subject 1> crosses the hall."]
+            },
             adapterFolder: { _ in throw CancellationError() }
         )
+        #expect(labelled)
         let window = try #require(take.request.refPackWindows?.first)
         #expect(window.labels == ["<Picture 1>", "<Audio 1>"])
         #expect(window.referenceTokens == 264)
