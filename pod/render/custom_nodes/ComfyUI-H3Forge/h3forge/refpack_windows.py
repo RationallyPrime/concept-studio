@@ -116,9 +116,14 @@ def budget(references, selected, layouts, width, height, cap, take_latents, full
         ref_rows = sum(costs[i] for i in keep)
         rows = target_rows(length, width, height, full_audio_frames=full_audio_frames)
         if rows + ref_rows > allowance:
+            remedy = (
+                "Shorten the clip or use fewer references."
+                if len(selected) == 1
+                else "Add a beat, reduce overlap or use fewer references."
+            )
             raise WindowBudgetError(
                 f"Beat {index} needs {rows + ref_rows:,} A/V tokens including {ref_rows:,} reference tokens, "
-                f"above its {allowance:,}-token window budget. Add a beat, reduce overlap or use fewer references."
+                f"above its {allowance:,}-token window budget. {remedy}"
             )
         receipt.append(
             {

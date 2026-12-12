@@ -5,6 +5,43 @@ import PrevisCore
 import Testing
 
 struct ShotRefPackWindowTests {
+    @MainActor @Test(arguments: [5.0, 15.0])
+    func singleBeatBudgetsEveryAttachedRefPack(seconds: Double) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Hall")
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: seconds)
+        let asset = project.newAsset(name: "Ava", role: .character)
+        try project.storeAsset(asset)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: asset.slug, name: asset.name, role: .character,
+            buildID: "v1", includeAudio: true, latentEdge: 32
+        )
+        let shot = scene.shots[0]
+        var plan = ShotPlan(
+            writtenShot: "Someone crosses the hall.",
+            routes: [ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1")],
+            requestedSeconds: seconds
+        )
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
+        do {
+            let take = try await project.freezeTake(
+                scene: scene, shot: shot, plan: plan, catalog: .bundled(),
+                adapterFolder: { _ in throw CancellationError() }
+            )
+            #expect(seconds == 5)
+            let window = try #require(take.request.refPackWindows?.first)
+            #expect(window.labels == ["<Picture 1>", "<Audio 1>"])
+            #expect(window.referenceTokens == 264)
+            #expect(window.totalTokens <= window.budgetTokens)
+        } catch {
+            #expect(seconds == 15)
+            #expect(error.localizedDescription.contains("including 264 RefPack tokens"))
+            #expect(error.localizedDescription.contains("Ava"))
+        }
+    }
+
     @MainActor @Test func freezesShorterWindowsWithTheSameGlobalRefPackLabels() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

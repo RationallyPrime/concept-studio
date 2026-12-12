@@ -2,6 +2,7 @@ import Foundation
 
 /// MiniMax H3's reference encoder settings, shared with the pod through its bundled model table.
 package struct H3ReferenceBudget: Decodable, Sendable {
+    package let refpackHeavyTokenWarning: Int
     package let minimumVaeEdge, refpackShortEdgeCap, spatialMultiple, latentPatchEdge: Int
     package let latentFramesFirst, latentFramesStep: Int
     package let audioSampleRate, audioHopLength, audioTokensPerTick: Int

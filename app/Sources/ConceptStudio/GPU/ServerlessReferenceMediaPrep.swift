@@ -141,7 +141,8 @@ enum ServerlessReferenceMediaPrep {
                 maxRequestBytes: maxRequestBytes,
                 workingDirectory: ensureWorkingDir
             )
-            var updatedManifest = rebuiltManifest(manifest, sources: preparedSources)
+            var updatedManifest = manifest
+            updatedManifest.sources = preparedSources
 
             // If a large photo set still slightly exceeds the cap, do one tighter image pass
             // down to exact RefPack dimensions at quality 0.85 before refusing.
@@ -154,7 +155,7 @@ enum ServerlessReferenceMediaPrep {
                     manifest: manifest,
                     workingDirectory: ensureWorkingDir
                 )
-                updatedManifest = rebuiltManifest(manifest, sources: preparedSources)
+                updatedManifest.sources = preparedSources
             }
 
             return PreparedPayload(
@@ -266,24 +267,6 @@ enum ServerlessReferenceMediaPrep {
     static func replacingExtension(_ stagedName: String, with newExtension: String) -> String {
         let stem = URL(fileURLWithPath: stagedName).deletingPathExtension().lastPathComponent
         return "\(stem).\(newExtension)"
-    }
-
-    private static func rebuiltManifest(
-        _ manifest: ReferenceAssetManifest,
-        sources: [ReferenceAssetManifestSource]
-    ) -> ReferenceAssetManifest {
-        ReferenceAssetManifest(
-            slug: manifest.slug,
-            name: manifest.name,
-            trigger: manifest.trigger,
-            role: manifest.role,
-            conceptType: manifest.conceptType,
-            description: manifest.description,
-            formats: manifest.formats,
-            referenceMegapixels: manifest.referenceMegapixels,
-            videoFramePolicy: manifest.videoFramePolicy,
-            sources: sources
-        )
     }
 
     // MARK: - Pictures

@@ -91,7 +91,8 @@ extension ShotPlan {
                 "seconds": .double(Double(beat.frameCount) / Double(FrameGrid.fps)),
                 "seed_offset": .int(0),
             ]
-            if let refPackWindows {
+            // A single beat uses the whole set. Only scoped beats need a selection on the wire.
+            if lengths.count > 1, let refPackWindows {
                 box["refpack_labels"] = .array(refPackWindows[index].beatLabels.map(JSONValue.string))
             }
             return JSONValue.object(box)

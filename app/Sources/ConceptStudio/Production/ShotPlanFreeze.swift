@@ -235,23 +235,27 @@ private extension ShotPlan {
                 try Task.checkCancellation()
                 prompts = nil
             }
-            if timing.beatFrames.count == 1 { return (timing, prompts, nil) }
-            guard let prompts, prompts.count == timing.beatFrames.count else {
+            let isClip = timing.beatFrames.count == 1
+            guard isClip || prompts?.count == timing.beatFrames.count else {
                 throw StudioError.message(ShotPromptWriter.longTakeFailure)
             }
             guard let references else { return (timing, prompts, nil) }
             let canvas = try ShotFrame(shot: shot, plan: self).resolution()
             let windows = Self.refPackWindows(
-                references, prompts: prompts.map { $0 + "\n" + commonTags },
-                timing: timing, canvas: canvas, stagger: stagger
+                references, prompts: isClip ? [""] : (prompts ?? []).map { $0 + "\n" + commonTags },
+                timing: timing, canvas: canvas, stagger: stagger,
+                capLatents: isClip ? clipBudgetCapLatents(for: shot.frameCount, graph: graph) : Self.windowCapLatents
             )
             guard let worst = windows.max(by: { $0.totalTokens < $1.totalTokens }),
                   worst.totalTokens > worst.budgetTokens else { return (timing, prompts, windows) }
-            guard let next = try? promptTiming(for: shot, minimumWindows: timing.beatFrames.count + 1) else {
+            guard !isClip,
+                  let next = try? promptTiming(for: shot, minimumWindows: timing.beatFrames.count + 1) else {
+                let largest = references.groups.max { ($0.windowTokens ?? 0) < ($1.windowTokens ?? 0) }
+                    .map { " Largest RefPack group: \($0.name) (\($0.windowTokens ?? 0) tokens)." } ?? ""
                 throw StudioError.message(
                     "A render window needs \(worst.totalTokens) A/V tokens including \(worst.referenceTokens) "
                         + "RefPack tokens, above its \(worst.budgetTokens)-token budget. "
-                        + "Shorten the take or use fewer references."
+                        + "Shorten the take or use fewer references." + (isClip ? largest : "")
                 )
             }
             timing = next

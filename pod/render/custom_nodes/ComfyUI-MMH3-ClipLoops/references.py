@@ -340,6 +340,18 @@ def take_refpack_windows(
     return selected, receipt
 
 
+def clip_refpack_budget(references, width, height, frames):
+    """Relay renders one full window for each clip."""
+    from .takes import cap_latents, forge_module, video_latent_t
+
+    windows = forge_module("refpack_windows")
+    end = video_latent_t(frames)
+    layouts = [[(0, 0, end)]]
+    selected = windows.selection(references, [""], layouts)
+    cap = cap_latents(forge_module("timeline").TRAINED_MAX_SECONDS)
+    return windows.budget(references, selected, layouts, width, height, cap, end)[0]
+
+
 def refine_refpack_windows(references, prompts, seconds, width, height, plan, settings, declared):
     from .takes import forge_module, refine_plan
 
@@ -367,11 +379,17 @@ def refine_refpack_windows(references, prompts, seconds, width, height, plan, se
 
 def describe_refpack_windows(receipt):
     return [
-        f"Beat {index}: {', '.join(row['labels']) or 'no references'} · "
-        f"{row['reference_tokens']:,} reference + {row['target_tokens']:,} output tokens "
-        f"of {row['budget_tokens']:,}."
+        f"Beat {index}: {describe_refpack_budget(row)}"
         for index, row in enumerate(receipt or (), 1)
     ]
+
+
+def describe_refpack_budget(row):
+    return (
+        f"{', '.join(row['labels']) or 'no references'} · "
+        f"{row['reference_tokens']:,} reference + {row['target_tokens']:,} output tokens "
+        f"of {row['budget_tokens']:,}."
+    )
 
 
 def refpack_condition(

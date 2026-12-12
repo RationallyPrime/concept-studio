@@ -176,6 +176,24 @@ enum ReferenceAssetSafetensors {
     static func audioTokens(forLatentShape shape: [Int]) -> Int {
         shape.count == 4 ? max(0, shape[3]) * H3ReferenceBudget.shared.audioTokensPerTick : 0
     }
+
+    static func validateEntryTensors(
+        _ entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]], fileName: String
+    ) throws {
+        if kind == .audio {
+            guard let key = entry["audio_latent_key"]?.stringValue, tensorShapes[key]?.count == 4 else {
+                throw StudioError.message("\(fileName) has an audio entry without a valid 4D audio_latent tensor.")
+            }
+            return
+        }
+        guard let latentKey = entry["latent_key"]?.stringValue,
+              let latentShape = tensorShapes[latentKey], (4 ... 5).contains(latentShape.count), latentShape.first == 1,
+              let visionKey = entry["vision_key"]?.stringValue,
+              let visionShape = tensorShapes[visionKey], visionShape.count == 4, visionShape.last == 3,
+              kind != .image || visionShape.first == 1 else {
+            throw StudioError.message("\(fileName) is missing valid \(kind.rawValue) latent or vision tensors.")
+        }
+    }
 }
 
 private extension ReferenceAssetSafetensors {
@@ -313,24 +331,6 @@ private extension ReferenceAssetSafetensors {
             encoderClass: manifest["encoder_class"]?.stringValue ?? "unspecified",
             entries: entryObjects, entryKinds: kinds
         )
-    }
-
-    static func validateEntryTensors(
-        _ entry: JSONObject, kind: RefPackMediaKind, tensorShapes: [String: [Int]], fileName: String
-    ) throws {
-        if kind == .audio {
-            guard let key = entry["audio_latent_key"]?.stringValue, tensorShapes[key]?.count == 4 else {
-                throw StudioError.message("\(fileName) has an audio entry without a valid 4D audio_latent tensor.")
-            }
-            return
-        }
-        guard let latentKey = entry["latent_key"]?.stringValue,
-              let latentShape = tensorShapes[latentKey], (4 ... 5).contains(latentShape.count), latentShape.first == 1,
-              let visionKey = entry["vision_key"]?.stringValue,
-              let visionShape = tensorShapes[visionKey], visionShape.count == 4, visionShape.last == 3,
-              kind != .image || visionShape.first == 1 else {
-            throw StudioError.message("\(fileName) is missing valid \(kind.rawValue) latent or vision tensors.")
-        }
     }
 
     static func assignIdentifiers(_ packs: [LoadedPack]) -> [AssignedGroup] {

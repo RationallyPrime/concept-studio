@@ -28,7 +28,8 @@ extension ShotPlan {
         prompts: [String],
         timing: ShotWindowTiming,
         canvas: ShotCanvas,
-        stagger: Bool
+        stagger: Bool,
+        capLatents: Int = windowCapLatents
     ) -> [TakeRefPackWindow] {
         let tags = prompts.map { text in
             Set(text.matches(of: /<[^<>\n]+>/).map { $0.output.lowercased() })
@@ -45,7 +46,7 @@ extension ShotPlan {
         }
         let neighbors = overlappingWindows(timing, stagger: stagger)
         let generated = targetWindowTokens(timing.windowLatents, canvas: canvas)
-        let allowance = targetWindowTokens(windowCapLatents, canvas: canvas)
+        let allowance = targetWindowTokens(capLatents, canvas: canvas)
         return own.indices.map { index in
             var kept = own[index]
             for neighbor in neighbors[index] {
