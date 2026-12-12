@@ -182,7 +182,7 @@ public struct Staging: Sendable, Equatable {
     public func description() -> String {
         var lines: [String] = []
         if let plateName {
-            lines.append("Set: the plate \"\(plateName)\", unchanged. Keep its camera angle, lens and furniture.")
+            lines.append("Set: the plate \"\(plateName)\". Keep its furniture and use the shot camera below.")
         }
         lines.append("Framing: \(framing), \(shapePhrase).")
         lines.append("Camera: \(cameraPhrase).")
@@ -433,7 +433,8 @@ public extension ShotEvaluator {
         if let plate {
             let label = "Shot \"\(shot.name)\""
             if let match = plate.match {
-                if !match.agrees(with: first.camera) || shot.camera.sensor != match.sensor {
+                if !match.agrees(with: first.camera) || shot.camera.sensor != match.sensor,
+                   match.cropCorners(for: first.camera, output: shot.canvas.pixelSize, source: plate.size) == nil {
                     messages.append(
                         "\(label) starts away from the camera of the plate \"\(plate.name)\", so its stand-ins "
                             + "won't sit on the plate's floor. Put the first camera mark back on the plate's camera."

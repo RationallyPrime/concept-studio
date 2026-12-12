@@ -10,7 +10,8 @@ public enum Motions {
     ///
     /// Marks of `track` before `time` are kept and marks at or after it are replaced, so a motion can be dropped into
     /// the
-    /// middle of a take. Each keyframe becomes a standing mark with that keyframe's joints; a keyframe's `move` shifts
+    /// middle of a take. Upper-body motions preserve a seated pose. Each keyframe becomes a mark with that keyframe's
+    /// joints; a keyframe's `move` shifts
     /// it
     /// forward along the heading and up, and a negative `up` lowers the root (a squat) rather than being clamped at the
     /// ground: the bent hips and knees put the body back on it. Every mark keeps the facing the entity has at `time`,
@@ -58,6 +59,7 @@ public enum Motions {
     ) -> [ActorMark] {
         let here = pose(of: entity, track: track, at: time)
         let forward = Vec3(-sin(here.heading), 0, -cos(here.heading))
+        let gait: Gait = motion.upperBodyOnly && here.gait == .sit ? .sit : .stand
         return motion.keyframes.map { keyframe in
             let move = keyframe.move ?? RootMove(forward: 0, up: 0)
             return ActorMark(
@@ -71,7 +73,7 @@ public enum Motions {
                     here.position.y + move.up,
                     here.position.z + forward.z * move.forward
                 ),
-                gait: .stand,
+                gait: gait,
                 arriveHeading: here.heading,
                 joints: keyframe.joints
             )
@@ -121,12 +123,12 @@ public enum Motions {
         of entity: PrevisEntity,
         track: Track?,
         at time: Double
-    ) -> (position: Vec3, heading: Double) {
+    ) -> (position: Vec3, heading: Double, gait: Gait) {
         let placement = entity.placement
-        guard let marks = track?.marks, !marks.isEmpty else { return (placement.position, placement.heading) }
+        guard let marks = track?.marks, !marks.isEmpty else { return (placement.position, placement.heading, .stand) }
         let plan = ActorPlan(marks: marks, placementHeading: placement.heading, corrections: .all)
         let state = plan.pose(at: time, fallbackHeading: placement.heading)
-        return (state.position, state.heading)
+        return (state.position, state.heading, state.gait)
     }
 
     /// The motion's joints at `t` seconds: linear between keyframes; a joint a keyframe omits reads as 0.

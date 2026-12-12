@@ -89,6 +89,29 @@ public struct PlateMatch: Codable, Sendable, Equatable {
             && abs(camera.focalLength - focalLength) < 0.1
     }
 
+    /// With a fixed optical centre, each destination ray samples one photographed ray regardless
+    /// of depth. Only accept a full crop. Translations and uncovered corners need the surface solver.
+    public func cropCorners(for camera: CameraFrame, output: PixelSize, source: PixelSize) -> [Point2]? {
+        guard camera.position == position else { return nil }
+        let original = self.camera(aspect: source.aspect)
+        let width = Double(output.width), height = Double(output.height)
+        let corners = [
+            Point2(x: 0, y: 0),
+            Point2(x: width, y: 0),
+            Point2(x: width, y: height),
+            Point2(x: 0, y: height),
+        ]
+        var result: [Point2] = []
+        for corner in corners {
+            let ray = camera.ray(through: corner, size: output)
+            guard let p = original.project(position + ray.direction, size: source),
+                  p.x >= -1e-6, p.y >= -1e-6, p.x <= Double(source.width) + 1e-6,
+                  p.y <= Double(source.height) + 1e-6 else { return nil }
+            result.append(p)
+        }
+        return result
+    }
+
     /// Where the horizon crosses the left and right edges of an image of `size`, in pixels; nil when the camera
     /// looks straight up or down.
     public func horizon(size: PixelSize) -> (left: Point2, right: Point2)? {

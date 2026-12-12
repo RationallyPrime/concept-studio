@@ -34,12 +34,13 @@ public struct ContentCatalog: Sendable {
         var starter: StarterSet = try load("starter.v1.json")
         // Set pieces and dragons are this app's own (SetPieces.swift, Creatures.swift), not Blockout's.
         starter.assets += StudioAssets.all.map(\.id)
+        starter.motions += Tableware.motions.map(\.id)
         let parts = try load("parts.v1.json", as: PartsFile.self).assets
         let catalog = try ContentCatalog(
-            motions: authoredMotions().map(MotionCorrections.corrected),
+            motions: authoredMotions().map(MotionCorrections.corrected) + Tableware.motions,
             assets: load("assets.v1.json", as: AssetsFile.self).assets.map { spec in
                 var spec = spec
-                spec.parts = parts[spec.id]
+                spec.parts = spec.id == "prop.cup" ? Tableware.cupParts : parts[spec.id]
                 return spec
             } + StudioAssets.all,
             cameraMoves: load("camera-moves.catalog.v1.json", as: MovesFile.self).moves,

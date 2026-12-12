@@ -142,10 +142,10 @@ extension ShotEvaluator {
         let end = shot.duration
         var out: [ShotsProblem] = []
         for resolved in entities {
-            for mark in tracks[resolved.entity.id]?.marks ?? [] where mark.time > end + 1e-9 {
+            for mark in tracks[resolved.entity.id]?.marks ?? [] where mark.time > rehearsalDuration + 1e-9 {
                 out.append(problem(
                     "A mark of \(label(resolved)) is at \(String(format: "%.2f", mark.time)) s, after the shot ends at "
-                        + "\(String(format: "%.2f", end)) s; move it earlier or lengthen the shot.",
+                        + "\(String(format: "%.2f", rehearsalDuration)) s; move it earlier or lengthen the shot.",
                     entity: resolved.entity.id,
                     mark: mark.id
                 ))
