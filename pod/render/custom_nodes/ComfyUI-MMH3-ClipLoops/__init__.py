@@ -68,8 +68,8 @@ from .production import (
 from .references import (
     MMH3References,
     asset_path,
-    clip_refpack_budget,
-    describe_refpack_budget,
+    clip_refpack_receipt,
+    describe_refpack_receipt,
     describe_refpack_windows,
     load_sets,
     prepare_set,
@@ -1373,12 +1373,12 @@ class MMH3GenerateTakes:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
                 if refs["set_files"] and (refs["mods"] or refs["pictures"]):
                     lines.append(
-                        "The full window budget requires encoding the connected pictures and RefMods."
+                        "Reference token counts need the connected pictures and RefMods encoded."
                     )
                 elif refs["set_files"]:
                     for p in pending:
-                        receipt = clip_refpack_budget(refs["set"], width, height, p["frames"])
-                        lines.append(f"Shot {p['index']}: {describe_refpack_budget(receipt)}")
+                        receipt = clip_refpack_receipt(refs["set"], width, height, p["frames"])
+                        lines.append(f"Shot {p['index']}: {describe_refpack_receipt(receipt)}")
             if replace_from is not None:
                 lines.append(
                     f"replace would move shot {replace_from} and every later shot to _rejected."
@@ -1397,7 +1397,7 @@ class MMH3GenerateTakes:
         refpack = prepare_set(refs, video_vae) if refs and pending else None
         if refpack is not None and refs["set_files"]:
             for p in pending:
-                p["refpack_budget"] = clip_refpack_budget(refpack, width, height, p["frames"])
+                p["refpack_tokens"] = clip_refpack_receipt(refpack, width, height, p["frames"])
         guidance(
             model, [p["spec"].get("negative") for p in plan if p["index"] not in keep], options
         )
@@ -1475,8 +1475,8 @@ class MMH3GenerateTakes:
                     "created": now_iso(),
                 }
             )
-            if "refpack_budget" in p:
-                record["refpack_budget"] = p["refpack_budget"]
+            if "refpack_tokens" in p:
+                record["refpack_tokens"] = p["refpack_tokens"]
             if workflow:
                 record["workflow"] = workflow
             if start_frame is not anchor:
@@ -1681,13 +1681,12 @@ class MMH3GenerateTakes:
                         width,
                         height,
                         plan,
-                        options["take"]["max_window_seconds"],
                         declared=declared,
                     )
                     lines.extend(describe_refpack_windows(receipt))
                 elif set_files:
                     lines.append(
-                        "The full window budget requires encoding the connected pictures and RefMods."
+                        "Reference token counts need the connected pictures and RefMods encoded."
                     )
             if replace_from is not None:
                 lines.append(f"Would move shot {replace_from} and every later shot to _rejected.")
@@ -1716,7 +1715,6 @@ class MMH3GenerateTakes:
                 width,
                 height,
                 plan,
-                options["take"]["max_window_seconds"],
                 declared=declared,
             )
             scope = forge_module("refpacks").scoped_text
@@ -1980,10 +1978,6 @@ def enhance_takes(
                 + refinement_description(refine)
             )
             take_lines.extend(describe_refpack_windows(receipt))
-            if has_pack_windows and needs_encode:
-                take_lines.append(
-                    "The final refinement budget is checked after preparing the canvas and references."
-                )
     if options.get("validate_only"):
         lines = [
             f"Validate only: would enhance the takes of shots {todo} in {run} as {suffix!r}.",

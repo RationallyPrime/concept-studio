@@ -6,7 +6,7 @@ import Testing
 
 struct ShotRefPackWindowTests {
     @MainActor @Test(arguments: [5.0, 15.0])
-    func singleBeatBudgetsEveryAttachedRefPack(seconds: Double) async throws {
+    func singleBeatCarriesEveryAttachedRefPackAtAnyLength(seconds: Double) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -25,29 +25,21 @@ struct ShotRefPackWindowTests {
             requestedSeconds: seconds
         )
         plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
-        do {
-            let take = try await project.freezeTake(
-                scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-                adapterFolder: { _ in throw CancellationError() }
-            )
-            #expect(seconds == 5)
-            let window = try #require(take.request.refPackWindows?.first)
-            #expect(window.labels == ["<Picture 1>", "<Audio 1>"])
-            #expect(window.referenceTokens == 264)
-            #expect(window.totalTokens <= window.budgetTokens)
-        } catch {
-            #expect(seconds == 15)
-            #expect(error.localizedDescription.contains("including 264 RefPack tokens"))
-            #expect(error.localizedDescription.contains("Ava"))
-        }
+        let take = try await project.freezeTake(
+            scene: scene, shot: shot, plan: plan, catalog: .bundled(),
+            adapterFolder: { _ in throw CancellationError() }
+        )
+        let window = try #require(take.request.refPackWindows?.first)
+        #expect(window.labels == ["<Picture 1>", "<Audio 1>"])
+        #expect(window.referenceTokens == 264)
     }
 
-    @MainActor @Test func freezesShorterWindowsWithTheSameGlobalRefPackLabels() async throws {
+    @MainActor @Test func freezesEachWindowWithItsOwnRefPackLabels() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Hall")
-        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 24)
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 36)
         let shot = scene.shots[0]
         let names = ["Ava", "Bea", "Cora"]
         var routes: [ShotRoute] = []
@@ -63,7 +55,7 @@ struct ShotRefPackWindowTests {
         var plan = ShotPlan(
             writtenShot: "Ava, Bea and Cora cross the hall in turn.",
             routes: routes,
-            requestedSeconds: 24
+            requestedSeconds: 36
         )
         plan.controls[ShotPlan.megapixels.fieldID] = .double(0.0625)
         var attempts: [Int] = []
@@ -72,12 +64,11 @@ struct ShotRefPackWindowTests {
             writePrompts: { input in
                 attempts.append(input.beatFrames.count)
                 #expect(input.message.contains("Bea: <Subject 2>"))
-                if input.beatFrames.count == 2 { return ["<Subject 1> crosses.", "<Subject 3> crosses."] }
                 return ["<Subject 1> crosses.", "<Subject 2> crosses.", "<Subject 3> crosses."]
             },
             adapterFolder: { _ in throw CancellationError() }
         )
-        #expect(attempts == [2, 3])
+        #expect(attempts == [3])
         #expect(take.request.beats.map(\.text) == [
             "<Subject 1> crosses.", "<Subject 2> crosses.", "<Subject 3> crosses.",
         ])
@@ -93,7 +84,6 @@ struct ShotRefPackWindowTests {
             ["<Picture 2>", "<Picture 3>", "<Audio 1>"],
         ])
         #expect(windows.map(\.referenceTokens) == [520, 776, 520])
-        #expect(windows.allSatisfy { $0.totalTokens <= $0.budgetTokens })
         #expect(take.inputs.filter { $0.role == "refpack" }.count == 1)
     }
 }

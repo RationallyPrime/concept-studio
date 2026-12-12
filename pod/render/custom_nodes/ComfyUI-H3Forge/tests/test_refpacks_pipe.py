@@ -455,10 +455,8 @@ def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(mon
         minimax_payload=conds["minimax_payload"].cond,
     )
     assert executor.seen == [0, 1, 2, 3]
-    report = refpack_windows.budget(refs, selection, layouts, 64, 64, 18, 37)
+    report = refpack_windows.receipt(refs, selection, layouts, 64, 64, 37)
     assert [window["reference_tokens"] for window in report] == [8, 12, 36, 32]
-    with pytest.raises(ValueError, match="reference tokens"):
-        refpack_windows.budget(refs, selection, layouts, 64, 64, 10, 37)
 
 
 # ---------------------------------------------------------------------------
