@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from starlette.requests import Request
 
 from podagent.catalog import CATALOG, parse_params
+from podagent.errors import Validation
 from podagent.uploads import MAX_UPLOAD_BYTES, UploadWriter, claim_stage, release_stage
 
 
@@ -236,5 +237,5 @@ def test_paired_upload_keeps_the_flat_authenticated_boundary(client, settings):
     assert client.put("/uploads/fitting/answers~0001.jpg", content=b"different").status_code == 422
     release_stage(settings.paths, "fitting")
     assert client.put("/uploads/fitting/metadata.jsonl", content=b"{}").status_code == 200
-    with pytest.raises(Exception, match="one training manifest"):
+    with pytest.raises(Validation, match="one training manifest"):
         claim_stage(settings.paths, "fitting")

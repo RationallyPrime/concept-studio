@@ -181,14 +181,35 @@ def test_paired_upload_restores_only_the_exact_writer_slots(tmp_path, monkeypatc
     receipt = json.loads((out / "manifest.json").read_text())
     assert receipt["input_digest"] == digest
     assert receipt["count"] == receipt["with_caption"] == 1
-    trainer = runpy.run_path(str(Path(__file__).parents[1] / "h3_dataset.py"))
-    run = tmp_path / "smoke"
-    trainer["paired_groups"](
-        {"batch_size": 1, "resolution": [512], "dataset": {"caption_ext": "txt"}},
-        run,
-        out,
-        trainer["read_pairs"](out),
+    trainer = runpy.run_path(str(Path(__file__).parents[1] / "launch_aitoolkit.py"))
+    recipe = runpy.run_path(str(Path(__file__).parents[1] / "h3_recipe.py"))
+    run = tmp_path / "runs/smoke"
+    run.mkdir(parents=True)
+    cfg = trainer["validate_run_config"](
+        {
+            "run_id": "smoke",
+            "dataset": {"path": str(out)},
+            "base_model": recipe["MODEL"],
+            "triggers": ["NORA7"],
+            "steps": 5,
+            "rank": 32,
+            "batch_size": 1,
+            "train_audio": False,
+            "resolution": [768],
+            "extra": {
+                "model": {
+                    "arch": "minimax_h3_ref2va",
+                    "use_training_adapter": False,
+                    "model_kwargs": {"partition": "ref2va_pruned"},
+                }
+            },
+        },
+        tmp_path,
     )
+    process = trainer["build_native_config"](cfg, run)["config"]["process"][0]
+    assert process["model"]["arch"] == "minimax_h3_ref2va"
+    assert "assistant_lora_path" not in process["model"]
+    assert process["model"]["model_kwargs"]["partition"] == "ref2va_pruned"
     view = run / "h3-inputs"
     assert (view / "pairs-targets/input-000000.jpg").read_bytes() == b"wearing"
     assert (view / "pairs-targets/input-000000.txt").read_bytes() == bodies["answers/0001.txt"]
