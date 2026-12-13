@@ -39,6 +39,7 @@ struct TakeRefinementTests {
             : [.manualPrompts, .sparseAttention]
         var settings: H3CockpitGraph.Overrides = [
             .init(node: "15", input: "run_name"): .string(id.uuidString),
+            .init(node: "15", input: "crf"): .int(29),
             .init(node: "35", input: "shots_json"): .string(#"[{"text":"The ferry arrives.","seconds":5}]"#),
             .init(node: "49", input: "preset.refine_steps"): .int(11),
         ]
@@ -168,6 +169,9 @@ struct TakeRefinementTests {
             #expect(!child.request.controls.keys.contains { $0.hasPrefix("140." + input + ".") })
         }
         let original = H3CockpitGraph.Draft(f.parent.request.graph)
+        #expect(graph.input("15", "crf") == .int(29))
+        #expect(graph.input("15", "seed") == original.input("15", "seed"))
+        #expect(graph.input("15", "seed_from_run") == original.input("15", "seed_from_run"))
         #expect(graph.input("155", "loras") == original.input("155", "loras"))
         #expect(graph.input("192", "item_1") == original.input("192", "item_1"))
         #expect(graph.input("49", "preset.refine_steps") == .int(11))

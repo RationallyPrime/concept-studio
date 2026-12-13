@@ -74,7 +74,6 @@ private extension TakeRequest {
             .init(node: "15", input: "run_name"): .string(latent.digest + ".h3latent"),
             .init(node: "15", input: "run_number"): .int(0),
             .init(node: "15", input: "next_free"): .bool(false),
-            .init(node: "15", input: "seed"): .int(seed),
             .init(node: "81", input: "if_exists"): .string("error"),
             .init(node: "140", input: "pixel_upscale"): .string("off"),
             .init(node: "140", input: "interpolation"): .string("off"),
@@ -83,6 +82,13 @@ private extension TakeRequest {
         var draft = try H3CockpitGraph.Draft(template.prompt(
             for: template.defaults, stage: result.stage, branches: result.branches, overrides: settings
         ))
+        let source = H3CockpitGraph.Draft(graph)
+        for name in ["seed", "seed_from_run", "crf"] {
+            guard let value = source.input("15", name) else {
+                throw StudioError.message("Restore the original H3 seed and video quality settings.")
+            }
+            draft.set("15", name, value)
+        }
         // The parent has already resolved dynamic presets, its memory profile, Hub names and strengths.
         // Keep those nodes exactly, but let the app wire the fresh Run and Enhance endpoints.
         for id in draft.nodes.keys where id != "15" && id != "81" && id != "140" {
