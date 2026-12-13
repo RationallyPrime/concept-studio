@@ -56,6 +56,7 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var detail = ""
 
     var title: String {
+        if case .stills = request { return "H3 Image · " + id.uuidString.prefix(8) }
         if request?.productionScene != nil { return (operationTitle ?? kind.title) + " · " + id.uuidString.prefix(8) }
         return kind.title
     }

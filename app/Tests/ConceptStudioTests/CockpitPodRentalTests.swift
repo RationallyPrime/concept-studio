@@ -367,6 +367,7 @@ private final class CockpitRentalReadyProtocol: URLProtocol {
 }
 
 actor CockpitRentalWire: HTTPTransport {
+    private var stagedPacks = Set<String>()
     static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
     static let emptyPage = #"{"pods":[],"pagination":{"hasNextPage":false}}"#
     private(set) var requests: [URLRequest] = []
@@ -524,6 +525,13 @@ actor CockpitRentalWire: HTTPTransport {
         let offset = try #require(request.value(forHTTPHeaderField: "X-Input-Offset").flatMap(Int.init))
         let total = try #require(request.value(forHTTPHeaderField: "X-Input-Bytes").flatMap(Int.init))
         let end = try offset + #require(request.httpBody).count
+        if request.value(forHTTPHeaderField: "X-Input-Role") == "refpack" {
+            if end == total { stagedPacks.insert(digest) }
+            if stagedPacks.contains(digest) {
+                let name = "conceptstudio/" + digest + ".references.safetensors"
+                return json(#"{"received":\#(total),"digest":"\#(digest)","name":"\#(name)"}"#)
+            }
+        }
         if end < total { return json(#"{"received":\#(end)}"#) }
         let ext = request.value(forHTTPHeaderField: "X-Input-Format") ?? "safetensors"
         return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).\#(ext)"}"#)
