@@ -118,4 +118,45 @@ struct PairedReferenceDatasetTests {
             )
         }
     }
+
+    @Test func aRefusedRewriteLeavesTheEarlierDatasetUntouched() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let map = try fitting(in: root)
+        let answer = try picture("fitted.jpg", in: root)
+        let man = try picture("man.jpg", in: root), suit = try picture("suit.jpg", in: root)
+        let other = try picture("other-man.jpg", in: root)
+        let folder = root.appendingPathComponent("dataset")
+        func example(_ pictures: [String: URL]) -> PairedReferenceDataset.Example {
+            .init(references: map, pictures: pictures, answer: answer, description: "Fitted.")
+        }
+        func contents() throws -> [String: Data] {
+            let found = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))
+            var files: [String: Data] = [:]
+            for case let file as URL in found where !file.hasDirectoryPath {
+                let inside = file.resolvingSymlinksInPath().pathComponents
+                    .dropFirst(folder.resolvingSymlinksInPath().pathComponents.count)
+                files["/" + inside.joined(separator: "/")] = try Data(contentsOf: file)
+            }
+            return files
+        }
+        let both = ["customer": man, "suit": suit]
+        try PairedReferenceDataset.write([example(both), example(both)], to: folder)
+        let before = try contents()
+
+        // A new customer picture arrives, but the second example has lost its suit.
+        #expect(throws: PairedReferenceDataset.Problem.missingPicture("Suit")) {
+            try PairedReferenceDataset.write(
+                [example(["customer": other, "suit": suit]), example(["customer": other])], to: folder
+            )
+        }
+        #expect(try contents() == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.hasPrefix(".dataset") })
+
+        // An accepted, smaller rewrite leaves nothing of the earlier dataset behind.
+        try PairedReferenceDataset.write([example(["customer": other, "suit": suit])], to: folder)
+        let after = try contents()
+        #expect(after.keys.allSatisfy { !$0.contains("0002") } && after.count == 5)
+        #expect(try after["/references/1-character/0001.jpg"] == Data(contentsOf: other))
+    }
 }

@@ -50,10 +50,27 @@ public enum PairedReferenceDataset {
     /// The trainer reads at most three ordered reference folders.
     public static let maxReferences = 3
 
+    /// Writes the dataset whole or not at all: it is built beside `folder` and swapped in only when
+    /// every example was accepted, so a refused rewrite leaves an earlier dataset exactly as it was
+    /// and an accepted one leaves nothing of the earlier behind.
     @discardableResult
     public static func write(_ examples: [Example], to folder: URL) throws -> [Pairing] {
         guard !examples.isEmpty else { throw Problem.empty }
         let files = FileManager.default
+        let staging = folder.deletingLastPathComponent()
+            .appendingPathComponent(".\(folder.lastPathComponent)-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: staging) }
+        let pairings = try build(examples, in: staging, files: files)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for part in ["answers", "references", "pairs.json"] {
+            let live = folder.appendingPathComponent(part)
+            if files.fileExists(atPath: live.path) { try files.removeItem(at: live) }
+            try files.moveItem(at: staging.appendingPathComponent(part), to: live)
+        }
+        return pairings
+    }
+
+    private static func build(_ examples: [Example], in folder: URL, files: FileManager) throws -> [Pairing] {
         var roles: [ReferenceAssetRole] = []
         var pairings: [Pairing] = []
         var rows: [[String: String]] = []
