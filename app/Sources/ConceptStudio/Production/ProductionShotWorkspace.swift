@@ -20,6 +20,8 @@ struct ShotPrimaryAction: PreferenceKey {
         var disabled = false
         /// Why the action is disabled; the button shows it on hover.
         var disabledReason: String?
+        /// Tooltip when enabled, such as identifying a paid operation.
+        var help: String?
         let run: @MainActor () -> Void
     }
 
@@ -38,7 +40,7 @@ struct ShotFooterButton: View {
     var body: some View {
         Button(action.title, action: action.run)
             .buttonStyle(PrintButtonStyle(kind: .primary)).disabled(action.disabled)
-            .help(action.disabled ? action.disabledReason ?? "" : "")
+            .help(action.disabled ? action.disabledReason ?? "" : action.help ?? "")
             .keyboardShortcut(.return, modifiers: .command)
             .fixedSize(horizontal: true, vertical: false)
     }
