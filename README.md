@@ -16,7 +16,7 @@ ConceptStudio ships as a **signed, notarised `.dmg`** for **macOS 15 or later** 
 
 1. Download the latest **`ConceptStudio-*.dmg`** from [**GitHub Releases**](https://github.com/RationallyPrime/concept-studio/releases/latest).
 2. Open the disk image and drag **ConceptStudio** into **Applications**.
-3. Launch the app and choose **Try the demo** to walk through the complete workflow—curation, mapping, captioning, review, publishing, simulated cloud GPU rental, training, and comparison—using 24 bundled practice photos, with no accounts and no spending.
+3. Launch the app and choose **Open the demo** to walk through the complete workflow—curation, mapping, captioning, review, publishing, simulated cloud GPU rental, training, and comparison—using 24 bundled practice photos, with no accounts and no spending.
 
 Prefer to build from source? See [Build from source](#build-from-source) below.
 
@@ -67,7 +67,8 @@ open app/dist/ConceptStudio.app
 - [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md) · [CLI guide](docs/CLI.md)
 - [Mapping benchmark](app/docs/MAPPING-BENCHMARK.md) · [Clip caption benchmark](app/docs/CLIP-CAPTION-BENCHMARK.md) · [Engineering](docs/ENGINEERING.md) · [GPU services](pod/README.md)
 - [Captioning contract](app/docs/CORE-SPEC.md) · [Pod contract](pod/docs/POD-SPEC.md) · [Decision log](docs/ADR-LOG.md)
-- [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md)
+- [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md)
+- [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Roadmap](ROADMAP.md)
 
 ## Licence
 
