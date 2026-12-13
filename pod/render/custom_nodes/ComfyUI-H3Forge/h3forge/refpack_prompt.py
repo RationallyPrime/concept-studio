@@ -9,6 +9,7 @@ from .refpack_set import (
     FPS,
     FRAME_STEP,
     MIN_FRAMES,
+    check_image_groups,
     h3_latent,
     labels_by_entry,
     reference_layout,
@@ -144,6 +145,7 @@ def compile_text(
     prompt: str,
     auto_outfit: bool,
     allow_raw_prompt: bool,
+    task: str,
 ) -> tuple[str, str]:
     subjects = subject_ids(groups)
     ordered = sorted(
@@ -226,6 +228,17 @@ def compile_text(
             text = text.rstrip() + f" <Subject {wearers[0]}> is wearing the outfit in {outfit}."
         else:
             text = text.rstrip(" .") + f", wearing the outfit in {outfit}."
+    if aliases:
+        report = [
+            f"Included: <{g['alias']}> ({g['name']})"
+            if g.get("alias")
+            else f"Included: {g['name']}"
+            for g in groups
+        ] + report
+    if task == "h3_image":
+        compiled = "subject_definitions:\n" + "\n".join(definitions) + "\n\ndescription:\n" + text
+        return compiled, "\n".join(report)
+
     roles = {number: groups[index]["role"] for index, number in subjects.items()}
     retention = "\n".join(
         f"<Subject {number}>: {RETENTION[role]}" for number, role in sorted(roles.items())
@@ -245,19 +258,14 @@ def compile_text(
         "overall_soundscape": sound,
         "non_diegetic_music": music,
     }
-    if aliases:
-        report = [
-            f"Included: <{g['alias']}> ({g['name']})"
-            if g.get("alias")
-            else f"Included: {g['name']}"
-            for g in groups
-        ] + report
     return "\n\n".join(f"{key}:\n{value}" for key, value in sections.items()), "\n".join(report)
 
 
 def assemble(references: dict, prompt: str, task: str, auto_outfit=True, allow_raw_prompt=False):
-    if task != "h3_video":
-        raise ValueError("RefPack Pipe Prompt requires the H3 video model.")
+    if task not in ("h3_video", "h3_image"):
+        raise ValueError("Select H3 Image or H3 Ref2VA for this RefPack.")
+    if task == "h3_image":
+        check_image_groups(references)
     layout = list(reference_layout(references))
     blocks, items = [], []
     for _, _, entry, _ in layout:
@@ -265,6 +273,6 @@ def assemble(references: dict, prompt: str, task: str, auto_outfit=True, allow_r
         blocks.append(block)
         items.append(item)
     text, report = compile_text(
-        references["groups"], labels_by_entry(layout), prompt, auto_outfit, allow_raw_prompt
+        references["groups"], labels_by_entry(layout), prompt, auto_outfit, allow_raw_prompt, task
     )
     return text, blocks, items, report
