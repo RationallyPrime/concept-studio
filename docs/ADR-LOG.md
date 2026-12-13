@@ -188,9 +188,10 @@ releases its run ceiling. Only an explicit rental increase can raise the rental 
 The agent matches a completion to the run ID that installed the limit. A Mac recovering a
 rental preserves the existing run limit and accounts for it locally.
 
-Covered by automated Swift/Python suites and cross-language wire-contract verification; live Secure
-Cloud self-stop awaits rebuilding pod images with the updated agent and running a bounded GPU
-check.
+Automated Swift and Python tests cover the shared wire contract. On 13 December 2026 a
+Secure Cloud training pod [stopped itself at an already reached cap](../app/docs/APP-STATUS.md#secure-cloud-spending-guard).
+That check left the future cap crossing, disconnected Mac, output recovery and production
+image checks open.
 
 ## ADR-0004 — Delivery of the trained LoRA
 
