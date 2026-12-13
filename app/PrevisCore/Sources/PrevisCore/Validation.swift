@@ -215,8 +215,8 @@ private struct SceneChecker {
         }
         if !shot.model.isValid(shot.frameCount) {
             out.append(error(
-                "\(label) has \(shot.frameCount) frames, outside the \(shot.model.title) grid. "
-                    + "Use \(shot.model.snap(shot.frameCount)) frames.",
+                "\(label) has \(shot.frameCount) frames. "
+                    + "For \(shot.model.title), use \(shot.model.snap(shot.frameCount)) frames.",
                 shot: shot.id
             ))
         }
