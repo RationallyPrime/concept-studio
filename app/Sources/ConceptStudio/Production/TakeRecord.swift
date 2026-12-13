@@ -162,6 +162,7 @@ struct TakeRecord: Codable, Identifiable {
     var origin = "render"
     var parentTakeID: UUID?
     var repair: TakeRepair?
+    var reveal: RevealChoice?
     let jobID: UUID
     var request: TakeRequest
     var inputs: [TakeInput]

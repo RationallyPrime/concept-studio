@@ -80,6 +80,10 @@ struct TakeSettingsDetails: View {
             row("Recipe", take.request.recipeID.title)
             if let name = take.runName, !name.isEmpty { row("Run Name", name) }
             if let number = take.runNumber { row("Run Number", String(number)) }
+            if let reveal = take.reveal {
+                row("Blockout reveal", "Frame \(reveal.original) → \(reveal.selected)")
+                row("Rehearsed frames", reveal.alternatives.map(String.init).joined(separator: ", "))
+            }
             if let repair = take.repair {
                 row("Repair", repair.title)
                 row("Parent take", take.parentTakeID?.uuidString ?? "")

@@ -13,6 +13,7 @@ struct ShotStagingStep: View {
     let advanced: Bool
     let editBlocking: () -> Void
     @State private var selected = ShotFrameEndpoint.first
+    @State private var directing = false
 
     private var hasBlocking: Bool {
         shot.hasBlocking(in: scene)
@@ -39,6 +40,15 @@ struct ShotStagingStep: View {
             }
             ShotBlockingStrip(store: store, scene: scene, shot: shot)
                 .padding(.top, 8)
+            Button("Direct a reveal…") { directing = true }
+                .disabled(shot.model != .h3)
+                .help(shot.model == .h3 ? "Compare four entrance timings in Blockout." : ShotReveal.needsH3)
+                .sheet(isPresented: $directing) {
+                    ShotRevealSheet(
+                        session: session, project: project, store: store, scene: scene, shot: shot, edit: edit,
+                        plan: plan, endpoint: { try await session.promptEndpoint() }
+                    )
+                }
         } right: {
             ShotColumnHeading("Blocking", help: ShotStepHelp.blocking)
             let followLabel = "Follow the blocking"
