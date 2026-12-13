@@ -112,7 +112,9 @@ struct ShotRouteEditor: View {
         if route.importedAdapterID == nil, asset?.hubAdapters.isEmpty != false || asset?.adapterID != nil {
             trainingCheckpointSettings
         }
-        if let warning = project.adapterVariantWarning(for: route, takeVariant: takeVariant) {
+        if let warning = project.adapterVariantWarning(
+            for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
+        ) {
             StudioNotice(warning, symbol: "exclamationmark.triangle")
         }
         if session.advancedUser { strength }

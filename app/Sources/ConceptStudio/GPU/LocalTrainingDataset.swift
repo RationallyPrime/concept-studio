@@ -125,13 +125,14 @@ struct LocalTrainingDataset {
 
 extension GPUWorkspace {
     var usesLocalDataset: Bool {
-        !demoMode && !cloudGPUHoldsHubToken
+        !demoMode && (fittingDigest != nil || !cloudGPUHoldsHubToken)
     }
 
     func currentLocalDataset(
         capture: (@MainActor () async throws -> LocalTrainingDataset)? = nil
     ) async throws -> LocalTrainingDataset? {
         guard usesLocalDataset else { return nil }
+        if let fittingDigest { return try await captureFitting(fittingDigest, triggers: triggerList) }
         if let capture { return try await capture() }
         guard let projectFolder
         else { throw StudioError.message("Open the project containing your training media first.") }

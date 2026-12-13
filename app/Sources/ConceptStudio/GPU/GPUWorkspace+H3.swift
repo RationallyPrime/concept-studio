@@ -77,6 +77,7 @@ extension GPUWorkspace {
     /// run's, else automatic.
     var h3TrainingAdapter: H3TrainingAdapter {
         get {
+            if fittingDigest != nil { return .off }
             let saved = h3RecipeSettings
             return trainingAdapterChoice ?? (saved.isEmpty ? .automatic : H3TrainingAdapter(settings: saved))
         }

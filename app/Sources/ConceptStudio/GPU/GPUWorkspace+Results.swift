@@ -521,11 +521,9 @@ extension GPUWorkspace {
     }
 
     func loadProjectRecord() {
-        trainAudio = true
         nativeRecipe = nil
         nativeRecipeOriginal = nil
         initialCheckpoint = nil
-        runHistory = []
         generations = []
         reportGroups = []
         trainingReports = []
@@ -533,10 +531,11 @@ extension GPUWorkspace {
         reportSetupFailure = nil
         selectedHistoryRunID = ""
         repeatSourceRunID = ""
-        guard let projectFolder else { return }
-        let record = ProjectTrainingRecord.load(from: projectFolder)
+        let record = projectFolder.map(ProjectTrainingRecord.load(from:)) ?? ProjectTrainingRecord()
+        fittingDigest = record.fittingDigest
         trainAudio = record.trainAudio
         runHistory = record.runs
+        guard let projectFolder else { return }
         do { try computeJobs?.adoptTrainingHistory(
             runHistory,
             in: projectFolder,
@@ -566,6 +565,7 @@ extension GPUWorkspace {
     func saveProjectRecord() -> Bool {
         guard !demoMode, let projectFolder else { return false }
         var record = ProjectTrainingRecord.load(from: projectFolder)
+        record.fittingDigest = fittingDigest
         record.trainAudio = trainAudio
         if let result, projectOwnsRun(result.runID) {
             record.results.removeAll { $0.runID == result.runID }

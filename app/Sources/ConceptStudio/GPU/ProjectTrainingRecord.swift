@@ -5,6 +5,7 @@ import Foundation
 /// output repo and its privacy live in the project's app state (`ProjectAppState.trainingOutput`),
 /// which the session passes to `train(output:)`; each run keeps the destination it started with.
 struct ProjectTrainingRecord: Codable, Equatable {
+    var fittingDigest: String?
     var trainAudio = true
     var results: [TrainingResult] = []
     var runs: [TrainingRun] = []
@@ -19,6 +20,7 @@ struct ProjectTrainingRecord: Codable, Equatable {
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        fittingDigest = try values.decodeIfPresent(String.self, forKey: .fittingDigest)
         trainAudio = try values.decodeIfPresent(Bool.self, forKey: .trainAudio) ?? true
         results = try (values.decodeIfPresent([TrainingResult].self, forKey: .results) ?? [])
             .filter { RunArtifacts.validRunID($0.runID) }

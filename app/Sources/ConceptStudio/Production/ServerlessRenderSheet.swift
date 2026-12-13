@@ -111,7 +111,9 @@ struct ServerlessRenderSheet: View {
             }
             if let draft {
                 ForEach(draft.routes) { route in
-                    if let warning = project.adapterVariantWarning(for: route, takeVariant: variant) {
+                    if let warning = project.adapterVariantWarning(
+                        for: route, takeVariant: variant, adapterFolder: session.adapterLibrary.resolve
+                    ) {
                         Label(route.slug + " · " + warning, systemImage: "exclamationmark.triangle")
                     }
                 }

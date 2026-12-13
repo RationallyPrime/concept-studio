@@ -149,14 +149,21 @@ extension ProductionProject {
         } catch { return error.localizedDescription }
     }
 
-    func adapterVariantWarning(for route: ShotRoute, takeVariant: H3VideoVariant) -> String? {
+    func adapterVariantWarning(
+        for route: ShotRoute, takeVariant: H3VideoVariant, adapterFolder: ((UUID) throws -> URL)? = nil
+    ) -> String? {
         guard route.method == .adapter,
               let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
-        let variant: H3VideoVariant? = if let id = route.importedAdapterID {
-            asset.hubAdapters.first { $0.id == id }?.variant
-        } else {
-            route.runID != nil && route.checkpoint != nil ? .fl2va : nil
-        }
+        let variant: H3VideoVariant?
+        if let id = route.importedAdapterID {
+            variant = asset.hubAdapters.first { $0.id == id }?.variant
+        } else if let adapterID = asset.adapterID, let runID = route.runID, route.checkpoint != nil,
+                  let url = try? adapterFolder?(adapterID) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let saved = ProjectTrainingRecord.load(from: url).runs.first { $0.runID == runID }
+            variant = saved.map { $0.isFitting ? .ref2va : .fl2va }
+        } else { return nil }
         guard let variant, variant != takeVariant else { return nil }
         return "This adapter was trained for \(variant.title). This take uses \(takeVariant.title)."
     }

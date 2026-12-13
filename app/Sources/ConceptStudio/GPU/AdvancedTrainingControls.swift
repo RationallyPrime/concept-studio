@@ -34,13 +34,16 @@ struct AdvancedTrainingControls: View {
                 .help("How much detail the small trained add-on can hold. Higher values use more memory.")
             TextField("LoRA alpha", value: $workspace.alpha, format: .number.grouping(.never))
             TextField("Batch size", value: $workspace.batchSize, format: .number.grouping(.never))
+                .disabled(workspace.fittingDigest != nil)
             TextField("Gradient accumulation", value: $workspace.accumulation, format: .number.grouping(.never))
             TextField("Learning rate", value: $workspace.learningRate, format: .number)
                 .help("How much the model changes at each step. Keep the default for your first run.")
             if workspace.editsTrainerSettings { trainerSettingControls }
-            regularizationControls
-            TrainingAugmentationControls(workspace: workspace)
-            TextField("Triggers", text: $workspace.triggerWords)
+            if workspace.fittingDigest == nil {
+                regularizationControls
+                TrainingAugmentationControls(workspace: workspace)
+            }
+            TextField("Triggers", text: $workspace.triggerWords).disabled(workspace.fittingDigest != nil)
             TextField("Caption profile", text: $workspace.profile)
             TextField("Training seed", value: $workspace.seed, format: .number)
             if workspace.trainingDatasetContainsVideo, row.video != nil {
@@ -188,9 +191,11 @@ struct AdvancedTrainingControls: View {
                 Text(H3TrainingAdapter.label(name)).tag(H3TrainingAdapter.named(name))
             }
             if workspace.h3SavedRecipeHasNoAdapter || workspace.h3TrainingAdapter == .off {
-                Text("None · imported recipe").tag(H3TrainingAdapter.off)
+                Text(workspace.fittingDigest == nil ? "None · imported recipe" : "None · Ref2VA")
+                    .tag(H3TrainingAdapter.off)
             }
         }
+        .disabled(workspace.fittingDigest != nil)
         .help("A frozen add-on that absorbs the model's undistillation while your LoRA trains, and is left out "
             + "when you generate. Circlestone's suits photographs; Ostris's keeps the model's video knowledge.")
         if workspace.h3GuidanceLossAllowed {

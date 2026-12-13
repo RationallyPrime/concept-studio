@@ -189,6 +189,16 @@ final class GPUWorkspace {
     var runID = ""
     static let defaultSeed = 42
     var seed = GPUWorkspace.defaultSeed
+    var fittingDigest: String? {
+        didSet {
+            guard fittingDigest != nil else { return }
+            batchSize = 1
+            trainingAugmentation = .none
+            regularizationOn = false
+            repaOn = false
+        }
+    }
+
     var datasetRevision = ""
     var datasetContainsVideo = false
     /// How many images and clips the next run trains on; an epochs row turns passes into steps with it.

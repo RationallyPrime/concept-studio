@@ -41,7 +41,8 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     var podSpendAtStart: Double
 
     var datasetDescription: String {
-        localInputDigest == nil ? datasetRepo : "Direct project upload"
+        if isFitting { return "Paired fitting · Ref2VA" }
+        return localInputDigest == nil ? datasetRepo : "Direct project upload"
     }
 
     var baseModel: String {
@@ -325,7 +326,7 @@ extension GPUWorkspace {
     /// Prefills editable settings; it never starts billing or submits training.
     /// Whether the next run's dataset holds video: the repeated run's published dataset, else this project's.
     var trainingDatasetContainsVideo: Bool {
-        publishedRepeatRun?.datasetContainsVideo ?? datasetContainsVideo
+        fittingDigest == nil && (publishedRepeatRun?.datasetContainsVideo ?? datasetContainsVideo)
     }
 
     /// The next run's item count from a repeated run's published dataset, when it recorded a usable one.
@@ -341,6 +342,7 @@ extension GPUWorkspace {
                 + "Stop it and choose \(run.trainer) to repeat this run."
             return
         }
+        fittingDigest = run.isFitting ? run.localInputDigest : nil
         trainer = run.trainer
         baseModel = run.baseModel
         if run.isH3 { trainAudio = run.params["train_audio"]?.boolValue ?? true }
@@ -410,6 +412,7 @@ extension GPUWorkspace {
         _ run: TrainingRun, captureLocal: (@MainActor () async throws -> LocalTrainingDataset)?
     ) async throws -> LocalTrainingDataset? {
         guard let expected = run.localInputDigest else { return nil }
+        if run.isFitting { return try await captureFitting(expected) }
         guard let folder = projectFolder else { throw StudioError.message("Open this run's project first.") }
         let prepared: LocalTrainingDataset = if let captureLocal { try await captureLocal() } else {
             try await LocalTrainingDataset.prepare(projectFolder: folder)

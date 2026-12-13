@@ -70,14 +70,14 @@ extension StudioSession {
         let projectPublished = !gpu.usesLocalDataset && !repoID.isEmpty && !projectState.datasetRevision.isEmpty
         let repeatSuppliesMedia = repeatsPublishedDataset
             && (gpu.publishedRepeatItemCount != nil || gpu.effectiveModelRow.recipe.lengthUnit == .steps)
-        if project.images.isEmpty, !repeatSuppliesMedia {
+        if gpu.fittingDigest == nil, project.images.isEmpty, !repeatSuppliesMedia {
             missing.append(.init(missing: "import images or clips", step: .images))
         }
         if project.job.concepts.isEmpty {
             missing.append(.init(missing: "define a concept and its trigger", step: .concepts))
         }
         // Direct upload sends the saved captions and refuses an included item without one.
-        if gpu.usesLocalDataset, publishingImages.isEmpty {
+        if gpu.fittingDigest == nil, gpu.usesLocalDataset, publishingImages.isEmpty {
             missing.append(.init(missing: "prepare captioned training images or clips", step: .publish))
         }
         if !gpu.usesLocalDataset, !repeatsPublishedDataset, !projectPublished {

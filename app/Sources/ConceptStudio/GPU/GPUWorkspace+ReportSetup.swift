@@ -81,7 +81,8 @@ extension GPUWorkspace {
 
     /// Freeze prompts, render settings and reference bytes before a real run uses the group.
     func prepareTrainingReport() async throws -> String? {
-        guard !demoMode, projectFolder != nil, exactModelRow?.hooks.generator != nil else { return nil }
+        guard fittingDigest == nil, !demoMode, projectFolder != nil,
+              exactModelRow?.hooks.generator != nil else { return nil }
         try await prepareReportDraft()
         guard reportSetupFailure == nil, var group = selectedReportGroup, let projectFolder else { return nil }
         guard !group.needsPrompts else {
