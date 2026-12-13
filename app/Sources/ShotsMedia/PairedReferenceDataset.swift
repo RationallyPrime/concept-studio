@@ -39,6 +39,7 @@ public enum PairedReferenceDataset {
 
     public enum Problem: Error, Equatable, Sendable {
         case empty
+        case noReferences
         case tooManyReferences(Int)
         case notOneStill(String)
         case missingPicture(String)
@@ -62,7 +63,12 @@ public enum PairedReferenceDataset {
         defer { try? files.removeItem(at: staging) }
         let pairings = try build(examples, in: staging, files: files)
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        for part in ["answers", "references", "pairs.json"] {
+        let parts = ["answers", "references", "pairs.json"]
+        // Nothing live is touched unless the whole staged dataset is there to replace it.
+        guard parts.allSatisfy({ files.fileExists(atPath: staging.appendingPathComponent($0).path) }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        for part in parts {
             let live = folder.appendingPathComponent(part)
             if files.fileExists(atPath: live.path) { try files.removeItem(at: live) }
             try files.moveItem(at: staging.appendingPathComponent(part), to: live)
@@ -109,6 +115,8 @@ public enum PairedReferenceDataset {
 
     /// Reference groups in the order the model numbers their pictures.
     private static func pictureOrder(_ map: ShotReferenceMap) throws -> [ShotReferenceMap.Group] {
+        // A paired example is an answer against at least one reference; without one there is no pair.
+        guard !map.groups.isEmpty else { throw Problem.noReferences }
         guard map.groups.count <= maxReferences else { throw Problem.tooManyReferences(map.groups.count) }
         var seen = Set<ReferenceAssetRole>()
         for group in map.groups {

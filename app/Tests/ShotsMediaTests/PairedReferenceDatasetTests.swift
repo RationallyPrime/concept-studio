@@ -151,6 +151,14 @@ struct PairedReferenceDatasetTests {
             )
         }
         #expect(try contents() == before)
+        // A shot with no references assigned is not a paired example, and it too changes nothing.
+        let unreferenced = ShotReferenceMap(groups: [])
+        #expect(throws: PairedReferenceDataset.Problem.noReferences) {
+            try PairedReferenceDataset.write(
+                [.init(references: unreferenced, pictures: [:], answer: answer, description: "Fitted.")], to: folder
+            )
+        }
+        #expect(try contents() == before)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.hasPrefix(".dataset") })
 
         // An accepted, smaller rewrite leaves nothing of the earlier dataset behind.
