@@ -49,17 +49,22 @@ struct TrainingPictureAction: View {
                 session: session,
                 purpose: .training,
                 destination: "training set",
-                base: { original.map { PictureSource(file: $0) }}, keep: { result in
-                    guard var project = session.project, project.directory == folder, !session.busy,
-                          !session.editing else {
-                        throw StudioError.message("Reopen the training set and finish any pending changes.")
-                    }
-                    let id = try project.keepTrainingPicture(result)
-                    session.project = project
-                    session.selectedImageID = id
-                }
+                base: { original.map { PictureSource(file: $0) }},
+                keep: { try session.keepTrainingPicture($0, in: folder) }
             )
         }
+    }
+}
+
+extension StudioSession {
+    func keepTrainingPicture(_ picture: GeneratedPicture, in folder: URL) throws {
+        guard var current = project, current.directory == folder, !busy, !editing else {
+            throw StudioError.message("Reopen the training set and finish any pending changes.")
+        }
+        let id = try current.keepTrainingPicture(picture)
+        project = current
+        selectedImageID = id
+        startImageAnalysis()
     }
 }
 

@@ -176,16 +176,23 @@ struct DirectPictureTests {
         }
         let controls = ShotControls(content: view)
         defer { controls.close() }
+        // Inserting text and finishing a request both leave the button present but disabled
+        // until SwiftUI commits the change. Synchronize on the actionable control at each step.
+        func pressWhenReady(_ title: String) async throws {
+            try #require(await eventually {
+                controls.find(title, control: true)?.isAccessibilityEnabled?() == true
+            }, "Waiting for enabled \(title)")
+            try await controls.press(title)
+        }
         try await controls.write("Full length", in: "Picture direction")
-        try await controls.press("Generate with Google")
-        try await controls.press("Discard")
+        try await pressWhenReady("Generate with Google")
+        try await pressWhenReady("Discard")
         try await controls.requireText("Generate with Google")
         #expect(try ProductionProject.open(at: root).assets.first?.pictures.count == 1)
         for count in 1 ... 3 {
-            try await controls.press(count == 1 ? "Generate with Google" : "Generate again with Google")
-            try await controls.requireText("Keep in Lexie")
+            try await pressWhenReady(count == 1 ? "Generate with Google" : "Generate again with Google")
             #expect(session.production?.assets.first?.pictures.count == count)
-            try await controls.press("Keep in Lexie")
+            try await pressWhenReady("Keep in Lexie")
             try #require(await eventually { session.production?.assets.first?.pictures.count == count + 1 })
         }
         let reopened = try ProductionProject.open(at: root)
@@ -199,6 +206,20 @@ struct DirectPictureTests {
             #expect(PictureReceipt.read(file.fileURL)?.recipe.model == .banana)
         }
         #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    @MainActor @Test func keepAnalyzesTheNewTrainingPictureWithoutReopening() async throws {
+        let root = temporaryTestDirectory()
+        let prefs = IsolatedDefaults()
+        defer { try? FileManager.default.removeItem(at: root); prefs.remove() }
+        let session = makeTestSession(preferences: prefs.defaults)
+        session.project = try StudioProject.create(at: root)
+        let picture = try await sample()
+        try session.keepTrainingPicture(picture, in: root)
+        let id = try #require(session.selectedImageID)
+        let analysis = try #require(session.analysisTask)
+        await analysis.value
+        #expect(session.analyses[id] != nil)
     }
 
     @MainActor @Test func drawnMarkupFitsTheBaseAndPlateCanBeUndone() async throws {
