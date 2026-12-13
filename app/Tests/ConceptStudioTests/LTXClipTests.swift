@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import ShotsMedia
 import Testing
 
 @MainActor
@@ -173,5 +174,53 @@ extension CockpitComfyClientTests {
         let path = try #require(saved.request.submittedPath)
         #expect(try post == Data(contentsOf: f.folder.appending(path: path)))
         #expect(try JSONValue(parsing: post).objectValue?["prompt"] == .object(saved.request.graph))
+    }
+}
+
+extension LTXClipTests {
+    @Test func mixedSceneChoosesAndExportsTwoDifferentFrameGrids() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        var scene = try project.createScene(named: "Two clocks")
+        let h3 = scene.shots[0]
+        var ltx = Shot.make(id: "ltx", name: "Sound", takeID: h3.blockingTakeID, cameraMarkID: "ltx-camera")
+        ltx.setRenderModel(.ltx25)
+        ltx.resize(frames: 9)
+        ltx.canvas = h3.canvas
+        scene.shots.append(ltx)
+        try ShotsDocumentFile.save(
+            ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+            to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+        let first = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: h3.id, frames: h3.frameCount
+        )
+        var second = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: ltx.id, frames: ltx.frameCount, dialogue: true
+        )
+        second.request.renderModel = .ltx25
+        try project.saveTake(second, sceneID: scene.id)
+        for take in [first, second] {
+            let choice = try await project.prepareChoice(sceneID: scene.id, shotID: take.shotID, takeID: take.id)
+            try project.commitChoice(choice)
+            try project.addToScene(shotID: take.shotID, sceneID: scene.id)
+        }
+        let reopened = try ProductionProject.open(at: root)
+        let cut = try await reopened.resolveCut(scene: scene, edit: reopened.edit(for: scene.id))
+        #expect(cut.placements.map(\.frameCount) == [124, 9])
+        #expect(cut.duration == TakeReviewTiming.shotTime(133))
+        #expect(cut.placements.last?.source?.hasAudio == true)
+        let list = try await SceneExport.write(
+            cut, mode: .fcpxml, codec: .proRes, gainDB: 0, allowGaps: false, to: root
+        )
+        #expect(try XMLDocument(contentsOf: list).nodes(forXPath: "//spine/asset-clip").count == 2)
+        await #expect(throws: StudioError.self) {
+            try await reopened.freezeRepair(
+                parentID: second.id, sceneID: scene.id, shotID: ltx.id,
+                operation: .span, frames: 0 ..< 8, change: "Hold still."
+            )
+        }
     }
 }

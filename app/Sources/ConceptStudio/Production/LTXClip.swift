@@ -82,8 +82,9 @@ extension ShotPlan {
     ) throws -> TakeRequest {
         guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError(for: shot)) }
         let text = try renderPrompt(for: shot)
-        let scene = writtenShot == nil && !text.sections.isEmpty
-            ? text.sections.map(\.text).joined(separator: " ") : text.text
+        let passage = text.sections
+            .filter { !["subject_definitions", "summary", "retention_analysis"].contains($0.key) }
+        let scene = passage.isEmpty ? text.text : passage.map(\.text).joined(separator: " ")
         let cast = routes.compactMap { route -> String? in
             guard let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
             var detail = route.method == .textOnly ? "\(asset.name). \(asset.description)" : ""
@@ -96,8 +97,14 @@ extension ShotPlan {
             overrides[.init(node: "35", input: input)]?.stringValue ?? ""
         }
         let parts = [value("style"), scene] + cast + [value("soundscape"), value("music")]
-        let prompt = parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let prompt = parts.map {
+            $0.replacingOccurrences(
+                of: #"(?m)^(integrated_multimodal_description|overall_soundscape|non_diegetic_music):\s*"#,
+                with: "", options: .regularExpression
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
             .map { ".!?".contains($0.last ?? ".") ? $0 : $0 + "." }.joined(separator: " ")
+        guard !prompt.isEmpty else { throw StudioError.message(Self.emptyShotMessage) }
         guard prompt.range(
             of: #"<(Subject|Picture|Audio|Video)\s+\d+>"#,
             options: [.regularExpression, .caseInsensitive]

@@ -218,8 +218,7 @@ extension ProductionProject {
             )
         }
         guard let id = asset.adapterID, let runID = route.runID, let weight = route.checkpoint else {
-            if model ==
-                .ltx25 {
+            if model == .ltx25 {
                 throw StudioError
                     .message("Select a retrieved LTX-2.5 checkpoint for \(asset.name) or use Text only.")
             }
@@ -231,8 +230,7 @@ extension ProductionProject {
         guard ShotPlan.checkpoints(in: folder, model: model)[runID]?.contains(weight) == true,
               let url = ReferenceAssetPaths.confinedURL(relativePath: "results/\(runID)/\(weight)", in: folder)
         else {
-            if model ==
-                .ltx25 {
+            if model == .ltx25 {
                 throw StudioError
                     .message("Retrieve a checkpoint trained for \(asset.name) on LTX-2.5 or use Text only.")
             }

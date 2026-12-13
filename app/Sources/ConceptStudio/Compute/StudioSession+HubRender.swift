@@ -72,6 +72,9 @@ extension StudioSession {
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
         verifiedAccess: Bool = false
     ) async throws {
+        guard original.request.renderModel != .ltx25 else {
+            throw StudioError.message("Serverless uses H3. Use a pod with LTX-2.5 weights for this take.")
+        }
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
