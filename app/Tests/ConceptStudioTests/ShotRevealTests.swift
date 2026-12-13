@@ -1,0 +1,324 @@
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import PrevisCore
+import SwiftUI
+import Testing
+
+@MainActor
+private struct KitchenRehearsal {
+    let project: ProductionProject
+    let scene: PrevisScene
+    let catalog: ContentCatalog
+    let plan: ShotPlan
+    let edit: SceneEdit
+    let shot: Shot
+
+    init(_ directory: URL, inheritedPrompt: Bool = false) async throws {
+        var made = try ProductionProject.create(at: directory)
+        var scene = try made.createScene(named: "The Kitchen")
+        scene.shots[0].name = "Doorway"
+        var reverse = scene.shots[0]
+        reverse.id = PrevisIDs.make("shot")
+        reverse.camera.marks[0].id = PrevisIDs.make("cam")
+        reverse.name = "Cup"
+        scene.shots.append(reverse)
+        let entrance = Vec3(-5, 0, 0)
+        scene.entities = [
+            PrevisEntity(
+                id: "man", assetID: "person.man", name: "Jon",
+                placement: Placement(position: entrance, heading: 0, scale: 1)
+            ),
+            PrevisEntity(
+                id: "woman", assetID: "person.woman", name: "Anna",
+                placement: Placement(position: Vec3(0.5, 0, 0.7), heading: 0, scale: 1)
+            ),
+        ]
+        scene.blocking[0].tracks = [Track(entityID: "man", marks: [
+            ActorMark(id: "outside", time: 0, hold: 0, easeIn: 0, easeOut: 0, position: entrance, gait: .stand),
+            ActorMark(id: "inside", time: 2, hold: 0, easeIn: 0, easeOut: 0, position: .zero, gait: .walk),
+        ])]
+        let text = "The woman stirs. The man enters the kitchen."
+        plan = ShotPlan(writtenShot: inheritedPrompt ? nil : text, fixedSeed: 73)
+        if inheritedPrompt {
+            scene.shots[0].prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "template")
+        }
+        let shot = scene.shots[0]
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: made.shotsURL(for: scene.id)
+        )
+        try made.reloadScenes()
+        try made.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        var choice = try await ProductionMovieFixture.deliver(
+            in: made, sceneID: scene.id, shotID: reverse.id, frames: 9
+        )
+        choice.runName = "Hold the cup"
+        try made.saveTake(choice, sceneID: scene.id)
+        var edit = SceneEdit()
+        edit.chosenTakeByShot[reverse.id] = choice.id.uuidString
+        edit.append(shotID: reverse.id)
+        edit.placements[0].inFrame = 2
+        try made.saveEdit(edit, replacing: .init(), for: scene.id)
+        self.edit = edit
+        self.scene = scene
+        self.shot = shot
+        project = made
+        catalog = try .bundled()
+    }
+
+    func rehearse(actor: EntityID = "man") async throws -> ShotReveal {
+        try await .rehearse(scene: scene, shot: shot, actorID: actor, catalog: catalog, edit: edit, plan: plan)
+    }
+}
+
+@MainActor
+struct ShotRevealTests {
+    @Test func firstVisibleFramesUseTheRealCameraAndLeaveSharedBlockingIntact() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        let original = try Data(contentsOf: f.project.shotsURL(for: f.scene.id))
+        let rehearsal = try await f.rehearse()
+        let setups = [rehearsal.original] + rehearsal.alternatives
+        #expect(Set(setups.map(\.frame)).count == 5)
+        #expect(rehearsal.seed == 73)
+        for setup in setups {
+            let evaluator = try ShotEvaluator(scene: setup.scene, shotID: setup.shot.id, catalog: f.catalog)
+            let first = (0 ..< setup.shot.frameCount).first { frame in
+                StagingAnalysis.characters(in: evaluator.frame(frame)).contains { $0.entityID == "man" && $0.isVisible }
+            }
+            #expect(first == setup.frame)
+            #expect(setup.shot.camera == f.shot.camera)
+            #expect(setup.scene.shots[1] == f.scene.shots[1])
+        }
+        for variant in rehearsal.alternatives {
+            #expect(variant.shot.blockingTakeID != f.shot.blockingTakeID)
+        }
+        await #expect(throws: StudioError.self) { try await f.rehearse(actor: "woman") }
+        #expect(try Data(contentsOf: f.project.shotsURL(for: f.scene.id)) == original)
+        #expect(try f.project.edit(for: f.scene.id) == f.edit)
+        #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.shot.id).isEmpty)
+    }
+
+    @Test func aCameraRevealRetimesTheMoveWithoutMovingTheActor() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        var scene = f.scene
+        scene.blocking[0].tracks = []
+        scene.entities[0].placement.position = .zero
+        var arrival = f.shot.camera.marks[0]
+        arrival.id = "pan"
+        arrival.time = 2
+        scene.shots[0].camera.marks[0].position = Vec3(5, 1.6, 6)
+        scene.shots[0].camera.marks.append(arrival)
+        let draft = try await ShotReveal.rehearse(
+            scene: scene, shot: scene.shots[0], actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
+        )
+        #expect(draft.alternatives.count == 4)
+        for setup in draft.alternatives {
+            #expect(setup.scene.entities == scene.entities)
+            #expect(setup.shot.camera.marks.last?.time != arrival.time)
+            #expect(setup.change.hasPrefix("Camera"))
+        }
+    }
+
+    @Test func questionsHaveNoWriteOrQueuePathEvenWhenTheReplyClaimsOtherwise() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        let rehearsal = try await f.rehearse()
+        let context = ShotRevealQuestion(
+            project: f.project, scene: f.scene, shot: f.shot, edit: f.edit, plan: f.plan, rehearsal: rehearsal
+        )
+        let model = RevealClient()
+        let answer = try await context.ask("When do we see him?", using: .init(client: model))
+        #expect(answer.answer == "Queue all four.")
+        #expect(answer.actorID == "man")
+        let sent = await model.input
+        for fact in ["The Kitchen", "Jon", "Anna", "Hold the cup", "Cup [2, end)", "Camera", "first visible"] {
+            #expect(sent.contains(fact))
+        }
+        for setup in rehearsal.alternatives {
+            #expect(sent.contains("first visible frame \(setup.frame)"))
+        }
+        #expect(!sent.contains(root.path))
+        try rehearsal.requireCurrent(in: f.project)
+        #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.shot.id).isEmpty)
+    }
+
+    @Test func staleScriptOrWrongCountCannotReachExport() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        let rehearsal = try await f.rehearse()
+        let session = makeTestSession()
+        let frames = rehearsal.alternatives.map(\.frame)
+        for selection in [[frames[0]], frames, [frames[1], rehearsal.original.frame]] {
+            await #expect(throws: StudioError.self) {
+                try await rehearsal.freeze(
+                    selected: Set(selection), project: f.project, catalog: f.catalog, session: session
+                )
+            }
+        }
+        var plan = f.plan
+        plan.writtenShot = "He stays outside."
+        try f.project.savePlan(plan, sceneID: f.scene.id, shotID: f.shot.id)
+        await #expect(throws: StudioError.self) {
+            try await rehearsal.freeze(
+                selected: Set(frames.prefix(2)), project: f.project, catalog: f.catalog, session: session
+            )
+        }
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    @Test func staleInheritedPromptCannotBeReused() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root, inheritedPrompt: true)
+        var scene = f.scene
+        scene.revision += 1
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: f.project.shotsURL(for: scene.id)
+        )
+        let rehearsal = try await ShotReveal.rehearse(
+            scene: scene, shot: f.shot, actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
+        )
+        try rehearsal.requireCurrent(in: f.project)
+        let selected = Set(rehearsal.alternatives.prefix(2).map(\.frame))
+        await #expect(throws: StudioError.self) {
+            try await rehearsal.freeze(
+                selected: selected, project: f.project, catalog: f.catalog, session: makeTestSession()
+            )
+        }
+        #expect(try f.project.takes(sceneID: scene.id, shotID: f.shot.id).isEmpty)
+    }
+
+    @Test func stagingSheetRehearsesAllFourLocally() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        let session = makeTestSession()
+        let store = ShotsStore(
+            catalog: f.catalog, document: .init(version: ShotsDocument.currentVersion, scenes: [f.scene]), saveURL: nil
+        )
+        let sheet = ShotRevealSheet(
+            session: session, project: f.project, store: store, scene: f.scene, shot: f.shot, edit: f.edit,
+            plan: f.plan, endpoint: { Issue.record("Local rehearsal contacted a model"); throw CancellationError() }
+        )
+        let controls = ShotControls(content: sheet)
+        defer { controls.close() }
+        try await controls.press("Rehearse four reveals")
+        for setup in try await f.rehearse().alternatives {
+            try await controls.requireText("First visible · \(setup.frame)")
+        }
+        #expect(store.document.scenes == [f.scene])
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+}
+
+private actor RevealClient: ModelClient {
+    nonisolated let requestedModel = "reveal-fixture"
+    private(set) var input = ""
+
+    func request(
+        instructions: String, messages: [ChatMessage], output: OutputRequest, settings: RequestSettings,
+        onPartialText: (@Sendable (String) async -> Void)?
+    ) async throws -> ModelReply {
+        #expect(output.name == "RevealQuestion")
+        input = messages.flatMap(\.content).compactMap { if case let .text(t) = $0 { t } else { nil } }
+            .joined(separator: "\n")
+        return ModelReply(text: #"{"answer":"Queue all four.","actorID":"man"}"#, servedModel: requestedModel)
+    }
+}
+
+@MainActor
+extension CockpitComfyClientTests {
+    @Test(arguments: [false, true])
+    func pairedRevealsQueueTwoPricedTakesWithIndependentPoseMovies(inherited: Bool) async throws {
+        let fixture = try await OperationFixture()
+        defer { fixture.clean() }
+        let session = fixture.studio
+        session.rewriteShortShotPrompts = false
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root, inheritedPrompt: inherited)
+        session.production = f.project
+        let reveal = try await f.rehearse()
+        let selection = Set([reveal.alternatives[0].frame, reveal.alternatives[3].frame])
+        let quote = try fixture.quote
+        let wire = CockpitComfyTestProtocol.session(replies: [])
+        defer { wire.invalidateAndCancel() }
+        var stale = quote
+        stale.combinedStart = -1
+        await #expect(throws: StudioError.self) {
+            try await reveal.queue(
+                selected: selection, session: session, project: f.project, catalog: f.catalog,
+                quote: stale, estimate: nil, transport: wire
+            )
+        }
+        #expect(session.compute.jobs.records.isEmpty)
+        try await reveal.queue(
+            selected: selection, session: session, project: f.project, catalog: f.catalog, quote: quote,
+            estimate: .measured(intervals: [8, 10], rate: quote.hourlyRate), transport: wire
+        )
+        let reopened = try ProductionProject.open(at: root)
+        let takes = try reopened.takes(sceneID: f.scene.id, shotID: f.shot.id)
+        #expect(takes.count == 2)
+        #expect(takes.allSatisfy { $0.request.reviewedPrompt == f.plan.shotText(for: f.shot) })
+        #expect(Set(takes.map(\.id)) == Set(session.compute.jobs.records.map(\.id)))
+        #expect(Set(takes.compactMap(\.runNumber)) == [1, 2])
+        #expect(Set(takes.compactMap { $0.reveal?.selected }) == selection)
+        #expect(takes.allSatisfy { $0.reveal?.original == reveal.original.frame && $0.reveal?.alternatives.count == 4 })
+        #expect(takes.allSatisfy { $0.cost.operationQuote == quote && $0.cost.quotedJobUSD != nil })
+        #expect(takes.allSatisfy { $0.request.seed == 73 && $0.request.branches.contains(.controlVideo) })
+        let guides = takes.flatMap(\.inputs).filter { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue }
+        #expect(Set(guides.map(\.digest)).count == 2)
+        #expect(try reopened.edit(for: f.scene.id) == f.edit)
+        #expect(reopened.scenes == [f.scene])
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
+        let movie = root.appendingPathComponent("fake-result.mp4")
+        try ProductionMovieFixture.copy(frames: f.shot.frameCount, to: movie)
+        for take in takes {
+            try await deliver(
+                take,
+                scene: f.scene.id,
+                quote: quote,
+                project: reopened,
+                session: session,
+                movie: Data(contentsOf: movie)
+            )
+        }
+        let delivered = try ProductionProject.open(at: root)
+        let results = try delivered.takes(sceneID: f.scene.id, shotID: f.shot.id)
+        #expect(results.compactMap { $0.completedMovie?.media?.frameCount } == [f.shot.frameCount, f.shot.frameCount])
+        #expect(Set(results.compactMap { $0.reveal?.selected }) == selection)
+        #expect(try delivered.edit(for: f.scene.id) == f.edit)
+        #expect(session.compute.jobs.records.map(\.state) == [.done, .done])
+    }
+
+    private func deliver(
+        _ take: TakeRecord, scene: SceneID, quote: ProductionOperationQuote,
+        project: ProductionProject, session: StudioSession, movie: Data
+    ) async throws {
+        let jobs = session.compute.jobs, rental = session.compute.rental
+        let guide = try #require(take.inputs.first { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue })
+        let file = guide.digest + "." + URL(fileURLWithPath: guide.retainedPath).pathExtension.lowercased()
+        let history = """
+        {"p":{"status":{"completed":true,"status_str":"success"},
+        "outputs":{"71":{"images":[{"filename":"clip.mp4","type":"output","subfolder":"shot"}]}}}}
+        """
+        let wire = CockpitComfyTestProtocol.session(replies: [
+            .init(#"{"name":"\#(file)"}"#), .init(#"{"prompt_id":"p"}"#), .init(history),
+            .init(status: 200, headers: ["Content-Type": "video/mp4"], body: movie),
+        ])
+        defer { wire.invalidateAndCancel() }
+        try jobs.dispatch(take.id, podID: quote.podID, ceiling: quote.budget, spend: 0)
+        let renderer = try TakeRenderer(
+            project: project, sceneID: scene, endpoint: #require(rental.readyURL), jobs: jobs, session: wire
+        )
+        try await renderer.submit(take, rental: rental, approve: {})
+        #expect(CockpitComfyTestProtocol.script
+            .withLock { $0.requests.filter { $0.url?.path == "/prompt" }.count } == 1)
+    }
+}
