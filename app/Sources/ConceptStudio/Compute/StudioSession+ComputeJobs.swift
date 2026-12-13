@@ -81,6 +81,7 @@ extension StudioSession {
         case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
             try await runProductionTake(job, sceneID: sceneID, origin: origin)
         case let .render(_, _, external, _):
+            try job.request?.checkManagedSampling()
             let rental = compute.rental
             guard let endpoint = try await renderEndpoint(external: external) else { return }
             let run: H3CockpitRun
@@ -106,6 +107,7 @@ extension StudioSession {
             try compute.jobs.update(job.id, state: .failed, detail: take.execution.failure ?? "")
             return
         }
+        try H3CockpitGraph.checkStockSampling(in: take.request.graph)
         try project.checkPendingCockpitTake()
         try take.requireQuotedLease(compute.rental)
         if compute.rental.renderLease == nil, !compute.gpu.hasRunningPod {

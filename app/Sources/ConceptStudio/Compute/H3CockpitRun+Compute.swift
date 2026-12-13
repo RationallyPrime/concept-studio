@@ -124,6 +124,7 @@ extension H3CockpitRun {
             )
             job.detail = stage.title
         }
+        try job.request?.checkManagedSampling()
         try computeJobs?.enqueue(job, in: project)
         return job.id
     }
@@ -196,7 +197,43 @@ extension H3CockpitRun {
     }
 }
 
+extension ComputeJobRequest {
+    /// A user-supplied ComfyUI URL has its own node packs and menus.
+    func checkManagedSampling() throws {
+        guard case let .render(data, _, nil, _) = self else { return }
+        guard let graph = try JSONValue(parsing: data).objectValue else {
+            throw StudioError.message("Restore the saved Cockpit graph.")
+        }
+        try H3CockpitGraph.checkStockSampling(in: graph)
+    }
+}
+
 extension H3CockpitGraph {
+    /// The bundled choices describe the standard render image, shared by rentals and the queue.
+    static func checkStockSampling(in graph: JSONObject) throws {
+        guard graph[ShotPlan.sampler.node] != nil else { return }
+        try checkStockSampling { value(at: $0, in: graph) }
+    }
+
+    static func checkStockSampling(_ read: (H3CockpitFieldAddress) -> JSONValue?) throws {
+        guard let catalog = ShotPlan.catalog else {
+            throw StudioError.message("The Cockpit field catalog is missing from the app bundle.")
+        }
+        let missing = catalog.fields.compactMap { field -> String? in
+            guard let address = field.address, address.node == ShotPlan.sampler.node,
+                  address.input.hasSuffix("sampler") || address.input.hasSuffix("scheduler"),
+                  let choice = read(address)?.stringValue, field.options?.contains(choice) != true else { return nil }
+            return choice
+        }
+        guard !missing.isEmpty else { return }
+        let dependency = missing.contains("res_2s") || missing.contains("beta57") ? " with RES4LYF" : ""
+        throw StudioError.message(
+            "The standard H3 worker lacks \(missing.joined(separator: ", "))."
+                + " In Advanced mode, choose euler and simple under Speed → Custom → Speed settings,"
+                + " or connect Cockpit to a compatible ComfyUI server\(dependency)."
+        )
+    }
+
     static func validatedRender(_ prompt: JSONObject) throws -> JSONObject {
         if prompt[Stage.gptImageOnly.outputNodeID] != nil,
            value(at: .init(node: "15", input: "validate_only"), in: prompt)?.boolValue == true {
