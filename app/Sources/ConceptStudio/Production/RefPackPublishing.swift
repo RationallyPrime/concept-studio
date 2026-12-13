@@ -42,12 +42,27 @@ enum RefPackPublishing {
         onProgress: @escaping HubProgressHandler = { _ in }
     ) async throws -> [HubArtifactOrigin] {
         guard !builds.isEmpty else { return [] }
-        for file in builds.flatMap(\.1) {
+        let published = try await publishFiles(
+            builds.flatMap(\.1), repo: repo(owner: owner), client: client,
+            message: "Publish RefPacks from Concept Studio", onProgress: onProgress
+        )
+        var remaining = published[...]
+        for (record, files) in builds {
+            try save(Array(remaining.prefix(files.count)), on: record)
+            remaining = remaining.dropFirst(files.count)
+        }
+        return published
+    }
+
+    static func publishFiles(
+        _ files: [File], repo: RepoID, client: HubClient, message: String,
+        onProgress: @escaping HubProgressHandler = { _ in }
+    ) async throws -> [HubArtifactOrigin] {
+        for file in files {
             guard try RunArtifacts.sha256(of: file.url) == file.sha256 else {
-                throw StudioError.message("Restore the original RefPack bytes before publishing.")
+                throw StudioError.message("Restore the original bytes before publishing \(file.path).")
             }
         }
-        let repo = try repo(owner: owner)
         try await client.createRepo(repo, private: true)
         do {
             try await client.requirePrivateDataset(repo)
@@ -58,25 +73,18 @@ enum RefPackPublishing {
         let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
         let stored = try await client.listFiles(repo: repo, revision: head).filter(\.isLFS)
         let present = Dictionary(stored.map { ($0.oid, $0.path) }, uniquingKeysWith: { first, _ in first })
-        let missing = builds.flatMap(\.1).filter { present[$0.sha256] == nil }
+        let missing = files.filter { present[$0.sha256] == nil }
         var seenPaths = Set<String>()
         let uploads = missing.filter { seenPaths.insert($0.path).inserted }
         let commit = uploads.isEmpty ? head : try await client.commit(
             repo: repo, operations: uploads.map { .addFile(path: $0.path, url: $0.url) },
-            message: "Publish RefPacks from Concept Studio", onProgress: onProgress
+            message: message, onProgress: onProgress
         ).commitOID
-        var published: [HubArtifactOrigin] = []
-        for (record, files) in builds {
-            let origins = files.map {
-                HubArtifactOrigin(
-                    kind: .dataset, repo: repo.id, commit: commit, path: present[$0.sha256] ?? $0.path,
-                    sha256: $0.sha256
-                )
-            }
-            try save(origins, on: record)
-            published += origins
+        return files.map {
+            HubArtifactOrigin(
+                kind: .dataset, repo: repo.id, commit: commit, path: present[$0.sha256] ?? $0.path, sha256: $0.sha256
+            )
         }
-        return published
     }
 
     /// Keep every pod receipt field, including those the shared catalog does not project.

@@ -103,6 +103,11 @@ struct ComputeJobsView: View {
                     Button(job.state == .retained ? "Collect" : "Check job") { session.checkComputeJob(job) }
                         .disabled(session.busy)
                 }
+                if job.canRequestHubStop {
+                    HubStopButton(session: session, jobID: job.id)
+                } else if job.stopRequested == true, job.state.occupiesGPU {
+                    Text("Stop requested. Waiting for confirmation.")
+                }
                 if let reason = job.preparationFailure { Text(reason).textSelection(.enabled) }
                 if job.state == .waiting {
                     Button("Run job") { session.runWaitingComputeJob(job) }
@@ -121,5 +126,30 @@ struct ComputeJobsView: View {
         guard let start = job.startedAt else { return "—" }
         let seconds = max(0, Int((job.finishedAt ?? .now).timeIntervalSince(start)))
         return seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min"
+    }
+}
+
+extension ComputeJob {
+    var canRequestHubStop: Bool {
+        kind == .render && request?.productionScene != nil && state.occupiesGPU
+            && externalEndpoint?.host == "api.runpod.ai" && remoteID?.isEmpty == false && stopRequested != true
+    }
+}
+
+struct HubStopButton: View {
+    let session: StudioSession
+    let jobID: UUID
+    @State private var requesting = false
+
+    var body: some View {
+        Button("Request stop") {
+            requesting = true
+            Task {
+                defer { requesting = false }
+                do { try await session.requestHubStop(jobID) } catch {
+                    session.errorMessage = StudioSession.describe(error)
+                }
+            }
+        }.disabled(requesting)
     }
 }
