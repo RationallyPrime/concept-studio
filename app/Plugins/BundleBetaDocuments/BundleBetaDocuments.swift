@@ -11,6 +11,7 @@ struct BundleBetaDocuments: BuildToolPlugin {
             "TERMS.md",
             "PRIVACY.md",
             "LICENSE",
+            "THIRD-PARTY-LICENSES.md",
             "pod/images/render/weights.txt",
             "pod/images/render/fetch-weights.sh",
         ]

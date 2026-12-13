@@ -4,6 +4,7 @@ enum BetaDocument: String, Identifiable {
     case terms = "TERMS.md"
     case privacy = "PRIVACY.md"
     case license = "LICENSE"
+    case thirdPartyLicenses = "THIRD-PARTY-LICENSES.md"
 
     var id: Self {
         self
@@ -37,6 +38,18 @@ struct BetaDocumentLinks: View {
         }
         .buttonStyle(.link)
         .sheet(item: $selected) { BetaDocumentReader(first: $0) }
+    }
+}
+
+struct BetaDocumentButton: View {
+    let title: String
+    let document: BetaDocument
+    @State private var presenting = false
+
+    var body: some View {
+        Button(title) { presenting = true }
+            .buttonStyle(.link)
+            .sheet(isPresented: $presenting) { BetaDocumentReader(first: document) }
     }
 }
 
