@@ -31,10 +31,11 @@ from .errors import NotFound, Validation
 
 SAMPLE_DIRS = frozenset({"sample", "samples"})  # musubi writes ``sample`` until training ends
 SAMPLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".mp4"})
-# ``<name>_<step>_<prompt>``, optionally followed by a timestamp (ai-toolkit, musubi).
 _MAX_HEADER = 32 << 20
 _KEEPING = threading.Lock()
-_SAMPLE = re.compile(r"_(\d{4,9})_(\d{1,3})(?:_\d{6,})?$")
+_TOOLKIT_SAMPLE = re.compile(r"\d+__(\d{9})_(\d{1,3})")
+_LTX_SAMPLE = re.compile(r"step_(\d{6,9})_([1-9]\d{0,2})")
+_MUSUBI_SAMPLE = re.compile(r"(e000000|\d{6,9})_(\d{2,3})_\d{14}(?:_\d+)?(?:_000)?")
 # ``<run>_000000250`` (ai-toolkit), ``<run>-step00000100`` (musubi), ``step_000250`` (LTX).
 _CHECKPOINT = re.compile(r"(?:_|-step|^step_)(\d{4,9})$")
 
@@ -68,6 +69,18 @@ def _configured_steps(run_dir: Path) -> int | None:
     return steps if isinstance(steps, int) else None
 
 
+def _sample_position(run_id: str, stem: str) -> tuple[int, int] | None:
+    """Trainer filenames to step and zero-based prompt. Musubi's e000000 is its baseline."""
+    if match := _TOOLKIT_SAMPLE.fullmatch(stem):
+        return int(match[1]), int(match[2])
+    if match := _LTX_SAMPLE.fullmatch(stem):
+        return int(match[1]), int(match[2]) - 1
+    prefix = run_id + "_"
+    if stem.startswith(prefix) and (match := _MUSUBI_SAMPLE.fullmatch(stem[len(prefix) :])):
+        return (0 if match[1] == "e000000" else int(match[1])), int(match[2])
+    return None
+
+
 def _native_sampling(run_dir: Path) -> dict[str, Any] | None:
     """What the trainer was actually told to sample, after the run's recipe overrides.
 
@@ -77,10 +90,17 @@ def _native_sampling(run_dir: Path) -> dict[str, Any] | None:
     try:
         process = json.loads((run_dir / "native-config.json").read_text())["config"]["process"][0]
         sample = process["sample"]
-        disabled = bool(process.get("train", {}).get("disable_sampling"))
+        train = process.get("train", {})
+        prompts = sample.get("prompts", [])
+        if "samples" in sample:
+            prompts = [
+                item["prompt"] for item in sample["samples"] if item.get("prompt") is not None
+            ]
         return {
-            "sample_prompts": [] if disabled else sample.get("prompts", []),
+            "sample_prompts": [] if train.get("disable_sampling") else prompts,
             "sample_every": sample.get("sample_every", 0),
+            "sample_start_step": sample.get("sample_start_step", 0),
+            "skip_first_sample": train.get("skip_first_sample", False),
             "seed": sample.get("seed"),
         }
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
@@ -94,13 +114,20 @@ def _ltx_sampling(run_dir: Path) -> dict[str, Any] | None:
         try:
             import yaml
 
-            validation = yaml.safe_load(text)["validation"]
+            try:
+                validation = yaml.safe_load(text)["validation"]
+            except yaml.YAMLError:
+                return None
         except ImportError:
             validation = json.loads(text)["validation"]
         interval = validation.get("interval")
+        prompts = validation.get("prompts", [])
+        if validation.get("samples"):
+            prompts = [item["prompt"] for item in validation["samples"]]
         return {
-            "sample_prompts": validation.get("prompts", []) if interval else [],
+            "sample_prompts": prompts if interval else [],
             "sample_every": interval or 0,
+            "skip_first_sample": validation.get("skip_initial_validation", False),
             "seed": validation.get("seed"),
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -125,8 +152,11 @@ def _complete(path: Path) -> bool:
 def _plain_files(root: Path) -> list[Path]:
     found = []
     for here, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort()
+        # AI Toolkit writes to samples/.tmp before publishing each complete picture.
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith("."))
         for name in sorted(filenames):
+            if name.startswith("."):
+                continue
             path = Path(here) / name
             try:
                 regular = stat.S_ISREG(path.lstat().st_mode)
@@ -144,9 +174,11 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
     listed = sampling.get("sample_prompts", [])
     prompts = [text for text in listed if isinstance(text, str)] if isinstance(listed, list) else []
     every = sampling.get("sample_every", 0)
-    every = every if isinstance(every, int) and every > 0 and prompts else 0
+    every = every if type(every) is int and every > 0 and prompts else 0
+    start = sampling.get("sample_start_step", 0)
+    start = start if type(start) is int else 0
     seed = sampling.get("seed")
-    seed = seed if isinstance(seed, int) else None
+    seed = seed if type(seed) is int else None
     steps = config.get("steps") if isinstance(config.get("steps"), int) else None
 
     root = output_root(run_dir)
@@ -169,7 +201,7 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
         (
             saved_step(path)
             for path, rel in files
-            if path.stem == run_id and rel.parts[0] != KEPT_DIR
+            if path.name == f"{run_id}.safetensors" and rel.parts[0] != KEPT_DIR
         ),
         None,
     )
@@ -183,15 +215,20 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
                 found.setdefault(step, relative.as_posix())
         elif relative.parts[0] == KEPT_DIR:
             continue
-        elif path.suffix.lower() in SAMPLE_SUFFIXES and SAMPLE_DIRS & set(relative.parts[:-1]):
-            match = _SAMPLE.search(path.stem)
-            if match:
-                samples.setdefault(int(match.group(1)), {})[int(match.group(2))] = (
-                    relative.as_posix()
-                )
+        elif (
+            path.suffix.lower() in SAMPLE_SUFFIXES
+            and relative.parent.name in SAMPLE_DIRS
+            and (position := _sample_position(run_id, path.stem))
+        ):
+            step, column = position
+            samples.setdefault(step, {})[column] = relative.as_posix()
 
     reached = max([0, *samples, *checkpoints, *kept])
-    expected = set(range(0, reached + 1, every)) if every else set()
+    expected: set[int] = set()
+    if every:
+        expected = {step for step in range(every, reached + 1, every) if step >= start}
+        if not sampling.get("skip_first_sample"):
+            expected.add(0)
     columns = max([len(prompts), *(max(row) + 1 for row in samples.values())])
     rows = [
         SampleRow(

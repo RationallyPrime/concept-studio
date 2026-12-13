@@ -75,19 +75,85 @@ def test_rows_are_steps_columns_are_prompts_and_missing_pictures_stay_empty(
     assert client.get(f"/runs/{RUN}/files/{path}").content == b"250/2"
 
 
-def test_a_run_still_training_on_musubi_names_is_read_the_same_way(
+def test_musubi_baseline_and_samples_keep_their_columns_across_the_final_rename(
     client: TestClient, run: Path
 ) -> None:
     folder = run / "output" / "sample"
     folder.mkdir()
-    (folder / f"{RUN}_000100_01_20261212235959.png").write_bytes(b"x")
+    for step in ("e000000", "000100"):
+        for column in range(4):
+            name = f"{RUN}_{step}_{column:02d}_20261212235959_{42 + column}_000.png"
+            (folder / name).write_bytes(f"{step}/{column}".encode())
     (run / "output" / f"{RUN}-step00000100.safetensors").write_bytes(b"w")
     (run / "output" / f"{RUN}.safetensors").write_bytes(b"final")
-    rows = {row["step"]: row for row in client.get(f"/runs/{RUN}/samples").json()["rows"]}
-    assert rows[100]["cells"][1]["path"] == f"sample/{RUN}_000100_01_20261212235959.png"
-    assert rows[100]["checkpoint"] == f"{RUN}-step00000100.safetensors"
-    # The final file has no step in its name: it is the run's last step.
-    assert rows[750]["checkpoint"] == f"{RUN}.safetensors"
+    for location in ("sample", "samples"):
+        if location == "samples":
+            folder.rename(folder.with_name(location))
+        grid = client.get(f"/runs/{RUN}/samples").json()
+        rows = {row["step"]: row for row in grid["rows"]}
+        assert rows[0]["base"] and rows[100]["checkpoint"] == f"{RUN}-step00000100.safetensors"
+        assert rows[750]["checkpoint"] == f"{RUN}.safetensors"
+        for step, label in ((0, "e000000"), (100, "000100")):
+            assert [c["path"] for c in rows[step]["cells"]] == [
+                f"{location}/{RUN}_{label}_{i:02d}_20261212235959_{42 + i}_000.png"
+                for i in range(4)
+            ]
+
+
+def test_ltx_uses_one_based_filenames_and_native_validation_samples(
+    client: TestClient, run: Path
+) -> None:
+    validation = {
+        "prompts": ["overridden"],
+        "samples": [{"prompt": prompt} for prompt in PROMPTS],
+        "interval": 100,
+        "seed": 73,
+        "skip_initial_validation": True,
+    }
+    (run / "config.yaml").write_text(json.dumps({"validation": validation}))
+    folder = run / "output" / "samples"
+    folder.mkdir()
+    for index in (1, 3, 4):
+        (folder / f"step_000200_{index}.mp4").write_bytes(b"movie")
+    grid = client.get(f"/runs/{RUN}/samples").json()
+    assert grid["prompts"] == PROMPTS and grid["sample_every"] == 100 and grid["seed"] == 73
+    assert [row["step"] for row in grid["rows"]] == [100, 200]
+    assert [c["path"] for c in grid["rows"][1]["cells"]] == [
+        "samples/step_000200_1.mp4",
+        None,
+        "samples/step_000200_3.mp4",
+        "samples/step_000200_4.mp4",
+    ]
+
+
+def test_ai_toolkit_staging_is_invisible_until_the_sample_is_published(
+    client: TestClient, run: Path
+) -> None:
+    folder = run / "output" / RUN / "samples"
+    staging = folder / ".tmp"
+    staging.mkdir()
+    name = "1797120000000__000000100_0.jpg"
+    (staging / name).write_bytes(b"image")
+    (folder / ".1797120000000__000000100_1.jpg").write_bytes(b"incomplete")
+    checkpoint(run, 100)
+    native = {
+        "train": {"skip_first_sample": True},
+        "sample": {
+            "prompts": ["overridden"],
+            "samples": [{"prompt": "face"}, {"prompt": "profile"}],
+            "sample_every": 50,
+            "sample_start_step": 100,
+            "seed": 77,
+        },
+    }
+    (run / "native-config.json").write_text(json.dumps({"config": {"process": [native]}}))
+    grid = client.get(f"/runs/{RUN}/samples").json()
+    assert grid["prompts"] == ["face", "profile"] and grid["seed"] == 77
+    assert grid["sample_every"] == 50 and [row["step"] for row in grid["rows"]] == [100]
+    assert [c["path"] for c in grid["rows"][0]["cells"]] == [None, None]
+    (staging / name).rename(folder / name)
+    [row] = client.get(f"/runs/{RUN}/samples").json()["rows"]
+    assert [c["path"] for c in row["cells"]] == [f"{RUN}/samples/{name}", None]
 
 
 def test_a_run_without_sampling_lists_its_checkpoints_and_expects_no_pictures(
@@ -191,6 +257,8 @@ def test_keeping_an_older_checkpoint_does_not_change_which_one_resume_picks(
 def test_a_final_file_stays_at_the_step_it_was_saved_at_after_a_longer_resume(
     client: TestClient, run: Path
 ) -> None:
+    # A sidecar with the same stem is visited first. Only the weights record their save step.
+    (run / "output" / f"{RUN}.json").write_text("{}")
     final = run / "output" / RUN / f"{RUN}.safetensors"
     final.write_bytes(weights(750))
     kept = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": f"{RUN}/{RUN}.safetensors"})

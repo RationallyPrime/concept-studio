@@ -498,16 +498,22 @@ the model saved and says the logs were not.
 `GET /runs/{id}/samples` reads the output directory's sample pictures and checkpoints into a
 grid: `{run_id, prompts, seed, sample_every, rows}`, each row `{step, base, checkpoint, kept,
 cells}` and each cell `{prompt, path}`. `prompts`, `seed` and `sample_every` are the ones the
-trainer was given: from the saved `native-config.json` when the run has one (a recipe can override
-the request's own), otherwise from `run.json`. A row exists for every step that has a picture, has a checkpoint, or should have
-been sampled (every `sample_every` steps up to the furthest step seen); step 0 is the untrained
-model (`base`). A cell without a picture has `path: null`, and a row whose checkpoint the
-trainer pruned has `checkpoint: null`, unless it was kept: then `checkpoint` is the kept copy. Paths are relative to the output directory and fetched
-through 2.11. File names are read as `<name>_<step>_<prompt>` for pictures under a `sample` or
-`samples` folder and `_<step>`, `-step<step>` or `step_<step>` for checkpoints; the file
+trainer was given. AI Toolkit reads the saved `native-config.json`, LTX uses the validation
+settings in `config.yaml` and the grid otherwise uses `run.json`. A row exists for each sample,
+checkpoint and scheduled draw up to the furthest step seen. The schedule honors skipped
+initial draws and AI Toolkit's `sample_start_step`. Step 0 is the untrained model (`base`).
+A missing picture has `path: null`. A pruned checkpoint has `checkpoint: null` unless a kept
+copy exists. Paths are relative to the output directory and fetched through 2.11.
+
+Published pictures in `sample` or `samples` use zero-based columns in the grid. AI Toolkit
+writes `<time>__<step>_<column>`. LTX writes `step_<step>_<column + 1>`. Musubi adds a
+timestamp, seed and frame suffix after `<run>_<step>_<column>` and uses `e000000` for its
+baseline. Hidden staging files and directories are ignored.
+Checkpoints use `_<step>`, `-step<step>` or `step_<step>`. The file
 named exactly `<run_id>.safetensors` holds the step its header records (AI Toolkit's
-`training_info`, musubi's `ss_steps`), or the run's configured length when it records none. These names are taken from the trainers'
-fixtures and have not been checked against a live run of each trainer.
+`training_info`, musubi's `ss_steps`), or the run's configured length when it records none.
+The filename tests use examples from the pinned trainer sources. Live runs of all three
+trainers remain unverified.
 
 `POST /runs/{id}/kept-checkpoints` with `{"path": "<checkpoint>"}` copies that checkpoint
 under `output/_kept/` and returns its path there. It is a copy because a hard link would change
