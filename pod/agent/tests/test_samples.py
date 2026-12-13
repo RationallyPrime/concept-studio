@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -159,3 +160,46 @@ def test_a_kept_ltx_checkpoint_is_never_the_resume_point(settings: Settings) -> 
     )
     # The link shares the original's modification time and sorts after it by path.
     assert latest_checkpoint(run, "ltx", RUN) == newest.resolve()
+
+
+def weights(step: int | None, body: bytes = b"w") -> bytes:
+    meta = {} if step is None else {"training_info": json.dumps({"step": step, "epoch": 1})}
+    header = json.dumps({"__metadata__": meta}).encode()
+    return struct.pack("<Q", len(header)) + header + body
+
+
+def test_keeping_an_older_checkpoint_does_not_change_which_one_resume_picks(
+    settings: Settings, run: Path
+) -> None:
+    old, new = checkpoint(run, 250), checkpoint(run, 500)
+    # Creation order as AI Toolkit sees it: 250, then 500.
+    before = {p: (run / "output" / p).stat().st_ctime_ns for p in (old, new)}
+    picked = latest_checkpoint(run, "aitoolkit", RUN)
+    assert picked == (run / "output" / new).resolve()
+
+    keep_checkpoint(RUN, run, old)
+
+    assert {p: (run / "output" / p).stat().st_ctime_ns for p in (old, new)} == before
+    assert (run / "output" / old).stat().st_nlink == 1
+    assert latest_checkpoint(run, "aitoolkit", RUN) == picked
+
+
+def test_a_final_file_stays_at_the_step_it_was_saved_at_after_a_longer_resume(
+    client: TestClient, run: Path
+) -> None:
+    final = run / "output" / RUN / f"{RUN}.safetensors"
+    final.write_bytes(weights(750))
+    kept = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": f"{RUN}/{RUN}.safetensors"})
+    assert kept.json() == {"path": f"kept/{RUN}_000000750.safetensors"}
+    # The run is resumed toward 1500 steps: run.json changes, the old final file does not.
+    (run / "run.json").write_text(
+        json.dumps({"sample_prompts": PROMPTS, "sample_every": 250, "seed": 42, "steps": 1500})
+    )
+    rows = {row["step"]: row for row in client.get(f"/runs/{RUN}/samples").json()["rows"]}
+    assert max(rows) == 750  # no rows for progress that has not happened
+    assert rows[750]["kept"] is True and rows[750]["checkpoint"] == f"{RUN}/{RUN}.safetensors"
+    # The trainer overwrites its final file at 1500; the kept copy still holds step 750.
+    final.write_bytes(weights(1500, b"later"))
+    rows = {row["step"]: row for row in client.get(f"/runs/{RUN}/samples").json()["rows"]}
+    assert rows[750]["checkpoint"] == f"kept/{RUN}_000000750.safetensors" and rows[750]["kept"]
+    assert rows[1500]["checkpoint"] == f"{RUN}/{RUN}.safetensors" and not rows[1500]["kept"]

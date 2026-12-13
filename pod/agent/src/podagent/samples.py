@@ -7,15 +7,18 @@ them), so a client can show the same prompt and seed down a column.
 
 Nothing here guesses. A step the run should have sampled but has no picture for is a cell with
 no path; a row whose checkpoint the trainer has already pruned has no checkpoint. A kept
-checkpoint is a hard link under ``output/kept/``, outside the names any trainer prunes.
+checkpoint is a copy under ``output/kept/``, outside the names any trainer prunes.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
 import os
 import re
+import shutil
 import stat
+import struct
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -26,6 +29,7 @@ from .errors import NotFound, Validation
 SAMPLE_DIRS = frozenset({"sample", "samples"})  # musubi writes ``sample`` until training ends
 SAMPLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".mp4"})
 # ``<name>_<step>_<prompt>``, optionally followed by a timestamp (ai-toolkit, musubi).
+_MAX_HEADER = 32 << 20
 _SAMPLE = re.compile(r"_(\d{4,9})_(\d{1,3})(?:_\d{6,})?$")
 # ``<run>_000000250`` (ai-toolkit), ``<run>-step00000100`` (musubi), ``step_000250`` (LTX).
 _CHECKPOINT = re.compile(r"(?:_|-step|^step_)(\d{4,9})$")
@@ -50,6 +54,14 @@ class SampleGrid(BaseModel):
     seed: int | None
     sample_every: int
     rows: list[SampleRow]
+
+
+def _configured_steps(run_dir: Path) -> int | None:
+    try:
+        steps = json.loads((run_dir / "run.json").read_text()).get("steps")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return steps if isinstance(steps, int) else None
 
 
 def _plain_files(root: Path) -> list[Path]:
@@ -80,12 +92,24 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
     def step_of(stem: str) -> int | None:
         # The trainer's final file is named for the run alone, whatever digits the run id ends in.
         if stem == run_id:
-            return steps
+            return final_step
         rest = stem[len(run_id) :] if stem.startswith(run_id) else stem
         match = _CHECKPOINT.search(rest)
         return int(match.group(1)) if match else None
 
     files = [(path, path.relative_to(root)) for path in _plain_files(root)] if root else []
+    # The file named for the run alone says in its header which step it holds; the run's
+    # configured length is only a fallback, because a Resume to a longer run changes it.
+    final_step = next(
+        (
+            saved_step(path)
+            for path, rel in files
+            if path.stem == run_id and rel.parts[0] != KEPT_DIR
+        ),
+        None,
+    )
+    if final_step is None:
+        final_step = steps
     for path, relative in files:
         if path.suffix == ".safetensors":
             step = step_of(path.stem)
@@ -108,7 +132,7 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
         SampleRow(
             step=step,
             base=step == 0,
-            # Once the trainer has pruned its own copy, the kept link is the checkpoint.
+            # Once the trainer has pruned its own copy, the kept copy is the checkpoint.
             checkpoint=checkpoints.get(step, kept.get(step)),
             kept=step in kept,
             cells=[
@@ -121,11 +145,28 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
     return SampleGrid(run_id=run_id, prompts=prompts, seed=seed, sample_every=every, rows=rows)
 
 
-def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
-    """Hard-link checkpoint ``relative`` under ``output/kept/``; its path there is returned.
+def saved_step(path: Path) -> int | None:
+    """The training step a checkpoint's own header records, when its trainer wrote one."""
+    try:
+        with path.open("rb") as file:
+            (length,) = struct.unpack("<Q", file.read(8))
+            if length > _MAX_HEADER:
+                return None
+            meta = json.loads(file.read(length)).get("__metadata__", {})
+        info = meta.get("training_info")  # AI Toolkit: a JSON object with the step
+        step = json.loads(info).get("step") if isinstance(info, str) else meta.get("ss_steps")
+        return int(step)
+    except (OSError, ValueError, TypeError, AttributeError, struct.error):
+        return None
 
-    The link shares the checkpoint's bytes, so keeping costs no disk and survives the trainer
-    deleting its own copy when it prunes old steps.
+
+def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
+    """Copy checkpoint ``relative`` under ``output/kept/``; its path there is returned.
+
+    A copy, not a link: a link would change the original's inode times, which AI Toolkit and
+    the agent order checkpoints by, and so could change which checkpoint a Resume starts from.
+    A file without a step in its name is kept under the step it was saved at, so a later Resume
+    to a longer run does not move it.
     """
     parts = _check_relative(relative, "output directory")
     missing = NotFound(f"no checkpoint {relative!r} in the output of run {run_id!r}")
@@ -137,15 +178,24 @@ def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
             detail={"field": "path", "value": relative},
         )
     if parts[0] == KEPT_DIR:
-        return relative  # already the kept link
+        return relative  # already the kept copy
     folder = root / KEPT_DIR
     if folder.is_symlink():
         raise missing
     folder.mkdir(exist_ok=True)
-    target = folder / source.name
+    name = source.name
+    if source.stem == run_id:
+        step = saved_step(source)
+        if step is None:
+            step = _configured_steps(run_dir)
+        if step is not None:
+            name = f"{run_id}_{step:09d}.safetensors"
+    target = folder / name
     if not target.exists():
-        os.link(source, target)
-    elif not target.samefile(source):
+        arriving = folder / f".{name}.part"
+        shutil.copyfile(source, arriving)
+        os.replace(arriving, target)
+    elif not filecmp.cmp(source, target, shallow=False):
         raise Validation(
             "Another checkpoint with this name is already kept.",
             detail={"field": "path", "value": relative},
