@@ -14,8 +14,8 @@ struct TakeRepairSheet: View {
     let queued: (UUID) -> Void
     let openCompute: () -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var change = ""
-    @State private var region: RepairRegion?
+    @State var change = ""
+    @State var region: RepairRegion?
     @State private var recording: URL?
     @State private var submitting = false
     @State private var failure: String?

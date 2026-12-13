@@ -202,8 +202,8 @@ struct TakeReviewMarks: View {
                         HStack(spacing: 1) {
                             ForEach(0 ..< cells, id: \.self) { index in
                                 let frame = min(clock.frameCount - 1, (2 * index + 1) * clock.frameCount / (2 * cells))
-                                if let time = reel.timing.presentationTime(at: frame) {
-                                    PhotoView(url: reel.url, fill: true, time: time).clipped()
+                                if let url = reel.url, let time = reel.timing.presentationTime(at: frame) {
+                                    PhotoView(url: url, fill: true, time: time).clipped()
                                 } else { Color.black }
                             }
                         }.allowsHitTesting(false).accessibilityHidden(true)
