@@ -80,7 +80,7 @@ enum RunArtifacts {
             let isSample = file.path.split(separator: "/").contains("samples") && sampleExtensions.contains(ext)
             return ext != "safetensors" && (keptExtensions.contains(ext) || isSample)
         }
-        return [final] + weights.filter { $0.path.hasPrefix("kept/") && $0.path != final.path } + others
+        return [final] + weights.filter { $0.path.hasPrefix("_kept/") && $0.path != final.path } + others
     }
 
     /// Newest by modification time (the agent's `modified_at`); on a tie, or when a time is

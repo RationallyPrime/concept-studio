@@ -155,7 +155,7 @@ actor HistoryAgent: PodAgent {
     func keepCheckpoint(runID _: String, path: String) throws -> String {
         if keepFails { throw StudioError.message("That checkpoint is no longer on this cloud GPU.") }
         keptCheckpoints.append(path)
-        return "kept/" + (path as NSString).lastPathComponent
+        return "_kept/" + (path as NSString).lastPathComponent
     }
 
     func runFiles(runID: String) -> [RunFile] {
