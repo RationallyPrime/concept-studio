@@ -92,9 +92,9 @@ THE SOFTWARE.
 
 ---
 
-## ONNX Runtime and ONNX Runtime Extensions
+## ONNX Runtime
 
-Version `1.24.2` / Extensions `0.13.0` (packaged via
+Version `1.24.2` (packaged via
 <https://github.com/tryAGI/onnxruntime-swift-package-manager>, upstream
 <https://github.com/microsoft/onnxruntime>).
 

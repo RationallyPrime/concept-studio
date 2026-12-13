@@ -104,7 +104,8 @@ struct BetaDocumentTests {
             onSpy.bodies.contains { String(bytes: $0, encoding: .utf8)?.contains("Crash diagnostic") == true }
         })
 
-        // Sharing off: await diagnostic delivery into `secondOff.record` and confirm zero uploads.
+        // Sharing off: await diagnostic delivery into `secondOff.record` and check synchronously
+        // that `record` scheduled neither an async diagnostic encoder nor a transport upload.
         let offSuite = IsolatedDefaults()
         defer { offSuite.remove() }
         let offSpy = ReportSpy()
@@ -114,15 +115,18 @@ struct BetaDocumentTests {
         firstOff.continueFromSheet()
         let secondOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
         secondOff.launch()
+        #expect(!secondOff.hasPendingUploads)
         var delivered = 0
+        var scheduledAfterRecord = true
         let offReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { report in
             secondOff.record(report)
+            scheduledAfterRecord = secondOff.hasPendingUploads
             delivered += 1
         }
         offReceiver.didReceive([BetaGateDiagnosticPayload()])
         try #require(await eventually(within: 10) { delivered == 1 })
-        await Task.detached(priority: .utility) {}.value
-        await Task.yield()
+        #expect(!scheduledAfterRecord)
+        #expect(!secondOff.hasPendingUploads)
         #expect(!secondOff.sharingEnabled)
         #expect(offSpy.bodies.isEmpty)
         #expect(secondOff.recentBodies.isEmpty)
