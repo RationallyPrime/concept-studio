@@ -3,7 +3,6 @@ import Foundation
 import MetricKit
 import SwiftUI
 import Testing
-import XCTest
 
 private final class BetaGateCrashTree: MXCallStackTree {
     override func jsonRepresentation() -> Data {
@@ -13,38 +12,6 @@ private final class BetaGateCrashTree: MXCallStackTree {
             "binaryUUID":"00000000-0000-0000-0000-000000000002","address":4096}]}]}
             """.utf8
         )
-    }
-}
-
-private final class BetaGateCrash: MXCrashDiagnostic {
-    override var applicationVersion: String {
-        "0.9"
-    }
-
-    override var signal: NSNumber? {
-        11
-    }
-
-    override var exceptionType: NSNumber? {
-        1
-    }
-
-    override var callStackTree: MXCallStackTree {
-        BetaGateCrashTree()
-    }
-}
-
-private final class BetaGateDiagnosticPayload: MXDiagnosticPayload {
-    override var timeStampBegin: Date {
-        Date(timeIntervalSinceReferenceDate: 100)
-    }
-
-    override var timeStampEnd: Date {
-        Date(timeIntervalSinceReferenceDate: 110)
-    }
-
-    override var crashDiagnostics: [MXCrashDiagnostic]? {
-        [BetaGateCrash()]
     }
 }
 
@@ -89,34 +56,36 @@ struct BetaDocumentTests {
         })
     }
 
-    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() async {
-        // Positive control: the same abrupt exit + crash payload emits reports when sharing is on.
+    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() {
+        // MetricKit payload decoding is covered by StudioDiagnosticsTests; here we deliver a
+        // prepared crash diagnostic synchronously to `record(_:)` so approval gating is isolated
+        // from executor starvation under full-suite parallel load.
+        let crash = TelemetryEvent.crash(
+            stack: DiagnosticStack(BetaGateCrashTree()),
+            signal: 11,
+            exception: 1,
+            origin: DiagnosticOrigin(version: "0.9", build: "1")
+        )
+
+        // Positive control: the same abrupt exit and crash report reach the transport when sharing is on.
         let onSuite = IsolatedDefaults()
         defer { onSuite.remove() }
         let onSpy = ReportSpy()
-        let firstOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
+        let firstOn = StudioTelemetry(
+            preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false, encodeDiagnosticsAsync: false
+        )
         firstOn.launch()
         firstOn.continueFromSheet()
-        let secondOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
+        let secondOn = StudioTelemetry(
+            preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false, encodeDiagnosticsAsync: false
+        )
         secondOn.launch()
-        let sentCrash = XCTestExpectation(description: "Positive control crash diagnostic reached the transport")
-        var fulfilledCrash = false
-        onSpy.didSend = {
-            guard !fulfilledCrash,
-                  onSpy.bodies.contains(where: {
-                      String(bytes: $0, encoding: .utf8)?.contains("Crash diagnostic") == true
-                  })
-            else { return }
-            fulfilledCrash = true
-            sentCrash.fulfill()
-        }
-        let onReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { secondOn.record($0) }
-        onReceiver.didReceive([BetaGateDiagnosticPayload()])
-        // Match StudioDiagnosticsTests: the full CI suite saturates MainActor/utility queues for >60s.
-        #expect(await XCTWaiter.fulfillment(of: [sentCrash], timeout: 240) == .completed)
+        secondOn.record(crash)
+        let sentBodies = onSpy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
+        #expect(sentBodies.contains { $0.contains("App launched") && $0.contains("unclean") })
+        #expect(sentBodies.contains { $0.contains("Crash diagnostic") })
 
-        // Sharing off: await diagnostic delivery into `secondOff.record` and check synchronously
-        // that `record` scheduled neither an async diagnostic encoder nor a transport upload.
+        // Sharing off: the same abrupt exit and crash report schedule neither an encoder nor an upload.
         let offSuite = IsolatedDefaults()
         defer { offSuite.remove() }
         let offSpy = ReportSpy()
@@ -126,17 +95,7 @@ struct BetaDocumentTests {
         firstOff.continueFromSheet()
         let secondOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
         secondOff.launch()
-        #expect(!secondOff.hasPendingUploads)
-        let delivered = XCTestExpectation(description: "MetricKit diagnostic reached StudioTelemetry.record")
-        var scheduledAfterRecord = true
-        let offReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { report in
-            secondOff.record(report)
-            scheduledAfterRecord = secondOff.hasPendingUploads
-            delivered.fulfill()
-        }
-        offReceiver.didReceive([BetaGateDiagnosticPayload()])
-        #expect(await XCTWaiter.fulfillment(of: [delivered], timeout: 240) == .completed)
-        #expect(!scheduledAfterRecord)
+        secondOff.record(crash)
         #expect(!secondOff.hasPendingUploads)
         #expect(!secondOff.sharingEnabled)
         #expect(offSpy.bodies.isEmpty)
