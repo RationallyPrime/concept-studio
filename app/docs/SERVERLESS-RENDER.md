@@ -189,7 +189,7 @@ GPU render was exercised in this acceptance.
 
 ## Repair and finish screening
 
-The app pins `render-serverless-20261213-ab5b53a` by digest. The FL2VA queue
+With worker `render-serverless-20261213-ab5b53a`, the FL2VA queue
 ran the following five frozen requests on a single-worker Blackwell endpoint
 on 13 December. The Swift collector checked the files and reopened each
 project with the original choice intact. A test driver handled submission
@@ -252,3 +252,27 @@ docker run --rm --network none concept-studio-render-serverless:dev --check
 The image contains the renderer and worker only. Each job starts a local Comfy
 process with isolated input, model links, user data and output, then releases it
 before streaming. A missing snapshot fails the job before Comfy starts.
+
+## Refining a take on a different worker
+
+The app pins `render-serverless-20261213-c0e8a6b2` by digest. On 13 December
+the Paper Ferry graph ran with retention enabled. The original worker scaled
+to zero before a different worker received the refinement request.
+
+| FL2VA job | Queue | Execution | Picture |
+| --- | ---: | ---: | --- |
+| Generate and keep the latent | 4.14 s | 87.64 s | 544 × 320 |
+| H3 latent upscale and refinement | 23.11 s | 100.66 s | 832 × 480 |
+
+The Swift project code collected the first movie, chose it and added it to
+the cut. Its 9,487,729-byte archive exceeded the inline limit after encoding.
+The app’s publisher verified private storage and returned the same Hub commit
+on a second lookup. The worker received a 4,808-byte request with a pinned
+URL. A test driver handled RunPod submission and streaming.
+
+Both 24 fps movies decoded to 481 frames. Reopening the project confirmed
+that the choice and edit were unchanged. The stereo AAC tracks differed after
+decoding. The refined soundtrack ended 8 ms later. Cross-correlation of the
+mono mixes peaked at zero delay across the take and in each of five sections.
+The test used no cast. The Ref2VA graph and reuse of adapter and RefPack pins
+were tested on CPU.
