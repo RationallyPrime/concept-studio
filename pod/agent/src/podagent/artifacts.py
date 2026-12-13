@@ -35,6 +35,7 @@ OUTPUT_DIR = "output"
 LOG_FILE = "trainer.log"
 EVENTS_DIR = "tensorboard"
 RUN_CONFIG_FILES = frozenset({"native-config.json"})
+KEPT_DIR = "kept"  # output/kept/: checkpoints the user protected from pruning (samples.py)
 _CHUNK = 1 << 20
 
 

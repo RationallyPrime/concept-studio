@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from podagent.checkpoints import latest_checkpoint
+from podagent.samples import keep_checkpoint
 from podagent.settings import Settings
 
 RUN = "nora7-h3-001"
@@ -100,6 +102,12 @@ def test_a_kept_checkpoint_survives_the_trainer_pruning_it(client: TestClient, r
     assert row["kept"] is True and row["checkpoint"] == saved
 
     (run / "output" / saved).unlink()  # the trainer prunes its own copy
+    # Rebuilt from the files alone, the row still has its checkpoint: the kept link.
+    [row] = [row for row in client.get(f"/runs/{RUN}/samples").json()["rows"] if row["step"] == 250]
+    assert row["kept"] is True and row["checkpoint"] == f"kept/{RUN}_000000250.safetensors"
+    # Keeping it again from that row changes nothing.
+    again = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": row["checkpoint"]})
+    assert again.status_code == 200 and again.json() == {"path": row["checkpoint"]}
     assert client.get(f"/runs/{RUN}/files/kept/{RUN}_000000250.safetensors").content == (
         b"weights at 250"
     )
@@ -108,7 +116,8 @@ def test_a_kept_checkpoint_survives_the_trainer_pruning_it(client: TestClient, r
 
 
 @pytest.mark.parametrize(
-    "path", ["../../run.json", f"{RUN}/samples/1765500000__000000250_0.jpg", "kept/x.safetensors"]
+    "path",
+    ["../../run.json", f"{RUN}/samples/1765500000__000000250_0.jpg", "kept/missing.safetensors"],
 )
 def test_only_a_saved_checkpoint_of_this_run_can_be_kept(
     client: TestClient, run: Path, path: str
@@ -119,3 +128,34 @@ def test_only_a_saved_checkpoint_of_this_run_can_be_kept(
     response = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": path})
     assert response.status_code in (404, 422)
     assert sorted(p.name for p in (run / "output" / "kept").iterdir()) == ["x.safetensors"]
+
+
+def test_a_run_id_ending_in_digits_does_not_turn_its_final_file_into_a_step(
+    client: TestClient, settings: Settings
+) -> None:
+    dated = "portrait_20261213"
+    run = settings.paths.run_dir(dated)
+    (run / "output" / dated).mkdir(parents=True)
+    (run / "run.json").write_text(
+        json.dumps({"sample_prompts": PROMPTS, "sample_every": 250, "seed": 1, "steps": 500})
+    )
+    (run / "output" / dated / f"{dated}.safetensors").write_bytes(b"final")
+    (run / "output" / dated / f"{dated}_000000250.safetensors").write_bytes(b"w")
+    rows = client.get(f"/runs/{dated}/samples").json()["rows"]
+    assert [row["step"] for row in rows] == [0, 250, 500]
+    assert rows[2]["checkpoint"] == f"{dated}/{dated}.safetensors"
+    assert rows[1]["checkpoint"] == f"{dated}/{dated}_000000250.safetensors"
+
+
+def test_a_kept_ltx_checkpoint_is_never_the_resume_point(settings: Settings) -> None:
+    settings.paths.ensure()
+    run = settings.paths.run_dir(RUN)
+    folder = run / "output" / "checkpoints"
+    folder.mkdir(parents=True)
+    newest = folder / "lora_weights_step_00250.safetensors"
+    newest.write_bytes(b"weights")
+    assert keep_checkpoint(RUN, run, "checkpoints/lora_weights_step_00250.safetensors") == (
+        "kept/lora_weights_step_00250.safetensors"
+    )
+    # The link shares the original's modification time and sorts after it by path.
+    assert latest_checkpoint(run, "ltx", RUN) == newest.resolve()

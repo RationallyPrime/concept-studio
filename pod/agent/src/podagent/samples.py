@@ -20,10 +20,9 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from .artifacts import _check_relative, _real_file, output_root
+from .artifacts import KEPT_DIR, _check_relative, _real_file, output_root
 from .errors import NotFound, Validation
 
-KEPT_DIR = "kept"
 SAMPLE_DIRS = frozenset({"sample", "samples"})  # musubi writes ``sample`` until training ends
 SAMPLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".mp4"})
 # ``<name>_<step>_<prompt>``, optionally followed by a timestamp (ai-toolkit, musubi).
@@ -76,19 +75,25 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
     root = output_root(run_dir)
     samples: dict[int, dict[int, str]] = {}
     checkpoints: dict[int, str] = {}
-    kept: set[str] = set()
+    kept: dict[int, str] = {}
+
+    def step_of(stem: str) -> int | None:
+        # The trainer's final file is named for the run alone, whatever digits the run id ends in.
+        if stem == run_id:
+            return steps
+        rest = stem[len(run_id) :] if stem.startswith(run_id) else stem
+        match = _CHECKPOINT.search(rest)
+        return int(match.group(1)) if match else None
+
     files = [(path, path.relative_to(root)) for path in _plain_files(root)] if root else []
     for path, relative in files:
-        if relative.parts[0] == KEPT_DIR:
-            if path.suffix == ".safetensors":
-                kept.add(path.name)
-            continue
         if path.suffix == ".safetensors":
-            match = _CHECKPOINT.search(path.stem)
-            # A trainer's final file carries no step: it is the run's last step.
-            step = int(match.group(1)) if match else steps
+            step = step_of(path.stem)
             if step is not None:
-                checkpoints.setdefault(step, relative.as_posix())
+                found = kept if relative.parts[0] == KEPT_DIR else checkpoints
+                found.setdefault(step, relative.as_posix())
+        elif relative.parts[0] == KEPT_DIR:
+            continue
         elif path.suffix.lower() in SAMPLE_SUFFIXES and SAMPLE_DIRS & set(relative.parts[:-1]):
             match = _SAMPLE.search(path.stem)
             if match:
@@ -96,21 +101,22 @@ def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
                     relative.as_posix()
                 )
 
-    reached = max([0, *samples, *checkpoints])
+    reached = max([0, *samples, *checkpoints, *kept])
     expected = set(range(0, reached + 1, every)) if every else set()
     columns = max([len(prompts), *(max(row) + 1 for row in samples.values())])
     rows = [
         SampleRow(
             step=step,
             base=step == 0,
-            checkpoint=checkpoints.get(step),
-            kept=step in checkpoints and Path(checkpoints[step]).name in kept,
+            # Once the trainer has pruned its own copy, the kept link is the checkpoint.
+            checkpoint=checkpoints.get(step, kept.get(step)),
+            kept=step in kept,
             cells=[
                 SampleCell(prompt=index, path=samples.get(step, {}).get(index))
                 for index in range(columns)
             ],
         )
-        for step in sorted(expected | set(samples) | set(checkpoints))
+        for step in sorted(expected | set(samples) | set(checkpoints) | set(kept))
     ]
     return SampleGrid(run_id=run_id, prompts=prompts, seed=seed, sample_every=every, rows=rows)
 
@@ -125,11 +131,13 @@ def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
     missing = NotFound(f"no checkpoint {relative!r} in the output of run {run_id!r}")
     root = output_root(run_dir)
     source = _real_file(root, parts, missing)
-    if source.suffix != ".safetensors" or parts[0] == KEPT_DIR or root is None:
+    if source.suffix != ".safetensors" or root is None:
         raise Validation(
             "Only a saved checkpoint of this run can be kept.",
             detail={"field": "path", "value": relative},
         )
+    if parts[0] == KEPT_DIR:
+        return relative  # already the kept link
     folder = root / KEPT_DIR
     if folder.is_symlink():
         raise missing

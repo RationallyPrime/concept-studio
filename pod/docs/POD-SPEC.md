@@ -501,16 +501,16 @@ cells}` and each cell `{prompt, path}`. `prompts`, `seed` and `sample_every` com
 `run.json`. A row exists for every step that has a picture, has a checkpoint, or should have
 been sampled (every `sample_every` steps up to the furthest step seen); step 0 is the untrained
 model (`base`). A cell without a picture has `path: null`, and a row whose checkpoint the
-trainer pruned has `checkpoint: null`. Paths are relative to the output directory and fetched
+trainer pruned has `checkpoint: null`, unless it was kept: then `checkpoint` is the kept link. Paths are relative to the output directory and fetched
 through 2.11. File names are read as `<name>_<step>_<prompt>` for pictures under a `sample` or
-`samples` folder and `_<step>`, `-step<step>` or `step_<step>` for checkpoints; a checkpoint
-without a step in its name is the run's last step. These names are taken from the trainers'
+`samples` folder and `_<step>`, `-step<step>` or `step_<step>` for checkpoints; the file
+named exactly `<run_id>.safetensors` is the run's last step. These names are taken from the trainers'
 fixtures and have not been checked against a live run of each trainer.
 
 `POST /runs/{id}/kept-checkpoints` with `{"path": "<checkpoint>"}` hard-links that checkpoint
 under `output/kept/` and returns its path there. The link shares the bytes, so it costs no disk
 and survives the trainer pruning its own copy. Only a `.safetensors` file of this run's output
-is accepted.
+is accepted. A kept link carries no training state, so Resume never starts from one.
 
 ### 2.11 `GET /runs/{id}/files/{path}`
 

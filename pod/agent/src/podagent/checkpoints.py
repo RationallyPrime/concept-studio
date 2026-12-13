@@ -7,7 +7,7 @@ import re
 import struct
 from pathlib import Path
 
-from .artifacts import resolve_run_file
+from .artifacts import KEPT_DIR, resolve_run_file
 
 
 def latest_checkpoint(run_dir: Path, trainer: str, run_id: str) -> Path | None:
@@ -21,7 +21,10 @@ def latest_checkpoint(run_dir: Path, trainer: str, run_id: str) -> Path | None:
         # <run_id>-step00000100.safetensors and the last <run_id>.safetensors, beside output/samples.
         candidates = list(output.glob(f"{run_id}*.safetensors"))
     else:
-        candidates = list(output.rglob("*.safetensors"))
+        # A kept checkpoint is a weight-only link without its training state: never a resume point.
+        candidates = [
+            p for p in output.rglob("*.safetensors") if p.relative_to(output).parts[0] != KEPT_DIR
+        ]
     candidates = [
         resolve_run_file(run_id, run_dir, p.relative_to(output).as_posix()) for p in candidates
     ]

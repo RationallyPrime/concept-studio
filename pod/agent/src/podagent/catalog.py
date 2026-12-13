@@ -1531,6 +1531,11 @@ def _minimax_h3_trainer_config(
     )
     quality = merge(rules["quality_settings"](video=videos), imported)
     payload["extra"] = merge(quality, cfg.extra)
+    # A sampled run draws the untrained model first: the row every later picture is read against.
+    # Only the request's own setting overrides that; the recipe's default does not.
+    if cfg.sample_every > 0 and cfg.sample_prompts:
+        asked = cfg.extra.get("train", {}).get("skip_first_sample")
+        payload["extra"]["train"]["skip_first_sample"] = bool(asked)
     payload["extra"]["network"].update(linear=cfg.rank, linear_alpha=cfg.alpha)
 
 

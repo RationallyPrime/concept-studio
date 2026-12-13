@@ -204,3 +204,38 @@ def test_initialized_resume_uses_captured_pair_after_stage_deleted(settings, mon
     assert (run / "initial-recipe.json").exists() and checkpoint.exists()
     with pytest.raises(ValidationError, match="initialization"):
         parse_params("trainer-aitoolkit", {**resumed, "initialization": None}, paths)
+
+
+@pytest.mark.parametrize(
+    ("sampling", "skips_first"),
+    [
+        ({}, True),
+        ({"sample_every": 1, "sample_prompts": ["NORA7"]}, False),
+        ({"sample_every": 1, "sample_prompts": []}, True),
+        # Only the request's own setting keeps a sampled run from drawing the untrained model.
+        (
+            {
+                "sample_every": 1,
+                "sample_prompts": ["NORA7"],
+                "extra": {"train": {"skip_first_sample": True}},
+            },
+            True,
+        ),
+    ],
+)
+def test_a_sampled_run_draws_the_untrained_model_through_the_agent(
+    settings, monkeypatch, sampling, skips_first
+):
+    paths = settings.paths
+    raw = {**request(paths, initializer(paths)), "sample_every": 0, **sampling}
+    params = parse_params("trainer-aitoolkit", raw, paths)
+    CATALOG["trainer-aitoolkit"].prepare(params, paths)
+    run = paths.run_dir(raw["run_id"])
+    payload = json.loads((run / "run.json").read_text())
+    assert payload["extra"]["train"]["skip_first_sample"] is skips_first
+    # The launcher reads that receipt: the native recipe draws the same first picture.
+    launcher = runpy.run_path(str(Path(__file__).parents[2] / "scripts/launch_aitoolkit.py"))
+    monkeypatch.setenv("PODAGENT_WORKSPACE", str(paths.workspace))
+    cfg = launcher["validate_run_config"](payload, paths.workspace)
+    native = launcher["build_native_config"](cfg, run)["config"]["process"][0]
+    assert native["train"]["skip_first_sample"] is skips_first

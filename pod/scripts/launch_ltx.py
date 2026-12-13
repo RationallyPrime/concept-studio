@@ -1159,7 +1159,12 @@ def find_latest_checkpoint(output_dir: Path) -> Path | None:
     """The newest ``*.safetensors`` under ``output_dir`` by mtime, or None."""
     if not output_dir.is_dir():
         return None
-    found = [p for p in output_dir.rglob("*.safetensors") if p.is_file()]
+    # output/kept/ holds weight-only links the user protected from pruning; never a resume point.
+    found = [
+        p
+        for p in output_dir.rglob("*.safetensors")
+        if p.is_file() and p.relative_to(output_dir).parts[0] != "kept"
+    ]
     if not found:
         return None
     return max(found, key=lambda p: (p.stat().st_mtime_ns, str(p)))
