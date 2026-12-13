@@ -6,9 +6,7 @@ struct TakeReviewTiming {
     let shotStart: CMTime
     let timeline: VideoTimeline
 
-    private var shotEnd: CMTime {
-        shotStart + timeline.end - timeline.times[0]
-    }
+    private var shotEnd: CMTime
 
     var endFrameExclusive: Int {
         Int(shotEnd.convertScale(Int32(FrameGrid.fps), method: .roundTowardPositiveInfinity).value)
@@ -41,6 +39,7 @@ struct TakeReviewTiming {
               let last = timeline.times.last, timeline.end > last else { return nil }
         self.shotStart = shotStart
         self.timeline = timeline
+        shotEnd = shotStart + timeline.end - first
     }
 
     init?(media: TakeMedia) {
@@ -52,6 +51,11 @@ struct TakeReviewTiming {
             end: CMTime(seconds: first + media.durationSeconds, preferredTimescale: scale)
         )
         self.init(shotStart: CMTime(seconds: media.startSeconds, preferredTimescale: scale), timeline: timeline)
+        // A millisecond-rounded track end can spill into a phantom frame. Keep the measured
+        // timeline for editing, but mark only real frames on a verified shot clock.
+        if media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: first) {
+            shotEnd = shotStart + Self.shotTime(media.frameCount)
+        }
     }
 }
 

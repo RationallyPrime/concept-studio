@@ -193,6 +193,27 @@ struct TakeReviewTests {
         try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
     }
 
+    @Test func roundedTrackEndDoesNotRepeatTheLastFrameOrExtendRepairMarks() throws {
+        let media = TakeMedia(
+            startSeconds: 0, frameCount: 175, frameRateNumerator: 175_000, frameRateDenominator: 7292,
+            durationSeconds: 7.292, presentationTimes: (0 ..< 175).map { Double($0) / 24 },
+            width: 672, height: 384, audioTracks: 1
+        )
+        let timing = try #require(TakeReviewTiming(media: media))
+        #expect(timing.timeline.end == CMTime(value: 7292, timescale: 1000))
+        #expect(timing.presentationTime(at: 174) == timing.timeline.times.last)
+        #expect(timing.sourceTime(at: 175) == nil)
+        let reel = TakeReviewClock.Reel(
+            id: UUID(), item: AVPlayerItem(asset: AVMutableComposition()), timing: timing, audioTracks: 0
+        )
+        let clock = TakeReviewClock()
+        clock.configure([reel], plannedFrames: media.frameCount)
+        clock.scrub(to: 175)
+        clock.markOut(at: clock.frame)
+        #expect(clock.frameCount == 175 && clock.frame == 174)
+        #expect(clock.marked == 0 ..< 175)
+    }
+
     @Test func mapsIrregularPresentationTimesAndNonzeroMovieOffset() throws {
         let timeline = VideoTimeline(
             times: [96, 98, 99, 102].map(TakeReviewTiming.shotTime), end: TakeReviewTiming.shotTime(104)
