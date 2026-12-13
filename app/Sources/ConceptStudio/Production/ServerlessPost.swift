@@ -15,7 +15,7 @@ struct ServerlessPost: Equatable {
     let media: [Media]
     let destination: RepoID?
 
-    init(take: TakeRecord, project: ProductionProject, owner: String?) throws {
+    init(take: TakeRecord, project: ProductionProject, owner: @MainActor () async throws -> String?) async throws {
         guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
@@ -63,7 +63,7 @@ struct ServerlessPost: Equatable {
             if encoded > remaining { rows[index].onHub = true } else { remaining -= encoded }
         }
         if rows.contains(where: \.onHub) {
-            guard let owner, !owner.isEmpty else {
+            guard let owner = try await owner(), !owner.isEmpty else {
                 throw StudioError
                     .message("Sign in to Hugging Face in Settings to stage large inputs in a private dataset.")
             }

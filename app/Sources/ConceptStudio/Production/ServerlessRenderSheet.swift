@@ -28,7 +28,7 @@ struct ServerlessRenderSheet: View {
     @State private var readToken: String
     @State private var retainLatent = false
     let onCancel: () -> Void
-    let onSubmit: (String, Bool) -> Void
+    let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
 
     init(
         session: StudioSession,
@@ -38,7 +38,7 @@ struct ServerlessRenderSheet: View {
         initialReadToken: String,
         initialAccount: String? = nil,
         onCancel: @escaping () -> Void,
-        onSubmit: @escaping (String, Bool) -> Void
+        onSubmit: @escaping (String, Bool, RefPackPublishing.Review?) -> Void
     ) {
         self.session = session
         self.project = project
@@ -67,15 +67,11 @@ struct ServerlessRenderSheet: View {
         H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
     }
 
-    private var canUploadLocalRefPacks: Bool {
-        session.huggingFace.isConnected && session.huggingFace.username != nil
-    }
-
-    private func submitBlockedReason(hasPending: Bool) -> String? {
+    private func submitBlockedReason(needsPublisher: Bool) -> String? {
         if !hasRunPod {
             return "Add your RunPod API key in Settings first."
         }
-        if hasPending, !canUploadLocalRefPacks, trimmedRepos.isEmpty {
+        if needsPublisher, trimmedRepos.isEmpty {
             if session.huggingFace.isBusy {
                 return "Checking Hugging Face sign-in…"
             }
@@ -90,7 +86,10 @@ struct ServerlessRenderSheet: View {
 
     var body: some View {
         let pending = draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
-        let blocked = submitBlockedReason(hasPending: !pending.isEmpty)
+        let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
+            RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
+        } : nil
+        let blocked = submitBlockedReason(needsPublisher: !pending.isEmpty && publication == nil)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
             Text(
@@ -116,7 +115,7 @@ struct ServerlessRenderSheet: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             if !pending.isEmpty {
-                localRefPackNotice(pending)
+                localRefPackNotice(pending, owner: publication?.owner)
             }
             if let draft {
                 ForEach(draft.routes) { route in
@@ -148,7 +147,7 @@ struct ServerlessRenderSheet: View {
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
                     guard !trimmedToken.isEmpty else { return }
-                    onSubmit(trimmedToken, retainLatent)
+                    onSubmit(trimmedToken, retainLatent, publication)
                 }
                 .disabled(blocked != nil)
                 .help(blocked ?? "Starts a paid RunPod Serverless take.")
@@ -156,9 +155,9 @@ struct ServerlessRenderSheet: View {
         }
         .padding(24)
         .frame(width: 540)
-        .task {
-            if !session.demoMode, !session.huggingFace.isConnected {
-                await session.huggingFace.load()
+        .task(id: hasRunPod && !pending.isEmpty) {
+            if !session.demoMode, hasRunPod, !pending.isEmpty {
+                _ = try? await session.huggingFace.loadPublishingProfile()
             }
         }
         .onChange(of: session.gpu.runpodKeyFingerprint, initial: true) { _, account in
@@ -169,14 +168,13 @@ struct ServerlessRenderSheet: View {
         .onDisappear { readToken = "" }
     }
 
-    private func localRefPackNotice(_ pending: [RefPackPublishing.Upload]) -> some View {
+    private func localRefPackNotice(_ pending: [RefPackPublishing.Upload], owner: String?) -> some View {
         let pendingFiles = pending.flatMap(\.files)
         let bytes = pendingFiles.reduce(0) { $0 + $1.bytes }
         let totalSize = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-        let hasVisual = pendingFiles.contains { $0.path.hasSuffix(".visual.safetensors") }
         let items = pending.map(Self.describePending).joined(separator: ", ")
-        let visualNote = hasVisual ? " Visual RefPacks carry encoded reference pictures." : ""
-        let destination = if canUploadLocalRefPacks, let owner = session.huggingFace.username {
+        let mediaNote = RefPackPublishing.mediaNotice(pendingFiles)
+        let destination = if let owner {
             "Any not already in your repos upload first to your private Hugging Face dataset "
                 + "datasets/\(owner)/\(RefPackPublishing.repoName) before RunPod is charged. "
                 + "A fine-grained read token needs read access to that dataset repo."
@@ -188,11 +186,14 @@ struct ServerlessRenderSheet: View {
         }
         return VStack(alignment: .leading, spacing: 6) {
             Label(
-                "Only on this Mac (\(totalSize)): \(items).\(visualNote) \(destination)",
+                "Only on this Mac (\(totalSize)): \(items). \(mediaNote) \(destination)",
                 systemImage: "arrow.up.circle"
             )
             .fixedSize(horizontal: false, vertical: true)
-            if !canUploadLocalRefPacks, !session.huggingFace.isBusy {
+            if owner == nil, !session.huggingFace.isBusy {
+                if let issue = session.huggingFace.errorMessage {
+                    Text(issue).foregroundStyle(.red)
+                }
                 SettingsLink { Text("Open Settings") }
             }
         }

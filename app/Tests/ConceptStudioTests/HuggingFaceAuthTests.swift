@@ -2,7 +2,20 @@ import ConceptCore
 @testable import ConceptStudio
 import CryptoKit
 import Foundation
+import Observation
+import SwiftUI
 import Testing
+
+private struct RenderReadAccount: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer worker-read")
+        if request.url?.path == "/api/whoami-v2" {
+            return HTTPResponse(status: 200, body: Data(#"{"auth":{"accessToken":{"role":"read"}}}"#.utf8))
+        }
+        #expect(request.httpMethod == "HEAD" && request.url?.lastPathComponent == "inventory.json")
+        return HTTPResponse(status: 200)
+    }
+}
 
 @Suite("Hugging Face account ownership")
 @MainActor
@@ -87,6 +100,106 @@ struct HuggingFaceAuthTests {
         #expect(config.manualToken == "manual-token")
         #expect(config.oauthToken == nil)
         #expect(store.writes.isEmpty)
+    }
+
+    @Test func restoredManualTokenResolvesOnlyForPrivatePublication() async throws {
+        let store = HuggingFaceTestSecrets()
+        let original = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
+        #expect(await original.saveManualToken("saved-manual"))
+        let writes = store.writes
+        let fixture = HuggingFaceAuthFixture()
+        let restored = huggingFaceTestConnection(store, fixture)
+        await restored.load()
+        #expect(restored.isConnected && restored.username == nil)
+        #expect(try await restored.optionalAccessToken() == "saved-manual")
+        #expect(await fixture.requests.isEmpty)
+        let owner = try #require(try await restored.loadPublishingProfile())
+        #expect(try RefPackPublishing.repo(owner: owner).id == "manual-user/conceptstudio-refpacks")
+        #expect(restored.username == owner)
+        #expect(try await restored.loadPublishingProfile() == owner)
+        let calls = await fixture.requests
+        #expect(calls.map(\.url?.path) == ["/api/whoami-v2"])
+        #expect(calls.first?.value(forHTTPHeaderField: "Authorization") == "Bearer saved-manual")
+        #expect(store.writes == writes)
+        #expect(store.values == ["huggingface": "saved-manual"])
+    }
+
+    @Test func rejectedSavedProfileBlocksPublicationAndCanBeRetried() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HuggingFaceTestSecrets(["huggingface": "manual-secret"])
+        let fixture = HuggingFaceAuthFixture()
+        await fixture.configure(profileStatus: 403)
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(store, fixture),
+            secrets: store, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.demoMode = true
+        await #expect(throws: StudioError.self) { try await session.refPackPublisher() }
+        #expect(await fixture.requests.isEmpty)
+        session.demoMode = false
+        let refusal = await #expect(throws: StudioError.self) { try await session.refPackPublisher() }
+        #expect(refusal?.localizedDescription.contains("replace the Advanced token") == true)
+        #expect(refusal?.localizedDescription.contains("manual-secret") == false)
+        #expect(session.huggingFace.username == nil)
+        await fixture.configure()
+        _ = try await session.refPackPublisher()
+        #expect(session.huggingFace.username == "manual-user")
+        #expect(await fixture.requests.count == 2)
+        #expect(store.writes.isEmpty)
+    }
+
+    @Test func onlyPendingLocalPacksNeedAPublishingIdentityAtRenderPreflight() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HuggingFaceTestSecrets(["huggingface": "publisher"])
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(store, fixture),
+            secrets: store, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "fixture", transport: fixture)
+        @discardableResult func review(
+            pending: Bool, repositories: String = ""
+        ) async throws -> StudioSession.HubRenderAccess {
+            try await session.preflightHubRender(
+                for: .ref2va, hasPendingRefPacks: pending, repositories: repositories,
+                token: "worker-read", hubTransport: RenderReadAccount()
+            )
+        }
+        try await review(pending: false)
+        let readOnly = try await review(pending: true, repositories: "existing/repo")
+        #expect(await fixture.requests.isEmpty)
+        try await review(pending: true)
+        #expect(session.huggingFace.username == "manual-user")
+        // A later profile lookup cannot turn read-only reuse into an approved upload.
+        #expect(readOnly.publication == nil)
+        let missing = await #expect(throws: StudioError.self) {
+            try await session.publishRefPacks([], approved: readOnly.publication)
+        }
+        #expect(missing?.localizedDescription.contains("review the upload") == true)
+        #expect(await fixture.requests.count == 1)
+        #expect(await fixture.requests.first?.value(forHTTPHeaderField: "Authorization") == "Bearer publisher")
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    @Test func manualLookupCannotRestoreTheProfileAfterSignOut() async throws {
+        let store = HuggingFaceTestSecrets(["huggingface": "manual"])
+        let fixture = HuggingFaceAuthFixture()
+        let started = AsyncGate(), release = AsyncGate()
+        await fixture.holdManualLookup(started: started, release: release)
+        let session = huggingFaceTestSession(store, fixture)
+        let pending = Task { try await session.loadPublishingProfile() }
+        await started.wait()
+        try await session.signOut()
+        await release.open()
+        await #expect(throws: CancellationError.self) { try await pending.value }
+        #expect(await session.cachedStatus() == .disconnected)
+        #expect(store.values.isEmpty)
     }
 
     @Test func sharedRefreshRotatesAndPersistsBeforeBothCallersReturn() async throws {
@@ -268,5 +381,150 @@ struct HuggingFaceAuthTests {
     private static func record(_ store: HuggingFaceTestSecrets) throws -> HuggingFaceOAuthRecord {
         let text = try #require(store.values[HuggingFaceSession.oauthAccount])
         return try JSONDecoder().decode(HuggingFaceOAuthRecord.self, from: Data(text.utf8))
+    }
+}
+
+extension HuggingFaceAuthTests {
+    /// Start checking the SwiftUI presentation only after the held response reaches the connection.
+    private func resolvePublisher(_ connection: HuggingFaceConnection, releasing response: AsyncGate) async throws {
+        let finished = AsyncGate()
+        _ = withObservationTracking { connection.isBusy } onChange: { Task { await finished.open() } }
+        await response.open()
+        await finished.wait()
+        try #require(!connection.isBusy && connection.username == "manual-user")
+    }
+
+    @Test func reviewManualRefPackBeforeUploadingOrCancelWithoutSendingIt() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secrets = HuggingFaceTestSecrets(["huggingface": "publisher"])
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(secrets, fixture),
+            secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        let build = try writeTestRefPackBuild(
+            in: root, slug: "artist", name: "Artist", role: .character, includeAudio: true
+        )
+        let receipt = build.buildDirectory.appendingPathComponent("receipt.json")
+        let original = try Data(contentsOf: receipt)
+        let requested = AsyncGate(), response = AsyncGate()
+        await fixture.holdManualLookup(started: requested, release: response)
+        let row = ShotControls(content: RefPackHubRow(session: session, asset: build))
+        defer { row.close() }
+        try await row.requireText("Publish to Hub")
+        #expect(await fixture.requests.isEmpty)
+        #expect(!row.containsText("Upload RefPack"))
+        try #require(row.find("Publish to Hub", control: true)?.isAccessibilityEnabled?() == true)
+        try await row.press("Publish to Hub")
+        await requested.wait()
+        #expect(session.huggingFace.isBusy && !row.containsText("Upload RefPack"))
+        try await resolvePublisher(session.huggingFace, releasing: response)
+        try await row.requireText("datasets/manual-user/conceptstudio-refpacks")
+        let bytes = build.receipt.artifacts.reduce(0) { $0 + $1.sizeBytes }
+        try await row.requireText("Artist · \(bytes.formatted()) bytes")
+        try await row.requireText("Private Hugging Face dataset")
+        try await row.requireText("The encoded reference pictures and audio may contain recognisable faces and voices.")
+        try await row.requireText("Upload RefPack")
+        try await row.press("Cancel")
+        try await row.requireText("Publish to Hub")
+        #expect(!row.containsText("Upload RefPack"))
+        #expect(try Data(contentsOf: receipt) == original)
+        #expect(session.message.isEmpty)
+        #expect(await fixture.requests.map(\.url?.path) == ["/api/whoami-v2"])
+        try await row.press("Publish to Hub")
+        try await row.requireText("Upload RefPack")
+        #expect(await fixture.requests.count == 1)
+        #expect(await session.huggingFace.signIn())
+        try await row.requireText("Publish to Hub")
+        #expect(!row.containsText("Upload RefPack"))
+        let blocked = await #expect(throws: StudioError.self) {
+            try await session.publishRefPacks([], approved: .init(owner: "manual-user", files: []))
+        }
+        #expect(blocked?.localizedDescription.contains("account changed") == true)
+    }
+
+    @Test func manualRefPackHasNoGrantInDemoOrWithoutASavedAccount() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secrets = HuggingFaceTestSecrets()
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(secrets, fixture),
+            secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.demoMode = true
+        let reads = secrets.reads
+        let build = try writeTestRefPackBuild(in: root, slug: "artist", name: "Artist", role: .character)
+        let row = ShotControls(content: RefPackHubRow(session: session, asset: build))
+        defer { row.close() }
+        try await row.requireText("Publish to Hub")
+        #expect(row.find("Publish to Hub", control: true)?.isAccessibilityEnabled?() == false)
+        #expect(secrets.reads == reads)
+        session.demoMode = false
+        try #require(await eventually {
+            row.find("Publish to Hub", control: true)?.isAccessibilityEnabled?() == true
+        })
+        let refused = AsyncGate()
+        _ = withObservationTracking { session.errorMessage } onChange: { Task { await refused.open() } }
+        try await row.press("Publish to Hub")
+        await refused.wait()
+        try #require(session.errorMessage?.contains("Sign in to Hugging Face in Settings") == true)
+        #expect(!row.containsText("Upload RefPack"))
+        #expect(await fixture.requests.isEmpty)
+    }
+
+    @Test func openingRenderWithLocalRefPackRestoresTheManualPublisher() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secrets = HuggingFaceTestSecrets(["huggingface": "publisher"])
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(secrets, fixture),
+            secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "fixture", transport: fixture)
+        await session.huggingFace.load()
+        #expect(session.huggingFace.isConnected && session.huggingFace.username == nil)
+        var project = try ProductionProject.create(at: root)
+        let asset = project.newAsset(name: "Artist", role: .character)
+        try project.storeAsset(asset)
+        let build = try writeTestRefPackBuild(in: root, slug: asset.slug, name: asset.name, role: .character)
+        let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: build.buildDirectory.lastPathComponent)
+        var submitted: RefPackPublishing.Review?
+        let requested = AsyncGate(), response = AsyncGate()
+        await fixture.holdManualLookup(started: requested, release: response)
+        let sheet = ShotControls(content: ServerlessRenderSheet(
+            session: session, project: project, draft: ShotPlan(routes: [route]), renderRepos: .constant(""),
+            initialReadToken: "worker-read", onCancel: {}, onSubmit: { _, _, review in submitted = review }
+        ))
+        defer { sheet.close() }
+        try await sheet.requireText("Render one take")
+        await requested.wait()
+        #expect(sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == false)
+        try await resolvePublisher(session.huggingFace, releasing: response)
+        try #require(await eventually {
+            session.huggingFace.username == "manual-user" &&
+                sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
+        })
+        // A new voice on disk is not part of the offer that was drawn.
+        let changed = try writeTestRefPackBuild(
+            in: root, slug: asset.slug, name: asset.name, role: .character, includeAudio: true
+        )
+        try await sheet.press("Render one take")
+        let shown = try #require(submitted)
+        try #require(shown.owner == "manual-user" && shown.files == RefPackPublishing.pending(build))
+        let refusal = await #expect(throws: StudioError.self) {
+            try await session.publishRefPacks([(changed, RefPackPublishing.pending(changed))], approved: shown)
+        }
+        #expect(refusal?.localizedDescription.contains("review the upload") == true)
+        #expect(await fixture.requests.count == 1)
+        #expect(session.compute.jobs.records.isEmpty)
     }
 }

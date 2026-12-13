@@ -187,7 +187,10 @@ struct TakeRefinementTests {
         let f = try await fixture(root, withCast: withCast)
         try await f.choose()
         var child = try f.freeze()
-        let plan = try ServerlessPost(take: child, project: f.project, owner: nil)
+        let plan = try await ServerlessPost(take: child, project: f.project) {
+            Issue.record("An inline latent should not look up a publishing account.")
+            return nil
+        }
         let pins = f.parent.execution.hubFiles ?? [:]
         #expect(plan.media.map(\.input.role) == ["latent"])
         #expect(plan.destination == nil && plan.retainedPins == pins)

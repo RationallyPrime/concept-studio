@@ -68,6 +68,11 @@ actor HuggingFaceAuthFixture: ChatGPTCallback, HTTPTransport {
     private var deny = false
     private var badState = false
     private var profileStatus = 200
+    private var manualLookup: (started: AsyncGate, release: AsyncGate)?
+
+    func holdManualLookup(started: AsyncGate, release: AsyncGate) {
+        manualLookup = (started, release)
+    }
 
     func configure(
         holdCallback: Bool = false, holdToken: Bool = false, tokenStatus: Int = 200,
@@ -166,6 +171,8 @@ actor HuggingFaceAuthFixture: ChatGPTCallback, HTTPTransport {
                 "sub": "fixture-subject", "preferred_username": "fixture-user", "name": "Fixture User",
             ], status: profileStatus)
         case "/api/whoami-v2":
+            await manualLookup?.started.open()
+            await manualLookup?.release.wait()
             return try response(
                 ["id": "manual-subject", "name": "manual-user", "fullname": "Manual User"],
                 status: profileStatus

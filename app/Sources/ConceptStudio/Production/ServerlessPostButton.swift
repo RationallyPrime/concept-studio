@@ -129,7 +129,7 @@ struct ServerlessPostSheet: View {
 
     private func prepare(account: String) async {
         func current() -> Bool {
-            !Task.isCancelled && !submitted && session.gpu.runpodKeyFingerprint == account
+            !Task.isCancelled && !submitted && !session.demoMode && session.gpu.runpodKeyFingerprint == account
         }
         guard current() else { return }
         review = nil
@@ -138,15 +138,12 @@ struct ServerlessPostSheet: View {
         guard !account.isEmpty, let provider = session.gpu.provider as? RunPodProvider else { return }
         do {
             readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
-            if !session.huggingFace.isConnected { await session.huggingFace.load() }
-            guard current() else { return }
             let take = try await freeze()
             guard current() else { return }
-            let owner = session.huggingFace.username
-            let project = project
-            let plan = try await Task.detached(priority: .userInitiated) {
-                try ServerlessPost(take: take, project: project, owner: owner)
-            }.value
+            let plan = try await ServerlessPost(take: take, project: project) {
+                guard current() else { throw CancellationError() }
+                return try await session.huggingFace.loadPublishingProfile()
+            }
             guard current() else { return }
             let runpod = try RunPodServerless(
                 key: provider.key, transport: provider.transport, render: take.serverlessVariant

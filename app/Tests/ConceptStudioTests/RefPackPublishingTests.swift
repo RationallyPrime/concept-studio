@@ -117,6 +117,16 @@ struct RefPackPublishingTests {
         try await publish(records.map { ($0, RefPackPublishing.pending($0)) })
     }
 
+    @Test func aReceiptUnderstatingTheUploadSizeCannotPublish() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let build = try writeTestRefPackBuild(in: root, slug: "artist", name: "Artist", role: .character)
+        let file = try #require(RefPackPublishing.pending(build).first)
+        let wrongSize = RefPackPublishing.File(url: file.url, path: file.path, sha256: file.sha256, bytes: 1)
+        await #expect(throws: StudioError.self) { try await publish([(build, [wrongSize])]) }
+        #expect(hub.uploads == 0 && hub.commitCount == 0)
+    }
+
     /// A person with a voice and an outfit, bound to one five-second shot.
     private func fitting(
         at root: URL

@@ -214,7 +214,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: "hf_read_only",
                 onCancel: {},
-                onSubmit: { token, _ in submitted.append(token) }
+                onSubmit: { token, _, _ in submitted.append(token) }
             )
             .environment(\.openURL, OpenURLAction { url in
                 opened.append(url)
@@ -243,7 +243,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: "  hf_read_only  ",
                 onCancel: {},
-                onSubmit: { token, _ in submitted.append(token) }
+                onSubmit: { token, _, _ in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -286,7 +286,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: presentation.initialToken,
                 onCancel: {},
-                onSubmit: { submitted.append(($0, $1)) }
+                onSubmit: { token, retain, _ in submitted.append((token, retain)) }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -504,7 +504,7 @@ extension CleanAccountWalkthroughTests {
         let sheet = ShotControls(
             content: ServerlessRenderSheet(
                 session: session, project: project, draft: draft, renderRepos: .constant(""),
-                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _, _ in }
+                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _, _, _ in }
             ),
             size: CGSize(width: 580, height: 680)
         )

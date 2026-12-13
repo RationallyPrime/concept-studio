@@ -54,7 +54,10 @@ struct ServerlessPostTests {
             operation: operation, frames: 2 ..< 5, change: "Raise her hand.",
             region: operation == .region ? mask : nil, recording: operation == .dialogue ? line : nil
         )
-        let plan = try ServerlessPost(take: child, project: project, owner: nil)
+        let plan = try await ServerlessPost(take: child, project: project) {
+            Issue.record("An inline repair should not look up a publishing account.")
+            return nil
+        }
         #expect(plan.destination == nil)
         #expect(child.parentTakeID == parent.id)
         #expect(try child.serverlessVariant == .fl2va)
@@ -101,8 +104,17 @@ struct ServerlessPostTests {
             movie, role: "source", slot: "Parent movie", sourceID: parent.id.uuidString,
             socket: .init(node: "10", input: "source")
         )
-        #expect(throws: StudioError.self) { try ServerlessPost(take: child, project: project, owner: nil) }
-        let plan = try ServerlessPost(take: child, project: project, owner: "artist")
+        await #expect(throws: StudioError.self) {
+            try await ServerlessPost(take: child, project: project) { nil }
+        }
+        let fixture = HuggingFaceAuthFixture()
+        let connection = huggingFaceTestConnection(HuggingFaceTestSecrets(["huggingface": "saved"]), fixture)
+        let restored = try await ServerlessPost(take: child, project: project) {
+            try await connection.loadPublishingProfile()
+        }
+        #expect(restored.destination?.id == "manual-user/conceptstudio-takes")
+        #expect(await fixture.requests.count == 1)
+        let plan = try await ServerlessPost(take: child, project: project) { "artist" }
         #expect(plan.destination?.id == "artist/conceptstudio-takes")
         let blocked = RefPackTestHub()
         blocked.makePublic()
@@ -145,7 +157,10 @@ struct ServerlessPostTests {
             interpolate: setting == .interpolate
         )
         var child = try #require(passes.first)
-        let plan = try ServerlessPost(take: child, project: project, owner: nil)
+        let plan = try await ServerlessPost(take: child, project: project) {
+            Issue.record("An inline finish should not look up a publishing account.")
+            return nil
+        }
         let price = ServerlessPost.Price(hourlyRate: 2, seconds: H3VideoVariant.timeout, account: "account")
         let approval = ServerlessPost.Approval(plan: plan, price: price)
         #expect(price.budget == 0.5)
@@ -204,7 +219,8 @@ struct ServerlessPostTests {
         await #expect(throws: StudioError.self) {
             try await session.submitHubRender(
                 take, project: project, sceneID: "scene", repositories: "user/adapter",
-                token: "first-token", hubTransport: hub, verifiedAccess: (session.gpu.runpodKeyFingerprint, .fl2va)
+                token: "first-token", hubTransport: hub,
+                verifiedAccess: .init(account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil)
             )
         }
         #expect(first != session.gpu.renderTokenKey)

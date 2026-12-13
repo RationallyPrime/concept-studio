@@ -140,9 +140,9 @@ struct ShotPage: View {
                 initialReadToken: presentation.initialToken,
                 initialAccount: presentation.account,
                 onCancel: { serverlessPresentation = nil },
-                onSubmit: { token, retainLatent in
+                onSubmit: { token, retainLatent, publication in
                     serverlessPresentation = nil
-                    enqueue(serverlessToken: token, retainLatent: retainLatent)
+                    enqueue(serverlessToken: token, retainLatent: retainLatent, publication: publication)
                 }
             )
         }
@@ -452,7 +452,9 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
-    private func enqueue(serverlessToken: String?, retainLatent: Bool = false) {
+    private func enqueue(
+        serverlessToken: String?, retainLatent: Bool = false, publication: RefPackPublishing.Review? = nil
+    ) {
         guard canRender, let draft, session.flushShots() else { return }
         let account = session.gpu.runpodKeyFingerprint
         session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
@@ -461,10 +463,10 @@ extension ShotPage {
                 if let serverlessToken {
                     try session.requireServerlessAccount(account)
                     let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
-                    let hasPending = !project.refPacksPendingPublication(for: draft.routes).isEmpty
                     access = try await session.preflightHubRender(
                         for: variant,
-                        hasPendingRefPacks: hasPending,
+                        hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
+                        publication: publication,
                         repositories: renderRepos,
                         token: serverlessToken
                     )

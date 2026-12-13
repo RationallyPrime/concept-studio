@@ -45,13 +45,18 @@ extension StudioSession {
         return provider
     }
 
-    typealias HubRenderAccess = (account: String, route: H3VideoVariant)
+    struct HubRenderAccess {
+        let account: String
+        let route: H3VideoVariant
+        let publication: RefPackPublishing.Review?
+    }
 
     /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
     /// eligibility before freezing a take or calling prompt writers.
     @discardableResult func preflightHubRender(
         for route: H3VideoVariant,
         hasPendingRefPacks: Bool,
+        publication: RefPackPublishing.Review? = nil,
         repositories: String,
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
@@ -63,21 +68,18 @@ extension StudioSession {
             throw StudioError.message("Paste a Hugging Face read token first.")
         }
         let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        if hasPendingRefPacks, repos.isEmpty {
-            // Only Settings loads saved sign-in at launch; load lazily before blocking local RefPacks.
-            if !demoMode, !huggingFace.isConnected { await huggingFace.load() }
-            if !huggingFace.isConnected || huggingFace.username == nil {
-                throw StudioError.message(
-                    "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
-                        + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
-                )
-            }
+        if hasPendingRefPacks, repos.isEmpty, try await huggingFace.loadPublishingProfile() == nil {
+            throw StudioError.message(
+                "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
+                    + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
+            )
         }
+        guard !demoMode else { throw CancellationError() }
         try requireServerlessAccount(account)
         message = "Checking Hugging Face access…"
         try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
         try requireServerlessAccount(account)
-        return (account, route)
+        return HubRenderAccess(account: account, route: route, publication: publication)
     }
 
     func requireServerlessAccount(_ account: String) throws {
@@ -115,7 +117,7 @@ extension StudioSession {
         }
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
-            post: post, account: account, rate: rate
+            post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil), rate: rate
         )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
@@ -176,7 +178,7 @@ extension StudioSession {
 
     private func serverlessPayload(
         for take: inout TakeRecord, project: ProductionProject, sceneID: String, hub: RenderHub,
-        repositories: String, post: ServerlessPost.Approval?, account: String, rate: Double
+        repositories: String, post: ServerlessPost.Approval?, access: HubRenderAccess, rate: Double
     ) async throws -> JSONObject {
         let payload: JSONObject
         if let post {
@@ -184,7 +186,7 @@ extension StudioSession {
             try post.verify(
                 take,
                 owner: huggingFace.username,
-                account: account,
+                account: access.account,
                 rate: rate,
                 project: project,
                 sceneID: sceneID
@@ -196,7 +198,9 @@ extension StudioSession {
             guard take.operationTitle == nil
             else { throw StudioError.message("Review this operation before sending it.") }
             let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-            let pins = try await hub.pin(&take, in: project, repositories: repos) { try await publishRefPacks($0) }
+            let pins = try await hub.pin(&take, in: project, repositories: repos) {
+                try await publishRefPacks($0, approved: access.publication)
+            }
             take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
             payload = try take.prepareHubTake(files: pins, directory: project.directory)
         }
