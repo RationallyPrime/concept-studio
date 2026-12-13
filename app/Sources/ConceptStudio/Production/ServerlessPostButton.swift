@@ -26,7 +26,7 @@ struct ServerlessPostButton: View {
     }
 }
 
-private struct ServerlessPostSheet: View {
+struct ServerlessPostSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let sceneID: String
@@ -37,12 +37,18 @@ private struct ServerlessPostSheet: View {
     @State private var review: (take: TakeRecord, approval: ServerlessPost.Approval)?
     @State private var readToken = ""
     @State private var failure: String?
-    @State private var submitted = false
+    @State private var submittedID: UUID?
+
+    private var submitted: Bool {
+        submittedID != nil
+    }
 
     var body: some View {
+        let account = session.gpu.runpodKeyFingerprint
+        let visible = submitted || review?.approval.price.account == account ? review : nil
         VStack(alignment: .leading, spacing: 14) {
             Text("RunPod Serverless").font(.title2.bold())
-            if let (take, approval) = review {
+            if let (take, approval) = visible {
                 Text(take.operationTitle ?? "").font(.headline)
                 if let repair = take.repair {
                     Text("Frames \(repair.frames.lowerBound)–\(repair.frames.upperBound - 1) · \(repair.change)")
@@ -76,11 +82,18 @@ private struct ServerlessPostSheet: View {
                 Text("The worker gets a read token through your RunPod account. "
                     + "The replacement movie returns to this project and leaves the original intact.")
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
+                HStack(spacing: 16) {
+                    Link("Render model access", destination: H3VideoVariant.modelPageURL)
+                    Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+                }
+                .font(.caption)
                 let price = approval.price
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
                     + "Maximum execution charge \(StudioMoney.format(price.budget)) for this job. "
                     + ComputePresentation.serverlessExtras)
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
+            } else if account.isEmpty {
+                RunPodAccountPrompt(message: "Connect RunPod in Settings to review a serverless price.")
             } else if failure == nil {
                 ProgressView("Verifying the source, range and price…")
             }
@@ -89,15 +102,15 @@ private struct ServerlessPostSheet: View {
             HStack {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                if submitted, session.busy {
-                    if let job = session.compute.jobs.records.first(where: { $0.id == review?.take.id }) {
+                if let submittedID, session.busy {
+                    if let job = session.compute.jobs.records.first(where: { $0.id == submittedID }) {
                         if job.canRequestHubStop {
                             HubStopButton(session: session, jobID: job.id)
                         } else if job.stopRequested == true {
                             Text("Waiting for stop confirmation.")
                         }
                     }
-                } else if let (take, approval) = review, !submitted {
+                } else if let (take, approval) = visible, !submitted {
                     Button("Send and run") { start(take, approval) }
                         .buttonStyle(.borderedProminent)
                         .disabled(session.busy || readToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -105,42 +118,55 @@ private struct ServerlessPostSheet: View {
             }
         }
         .padding(22).frame(width: 510)
-        .task { await prepare() }
+        .onAppear { if session.gpu.provider == nil { session.configureGPU() } }
+        .task(id: account) { await prepare(account: account) }
+        .onDisappear { readToken = "" }
     }
 
-    private func prepare() async {
+    private func prepare(account: String) async {
+        func current() -> Bool {
+            !Task.isCancelled && !submitted && session.gpu.runpodKeyFingerprint == account
+        }
+        guard current() else { return }
+        review = nil
+        failure = nil
+        readToken = ""
+        guard !account.isEmpty, let provider = session.gpu.provider as? RunPodProvider else { return }
         do {
-            if session.gpu.provider == nil { session.configureGPU() }
-            guard let provider = session.gpu.provider as? RunPodProvider else {
-                throw StudioError.message("Connect RunPod in Settings to review a serverless price.")
-            }
-            let account = session.gpu.runpodKeyFingerprint
             readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
             if !session.huggingFace.isConnected { await session.huggingFace.load() }
+            guard current() else { return }
             let take = try await freeze()
+            guard current() else { return }
             let owner = session.huggingFace.username
             let project = project
             let plan = try await Task.detached(priority: .userInitiated) {
                 try ServerlessPost(take: take, project: project, owner: owner)
             }.value
+            guard current() else { return }
             let runpod = try RunPodServerless(
                 key: provider.key, transport: provider.transport, render: take.serverlessVariant
             )
             let price = try await ServerlessPost.Price(
                 hourlyRate: runpod.renderRate(), seconds: H3VideoVariant.timeout, account: account
             )
-            guard session.gpu.runpodKeyFingerprint == account,
-                  session.compute.rental.spendingLimit >= price.budget else {
+            guard current() else { return }
+            guard session.compute.rental.spendingLimit >= price.budget else {
                 throw StudioError.message("Check the RunPod account and spending limit in Compute.")
             }
             review = (take, ServerlessPost.Approval(plan: plan, price: price))
-        } catch { failure = StudioSession.describe(error) }
+        } catch {
+            if current() { failure = StudioSession.describe(error) }
+        }
     }
 
     private func start(_ take: TakeRecord, _ approval: ServerlessPost.Approval) {
+        guard !submitted, review?.take.id == take.id, approval.price.account == session.gpu.runpodKeyFingerprint
+        else { return }
         let token = readToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        submitted = session.perform("Preparing the serverless operation…") {
+        let started = session.perform("Preparing the serverless operation…") {
             do {
+                try session.requireServerlessAccount(approval.price.account)
                 try await session.submitHubRender(
                     take, project: project, sceneID: sceneID, repositories: "", token: token, post: approval
                 )
@@ -151,5 +177,6 @@ private struct ServerlessPostSheet: View {
                 throw error
             }
         }
+        if started { submittedID = take.id }
     }
 }
