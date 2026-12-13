@@ -1331,6 +1331,12 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         img_only_path = tmp_path / "dialogue_scene.references.safetensors"
         rp_storage.save_references(rp_core.add_pack(char_pack, role="character"), img_only_path)
         loaded_img_only = rp_storage.load_references(img_only_path)
+        wardrobe = rp_core.add_pack(outfit_pack, loaded_img_only, role="outfit", alias="Coat")
+        image_prompt = "<Character 1> wears <Coat>."
+        assert_same_payload(
+            refpack_prompt.assemble(wardrobe, image_prompt, "h3_image"),
+            h3_core.assemble(wardrobe, image_prompt, "h3_image"),
+        )
 
         raw_global = (
             "subject_definitions:\n<Subject 1> is one person shown in <Picture 1> and <Picture 2>."
