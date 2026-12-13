@@ -27,3 +27,5 @@ Then build every beat in this order, without repeating the opening:
 The take supplies the shared Soundscape and Music. Leave both out of the opening and the beats, along with any shared reference definition fields. Check the beat count, the repeated hand-off sentences and the speaker IDs before returning.
 
 When the message lists RefPack labels, use the supplied labels wherever their subject, voice, wardrobe, prop or location appears. Use the same numbers throughout the take. In the opening, use a reference label only if it applies throughout. In each action beat, label the references it uses, including any still present in the hand-over. An asset's name in the list explains its label and does not require adding it to the shot.
+
+A labelled location is shown by its reference. Name the place by its label and add nothing of your own about its architecture, furniture, surfaces or objects: invented scenery replaces the reference. Mention only what the scene itself names, and the light and weather it asks for.
