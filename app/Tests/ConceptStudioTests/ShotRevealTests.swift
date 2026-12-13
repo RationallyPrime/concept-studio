@@ -100,6 +100,37 @@ struct ShotRevealTests {
         #expect(try f.project.takes(sceneID: f.scene.id, shotID: f.shot.id).isEmpty)
     }
 
+    @Test func aWalkThatStopsAtTheDoorCanStartLaterWithoutChangingItsPace() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        var scene = f.scene
+        var marks = scene.blocking[0].tracks[0].marks
+        marks[1].time = 0.94
+        marks.append(ActorMark(
+            id: "settle", time: 0.99, hold: 3.01, easeIn: 0, easeOut: 0, position: .zero, gait: .stand
+        ))
+        scene.blocking[0].tracks[0].marks = marks
+        let reveal = try await ShotReveal.rehearse(
+            scene: scene, shot: f.shot, actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
+        )
+        #expect(Set(reveal.alternatives.map(\.frame)).count == 4)
+        let later = reveal.alternatives.filter { $0.frame > reveal.original.frame }
+        #expect(later.count >= 2)
+        for setup in later {
+            let track = try #require(setup.scene.blocking.first { $0.id == setup.shot.blockingTakeID }?
+                .tracks.first { $0.entityID == "man" })
+            let delayed = track.marks
+            let wait = FrameGrid.time(ofFrame: setup.frame - reveal.original.frame)
+            #expect(abs(delayed[0].hold - wait) < 0.0001)
+            #expect(abs(delayed[1].time - wait - 0.94) < 0.0001)
+            #expect(abs(delayed[2].time - delayed[1].time - 0.05) < 0.0001)
+            #expect(abs(delayed[2].time + delayed[2].hold - 4) < 0.0001)
+            #expect(setup.scene.blocking[0].tracks[0].marks == marks)
+            #expect(setup.scene.shots[1] == f.scene.shots[1])
+        }
+    }
+
     @Test func aCameraRevealRetimesTheMoveWithoutMovingTheActor() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
