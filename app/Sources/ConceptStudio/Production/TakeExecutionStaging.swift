@@ -152,7 +152,7 @@ extension CockpitPodRental {
                 guard compute.combinedRenderPod?.pod.id == lease.id,
                       compute.jobs.permitsDispatch(lease.id, nil),
                       compute.jobs.records
-                      .contains(where: { $0.id == takeID && $0.podID == lease.id && $0.state == .preparing }),
+                          .contains(where: { $0.id == takeID && $0.podID == lease.id && $0.state == .preparing }),
                       gpu.watchdogStatus?.runBudgetID == takeID.uuidString else { throw CancellationError() }
             }
         } else {

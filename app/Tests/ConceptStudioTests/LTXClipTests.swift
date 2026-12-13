@@ -79,6 +79,7 @@ struct LTXClipTests {
             throw CancellationError()
         }
         #expect(take.request.renderModel == .ltx25)
+        #expect(throws: StudioError.self) { try take.serverlessVariant }
         #expect(take.request.recipeID == .clip)
         #expect(take.request.reviewedPrompt.contains("A matte blue cube. A single knock. A piano plays."))
         #expect(take.request.controls["prompt.text"] == .string(take.request.reviewedPrompt))

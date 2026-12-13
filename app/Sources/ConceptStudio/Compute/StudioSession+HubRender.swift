@@ -79,9 +79,7 @@ extension StudioSession {
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
         verifiedAccess: Bool = false, post: ServerlessPost.Approval? = nil
     ) async throws {
-        guard original.request.renderModel != .ltx25 else {
-            throw StudioError.message("Serverless uses H3. Use a pod with LTX-2.5 weights for this take.")
-        }
+        let route = try original.serverlessVariant
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,7 +87,6 @@ extension StudioSession {
             throw StudioError.message("Paste a Hugging Face read token first.")
         }
         var take = original
-        let route = try take.serverlessVariant
         let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
         let hub = RenderHub(token: trimmedToken, transport: hubTransport)

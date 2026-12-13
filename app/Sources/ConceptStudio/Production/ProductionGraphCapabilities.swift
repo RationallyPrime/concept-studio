@@ -24,7 +24,7 @@ enum ProductionGraphCapabilities {
                           tuple.first?.stringValue == "COMFY_DYNAMICCOMBO_V3",
                           let options = tuple.dropFirst().first?.objectValue?["options"]?.arrayValue,
                           let children = options.first(where: { $0.objectValue?["key"] == value })?
-                          .objectValue?["inputs"]?.objectValue else { continue }
+                              .objectValue?["inputs"]?.objectValue else { continue }
                     for (child, field) in children["required"]?.objectValue?
                         .pairs ?? [] {
                         required[name + "." + child] = field
