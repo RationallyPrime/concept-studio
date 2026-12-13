@@ -58,7 +58,7 @@ struct GenerationAccountTests {
                 session: session, project: ProductionProject.create(at: root), draft: nil,
                 renderRepos: .constant(""), initialReadToken: presentation.initialToken,
                 initialAccount: presentation.account,
-                onCancel: {}, onSubmit: { submitted.append($0) }
+                onCancel: {}, onSubmit: { token, _ in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )

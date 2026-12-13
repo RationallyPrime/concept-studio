@@ -77,7 +77,13 @@ struct TakeSettingsDetails: View {
             ForEach((take.execution.modelRevisions ?? [:]).keys.sorted(), id: \.self) { name in
                 row(name, take.execution.modelRevisions?[name] ?? "")
             }
-            row("Recipe", take.request.recipeID.title)
+            if let digest = take.refinementSourceDigest {
+                row("Pass", take.displayRecipe)
+                row("Parent take", take.parentTakeID?.uuidString ?? "")
+                row("Parent SHA-256", digest)
+            } else {
+                row("Recipe", take.displayRecipe)
+            }
             if let name = take.runName, !name.isEmpty { row("Run Name", name) }
             if let number = take.runNumber { row("Run Number", String(number)) }
             if let reveal = take.reveal {

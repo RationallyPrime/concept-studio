@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from contextlib import nullcontext
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +70,7 @@ def test_render_submits_unchanged_graph_and_streams_exact_movie(graph, monkeypat
     seen = []
     submitted = json.dumps(graph)
 
-    def comfy(root):
+    def comfy(root, **kwargs):
         seen.append(root)
         directory = root / "models/diffusion_models"
         assert list(directory.iterdir()) == [directory / fl]
@@ -195,7 +196,7 @@ def test_only_pinned_hub_or_configured_storage(url, tmp_path, monkeypatch):
 )
 def test_failed_or_unexpected_output_never_streams(graph, tmp_path, monkeypatch, status, filename):
     monkeypatch.setattr(
-        worker, "comfy", lambda root: nullcontext(SimpleNamespace(poll=lambda: None))
+        worker, "comfy", lambda root, **kwargs: nullcontext(SimpleNamespace(poll=lambda: None))
     )
     item = dict(filename=filename, subfolder="", type="output")
     reply = {"id": {"status": {"status_str": status}, "outputs": {"71": {"images": [item]}}}}
@@ -265,7 +266,8 @@ def test_bundle_uses_verified_warm_inputs_and_checks_final_bytes(graph, monkeypa
         worker.stage_inputs(graph, {name: asset}, tmp_path / "four", tmp_path / "cache")
 
 
-def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, monkeypatch):
+@pytest.mark.parametrize("refine", [False, True])
+def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, monkeypatch, refine):
     from unittest.mock import MagicMock
 
     data = b"adapter"
@@ -287,8 +289,15 @@ def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, mon
     monkeypatch.setattr(worker.subprocess, "Popen", launch)
     monkeypatch.setattr(worker, "api", lambda route: {})
     monkeypatch.setenv("HF_TOKEN", "test")
-    with worker.comfy(tmp_path, cpu=True):
+    packs = MagicMock()
+    monkeypatch.setattr(worker.subprocess, "run", packs)
+    with worker.comfy(tmp_path, cpu=True, refinement=refine):
         pass
+    if refine:
+        packs.assert_called_once()
+        assert packs.call_args.args[0] == ["/opt/render/start-comfy.sh", "--runtime-packs-only"]
+    else:
+        packs.assert_not_called()
 
 
 def repair(source, mask=None):
@@ -356,7 +365,7 @@ def test_post_returns_one_exact_mov_from_the_staged_graph(graph, monkeypatch, op
 
     child = b"child" + parent
 
-    def comfy(root):
+    def comfy(root, **kwargs):
         assert {p.name: p.read_bytes() for p in (root / "input").iterdir()} == staged
         linked = list((root / "models").rglob("*.safetensors"))
         assert linked == ([root / "models" / model] if model else [])
@@ -451,9 +460,182 @@ def test_post_must_deliver_a_production_mov(tmp_path, monkeypatch, slot, filenam
     (tmp_path / "output" / filename).write_bytes(b"video")
     item = dict(filename=filename, subfolder="", type="output")
     result = {"id": {"status": {"status_str": "success"}, "outputs": {"71": {slot: [item]}}}}
-    monkeypatch.setattr(worker, "comfy", lambda _: nullcontext(SimpleNamespace(poll=lambda: None)))
+    monkeypatch.setattr(
+        worker, "comfy", lambda _, **kwargs: nullcontext(SimpleNamespace(poll=lambda: None))
+    )
     monkeypatch.setattr(
         worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else result
     )
     with pytest.raises(RuntimeError):
         worker.render(graph, tmp_path)
+
+
+def saved_guide_take(root, packs=None):
+    folder = root / "output/MMH3_sequences/first"
+    folder.mkdir(parents=True)
+    movie = folder / "shot_0001.mp4"
+    movie.write_bytes(b"parent")
+    (folder / "shot_0001.safetensors").write_bytes(b"audio+video" * 54000)
+    (folder / "shot_0001_first.png").write_bytes(b"opening")
+    (folder / "shot_0001_beat2_end.png").write_bytes(b"closing")
+    (folder / "unrelated.png").write_bytes(b"not needed")
+    record = dict(
+        video=movie.name,
+        latent="shot_0001.safetensors",
+        first_frame="shot_0001_first.png",
+        take=dict(
+            beats=[dict(end_frame=None), dict(end_frame="shot_0001_beat2_end.png")],
+            refpack_sets=packs or [],
+            references=[],
+            refmods=[],
+            plan={"window": 90},
+        ),
+    )
+    (folder / "manifest.json").write_text(json.dumps({"clips": {"1": record}}))
+    return movie
+
+
+def refinement(graph, name):
+    template = json.loads(GRAPH.read_text())["base"]
+    draft = {k: deepcopy(v) for k, v in graph.items() if k in worker.LATENT_ENGINE | {"15", "140"}}
+    draft["15"]["inputs"].update(run_name=name, run_number=0, next_free=False)
+    draft["81"] = template["81"]
+    draft["81"]["inputs"].update(model=["300", 0], run=["15", 0], if_exists="error")
+    draft["140"]["inputs"] = {
+        k: v
+        for k, v in template["140"]["inputs"].items()
+        if not k.startswith(("pixel_upscale.", "interpolation."))
+    }
+    draft["140"]["inputs"].update(interpolation="off", pixel_upscale="off")
+    return draft
+
+
+def test_keep_latent_then_refine_in_another_worker_with_a_hub_pack(graph, monkeypatch):
+    cache(REF)
+    pack = f"conceptstudio/{digest(b'pack')}.references.safetensors"
+    graph["41"]["inputs"]["unet_name"] = REF
+    graph["192"]["inputs"]["item_1"] = "refpack: " + pack
+    assets = {pack: dict(sha256=digest(b"pack"), data=base64.b64encode(b"pack").decode())}
+
+    def generate(_, root):
+        return saved_guide_take(root, [pack])
+
+    with monkeypatch.context() as generate_only:
+        generate_only.setattr(worker, "render", generate)
+        pages = list(
+            worker.handler({"input": dict(graph=graph, assets=assets, retain_latent=True)})
+        )
+    movie, latent = pages[-2]["files"]
+    assert movie == dict(path="shot_0001.mp4", size=6, sha256=digest(b"parent"))
+    assert latent["path"] == "source.h3latent"
+    parts = [p for p in pages if p.get("path") == latent["path"]]
+    assert [(p["chunk"], p["chunks"]) for p in parts] == [(0, 2), (1, 2)]
+    data = b"".join(base64.b64decode(p["data"]) for p in parts)
+    assert digest(data) == latent["sha256"] and len(data) == latent["size"]
+    name = digest(data) + ".h3latent"
+    draft = refinement(graph, name)
+    assets[name] = dict(sha256=digest(data), data=base64.b64encode(data).decode())
+
+    def enhance(root, *, refinement):
+        assert refinement
+        folder = root / "output" / "MMH3_sequences" / name
+        assert {f.name for f in folder.iterdir()} == {
+            "shot_0001.safetensors",
+            "shot_0001_first.png",
+            "shot_0001_beat2_end.png",
+            "manifest.json",
+        }
+        assert (folder / "shot_0001_first.png").read_bytes() == b"opening"
+        assert (folder / "shot_0001_beat2_end.png").read_bytes() == b"closing"
+        assert (folder / "shot_0001.safetensors").read_bytes() == b"audio+video" * 54000
+        assert (root / "models/refpacks/references" / pack).read_bytes() == b"pack"
+        assert json.loads((folder / "manifest.json").read_bytes())["clips"]["1"]["take"][
+            "plan"
+        ] == dict(window=90)
+        child = folder / "refined.mp4"
+        child.write_bytes(b"refined")
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": draft}
+            return {"prompt_id": "child"}
+        assert route == "/history/child"
+        item = dict(filename="refined.mp4", subfolder="MMH3_sequences/" + name, type="output")
+        return {
+            "child": {"status": {"status_str": "success"}, "outputs": {"81": {"images": [item]}}}
+        }
+
+    monkeypatch.setattr(worker, "comfy", enhance)
+    monkeypatch.setattr(worker, "api", api)
+    payload = dict(graph=draft, assets=assets, parent_sha256=movie["sha256"])
+    child = list(worker.handler(dict(input=payload)))
+    assert child[-2]["files"] == [dict(path="refined.mp4", size=7, sha256=digest(b"refined"))]
+    with pytest.raises(ValueError, match="source movie"):
+        list(worker.handler(dict(input=dict(payload, parent_sha256=digest(b"other")))))
+    with pytest.raises(ValueError, match="Only a new"):
+        list(worker.handler(dict(input=dict(payload, retain_latent=True))))
+    for node, field, replacement in [
+        ("81", "model", ["41", 0]),
+        ("81", "models", ["41", 0]),
+        ("81", "options", ["15", 1]),
+        ("140", "options", ["15", 1]),
+        ("140", "interpolation", "on"),
+        ("49", "preset.refine_denoise", 0),
+        ("49", "preset.refine_denoise", 1.01),
+    ]:
+        altered = deepcopy(draft)
+        altered[node]["inputs"][field] = replacement
+        with pytest.raises(ValueError, match="only the standard"):
+            worker.check_graph(altered, json.loads(GRAPH.read_text()))
+
+
+def test_refinement_must_use_the_saved_engine_and_its_wiring(graph, tmp_path):
+    graph["155"]["inputs"]["loras"]["__value__"] = [
+        dict(name=f"conceptstudio/{digest(b'lora')}.safetensors", active=True, strength=0.8)
+    ]
+    graph["192"]["inputs"].update(start_frame=["88", 0], end_frame=["90", 0])
+    movie = saved_guide_take(tmp_path)
+    saved = worker.retain_latent(movie, graph)
+    name = digest(saved.read_bytes()) + ".h3latent"
+    (tmp_path / "input").mkdir()
+    saved.rename(tmp_path / "input" / name)
+    draft = refinement(graph, name)
+    del draft["192"]["inputs"]["start_frame"], draft["192"]["inputs"]["end_frame"]
+    for node, field, replacement in [
+        ("15", "seed", 987),
+        ("15", "seed_from_run", True),
+        ("15", "crf", 21),
+        ("41", "weight_dtype", "fp16"),
+        ("155", "loras", {"__value__": []}),
+        ("192", "model", ["41", 0]),
+        ("192", "start_frame", ["41", 0]),
+        ("49", "preset.refine_denoise", 0.7),
+        ("49", "options", ["15", 1]),
+        ("50", "profile.feedforward_chunks", 99),
+        ("300", "sparse_attention", "off"),
+    ]:
+        altered = deepcopy(draft)
+        altered[node]["inputs"][field] = replacement
+        with pytest.raises(ValueError, match="engine settings"):
+            worker.restore_latent(tmp_path, altered, digest(b"parent"))
+    worker.restore_latent(tmp_path, draft, digest(b"parent"))
+
+
+def test_retained_source_rejects_bad_paths_and_other_takes(graph, tmp_path):
+    movie = saved_guide_take(tmp_path)
+    receipt = movie.parent / "manifest.json"
+    for field, value in [
+        ("first_frame", "../../other.png"),
+        ("video", "shot_0002.mp4"),
+        ("latent", "../bad.safetensors"),
+    ]:
+        original = receipt.read_bytes()
+        manifest = json.loads(original)
+        manifest["clips"]["1"][field] = value
+        receipt.write_text(json.dumps(manifest))
+        with pytest.raises(ValueError):
+            worker.retain_latent(movie, graph)
+        receipt.write_bytes(original)
+    with pytest.raises(ValueError, match="scratch"):
+        worker.inputs_for(refinement(graph, "../take.h3latent"))

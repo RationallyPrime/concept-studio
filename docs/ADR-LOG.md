@@ -31,6 +31,7 @@ record repairs without erasing that snapshot or changing the accepted decision t
 | [ADR-0003](#adr-0003--money-safety-and-running-computers) | Price, budget, idle, quit, stop, wake and reconciliation controls | Accepted |
 | [ADR-0004](#adr-0004--delivery-of-the-trained-lora) | Private publication or local delivery, with result preservation | Accepted |
 | [ADR-0005](#adr-0005--sandbox-compatibility-and-callback-lifetime) | Sandbox-compatible architecture and bounded sign-in listeners | Accepted |
+| [ADR-0006](#adr-0006--production-platform-projects-scenes-cast--world-and-one-compute) | Production projects, reusable assets and shared Compute | Accepted |
 | [ADR-0007](#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry) | H3 licence handled by a second render model and the terms; the spending guard is a convenience; anonymous telemetry to Logfire | Accepted |
 
 ## ADR-0001 — Project files and custom skills
@@ -223,6 +224,11 @@ public destination. Neither qualification changes the accepted write-token/priva
 requirement. Earlier private Hub pushes and native FLUX/LTX checkpoint downloads with offline
 reopening provide [live transfer evidence](../app/docs/APP-STATUS.md#live-evidence-and-remaining-acceptance).
 
+**Follow-up, 2026-12-13.** Since #238 the [Mac dataset client](../app/Sources/ConceptCore/Hub/HubClient.swift)
+and [adapter publisher](../pod/scripts/push_lora.py) verify repository visibility with the Hub.
+If a destination is public or visibility is unknown, a private upload stops without changing it.
+This check is separate from permission to write.
+
 ## ADR-0005 — Sandbox compatibility and callback lifetime
 
 **Status: Accepted. Decision date: 2026-10-11.**
@@ -280,6 +286,11 @@ a build without Sparkle must remain possible so the Mac App Store stays an optio
 
 P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute) merged 2026-12-06 as 0b630ac; P3 (Shot page, take receipts, Take review) merged 2026-12-06 as 5a1cea0, which also removed the legacy importer per the 2026-12-06 decision. The 2026-12-07 port is planned as slice P4.5. The build plan is [PRODUCTION-PLAN](../app/docs/PRODUCTION-PLAN.md); the confirmed design brief is [PRODUCTION-DESIGN](../app/docs/PRODUCTION-DESIGN.md).
 
+**Follow-up, 2026-12-13.** P4.5 merged as `f355ca9b` (#137). The [render nodes](../pod/render/custom_nodes/)
+now live here. [Serverless H3 operations](../app/docs/SERVERLESS-RENDER.md) use the same
+project assets and take records. The [app status](../app/docs/APP-STATUS.md#training-and-filmmaking-on-main)
+covers the training, production and mixed-model checks.
+
 ## ADR-0007 — Sharing the app: licences, the spending guard and telemetry
 
 **Status: Accepted. Decision date: 2026-12-08.**
@@ -299,12 +310,12 @@ P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute)
 
 Updated 2026-12-13: telemetry (B2), Sparkle updates behind the Developer ID build flag (B1), and
 terms, privacy notice, H3 licence notices and non-guarantee spending disclaimers (B3) are
-implemented on `main` (receipts in [APP-STATUS](../app/docs/APP-STATUS.md)). Live two-build
-notarised Sparkle upgrade testing, B4 live Secure Cloud guard checks, and the second render model
-(LTX-2.5, B5) remain open. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md).
+implemented on `main`. LTX-2.5 rendering (B5) merged as `747873f9` (#230). The
+[implementation notes](../app/docs/LTX-RENDER-PLAN.md#implementation-status-13-december-2026)
+cover the per-shot model choice and default for new shots. [App status](../app/docs/APP-STATUS.md)
+separates the GPU checks from outstanding live upgrade and Secure Cloud guard tests.
+The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md).
 
 This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
-
-The second render model's build plan is [LTX-RENDER-PLAN](../app/docs/LTX-RENDER-PLAN.md); its scope and its four owner questions are proposals until he answers them.
 
 The Logfire project: after the trade-off was put to him once more, the owner wrote "And you may create the logfire token" (2026-12-09). He authorised a token and not a new project, and had pointed at his existing `concept-studio` project twice, so the write token was created there. App records are told apart from his pod traces by `service.name = concept-studio-app`. Moving to a project of its own later needs only a new token in a later build.

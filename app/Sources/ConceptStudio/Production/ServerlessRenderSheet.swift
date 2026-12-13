@@ -26,8 +26,9 @@ struct ServerlessRenderSheet: View {
     @Binding var renderRepos: String
     @State private var tokenAccount: String
     @State private var readToken: String
+    @State private var retainLatent = false
     let onCancel: () -> Void
-    let onSubmit: (String) -> Void
+    let onSubmit: (String, Bool) -> Void
 
     init(
         session: StudioSession,
@@ -37,7 +38,7 @@ struct ServerlessRenderSheet: View {
         initialReadToken: String,
         initialAccount: String? = nil,
         onCancel: @escaping () -> Void,
-        onSubmit: @escaping (String) -> Void
+        onSubmit: @escaping (String, Bool) -> Void
     ) {
         self.session = session
         self.project = project
@@ -126,6 +127,9 @@ struct ServerlessRenderSheet: View {
                     }
                 }
             }
+            Toggle("Keep the latent for later refinement", isOn: $retainLatent)
+                .help("Downloads an extra file with this take’s video, sound, guide frames and prompts. "
+                    + "Refining it later requires a separate paid job.")
             TextField("Hub model repos, separated by commas", text: $renderRepos)
             Text(
                 "Use owner/name or owner/name@revision. Imports and published runs are automatic."
@@ -144,7 +148,7 @@ struct ServerlessRenderSheet: View {
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
                     guard !trimmedToken.isEmpty else { return }
-                    onSubmit(trimmedToken)
+                    onSubmit(trimmedToken, retainLatent)
                 }
                 .disabled(blocked != nil)
                 .help(blocked ?? "Starts a paid RunPod Serverless take.")

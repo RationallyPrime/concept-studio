@@ -16,6 +16,25 @@ extension TakeRecord {
 
     /// Match the staged names in the pod graph. The saved take never contains credentials or inline media.
     mutating func prepareHubTake(files: [String: RenderHubFile], directory: URL) throws -> JSONObject {
+        var payload = try stageHubInputs(files: files) { input in
+            guard let file = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: directory),
+                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size <= RunPodServerless.maxRequestBytes * 3 / 4,
+                  try RunArtifacts.sha256(of: file) == input.digest else {
+                throw StudioError.message("Restore \(input.slot) or reduce its size for serverless rendering.")
+            }
+            let name = input.digest + "." + file.pathExtension.lowercased()
+            return try (name, .object([
+                "sha256": .string(input.digest), "data": .string(Data(contentsOf: file).base64EncodedString()),
+            ]))
+        }
+        if execution.retainLatent == true { payload["retain_latent"] = .bool(true) }
+        return payload
+    }
+
+    mutating func stageHubInputs(
+        files: [String: RenderHubFile], media: (TakeInput) throws -> (String, JSONValue)
+    ) throws -> JSONObject {
         var draft = H3CockpitGraph.Draft(request.graph)
         var assets = JSONObject()
         var adapters = [JSONValue]()
@@ -37,8 +56,9 @@ extension TakeRecord {
                 ]))
                 inputs[index].checkpointVerified = true
             case "refpack":
-                guard let sections = draft.value(.init(node: "35", input: "reference_sections"))?.stringValue,
-                      !sections.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                // A refinement reads the exact sections and per-window selection from the saved take.
+                let sections = draft.value(.init(node: "35", input: "reference_sections"))?.stringValue
+                guard isRefinement || !(sections ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw StudioError.message("Prepare the shared reference sections before serverless rendering.")
                 }
                 guard let layout = input.bundleLayout else {
@@ -60,16 +80,9 @@ extension TakeRecord {
                 assets[name] = .object(bundle)
                 draft.set(socket, .string("refpack: " + name))
             default:
-                guard let file = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: directory),
-                      let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                      size <= RunPodServerless.maxRequestBytes * 3 / 4,
-                      try RunArtifacts.sha256(of: file) == input.digest else {
-                    throw StudioError.message("Restore \(input.slot) or reduce its size for serverless rendering.")
-                }
-                name = input.digest + "." + file.pathExtension.lowercased()
-                assets[name] = try .object([
-                    "sha256": .string(input.digest), "data": .string(Data(contentsOf: file).base64EncodedString()),
-                ])
+                let staged = try media(input)
+                name = staged.0
+                assets[name] = staged.1
                 draft.set(socket, .string(name))
             }
             inputs[index].stagedName = name

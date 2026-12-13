@@ -191,6 +191,9 @@ extension ProductionProject {
     /// Retains the original computation and verifies referenced bytes without consulting current
     /// cast, library or plan records. Runtime compatibility is checked before dispatch.
     func replay(_ original: TakeRecord) throws -> TakeRecord {
+        guard !original.isRefinement else {
+            throw StudioError.message("Choose the original take and review its serverless refinement again.")
+        }
         let id = UUID()
         var inputs = original.inputs
         for index in inputs.indices {
