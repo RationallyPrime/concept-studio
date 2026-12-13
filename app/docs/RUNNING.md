@@ -414,8 +414,9 @@ the GPU at whichever cap it reaches first. Estimates cover GPU time. RunPod bill
 separately. The rental controls and **Compute → Spend** carry the reminder from the terms.
 Spending and idle limits are conveniences, and RunPod's console is the record of what is running.
 
-**RunPod Serverless.** ConceptStudio sets each endpoint to run at most one worker and
-scale down to zero after five idle seconds.
+**RunPod Serverless.** ConceptStudio requests a minimum of zero workers and a maximum of
+one per endpoint, with a five-second idle timeout. Shutdown can take longer. Check RunPod
+for the actual worker state.
 [RunPod bills for worker startup, execution and the idle wait](https://docs.runpod.io/serverless/pricing).
 GPU charges end when the worker stops. Container storage costs extra.
 
