@@ -447,13 +447,7 @@ private extension ShotSetupStep {
             Text("LTX-2.5 distilled · Clip with sound · \(shot.frameCount) frames at 24 fps")
             Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
                 .font(.callout).foregroundStyle(.secondary)
-            if let licence = ModelTable.shared.row(id: shot.model.rawValue)?.firstUseLicence {
-                DisclosureGroup("LTX-2.5 model licence") { ModelLicenceNotice(licence: licence) }
-            }
-            Link(
-                "Accept the LTX-2.5 licence on Hugging Face",
-                destination: URL(string: "https://huggingface.co/Lightricks/LTX-2.5")!
-            )
+            LTXRenderAccess()
         }
     }
 }

@@ -82,7 +82,8 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             throw StudioError.message("Choose a guarded render template before adding LTX-2.5 weights.")
         }
         guard template.env?[hubTokenFallback]?.isEmpty == false else {
-            throw StudioError.message("Set the Hugging Face read secret on the RunPod template for LTX-2.5.")
+            throw StudioError.message("Set the Hugging Face read secret \(hubTokenFallback) "
+                + "on the RunPod template. Use an account with LTX-2.5 access.")
         }
         guard let source = Bundle.module.url(forResource: "weights", withExtension: "txt"),
               let downloader = Bundle.module.url(forResource: "fetch-weights", withExtension: "sh") else {

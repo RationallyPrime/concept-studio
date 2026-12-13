@@ -65,10 +65,11 @@ struct CockpitPodRentalSheet: View {
             if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
                 Toggle("Include LTX-2.5 Clip weights (39.71 GB)", isOn: $rental.includeLTX)
                 if rental.includeLTX {
-                    Text(
-                        "Accept Lightricks access on the Hub account linked to your RunPod template. Startup is billed."
-                    )
-                    .font(.callout)
+                    LTXRenderAccess()
+                    Text("The RunPod template’s \(CockpitPodProtection.hubTokenFallback) read secret needs "
+                        + "access to these weights. Signing in to ConceptStudio alone does not grant it. "
+                        + "GPU billing starts during setup, including downloads.")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
