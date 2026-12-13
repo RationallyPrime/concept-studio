@@ -82,6 +82,22 @@ struct SampleGridCriticTests {
         #expect(await client.count == 1)
     }
 
+    @Test(arguments: [true, false])
+    func anEarlierSuggestionRequiresAnInspectedPicture(missing: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (grid, pictures) = try grid(in: folder)
+        let sent = pictures.filter { !missing || !$0.key.hasPrefix("samples/500_") }
+        let client = GridReplyClient([.success(ModelReply(text: verdict(
+            gain: 250, gainCells: ["R2C1"], regression: 750, regressionCells: ["R4C1"],
+            inspected: ["R1C1", "R2C1", "R4C1"]
+        ), servedModel: "test"))])
+        let reading = try await SampleGridCritic(endpoint: ResolvedEndpoint(client: client))
+            .read(grid, pictures: sent)
+        #expect(reading.earlier?.step == 250)
+    }
+
     @Test
     func aFindingRestingOnAMissingPictureIsSentBackAndThenRefused() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

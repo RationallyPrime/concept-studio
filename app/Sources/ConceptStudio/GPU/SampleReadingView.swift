@@ -49,7 +49,7 @@ struct SampleReadingView: View {
             )
             if let earlier = reading.earlier {
                 HStack {
-                    Text("By this reading, step \(earlier.step) is the last row before that."
+                    Text("Step \(earlier.step) is the last inspected row before that."
                         + (earlier.checkpoint == nil ? " Its checkpoint is no longer saved." : ""))
                     Button("Show step \(earlier.step)") { show(earlier.step) }
                 }

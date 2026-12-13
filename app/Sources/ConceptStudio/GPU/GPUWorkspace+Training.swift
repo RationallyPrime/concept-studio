@@ -356,14 +356,18 @@ extension GPUWorkspace {
         return product.overflow ? Int.max : product.partialValue
     }
 
+    func checkpointInterval(steps: Int) -> Int {
+        let checkpoints = effectiveModelRow.recipe.checkpoints
+        return checkpoints.editable ? checkpointEvery : min(checkpoints.every, steps)
+    }
+
     func trainingParams(
         dataset: String, inputFacts: (profile: String, triggers: String, video: Bool), items: Int? = nil
     ) -> JSONObject {
         let words = inputFacts.triggers.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
         let row = effectiveModelRow
         let totalSteps = trainerSteps(items: items ?? datasetItemCount)
-        let saveInterval = row.recipe.checkpoints.editable
-            ? checkpointEvery : min(row.recipe.checkpoints.every, totalSteps)
+        let saveInterval = checkpointInterval(steps: totalSteps)
         var params: JSONObject = [
             "run_id": .string(dataset),
             "dataset": .object(["path": .string("/workspace/datasets/\(dataset)")]),

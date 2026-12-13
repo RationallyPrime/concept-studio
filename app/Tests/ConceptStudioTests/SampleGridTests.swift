@@ -29,6 +29,10 @@ struct SampleGridTests {
             runID: "source", volumeID: "pod:offline"
         )
         workspace.runID = "source"
+        workspace.trainingState = "running"
+        workspace.result = TrainingResult(
+            runID: "source", outputRepo: "", destination: .download, volumeID: "pod:offline", state: .training
+        )
         workspace.agent = agent
         return workspace
     }
@@ -73,13 +77,14 @@ struct SampleGridTests {
         let workspace = monitoring(agent, preferences)
         await workspace.refreshSampleGrid()
 
-        await workspace.keepAndStop(grid.rows[1])
+        let confirmed = try #require(workspace.sampleStopTarget)
+        await workspace.keepAndStop(grid.rows[1], confirmed: confirmed)
         #expect(workspace.pod?.status == "RUNNING" && !workspace.isStopping)
         #expect(workspace.message.contains("not stopped and is still billing"))
         #expect(await agent.keptCheckpoints.isEmpty)
 
         // A row whose checkpoint the trainer already removed cannot be kept, and says so.
-        await workspace.keepAndStop(grid.rows[2])
+        await workspace.keepAndStop(grid.rows[2], confirmed: confirmed)
         #expect(workspace.message.contains("no saved checkpoint to keep"))
         #expect(workspace.pod?.status == "RUNNING")
 
@@ -94,7 +99,7 @@ struct SampleGridTests {
             volumeID: "pod:offline", startedAt: Date(), state: .pending, paramsJSON: Data("{}".utf8)
         )
         #expect(workspace.resultNeedsSaving)
-        await workspace.keepAndStop(grid.rows[1])
+        await workspace.keepAndStop(grid.rows[1], confirmed: confirmed)
         #expect(workspace.pod?.status == "RUNNING" && !workspace.isStopping)
         #expect(workspace.message.contains("is kept") && workspace.message.contains("still billing"))
     }
@@ -128,6 +133,67 @@ struct SampleGridTests {
         // A row left over from the first run cannot be kept under the second.
         #expect(await workspace.keepCheckpoint(grid.rows[1]) == false)
         #expect(await agent.keptCheckpoints.isEmpty)
+    }
+
+    @Test func samplesIncludeTheFinalToolkitRowBetweenIntervals() {
+        #expect(SampleGridPlan.pictures(steps: 1000, every: 300, trainer: "aitoolkit") == 20)
+        #expect(SampleGridPlan.pictures(steps: 1000, every: 250, trainer: "aitoolkit") == 20)
+        #expect(SampleGridPlan.pictures(steps: 1000, every: 300, trainer: "ltx") == 16)
+        #expect(SampleGridPlan.pictures(steps: 1000, every: 0, trainer: "aitoolkit") == 0)
+    }
+
+    @MainActor @Test func keepingHistoryCannotStopTheRunOnTheSameVolume() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let grid = try JSONDecoder().decode(SampleGrid.self, from: Self.reply)
+        let agent = HistoryAgent()
+        await agent.show(grid)
+        let workspace = monitoring(agent, preferences)
+        await workspace.refreshSampleGrid()
+        let confirmed = try #require(workspace.sampleStopTarget)
+        workspace.runHistory = [TrainingRun(
+            runID: "source", trainer: "aitoolkit", datasetRepo: "org/synthetic", datasetContainsVideo: false,
+            paramsJSON: Data("{}".utf8), volumeID: "pod:offline", startedAt: Date(), updatedAt: Date(),
+            podSpendAtStart: 0
+        )]
+        workspace.selectedHistoryRunID = "source"
+        workspace.runID = "live"
+        workspace.result = TrainingResult(
+            runID: "live", outputRepo: "", destination: .download, volumeID: "pod:offline", state: .training
+        )
+        #expect(workspace.monitoredRunID == "source")
+        #expect(workspace.sampleStopTarget == nil)
+        await workspace.keepAndStop(grid.rows[1], confirmed: confirmed)
+        #expect(await agent.keptCheckpoints.isEmpty)
+        #expect(await workspace.keepCheckpoint(grid.rows[1]))
+        #expect(workspace.pod?.status == "RUNNING")
+    }
+
+    @MainActor @Test(arguments: ["pod", "volume", "agent", "run"])
+    func changingTheRentalWhileKeepingDoesNotStopItsReplacement(change: String) async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let grid = try JSONDecoder().decode(SampleGrid.self, from: Self.reply)
+        let agent = HistoryAgent()
+        await agent.show(grid)
+        let workspace = monitoring(agent, preferences)
+        await workspace.refreshSampleGrid()
+        let confirmed = try #require(workspace.sampleStopTarget)
+        await agent.pauseKeep()
+        let pending = Task { await workspace.keepAndStop(grid.rows[1], confirmed: confirmed) }
+        await agent.waitForKeep()
+        switch change {
+        case "pod":
+            workspace.pod = RentedPod(id: "replacement", status: "RUNNING", cost: 1, gpu: .init(count: 1))
+        case "agent": workspace.agentStartRevision += 1
+        case "volume": workspace.saved?.volumeID = "replacement"
+        default: workspace.runID = "replacement"
+        }
+        await agent.releaseKeep()
+        await pending.value
+        #expect(workspace.message.contains("No stop was sent"))
+        #expect(workspace.pod?.status == "RUNNING")
+        #expect(!workspace.isStopping)
     }
 
     @MainActor @Test

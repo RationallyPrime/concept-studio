@@ -180,8 +180,9 @@ struct SampleGridCritic {
             validate: { Self.problems($0, shown: frozenShown, holes: frozenHoles) }
         )
         let verdict = answer.output
+        let inspected = Set(verdict.inspected.compactMap { shown[$0]?.step })
         let earlier = verdict.firstRegressionStep.flatMap { regression in
-            rows.map(\.row).last { $0.step < regression && !$0.base }
+            rows.map(\.row).last { $0.step < regression && !$0.base && inspected.contains($0.step) }
         }
         return SampleGridReading(grid: grid.runID, verdict: verdict, shown: shown, holes: holes, earlier: earlier)
     }

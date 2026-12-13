@@ -14,16 +14,26 @@ extension GPUWorkspace {
         samplesEnabled && samplesSupported
     }
 
-    /// What switching samples on adds to this run, in pictures; the time each takes is not measured.
     var sampleOverhead: String {
-        let row = effectiveModelRow
         let total = trainerSteps(items: datasetItemCount)
-        let every = row.recipe.checkpoints.editable ? checkpointEvery : min(row.recipe.checkpoints.every, total)
-        let pictures = SampleGridPlan.pictures(steps: total, every: every)
-        return "Adds \(pictures) pictures to this run: \(SampleGridPlan.columns.count) before training and "
-            + "\(SampleGridPlan.columns.count) at each of \(total / max(every, 1)) checkpoints. Training pauses "
-            + "while each is drawn, and the cloud GPU bills for that time. How long a picture takes on this "
-            + "model has not been measured."
+        let pictures = SampleGridPlan.pictures(steps: total, every: checkpointInterval(steps: total), trainer: trainer)
+        return "Adds \(pictures) pictures, including \(SampleGridPlan.columns.count) before training. "
+            + "Training pauses while the cloud GPU draws them. That time is billed. "
+            + "We have no timing measurement for this model yet."
+    }
+
+    var currentSampleSource: SampleGrid.Source? {
+        guard let id = monitoredRunID, let pod, hasRunningPod, agent != nil,
+              monitoredRun.map({ $0.volumeID == currentVolumeID }) ?? true else { return nil }
+        return .init(runID: id, volumeID: currentVolumeID, podID: pod.id, agentRevision: agentStartRevision)
+    }
+
+    /// An earlier run may share a volume and be kept, but cannot stop another run.
+    var sampleStopTarget: SampleGrid.Source? {
+        guard let source = currentSampleSource, source == sampleGridSource, sampleGrid?.runID == source.runID,
+              monitoringCurrentRun, isTraining, result?.state == .training, result?.runID == source.runID,
+              result?.volumeID == source.volumeID else { return nil }
+        return source
     }
 
     /// Reads the grid again. Calls run one after another, never side by side: two at once would
@@ -41,22 +51,26 @@ extension GPUWorkspace {
     private func readSampleGridOnce() async {
         // Pictures and checkpoints of another run must never sit under this one, even when
         // this run's own grid cannot be read.
-        if sampleGrid?.runID != monitoredRunID {
+        let origin = currentSampleSource
+        if sampleGridSource != origin || sampleGrid?.runID != monitoredRunID {
+            sampleGridSource = nil
             sampleGrid = nil
             samplePictures = [:]
             sampleReading = nil
             sampleReadingNote = ""
             sampleGridNote = ""
         }
-        guard let id = monitoredRunID, let agent, hasRunningPod else {
+        guard let origin, let agent else {
             if sampleGrid == nil {
                 sampleGridNote = "Sample pictures are read from the run's cloud GPU while it is running."
             }
             return
         }
         do {
+            let id = origin.runID
             let grid = try await agent.sampleGrid(runID: id)
-            guard monitoredRunID == id else { return }
+            guard currentSampleSource == origin, grid.runID == id else { return }
+            sampleGridSource = origin
             sampleGrid = grid
             sampleGridNote = ""
             let folder = samplePictureFolder.appendingPathComponent(id)
@@ -67,12 +81,13 @@ extension GPUWorkspace {
                 let arriving = folder.appendingPathComponent(UUID().uuidString + ".part")
                 defer { try? FileManager.default.removeItem(at: arriving) }
                 try await agent.download(runID: id, path: path, to: arriving)
-                guard monitoredRunID == id else { return }
+                guard currentSampleSource == origin else { return }
                 try? FileManager.default.removeItem(at: file)
                 try FileManager.default.moveItem(at: arriving, to: file)
                 samplePictures[path] = file
             }
         } catch {
+            guard currentSampleSource == origin else { return }
             sampleGridNote = error.localizedDescription
         }
     }
@@ -80,13 +95,17 @@ extension GPUWorkspace {
     /// Asks the assistant where the training first shows and where it first gets worse. The
     /// reading is shown beside the grid; it selects and stops nothing.
     func readSampleGrid(endpoint: ResolvedEndpoint) async {
-        guard let grid = sampleGrid, !isReadingSamples else { return }
+        guard let grid = sampleGrid, let origin = sampleGridSource, currentSampleSource == origin,
+              !isReadingSamples else { return }
         isReadingSamples = true
         defer { isReadingSamples = false }
         do {
-            sampleReading = try await SampleGridCritic(endpoint: endpoint).read(grid, pictures: samplePictures)
+            let reading = try await SampleGridCritic(endpoint: endpoint).read(grid, pictures: samplePictures)
+            guard currentSampleSource == origin else { return }
+            sampleReading = reading
             sampleReadingNote = ""
         } catch {
+            guard currentSampleSource == origin else { return }
             sampleReading = nil
             sampleReadingNote = error.localizedDescription
         }
@@ -96,7 +115,8 @@ extension GPUWorkspace {
     @discardableResult
     func keepCheckpoint(_ row: SampleGrid.Row) async -> Bool {
         // The row must belong to the run on screen: a checkpoint path of another run means nothing here.
-        guard sampleGrid?.runID == monitoredRunID, sampleGrid?.rows.contains(row) == true else {
+        guard let origin = sampleGridSource, currentSampleSource == origin, sampleGrid?.runID == origin.runID,
+              sampleGrid?.rows.contains(row) == true else {
             message = "These sample pictures are not from the run on screen. Refresh them, then keep a checkpoint."
             return false
         }
@@ -119,7 +139,11 @@ extension GPUWorkspace {
 
     /// Keeps the chosen checkpoint, then stops the cloud GPU. Nothing is stopped unless the keep
     /// succeeded, and what the provider confirmed about the stop is reported as it is.
-    func keepAndStop(_ row: SampleGrid.Row) async {
+    func keepAndStop(_ row: SampleGrid.Row, confirmed: SampleGrid.Source) async {
+        guard confirmed == sampleStopTarget, !isStopping else {
+            message = "Select the current training run before keeping a checkpoint and stopping its cloud GPU."
+            return
+        }
         guard await keepCheckpoint(row) else {
             message += " The cloud GPU was not stopped and is still billing."
             return
@@ -132,7 +156,7 @@ extension GPUWorkspace {
                 + "Stop everything to stop without it."
             return
         }
-        await stopEverything()
+        await stopEverything(forSample: confirmed)
         message = "\(row.title) is kept on this run's saved storage. " + message
     }
 }

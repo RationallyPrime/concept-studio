@@ -36,13 +36,15 @@ struct SampleGridView: View {
     let endpoint: () throws -> ResolvedEndpoint
     @State private var chosen: Int?
     @State private var confirmingStop = false
+    @State private var selectedSource: SampleGrid.Source?
 
     var body: some View {
         StudioSection(
             title: "Sample pictures",
             subtitle: "The same four prompts and the same seed at every checkpoint."
         ) {
-            if let grid = workspace.sampleGrid, grid.sampleEvery > 0 || grid.rows.contains(where: hasPicture) {
+            if let grid = workspace.sampleGrid, workspace.sampleGridSource == workspace.currentSampleSource,
+               grid.sampleEvery > 0 || grid.rows.contains(where: hasPicture) {
                 gridBody(grid)
             } else {
                 Text(workspace.sampleGridNote.isEmpty
@@ -54,7 +56,10 @@ struct SampleGridView: View {
                 Task { await workspace.refreshSampleGrid() }
             }
         }
-        .task(id: workspace.monitoredRunID) {
+        .task(id: workspace.currentSampleSource) {
+            chosen = nil
+            confirmingStop = false
+            selectedSource = nil
             while !Task.isCancelled {
                 await workspace.refreshSampleGrid()
                 try? await Task.sleep(for: .seconds(20))
@@ -139,8 +144,13 @@ struct SampleGridView: View {
                         Task { await workspace.keepCheckpoint(row) }
                     }
                     .disabled(row.kept || workspace.isStopping)
-                    Button("Keep it and stop the cloud GPU") { confirmingStop = true }
-                        .disabled(workspace.isStopping || !workspace.hasRunningPod || workspace.resultNeedsSaving)
+                    if let source = workspace.sampleStopTarget {
+                        Button("Keep it and stop the cloud GPU") {
+                            selectedSource = source
+                            confirmingStop = true
+                        }
+                        .disabled(workspace.isStopping || workspace.resultNeedsSaving)
+                    }
                 }
                 if workspace.resultNeedsSaving {
                     Text("This run has a finished result that is not saved yet. Save it first; stopping without "
@@ -157,7 +167,11 @@ struct SampleGridView: View {
         .confirmationDialog(
             "Keep \(row.title) and stop the cloud GPU?", isPresented: $confirmingStop, titleVisibility: .visible
         ) {
-            Button("Keep and stop") { Task { await workspace.keepAndStop(row) } }
+            if let selectedSource {
+                Button("Keep and stop") {
+                    Task { await workspace.keepAndStop(row, confirmed: selectedSource) }
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Training ends where it is. The kept checkpoint stays on this run's saved storage, which "

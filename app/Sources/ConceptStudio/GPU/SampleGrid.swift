@@ -5,6 +5,13 @@ import Foundation
 /// sample prompt. A cell without a path is a picture that was never drawn or is gone; a row without
 /// a checkpoint is a step whose weights the trainer has already removed.
 struct SampleGrid: Decodable, Equatable, Sendable {
+    struct Source: Equatable, Sendable {
+        let runID: String
+        let volumeID: String
+        let podID: String
+        let agentRevision: Int
+    }
+
     struct Cell: Decodable, Equatable, Sendable {
         let prompt: Int
         let path: String?
@@ -59,9 +66,13 @@ enum SampleGridPlan {
         ]
     }
 
-    /// How many extra pictures sampling adds to a run: one row before training and one per checkpoint.
-    static func pictures(steps: Int, every: Int) -> Int {
-        every > 0 ? (steps / every + 1) * columns.count : 0
+    /// AI Toolkit samples the final weights even when training ends between checkpoints.
+    static func pictures(steps: Int, every: Int, trainer: String) -> Int {
+        guard steps > 0, every > 0 else { return 0 }
+        let extra = trainer == "aitoolkit" && !steps.isMultiple(of: every) ? 1 : 0
+        let checkpoints = steps / every + extra
+        guard checkpoints < Int.max / columns.count else { return Int.max }
+        return (checkpoints + 1) * columns.count
     }
 
     static func column(_ index: Int) -> String {

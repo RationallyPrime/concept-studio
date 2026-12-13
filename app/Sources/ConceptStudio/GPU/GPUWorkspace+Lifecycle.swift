@@ -248,8 +248,19 @@ extension GPUWorkspace {
         return true
     }
 
-    func stopEverything(discardingPendingResult: Bool = false, reason: TelemetryEndReason = .user) async {
-        guard !isStopping else { return }
+    func stopEverything(
+        discardingPendingResult: Bool = false, reason: TelemetryEndReason = .user,
+        forSample confirmed: SampleGrid.Source? = nil
+    ) async {
+        func stillSelected() -> Bool {
+            guard let confirmed else { return true }
+            guard confirmed == sampleStopTarget, !resultNeedsSaving else {
+                message = "The active training run or its outputs changed. No stop was sent."
+                return false
+            }
+            return true
+        }
+        guard !isStopping, stillSelected() else { return }
         if !discardingPendingResult, resultNeedsSaving {
             if let result, result.state == .pending, result.localFolder != nil, resultIsOnThisPod(result) {
                 message = "Checkpoint uploads are still pending. Retry publishing, or stop anyway. "
@@ -264,7 +275,7 @@ extension GPUWorkspace {
         defer { isStopping = false }
         operationTask?.cancel()
         await operationTask?.value
-        guard let provider, let pod else { return }
+        guard stillSelected(), let provider, let pod else { return }
         let requestingKey = runpodKeyFingerprint
         do {
             if saved?.resumeUnconfirmed != true, let current = try? await provider.status(id: pod.id) {
@@ -285,7 +296,7 @@ extension GPUWorkspace {
                     return
                 }
             }
-            guard self.pod?.id == pod.id, requestingKey == runpodKeyFingerprint else { return }
+            guard self.pod?.id == pod.id, requestingKey == runpodKeyFingerprint, stillSelected() else { return }
             saved?.stopAwaitingReadback = true
             persist()
             try await provider.stop(id: pod.id)

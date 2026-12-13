@@ -189,6 +189,7 @@ final class GPUWorkspace {
     var samplesEnabled = false
     /// The monitored run's sample pictures, as last read from its cloud GPU.
     var sampleGrid: SampleGrid?
+    var sampleGridSource: SampleGrid.Source?
     var sampleGridNote = ""
     /// Downloaded sample pictures by their path on the cloud GPU.
     var samplePictures: [String: URL] = [:]
