@@ -38,6 +38,8 @@ struct ShotStagingSourceTests {
         )
         let request = try migrated.request(for: shot, id: id, seed: 42, inputs: [key], graph: graph)
         #expect(request.branches == [.manualPrompts, endpoint.branch])
+        #expect(request.stillGuideFrames == [endpoint == .first ? 0 : shot.frameCount - 1])
+        #expect(request.blockoutMarks.isEmpty)
         #expect(request.controls[address.fieldID] == .string("key.png"))
         #expect(request.graph[other == .first ? "88" : "90"] == nil)
         // Complete requests captured on d31ba56 before the Staging change. Only the unordered branch set is sorted.
@@ -92,6 +94,7 @@ struct ShotStagingSourceTests {
             throw CancellationError()
         }
         #expect(take.inputs.map(\.role) == ["startFrame", "endFrame"])
+        #expect(take.request.stillGuideFrames == [0, shot.frameCount - 1])
         for (input, node) in zip(take.inputs, ["88", "90"]) {
             #expect(input.socket == H3CockpitFieldAddress(node: node, input: "image"))
             let url = root.appendingPathComponent(input.retainedPath)

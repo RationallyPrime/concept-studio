@@ -34,6 +34,18 @@ struct TakeRequest: Codable {
     var submittedPath: String?
     var submittedDigest: String?
 
+    /// Guide marks include both ends of the timeline even when neither end supplied a picture.
+    var blockoutMarks: [Int] {
+        guideFrames.filter { $0 > 0 && $0 < expectedFrameCount - 1 }
+    }
+
+    var stillGuideFrames: [Int] {
+        ShotFrameEndpoint.allCases.compactMap { endpoint in
+            guard branches.contains(endpoint.branch) else { return nil }
+            return endpoint == .first ? 0 : expectedFrameCount - 1
+        }
+    }
+
     /// Version 1 allowed either recipe at exactly 15 s. Preserve its delivery contract
     /// on frozen receipts, and require the complete movie for either path under automatic selection.
     var requiresContinuousMovie: Bool {
