@@ -164,6 +164,9 @@ struct CockpitComfyClient: Sendable {
     }
 
     func checkProductionGraph(_ take: TakeRecord) async throws {
+        // Reveals are ordinary generated H3 takes with an approved lease. The cockpit graph includes
+        // dynamic sockets and UI metadata that Comfy omits from the repair and finish schema check.
+        if take.reveal != nil { return }
         let info = try await json(
             request(to: baseURL.appendingPathComponent("object_info")), action: "check the installed render nodes"
         )

@@ -120,6 +120,8 @@ struct ShotReveal {
 
     var renderPlan: ShotPlan {
         var copy = plan
+        // The temporary marks bump the trial scene's revision. Freeze the validated original words for both.
+        copy.writtenShot = plan.shotText(for: original.shot)
         copy.fixedSeed = seed
         copy.branches.insert(.controlVideo)
         return copy

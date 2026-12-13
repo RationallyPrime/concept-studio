@@ -10,11 +10,11 @@ private struct KitchenRehearsal {
     let project: ProductionProject
     let scene: PrevisScene
     let catalog: ContentCatalog
-    let plan = ShotPlan(writtenShot: "The woman stirs. The man enters the kitchen.", fixedSeed: 73)
+    let plan: ShotPlan
     let edit: SceneEdit
     let shot: Shot
 
-    init(_ directory: URL) async throws {
+    init(_ directory: URL, inheritedPrompt: Bool = false) async throws {
         var made = try ProductionProject.create(at: directory)
         var scene = try made.createScene(named: "The Kitchen")
         scene.shots[0].name = "Doorway"
@@ -38,6 +38,11 @@ private struct KitchenRehearsal {
             ActorMark(id: "outside", time: 0, hold: 0, easeIn: 0, easeOut: 0, position: entrance, gait: .stand),
             ActorMark(id: "inside", time: 2, hold: 0, easeIn: 0, easeOut: 0, position: .zero, gait: .walk),
         ])]
+        let text = "The woman stirs. The man enters the kitchen."
+        plan = ShotPlan(writtenShot: inheritedPrompt ? nil : text, fixedSeed: 73)
+        if inheritedPrompt {
+            scene.shots[0].prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "template")
+        }
         let shot = scene.shots[0]
         try ShotsDocumentFile.save(
             .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: made.shotsURL(for: scene.id)
@@ -167,6 +172,28 @@ struct ShotRevealTests {
         #expect(session.compute.jobs.records.isEmpty)
     }
 
+    @Test func staleInheritedPromptCannotBeReused() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root, inheritedPrompt: true)
+        var scene = f.scene
+        scene.revision += 1
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: f.project.shotsURL(for: scene.id)
+        )
+        let rehearsal = try await ShotReveal.rehearse(
+            scene: scene, shot: f.shot, actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
+        )
+        try rehearsal.requireCurrent(in: f.project)
+        let selected = Set(rehearsal.alternatives.prefix(2).map(\.frame))
+        await #expect(throws: StudioError.self) {
+            try await rehearsal.freeze(
+                selected: selected, project: f.project, catalog: f.catalog, session: makeTestSession()
+            )
+        }
+        #expect(try f.project.takes(sceneID: scene.id, shotID: f.shot.id).isEmpty)
+    }
+
     @Test func stagingSheetRehearsesAllFourLocally() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -207,20 +234,20 @@ private actor RevealClient: ModelClient {
 
 @MainActor
 extension CockpitComfyClientTests {
-    @Test func pairedRevealsQueueTwoPricedTakesWithIndependentPoseMovies() async throws {
+    @Test(arguments: [false, true])
+    func pairedRevealsQueueTwoPricedTakesWithIndependentPoseMovies(inherited: Bool) async throws {
         let fixture = try await OperationFixture()
         defer { fixture.clean() }
         let session = fixture.studio
         session.rewriteShortShotPrompts = false
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let f = try await KitchenRehearsal(root)
+        let f = try await KitchenRehearsal(root, inheritedPrompt: inherited)
         session.production = f.project
         let reveal = try await f.rehearse()
         let selection = Set([reveal.alternatives[0].frame, reveal.alternatives[3].frame])
         let quote = try fixture.quote
-        let registry = try nodeRegistry(for: reveal)
-        let wire = CockpitComfyTestProtocol.session(replies: [.init(registry), .init(registry)])
+        let wire = CockpitComfyTestProtocol.session(replies: [])
         defer { wire.invalidateAndCancel() }
         var stale = quote
         stale.combinedStart = -1
@@ -238,6 +265,7 @@ extension CockpitComfyClientTests {
         let reopened = try ProductionProject.open(at: root)
         let takes = try reopened.takes(sceneID: f.scene.id, shotID: f.shot.id)
         #expect(takes.count == 2)
+        #expect(takes.allSatisfy { $0.request.reviewedPrompt == f.plan.shotText(for: f.shot) })
         #expect(Set(takes.map(\.id)) == Set(session.compute.jobs.records.map(\.id)))
         #expect(Set(takes.compactMap(\.runNumber)) == [1, 2])
         #expect(Set(takes.compactMap { $0.reveal?.selected }) == selection)
@@ -248,8 +276,7 @@ extension CockpitComfyClientTests {
         #expect(Set(guides.map(\.digest)).count == 2)
         #expect(try reopened.edit(for: f.scene.id) == f.edit)
         #expect(reopened.scenes == [f.scene])
-        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.map { $0.url?.path } } ==
-            ["/object_info", "/object_info"])
+        #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })
         let movie = root.appendingPathComponent("fake-result.mp4")
         try ProductionMovieFixture.copy(frames: f.shot.frameCount, to: movie)
         for take in takes {
@@ -257,7 +284,6 @@ extension CockpitComfyClientTests {
                 take,
                 scene: f.scene.id,
                 quote: quote,
-                registry: registry,
                 project: reopened,
                 session: session,
                 movie: Data(contentsOf: movie)
@@ -272,7 +298,7 @@ extension CockpitComfyClientTests {
     }
 
     private func deliver(
-        _ take: TakeRecord, scene: SceneID, quote: ProductionOperationQuote, registry: String,
+        _ take: TakeRecord, scene: SceneID, quote: ProductionOperationQuote,
         project: ProductionProject, session: StudioSession, movie: Data
     ) async throws {
         let jobs = session.compute.jobs, rental = session.compute.rental
@@ -283,7 +309,7 @@ extension CockpitComfyClientTests {
         "outputs":{"71":{"images":[{"filename":"clip.mp4","type":"output","subfolder":"shot"}]}}}}
         """
         let wire = CockpitComfyTestProtocol.session(replies: [
-            .init(registry), .init(#"{"name":"\#(file)"}"#), .init(#"{"prompt_id":"p"}"#), .init(history),
+            .init(#"{"name":"\#(file)"}"#), .init(#"{"prompt_id":"p"}"#), .init(history),
             .init(status: 200, headers: ["Content-Type": "video/mp4"], body: movie),
         ])
         defer { wire.invalidateAndCancel() }
@@ -294,27 +320,5 @@ extension CockpitComfyClientTests {
         try await renderer.submit(take, rental: rental, approve: {})
         #expect(CockpitComfyTestProtocol.script
             .withLock { $0.requests.filter { $0.url?.path == "/prompt" }.count } == 1)
-    }
-
-    private func nodeRegistry(for reveal: ShotReveal) throws -> String {
-        let input = TakeInput(
-            role: H3CockpitGraph.Branch.controlVideo.rawValue, slot: "pose", socket: .init(node: "100", input: "video"),
-            digest: "fixture", retainedPath: "pose.mp4"
-        )
-        let request = try reveal.renderPlan.request(
-            for: reveal.original.shot, id: UUID(), seed: reveal.seed, inputs: [input], graph: .bundled()
-        )
-        var fields = [String: [String: [String]]]()
-        for (_, node) in request.graph.pairs {
-            let kind = try #require(node.objectValue?["class_type"]?.stringValue)
-            let inputs = try #require(node.objectValue?["inputs"]?.objectValue)
-            var schema = fields[kind] ?? [:]
-            for key in inputs.keys {
-                schema[key] = ["STRING"]
-            }
-            fields[kind] = schema
-        }
-        let registry = fields.mapValues { ["input": ["optional": $0]] }
-        return try #require(String(data: JSONEncoder().encode(registry), encoding: .utf8))
     }
 }
