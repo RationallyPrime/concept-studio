@@ -4,6 +4,38 @@ import PrevisCore
 import ShotsMedia
 
 extension ShotPlan {
+    func removalIssue(for slug: String, in scene: PrevisScene) -> String? {
+        if let entity = scene.entities.first(where: { $0.referenceAssetSlug == slug }) {
+            return "Linked to \(entity.name) across this scene. Clear its Reference asset in Blockout first."
+        }
+        if outfit(wornBy: slug) != nil {
+            return "Set Wears to None or remove the outfit before removing this character."
+        }
+        return nil
+    }
+
+    @MainActor
+    mutating func removeAssignment(
+        _ slug: String, from shot: Shot, in store: ShotsStore, persist: (ShotPlan) throws -> Void
+    ) throws {
+        guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
+        guard let scene = store.currentScene, store.currentShot == shot,
+              let index = routes.firstIndex(where: { $0.slug == slug }) else {
+            throw ShotsEditingError.missing("shot assignment")
+        }
+        if let issue = removalIssue(for: slug, in: scene) { throw StudioError.message(issue) }
+        var updated = self
+        updated.routes.remove(at: index)
+        // A still adds routes directly. Cast & References also binds the asset in the Shots document.
+        if shot.referenceAssetSlugs.contains(slug) {
+            let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
+            try store.perform(.setShotReferenceAssets(shot.id, remaining)) { try persist(updated) }
+        } else {
+            try persist(updated)
+        }
+        self = updated
+    }
+
     static func checkpoints(in adapter: URL) -> [String: [String]] {
         let access = adapter.startAccessingSecurityScopedResource()
         defer { if access { adapter.stopAccessingSecurityScopedResource() } }

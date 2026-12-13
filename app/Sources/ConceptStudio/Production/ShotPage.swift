@@ -227,7 +227,9 @@ struct ShotPage: View {
                     changeFrame: changeFrame
                 )
             case .cast:
-                ShotCastStep(session: session, project: project, store: store, shot: shot, plan: plan)
+                ShotCastStep(
+                    session: session, project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
+                )
             case .staging:
                 ShotStagingStep(
                     session: session,
@@ -422,6 +424,15 @@ extension ShotPage {
         guard var updated = draft else { return }
         do {
             try updated.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store, persist: persist)
+            draft = updated
+            renderError = nil
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    private func removeAssignment(_ slug: String) {
+        guard var updated = draft else { return }
+        do {
+            try updated.removeAssignment(slug, from: shot, in: store, persist: persist)
             draft = updated
             renderError = nil
         } catch { session.errorMessage = StudioSession.describe(error) }

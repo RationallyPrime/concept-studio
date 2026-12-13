@@ -214,6 +214,13 @@ struct StillBatchTests {
         await session.task?.value
         let second = try #require(submissions.last)
         #expect(second.parent == first.pictures[2])
+        let reuse = "Add this picture’s RefPacks and replace matching assignments"
+        let warning = "Visual RefPacks can change the opening pose and framing."
+        try await controls.requireText(reuse)
+        #expect(!controls.containsText(warning))
+        try await controls.press(reuse)
+        try await controls.requireText(warning)
+        try await controls.press(reuse)
         try await controls.press("Set first frame")
         let opened = try ProductionProject.open(at: root)
         let scene = try #require(opened.scenes.first)
@@ -281,6 +288,101 @@ extension StillBatchTests {
 
 @MainActor
 extension StillBatchTests {
+    @Test func keepingTheShotCastUntilExplicitRemovalLeavesOnlyTheFrameGuide() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, draft) = try fitting(root)
+        var scene = try #require(project.scenes.first)
+        scene.shots[0].referenceAssetSlugs = ["room"]
+        try ShotsDocumentFile.save(
+            .init(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
+        )
+        try project.reloadScenes()
+        let shot = scene.shots[0]
+        var plan = try project.plan(sceneID: scene.id, shot: shot)
+        plan.writtenShot = "A slow push towards the window."
+        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        draft.count = 1
+        var batch = try draft.freeze(in: project, quote: quote)
+        try await batch.collect(files: files(batch), in: project) { _, url in try picture(80).write(to: url) }
+        try project.saveStills(batch)
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: MemorySecretStore(),
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.production = project
+        let sheet = ShotControls(content: StillSheet(
+            session: session, project: project, quote: { quote },
+            submit: { _ in Issue.record("Setting a guide must not render.") }
+        ))
+        defer { sheet.close() }
+        try await sheet.requireText(
+            "This shot keeps its assignments. For the frame alone, remove them in Cast & References."
+        )
+        try await sheet.requireText("Visual RefPacks can change the opening pose and framing.")
+        try await sheet.press("Set first frame")
+        let saved = try project.plan(sceneID: scene.id, shot: shot)
+        #expect(saved.routes == plan.routes && saved.routes.map(\.slug) == ["room"])
+        #expect(saved.source(for: .first) != .none)
+        session.openScene(scene.id)
+        session.showShotStep(.cast)
+        let controls = ShotControls(session: session)
+        defer { controls.close() }
+        try await controls.press("Remove from shot")
+        try #require(session.flushShots())
+        let opened = try ProductionProject.open(at: root)
+        let current = try #require(opened.scenes.first)
+        let cleared = try opened.plan(sceneID: current.id, shot: current.shots[0])
+        #expect(current.shots[0].referenceAssetSlugs.isEmpty && cleared.routes.isEmpty)
+        #expect(cleared.source(for: .first) == saved.source(for: .first))
+        #expect(opened.assets == project.assets && opened.refPackBuilds(slug: "room").count == 1)
+        let take = try await opened.freezeTake(
+            scene: current, shot: current.shots[0], plan: cleared, catalog: .bundled(),
+            adapterFolder: { _ in throw CancellationError() }
+        )
+        #expect(take.inputs.map(\.role) == [ShotFrameEndpoint.first.branch.rawValue])
+        #expect(try H3VideoVariant(graph: take.request.graph) == .fl2va)
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    @Test func removingStillAssignmentsProtectsWardrobeAndSceneBindings() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, draft) = try fitting(root)
+        let scene = try #require(project.scenes.first)
+        let shot = scene.shots[0]
+        let store = try ShotsStore(
+            catalog: .bundled(), document: .init(version: ShotsDocument.currentVersion, scenes: [scene]), saveURL: nil
+        )
+        var plan = ShotPlan(routes: draft.routes)
+        func persist(_ plan: ShotPlan) throws {
+            try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        }
+        #expect(plan.removalIssue(for: "ava", in: scene)?.contains("Wears") == true)
+        #expect(throws: StudioError.self) { try plan.removeAssignment("ava", from: shot, in: store, persist: persist) }
+        #expect(plan.routes == draft.routes)
+        try plan.removeAssignment("suit", from: shot, in: store, persist: persist)
+        #expect(plan.outfit(wornBy: "ava") == nil)
+        #expect(plan.routes == [draft.routes[0], draft.routes[2]])
+        try plan.removeAssignment("ava", from: shot, in: store, persist: persist)
+        let reopened = try ProductionProject.open(at: root)
+        #expect(try reopened.plan(sceneID: scene.id, shot: shot).routes == [draft.routes[2]])
+        var linked = scene
+        linked.entities.append(PrevisEntity(
+            id: "location", assetID: "set.wall", name: "Back wall",
+            placement: .init(position: .zero, heading: 0, scale: 1), referenceAssetSlug: "room"
+        ))
+        #expect(plan.removalIssue(for: "room", in: linked)?.contains("Blockout") == true)
+        try store.perform(.setShotReferenceAssets(shot.id, ["room"]))
+        let bound = try #require(store.currentShot)
+        #expect(throws: CancellationError.self) {
+            try plan.removeAssignment("room", from: bound, in: store) { _ in throw CancellationError() }
+        }
+        #expect(store.currentShot == bound && plan.routes == [draft.routes[2]])
+    }
+
     @Test func recoveryOnlyRetriesBeforeTheDurableSubmitBoundary() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
