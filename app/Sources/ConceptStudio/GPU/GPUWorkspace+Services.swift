@@ -135,7 +135,7 @@ extension GPUWorkspace {
     }
 
     var trainingUnavailableReason: String? {
-        unavailableServicesReason(trainingServices)
+        fittingTrainingIssue ?? unavailableServicesReason(trainingServices)
     }
 
     func resumeServices(_ run: TrainingRun) -> [String] {

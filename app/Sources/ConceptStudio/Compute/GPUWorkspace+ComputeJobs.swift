@@ -93,6 +93,7 @@ extension GPUWorkspace {
         local: LocalTrainingDataset?,
         id: String
     ) async throws -> UUID? {
+        try checkFittingInputs(local)
         guard computeJobs != nil else { return nil }
         let video = local?.containsVideo ?? trainingDatasetContainsVideo
         var settings = trainingParams(

@@ -67,10 +67,8 @@ def claim_stage(paths: Paths, name: str) -> None:
         stage_bytes(folder)
         if any((folder / file).exists() for file in INITIAL_FILES):
             raise Validation("Initial LoRA assets use a separate stage from training media")
-        if not folder.is_dir() or not (folder / "metadata.jsonl").is_file():
-            raise Validation(
-                "Upload metadata.jsonl and its approved files before preparing the local dataset"
-            )
+        if sum((folder / file).is_file() for file in ("metadata.jsonl", "pairs.json")) != 1:
+            raise Validation("Upload exactly one training manifest: metadata.jsonl or pairs.json")
         if (folder / INSTALLING).exists() or any(folder.glob("*.part")):
             raise Validation("Wait for the active upload or local dataset preparation to finish")
         (folder / INSTALLING).touch(exist_ok=False)

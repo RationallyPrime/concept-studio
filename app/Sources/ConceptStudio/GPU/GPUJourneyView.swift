@@ -106,7 +106,8 @@ struct GPUJourneyView: View {
                     )
                     receiptRow(
                         workspace.usesLocalDataset ? "Training inputs" : "Published dataset",
-                        workspace.usesLocalDataset ? "Included media and saved captions in this project"
+                        workspace.fittingDigest != nil ? "Paired photographs · Ref2VA"
+                            : workspace.usesLocalDataset ? "Included media and saved captions in this project"
                             : trainingDatasetRepo.isEmpty
                             ? "Publish your training media first" : trainingDatasetRepo
                     )
@@ -121,7 +122,9 @@ struct GPUJourneyView: View {
                     }
                     receiptRow("Spending limit", StudioMoney.format(workspace.activeBudget ?? workspace.budget))
                 }
-                Text(workspace.usesLocalDataset
+                Text(workspace.fittingDigest != nil
+                    ? "Training uploads the person, outfit, separate result and caption shown below."
+                    : workspace.usesLocalDataset
                     ? "Training uploads the included media, selected segments and saved captions "
                     + "directly from this project."
                     : "Training downloads this published dataset. Publish again after changing included media, crops, "
@@ -165,10 +168,15 @@ struct GPUJourneyView: View {
             }
             .task(id: session.project?.directory) { await session.fillDefaultTrainingOutput() }
             Divider()
-            TrainingInitializationView(workspace: workspace)
-            Divider()
-            TrainingAidsView(session: session, workspace: workspace)
-            ReportPlanView(workspace: workspace)
+            if !workspace.demoMode, session.project != nil, workspace.isH3Training || workspace.fittingDigest != nil {
+                FittingTrainingView(session: session, workspace: workspace)
+            }
+            if workspace.fittingDigest == nil {
+                TrainingInitializationView(workspace: workspace)
+                Divider()
+                TrainingAidsView(session: session, workspace: workspace)
+                ReportPlanView(workspace: workspace)
+            }
             Divider()
             StudioSection(title: "Run settings", subtitle: workspace.trainingLengthSubtitle) {
                 if workspace.isH3Training, workspace.trainingDatasetContainsVideo {
@@ -245,6 +253,7 @@ struct GPUJourneyView: View {
                 .disabled(workspace.isBusy || workspace.isTraining || !workspace
                     .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
                     .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
+                    || workspace.fittingTrainingIssue != nil
                     || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
                 if workspace.needsTrainingImageSwap {
                     Text("Compute will show the price to switch from the H3 render pod.")

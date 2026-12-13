@@ -41,6 +41,9 @@ extension GPUJourneyView {
 
     /// Where the repeated run's inputs come from, told from the dataset training will actually use.
     var repeatNotice: String {
+        if workspace.fittingDigest != nil {
+            return "The saved Ref2VA settings and paired photographs are selected for a new run."
+        }
         if workspace.usesLocalDataset {
             return "Saved settings are loaded. Training captures the current included media and saved captions."
         }

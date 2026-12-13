@@ -77,6 +77,7 @@ extension GPUWorkspace {
     /// run's, else automatic.
     var h3TrainingAdapter: H3TrainingAdapter {
         get {
+            if fittingDigest != nil { return .off }
             let saved = h3RecipeSettings
             return trainingAdapterChoice ?? (saved.isEmpty ? .automatic : H3TrainingAdapter(settings: saved))
         }
@@ -276,6 +277,7 @@ extension GPUWorkspace {
         adoptDefaults(from: previous, to: row.recipe)
         trainerSettings.adopt(from: previousRow, to: row)
         adoptTrainingAidDefaults(to: row)
+        applyFittingSettings()
         checkpointEvery = row.recipe.checkpoints.every
         checkpointRetention = row.recipe.checkpoints.keep
         checkpointPrecision = modelTable.checkpointPrecision(for: row)

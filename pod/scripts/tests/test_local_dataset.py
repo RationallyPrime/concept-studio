@@ -125,3 +125,93 @@ def test_completed_install_does_not_delete_a_new_upload_under_same_name(tmp_path
     assert (source / "clip.mp4").read_bytes() == b"new authenticated upload"
     assert (out / "clip.mp4").read_bytes() == bodies["clip.mp4"]
     assert not list(source.parent.glob(".installed-*"))
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "missing", "swapped", "escape", "ambiguous", "stray", "caption"]
+)
+def test_paired_upload_restores_only_the_exact_writer_slots(tmp_path, monkeypatch, failure):
+    import runpy
+
+    source, out, ordinary = fixture(tmp_path, monkeypatch)
+    for name in ordinary:
+        (source / name).unlink()
+    pair = {
+        "target": "answers/0001.jpg",
+        "character": "references/1-character/0001.png",
+        "outfit": "references/2-outfit/0001.jpg",
+    }
+    bodies = {
+        pair["target"]: b"wearing",
+        pair["character"]: b"person",
+        pair["outfit"]: b"coat",
+        "answers/0001.txt": b"<Subject 1> wears the outfit in <Picture 2>.",
+    }
+    if failure == "missing":
+        del bodies[pair["character"]]
+    elif failure == "swapped":
+        pair["outfit"], pair["character"] = pair["character"], pair["outfit"]
+    elif failure == "escape":
+        pair["target"] = "../../escaped.jpg"
+        bodies[pair["target"]] = b"escaped"
+    elif failure == "ambiguous":
+        bodies["metadata.jsonl"] = b"{}"
+    elif failure == "stray":
+        bodies["undeclared.jpg"] = b"unexpected"
+    elif failure == "caption":
+        bodies["answers/0001.txt"] = b"  "
+    bodies["pairs.json"] = json.dumps(
+        {"version": 1, "roles": ["character", "outfit"], "pairs": [pair]}
+    ).encode()
+    for path, data in bodies.items():
+        (source / path.replace("/", "~")).write_bytes(data)
+    rules = runpy.run_path(str(Path(__file__).parents[1] / "dataset_stage.py"))
+    digest = rules["input_digest"](rules["staged_files"](source))
+    (source / ".installing").touch()
+    args = ["--local-dir", str(source), "--to", str(out), "--only-metadata"]
+    if failure:
+        assert pull.main(args) == 1
+        assert not out.exists() and not (tmp_path / "escaped.jpg").exists()
+        assert source.exists() and not (source / ".installing").exists()
+        return
+    assert pull.main(args) == 0
+    assert not source.exists()
+    for path, data in bodies.items():
+        assert (out / path).read_bytes() == data
+    receipt = json.loads((out / "manifest.json").read_text())
+    assert receipt["input_digest"] == digest
+    assert receipt["count"] == receipt["with_caption"] == 1
+    trainer = runpy.run_path(str(Path(__file__).parents[1] / "launch_aitoolkit.py"))
+    recipe = runpy.run_path(str(Path(__file__).parents[1] / "h3_recipe.py"))
+    run = tmp_path / "runs/smoke"
+    run.mkdir(parents=True)
+    cfg = trainer["validate_run_config"](
+        {
+            "run_id": "smoke",
+            "dataset": {"path": str(out)},
+            "base_model": recipe["MODEL"],
+            "triggers": ["NORA7"],
+            "steps": 5,
+            "rank": 32,
+            "batch_size": 1,
+            "train_audio": False,
+            "resolution": [768],
+            "extra": {
+                "model": {
+                    "arch": "minimax_h3_ref2va",
+                    "use_training_adapter": False,
+                    "model_kwargs": {"partition": "ref2va_pruned"},
+                }
+            },
+        },
+        tmp_path,
+    )
+    process = trainer["build_native_config"](cfg, run)["config"]["process"][0]
+    assert process["model"]["arch"] == "minimax_h3_ref2va"
+    assert "assistant_lora_path" not in process["model"]
+    assert process["model"]["model_kwargs"]["partition"] == "ref2va_pruned"
+    view = run / "h3-inputs"
+    assert (view / "pairs-targets/input-000000.jpg").read_bytes() == b"wearing"
+    assert (view / "pairs-targets/input-000000.txt").read_bytes() == bodies["answers/0001.txt"]
+    assert (view / "pairs-controls-1/input-000000.png").read_bytes() == b"person"
+    assert (view / "pairs-controls-2/input-000000.jpg").read_bytes() == b"coat"

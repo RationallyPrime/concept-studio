@@ -337,6 +337,10 @@ extension StudioSession {
 
     func useCurrentTrainingDataset() {
         gpu.repeatSourceRunID = ""
+        if gpu.fittingDigest != nil {
+            gpu.fittingDigest = nil
+            gpu.saveProjectRecord()
+        }
         updateTrainingProjectDefaults(preservingTrainer: true)
     }
 

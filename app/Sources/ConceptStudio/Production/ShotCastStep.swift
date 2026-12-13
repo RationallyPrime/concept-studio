@@ -107,7 +107,9 @@ struct ShotCastStep: View {
             ?? project.refPackBuilds(slug: route.slug).first?.previewURL
         let current = selectedIndex.map { plan.routes[$0].id == route.id } ?? false
         let issue = project.routeIssue(for: route, model: shot.model, adapterFolder: session.adapterLibrary.resolve)
-            ?? (shot.model == .h3 ? project.adapterVariantWarning(for: route, takeVariant: takeVariant) : nil)
+            ?? (shot.model == .h3 ? project.adapterVariantWarning(
+                for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
+            ) : nil)
         return Button { selected = route.id } label: {
             HStack(spacing: 7) {
                 Group {

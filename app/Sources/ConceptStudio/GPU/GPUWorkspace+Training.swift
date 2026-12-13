@@ -65,14 +65,14 @@ extension GPUWorkspace {
         captureLocal: (@MainActor () async throws -> LocalTrainingDataset)? = nil,
         regularizationCaptioning: (@MainActor ([String]) throws -> RegularizationCaptioning)? = nil
     ) async {
+        if let issue = fittingTrainingIssue { failure = issue; return }
         guard await reviewSelectedTrainingLicence() else { return }
         if await queueTrainingSwap(datasetRepo: datasetRepo, output: output, captureLocal: captureLocal) { return }
         await perform(operation: .training) {
             guard let agent = self.agent, self.hasRunningPod else {
                 throw StudioError.message("Rent a cloud GPU first, then return here.")
             }
-            let origin = self.projectFolder
-            let revisionAtStart = self.agentStartRevision
+            let origin = self.projectFolder, revisionAtStart = self.agentStartRevision
             let dataset = self.nextTrainingID
             let cap = self.runBudget
             guard cap.isFinite, cap > 0 else {
@@ -383,7 +383,7 @@ extension GPUWorkspace {
         if effectiveAugmentation != .none {
             params["augmentation"] = .string(effectiveAugmentation.rawValue)
         }
-        if isH3Training { params["train_audio"] = .bool(trainAudio) }
+        if isH3Training { params["train_audio"] = .bool(fittingDigest == nil && trainAudio) }
         if drawsSamples {
             params["sample_prompts"] = .array(SampleGridPlan.prompts(triggers: words).map(JSONValue.string))
         }
@@ -416,6 +416,12 @@ extension GPUWorkspace {
                 train["guidance_loss_target"] = guidanceTarget
                 extra["train"] = .object(train)
                 h3TrainingAdapter.write(into: &extra, containsVideo: inputFacts.video)
+                if fittingDigest != nil {
+                    extra["model"] = .object([
+                        "arch": .string("minimax_h3_ref2va"), "use_training_adapter": .bool(false),
+                        "model_kwargs": .object(["partition": .string(FittingDataset.partition)]),
+                    ])
+                }
             }
             extra["training_seed"] = .int(seed)
             params["extra"] = .object(extra)
