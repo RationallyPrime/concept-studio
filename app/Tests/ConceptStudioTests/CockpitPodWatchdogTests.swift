@@ -134,7 +134,7 @@ struct CockpitPodWatchdogTests {
             let filename = try #require(parts[1].split(separator: "/").last)
             #expect(JSONValue.object(graph).pythonDumps().contains(String(filename)))
         }
-        for script in try [command, CockpitPodProtection.ltxBoot(boot, template: pod)] {
+        for script in try [command, CockpitPodProtection.ltxBoot(template: pod)] {
             let check = Process()
             check.executableURL = URL(fileURLWithPath: "/bin/bash")
             check.arguments = ["-n", "-c", script]

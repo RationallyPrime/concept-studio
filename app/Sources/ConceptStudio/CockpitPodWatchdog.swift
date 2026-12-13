@@ -57,7 +57,7 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "idle_minutes": .int(idleMinutes),
             "minimum_spent_usd": .double(minimumSpentUSD),
         ]).pythonDumps()
-        let boot = try includeLTX == true ? Self.ltxBoot(original, template: template) : original
+        let boot = try includeLTX == true ? Self.ltxBoot(template: template) : original
         let escapedBoot = boot.replacingOccurrences(of: "'", with: "'\"'\"'")
         let wrapped = """
         export HF_TOKEN="${HF_TOKEN:-${\(Self.hubTokenFallback):-}}"
@@ -77,7 +77,10 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     /// Run *inside* the protected workload. The kit replaces its Comfy installation during
     /// startup, so link verified files only after its environment handoff. Kit library sync
     /// ignores symlinks. Gated weights must not be copied into a shared model library.
-    static func ltxBoot(_ original: String, template: CockpitPodInventory.Template) throws -> String {
+    static func ltxBoot(template: CockpitPodInventory.Template) throws -> String {
+        guard let original = template.protectedBootCommand else {
+            throw StudioError.message("Choose a guarded render template before adding LTX-2.5 weights.")
+        }
         guard template.env?[hubTokenFallback]?.isEmpty == false else {
             throw StudioError.message("Set the Hugging Face read secret on the RunPod template for LTX-2.5.")
         }

@@ -207,7 +207,7 @@ final class ComputeService {
             cap: approval.spendingLimit,
             idle: approval.idleMinutes, keepsRunning: approval.keepsRunningWhenIdle
         ) {
-            _ = try await controller.verifiedOffer(approval.offer, provider: controller.currentProvider())
+            _ = try await controller.verifiedOffer(approval, provider: controller.currentProvider())
         } start: {
             if resume {
                 await controller.resumeRenderPod(approval)
