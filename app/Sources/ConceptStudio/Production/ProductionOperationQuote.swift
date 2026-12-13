@@ -34,11 +34,11 @@ extension ProductionOperationQuote {
         description(estimate: nil)
     }
 
-    func description(estimate: ShotRenderEstimate?) -> String {
-        let duration = estimate.map { $0.description(
-            for: "this placement",
-            sample: $0.samples == 1 ? "finish" : "finishes"
-        ) }
+    func description(estimate: ShotRenderEstimate?, forTakes: Bool = false) -> String {
+        let duration = estimate.map { estimate in
+            forTakes ? estimate.description(for: "each take", sample: estimate.samples == 1 ? "take" : "takes") :
+                estimate.description(for: "this placement", sample: estimate.samples == 1 ? "finish" : "finishes")
+        }
             ?? "Job duration is unmeasured."
         return "\(StudioMoney.perHour(hourlyRate)) on the current GPU. Total GPU spending ceiling "
             + "\(StudioMoney.format(budget)), including spend so far. " + duration + " Storage is separate."
@@ -47,7 +47,7 @@ extension ProductionOperationQuote {
 
 extension TakeRecord {
     var operationTitle: String? {
-        repair?.title ?? finish?.title
+        repair?.title ?? finish?.title ?? reveal.map { "Reveal at frame \($0.selected)" }
     }
 
     @MainActor func requireQuotedLease(_ rental: CockpitPodRental?) throws {
@@ -62,6 +62,7 @@ extension TakeRecord {
     func accepts(_ media: TakeMedia) -> Bool {
         if let repair { return repair.accepts(media) }
         if let finish { return finish.accepts(media) }
+        if reveal != nil { return media.covers(request: request) }
         return !request.requiresContinuousMovie || media.covers(request: request)
     }
 }
@@ -89,7 +90,7 @@ extension StudioSession {
         }
     }
 
-    private func queueOperations(
+    func queueOperations(
         _ originals: [TakeRecord], sceneID: String, in project: ProductionProject,
         quote: ProductionOperationQuote, transport: URLSession, validate: () throws -> Void = {}
     ) async throws {
