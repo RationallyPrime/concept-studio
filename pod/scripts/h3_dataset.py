@@ -129,6 +129,14 @@ def paired_groups(
     if cfg["batch_size"] != 1:
         # The pinned trainer requires matching reference shapes inside a batch.
         raise ValueError("Paired reference training needs batch size 1")
+    # These steps rewrite or copy the target list by source file name, which would detach every
+    # target from its references. Refused until each carries the pairing through.
+    if cfg.get("augmentation", "none") != "none":
+        raise ValueError("Paired reference training does not support augmentation yet")
+    if cfg.get("regularization"):
+        raise ValueError("Paired reference training does not support a regularization set yet")
+    if (dataset / "training_masks").exists():
+        raise ValueError("Paired reference training does not support training masks yet")
 
     def member(name: str, purpose: str) -> Path:
         file = dataset / name
@@ -144,30 +152,38 @@ def paired_groups(
         return hashlib.sha256(file.read_bytes()).hexdigest()
 
     rows: list[tuple[Path, list[Path]]] = []
+    answers: dict[str, str] = {}
+    references: dict[str, str] = {}
     for pair in sorted(manifest["pairs"], key=lambda item: item["target"]):
         target = member(pair["target"], "Target")
-        if not target.with_suffix(caption_ext).is_file():
+        caption = target.with_suffix(caption_ext)
+        if caption.is_symlink() or not caption.is_file():
             raise ValueError(f"Target {pair['target']} needs its saved caption")
         controls = [member(pair[role], f"The {role} reference") for role in roles]
         # The answer must never be visible among its own references, under any file name.
-        seen = {digest(target): "target"}
+        answer = digest(target)
+        if answer in answers:
+            raise ValueError(f"pairs.json lists the same target twice: {pair['target']}")
+        answers[answer] = pair["target"]
+        seen = {answer: "target"}
         for role, control in zip(roles, controls, strict=True):
-            clash = seen.setdefault(digest(control), role)
+            shown = digest(control)
+            clash = seen.setdefault(shown, role)
             if clash != role:
                 raise ValueError(
                     f"{pair['target']}: the {role} reference is the same picture as the {clash}"
                 )
+            references.setdefault(shown, pair[role])
         rows.append((target, controls))
+    # A picture learnt as one pair's answer may not be shown as another's reference, whatever
+    # its file is called: compare what the pictures are, not where they sit.
+    for shown, name in references.items():
+        if shown in answers:
+            raise ValueError(
+                f"{name} is a target in one pair and a reference in another ({answers[shown]})"
+            )
     targets = [target.resolve() for target, _ in rows]
-    if len(set(targets)) != len(targets):
-        raise ValueError("pairs.json lists the same target twice")
     listed = set(targets) | {control.resolve() for _, controls in rows for control in controls}
-    # A target of one pair may not be a reference of another: it would be both shown and learnt.
-    reused = set(targets) & {control.resolve() for _, controls in rows for control in controls}
-    if reused:
-        raise ValueError(
-            f"{sorted(reused)[0].name} is a target in one pair and a reference in another"
-        )
     stray = sorted(
         p.relative_to(dataset).as_posix()
         for p in dataset.rglob("*")

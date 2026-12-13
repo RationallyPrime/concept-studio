@@ -169,6 +169,59 @@ def test_a_renamed_copy_of_the_answer_among_its_references_is_refused(tmp_path, 
         wrapper.build_native_config(cfg, run)
 
 
+def test_one_fittings_answer_copied_in_as_anothers_reference_is_refused(tmp_path, monkeypatch):
+    root, run, cfg = fitting(tmp_path, monkeypatch)
+    # Same picture, another file name: paths differ, the content does not.
+    (root / PAIRS[1]["character"]).write_bytes((root / PAIRS[0]["target"]).read_bytes())
+    with pytest.raises(ValueError, match="target in one pair and a reference in another"):
+        wrapper.build_native_config(cfg, run)
+
+
+@pytest.mark.parametrize(
+    ("setting", "problem"),
+    [
+        # Each of these rebuilds the target list by source file name and would cut every answer
+        # loose from its references, or hand one person's references to a class picture.
+        ({"augmentation": "horizontal"}, "augmentation"),
+        ({"regularization": {"source": "generated", "set": "people"}}, "regularization"),
+    ],
+)
+def test_steps_that_would_detach_references_are_refused(tmp_path, monkeypatch, setting, problem):
+    root, run, cfg = fitting(tmp_path, monkeypatch)
+    cfg.update(setting)
+    with pytest.raises(ValueError, match=problem):
+        wrapper.build_native_config(cfg, run)
+    (root / "training_masks").mkdir()
+    cfg.update(augmentation="none", regularization=None)
+    with pytest.raises(ValueError, match="training masks"):
+        wrapper.build_native_config(cfg, run)
+
+
+def test_nothing_in_the_manifest_reaches_outside_the_dataset(tmp_path, monkeypatch):
+    root, run, cfg = fitting(tmp_path, monkeypatch)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "private.jpg").write_bytes(b"not part of this dataset")
+    (outside / "private.txt").write_text("not part of this dataset")
+    manifest = json.loads((root / "pairs.json").read_text())
+    manifest["pairs"][0]["outfit"] = "../../elsewhere/private.jpg"
+    (root / "pairs.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="inside the dataset"):
+        wrapper.build_native_config(cfg, run)
+    manifest["pairs"][0]["outfit"] = str(outside / "private.jpg")
+    (root / "pairs.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="inside the dataset"):
+        wrapper.build_native_config(cfg, run)
+    # A caption beside the target that is really a link to a file elsewhere.
+    manifest["pairs"][0]["outfit"] = PAIRS[0]["outfit"]
+    (root / "pairs.json").write_text(json.dumps(manifest))
+    caption = (root / PAIRS[0]["target"]).with_suffix(".txt")
+    caption.unlink()
+    caption.symlink_to(outside / "private.txt")
+    with pytest.raises(ValueError, match="needs its saved caption"):
+        wrapper.build_native_config(cfg, run)
+
+
 def test_a_picture_outside_the_manifest_never_becomes_a_target(tmp_path, monkeypatch):
     root, run, cfg = fitting(tmp_path, monkeypatch)
     (root / "people/customer/extra.jpg").write_bytes(b"unlisted")
