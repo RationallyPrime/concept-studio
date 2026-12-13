@@ -16,6 +16,10 @@ struct FittingExample: Identifiable, Sendable {
     var target: URL?
     var detail = ""
 
+    static func instruction(triggers: [String], wearer: String?, outfit: [String]) -> String {
+        triggers.joined(separator: " ") + " " + ShotPromptCompiler.outfitReference(tags: outfit, wearer: wearer)
+    }
+
     func example(triggers: [String]) throws -> PairedReferenceDataset.Example {
         guard let person, let outfit, let target else {
             throw StudioError.message("Choose the person, outfit and a separate photograph of the result.")
@@ -42,8 +46,8 @@ struct FittingExample: Identifiable, Sendable {
         guard wearer.slug != clothes.slug else {
             throw StudioError.message("Pick two distinct assets for the person and the outfit.")
         }
-        let sentence = ShotPromptCompiler.outfitReference(tags: clothes.tags, wearer: wearer.subjectTag)
-        let text = [triggers.joined(separator: " "), sentence, detail.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let sentence = Self.instruction(triggers: triggers, wearer: wearer.subjectTag, outfit: clothes.tags)
+        let text = [sentence, detail.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }.joined(separator: " ")
         return .init(
             references: .init(groups: [wearer, clothes], pictureCount: 2, allowRawPromptRequired: true),
@@ -59,6 +63,15 @@ struct FittingDataset: Sendable {
         let outfit: URL
         let target: URL
         let caption: String
+
+        func matches(_ triggers: [String]) -> Bool {
+            guard let line = ShotPromptCompiler.referenceSections(in: caption)
+                .first(where: { $0.key == "detailed_description" })?.text else { return false }
+            let tags = ShotPromptCompiler.nativeTags(in: line)
+            guard tags.count >= 2 else { return false }
+            // Include the first complete sentence, so removing a trailing trigger cannot pass as a prefix.
+            return line.hasPrefix(FittingExample.instruction(triggers: triggers, wearer: tags[0], outfit: [tags[1]]))
+        }
     }
 
     private struct Manifest: Decodable {
@@ -185,6 +198,15 @@ extension TrainingRun {
 }
 
 extension GPUWorkspace {
+    /// Reopening a fitting can load its selection before H3's ordinary defaults are applied.
+    func applyFittingSettings() {
+        guard fittingDigest != nil, isH3Training else { return }
+        batchSize = 1
+        trainingAugmentation = .none
+        regularizationOn = false
+        repaOn = false
+    }
+
     var fittingTrainingIssue: String? {
         guard fittingDigest != nil else { return nil }
         guard !demoMode, projectFolder != nil, isH3Training else {
@@ -211,11 +233,8 @@ extension GPUWorkspace {
         guard let projectFolder else { throw StudioError.message("Open this fitting’s training project.") }
         return try await Task.detached {
             let set = try FittingDataset.load(in: projectFolder, digest: digest)
-            if let triggers {
-                let prefix = "detailed_description: " + triggers.joined(separator: " ") + " "
-                guard set.rows
-                    .allSatisfy({ $0.caption.components(separatedBy: "\n").contains { $0.hasPrefix(prefix) } })
-                else { throw StudioError.message("The triggers changed. Review and save the fitting set again.") }
+            if let triggers, !set.rows.allSatisfy({ $0.matches(triggers) }) {
+                throw StudioError.message("The triggers changed. Review and save the fitting set again.")
             }
             return try set.capture()
         }.value

@@ -115,6 +115,28 @@ import Testing
         #expect(reopened.fittingDigest == set.digest && reopened.isH3Training)
     }
 
+    @Test func aRemovedTrailingTriggerCannotMatchTheEarlierCaptionOnReopen() async throws {
+        let project = try await makeDemoProject()
+        defer { try? FileManager.default.removeItem(at: project.directory) }
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let set = try FittingDataset.save([example(in: project)], in: project.directory, triggers: ["NORA7", "SUIT8"])
+        let row = try #require(set.rows.first)
+        #expect(row.matches(["NORA7", "SUIT8"]) && !row.matches(["NORA7"]))
+        let original = H3TrainingTests.connected(preferences, folder: project.directory, agent: H3TestAgent())
+        original.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        try original.chooseFitting(set)
+        let agent = H3TestAgent()
+        let reopened = H3TrainingTests.connected(preferences, folder: project.directory, agent: agent)
+        reopened.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        #expect(reopened.fittingTrainingIssue == nil && !reopened.usesRegularization)
+        reopened.triggerWords = "NORA7"
+        await reopened.train(datasetRepo: "")
+        #expect(await agent.uploads.isEmpty)
+        #expect(await agent.starts.isEmpty)
+        #expect(reopened.message.contains("triggers changed"))
+    }
+
     @Test func wrongRoleLeakedAnswerAndRepeatedAnswersAreRefused() async throws {
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }

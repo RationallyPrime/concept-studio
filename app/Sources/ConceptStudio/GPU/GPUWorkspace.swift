@@ -190,13 +190,7 @@ final class GPUWorkspace {
     static let defaultSeed = 42
     var seed = GPUWorkspace.defaultSeed
     var fittingDigest: String? {
-        didSet {
-            guard fittingDigest != nil else { return }
-            batchSize = 1
-            trainingAugmentation = .none
-            regularizationOn = false
-            repaOn = false
-        }
+        didSet { applyFittingSettings() }
     }
 
     var datasetRevision = ""

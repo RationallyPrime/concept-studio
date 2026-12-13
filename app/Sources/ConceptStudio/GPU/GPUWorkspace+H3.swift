@@ -277,6 +277,7 @@ extension GPUWorkspace {
         adoptDefaults(from: previous, to: row.recipe)
         trainerSettings.adopt(from: previousRow, to: row)
         adoptTrainingAidDefaults(to: row)
+        applyFittingSettings()
         checkpointEvery = row.recipe.checkpoints.every
         checkpointRetention = row.recipe.checkpoints.keep
         checkpointPrecision = modelTable.checkpointPrecision(for: row)
