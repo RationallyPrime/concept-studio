@@ -226,6 +226,29 @@ extension RunPodServerlessTests {
         #expect(await wire.statusRequests == 0)
     }
 
+    @Test func interruptedMovieWithDuplicateChunksReachesTerminalVerification() async throws {
+        let wire = ServerlessLifecycleWire(streams: [], status: ("COMPLETED", nil, nil))
+        let fixture = try await makeServerlessTakeFixture(wire: wire)
+        defer { fixture.cleanup() }
+        let output = try fixture.project.attemptFolder(fixture.take, sceneID: fixture.sceneID)
+            .appendingPathComponent("outputs")
+        var pages = try ServerlessMovie(output: output)
+        let items = movieStream(fixture.movieBytes)
+        try pages.save(items)
+        try pages.save([items[0]])
+
+        await #expect(throws: StudioError.self) {
+            try await fixture.session.followHubRender(fixture.take, project: fixture.project, sceneID: fixture.sceneID)
+        }
+        let saved = try fixture.project.take(sceneID: fixture.sceneID, shotID: fixture.shotID, id: fixture.take.id)
+        let row = try #require(fixture.session.compute.jobs.records.first { $0.id == fixture.take.id })
+        #expect(saved.execution.state == .failed)
+        #expect(row.state == .failed)
+        #expect(row.detail.contains("inconsistent movie parts"))
+        #expect(await wire.runRequests == 0)
+        #expect(await wire.streamRequests == 2)
+    }
+
     @Test(arguments: ["CANCELLED", "FAILED", "TIMED_OUT"])
     func terminalStreamWinsWhenStatusIsUnavailable(_ state: String) async throws {
         let wire = ServerlessLifecycleWire(

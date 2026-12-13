@@ -51,8 +51,10 @@ struct ServerlessMovie {
     /// terminal poll. Check those pages before requiring a live endpoint.
     func recoverManifest(for ext: String) async throws {
         guard nextPage > 0, !drained else { return }
-        let found = try await Task.detached(priority: .userInitiated) {
-            try index(for: ext) != nil
+        // This is an offline shortcut. A partial or damaged index still needs the
+        // provider's terminal state before regular collection can report failure.
+        let found = await Task.detached(priority: .userInitiated) {
+            (try? index(for: ext)) != nil
         }.value
         if found { try finish() }
     }
