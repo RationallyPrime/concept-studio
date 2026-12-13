@@ -22,6 +22,13 @@ extension GPUWorkspace {
     }
 }
 
+private struct StoppedRender: LocalizedError {
+    let status: RunPodServerless.JobState
+    var errorDescription: String? {
+        "Serverless job \(status.rawValue)."
+    }
+}
+
 extension StudioSession {
     private func requireServerlessComputeReady() throws -> RunPodProvider {
         guard !demoMode else {
@@ -196,16 +203,27 @@ extension StudioSession {
         if !busy, let current = compute.jobs.records.first(where: { $0.id == id }) { checkComputeJob(current) }
     }
 
+    /// The take receipt is saved first. Recover its acknowledged ID if the app quit between saves.
+    private func savedHubJob(_ take: TakeRecord) throws -> (RunPodServerless.Endpoint, String) {
+        guard let endpoint = take.execution.renderEndpoint, let job = take.execution.promptID,
+              let row = compute.jobs.records.first(where: { $0.id == take.id }),
+              row.externalEndpoint == endpoint.queueURL, take.execution.server == endpoint.queueURL,
+              !job.isEmpty, row.remoteID == job || (row.remoteID == nil && row.state == .unknown) else {
+            throw StudioError.message("Check this submission on the original RunPod account before trying again.")
+        }
+        if row.remoteID == nil {
+            try compute.jobs.update(row.id, state: .submitted, remoteID: job, detail: "Reconnected to the saved job.")
+        }
+        return (endpoint, job)
+    }
+
     func followHubRender(_ original: TakeRecord, project: ProductionProject, sceneID: String) async throws {
         var take = original
         let route = try take.serverlessVariant
-        guard let endpoint = take.execution.renderEndpoint, let job = take.execution.promptID,
-              let row = compute.jobs.records.first(where: { $0.id == take.id }),
-              row.externalEndpoint == endpoint.queueURL, row.remoteID == job else {
-            throw StudioError.message("Check this submission on the original RunPod account before trying again.")
-        }
+        let (endpoint, job) = try savedHubJob(take)
         let output = try project.attemptFolder(take, sceneID: sceneID).appendingPathComponent("outputs")
         var pages = try ServerlessMovie(output: output)
+        try await pages.recoverManifest(for: take.serverlessFileExtension)
         let client: RunPodServerless?
         if pages.drained {
             client = nil
@@ -258,17 +276,18 @@ extension StudioSession {
             take.outputs = []
             take.execution.deliveredAt = nil
             let state = await Task { @MainActor in try? await client?.status(of: job, on: endpoint) }.value
-            if pages.drained || state?.state == .completed {
+            if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {
                 // Verification failures are final. A transport or disk interruption can still
                 // collect the same job, without reserving the GPU or paying for a replacement.
                 let retryable = !pages.drained || error is CocoaError || error is CancellationError
                 take.execution.state = retryable ? .retained : .failed
                 take.execution.failure = error.localizedDescription
             } else {
-                let terminal = state.map { [.cancelled, .timedOut, .failed].contains($0.state) } == true
+                let terminal = error is StoppedRender || state
+                    .map { [.cancelled, .timedOut, .failed].contains($0.state) } == true
                 take.execution.state = terminal ? .failed : .unknown
                 take.execution.failure = state?
-                    .error ?? (terminal ? "Serverless job stopped." : "Check the job in Compute.")
+                    .error ?? (terminal ? error.localizedDescription : "Check the job in Compute.")
             }
             try project.saveTake(take, sceneID: sceneID)
             try compute.jobs.update(take.id, state: take.execution.state, detail: take.execution.failure ?? "")
@@ -305,8 +324,7 @@ extension StudioSession {
                 try compute.jobs.update(takeID, state: pages.collecting ? .collecting : .running, detail: message)
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
-                let status = try await client.status(of: job, on: endpoint)
-                throw StudioError.message(status.error ?? "Serverless job \(read.state.rawValue).")
+                throw StoppedRender(status: read.state)
             }
         }
     }

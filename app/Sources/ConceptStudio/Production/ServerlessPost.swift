@@ -14,7 +14,7 @@ struct ServerlessPost: Equatable {
     let destination: RepoID?
 
     init(take: TakeRecord, project: ProductionProject, owner: String?) throws {
-        guard take.operationTitle != nil, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
+        guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
         var rows = try take.inputs.map { input -> Media in
@@ -80,16 +80,20 @@ struct ServerlessPost: Equatable {
 }
 
 extension TakeRecord {
+    var isServerlessPost: Bool {
+        repair != nil || finish != nil
+    }
+
     var serverlessVariant: H3VideoVariant {
         get throws {
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
-            if operationTitle != nil { return .fl2va }
+            if isServerlessPost { return .fl2va }
             return try H3VideoVariant(graph: request.graph)
         }
     }
 
     var serverlessFileExtension: String {
-        operationTitle == nil ? "mp4" : "mov"
+        isServerlessPost ? "mov" : "mp4"
     }
 
     mutating func prepareHubPost(_ plan: ServerlessPost, pins: [String: RenderHubFile]) throws -> JSONObject {

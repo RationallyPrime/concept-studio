@@ -74,6 +74,7 @@ private actor ServerlessLifecycleWire: HTTPTransport {
         }
         if method == "GET", path.contains("/status/") {
             statusRequests += 1
+            if statusReply.state == "UNREACHABLE" { throw URLError(.notConnectedToInternet) }
             var payload: JSONObject = ["status": .string(statusReply.state)]
             if let error = statusReply.error { payload["error"] = .string(error) }
             if let ms = statusReply.executionTime { payload["executionTime"] = .int(ms) }
@@ -200,7 +201,8 @@ extension RunPodServerlessTests {
         return items
     }
 
-    @Test func fullyDownloadedMovieCanBeCollectedOfflineAfterEndpointReplacement() async throws {
+    @Test(arguments: [true, false])
+    func fullyDownloadedMovieCanBeCollectedOfflineAfterEndpointReplacement(didDrain: Bool) async throws {
         let wire = ServerlessLifecycleWire(streams: [])
         let fixture = try await makeServerlessTakeFixture(wire: wire)
         defer { fixture.cleanup() }
@@ -208,14 +210,52 @@ extension RunPodServerlessTests {
             .appendingPathComponent("outputs")
         var pages = try ServerlessMovie(output: output)
         try pages.save(movieStream(fixture.movieBytes))
-        try pages.finish()
+        if didDrain { try pages.finish() }
+        var interrupted = fixture.session.compute.jobs.records
+        let index = try #require(interrupted.firstIndex { $0.id == fixture.take.id })
+        interrupted[index].state = .unknown
+        interrupted[index].remoteID = nil
+        fixture.session.compute.jobs.restore(interrupted)
         fixture.session.gpu.provider = nil
         try await fixture.session.followHubRender(fixture.take, project: fixture.project, sceneID: fixture.sceneID)
         let saved = try fixture.project.take(sceneID: fixture.sceneID, shotID: fixture.shotID, id: fixture.take.id)
         #expect(saved.execution.state == .done)
+        #expect(fixture.session.compute.jobs.records[index].remoteID == fixture.take.execution.promptID)
         #expect(await wire.runRequests == 0)
         #expect(await wire.streamRequests == 0)
         #expect(await wire.statusRequests == 0)
+    }
+
+    @Test(arguments: ["CANCELLED", "FAILED", "TIMED_OUT"])
+    func terminalStreamWinsWhenStatusIsUnavailable(_ state: String) async throws {
+        let wire = ServerlessLifecycleWire(
+            streams: [.items(state: state, items: [])], status: ("UNREACHABLE", nil, nil)
+        )
+        let fixture = try await makeServerlessTakeFixture(wire: wire)
+        defer { fixture.cleanup() }
+        let jobs = fixture.session.compute.jobs
+        let row = try #require(jobs.records.first)
+        fixture.session.checkComputeJob(row)
+        await fixture.session.task?.value
+        let saved = try fixture.project.take(sceneID: fixture.sceneID, shotID: fixture.shotID, id: fixture.take.id)
+        #expect(saved.execution.state == .failed)
+        #expect(saved.execution.failure?.contains(state) == true)
+        #expect(jobs.records.first?.state == .failed)
+        #expect(await wire.statusRequests == 1)
+        #expect(await wire.runRequests == 0)
+    }
+
+    @Test func mismatchedReceiptNeverQueriesOrStopsAnotherJob() async throws {
+        let wire = ServerlessLifecycleWire(streams: [])
+        let fixture = try await makeServerlessTakeFixture(wire: wire)
+        defer { fixture.cleanup() }
+        var other = fixture.take
+        other.execution.promptID = "different"
+        await #expect(throws: StudioError.self) {
+            try await fixture.session.followHubRender(other, project: fixture.project, sceneID: fixture.sceneID)
+        }
+        #expect(await wire.streamRequests == 0)
+        #expect(await wire.cancelRequests == 0)
     }
 
     @Test func lostStreamResponseReconnectsToOriginalJobAndCollectsMovieWithoutResubmitting() async throws {

@@ -37,19 +37,30 @@ struct ServerlessMovie {
         }
     }
 
-    /// The worker sends one file with uncompressed raw chunks. Index the saved pages before
-    /// writing so two pages that arrived out of order still produce the byte-exact original.
-    func assemble(to temporary: URL) throws -> RunFile {
+    func read(_ page: String) throws -> [JSONValue] {
+        let url = folder.appendingPathComponent(page)
+        guard let items = try JSONValue(parsing: Data(contentsOf: url)).arrayValue else {
+            throw StudioError.message("A saved RunPod page could not be read.")
+        }
+        return items
+    }
+
+    private typealias Parts = [Int: (page: String, offset: Int)]
+
+    /// A crash can leave all chunks and their final manifest on disk before the empty
+    /// terminal poll. Check those pages before requiring a live endpoint.
+    func recoverManifest(for ext: String) async throws {
+        guard nextPage > 0, !drained else { return }
+        let found = try await Task.detached(priority: .userInitiated) {
+            try index(for: ext) != nil
+        }.value
+        if found { try finish() }
+    }
+
+    private func index(for ext: String) throws -> (RunFile, Parts)? {
         let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".json") }.sorted()
-        func read(_ page: String) throws -> [JSONValue] {
-            let url = folder.appendingPathComponent(page)
-            guard let items = try JSONValue(parsing: Data(contentsOf: url)).arrayValue else {
-                throw StudioError.message("A saved RunPod page could not be read.")
-            }
-            return items
-        }
-        var parts: [Int: (page: String, offset: Int)] = [:]
+        var parts: Parts = [:]
         var file: RunFile?
         var name: String?
         var count: Int?
@@ -60,7 +71,7 @@ struct ServerlessMovie {
                 if let listed = object["files"]?.arrayValue {
                     guard file == nil, listed.count == 1, let row = listed.first?.objectValue,
                           let path = row["path"]?.stringValue, !path.contains("/"), !path.contains("\\"),
-                          path.hasSuffix("." + temporary.pathExtension),
+                          path.hasSuffix("." + ext),
                           let size = row["size"]?.intValue, size > 0,
                           let digest = row["sha256"]?.stringValue, row["encoding"] == nil else {
                         throw StudioError.message("The worker did not list the requested movie.")
@@ -78,7 +89,13 @@ struct ServerlessMovie {
                 parts[index] = (page, offset)
             }
         }
-        guard let file, name == file.path, count == parts.count else {
+        guard let file, name == file.path, count == parts.count else { return nil }
+        return (file, parts)
+    }
+
+    /// Build the movie in chunk order even if its pages arrived out of order.
+    func assemble(to temporary: URL) throws -> RunFile {
+        guard let (file, parts) = try index(for: temporary.pathExtension) else {
             throw StudioError.message("The completed movie is missing data. No second job was submitted.")
         }
         try Data().write(to: temporary, options: .withoutOverwriting)
