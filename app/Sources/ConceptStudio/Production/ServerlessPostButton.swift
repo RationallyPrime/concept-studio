@@ -8,10 +8,11 @@ struct ServerlessPostButton: View {
     let sceneID: String
     let freeze: @MainActor () async throws -> TakeRecord
     var collected: (UUID) -> Void = { _ in }
+    var title = "Review serverless…"
     @State private var reviewing = false
 
     var body: some View {
-        Button("Review serverless…") { reviewing = true }
+        Button(title) { reviewing = true }
             .disabled(session.busy || session.demoMode || session.compute.rental.mayBeBilling || session.gpu
                 .hasRunningPod)
             .sheet(isPresented: $reviewing) {
@@ -72,7 +73,10 @@ struct ServerlessPostSheet: View {
                     Text("Large inputs stay in the private Hugging Face dataset \(destination.id). "
                         + "This can include recognisable people and voices. Unchanged files are reused.")
                 }
-                if take.finish?.placementID != nil {
+                if take.isRefinement {
+                    Text("The worker receives the saved video and sound latents, prompt and guide frames. "
+                        + "It reuses the original adapters and RefPacks. The refined result is a new take.")
+                } else if take.finish?.placementID != nil {
                     Text("The worker receives the trimmed placement with its sound.")
                 } else {
                     Text(

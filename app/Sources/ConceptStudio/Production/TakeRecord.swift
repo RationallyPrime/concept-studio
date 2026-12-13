@@ -1,6 +1,7 @@
 import AVFoundation
 import ConceptCore
 import Foundation
+import PrevisCore
 
 struct TakeInput: Codable, Equatable {
     let role: String
@@ -63,7 +64,7 @@ struct TakeMedia: Codable, Equatable {
 }
 
 struct TakeOutput: Codable {
-    enum Role: String, Codable { case playable, movie, partial, audio, picture, report }
+    enum Role: String, Codable { case playable, movie, partial, audio, picture, report, latent }
     let server: CockpitComfyMovie
     let role: Role
     let relativePath: String
@@ -79,6 +80,7 @@ struct TakeExecution: Codable {
     let attemptID: UUID
     var server: URL?
     var renderEndpoint: RunPodServerless.Endpoint?
+    var retainLatent: Bool?
     var hubFiles: [String: RenderHubFile]?
     var podID: String?
     var hardware: String?
@@ -162,6 +164,7 @@ struct TakeRecord: Codable, Identifiable {
     var finish: SceneFinish?
     var origin = "render"
     var parentTakeID: UUID?
+    var refinementSourceCanvas: ShotCanvas?
     var repair: TakeRepair?
     var reveal: RevealChoice?
     let jobID: UUID

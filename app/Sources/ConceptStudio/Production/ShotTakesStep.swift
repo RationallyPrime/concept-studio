@@ -68,7 +68,11 @@ struct ShotTakesStep: View {
                             [take.runName ?? "", "#\(number)"].filter { !$0.isEmpty }.joined(separator: " · ")
                         )
                     }
-                    detail("Speed", take.recordedSpeed)
+                    if take.isRefinement {
+                        detail("Pass", take.displayRecipe)
+                    } else {
+                        detail("Speed", take.recordedSpeed)
+                    }
                     detail("Frame", size.map { "\($0.width) × \($0.height)" } ?? "—")
                     detail("Seed", String(take.request.seed))
                 }
@@ -226,6 +230,6 @@ private extension TakeRecord {
         if let media = playableOutput?.media ?? repair?.sourceMedia {
             return ShotCanvas(width: media.width, height: media.height)
         }
-        return ShotFrame.resolution(for: request)
+        return isRefinement ? nil : ShotFrame.resolution(for: request)
     }
 }

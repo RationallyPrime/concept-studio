@@ -77,7 +77,13 @@ struct TakeSettingsDetails: View {
             ForEach((take.execution.modelRevisions ?? [:]).keys.sorted(), id: \.self) { name in
                 row(name, take.execution.modelRevisions?[name] ?? "")
             }
-            row("Recipe", take.request.recipeID.title)
+            if let digest = take.refinementSourceDigest {
+                row("Pass", take.displayRecipe)
+                row("Parent take", take.parentTakeID?.uuidString ?? "")
+                row("Parent SHA-256", digest)
+            } else {
+                row("Recipe", take.displayRecipe)
+            }
             if let name = take.runName, !name.isEmpty { row("Run Name", name) }
             if let number = take.runNumber { row("Run Number", String(number)) }
             if let reveal = take.reveal {
@@ -129,7 +135,12 @@ struct TakeSettingsDetails: View {
             row("Cost basis", take.cost.basis)
             row("Frames", "\(take.request.expectedFrameCount) at \(take.request.fps) fps")
             row("Prompt", take.request.reviewedPrompt)
-            row("Guide frames", take.request.guideFrames.map(String.init).joined(separator: ", "))
+            if !take.request.blockoutMarks.isEmpty {
+                row("Blockout marks", take.request.blockoutMarks.map(String.init).joined(separator: ", "))
+            }
+            if !take.request.stillGuideFrames.isEmpty {
+                row("Still guides", take.request.stillGuideFrames.map(String.init).joined(separator: ", "))
+            }
             ForEach(take.request.beats.indices, id: \.self) { index in
                 let beat = take.request.beats[index]
                 row("Beat \(index + 1) · \(beat.frameCount) frames", beat.text)

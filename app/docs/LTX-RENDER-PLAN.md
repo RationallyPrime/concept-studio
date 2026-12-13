@@ -22,9 +22,9 @@ For a standalone render image select `RENDER_WEIGHT_GROUPS=ltx` for these weight
 
 Six app graphs passed prompt validation on pinned CPU ComfyUI `4fcb662` with model menus
 and synthetic inputs. The app also accepted that node inventory. These tests establish graph
-compatibility only. Real checkpoint loading, adapter response and likeness, audible sync,
-memory, timing and paid acceptance remain open. The original proposal below records the
-design rationale. The owner decision above supersedes the open selection question.
+compatibility only. The [later GPU comparison and mixed export](APP-STATUS.md#training-and-filmmaking-on-main)
+checked a real adapter with two keys. Likeness and the standard rental path remain open.
+The original proposal below records the design rationale. The owner decision above supersedes the open selection question.
 
 ## Summary
 

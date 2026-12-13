@@ -47,7 +47,8 @@ extension ProductionOperationQuote {
 
 extension TakeRecord {
     var operationTitle: String? {
-        repair?.title ?? finish?.title ?? reveal.map { "Reveal at frame \($0.selected)" }
+        if isRefinement { return "Upscale and refine the original H3 latent" }
+        return repair?.title ?? finish?.title ?? reveal.map { "Reveal at frame \($0.selected)" }
     }
 
     @MainActor func requireQuotedLease(_ rental: CockpitPodRental?) throws {
@@ -66,6 +67,11 @@ extension TakeRecord {
             guard let canvas = ShotFrame.resolution(for: request) else { return false }
             return media.audioTracks == 1 && media.width == canvas.width && media.height == canvas.height
                 && media.covers(request: request)
+        }
+        if isRefinement {
+            guard let source = refinementSourceCanvas else { return false }
+            return media.width > source.width && media.height > source.height
+                && media.covers(request: request) && media.audioTracks == 1
         }
         if reveal != nil { return media.covers(request: request) }
         return !request.requiresContinuousMovie || media.covers(request: request)

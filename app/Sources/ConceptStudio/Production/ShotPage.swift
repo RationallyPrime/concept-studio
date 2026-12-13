@@ -138,10 +138,11 @@ struct ShotPage: View {
                 draft: draft,
                 renderRepos: $renderRepos,
                 initialReadToken: presentation.initialToken,
+                initialAccount: presentation.account,
                 onCancel: { serverlessPresentation = nil },
-                onSubmit: { token in
+                onSubmit: { token, retainLatent, publication in
                     serverlessPresentation = nil
-                    enqueue(serverlessToken: token)
+                    enqueue(serverlessToken: token, retainLatent: retainLatent, publication: publication)
                 }
             )
         }
@@ -295,7 +296,10 @@ struct ShotPage: View {
                         Button(needsJobCheck ? "Check job" : "Open Compute") { session.workspace = .compute }
                     }
                     if presentation.state == .failed {
-                        if let failed = takes.last(where: { $0.execution.state == .failed }), failed.repair != nil {
+                        let failed = takes.last(where: { $0.execution.state == .failed })
+                        if let failed, failed.isRefinement {
+                            Text("Choose the original take in Takes and review H3 latent refinement again.")
+                        } else if let failed, failed.repair != nil {
                             Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {
                             Button("Retry", action: enqueue).disabled(!canRender)
@@ -448,23 +452,26 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
-    private func enqueue(serverlessToken: String?) {
+    private func enqueue(
+        serverlessToken: String?, retainLatent: Bool = false, publication: RefPackPublishing.Review? = nil
+    ) {
         guard canRender, let draft, session.flushShots() else { return }
+        let account = session.gpu.runpodKeyFingerprint
         session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
             do {
-                let preflightVariant: H3VideoVariant?
+                let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
+                    try session.requireServerlessAccount(account)
                     let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
-                    let hasPending = !project.refPacksPendingPublication(for: draft.routes).isEmpty
-                    try await session.preflightHubRender(
+                    access = try await session.preflightHubRender(
                         for: variant,
-                        hasPendingRefPacks: hasPending,
+                        hasPendingRefPacks: !project.refPacksPendingPublication(for: draft.routes).isEmpty,
+                        publication: publication,
                         repositories: renderRepos,
                         token: serverlessToken
                     )
-                    preflightVariant = variant
                 } else {
-                    preflightVariant = nil
+                    access = nil
                 }
                 let estimate = ShotRenderEstimate.current(
                     takes: takes,
@@ -484,10 +491,10 @@ extension ShotPage {
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let serverlessToken {
-                    let verified = (try? H3VideoVariant(graph: frozen.request.graph)) == preflightVariant
+                    frozen.execution.retainLatent = retainLatent
                     try await session.submitHubRender(
                         frozen, project: project, sceneID: scene.id, repositories: renderRepos, token: serverlessToken,
-                        verifiedAccess: verified
+                        verifiedAccess: access
                     )
                     return
                 }

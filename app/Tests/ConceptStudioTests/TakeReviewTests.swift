@@ -1,5 +1,6 @@
 import AVFoundation
 @testable import ConceptStudio
+import Observation
 import PrevisCore
 import Testing
 
@@ -7,15 +8,17 @@ import Testing
 @MainActor private final class HeldMovie: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
     private var pending: [AVAssetResourceLoadingRequest] = []
     private var bytes: Data?
-    var requested: Bool {
-        !pending.isEmpty
-    }
+    let requested = AsyncGate()
 
     func resourceLoader(
         _: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
     ) -> Bool {
         pending.append(request)
-        if let bytes { release(bytes) }
+        if let bytes {
+            release(bytes)
+        } else {
+            Task { await requested.open() }
+        }
         return true
     }
 
@@ -53,20 +56,29 @@ struct TakeReviewTests {
             shotStart: .zero, timeline: MediaEditor.videoTimeline(url: movie)
         ))
         let held = HeldMovie()
-        let asset = try AVURLAsset(url: #require(URL(string: "fixture://review/Numbered.mov")))
+        let asset = try AVURLAsset(url: #require(URL(string: "fixture://review/\(UUID())/Numbered.mov")))
         asset.resourceLoader.setDelegate(held, queue: .main)
         let first = TakeReviewClock.Reel(id: UUID(), url: movie, timing: timing)
         let second = TakeReviewClock.Reel(id: UUID(), item: AVPlayerItem(asset: asset), timing: timing, audioTracks: 0)
         let clock = TakeReviewClock()
         clock.configure([first, second], plannedFrames: 9)
-        defer { clock.pause() }
+        // The resource loader delegate is weak and AVFoundation can ask for more ranges after release.
+        defer {
+            clock.pause()
+            withExtendedLifetime(held) {}
+        }
         clock.toggle()
-        try #require(await eventually { first.ready && held.requested })
-        #expect(clock.playing && !second.ready)
+        try #require(await first.waitUntilReady())
+        await held.requested.wait()
+        try #require(clock.playing && !second.ready)
         #expect(clock.frame == 0 && first.player.rate == 0 && second.player.rate == 0)
+        let stopped = AsyncGate()
+        _ = withObservationTracking { clock.playing } onChange: { Task { await stopped.open() } }
         if scrub { clock.scrub(to: 2) }
         try held.release(Data(contentsOf: movie))
-        try #require(await eventually { second.ready && !clock.playing })
+        try #require(await second.waitUntilReady())
+        await stopped.wait()
+        #expect(second.ready && !clock.playing)
         #expect(clock.frame == (scrub ? 2 : 8))
     }
 

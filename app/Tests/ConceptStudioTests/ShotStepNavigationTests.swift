@@ -190,8 +190,11 @@ struct ShotStepNavigationTests {
 @MainActor struct ShotControls {
     let host: NSView
     private let window: NSWindow
-    private let previous: Any
-    private let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
+    // Swift Testing can overlap sheets from different suites. Only the last close
+    // can restore this application-wide flag, regardless of window creation order.
+    private static var activeWindows = Set<ObjectIdentifier>()
+    private static var previous: Any = false
+    private static let enhanced = NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface")
 
     init(session: StudioSession) {
         self.init(content: StudioRootView(session: session))
@@ -200,23 +203,29 @@ struct ShotStepNavigationTests {
     init(content: some View, size: CGSize = CGSize(width: 1240, height: 820)) {
         let app = NSApplication.shared
         // Ask the in-process hosting view for the same controls VoiceOver reads, without opening a window.
-        previous = app.accessibilityAttributeValue(enhanced) ?? false
-        app.accessibilitySetValue(true, forAttribute: enhanced)
+        if Self.activeWindows.isEmpty {
+            Self.previous = app.accessibilityAttributeValue(Self.enhanced) ?? false
+            app.accessibilitySetValue(true, forAttribute: Self.enhanced)
+        }
         window = NSWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
+        Self.activeWindows.insert(ObjectIdentifier(window))
         window.isReleasedWhenClosed = false
         host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
         window.contentView = host
     }
 
     func close() {
+        guard Self.activeWindows.remove(ObjectIdentifier(window)) != nil else { return }
         window.contentView = nil
         window.close()
-        NSApplication.shared.accessibilitySetValue(previous, forAttribute: enhanced)
+        if Self.activeWindows.isEmpty {
+            NSApplication.shared.accessibilitySetValue(Self.previous, forAttribute: Self.enhanced)
+        }
     }
 
     func requireText(_ title: String) async throws {

@@ -1,17 +1,17 @@
 # Serverless RefPack builds: plan
 
-Status: drafted 2026-12-11; RefPack serverless builds, Mac-side media preparation and Hub RefPack
-publishing have shipped on `main` (see Measured and Steps below). One-take serverless H3 rendering
-is documented in [SERVERLESS-RENDER.md](SERVERLESS-RENDER.md). Decisions marked **Owner** are Hákon's.
+## Current behaviour on main · 13 December 2026
 
-## Goal
+**Build RefPack** uses your RunPod account. With a compatible pod running, the app can
+build there. Otherwise the Mac prepares the files for a serverless worker. On a serverless rebuild the
+Mac reuses matching encodes locally and sends only the missing work. If everything matches,
+there is no GPU request.
 
-Building a RefPack becomes a button press: the app sends the prepared media to a serverless
-endpoint on the user's own Runpod account and gets the `.references.safetensors` back. No pod
-rental, no boot, no guard, and nothing billed while idle.
+Training still uses pods. [H3 render queues](SERVERLESS-RENDER.md) handle takes, repairs and finishing.
+See the [running guide](RUNNING.md#prepare-and-train) for what the execution estimate leaves
+out. Workers can scale to zero. RunPod can bill idle time until they stop.
 
-Renders and training stay on pods. A render needs 40 GB checkpoints on a 96 GB card for long
-sessions, and training runs for hours; cold-loading either per request costs more than it saves.
+The design options and measurements below date from 11 December. **Owner** marks an owner decision.
 
 ## What a RefPack build needs
 
@@ -41,15 +41,14 @@ Three ways the app could create the user's endpoint:
 | Option | How | Verdict |
 |---|---|---|
 | A. Re-implement `flash deploy` in Swift | Ship our built tarball; call Flash's GraphQL upload and endpoint mutations with the user's key | No: those mutations are the CLI's internals, undocumented and versioned with it |
-| B. Our own worker image + REST | Build a serverless worker image in CI, push it to GHCR; the app creates a template and an endpoint through the documented REST API (`rest.runpod.io/v1`) with the user's key | **Recommended** |
+| B. Our own worker image | The app links a REST v2 template to an endpoint created with GraphQL so RunPod can cache the model. | **Implemented** |
 | C. Runpod Hub listing | Publish the worker on the Hub; the app deploys from the listing | Later: needs `.runpod/hub.json` and `tests.json`, and Runpod's review |
 
 Flash is still the right development tool for us: `flash dev` iterates the handler on a real
 remote GPU without image builds. It does not ship in the app; a factory-settings Mac has no
 Python, and the app is sandboxed Swift.
 
-The endpoint is created by fixed app code, not by the language model. It is a fixed sequence of
-calls against the user's billing account, where nothing should vary between users.
+The app creates the endpoint through [its RunPod client](../Sources/ConceptStudio/GPU/RunPodServerless.swift).
 
 ## Design
 
@@ -79,46 +78,33 @@ Runpod account):
 2. GraphQL `saveEndpoint`: that template (linked, not copied); workers min 0, max 1; idle
    timeout 5 s; execution timeout 10 min (the hung-job guard); FlashBoot; CUDA 13 minimum; the
    VAE repo in `modelReferences`. REST v2 has no `modelReferences`, which is why this one call is
-   GraphQL. GPU pools 24–48 GB until step 1's measurement picks them.
+   GraphQL. See [measured pools](#measured-2026-12-11).
 3. The endpoint and template IDs are stored per Runpod key. A new image tag `PATCH`es the
    template. An endpoint deleted in the console is replaced, and its template removed.
-   `removeRefPackEndpoint()` deletes both; where it sits in the UI is open.
+   **Remove build endpoint** in Settings or Compute also requests removal of its template.
+   RunPod can retain the template temporarily.
 
 `RunPodServerless.releasedWorkerImage` pins the measured image; a development build can name
 another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
 
 ### Job transport
 
-Serverless requests are capped at about 10 MB. The app can prepare media at the build's target
-size first (the image-area setting from the RefPack redesign, #182, default 0.7 MP), so a typical
-pack is small:
+The [Mac build path](../Sources/ConceptStudio/GPU/GPUWorkspace+ServerlessReferenceBuild.swift)
+checks the manifest and base64 media against a 9 MiB request budget before submission.
+If a file is still too large after preparation, trim it, lower the reference megapixels,
+use fewer files or build on a pod. Publishing a **finished** RefPack to a private Hub
+dataset lets a render reuse it. That does not increase the input limit for a build.
 
-- Inline: if the prepared inputs fit, send them base64 in `input` and get the pack back the
-  same way. The worker's own resize then becomes identity; a parity test pins that the Mac's
-  resize produces the same bytes the worker would.
-- Large packs (long videos): the app uploads the inputs to a private HF dataset on the user's
-  account (as it already does for training datasets), and the job carries the repo, revision
-  and paths. Users without a
-  Hub account get "this pack is too large to build without a Hugging Face account" until the
-  queued no-Hub upload feature exists.
-
-Jobs go through `/run` + status polling, never `/runsync` (60 s cap; cold starts exceed it).
-
-### App changes
-
-- `ComputeService`: a serverless route for `build-reference-asset`; the pod route stays for
-  users who already have a pod running.
-- RefPack build UI: the button shows "Building on Runpod serverless" with queue, cold start and
-  run phases from the job status; cancel calls `/cancel`.
-- DevTrace and tester telemetry: endpoint creation, job phases, cold-start time, cost estimate.
+The Mac submits with `/run`, reads `/stream` for progress and compressed file chunks,
+then checks the decoded size and SHA-256 before saving. Cancellation requests `/cancel`.
 
 ## Measured (2026-12-11)
 
 Image `refpack-serverless-20261211-8b2f592`, synthetic media, one endpoint per pool. Times are
-Runpod's (`delayTime` = queue and cold start, `executionTime` = billed worker time) plus the
-worker's own build time.
+RunPod’s queue and startup delay (`delayTime`), the worker’s own build time and RunPod’s
+execution interval (`executionTime`). The cost comparisons below use execution time only.
 
-| Pool (card it landed on) | Job | Pack | Delay | Build | Billed | Peak VRAM |
+| Pool (card it landed on) | Job | Pack | Delay | Build | Execution | Peak VRAM |
 |---|---|---:|---:|---:|---:|---:|
 | ADA_24 (RTX 4090) | 6 pictures + voice, cold | 51 MB | 42 s | 41 s | 78 s | 6.1 GB |
 | ADA_24 (RTX 4090) | same, warm | 51 MB | 2 s | 1.8 s | 33 s | 6.1 GB |
@@ -140,21 +126,21 @@ before streaming it (raw DEFLATE, level 6) and the app inflates it and checks si
 Measured on the app's pools (`AMPERE_24,-NVIDIA L4,ADA_24,ADA_48_PRO`; it landed on a PRO 6000 MIG
 2g.48gb slice):
 
-| Job | Pack | Sent | Delay | Build | Billed | Transfer |
+| Job | Pack | Sent | Delay | Build | Execution | Transfer |
 |---|---:|---:|---:|---:|---:|---:|
 | 6 pictures + voice, cold | 51 MB | 5.8 MB | 33 s | 21 s | 30 s | 7 s |
 | same, warm | 51 MB | 5.8 MB | 0.2 s | 2 s | 11 s | 8 s |
 | 10 s 720p clip, warm | 200 MB | 18.9 MB | 0.2 s | 37 s | 58 s | 21 s |
 
-Uncompressed, the same jobs billed 26–51 s and 164 s on that slice. A live build through the app's own
+Uncompressed, the same jobs took 26–51 s and 164 s on that slice. A live build through the app's own
 code (`GPUWorkspace.buildReferenceAsset`) published the 51 MB pack intact, 63 s from a cold endpoint.
 
 - Packs are far past the 10 MB `/run` result cap, so the worker streams them back in 512 KiB parts
-  (Runpod caps one streamed item at 1 MB). Streaming, not building, is most of the billed time:
+  (Runpod caps one streamed item at 1 MB). Streaming accounted for most of the uncompressed execution time at
   about 1.2–1.3 MB/s. Every file arrived intact (size and SHA-256).
 - 6–13 GB of VRAM: any 24 GB card is ample. Pools are `AMPERE_24,-NVIDIA L4,ADA_24,ADA_48_PRO`:
   24 GB Ampere is $0.75/h serverless against $1.34/h for a 4090. The L4 is excluded: it built the
-  clip 2.6× slower than a 4090 (265 s billed against 173 s), so it saved only 14% on a clip and
+  clip 2.6× slower than a 4090 (265 s against 173 s), so it saved only 14% on a clip and
   made the user wait longer. Runpod honours the exclusion: the next run landed on an A5000, which
   costs 17% less than a 4090 for a warm character pack (1.0¢ against 1.2¢) and 28% less for the clip
   (4.6¢ against 6.4¢), but takes about 30% longer on the clip. The 3090 had no serverless capacity
@@ -164,7 +150,7 @@ code (`GPUWorkspace.buildReferenceAsset`) published the 51 MB pack intact, 63 s 
   48 GB slice, 347 s on the L4.
 - Runpod keeps a deleted endpoint's template for up to 90 minutes; removal leaves it.
 - Later: faster transfer (parallel stream reads, or the HF transport of step 4) would cut the
-  billed time for clip packs most.
+  execution time for clip packs most.
 
 ## Steps
 

@@ -1,6 +1,6 @@
 # One H3 take on a Runpod queue worker
 
-Generate a take as an MP4 or return a repaired or finished child as a MOV.
+Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
 
 In a shot choose **Render on RunPod Serverless…**. The app checks the current
@@ -30,6 +30,26 @@ with the repo's name before any rental. If a RefPack had already been uploaded b
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
 Generation publishes no other files.
+
+## Keep a take for H3 refinement
+
+Before generating a take, select **Keep the latent for later refinement**.
+This downloads an extra file alongside the movie. It contains the original
+video and audio latents, the prompts and any saved guide frames. Leaving it
+off downloads only the movie. An MP4 alone cannot reproduce those latents.
+
+Choose the original take, then select **Review H3 latent refinement…** under
+Finishing. Review the transfer and the separate execution price. Small inputs
+go straight to the worker. For a large input the app asks to stage the file
+in the private dataset described below. Original model and reference pins
+must still be accessible. The worker uses the same FL2VA or Ref2VA variant,
+adapter strengths and RefPacks, even if the shot has since changed.
+
+This pass runs the H3 3D latent upscaler and refinement with the saved speed
+settings. The worker fetches the same pinned latent upscaler code as a pod
+at runtime. The result has a larger canvas, the original frame clock and an
+audio track. It appears as a separate take to compare with the original.
+The current choice and edit stay in place until you change them.
 
 ## Repair or finish an existing movie
 
@@ -169,7 +189,7 @@ GPU render was exercised in this acceptance.
 
 ## Repair and finish screening
 
-The app pins `render-serverless-20261213-ab5b53a` by digest. The FL2VA queue
+With worker `render-serverless-20261213-ab5b53a`, the FL2VA queue
 ran the following five frozen requests on a single-worker Blackwell endpoint
 on 13 December. The Swift collector checked the files and reopened each
 project with the original choice intact. A test driver handled submission
@@ -232,3 +252,27 @@ docker run --rm --network none concept-studio-render-serverless:dev --check
 The image contains the renderer and worker only. Each job starts a local Comfy
 process with isolated input, model links, user data and output, then releases it
 before streaming. A missing snapshot fails the job before Comfy starts.
+
+## Refining a take on a different worker
+
+The app pins `render-serverless-20261213-c0e8a6b2` by digest. On 13 December
+the Paper Ferry graph ran with retention enabled. The original worker scaled
+to zero before a different worker received the refinement request.
+
+| FL2VA job | Queue | Execution | Picture |
+| --- | ---: | ---: | --- |
+| Generate and keep the latent | 4.14 s | 87.64 s | 544 × 320 |
+| H3 latent upscale and refinement | 23.11 s | 100.66 s | 832 × 480 |
+
+The Swift project code collected the first movie, chose it and added it to
+the cut. Its 9,487,729-byte archive exceeded the inline limit after encoding.
+The app’s publisher verified private storage and returned the same Hub commit
+on a second lookup. The worker received a 4,808-byte request with a pinned
+URL. A test driver handled RunPod submission and streaming.
+
+Both 24 fps movies decoded to 481 frames. Reopening the project confirmed
+that the choice and edit were unchanged. The stereo AAC tracks differed after
+decoding. The refined soundtrack ended 8 ms later. Cross-correlation of the
+mono mixes peaked at zero delay across the take and in each of five sections.
+The test used no cast. The Ref2VA graph and reuse of adapter and RefPack pins
+were tested on CPU.

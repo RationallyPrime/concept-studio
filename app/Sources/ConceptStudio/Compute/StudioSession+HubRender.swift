@@ -45,16 +45,24 @@ extension StudioSession {
         return provider
     }
 
+    struct HubRenderAccess {
+        let account: String
+        let route: H3VideoVariant
+        let publication: RefPackPublishing.Review?
+    }
+
     /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
     /// eligibility before freezing a take or calling prompt writers.
-    func preflightHubRender(
+    @discardableResult func preflightHubRender(
         for route: H3VideoVariant,
         hasPendingRefPacks: Bool,
+        publication: RefPackPublishing.Review? = nil,
         repositories: String,
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
-    ) async throws {
+    ) async throws -> HubRenderAccess {
         _ = try requireServerlessComputeReady()
+        let account = gpu.runpodKeyFingerprint
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw StudioError.message("Paste a Hugging Face read token first.")
@@ -67,8 +75,11 @@ extension StudioSession {
             )
         }
         guard !demoMode else { throw CancellationError() }
+        try requireServerlessAccount(account)
         message = "Checking Hugging Face access…"
         try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
+        try requireServerlessAccount(account)
+        return HubRenderAccess(account: account, route: route, publication: publication)
     }
 
     func requireServerlessAccount(_ account: String) throws {
@@ -80,8 +91,9 @@ extension StudioSession {
     func submitHubRender(
         _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        verifiedAccess: Bool = false, post: ServerlessPost.Approval? = nil
+        verifiedAccess: HubRenderAccess? = nil, post: ServerlessPost.Approval? = nil
     ) async throws {
+        if let verifiedAccess { try requireServerlessAccount(verifiedAccess.account) }
         try H3CockpitGraph.checkStockSampling(in: original.request.graph)
         let route = try original.serverlessVariant
         let jobs = compute.jobs
@@ -94,7 +106,7 @@ extension StudioSession {
         let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
         let hub = RenderHub(token: trimmedToken, transport: hubTransport)
-        if !verifiedAccess {
+        if verifiedAccess?.route != route {
             message = "Checking Hugging Face access and frozen files…"
             try await hub.checkAccess(route)
         }
@@ -105,7 +117,7 @@ extension StudioSession {
         }
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
-            post: post, account: account, rate: rate
+            post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil), rate: rate
         )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
@@ -166,7 +178,7 @@ extension StudioSession {
 
     private func serverlessPayload(
         for take: inout TakeRecord, project: ProductionProject, sceneID: String, hub: RenderHub,
-        repositories: String, post: ServerlessPost.Approval?, account: String, rate: Double
+        repositories: String, post: ServerlessPost.Approval?, access: HubRenderAccess, rate: Double
     ) async throws -> JSONObject {
         let payload: JSONObject
         if let post {
@@ -174,7 +186,7 @@ extension StudioSession {
             try post.verify(
                 take,
                 owner: huggingFace.username,
-                account: account,
+                account: access.account,
                 rate: rate,
                 project: project,
                 sceneID: sceneID
@@ -186,7 +198,9 @@ extension StudioSession {
             guard take.operationTitle == nil
             else { throw StudioError.message("Review this operation before sending it.") }
             let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-            let pins = try await hub.pin(&take, in: project, repositories: repos) { try await publishRefPacks($0) }
+            let pins = try await hub.pin(&take, in: project, repositories: repos) {
+                try await publishRefPacks($0, approved: access.publication)
+            }
             take.request.graph = try take.request.draft(forGPU: "NVIDIA RTX PRO 6000 Blackwell Server Edition").nodes
             payload = try take.prepareHubTake(files: pins, directory: project.directory)
         }
@@ -226,7 +240,9 @@ extension StudioSession {
         let (endpoint, job) = try savedHubJob(take)
         let output = try project.attemptFolder(take, sceneID: sceneID).appendingPathComponent("outputs")
         var pages = try ServerlessMovie(output: output)
-        try await pages.recoverManifest(for: take.serverlessFileExtension)
+        try await pages.recoverManifest(
+            for: take.serverlessFileExtension, retainLatent: take.execution.retainLatent == true
+        )
         let client: RunPodServerless?
         if pages.drained {
             client = nil
@@ -258,7 +274,7 @@ extension StudioSession {
                     }
                 }
             }
-            take.outputs = try await [pages.collect(original, in: project, output: output)]
+            take.outputs = try await pages.collect(original, in: project, output: output)
             if let rate = take.cost.approvedHourlyRate,
                let status = try? await client?.status(of: job, on: endpoint),
                let milliseconds = status.executionMilliseconds {

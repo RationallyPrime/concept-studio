@@ -14,7 +14,7 @@ struct TakeReviewComparison: View {
                 ForEach(takes) { take in Text(title(take.id)).bold() }
             }
             Divider()
-            row("Recipe") { $0.request.recipeID.title }
+            row("Recipe") { $0.displayRecipe }
             Divider()
             if advanced {
                 row("Seed") { String($0.request.seed) }

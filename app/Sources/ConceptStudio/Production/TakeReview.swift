@@ -236,7 +236,7 @@ struct TakeReview: View {
                 }
             HStack(spacing: 6) {
                 Text(title(reel.id)).bold()
-                Text("· \(take.request.recipeID.title)").lineLimit(1)
+                Text("· \(take.displayRecipe)").lineLimit(1)
                 if session.advancedUser { Text("· seed \(String(take.request.seed))").lineLimit(1) }
                 Spacer(minLength: chosen == reel.id ? 64 : 0)
             }.foregroundStyle(InstantPrint.ink).font(.subheadline)
@@ -286,6 +286,14 @@ struct TakeReview: View {
         do {
             chosen = try project.edit(for: scene.id).chosenTakeByShot[shot.id].flatMap(UUID.init(uuidString:))
         } catch { session.errorMessage = StudioSession.describe(error) }
+        if let selected = playable.first(where: { $0.id == selectedTakeID }), selected.isRefinement,
+           let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
+            aID = parent.id
+            bID = selected.id
+            clock.selected = selected.id
+            rebuildPair()
+            return
+        }
         if let selected = takes.first(where: { $0.id == selectedTakeID }), let repair = selected.repair,
            let parent = playable.first(where: { $0.id == selected.parentTakeID }) {
             if selected.execution.state == .failed, !readOnly {

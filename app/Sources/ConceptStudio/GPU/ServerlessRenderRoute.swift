@@ -2,8 +2,8 @@ import ConceptCore
 import Foundation
 
 extension H3VideoVariant {
-    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261213-ab5b53a"
-        + "@sha256:250957f631fafaea7a3a2a5451fc2a483453c05e440aaca7d39cc01580adf07b"
+    static let renderImage = "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:render-serverless-20261213-c0e8a6b2"
+        + "@sha256:b4c48c10f2d51f3669d1f83e7473e346fcfb03116ad1c019b64d56f5ea226247"
     static let repo = "RationallyPrime/Minimax-h3-Singularity-ref2va-v2-Pruned"
     static let modelPageURL = URL(string: "https://huggingface.co/" + repo)!
     static let tokenSettingsURL = URL(string: "https://huggingface.co/settings/tokens")!

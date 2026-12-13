@@ -17,8 +17,24 @@ enum RefPackPublishing {
     /// Keep the exact files authorized for transfer with the receipt that should record them.
     typealias Upload = (record: ReferenceAssetRecord, files: [File])
 
+    /// Pinning can find a subset on the Hub. It must never add a file or change the destination.
+    struct Review {
+        let owner: String
+        let files: [File]
+    }
+
     static func repo(owner: String) throws -> RepoID {
         try RepoID("\(owner)/\(repoName)")
+    }
+
+    static func mediaNotice(_ files: [File]) -> String {
+        let visual = files.contains { $0.path.hasSuffix(".visual.safetensors") }
+        let audio = files.contains { $0.path.hasSuffix(".audio.safetensors") }
+        if visual, audio {
+            return "The encoded reference pictures and audio may contain recognisable faces and voices."
+        }
+        if audio { return "The encoded reference audio may include recognisable voices." }
+        return "The encoded reference pictures may show recognisable faces."
     }
 
     /// The RefPack files of one build that have no recorded Hub origin.
@@ -59,7 +75,8 @@ enum RefPackPublishing {
         onProgress: @escaping HubProgressHandler = { _ in }
     ) async throws -> [HubArtifactOrigin] {
         for file in files {
-            guard try RunArtifacts.sha256(of: file.url) == file.sha256 else {
+            guard try file.url.resourceValues(forKeys: [.fileSizeKey]).fileSize == file.bytes,
+                  try RunArtifacts.sha256(of: file.url) == file.sha256 else {
                 throw StudioError.message("Restore the original bytes before publishing \(file.path).")
             }
         }
@@ -176,11 +193,27 @@ extension ProductionProject {
 }
 
 extension StudioSession {
-    func publishRefPacks(_ builds: [RefPackPublishing.Upload]) async throws -> [HubArtifactOrigin] {
+    func refPackPublisher() async throws -> String {
         guard !demoMode, let owner = try await huggingFace.loadPublishingProfile() else {
             throw StudioError.message("Sign in to Hugging Face in Settings so the RefPacks can be uploaded.")
         }
         guard !demoMode else { throw CancellationError() }
+        return owner
+    }
+
+    func publishRefPacks(
+        _ builds: [RefPackPublishing.Upload], approved: RefPackPublishing.Review?
+    ) async throws -> [HubArtifactOrigin] {
+        try Task.checkCancellation()
+        guard let approved, builds.flatMap(\.files).allSatisfy(approved.files.contains) else {
+            throw StudioError.message(
+                "A RefPack still needs uploading. Sign in to Hugging Face and review the upload before continuing."
+            )
+        }
+        guard !demoMode, !huggingFace.isBusy, huggingFace.isConnected,
+              let owner = huggingFace.username, owner == approved.owner else {
+            throw StudioError.message("The Hugging Face account changed. Review the upload again.")
+        }
         message = "Uploading RefPacks to \(owner)/\(RefPackPublishing.repoName)…"
         return try await RefPackPublishing.publish(builds, owner: owner, client: hubClient())
     }

@@ -41,7 +41,7 @@ struct TakeRepairSheet: View {
                        shotID: parent.shotID,
                        takeID: parent.id
                    ) {
-                    Text("Drag across the picture to mark the region.")
+                    Text("Drag around the repair. Leave a little room inside the box for the edges to blend.")
                     maskEditor(url: url, media: media)
                     if let region { Text(regionDescription(region)).monospacedDigit() }
                 }

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -143,8 +144,148 @@ def check_post(graph: dict, template: dict) -> Path | None:
     return required
 
 
+def refinement_name(graph: dict) -> str:
+    """Use a digest-named scratch run, so MMH3Run opens exactly the staged source."""
+    run = graph["15"]["inputs"]
+    name = run["run_name"]
+    if not re.fullmatch(r"[a-f0-9]{64}\.h3latent", name) or any(
+        run.get(k) for k in ("project", "scene", "shot", "run_number", "draft", "next_free")
+    ):
+        raise ValueError("Expected the retained latent as an unnumbered scratch run.")
+    return name
+
+
+# Shared by a generation and its refinement. The run and output sockets are rewired separately.
+LATENT_ENGINE = {"18", "27", "41", "49", "50", "52", "155", "192", "206", "215:205", "300"}
+
+
+def check_refinement(graph: dict, template: dict) -> None:
+    refinement_name(graph)
+    if graph.keys() - LATENT_ENGINE - {"15", "81", "140"}:
+        raise ValueError("Refinement cannot generate another take.")
+    # Match the app's enhance-only endpoints. The model comes from the final attention
+    # or guidance node, never directly from the checkpoint or the preview branch.
+    output = template["base"]["81"]["inputs"] | {
+        "run": ["15", 0],
+        "model": ["52" if "52" in graph else "300", 0],
+        "if_exists": "error",
+    }
+    options = {
+        key: value
+        for key, value in template["base"]["140"]["inputs"].items()
+        if not key.startswith(("pixel_upscale.", "interpolation.", "hdr."))
+    }
+    options.update(refine=True, pixel_upscale="off", interpolation="off", hdr="off")
+    denoise = graph["49"]["inputs"]["preset.refine_denoise"]
+    if (
+        graph["81"]["inputs"] != output
+        or graph["140"]["inputs"] != options
+        or graph["140"]["inputs"]["refine"] is not True
+        or type(denoise) not in (int, float)
+        or not 0 < denoise <= 1
+    ):
+        raise ValueError("Expected only the standard H3 latent upscale and refinement pass.")
+
+
+def latent_files(manifest: dict, graph: dict) -> list[str]:
+    """Only a single ClipLoops take and its actual guide frames belong in the transfer."""
+    (key,) = manifest["clips"]
+    if not re.fullmatch(r"[1-9][0-9]{0,3}", key):
+        raise ValueError("Expected one saved H3 take.")
+    record = manifest["clips"][key]
+    take = record["take"]
+    stem = f"shot_{int(key):04d}"
+    packs = [
+        choice.removeprefix("refpack: ")
+        for slot, choice in sorted(graph["192"]["inputs"].items())
+        if slot.startswith("item_") and choice != "(none)"
+    ]
+    if (
+        record["video"] != stem + ".mp4"
+        or record["latent"] != stem + ".safetensors"
+        or take["refpack_sets"] != list(dict.fromkeys(packs))
+        or take["refmods"]
+        or take["references"]
+        or record.get("enhancements")
+        or record.get("end_frame")
+    ):
+        raise ValueError("The saved H3 take and its reference files do not match the request.")
+    names = [record["latent"]]
+    frames = [(record.get("first_frame"), stem + "_first.png")]
+    frames.extend(
+        (beat.get("end_frame"), f"{stem}_beat{n}_end.png")
+        for n, beat in enumerate(take["beats"], 1)
+    )
+    for name, expected in frames:
+        if name is not None:
+            if name != expected:
+                raise ValueError("Unexpected saved guide filename.")
+            names.append(expected)
+    return names
+
+
+def latent_source(graph: dict, movie_digest: str) -> dict:
+    if not SHA256.fullmatch(movie_digest):
+        raise ValueError("Missing source movie digest.")
+    # Retain wiring as well as values. Keeping the same adapter rows is insufficient
+    # if another node skips their loader. Guides are restored from the archive instead.
+    engine = {key: node["inputs"] for key, node in graph.items() if key in LATENT_ENGINE}
+    engine["15"] = {key: graph["15"]["inputs"][key] for key in ("seed", "seed_from_run", "crf")}
+    if "71" in graph:
+        engine["192"] = {
+            key: value
+            for key, value in engine["192"].items()
+            if key not in ("start_frame", "end_frame") and not key.startswith("picture_")
+        }
+    return {"movie": movie_digest, "engine": engine}
+
+
+def retain_latent(movie: Path, graph: dict) -> Path:
+    manifest = json.loads((movie.parent / "manifest.json").read_bytes())
+    names = latent_files(manifest, graph)
+    if movie.stem != Path(names[0]).stem:
+        raise ValueError("The saved latent belongs to another take.")
+    with movie.open("rb") as file:
+        source = latent_source(graph, hashlib.file_digest(file, "sha256").hexdigest())
+    target = movie.parent / "source.h3latent"
+    with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("receipt.json", json.dumps({"source": source, "manifest": manifest}))
+        for name in names:
+            archive.write(movie.parent / name, name)
+    return target
+
+
+def restore_latent(root: Path, graph: dict, movie_digest: str) -> None:
+    name = refinement_name(graph)
+    directory = root / "output" / "MMH3_sequences" / name
+    with zipfile.ZipFile(root / "input" / name) as archive:
+        if (
+            any(z.compress_type != zipfile.ZIP_STORED for z in archive.infolist())
+            or archive.getinfo("receipt.json").file_size > 8 * 1024 * 1024
+        ):
+            raise ValueError("Invalid retained latent archive.")
+        receipt = json.loads(archive.read("receipt.json"))
+        if receipt["source"] != latent_source(graph, movie_digest):
+            raise ValueError(
+                "The source movie or its H3 engine settings changed before refinement."
+            )
+        manifest = receipt["manifest"]
+        names = latent_files(manifest, graph)
+        if sorted(archive.namelist()) != sorted(["receipt.json", *names]):
+            raise ValueError("Incorrect set of saved latent inputs.")
+        directory.mkdir(parents=True)
+        for filename in names:
+            with archive.open(filename) as src, (directory / filename).open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+
+
+def is_post(graph: dict) -> bool:
+    return "71" in graph and graph["71"]["class_type"] in POST
+
+
 def check_graph(graph: dict, template: dict) -> Path | None:
-    if graph["71"]["class_type"] in POST:
+    if is_post(graph):
         try:
             return check_post(graph, template)
         except (KeyError, TypeError) as error:
@@ -153,9 +294,11 @@ def check_graph(graph: dict, template: dict) -> Path | None:
     for key, node in graph.items():
         if key not in allowed or node["class_type"] != allowed[key]["class_type"]:
             raise ValueError(f"Unexpected render node {key}.")
-    if {"81", "86", "87", "111", "112", "127"} & graph.keys():
+    if {"86", "87", "111", "112", "127"} & graph.keys():
         raise ValueError("Send only the app's generate-only graph with prepared prompts.")
-    if (
+    if "81" in graph:
+        check_refinement(graph, template)
+    elif (
         graph["71"]["inputs"]["action"] != "generate"
         or graph["27"]["inputs"]["continuity"] != "one take"
     ):
@@ -177,8 +320,11 @@ def check_graph(graph: dict, template: dict) -> Path | None:
 def inputs_for(graph: dict) -> dict[str, Path]:
     """The graph already carries the same staged names and strengths as on a pod."""
     paths = {}
-    operation = graph["71"]["class_type"]
-    if operation in POST:
+    if "81" in graph:
+        name = refinement_name(graph)
+        paths[name] = Path("input") / name
+    if is_post(graph):
+        operation = graph["71"]["class_type"]
 
         def stage(key, field, extension):
             name = graph[key]["inputs"][field]
@@ -319,7 +465,7 @@ def stage_inputs(graph: dict, assets: dict, root: Path, cache: Path | None = Non
         digest = asset["sha256"]
         if not SHA256.fullmatch(digest) or Path(name).name.split(".")[0] != digest:
             raise ValueError("Invalid frozen input digest.")
-        if graph["71"]["class_type"] in POST:
+        if is_post(graph) or name.endswith(".h3latent"):
             size = asset.get("bytes")
             if ("data" in asset) == ("url" in asset) or (
                 "url" in asset and (type(size) is not int or size <= 0)
@@ -375,7 +521,7 @@ def api(route: str, body: dict | None = None) -> dict:
 
 
 @contextmanager
-def comfy(root: Path, *, cpu: bool = False):
+def comfy(root: Path, *, cpu: bool = False, refinement: bool = False):
     """One isolated Comfy process per take. Release its models before streaming."""
     # The pinned LoRA Manager defaults to basename lookup until its first UI scan.
     # Give its headless loader the job's own verified files as its working directory.
@@ -391,6 +537,11 @@ def comfy(root: Path, *, cpu: bool = False):
         key: value for key, value in os.environ.items() if key not in {"HF_TOKEN", "RUNPOD_API_KEY"}
     }
     env["PATH"] = str(Path(PYTHON).parent) + os.pathsep + os.environ["PATH"]
+    if refinement:
+        # The pod and queue use the same runtime-only dependency. It is not in the image.
+        subprocess.run(
+            ["/opt/render/start-comfy.sh", "--runtime-packs-only"], env=env, check=True, timeout=120
+        )
     with subprocess.Popen(args, cwd=adapters, env=env) as child:
         try:
             deadline = time.monotonic() + 180
@@ -412,7 +563,7 @@ def comfy(root: Path, *, cpu: bool = False):
 
 
 def render(graph: dict, root: Path) -> Path:
-    with comfy(root) as child:
+    with comfy(root, refinement="81" in graph) as child:
         submitted = api("/prompt", {"prompt": graph})
         prompt_id = submitted["prompt_id"]
         if submitted.get("node_errors"):
@@ -431,10 +582,8 @@ def render(graph: dict, root: Path) -> Path:
                     raise RuntimeError(
                         f"Comfy failed to render the take at {node.get('node_type')}: {str(node.get('exception_message', ''))[:480]}"
                     )
-                key, extension = (
-                    ("files", ".mov") if graph["71"]["class_type"] in POST else ("images", ".mp4")
-                )
-                movies = result["outputs"].get("71", {}).get(key, [])
+                key, extension = ("files", ".mov") if is_post(graph) else ("images", ".mp4")
+                movies = result["outputs"].get("81" if "81" in graph else "71", {}).get(key, [])
                 if len(movies) != 1 or movies[0].get("type") != "output":
                     raise RuntimeError("The take must deliver exactly one movie.")
                 movie = movies[0]
@@ -452,19 +601,22 @@ def render(graph: dict, root: Path) -> Path:
         raise RuntimeError("Comfy stopped or timed out before delivering the take.")
 
 
-def stream(movie: Path) -> Iterator[dict[str, Any]]:
-    size = movie.stat().st_size
-    digest = hashlib.sha256()
-    with movie.open("rb") as file:
-        for index, chunk in enumerate(iter(lambda: file.read(CHUNK), b"")):
-            digest.update(chunk)
-            yield {
-                "path": movie.name,
-                "chunk": index,
-                "chunks": (size + CHUNK - 1) // CHUNK,
-                "data": base64.b64encode(chunk).decode("ascii"),
-            }
-    yield {"files": [{"path": movie.name, "size": size, "sha256": digest.hexdigest()}]}
+def stream(movie: Path, latent: Path | None = None) -> Iterator[dict[str, Any]]:
+    files = []
+    for path in [movie] if latent is None else [movie, latent]:
+        size = path.stat().st_size
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for index, chunk in enumerate(iter(lambda: file.read(CHUNK), b"")):
+                digest.update(chunk)
+                yield {
+                    "path": path.name,
+                    "chunk": index,
+                    "chunks": (size + CHUNK - 1) // CHUNK,
+                    "data": base64.b64encode(chunk).decode("ascii"),
+                }
+        files.append({"path": path.name, "size": size, "sha256": digest.hexdigest()})
+    yield {"files": files}
 
 
 def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]:
@@ -472,6 +624,9 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
     payload = job["input"]
     graph = payload["graph"]
     required = check_graph(graph, json.loads(GRAPH.read_text()))
+    keep = payload.get("retain_latent", False)
+    if type(keep) is not bool or (keep and (is_post(graph) or "81" in graph)):
+        raise ValueError("Only a new H3 take can retain its original latent.")
     with tempfile.TemporaryDirectory(prefix="take-") as scratch:
         root = Path(scratch)
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -481,6 +636,8 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
                 else None
             )
             stage_inputs(graph, payload.get("assets", {}), root, cache)
+            if "81" in graph:
+                restore_latent(root, graph, payload["parent_sha256"])
             if linked:
                 linked.result()
         staged = time.monotonic()
@@ -495,7 +652,7 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
             }
         movie = render(graph, root)
         rendered = time.monotonic()
-        yield from stream(movie)
+        yield from stream(movie, retain_latent(movie, graph) if keep else None)
         yield {
             "stats": {
                 "stage_s": staged - started,

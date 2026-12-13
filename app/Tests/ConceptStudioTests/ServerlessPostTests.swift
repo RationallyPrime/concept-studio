@@ -219,7 +219,8 @@ struct ServerlessPostTests {
         await #expect(throws: StudioError.self) {
             try await session.submitHubRender(
                 take, project: project, sceneID: "scene", repositories: "user/adapter",
-                token: "first-token", hubTransport: hub, verifiedAccess: true
+                token: "first-token", hubTransport: hub,
+                verifiedAccess: .init(account: session.gpu.runpodKeyFingerprint, route: .fl2va, publication: nil)
             )
         }
         #expect(first != session.gpu.renderTokenKey)
