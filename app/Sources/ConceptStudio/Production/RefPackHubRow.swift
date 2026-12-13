@@ -28,7 +28,7 @@ struct RefPackHubRow: View {
                     publishing = true
                     Task {
                         do {
-                            publishedRepo = try await session.publishRefPacks([asset]).last?.repo
+                            publishedRepo = try await session.publishRefPacks([(asset, pending)]).last?.repo
                         } catch {
                             session.errorMessage = StudioSession.describe(error)
                         }

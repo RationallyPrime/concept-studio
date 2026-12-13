@@ -468,3 +468,61 @@ struct CleanAccountWalkthroughTests {
         return search(root)
     }
 }
+
+extension CleanAccountWalkthroughTests {
+    @Test(arguments: [true, false])
+    func anotherBuildsOriginsCountForUploadConsentAndPreflight(voiceHeld: Bool) async throws {
+        let root = temporaryTestDirectory("c1-serverless-reused")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let (session, project, draft) = try makeLocalRefPackFixture(
+            root: root, preferences: preferences.defaults, secrets: HuggingFaceTestSecrets()
+        )
+        session.gpu.provider = RunPodProvider(key: "rpa_tester", transport: NeverCalledTransport())
+        let earlier = try writeTestRefPackBuild(
+            in: root, slug: "violet", name: "Violet", role: .character,
+            buildID: "v0", includeAudio: voiceHeld, seedByte: 9
+        )
+        let hub = RefPackTestHub()
+        _ = try await RefPackPublishing.publish(
+            [(earlier, RefPackPublishing.pending(earlier))],
+            owner: "artist", client: HubClient(token: "write", transport: hub)
+        )
+        let selected = try #require(try project.resolvedRefPackSelection(for: draft.routes).records.first)
+        #expect(selected.receipt.hubSources == nil)
+        let pending = project.refPacksPendingPublication(for: draft.routes)
+        let sheet = ShotControls(
+            content: ServerlessRenderSheet(
+                session: session, project: project, draft: draft, renderRepos: .constant(""),
+                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _ in }
+            ),
+            size: CGSize(width: 580, height: 680)
+        )
+        defer { sheet.close() }
+        try await sheet.requireText("Render one take")
+        let submit = try #require(sheet.find("Render one take", control: true))
+        #expect(!session.huggingFace.isConnected)
+        #expect(submit.isAccessibilityEnabled?() == voiceHeld)
+        #expect(!containsSubstring("encoded reference pictures", in: sheet.host))
+        if voiceHeld {
+            #expect(pending.isEmpty)
+            #expect(!containsSubstring("Only on this Mac", in: sheet.host))
+            let ready = CleanAccountTransport { request in
+                if request.url?.path == "/api/whoami-v2" {
+                    return HTTPResponse(status: 200, body: Data(#"{"auth":{"accessToken":{"role":"read"}}}"#.utf8))
+                }
+                return HTTPResponse(status: 200, body: Data())
+            }
+            try await session.preflightHubRender(
+                for: .ref2va, hasPendingRefPacks: !pending.isEmpty, repositories: "",
+                token: "hf_read", hubTransport: ready
+            )
+        } else {
+            let voice = try #require(selected.artifact(for: .refpackAudio))
+            #expect(pending.flatMap(\.files).map(\.sha256) == [voice.sha256])
+            let size = ByteCountFormatter.string(fromByteCount: Int64(voice.sizeBytes), countStyle: .file)
+            #expect(containsSubstring("Only on this Mac (\(size)): Violet (audio, \(size))", in: sheet.host))
+        }
+    }
+}

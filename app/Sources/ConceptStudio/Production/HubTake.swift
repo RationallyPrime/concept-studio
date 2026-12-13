@@ -2,13 +2,16 @@ import ConceptCore
 import Foundation
 
 extension TakeRecord {
-    var requiredHubDigests: Set<String> {
+    var requiredRefPackDigests: Set<String> {
         var result = Set<String>()
-        for input in inputs where input.socket != nil {
-            if input.role == "adapter" { result.insert(input.digest) }
+        for input in inputs where input.socket != nil && input.role == "refpack" {
             if let layout = input.bundleLayout { result.formUnion(layout.parts.values.map(\.digest)) }
         }
         return result
+    }
+
+    var requiredHubDigests: Set<String> {
+        requiredRefPackDigests.union(inputs.filter { $0.socket != nil && $0.role == "adapter" }.map(\.digest))
     }
 
     /// Match the staged names in the pod graph. The saved take never contains credentials or inline media.

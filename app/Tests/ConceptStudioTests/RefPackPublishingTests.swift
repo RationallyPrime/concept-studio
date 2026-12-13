@@ -11,7 +11,11 @@ final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
     private var commits = 0
     private var puts = 0
     private var open = false
-    private var readable = true
+    private var readFailure: Int?
+
+    var committed: [String: String] {
+        lock.withLock { files.mapValues(\.oid) }
+    }
 
     var uploads: Int {
         lock.withLock { puts }
@@ -29,12 +33,12 @@ final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
         lock.withLock { open = true }
     }
 
-    func revokeRead() {
-        lock.withLock { readable = false }
+    func revokeRead(status: Int = 403) {
+        lock.withLock { readFailure = status }
     }
 
     func grantRead() {
-        lock.withLock { readable = true }
+        lock.withLock { readFailure = nil }
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -88,7 +92,7 @@ final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
         if path.contains("/revision/") {
             // Only the worker's read token is refused; the signed-in account still sees its repo.
             let worker = request.value(forHTTPHeaderField: "Authorization") == "Bearer read"
-            guard lock.withLock({ readable }) || !worker else { return HTTPResponse(status: 403) }
+            if worker, let status = lock.withLock({ readFailure }) { return HTTPResponse(status: status) }
             return try json(["sha": head, "siblings": held.map {
                 ["rfilename": $0.key, "size": $0.value.size, "lfs": ["sha256": $0.value.oid]]
             }])
@@ -105,8 +109,12 @@ struct RefPackPublishingTests {
         HubClient(token: "write", transport: hub)
     }
 
-    private func publish(_ records: [ReferenceAssetRecord]) async throws -> [HubArtifactOrigin] {
-        try await RefPackPublishing.publish(records, owner: "artist", client: client)
+    private func publish(_ builds: [RefPackPublishing.Upload]) async throws -> [HubArtifactOrigin] {
+        try await RefPackPublishing.publish(builds, owner: "artist", client: client)
+    }
+
+    private func publishFull(_ records: [ReferenceAssetRecord]) async throws -> [HubArtifactOrigin] {
+        try await publish(records.map { ($0, RefPackPublishing.pending($0)) })
     }
 
     /// A person with a voice and an outfit, bound to one five-second shot.
@@ -171,16 +179,71 @@ struct RefPackPublishingTests {
         #expect(hub.uploads == 3 && hub.commitCount == 1 && publications == 1)
     }
 
+    @Test func aMatchingPictureOnAnUnselectedBuildDoesNotPublishItsVoiceOrPath() async throws {
+        let root = temporaryTestDirectory("refpack-selected-build")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, freeze) = try await fitting(at: root)
+        // A later build reuses the suit picture and adds an unrelated private voice.
+        let other = try writeTestRefPackBuild(
+            in: root, slug: "suit", name: "Suit", role: .outfit, buildID: "v2",
+            includeAudio: true, seedByte: 2, latentEdge: 32
+        )
+        var take = try await freeze()
+        let voice = try #require(other.artifact(for: .refpackAudio)?.sha256)
+        let picture = try #require(other.artifact(for: .refpackVisual)?.sha256)
+        #expect(take.requiredHubDigests.contains(picture) && !take.requiredHubDigests.contains(voice))
+        let worker = RenderHub(token: "read", transport: hub)
+        _ = try await worker.pin(&take, in: project, repositories: []) { try await publish($0) }
+        #expect(hub.uploads == 3 && hub.committed.count == 3)
+        #expect(Set(hub.committed.values) == take.requiredHubDigests)
+        #expect(hub.committed["suit/v1.visual.safetensors"] == picture)
+        let unselected = try #require(project.refPackBuilds(slug: "suit").first {
+            $0.buildDirectory.lastPathComponent == "v2"
+        })
+        #expect(unselected.receipt.hubSources == nil)
+
+        // Explicitly publishing the full second build still adds its voice and reuses the picture.
+        let manual = try await publishFull([unselected])
+        #expect(Set(manual.map(\.sha256)) == [picture, voice])
+        #expect(hub.uploads == 4 && hub.committed["suit/v2.audio.safetensors"] == voice)
+    }
+
+    @Test(arguments: [true, false])
+    func onlyThePartMissingFromTheSuppliedRepoIsPublished(pictureHeld: Bool) async throws {
+        let root = temporaryTestDirectory("refpack-partial")
+        let copy = temporaryTestDirectory("refpack-elsewhere")
+        defer { [root, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
+        let (project, freeze) = try await fitting(at: root)
+        let earlier = try writeTestRefPackBuild(
+            in: copy, slug: "ava", name: "Ava", role: .character, buildID: "v0",
+            imageCount: pictureHeld ? 1 : 0, includeAudio: !pictureHeld, seedByte: 1, latentEdge: 32
+        )
+        let held = try #require(try await publishFull([earlier]).first)
+        var take = try await freeze()
+        let missing = take.requiredHubDigests.subtracting([held.sha256])
+        #expect(missing.count == 2)
+        let worker = RenderHub(token: "read", transport: hub)
+        let pins = try await worker.pin(&take, in: project, repositories: ["datasets/\(held.repo)@main"]) { builds in
+            #expect(Set(builds.flatMap(\.files).map(\.sha256)) == missing)
+            return try await publish(builds)
+        }
+        let ava = try #require(project.refPackBuilds(slug: "ava").first)
+        #expect(ava.receipt.hubSources?.count == 1)
+        #expect(ava.publishedOrigin(pictureHeld ? .refpackVisual : .refpackAudio) == nil)
+        #expect(ava.publishedOrigin(pictureHeld ? .refpackAudio : .refpackVisual) != nil)
+        #expect(Set(pins.keys) == take.requiredHubDigests && hub.uploads == 3)
+    }
+
     @Test func aCopiedProjectPinsBytesAlreadyOnTheHubWithoutUploading() async throws {
         let root = temporaryTestDirectory("refpack-publish-original")
         let copy = temporaryTestDirectory("refpack-publish-copy")
         defer { [root, copy].forEach { try? FileManager.default.removeItem(at: $0) } }
         let original = try writeTestRefPackBuild(in: root, slug: "room", name: "Room", role: .location)
-        let published = try await publish([original])
+        let published = try await publishFull([original])
         // The same build in another folder has no recorded origin.
         let moved = try writeTestRefPackBuild(in: copy, slug: "room", name: "Room", role: .location)
         #expect(RefPackPublishing.pending(moved).count == 1)
-        let reused = try await publish([moved])
+        let reused = try await publishFull([moved])
         #expect(reused.map(\.path) == published.map(\.path) && reused.map(\.sha256) == published.map(\.sha256))
         #expect(hub.uploads == 1 && hub.commitCount == 1)
     }
@@ -190,17 +253,18 @@ struct RefPackPublishingTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let built = try writeTestRefPackBuild(in: root, slug: "room", name: "Room", role: .location)
         hub.makePublic()
-        await #expect(throws: StudioError.self) { try await publish([built]) }
+        await #expect(throws: StudioError.self) { try await publishFull([built]) }
         #expect(hub.uploads == 0 && RefPackPublishing.pending(built).count == 1)
     }
 
-    @Test func aSourceTheReadTokenCannotReachStopsBeforeUploadOrRental() async throws {
+    @Test(arguments: [403, 429, 503])
+    func aSourceTheReadTokenCannotReachStopsBeforeUploadOrRental(status: Int) async throws {
         let root = temporaryTestDirectory("refpack-publish-unreadable")
         defer { try? FileManager.default.removeItem(at: root) }
         let (project, freeze) = try await fitting(at: root)
         let frozen = try await freeze()
-        _ = try await publish(["ava", "suit"].compactMap { project.refPackBuilds(slug: $0).first })
-        hub.revokeRead()
+        _ = try await publishFull(["ava", "suit"].compactMap { project.refPackBuilds(slug: $0).first })
+        hub.revokeRead(status: status)
         var take = frozen
         var publications = 0
         do {
@@ -211,19 +275,22 @@ struct RefPackPublishingTests {
             Issue.record("An unreadable source must stop the render.")
         } catch {
             let message = StudioSession.describe(error)
-            #expect(message.contains("cannot read artist/conceptstudio-refpacks"))
+            #expect(message.contains("datasets/artist/conceptstudio-refpacks") && message.contains("HTTP \(status)"))
+            #expect(message.contains("read permission") == (status == 403))
+            #expect(message.contains("Try again.") == (status != 403))
             #expect(message.contains("Nothing was uploaded or rented."))
         }
         #expect(publications == 0 && hub.uploads == 3 && hub.commitCount == 1)
     }
 
-    @Test func aFirstUploadTheWorkerThenCannotReadSaysWhereTheRefPacksWent() async throws {
+    @Test(arguments: [403, 429, 503])
+    func aFirstUploadTheWorkerThenCannotReadSaysWhereTheRefPacksWent(status: Int) async throws {
         let root = temporaryTestDirectory("refpack-publish-denied")
         defer { try? FileManager.default.removeItem(at: root) }
         let (project, freeze) = try await fitting(at: root)
         let worker = RenderHub(token: "read", transport: hub)
         // A fine-grained read token without the new repo: the upload succeeds, the worker is refused.
-        hub.revokeRead()
+        hub.revokeRead(status: status)
         var take = try await freeze()
         do {
             _ = try await worker.pin(&take, in: project, repositories: []) { try await publish($0) }
@@ -232,7 +299,9 @@ struct RefPackPublishingTests {
             let message = StudioSession.describe(error)
             #expect(message.contains("uploaded to your private repo artist/conceptstudio-refpacks"))
             #expect(message.contains("Ava") && message.contains("Suit"))
-            #expect(message.contains("read access") && message.contains("nothing was rented"))
+            #expect(message.contains("HTTP \(status)") && message.contains("nothing was rented"))
+            #expect(message.contains("read access") == (status == 403))
+            #expect(message.contains("Try again.") == (status != 403))
             #expect(!message.contains("Nothing was uploaded"))
         }
         #expect(hub.uploads == 3 && hub.commitCount == 1)

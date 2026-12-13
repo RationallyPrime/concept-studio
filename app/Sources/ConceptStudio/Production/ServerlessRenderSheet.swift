@@ -54,10 +54,6 @@ struct ServerlessRenderSheet: View {
         renderRepos.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var pendingRefPacks: [ReferenceAssetRecord] {
-        draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
-    }
-
     private var variant: H3VideoVariant {
         H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
     }
@@ -66,11 +62,11 @@ struct ServerlessRenderSheet: View {
         session.huggingFace.isConnected && session.huggingFace.username != nil
     }
 
-    private var submitBlockedReason: String? {
+    private func submitBlockedReason(hasPending: Bool) -> String? {
         if !hasRunPod {
             return "Add your RunPod API key in Settings first."
         }
-        if !pendingRefPacks.isEmpty, !canUploadLocalRefPacks, trimmedRepos.isEmpty {
+        if hasPending, !canUploadLocalRefPacks, trimmedRepos.isEmpty {
             if session.huggingFace.isBusy {
                 return "Checking Hugging Face sign-in…"
             }
@@ -84,6 +80,8 @@ struct ServerlessRenderSheet: View {
     }
 
     var body: some View {
+        let pending = draft.map { project.refPacksPendingPublication(for: $0.routes) } ?? []
+        let blocked = submitBlockedReason(hasPending: !pending.isEmpty)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
             Text(
@@ -108,8 +106,8 @@ struct ServerlessRenderSheet: View {
                     + "Local-only RefPacks upload automatically to your private dataset repo before RunPod is charged."
             )
             .fixedSize(horizontal: false, vertical: true)
-            if !pendingRefPacks.isEmpty {
-                localRefPackNotice
+            if !pending.isEmpty {
+                localRefPackNotice(pending)
             }
             if let draft {
                 ForEach(draft.routes) { route in
@@ -137,8 +135,8 @@ struct ServerlessRenderSheet: View {
                 Button("Render one take") {
                     onSubmit(trimmedToken)
                 }
-                .disabled(submitBlockedReason != nil)
-                .help(submitBlockedReason ?? "Starts a paid RunPod Serverless take.")
+                .disabled(blocked != nil)
+                .help(blocked ?? "Starts a paid RunPod Serverless take.")
             }
         }
         .padding(24)
@@ -156,12 +154,12 @@ struct ServerlessRenderSheet: View {
         .onDisappear { readToken = "" }
     }
 
-    private var localRefPackNotice: some View {
-        let pendingFiles = pendingRefPacks.flatMap(RefPackPublishing.pending)
+    private func localRefPackNotice(_ pending: [RefPackPublishing.Upload]) -> some View {
+        let pendingFiles = pending.flatMap(\.files)
         let bytes = pendingFiles.reduce(0) { $0 + $1.bytes }
         let totalSize = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-        let hasVisual = pendingRefPacks.contains { $0.artifact(for: .refpackVisual) != nil }
-        let items = pendingRefPacks.map(Self.describePending).joined(separator: ", ")
+        let hasVisual = pendingFiles.contains { $0.path.hasSuffix(".visual.safetensors") }
+        let items = pending.map(Self.describePending).joined(separator: ", ")
         let visualNote = hasVisual ? " Visual RefPacks carry encoded reference pictures." : ""
         let destination = if canUploadLocalRefPacks, let owner = session.huggingFace.username {
             "Any not already in your repos upload first to your private Hugging Face dataset "
@@ -185,8 +183,8 @@ struct ServerlessRenderSheet: View {
         }
     }
 
-    private static func describePending(_ record: ReferenceAssetRecord) -> String {
-        let files = RefPackPublishing.pending(record)
+    private static func describePending(_ upload: RefPackPublishing.Upload) -> String {
+        let files = upload.files
         let bytes = files.reduce(0) { $0 + $1.bytes }
         let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
         let kinds = files.compactMap { file -> String? in
@@ -195,6 +193,6 @@ struct ServerlessRenderSheet: View {
             return nil
         }
         let summary = kinds.isEmpty ? size : "\(kinds.joined(separator: " + ")), \(size)"
-        return "\(record.name) (\(summary))"
+        return "\(upload.record.name) (\(summary))"
     }
 }
