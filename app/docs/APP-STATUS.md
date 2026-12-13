@@ -18,13 +18,27 @@ or see [published images](../../pod/images/README.md).
 
 - **Shipped on `main`:** Developer ID Sparkle updater plumbing behind `--with-sparkle` (B1),
   direct OTLP/HTTP usage and crash reporting behind the first-launch sheet (B2), offline terms,
-  privacy notice, H3 licence notices and non-guarantee spending disclaimers (B3), serverless
-  RefPack builds with Mac-side media preparation, and one-take serverless H3 rendering with
-  pinned Hub RefPack reuse ([SERVERLESS-RENDER.md](SERVERLESS-RENDER.md)).
-- **Still awaiting live / signed acceptance:** two notarised Developer ID builds for live Sparkle
-  upgrade testing (the latest GitHub Release `v0.7.0` predates `appcast.xml`), B4 live Secure
-  Cloud spending/idle guard checks, a live non-owner clean-account walkthrough, and the second
-  render model (`LTX-2.5`, B5).
+  privacy notice, bundled [third-party licences](../../THIRD-PARTY-LICENSES.md), H3 licence
+  notices, Community Cloud and render idle-limit disclosures and non-guarantee spending
+  disclaimers (B3/C4, #226), clean-account preflight and first-open serverless token fixes
+  (C1, #215), serverless recovery lifecycle tests and navigation race fixes (C2, #224),
+  serverless RefPack builds with Mac-side media preparation, and serverless H3 generation,
+  repair and finishing with pinned Hub RefPack reuse and matched 20-second queue vs pod
+  delivery checks ([SERVERLESS-RENDER.md](SERVERLESS-RENDER.md), #228).
+- **Locally verified (Developer ID app signing & packaging, non-notarised, never launched):**
+  `scripts/tests/test-build-app.sh` and `scripts/tests/test_publish_release.py` (4/4) passed.
+  In addition, two sequential `--with-sparkle` release builds from `29a50e34` (`v0.9`,
+  `202612130345` → `202612130348`) were signed with the Developer ID Application identity
+  (timestamped, hardened runtime) and locally verified for deep strict signatures, all four
+  Sparkle helpers, sandbox and XPC entitlements, and dSYM UUID parity; Sparkle
+  `generate_appcast` EdDSA signing and 1-byte tamper rejection on the 36.1 MB `.zip` update
+  archive were locally verified using an ephemeral fixture key (leaving Keychain unchanged).
+- **Still awaiting live / signed acceptance:** Apple notarisation and live two-DMG Sparkle
+  upgrade testing in a clean macOS user account or VM (needs a stored `notarytool` Keychain
+  profile, owner-created Sparkle EdDSA key, and a private HTTPS test feed; GitHub Release
+  `v0.7.0` predates `appcast.xml`), B4 live Secure Cloud spending/idle guard checks, a live
+  non-owner clean-account walkthrough, owner sign-off on terms/privacy/licence texts, and the
+  second render model (`LTX-2.5`, B5).
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 

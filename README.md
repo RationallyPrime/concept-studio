@@ -68,8 +68,8 @@ open app/dist/ConceptStudio.app
 - [Mapping benchmark](app/docs/MAPPING-BENCHMARK.md) · [Clip caption benchmark](app/docs/CLIP-CAPTION-BENCHMARK.md) · [Engineering](docs/ENGINEERING.md) · [GPU services](pod/README.md)
 - [Captioning contract](app/docs/CORE-SPEC.md) · [Pod contract](pod/docs/POD-SPEC.md) · [Decision log](docs/ADR-LOG.md)
 - [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md)
-- [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Roadmap](ROADMAP.md)
+- [Terms](TERMS.md) · [Privacy](PRIVACY.md) · [Third-party licences](THIRD-PARTY-LICENSES.md) · [Roadmap](ROADMAP.md)
 
 ## Licence
 
-ConceptStudio is [MIT licensed](LICENSE). The Shots workspace is derived from [Blockout](https://github.com/wassermanproductions/blockout) by Sam Wasserman ([wassermanproductions.com](https://wassermanproductions.com)), licensed under Apache-2.0. Model licences and gated-access requirements are listed in the [model table](docs/model-table.md) and shown inside the app before training.
+ConceptStudio is [MIT licensed](LICENSE). Bundled dependency notices are listed in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) and readable offline inside Help → Credits. The Shots workspace is derived from [Blockout](https://github.com/wassermanproductions/blockout) by Sam Wasserman ([wassermanproductions.com](https://wassermanproductions.com)), licensed under Apache-2.0. Model licences and gated-access requirements are listed in the [model table](docs/model-table.md) and shown inside the app before training.
