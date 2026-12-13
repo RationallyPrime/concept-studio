@@ -92,8 +92,22 @@ on a fresh account remains unmeasured.
 - **Still awaiting live / signed acceptance:** Apple notarisation and live two-DMG Sparkle
   upgrade testing in a clean macOS user account or VM (needs a stored `notarytool` Keychain
   profile, owner-created Sparkle EdDSA key, and a private HTTPS test feed; GitHub Release
-  `v0.7.0` predates `appcast.xml`), B4 live Secure Cloud spending/idle guard checks, a live
+  `v0.7.0` predates `appcast.xml`), the remaining [spending guard checks](#secure-cloud-spending-guard), a live
   non-owner clean-account walkthrough, and owner sign-off on terms, privacy, licences and release.
+
+### Secure Cloud spending guard
+
+On 13 December 2026 a Secure Cloud training pod stopped itself at an already reached cap.
+After the Mac verified all 57 files from two synthetic runs, a test client armed the AI Toolkit
+agent (`eabce272`, captioning image) with the cap equal to estimated spend so far. The agent
+used its pod-scoped credential, rejected a service-start probe with `409 watchdog_triggered`
+and reported `budget_cap_reached`. RunPod independently showed `EXITED` more than 13 minutes
+before the backup timer. The test client issued no stop request.
+
+This checks an immediate stop after delivery. The [beta checks](BETA-PLAN.md#b4--guard-checks-in-the-gpu-acceptance-session-s)
+still require crossing a future cap, idle shutdown and recovery after app quit, network loss
+or sleep, discovery of an untracked rental and an idle extension. Both the training and
+production images need those checks. On Community Cloud the Mac must stay available to stop the rental.
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 
@@ -316,11 +330,10 @@ against `candidate-v0.6.0-c2`):**
     `com.apple.security.app-sandbox` and `com.apple.security.personal-information.photos-library`
     confirmed embedded.
 
-**Live evidence boundary:** These are automated source, wire-contract and signed-bundle checks, not
-live GPU or desktop walkthrough proof. Live Secure Cloud pod self-stop awaits rebuilding/publishing
-pod images with the updated `podagent` and running a bounded GPU check; live `PHPhotoLibrary`
-permission prompts, iCloud asset downloads and desktop interaction await a desktop walkthrough on
-the signed build.
+**Evidence at v0.6.0.** These were automated source, wire-contract and signed-bundle checks.
+See the [later live spending guard result](#secure-cloud-spending-guard). Live `PHPhotoLibrary`
+permission prompts, iCloud asset downloads and desktop interaction still await a walkthrough
+on the signed build.
 
 ## Trainer choice, portable comparisons and full-size media, 2026-10-25
 
