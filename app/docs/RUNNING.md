@@ -96,10 +96,13 @@ manual account key. A single OpenRouter, Vercel AI Gateway or Pydantic AI Gatewa
 access to its model catalog. Direct providers are available too. Add your RunPod API key in
 the publishing and training section.
 
-Choose **Sign in with Hugging Face** in Accounts & settings, Publish or Training. Your browser
+Choose **Sign in with Hugging Face** in Accounts & settings, Publish, Cloud GPU or Training. Your browser
 asks permission to read your public profile, create and update repositories, and download gated
 models you already have access to. The connection stays in Keychain; projects contain no
-credentials. Gate approval and model licences still belong to your Hugging Face account.
+credentials. Gate approval and model licences still belong to your Hugging Face account. The default
+training model (**FLUX.1-dev**, `black-forest-labs/FLUX.1-dev`) is gated on Hugging Face; accept its
+licence on the model page before renting a GPU, or select an ungated model to train without a Hugging
+Face account.
 
 A pasted Hugging Face write token remains available under **Advanced user → Advanced: paste a
 Hugging Face token**. Saving one explicitly switches the connection to that token. A browser

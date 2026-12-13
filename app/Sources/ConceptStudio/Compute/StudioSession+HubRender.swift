@@ -23,24 +23,70 @@ extension GPUWorkspace {
 }
 
 extension StudioSession {
-    func submitHubRender(
-        _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
-        post: ServerlessPost.Approval? = nil
-    ) async throws {
-        let jobs = compute.jobs
-        guard !demoMode, let provider = gpu.provider as? RunPodProvider, !gpu.hasRunningPod,
-              !compute.rental.mayBeBilling,
-              !jobs.records.contains(where: { $0.state == .waiting || $0.state.occupiesGPU })
+    private func requireServerlessComputeReady() throws -> RunPodProvider {
+        guard !demoMode else {
+            throw StudioError.message("Close the demo project before rendering on RunPod Serverless.")
+        }
+        guard let provider = gpu.provider as? RunPodProvider else {
+            throw StudioError.message("Add your RunPod API key in Settings to render on RunPod Serverless.")
+        }
+        guard !gpu.hasRunningPod, !compute.rental.mayBeBilling,
+              !compute.jobs.records.contains(where: { $0.state == .waiting || $0.state.occupiesGPU })
         else {
             throw StudioError.message("Finish the current Compute queue and stop any rental before using serverless.")
+        }
+        return provider
+    }
+
+    /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
+    /// eligibility before freezing a take or calling prompt writers.
+    func preflightHubRender(
+        for route: H3VideoVariant,
+        hasPendingRefPacks: Bool,
+        repositories: String,
+        token: String,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
+    ) async throws {
+        _ = try requireServerlessComputeReady()
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw StudioError.message("Paste a Hugging Face read token first.")
+        }
+        let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
+        if hasPendingRefPacks, repos.isEmpty {
+            // Only Settings loads saved sign-in at launch; load lazily before blocking local RefPacks.
+            if !demoMode, !huggingFace.isConnected { await huggingFace.load() }
+            if !huggingFace.isConnected || huggingFace.username == nil {
+                throw StudioError.message(
+                    "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
+                        + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
+                )
+            }
+        }
+        message = "Checking Hugging Face access…"
+        try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
+    }
+
+    func submitHubRender(
+        _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
+        hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
+        verifiedAccess: Bool = false, post: ServerlessPost.Approval? = nil
+    ) async throws {
+        let jobs = compute.jobs
+        let provider = try requireServerlessComputeReady()
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else {
+            throw StudioError.message("Paste a Hugging Face read token first.")
         }
         var take = original
         let route = try take.serverlessVariant
         let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
-        let hub = RenderHub(token: token, transport: URLSessionTransport(timeout: 30))
-        message = "Checking Hugging Face access and frozen files…"
-        try await hub.checkAccess(route)
+        let hub = RenderHub(token: trimmedToken, transport: hubTransport)
+        if !verifiedAccess {
+            message = "Checking Hugging Face access and frozen files…"
+            try await hub.checkAccess(route)
+        }
         let rate = try await runpod.renderRate()
         let budget = rate * H3VideoVariant.timeout / 3600
         guard gpu.runpodKeyFingerprint == account, compute.rental.spendingLimit >= budget else {
@@ -52,8 +98,8 @@ extension StudioSession {
         )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
-        try keyStore.save(token, account: gpu.renderTokenKey)
-        try await provider.storeSecret(name: H3VideoVariant.secret, value: token)
+        try keyStore.save(trimmedToken, account: gpu.renderTokenKey)
+        try await provider.storeSecret(name: H3VideoVariant.secret, value: trimmedToken)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
         let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: H3VideoVariant.renderImage)
         guard gpu.runpodKeyFingerprint == account else { throw StudioError.message("The RunPod account changed.") }
