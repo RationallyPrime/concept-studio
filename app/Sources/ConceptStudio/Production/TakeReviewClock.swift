@@ -6,8 +6,10 @@ struct TakeReviewTiming {
     let shotStart: CMTime
     let timeline: VideoTimeline
 
+    private var matchesShotClock = false
     private var shotEnd: CMTime {
-        shotStart + timeline.end - timeline.times[0]
+        if matchesShotClock { return shotStart + Self.shotTime(timeline.times.count) }
+        return shotStart + timeline.end - timeline.times[0]
     }
 
     var endFrameExclusive: Int {
@@ -17,6 +19,13 @@ struct TakeReviewTiming {
     func sourceTime(at frame: Int) -> CMTime? {
         let shotTime = Self.shotTime(frame)
         guard shotTime >= shotStart, shotTime < shotEnd else { return nil }
+        if matchesShotClock {
+            // A source PTS rounded up to milliseconds can fall just after the ideal
+            // shot tick. Seeking to that tick would show the preceding sample.
+            let offset = shotTime - shotStart
+            let index = offset.convertScale(Int32(FrameGrid.fps), method: .roundTowardZero)
+            if index == offset { return timeline.times[Int(index.value)] }
+        }
         return timeline.times[0] + shotTime - shotStart
     }
 
@@ -52,6 +61,9 @@ struct TakeReviewTiming {
             end: CMTime(seconds: first + media.durationSeconds, preferredTimescale: scale)
         )
         self.init(shotStart: CMTime(seconds: media.startSeconds, preferredTimescale: scale), timeline: timeline)
+        // A millisecond-rounded track end can spill into a phantom frame. Keep the measured
+        // timeline for editing, but mark only real frames on a verified shot clock.
+        matchesShotClock = media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: first)
     }
 }
 
@@ -84,6 +96,30 @@ final class TakeReviewClock {
             player.isMuted = true
             player.actionAtItemEnd = .pause
             player.currentItem?.forwardPlaybackEndTime = timing.timeline.end
+        }
+
+        @MainActor var ready: Bool {
+            player.status == .readyToPlay && player.currentItem?.status == .readyToPlay
+        }
+
+        /// A seek can complete while AVPlayer is still loading. Scheduling a host-time
+        /// start in that state raises an Objective-C exception.
+        @MainActor func waitUntilReady() async -> Bool {
+            guard let item = player.currentItem else { return false }
+            if ready { return true }
+            let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let playerStatus = player.observe(\.status, options: [.initial, .new]) { _, _ in signal.yield(()) }
+            let itemStatus = item.observe(\.status, options: [.new]) { _, _ in signal.yield(()) }
+            defer {
+                playerStatus.invalidate()
+                itemStatus.invalidate()
+            }
+            for await _ in changes {
+                guard !Task.isCancelled, player.currentItem === item,
+                      player.status != .failed, item.status != .failed else { return false }
+                if ready { return true }
+            }
+            return false
         }
     }
 
@@ -213,11 +249,16 @@ final class TakeReviewClock {
         movement = Task { [weak self] in
             guard let self, revision == generation else { return }
             for reel in reels {
+                let ready = await reel.waitUntilReady()
+                guard revision == generation else { return }
+                guard ready else { pause(); return }
                 let time = reel.timing.sourceTime(at: startFrame) ?? reel.timing.timeline.times[0]
                 let completed = await reel.player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
                 guard revision == generation else { return }
                 guard completed else { pause(); return }
             }
+            // A previously sought reel can fail while the other is loading.
+            guard !reels.contains(where: { !$0.ready }) else { pause(); return }
             listen(to: audible)
             // Delay by one shot frame so both scheduled starts reach the media server before the shared deadline.
             let clock = CMClockGetHostTimeClock()
