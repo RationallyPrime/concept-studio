@@ -6,7 +6,11 @@ struct TakeReviewTiming {
     let shotStart: CMTime
     let timeline: VideoTimeline
 
-    private var shotEnd: CMTime
+    private var matchesShotClock = false
+    private var shotEnd: CMTime {
+        if matchesShotClock { return shotStart + Self.shotTime(timeline.times.count) }
+        return shotStart + timeline.end - timeline.times[0]
+    }
 
     var endFrameExclusive: Int {
         Int(shotEnd.convertScale(Int32(FrameGrid.fps), method: .roundTowardPositiveInfinity).value)
@@ -15,6 +19,13 @@ struct TakeReviewTiming {
     func sourceTime(at frame: Int) -> CMTime? {
         let shotTime = Self.shotTime(frame)
         guard shotTime >= shotStart, shotTime < shotEnd else { return nil }
+        if matchesShotClock {
+            // A source PTS rounded up to milliseconds can fall just after the ideal
+            // shot tick. Seeking to that tick would show the preceding sample.
+            let offset = shotTime - shotStart
+            let index = offset.convertScale(Int32(FrameGrid.fps), method: .roundTowardZero)
+            if index == offset { return timeline.times[Int(index.value)] }
+        }
         return timeline.times[0] + shotTime - shotStart
     }
 
@@ -39,7 +50,6 @@ struct TakeReviewTiming {
               let last = timeline.times.last, timeline.end > last else { return nil }
         self.shotStart = shotStart
         self.timeline = timeline
-        shotEnd = shotStart + timeline.end - first
     }
 
     init?(media: TakeMedia) {
@@ -53,9 +63,7 @@ struct TakeReviewTiming {
         self.init(shotStart: CMTime(seconds: media.startSeconds, preferredTimescale: scale), timeline: timeline)
         // A millisecond-rounded track end can spill into a phantom frame. Keep the measured
         // timeline for editing, but mark only real frames on a verified shot clock.
-        if media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: first) {
-            shotEnd = shotStart + Self.shotTime(media.frameCount)
-        }
+        matchesShotClock = media.matchesClock(count: media.frameCount, fps: FrameGrid.fps, startingAt: first)
     }
 }
 

@@ -214,6 +214,22 @@ struct TakeReviewTests {
         #expect(clock.marked == 0 ..< 175)
     }
 
+    @Test func roundedSampleTimesReachEveryFrameIncludingTheLast() throws {
+        var media = TakeMedia(
+            startSeconds: 0, frameCount: 158, frameRateNumerator: 158_000, frameRateDenominator: 6584,
+            durationSeconds: 6.584, presentationTimes: (0 ..< 158).map { (Double($0) * 1000 / 24).rounded() / 1000 },
+            width: 672, height: 384, audioTracks: 0
+        )
+        let timing = try #require(TakeReviewTiming(media: media))
+        #expect(timing.endFrameExclusive == 158)
+        #expect(timing.sourceTime(at: 157) == CMTime(value: 6542, timescale: 1000))
+        #expect(timing.sourceTime(at: 158) == nil)
+        #expect((0 ..< 158).compactMap(timing.presentationTime(at:)) == timing.timeline.times)
+        media.startSeconds = 1.0 / 48
+        let shifted = try #require(TakeReviewTiming(media: media))
+        #expect(shifted.sourceTime(at: 1) == CMTime(value: 1, timescale: 48))
+    }
+
     @Test func mapsIrregularPresentationTimesAndNonzeroMovieOffset() throws {
         let timeline = VideoTimeline(
             times: [96, 98, 99, 102].map(TakeReviewTiming.shotTime), end: TakeReviewTiming.shotTime(104)
