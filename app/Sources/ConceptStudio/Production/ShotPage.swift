@@ -138,6 +138,7 @@ struct ShotPage: View {
                 draft: draft,
                 renderRepos: $renderRepos,
                 initialReadToken: presentation.initialToken,
+                initialAccount: presentation.account,
                 onCancel: { serverlessPresentation = nil },
                 onSubmit: { token, retainLatent in
                     serverlessPresentation = nil
@@ -453,21 +454,22 @@ extension ShotPage {
 
     private func enqueue(serverlessToken: String?, retainLatent: Bool = false) {
         guard canRender, let draft, session.flushShots() else { return }
+        let account = session.gpu.runpodKeyFingerprint
         session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
             do {
-                let preflightVariant: H3VideoVariant?
+                let access: StudioSession.HubRenderAccess?
                 if let serverlessToken {
+                    try session.requireServerlessAccount(account)
                     let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
                     let hasPending = !project.refPacksPendingPublication(for: draft.routes).isEmpty
-                    try await session.preflightHubRender(
+                    access = try await session.preflightHubRender(
                         for: variant,
                         hasPendingRefPacks: hasPending,
                         repositories: renderRepos,
                         token: serverlessToken
                     )
-                    preflightVariant = variant
                 } else {
-                    preflightVariant = nil
+                    access = nil
                 }
                 let estimate = ShotRenderEstimate.current(
                     takes: takes,
@@ -488,10 +490,9 @@ extension ShotPage {
                 )
                 if let serverlessToken {
                     frozen.execution.retainLatent = retainLatent
-                    let verified = (try? H3VideoVariant(graph: frozen.request.graph)) == preflightVariant
                     try await session.submitHubRender(
                         frozen, project: project, sceneID: scene.id, repositories: renderRepos, token: serverlessToken,
-                        verifiedAccess: verified
+                        verifiedAccess: access
                     )
                     return
                 }

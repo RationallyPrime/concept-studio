@@ -45,16 +45,19 @@ extension StudioSession {
         return provider
     }
 
+    typealias HubRenderAccess = (account: String, route: H3VideoVariant)
+
     /// Checks RunPod readiness, Hugging Face read-token permissions, and local RefPack upload
     /// eligibility before freezing a take or calling prompt writers.
-    func preflightHubRender(
+    @discardableResult func preflightHubRender(
         for route: H3VideoVariant,
         hasPendingRefPacks: Bool,
         repositories: String,
         token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30)
-    ) async throws {
+    ) async throws -> HubRenderAccess {
         _ = try requireServerlessComputeReady()
+        let account = gpu.runpodKeyFingerprint
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw StudioError.message("Paste a Hugging Face read token first.")
@@ -70,8 +73,11 @@ extension StudioSession {
                 )
             }
         }
+        try requireServerlessAccount(account)
         message = "Checking Hugging Face access…"
         try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
+        try requireServerlessAccount(account)
+        return (account, route)
     }
 
     func requireServerlessAccount(_ account: String) throws {
@@ -83,8 +89,9 @@ extension StudioSession {
     func submitHubRender(
         _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        verifiedAccess: Bool = false, post: ServerlessPost.Approval? = nil
+        verifiedAccess: HubRenderAccess? = nil, post: ServerlessPost.Approval? = nil
     ) async throws {
+        if let verifiedAccess { try requireServerlessAccount(verifiedAccess.account) }
         try H3CockpitGraph.checkStockSampling(in: original.request.graph)
         let route = try original.serverlessVariant
         let jobs = compute.jobs
@@ -97,7 +104,7 @@ extension StudioSession {
         let runpod = RunPodServerless(key: provider.key, transport: provider.transport, render: route)
         let account = gpu.runpodKeyFingerprint
         let hub = RenderHub(token: trimmedToken, transport: hubTransport)
-        if !verifiedAccess {
+        if verifiedAccess?.route != route {
             message = "Checking Hugging Face access and frozen files…"
             try await hub.checkAccess(route)
         }

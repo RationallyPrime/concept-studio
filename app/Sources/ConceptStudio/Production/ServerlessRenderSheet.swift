@@ -4,14 +4,18 @@ import SwiftUI
 
 struct ServerlessRenderPresentation: Identifiable {
     let id = UUID()
+    let account: String
     let initialToken: String
 
     @MainActor static func open(session: StudioSession) -> Self {
         if session.gpu.provider == nil { session.configureGPU() }
-        let saved = session.gpu.provider is RunPodProvider
+        return Self(account: session.gpu.runpodKeyFingerprint, initialToken: savedToken(in: session))
+    }
+
+    @MainActor static func savedToken(in session: StudioSession) -> String {
+        session.gpu.provider is RunPodProvider
             ? (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
             : ""
-        return Self(initialToken: saved)
     }
 }
 
@@ -20,6 +24,7 @@ struct ServerlessRenderSheet: View {
     let project: ProductionProject
     let draft: ShotPlan?
     @Binding var renderRepos: String
+    @State private var tokenAccount: String
     @State private var readToken: String
     @State private var retainLatent = false
     let onCancel: () -> Void
@@ -31,6 +36,7 @@ struct ServerlessRenderSheet: View {
         draft: ShotPlan?,
         renderRepos: Binding<String>,
         initialReadToken: String,
+        initialAccount: String? = nil,
         onCancel: @escaping () -> Void,
         onSubmit: @escaping (String, Bool) -> Void
     ) {
@@ -38,6 +44,7 @@ struct ServerlessRenderSheet: View {
         self.project = project
         self.draft = draft
         _renderRepos = renderRepos
+        _tokenAccount = State(initialValue: initialAccount ?? session.gpu.runpodKeyFingerprint)
         _readToken = State(initialValue: initialReadToken)
         self.onCancel = onCancel
         self.onSubmit = onSubmit
@@ -48,7 +55,8 @@ struct ServerlessRenderSheet: View {
     }
 
     private var trimmedToken: String {
-        readToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard tokenAccount == session.gpu.runpodKeyFingerprint else { return "" }
+        return readToken.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var trimmedRepos: String {
@@ -139,6 +147,7 @@ struct ServerlessRenderSheet: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
+                    guard !trimmedToken.isEmpty else { return }
                     onSubmit(trimmedToken, retainLatent)
                 }
                 .disabled(blocked != nil)
@@ -152,10 +161,10 @@ struct ServerlessRenderSheet: View {
                 await session.huggingFace.load()
             }
         }
-        .onChange(of: session.gpu.hasProvider) { _, hasProvider in
-            if hasProvider, readToken.isEmpty, session.gpu.provider is RunPodProvider {
-                readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
-            }
+        .onChange(of: session.gpu.runpodKeyFingerprint, initial: true) { _, account in
+            guard account != tokenAccount else { return }
+            readToken = ServerlessRenderPresentation.savedToken(in: session)
+            tokenAccount = account
         }
         .onDisappear { readToken = "" }
     }
