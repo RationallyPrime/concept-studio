@@ -109,7 +109,9 @@ enum PicturePurpose {
                 ),
                 (
                     "Three-quarter",
-                    person + "Make a three-quarter portrait, head and shoulders, eyes toward the camera."
+                    person + "Head-and-shoulders portrait. Turn the face 45 degrees toward the right of the frame. "
+                        + "The nose points right, the far cheek looks narrower and both eyes are visible. "
+                        + "Look in the direction the nose points."
                 ),
                 white,
             ]
