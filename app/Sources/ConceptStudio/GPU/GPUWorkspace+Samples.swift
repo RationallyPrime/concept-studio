@@ -17,9 +17,30 @@ extension GPUWorkspace {
     var sampleOverhead: String {
         let total = trainerSteps(items: datasetItemCount)
         let pictures = SampleGridPlan.pictures(steps: total, every: checkpointInterval(steps: total), trainer: trainer)
-        return "Adds \(pictures) pictures, including \(SampleGridPlan.columns.count) before training. "
-            + "Training pauses while the cloud GPU draws them. That time is billed. "
-            + "We have no timing measurement for this model yet."
+        guard pictures > 0, pictures < Int.max else {
+            return "Check the training length and checkpoint interval to estimate sample pictures."
+        }
+        let columns = SampleGridPlan.columns.count
+        let count = "Adds \(pictures) pictures, including \(columns) before training. "
+        guard matchesTimedFitting else {
+            return count + "Drawing them adds billed GPU time. No time estimate for this configuration."
+        }
+        // Matched samples on/off after dataset caching (APP-STATUS.md). The first row includes
+        // preparation that doesn't recur. Each later row includes the pause around drawing.
+        let seconds = 46 + 19 * Double(pictures / columns - 1)
+        let minutes = (seconds / 60).formatted(.number.precision(.fractionLength(0 ... 1)))
+        let cost = regularizationHourlyRate.map { " (\(StudioMoney.format(seconds * $0 / 3600)))" } ?? ""
+        return count + "Allow about \(minutes) min of extra GPU time\(cost) for samples, based on one short "
+            + "1024 px fitting. Training, model setup and storage are separate."
+    }
+
+    private var matchesTimedFitting: Bool {
+        guard drawsSamples, fittingDigest != nil, fittingTrainingIssue == nil, repeatSourceRunID.isEmpty,
+              rank == 16, alpha == 16, trainingResolutions == [768, 1024], accumulation == 1, !guidanceLoss,
+              triggerList.count == 1, !triggerWords.contains("--") else { return false }
+        let card = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+        if hasRunningPod { return pod?.gpu.count == 1 && pod?.gpu.id == card }
+        return gpuCount == 1 && availableOffers.contains { $0.id == selectedGPU && $0.gpuID == card }
     }
 
     var currentSampleSource: SampleGrid.Source? {
