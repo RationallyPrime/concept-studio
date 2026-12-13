@@ -45,6 +45,22 @@ struct ShotReveal {
         return nil
     }
 
+    /// A walk can end with a stand at the same spot a fraction of a second later.
+    /// Borrow only from a final hold. A later mark can cut an intermediate hold short.
+    private static func delayEntrance(
+        _ marks: [ActorMark], arrival index: Int, by delay: Double, end: Double
+    ) -> [ActorMark]? {
+        guard delay > 0, index + 2 == marks.count else { return nil }
+        var start = marks[index - 1], arrival = marks[index], stop = marks[index + 1]
+        guard arrival.position == stop.position, stop.via.isEmpty, stop.gait == .stand,
+              stop.hold >= delay, stop.time + delay < end else { return nil }
+        start.hold += delay
+        arrival.time += delay
+        stop.time += delay
+        stop.hold -= delay
+        return [stop, arrival, start]
+    }
+
     @MainActor static func rehearse(
         scene: PrevisScene, shot: Shot, actorID: EntityID, catalog: ContentCatalog, edit: SceneEdit, plan: ShotPlan
     ) async throws -> Self {
@@ -74,21 +90,27 @@ struct ShotReveal {
             let times = camera ? shot.camera.marks.map(\.time) : marks.map(\.time)
             guard let index = times.firstIndex(where: { $0 >= time }), index > 0 else { continue }
             let before = times[index - 1] + (camera ? shot.camera.marks[index - 1].hold : marks[index - 1].hold)
-            let after = index + 1 < times.count ? times[index + 1] : FrameGrid.time(ofFrame: shot.frameCount)
+            let end = FrameGrid.time(ofFrame: shot.frameCount)
+            let after = index + 1 < times.count ? times[index + 1] : end
             let hold = camera ? shot.camera.marks[index].hold : marks[index].hold
             for offset in steps.flatMap({ [-$0, $0] }) {
-                let arrival = times[index] + Double(offset) / Double(FrameGrid.fps)
-                guard arrival > before, arrival < after,
-                      index + 1 == times.count || arrival + hold < after else { continue }
+                let delay = Double(offset) / Double(FrameGrid.fps)
+                let arrival = times[index] + delay
+                guard arrival > before, arrival < end else { continue }
                 let trial = ShotsStore(catalog: catalog, document: copy.document, saveURL: nil)
-                if camera {
-                    var mark = shot.camera.marks[index]
-                    mark.time = arrival
-                    try trial.perform(.updateCameraMark(shot.id, mark))
+                if !camera, let entrance = delayEntrance(marks, arrival: index, by: delay, end: end) {
+                    try trial.perform(entrance.map { .updateActorMark(shot.id, actorID, $0) })
                 } else {
-                    var mark = marks[index]
-                    mark.time = arrival
-                    try trial.perform(.updateActorMark(shot.id, actorID, mark))
+                    guard index + 1 == times.count || arrival + hold < after else { continue }
+                    if camera {
+                        var mark = shot.camera.marks[index]
+                        mark.time = arrival
+                        try trial.perform(.updateCameraMark(shot.id, mark))
+                    } else {
+                        var mark = marks[index]
+                        mark.time = arrival
+                        try trial.perform(.updateActorMark(shot.id, actorID, mark))
+                    }
                 }
                 guard let changed = trial.currentScene, let take = changed.shots.first(where: { $0.id == shot.id }),
                       let first = try await reveal(changed, shot: take, actorID: actorID, catalog: catalog),

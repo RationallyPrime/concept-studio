@@ -74,6 +74,12 @@ extension StudioSession {
         try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
     }
 
+    func requireServerlessAccount(_ account: String) throws {
+        guard gpu.runpodKeyFingerprint == account else {
+            throw StudioError.message("The RunPod account changed. Review the operation again.")
+        }
+    }
+
     func submitHubRender(
         _ original: TakeRecord, project: ProductionProject, sceneID: String, repositories: String, token: String,
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
@@ -106,11 +112,14 @@ extension StudioSession {
         )
         _ = try runpod.submission(payload)
         try Task.checkCancellation()
+        // Both the saved token and the remembered queue are scoped to the current account.
+        try requireServerlessAccount(account)
         try keyStore.save(trimmedToken, account: gpu.renderTokenKey)
         try await provider.storeSecret(name: H3VideoVariant.secret, value: trimmedToken)
+        try requireServerlessAccount(account)
         message = "Preparing the \(route.rawValue.uppercased()) queue…"
         let endpoint = try await runpod.ensureEndpoint(gpu.renderEndpoint(route), image: H3VideoVariant.renderImage)
-        guard gpu.runpodKeyFingerprint == account else { throw StudioError.message("The RunPod account changed.") }
+        try requireServerlessAccount(account)
         try gpu.preferences.set(JSONEncoder().encode(endpoint), forKey: gpu.renderEndpointKey(route))
         try await runpod.verifyRenderEndpoint(endpoint, route: route)
         try Task.checkCancellation()
@@ -126,12 +135,8 @@ extension StudioSession {
         }
         if let post {
             try post.verify(
-                original,
-                owner: huggingFace.username,
-                account: account,
-                rate: rate,
-                project: project,
-                sceneID: sceneID
+                original, owner: huggingFace.username, account: account,
+                rate: rate, project: project, sceneID: sceneID
             )
         }
         try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: budget)

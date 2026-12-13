@@ -62,6 +62,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(route.environment["HF_TOKEN"]?.stringValue == PodSecrets.reference(H3VideoVariant.secret))
         let input = try #require(requests[1].body?["variables"]?.objectValue?["input"]?.objectValue)
         #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
+        #expect(input["idleTimeout"] == .int(5))
         #expect(input["gpuIds"] == .string("BLACKWELL_96"))
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
         #expect(input["executionTimeoutMs"] == .int(900_000))
@@ -255,6 +256,7 @@ private actor RunPodWire: HTTPTransport {
         let input = try #require(requests[1].body?["variables"]?.objectValue?["input"]?.objectValue)
         #expect(input["templateId"] == .string("tpl1"))
         #expect(input["workersMin"] == .int(0) && input["workersMax"] == .int(1))
+        #expect(input["idleTimeout"] == .int(5) && input["executionTimeoutMs"] == .int(600_000))
         #expect(input["modelReferences"] ==
             .array(
                 [.string(

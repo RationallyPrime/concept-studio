@@ -298,7 +298,9 @@ struct RefPackMediaPrepTests {
         session.gpu.provider = RunPodProvider(key: "rp_test_key_for_ui", transport: OfflineTestTransport())
         #expect(session.gpu.refPackBuildUsesServerless)
         #expect(session.gpu.refPackBuildActionTitle == "Build RefPack")
-        #expect(session.gpu.refPackBuildSummary?.contains("Runpod serverless") == true)
+        let charges = try #require(session.gpu.refPackBuildSummary)
+        #expect(charges.contains("RunPod Serverless") && charges.contains("startup"))
+        #expect(charges.contains("idle time") && charges.contains("storage"))
 
         var production = try ProductionProject.create(at: root)
         let asset = production.newAsset(name: "Xaden", role: .character)
@@ -310,9 +312,7 @@ struct RefPackMediaPrepTests {
             size: CGSize(width: 650, height: 590)
         )
         defer { editorControls.close() }
-        try await editorControls.requireText(
-            "Builds on Runpod serverless — no pod rental, billed only while encoding."
-        )
+        try await editorControls.requireText(charges)
 
         let saved = RunPodServerless.Endpoint(
             endpointID: "ep_test_123", templateID: "tpl_test_456", image: "ghcr.io/test/refpack:v1"
@@ -328,6 +328,7 @@ struct RefPackMediaPrepTests {
         )
         defer { endpointControls.close() }
         try await endpointControls.requireText("ep_test_123")
+        try await endpointControls.requireText("GPU charges stop when the endpoint scales down to zero workers.")
         try await endpointControls.requireText("Remove build endpoint")
     }
 
