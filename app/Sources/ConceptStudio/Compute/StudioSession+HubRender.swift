@@ -229,7 +229,9 @@ extension StudioSession {
         let (endpoint, job) = try savedHubJob(take)
         let output = try project.attemptFolder(take, sceneID: sceneID).appendingPathComponent("outputs")
         var pages = try ServerlessMovie(output: output)
-        try await pages.recoverManifest(for: take.serverlessFileExtension)
+        try await pages.recoverManifest(
+            for: take.serverlessFileExtension, retainLatent: take.execution.retainLatent == true
+        )
         let client: RunPodServerless?
         if pages.drained {
             client = nil
@@ -261,7 +263,7 @@ extension StudioSession {
                     }
                 }
             }
-            take.outputs = try await [pages.collect(original, in: project, output: output)]
+            take.outputs = try await pages.collect(original, in: project, output: output)
             if let rate = take.cost.approvedHourlyRate,
                let status = try? await client?.status(of: job, on: endpoint),
                let milliseconds = status.executionMilliseconds {

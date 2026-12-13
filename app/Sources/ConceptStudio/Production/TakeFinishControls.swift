@@ -54,6 +54,12 @@ struct TakeFinishControls: View {
         }
         .disabled(readOnly || media == nil || submitting)
 
+        if !readOnly, let take, take.completedMovie != nil, take.outputs.contains(where: { $0.role == .latent }) {
+            ServerlessPostButton(session: session, project: project, sceneID: sceneID, freeze: {
+                try project.freezeRefinement(sceneID: sceneID, shotID: take.shotID, takeID: take.id)
+            }, title: "Review H3 latent refinement…")
+                .disabled(submitting || pending)
+        }
         let quote = ProductionOperationQuote(rental: session.compute.rental)
         Button {
             presentedQuote = quote

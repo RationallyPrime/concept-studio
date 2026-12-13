@@ -10,6 +10,8 @@ struct ServerlessPost: Equatable {
     }
 
     let takeID: UUID
+    let inputs: [TakeInput]
+    let retainedPins: [String: RenderHubFile]
     let media: [Media]
     let destination: RepoID?
 
@@ -17,7 +19,22 @@ struct ServerlessPost: Equatable {
         guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
-        var rows = try take.inputs.map { input -> Media in
+        inputs = take.inputs
+        retainedPins = take.isRefinement ? take.execution.hubFiles ?? [:] : [:]
+        var local = inputs
+        var reserved = JSONValue.object(take.request.graph).pythonDumpsData().count
+        if take.isRefinement {
+            local = inputs.filter { $0.role != "refpack" && $0.role != "adapter" }
+            guard local.count == 1, local.first?.role == "latent", take.refinementSourceDigest != nil,
+                  Set(retainedPins.keys) == take.requiredHubDigests else {
+                throw StudioError.message("Restore the original take’s saved latent and pinned Hub files.")
+            }
+            // A bundle layout can be larger than the remaining inline budget.
+            var copy = take
+            let request = try copy.stageHubInputs(files: retainedPins) { ($0.digest + ".h3latent", .null) }
+            reserved = JSONValue.object(request).pythonDumpsData().count
+        }
+        var rows = try local.map { input -> Media in
             guard let socket = input.socket, H3CockpitGraph.value(at: socket, in: take.request.graph) != nil,
                   let url = ReferenceAssetPaths.confinedURL(relativePath: input.retainedPath, in: project.directory),
                   let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
@@ -29,6 +46,7 @@ struct ServerlessPost: Equatable {
             case "source", "placement": ["mp4", "mov"]
             case "dialogue": ["wav"]
             case "mask": ["png"]
+            case "latent" where take.isRefinement: ["h3latent"]
             default: []
             }
             guard allowed.contains(ext) else { throw StudioError.message("Check the format of \(input.slot).") }
@@ -38,9 +56,8 @@ struct ServerlessPost: Equatable {
             return Media(input: input, file: file, onHub: false)
         }
         // Charge base64 against the whole envelope, leaving room for the pinned URLs, digests and queue policy.
-        var remaining = RunPodServerless.maxRequestBytes - JSONValue.object(take.request.graph).pythonDumpsData().count
-            - 16 * 1024
-        guard remaining > 0 else { throw StudioError.message("Shorten the repair prompt to fit the render queue.") }
+        var remaining = RunPodServerless.maxRequestBytes - reserved - 16 * 1024
+        guard remaining > 0 else { throw StudioError.message("Reduce the request size to fit the render queue.") }
         for index in rows.indices.sorted(by: { rows[$0].file.bytes < rows[$1].file.bytes }) {
             let encoded = (rows[index].file.bytes + 2) / 3 * 4
             if encoded > remaining { rows[index].onHub = true } else { remaining -= encoded }
@@ -48,7 +65,7 @@ struct ServerlessPost: Equatable {
         if rows.contains(where: \.onHub) {
             guard let owner, !owner.isEmpty else {
                 throw StudioError
-                    .message("Sign in to Hugging Face in Settings to stage large movies in a private dataset.")
+                    .message("Sign in to Hugging Face in Settings to stage large inputs in a private dataset.")
             }
             destination = try RepoID("\(owner)/conceptstudio-takes")
         } else {
@@ -59,7 +76,22 @@ struct ServerlessPost: Equatable {
     }
 
     @MainActor func pin(hub: RenderHub, client: () throws -> HubClient) async throws -> [String: RenderHubFile] {
-        guard let destination else { return [:] }
+        if !retainedPins.isEmpty {
+            let origins = try retainedPins.values.map { file -> HubArtifactOrigin in
+                let source = try HubArtifactLocation(file.url)
+                guard let path = source.file, source.revision.wholeMatch(of: /[0-9a-f]{40}/) != nil else {
+                    throw StudioError.message("Restore the frozen Hub links on the original take.")
+                }
+                return HubArtifactOrigin(
+                    kind: source.kind, repo: source.repo.id, commit: source.revision, path: path, sha256: file.sha256
+                )
+            }
+            let resolved = try await hub.resolve(Set(retainedPins.keys), repositories: [], origins: origins)
+            guard retainedPins == resolved else {
+                throw StudioError.message("The original adapter or RefPack no longer matches its pinned files.")
+            }
+        }
+        guard let destination else { return retainedPins }
         let files = media.filter(\.onHub).map(\.file)
         let origins = try await RefPackPublishing.publishFiles(
             files, repo: destination, client: client(), message: "Stage frozen movie inputs from Concept Studio"
@@ -69,7 +101,7 @@ struct ServerlessPost: Equatable {
             guard files.allSatisfy({ pins[$0.sha256]?.bytes == $0.bytes }) else {
                 throw StudioError.message("A pinned movie has the wrong size.")
             }
-            return pins
+            return pins.merging(retainedPins) { _, parent in parent }
         } catch {
             throw StudioError.message(
                 "The media is in \(destination.id). Check the worker’s read access to that private dataset. "
@@ -81,7 +113,7 @@ struct ServerlessPost: Equatable {
 
 extension TakeRecord {
     var isServerlessPost: Bool {
-        repair != nil || finish != nil
+        repair != nil || finish != nil || isRefinement
     }
 
     var serverlessVariant: H3VideoVariant {
@@ -90,43 +122,40 @@ extension TakeRecord {
                 throw StudioError.message("Serverless uses H3. Use a pod with LTX-2.5 weights for this take.")
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
-            if isServerlessPost { return .fl2va }
+            if isServerlessPost, !isRefinement { return .fl2va }
             return try H3VideoVariant(graph: request.graph)
         }
     }
 
     var serverlessFileExtension: String {
-        isServerlessPost ? "mov" : "mp4"
+        isServerlessPost && !isRefinement ? "mov" : "mp4"
     }
 
     mutating func prepareHubPost(_ plan: ServerlessPost, pins: [String: RenderHubFile]) throws -> JSONObject {
-        guard plan.takeID == id, inputs == plan.media.map(\.input) else {
+        guard plan.takeID == id, inputs == plan.inputs,
+              plan.retainedPins.allSatisfy({ pins[$0.key] == $0.value }) else {
             throw StudioError.message("The selected repair or finish changed. Review its inputs again.")
         }
-        var draft = H3CockpitGraph.Draft(request.graph)
-        var assets = JSONObject()
-        for (index, row) in plan.media.enumerated() {
+        var payload = try stageHubInputs(files: pins) { input in
+            guard let row = plan.media.first(where: { $0.input == input }) else {
+                throw StudioError.message("Review the frozen input for \(input.slot).")
+            }
             let file = row.file
-            guard let socket = row.input.socket else { throw StudioError.message("Restore the frozen input socket.") }
             if row.onHub {
                 guard let pin = pins[file.sha256], pin.sha256 == file.sha256, pin.bytes == file.bytes else {
                     throw StudioError.message("Check the private upload for \(row.input.slot).")
                 }
-                assets[file.path] = pin.value
-            } else {
-                guard try RunArtifacts.sha256(of: file.url) == file.sha256 else {
-                    throw StudioError.message("Restore the reviewed \(row.input.slot).")
-                }
-                assets[file.path] = try .object([
-                    "sha256": .string(file.sha256), "data": .string(Data(contentsOf: file.url).base64EncodedString()),
-                ])
+                return (file.path, pin.value)
             }
-            draft.set(socket, .string(file.path))
-            inputs[index].stagedName = file.path
+            guard try RunArtifacts.sha256(of: file.url) == file.sha256 else {
+                throw StudioError.message("Restore the reviewed \(row.input.slot).")
+            }
+            return try (file.path, .object([
+                "sha256": .string(file.sha256), "data": .string(Data(contentsOf: file.url).base64EncodedString()),
+            ]))
         }
-        request.graph = draft.nodes
-        execution.hubFiles = pins
-        return ["graph": .object(draft.nodes), "assets": .object(assets)]
+        if let digest = refinementSourceDigest { payload["parent_sha256"] = .string(digest) }
+        return payload
     }
 }
 
@@ -148,10 +177,22 @@ extension ServerlessPost {
             _ take: TakeRecord, owner: String?, account: String, rate: Double,
             project: ProductionProject, sceneID: String
         ) throws {
-            guard plan.takeID == take.id, plan.media.map(\.input) == take.inputs,
+            guard plan.takeID == take.id, plan.inputs == take.inputs,
                   price.account == account, price.hourlyRate == rate, price.seconds == H3VideoVariant.timeout,
                   plan.destination == nil || plan.destination?.namespace == owner else {
                 throw StudioError.message("Review the current files, accounts and serverless price again.")
+            }
+            if take.isRefinement {
+                guard let parentID = take.parentTakeID else {
+                    throw StudioError.message("Choose the original take to refine.")
+                }
+                try project.requireChosenTake(parentID, shotID: take.shotID, sceneID: sceneID)
+                let parent = try project.take(sceneID: sceneID, shotID: take.shotID, id: parentID)
+                guard let digest = parent.completedMovie?.digest, digest == take.refinementSourceDigest,
+                      parent.outputs.first(where: { $0.role == .latent })?.digest == plan.media.first?.file.sha256
+                else {
+                    throw StudioError.message("Review the chosen source and its retained latent again.")
+                }
             }
             if let finish = take.finish {
                 try project.requireChosenTake(finish.sourceTakeID, shotID: take.shotID, sceneID: sceneID)

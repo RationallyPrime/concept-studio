@@ -45,61 +45,86 @@ struct ServerlessMovie {
         return items
     }
 
+    static let latentName = "source.h3latent"
     private typealias Parts = [Int: (page: String, offset: Int)]
+    private struct Contents {
+        let movie: RunFile
+        let latent: RunFile?
+        let parts: [String: Parts]
+    }
 
     /// A crash can leave all chunks and their final manifest on disk before the empty
     /// terminal poll. Check those pages before requiring a live endpoint.
-    func recoverManifest(for ext: String) async throws {
+    func recoverManifest(for ext: String, retainLatent: Bool = false) async throws {
         guard nextPage > 0, !drained else { return }
-        // This is an offline shortcut. A partial or damaged index still needs the
-        // provider's terminal state before regular collection can report failure.
+        // A partial or damaged index still needs the provider's terminal state.
         let found = await Task.detached(priority: .userInitiated) {
-            (try? index(for: ext)) != nil
+            (try? index(for: ext, retainLatent: retainLatent)) != nil
         }.value
         if found { try finish() }
     }
 
-    private func index(for ext: String) throws -> (RunFile, Parts)? {
+    private func index(for ext: String, retainLatent: Bool) throws -> Contents? {
         let pages = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".json") }.sorted()
-        var parts: Parts = [:]
-        var file: RunFile?
-        var name: String?
-        var count: Int?
+        var parts: [String: Parts] = [:]
+        var counts: [String: Int] = [:]
+        var files: [RunFile]?
         for page in pages {
             try Task.checkCancellation()
             for (offset, item) in try read(page).enumerated() {
                 guard let object = item.objectValue else { continue }
-                if let listed = object["files"]?.arrayValue {
-                    guard file == nil, listed.count == 1, let row = listed.first?.objectValue,
-                          let path = row["path"]?.stringValue, !path.contains("/"), !path.contains("\\"),
-                          path.hasSuffix("." + ext),
-                          let size = row["size"]?.intValue, size > 0,
-                          let digest = row["sha256"]?.stringValue, row["encoding"] == nil else {
-                        throw StudioError.message("The worker did not list the requested movie.")
+                if let manifest = object["files"] {
+                    guard files == nil, let listed = manifest.arrayValue, listed.count == (retainLatent ? 2 : 1)
+                    else { throw StudioError.message("The worker did not list the requested take files.") }
+                    files = try listed.map { entry in
+                        guard let row = entry.objectValue, let path = row["path"]?.stringValue,
+                              !path.contains("/"), !path.contains("\\"),
+                              let size = row["size"]?.intValue, size > 0,
+                              let digest = row["sha256"]?.stringValue, row["encoding"] == nil else {
+                            throw StudioError.message("The worker returned an invalid file manifest.")
+                        }
+                        return RunFile(path: path, size: size, sha256: digest.lowercased())
                     }
-                    file = RunFile(path: path, size: size, sha256: digest)
                 }
-                guard let index = object["chunk"]?.intValue else { continue }
-                guard let path = object["path"]?.stringValue, name == nil || path == name,
-                      let total = object["chunks"]?.intValue, total > 0, count == nil || total == count,
-                      (0 ..< total).contains(index), parts[index] == nil else {
+                // Worker progress and timing records have no file fields.
+                guard object["chunk"] != nil || object["path"] != nil || object["chunks"] != nil ||
+                    object["data"] != nil else { continue }
+                guard files == nil, let path = object["path"]?.stringValue,
+                      path.hasSuffix("." + ext) || (retainLatent && path == Self.latentName),
+                      let total = object["chunks"]?.intValue, total > 0, counts[path] ?? total == total,
+                      let chunk = object["chunk"]?.intValue, (0 ..< total).contains(chunk),
+                      object["encoding"] == nil, parts[path]?[chunk] == nil else {
                     throw StudioError.message("The worker returned inconsistent movie parts.")
                 }
-                count = total
-                name = path
-                parts[index] = (page, offset)
+                counts[path] = total
+                parts[path, default: [:]][chunk] = (page, offset)
             }
         }
-        guard let file, name == file.path, count == parts.count else { return nil }
-        return (file, parts)
+        guard let files, let movie = files.first(where: { $0.path.hasSuffix("." + ext) }) else { return nil }
+        let latent = files.first { $0.path == Self.latentName }
+        guard !retainLatent || (ext == "mp4" && latent != nil), parts.count == files.count,
+              files.allSatisfy({ counts[$0.path] != nil && counts[$0.path] == parts[$0.path]?.count }) else {
+            return nil
+        }
+        return Contents(movie: movie, latent: latent, parts: parts)
     }
 
-    /// Build the movie in chunk order even if its pages arrived out of order.
+    /// Build each file in chunk order even when pages arrive out of order or share a chunk number.
     func assemble(to temporary: URL) throws -> RunFile {
-        guard let (file, parts) = try index(for: temporary.pathExtension) else {
+        try assemble(to: temporary, latent: nil).movie
+    }
+
+    private func assemble(to temporary: URL, latent: URL?) throws -> Contents {
+        guard let contents = try index(for: temporary.pathExtension, retainLatent: latent != nil) else {
             throw StudioError.message("The completed movie is missing data. No second job was submitted.")
         }
+        try write(contents.movie, parts: contents.parts, to: temporary)
+        if let file = contents.latent, let latent { try write(file, parts: contents.parts, to: latent) }
+        return contents
+    }
+
+    private func write(_ file: RunFile, parts: [String: Parts], to temporary: URL) throws {
         try Data().write(to: temporary, options: .withoutOverwriting)
         let handle = try FileHandle(forWritingTo: temporary)
         defer { try? handle.close() }
@@ -107,52 +132,65 @@ struct ServerlessMovie {
         var pageName = ""
         var pageItems: [JSONValue] = []
         var bytes = 0
-        for index in 0 ..< parts.count {
+        let chunks = parts[file.path] ?? [:]
+        for index in 0 ..< chunks.count {
             try Task.checkCancellation()
-            guard let part = parts[index] else { throw StudioError.message("Missing movie part \(index).") }
+            guard let part = chunks[index] else { throw StudioError.message("Missing movie part \(index).") }
             if pageName != part.page {
                 pageItems = try read(part.page)
                 pageName = part.page
             }
-            guard pageItems.indices.contains(part.offset),
-                  let value = pageItems[part.offset].objectValue?["data"]?.stringValue,
-                  let data = Data(base64Encoded: value), !data.isEmpty else {
-                throw StudioError.message("The movie arrived with a damaged part.")
+            guard pageItems.indices.contains(part.offset), let item = pageItems[part.offset].objectValue,
+                  item["path"]?.stringValue == file.path, item["chunk"]?.intValue == index,
+                  item["chunks"]?.intValue == chunks.count,
+                  let value = item["data"]?.stringValue,
+                  let data = Data(base64Encoded: value), !data.isEmpty, data.count <= 512 * 1024 else {
+                throw StudioError.message("The take arrived with a damaged part of \(file.path).")
             }
             try handle.write(contentsOf: data)
             checksum.update(data: data)
             bytes += data.count
         }
         let digest = checksum.finalize().map { String(format: "%02x", $0) }.joined()
-        guard file.size == bytes, file.sha256.lowercased() == digest else {
-            throw StudioError
-                .message("The completed movie failed its size or SHA-256 check. No second job was submitted.")
+        guard file.size == bytes, file.sha256 == digest else {
+            throw StudioError.message("\(file.path) failed its size or SHA-256 check. No second job was submitted.")
         }
-        return file
     }
 
-    func collect(_ take: TakeRecord, in project: ProductionProject, output: URL) async throws -> TakeOutput {
-        let ext = take.serverlessFileExtension
-        let temporary = output.appendingPathComponent(".\(UUID().uuidString).\(ext)")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let savedPages = self
-        let file = try await Task.detached(priority: .userInitiated) {
-            try savedPages.assemble(to: temporary)
+    func collect(_ take: TakeRecord, in project: ProductionProject, output: URL) async throws -> [TakeOutput] {
+        let stage = output.appendingPathComponent("." + UUID().uuidString)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: stage) }
+        let movie = stage.appendingPathComponent("take." + take.serverlessFileExtension)
+        let latent = take.execution.retainLatent == true ? stage.appendingPathComponent(Self.latentName) : nil
+        let files = try await Task.detached(priority: .userInitiated) {
+            try assemble(to: movie, latent: latent)
         }.value
-        let media = try await TakeMedia.measure(temporary)
+        let media = try await TakeMedia.measure(movie)
         guard take.accepts(media) else { throw StudioError.message("The returned movie has the wrong timing.") }
-        let url = output.appendingPathComponent("take." + ext)
-        if FileManager.default.fileExists(atPath: url.path) {
-            guard try RunArtifacts.sha256(of: url) == file.sha256 else {
-                throw StudioError.message("A different movie already exists at this take’s destination.")
+        // Verify both files and any interrupted delivery before publishing either one.
+        var items = [(files.movie, movie)]
+        if let file = files.latent, let latent { items.append((file, latent)) }
+        var pending: [(URL, URL)] = []
+        let outputs = try items.map { file, source in
+            let url = output.appendingPathComponent(source.lastPathComponent)
+            if FileManager.default.fileExists(atPath: url.path) {
+                guard try RunArtifacts.sha256(of: url) == file.sha256 else {
+                    throw StudioError.message("A different file already exists at \(url.lastPathComponent).")
+                }
+            } else {
+                pending.append((source, url))
             }
-        } else {
-            try FileManager.default.moveItem(at: temporary, to: url)
+            return try TakeOutput(
+                server: .init(filename: file.path, subfolder: "", type: "output"),
+                role: source == movie ? .playable : .latent,
+                relativePath: ComputeJobRequest.relative(url, within: project.directory), format: url.pathExtension,
+                byteCount: file.size, digest: file.sha256, downloadedAt: Date(), media: source == movie ? media : nil
+            )
         }
-        return try TakeOutput(
-            server: .init(filename: file.path, subfolder: "", type: "output"), role: .playable,
-            relativePath: ComputeJobRequest.relative(url, within: project.directory), format: ext,
-            byteCount: file.size, digest: file.sha256, downloadedAt: Date(), media: media
-        )
+        for (source, url) in pending.reversed() {
+            try FileManager.default.moveItem(at: source, to: url)
+        }
+        return outputs
     }
 }
