@@ -63,7 +63,7 @@ struct TakeMedia: Codable, Equatable {
 }
 
 struct TakeOutput: Codable {
-    enum Role: String, Codable { case playable, movie, partial, audio, picture, report }
+    enum Role: String, Codable { case playable, movie, partial, audio, picture, report, latent }
     let server: CockpitComfyMovie
     let role: Role
     let relativePath: String
@@ -79,6 +79,7 @@ struct TakeExecution: Codable {
     let attemptID: UUID
     var server: URL?
     var renderEndpoint: RunPodServerless.Endpoint?
+    var retainLatent: Bool?
     var hubFiles: [String: RenderHubFile]?
     var podID: String?
     var hardware: String?
