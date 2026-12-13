@@ -248,39 +248,49 @@ def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
     if folder.is_symlink():
         raise missing
     folder.mkdir(exist_ok=True)
-    name = source.name
-    if source.stem == run_id:
-        step = saved_step(source)
-        if step is None:
-            step = _configured_steps(run_dir)
-        if step is not None:
-            name = f"{run_id}_{step:09d}.safetensors"
-    target = folder / name
+    clash = Validation(
+        "Another checkpoint with this name is already kept.",
+        detail={"field": "path", "value": relative},
+    )
     # One keep at a time: a retry during a large copy waits, then finds the checkpoint kept.
     with _KEEPING:
-        if not target.exists():
-            # The trainer may still be writing this file: keep only bytes that did not change
-            # while they were copied and that make a whole checkpoint.
-            arriving = folder / f".{name}.{uuid.uuid4().hex}.part"
-            try:
-                before = source.stat()
-                shutil.copyfile(source, arriving)
-                after = source.stat()
-                same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
-                if not same or not _complete(arriving):
-                    raise Validation(
-                        "That checkpoint is still being written. Keep it again in a moment.",
-                        detail={"field": "path", "value": relative},
-                    )
-                # The copy keeps the original's time, so exports that pick the newest weights by
-                # time are not steered toward an older kept checkpoint.
+        numbered = source.stem != run_id
+        if numbered and (folder / source.name).exists():
+            if not filecmp.cmp(source, folder / source.name, shallow=False):
+                raise clash
+            return (folder / source.name).relative_to(root).as_posix()
+        # The trainer may still be writing this file: keep only bytes that did not change
+        # while they were copied and that make a whole checkpoint.
+        arriving = folder / f".{source.name}.{uuid.uuid4().hex}.part"
+        try:
+            before = source.stat()
+            shutil.copyfile(source, arriving)
+            after = source.stat()
+            same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
+            if not same or not _complete(arriving):
+                raise Validation(
+                    "That checkpoint is still being written. Keep it again in a moment.",
+                    detail={"field": "path", "value": relative},
+                )
+            # A file named for the run alone is kept under the step its copied bytes record, so
+            # the name and the weights describe the same save even if the trainer has since
+            # overwritten the original.
+            name = source.name
+            if not numbered:
+                step = saved_step(arriving)
+                if step is None:
+                    step = _configured_steps(run_dir)
+                if step is not None:
+                    name = f"{run_id}_{step:09d}.safetensors"
+            target = folder / name
+            if target.exists():
+                if not filecmp.cmp(arriving, target, shallow=False):
+                    raise clash
+            else:
+                # The copy keeps the original's time, so exports that pick the newest weights
+                # by time are not steered toward an older kept checkpoint.
                 os.utime(arriving, ns=(after.st_atime_ns, after.st_mtime_ns))
                 os.replace(arriving, target)
-            finally:
-                arriving.unlink(missing_ok=True)
-        elif not filecmp.cmp(source, target, shallow=False):
-            raise Validation(
-                "Another checkpoint with this name is already kept.",
-                detail={"field": "path", "value": relative},
-            )
+        finally:
+            arriving.unlink(missing_ok=True)
     return target.relative_to(root).as_posix()

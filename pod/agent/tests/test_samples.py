@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from podagent import samples
 from podagent.checkpoints import latest_checkpoint
 from podagent.samples import keep_checkpoint
 from podagent.settings import Settings
@@ -304,3 +305,25 @@ def test_an_ltx_run_shows_the_validation_settings_its_trainer_was_given(
         yaml.safe_dump({"validation": {**validation, "interval": None}})
     )
     assert client.get(f"/runs/{RUN}/samples").json()["sample_every"] == 0
+
+
+def test_a_final_file_overwritten_while_a_keep_waits_is_kept_under_its_own_step(
+    run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    final = run / "output" / RUN / f"{RUN}.safetensors"
+    final.write_bytes(weights(500))
+
+    class Waiting:
+        """The wait behind another keep, during which the resumed trainer finishes at 1000."""
+
+        def __enter__(self) -> None:
+            final.write_bytes(weights(1000, b"later"))
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(samples, "_KEEPING", Waiting())
+    kept = keep_checkpoint(RUN, run, f"{RUN}/{RUN}.safetensors")
+    # The name says what the kept bytes are.
+    assert kept == f"_kept/{RUN}_000001000.safetensors"
+    assert (run / "output" / kept).read_bytes() == weights(1000, b"later")
