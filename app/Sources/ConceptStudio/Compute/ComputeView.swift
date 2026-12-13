@@ -88,7 +88,7 @@ struct ComputeView: View {
                 session.configureGPU()
                 session.gpuKeysLoadedFor = session.gpu
             }
-            if session.gpu.offers.isEmpty { await session.gpu.refreshOffers() }
+            if session.gpu.hasProvider, session.gpu.offers.isEmpty { await session.gpu.refreshOffers() }
         }
         .sheet(isPresented: $session.showRenderQuote) {
             CockpitPodRentalSheet(rental: session.compute.rental, run: session.cockpit, showOffers: true) {

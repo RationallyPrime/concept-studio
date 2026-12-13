@@ -91,6 +91,26 @@ struct ShotStepNavigationTests {
         }
     }
 
+    @Test func openingComputeWithoutRunPodKeyDoesNotRaceOrReportError() async throws {
+        let directory = temporaryTestDirectory("shot-nav-no-key")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = StudioSession(
+            preferences: preferences.defaults,
+            secrets: MemorySecretStore(),
+            computeURL: directory.appendingPathComponent("compute.json")
+        )
+        session.workspace = .compute
+        let controls = ShotControls(session: session)
+        defer { controls.close() }
+        try await controls.requireText("Sign up for RunPod")
+        try #require(await eventually(within: 5) { session.gpuKeysLoadedFor === session.gpu })
+        #expect(!session.gpu.hasProvider)
+        #expect(session.gpu.failure == nil)
+        #expect(session.errorMessage == nil)
+    }
+
     private func verifyReadOnlyTakes(
         _ controls: ShotControls, session: StudioSession, project: ProductionProject, sceneID: SceneID, shotID: ShotID
     ) async throws {
