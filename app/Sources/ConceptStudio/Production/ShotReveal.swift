@@ -32,17 +32,10 @@ struct ShotReveal {
     let plan: ShotPlan
     let seed: Int
 
-    /// Measure the same set occlusion and camera clipping as the editor, one real frame at a time.
     private static func reveal(
         _ scene: PrevisScene, shot: Shot, actorID: EntityID, catalog: ContentCatalog
     ) async throws -> Int? {
-        let evaluator = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog)
-        for index in 0 ..< shot.frameCount {
-            try Task.checkCancellation()
-            let cast = StagingAnalysis.characters(in: evaluator.frame(index))
-            if cast.contains(where: { $0.entityID == actorID && $0.isVisible }) { return index }
-        }
-        return nil
+        try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).firstPoseFrame(of: actorID)
     }
 
     /// A walk can end with a stand at the same spot a fraction of a second later.

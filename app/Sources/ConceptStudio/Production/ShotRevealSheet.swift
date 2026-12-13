@@ -111,7 +111,7 @@ struct ShotRevealSheet: View {
                 )
                 .accessibilityLabel("Scrub all five setups")
             }
-            Text("First visible means the first body point the Blockout camera sees. " +
+            Text("First visible means the first frame that shows any of this actor’s pose guide. " +
                 "The generated performance can differ. Both takes follow their own pose guide with seed " +
                 "\(proposal.seed), the same cast, text and duration. The original blocking and cut stay intact.")
                 .foregroundStyle(.secondary).font(.callout)

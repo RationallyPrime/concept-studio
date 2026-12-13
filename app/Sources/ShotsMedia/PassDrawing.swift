@@ -5,6 +5,29 @@ import ImageIO
 import PrevisCore
 import UniformTypeIdentifiers
 
+package extension ShotEvaluator {
+    /// Measure the first joint or piece of limb that the pose pass actually draws.
+    /// Keep the set and props for occlusion, but exclude the other performers.
+    func firstPoseFrame(of actorID: EntityID) throws -> Int? {
+        let size = frame(0).canvas.pixelSize
+        guard let mask = CGContext(
+            data: nil, width: size.width, height: size.height, bitsPerComponent: 8, bytesPerRow: size.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ), let pixels = mask.data else { throw ShotsMediaError("Could not measure the pose guide.") }
+        mask.translateBy(x: 0, y: CGFloat(size.height))
+        mask.scaleBy(x: 1, y: -1)
+        let black = [UInt8](repeating: 0, count: size.width * size.height)
+        for index in 0 ..< frameCount {
+            try Task.checkCancellation()
+            var pose = frame(index)
+            pose.entities.removeAll { $0.isActor && $0.id != actorID }
+            PassDrawing.drawPose(pose, in: mask)
+            if memcmp(pixels, black, black.count) != 0 { return index }
+        }
+        return nil
+    }
+}
+
 /// The passes drawn in 2D from evaluated frames: pose skeletons and layout boxes (CONTRACTS section 8.3).
 enum PassDrawing {
     static let formationPoseMinimumHeight = 32.0
