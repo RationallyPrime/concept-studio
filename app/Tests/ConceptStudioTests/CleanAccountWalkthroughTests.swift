@@ -292,10 +292,11 @@ struct CleanAccountWalkthroughTests {
         )
         defer { sheetReady.close() }
         earlier.close()
-        try #require(await eventually(within: 5) { fixture.session.huggingFace.username == "fixture-user" })
+        // Drive the unshown host's first layout so SwiftUI starts the sheet's sign-in task.
         try #require(await eventually(within: 5) {
             sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
         })
+        #expect(fixture.session.huggingFace.username == "fixture-user")
         #expect(containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host))
         #expect(containsSubstring("Violet", in: sheetReady.host))
         #expect(containsSubstring("encoded reference pictures", in: sheetReady.host))
