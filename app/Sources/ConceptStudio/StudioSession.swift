@@ -299,7 +299,7 @@ final class StudioSession {
         self.secrets = secrets
         self.demoDirectory = demoDirectory
         self.adapterLibrary = adapterLibrary
-        self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
+        self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences, secrets: secrets)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
         let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)

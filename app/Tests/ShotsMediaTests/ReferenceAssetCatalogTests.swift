@@ -6,6 +6,45 @@ import Testing
 
 @Suite("Reference asset catalog, maps and prompts")
 struct ReferenceAssetCatalogTests {
+    @Test func referenceSectionsUseTheNumberOfMediaTagsAndPreserveAuthoredText() {
+        let refs = [
+            PromptFacts.Reference(
+                slug: "coat", name: "Coat", role: .outfit, roleID: 1,
+                tags: ["<Picture 1>", "<Picture 2>"], description: "A checked jacket."
+            ),
+            .init(
+                slug: "room", name: "Room", role: .location, roleID: 1,
+                tags: ["<Picture 3>", "<Picture 4>"]
+            ),
+            .init(
+                slug: "voice",
+                name: "Voice",
+                role: .audio,
+                roleID: 1,
+                tags: ["<Audio 1>"],
+                description: "A quiet voice."
+            ),
+        ]
+        let fields = ReferencePromptTemplate.sharedSections(for: refs, setting: "The door opens.")
+        #expect(fields[0].contains("<Picture 1> and <Picture 2> supply the outfit reference: A checked jacket."))
+        #expect(fields[0].contains("<Picture 3> and <Picture 4> define the location"))
+        #expect(fields[0].contains("<Audio 1> supplies an audio reference: A quiet voice."))
+        #expect(fields[1] == "summary: The door opens.")
+    }
+
+    @Test func summaryKeepsTheCastAndTheLocationTogether() {
+        let refs = [
+            PromptFacts.Reference(
+                slug: "a", name: "A", role: .character, roleID: 1, subjectTag: "<Subject 1>", tags: ["<Picture 1>"]
+            ),
+            .init(slug: "b", name: "B", role: .character, roleID: 2, subjectTag: "<Subject 2>", tags: ["<Picture 2>"]),
+            .init(slug: "room", name: "Room", role: .location, roleID: 1, tags: ["<Picture 3>"]),
+        ]
+        let sections = ReferencePromptTemplate.sharedSections(for: refs)
+        #expect(sections[1] == "summary: [reference generation] One continuous shot of <Subject 1> and <Subject 2> "
+            + "in the location shown in <Picture 3>.")
+    }
+
     @Test func catalogScansLatestReceiptPerSlugAndSkipsBrokenBuilds() throws {
         let root = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: root) }

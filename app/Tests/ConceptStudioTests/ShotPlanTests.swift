@@ -445,12 +445,13 @@ extension ShotPlanTests {
         #expect(request.controls["27.shot_count"] == .int(4))
     }
 
-    @MainActor @Test func longTakeWriterSceneCarriesRefPackWardrobeAndReferenceSections() async throws {
+    @MainActor @Test(arguments: [5.0, 24.0])
+    func writerSceneCarriesRefPackWardrobeAndReferenceSections(seconds: Double) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Hall")
-        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: 24)
+        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: seconds)
         let shot = scene.shots[0]
         var reader = project.newAsset(name: "The reader", role: .character)
         reader.description = "Tall reader in a worn red wool coat."
@@ -469,9 +470,11 @@ extension ShotPlanTests {
         var plan = ShotPlan(writtenShot: "The reader turns.", routes: [
             ShotRoute(slug: reader.slug, method: .refpack, buildID: "v1"),
             ShotRoute(slug: scarf.slug, method: .refpack, buildID: "v1"),
-        ], requestedSeconds: 24)
+        ], requestedSeconds: seconds)
         plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
-        let model = ShotPromptModelStub(["Turns to the window.", "The reader sits."])
+        let model = ShotPromptModelStub(seconds == 5
+            ? ["integrated_multimodal_description: <Subject 1> turns to the window."]
+            : ["Turns to the window.", "The reader sits."])
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
             writePrompts: { input in try await ShotPromptWriter.write(
@@ -480,6 +483,10 @@ extension ShotPlanTests {
             adapterFolder: { _ in throw CancellationError() }
         )
         let message = try #require(await model.scene)
+        #expect(message.contains("The reader: <Subject 1> <Character 1> <Picture 1>"))
+        #expect(message.contains("a grey scarf: <Outfit 1> <Picture 2>"))
+        #expect(!message.contains(reader.description))
+        #expect(!message.contains(scarf.description))
         #expect(message.hasSuffix("Scene:\n<Subject 1> wears the outfit in <Picture 2>.\nThe reader turns."))
         #expect(take.request.reviewedPrompt == "The reader turns.")
         let sections = try #require(take.request.controls["35.reference_sections"]?.stringValue)
