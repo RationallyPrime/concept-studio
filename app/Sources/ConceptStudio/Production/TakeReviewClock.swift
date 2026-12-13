@@ -63,17 +63,23 @@ enum TakeReviewMode: String, CaseIterable {
 final class TakeReviewClock {
     struct Reel {
         let id: UUID
-        let url: URL
+        @MainActor var url: URL? {
+            (player.currentItem?.asset as? AVURLAsset)?.url
+        }
+
         let timing: TakeReviewTiming
         let player: AVPlayer
         let audioTracks: Int
 
         init(id: UUID, url: URL, timing: TakeReviewTiming, audioTracks: Int = 0) {
+            self.init(id: id, item: AVPlayerItem(url: url), timing: timing, audioTracks: audioTracks)
+        }
+
+        init(id: UUID, item: AVPlayerItem, timing: TakeReviewTiming, audioTracks: Int) {
             self.id = id
-            self.url = url
             self.timing = timing
             self.audioTracks = audioTracks
-            player = AVPlayer(url: url)
+            player = AVPlayer(playerItem: item)
             player.automaticallyWaitsToMinimizeStalling = false
             player.isMuted = true
             player.actionAtItemEnd = .pause
