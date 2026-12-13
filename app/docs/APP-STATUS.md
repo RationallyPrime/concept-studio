@@ -1,12 +1,11 @@
 # ConceptStudio app status
 
-**ConceptStudio turns your images and clips into trained model adapters in one native Mac app.**
-Prepare the dataset, caption it, train on a cloud GPU, compare results and save your adapter.
-The [Qwen-Image-2.1 run](#end-to-end-run-through-the-app-2026-10-14) trained for **10,004 steps
-in 1 h 19 min at US$3.99 of GPU cost**. The signed, notarised app handled the full workflow,
-including regularisation, REPA, private publication and automatic idle stop.
+**13 December 2026** · At `8b05ab70` the [source version](../Sources/ConceptStudio/Resources/Version.txt)
+is **0.9**. The [published installer](https://github.com/RationallyPrime/concept-studio/releases/tag/v0.7.0)
+is **0.7.0**. The December checks below used source builds, app components or cloud workers.
+A clean installation of 0.9 still needs verification.
 
-Updated 2026-12-13 (`v0.9`). The shared model table lists **26 models and 27 model/trainer
+The shared model table lists **26 models and 27 model/trainer
 pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
 Toolkit pairing; the other unverified models remain under Advanced user. The default GPU images
 include SeedVR2 restoration and report the services each image can run.
@@ -14,10 +13,57 @@ include SeedVR2 restoration and report the services each image can run.
 [GPU services](../../pod/docs/POD-STATUS.md) and [serverless rendering](SERVERLESS-RENDER.md),
 or see [published images](../../pod/images/README.md).
 
+## Training and filmmaking on main
+
+**Train an adapter.** With the standard H3 recipe, open **Training → Train an outfit change →
+Pair photographs…**. Provide a person, an outfit on another wearer and a separate target photo
+of the first person wearing that outfit. Saving the set selects pruned Ref2VA. Review the captions.
+Enable **Draw sample pictures at each checkpoint** to compare four fixed prompts before
+and during training. Drawing samples adds billed GPU time. In **Monitor → Sample pictures**,
+choose **Keep this checkpoint** while the weights are still available. This protects a copy
+on the run’s storage. The grid can still show pictures from a checkpoint that has been pruned.
+
+A four-step GPU check used one synthetic example. The trainer pruned the original step 2
+file. The adapter used for comparison had the same SHA-256 as the protected copy.
+The successful rental took 644 seconds from request through training, comparison and shutdown.
+Its estimated US$0.49 includes temporary disk and excludes an earlier failed attempt. The AI Toolkit
+template with captioning now uses the trainer fix from `eabce272`.
+
+In a separate offline SwiftUI replay, all 20 cells selected the right row. Steps 3 and 4
+repeated the same four pictures, leaving 16 distinct images. These checks established checkpoint
+recovery. The pictures showed no clear improvement in clothing transfer.
+
+**Start a scene.** In **Cast & World → Make or edit with AI…**, an H3 rental can use
+still-only RefPacks for a photograph. Animation is priced separately. A live comparison
+confirmed that both video jobs received the exact chosen picture. In this one test, FL2VA
+with the first frame alone held the framing more closely than Ref2VA with the cast attached.
+The workflows used different checkpoints and prompts. See the [H3 queue guide](SERVERLESS-RENDER.md).
+
+**Mix models in one edit.** Two [LTX-2.5 clips](LTX-RENDER-PLAN.md#implementation-status-13-december-2026)
+used the same first and last frames on an isolated GPU. One used an adapter trained for
+32 steps. The other left it off. Both movies returned 121 frames at
+24 fps with stereo sound. All 1,152 adapter pairs loaded and the pixels changed, but the
+gold chevrons from training never appeared. Human likeness remains untested.
+A separate test used the app’s editing code to reopen a mixed H3 and LTX cut and export
+FCPXML and a 602-frame H.264 movie with stereo audio. The standard managed LTX rental
+still needs a live check.
+
+In **Take review**, pressing Play while two saved movies were still loading started both once
+ready. The offline check used muted playback. Both 175-frame reels stopped on frame 174,
+and marking the full take produced a valid repair range.
+
+**Accounts and cost.** The [demo](RUNNING.md#first-run-the-offline-demo) simulates training.
+Cloud jobs use [your RunPod account](RUNNING.md#a-real-project). Gated weights require Hugging Face access.
+For [Paper Ferry](SERVERLESS-RENDER.md#twenty-seconds-on-the-queue-and-a-pod), three accepted
+requests on ready workers reached the Mac in 84–89 seconds. Execution alone was estimated at
+US$0.081–0.085 per take. Startup, idle time and storage can add to the bill. The first request
+on a fresh account remains unmeasured.
+
 ## Distribution & beta readiness snapshot (2026-12-13)
 
-- **Shipped on `main`:** Developer ID Sparkle updater plumbing behind `--with-sparkle` (B1),
-  direct OTLP/HTTP usage and crash reporting behind the first-launch sheet (B2), offline terms,
+- **On `main`**, the Developer ID updater requires `--with-sparkle`. The beta reporting switch
+  starts on. Reports require **Continue** and a configured build. The [first-launch guide](RUNNING.md#before-you-start)
+  explains how to opt out. Other changes include offline terms,
   privacy notice, bundled [third-party licences](../../THIRD-PARTY-LICENSES.md), H3 licence
   notices, Community Cloud and render idle-limit disclosures and non-guarantee spending
   disclaimers (B3/C4, #226), clean-account preflight and first-open serverless token fixes
@@ -37,8 +83,7 @@ or see [published images](../../pod/images/README.md).
   upgrade testing in a clean macOS user account or VM (needs a stored `notarytool` Keychain
   profile, owner-created Sparkle EdDSA key, and a private HTTPS test feed; GitHub Release
   `v0.7.0` predates `appcast.xml`), B4 live Secure Cloud spending/idle guard checks, a live
-  non-owner clean-account walkthrough, owner sign-off on terms/privacy/licence texts, and the
-  second render model (`LTX-2.5`, B5).
+  non-owner clean-account walkthrough, and owner sign-off on terms, privacy, licences and release.
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 
@@ -692,7 +737,7 @@ status, and a labelled run budget (PR #17).
   the latest runs; add a clip-adapter comparison alongside the completed still-image experiment.
 - Record native TensorBoard rendering during a live run.
 - Record human VoiceOver navigation and signed-build Photos/bookmark behavior across rebuilds.
-- Publish a public download. Developer ID signing, notarisation and stapling are complete.
+- Verify the [current build and upgrade path](#distribution--beta-readiness-snapshot-2026-12-13) before publishing a new installer.
 
 **Operating requirements:** Secure Cloud GPUs running a watchdog-capable pod image enforce
 spending caps and idle stops on the pod even if the Mac sleeps; keep ConceptStudio running and the
