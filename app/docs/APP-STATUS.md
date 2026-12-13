@@ -25,12 +25,14 @@ or see [published images](../../pod/images/README.md).
   serverless RefPack builds with Mac-side media preparation, and serverless H3 generation,
   repair and finishing with pinned Hub RefPack reuse and matched 20-second queue vs pod
   delivery checks ([SERVERLESS-RENDER.md](SERVERLESS-RENDER.md), #228).
-- **Verified offline (Developer ID signing & packaging, non-notarised, never launched):**
-  `scripts/tests/test-build-app.sh`, `scripts/tests/test_publish_release.py` (4/4), and two
-  sequential Developer ID signed `--with-sparkle` release builds (`v0.9`, `202612130345` →
-  `202612130348`) verified deep strict signatures, hardened runtime, Apple timestamps, all four
-  Sparkle helpers, sandbox and XPC entitlements, dSYM UUID parity, Sparkle `generate_appcast`
-  EdDSA signing and 1-byte tamper rejection on the 36.1 MB `.zip` archive.
+- **Locally verified (Developer ID app signing & packaging, non-notarised, never launched):**
+  `scripts/tests/test-build-app.sh` and `scripts/tests/test_publish_release.py` (4/4) passed.
+  In addition, two sequential `--with-sparkle` release builds from `29a50e34` (`v0.9`,
+  `202612130345` → `202612130348`) were signed with the Developer ID Application identity
+  (timestamped, hardened runtime) and locally verified for deep strict signatures, all four
+  Sparkle helpers, sandbox and XPC entitlements, and dSYM UUID parity; Sparkle
+  `generate_appcast` EdDSA signing and 1-byte tamper rejection on the 36.1 MB `.zip` update
+  archive were locally verified using an ephemeral fixture key (leaving Keychain unchanged).
 - **Still awaiting live / signed acceptance:** Apple notarisation and live two-DMG Sparkle
   upgrade testing in a clean macOS user account or VM (needs a stored `notarytool` Keychain
   profile, owner-created Sparkle EdDSA key, and a private HTTPS test feed; GitHub Release
