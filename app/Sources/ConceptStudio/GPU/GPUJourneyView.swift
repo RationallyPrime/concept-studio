@@ -168,6 +168,7 @@ struct GPUJourneyView: View {
                         .help(workspace.trainingLengthHelp)
                         .disabled(workspace.isBusy || workspace.isTraining)
                 }.formStyle(.columns)
+                SampleSwitch(workspace: workspace)
                 TrainingBudgetView(session: session, workspace: workspace)
                 prerequisitesNotice(beforeBilling: false)
                 if !session.advancedUser {
@@ -404,6 +405,8 @@ extension GPUJourneyView {
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             }
+            Divider()
+            SampleGridView(workspace: workspace) { try session.endpoint() }
             Divider()
             TrainingResultSection(
                 state: workspace.monitoredResultState, busy: workspace.isBusy,

@@ -374,14 +374,14 @@ extension GPUWorkspace {
             "resolution": trainingResolutions.count > 1
                 ? .array(trainingResolutions.map(JSONValue.int)) : .int(resolution),
             "seed": .int(seed),
-            "save_every": .int(saveInterval), "sample_every": .int(samplesEnabled ? saveInterval : 0),
+            "save_every": .int(saveInterval), "sample_every": .int(drawsSamples ? saveInterval : 0),
         ]
         if effectiveAugmentation != .none {
             params["augmentation"] = .string(effectiveAugmentation.rawValue)
         }
         if isH3Training { params["train_audio"] = .bool(trainAudio) }
-        if samplesEnabled {
-            params["sample_prompts"] = .array([.string(words.joined(separator: " "))])
+        if drawsSamples {
+            params["sample_prompts"] = .array(SampleGridPlan.prompts(triggers: words).map(JSONValue.string))
         }
         for setting in trainerSettingOverrides.pairs {
             params[setting.key] = setting.value

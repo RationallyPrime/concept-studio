@@ -1,0 +1,112 @@
+import ConceptCore
+@testable import ConceptStudio
+import Foundation
+import Testing
+
+@Suite("Checkpoint sample grid")
+struct SampleGridTests {
+    /// What the cloud GPU answers for a run that lost one picture at step 500, whose step-500
+    /// checkpoint the trainer has already removed, and whose step-250 checkpoint is kept.
+    private static let reply = Data("""
+    {"run_id": "source", "prompts": ["a", "b", "c", "d"], "seed": 42, "sample_every": 250, "rows": [
+      {"step": 0, "base": true, "checkpoint": null, "kept": false, "cells": [
+        {"prompt": 0, "path": "s/0_0.jpg"}, {"prompt": 1, "path": "s/0_1.jpg"},
+        {"prompt": 2, "path": "s/0_2.jpg"}, {"prompt": 3, "path": "s/0_3.jpg"}]},
+      {"step": 250, "base": false, "checkpoint": "source/source_000000250.safetensors", "kept": true, "cells": [
+        {"prompt": 0, "path": "s/250_0.jpg"}, {"prompt": 1, "path": "s/250_1.jpg"},
+        {"prompt": 2, "path": "s/250_2.jpg"}, {"prompt": 3, "path": "s/250_3.jpg"}]},
+      {"step": 500, "base": false, "checkpoint": null, "kept": false, "cells": [
+        {"prompt": 0, "path": "s/500_0.jpg"}, {"prompt": 1, "path": "s/500_1.jpg"},
+        {"prompt": 2, "path": null}, {"prompt": 3, "path": "s/500_3.jpg"}]}]}
+    """.utf8)
+
+    @MainActor private func monitoring(_ agent: HistoryAgent, _ preferences: UserDefaults) -> GPUWorkspace {
+        let workspace = makeWorkspace(GPUTransport(), preferences)
+        let pod = RentedPod(id: "offline", status: "RUNNING", cost: 1, gpu: .init(count: 1))
+        workspace.pod = pod
+        workspace.saved = SavedPod(
+            pod: pod, started: Date(), hourlyRate: 1, budget: 10, trainer: "aitoolkit",
+            runID: "source", volumeID: "pod:offline"
+        )
+        workspace.runID = "source"
+        workspace.agent = agent
+        return workspace
+    }
+
+    @MainActor @Test
+    func aReconnectShowsTheSameRowsAndAMissingPictureStaysAHole() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let grid = try JSONDecoder().decode(SampleGrid.self, from: Self.reply)
+        let agent = HistoryAgent()
+        let pictures = grid.rows.flatMap(\.cells).compactMap(\.path)
+        await agent.serve(Dictionary(uniqueKeysWithValues: pictures.map { ($0, Data($0.utf8)) }))
+        await agent.show(grid)
+
+        let first = monitoring(agent, preferences)
+        await first.refreshSampleGrid()
+        // A second app session knows nothing but the run: it reads the same grid back.
+        let second = monitoring(agent, preferences)
+        await second.refreshSampleGrid()
+
+        for workspace in [first, second] {
+            let shown = try #require(workspace.sampleGrid)
+            #expect(shown == grid)
+            #expect(shown.rows.map(\.title) == ["Before training", "Step 250", "Step 500"])
+            #expect(shown.missingPictures == 1)
+            #expect(shown.rows[2].cells[2].path == nil)
+            // Every picture the grid names is on the Mac with the bytes of exactly that cell.
+            #expect(Set(workspace.samplePictures.keys) == Set(pictures))
+            for (path, file) in workspace.samplePictures {
+                #expect(try Data(contentsOf: file) == Data(path.utf8))
+            }
+        }
+    }
+
+    @MainActor @Test
+    func theCloudGPUIsNotStoppedUnlessTheCheckpointWasKept() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let grid = try JSONDecoder().decode(SampleGrid.self, from: Self.reply)
+        let agent = HistoryAgent()
+        await agent.show(grid, refusingKeep: true)
+        let workspace = monitoring(agent, preferences)
+
+        await workspace.keepAndStop(grid.rows[1])
+        #expect(workspace.pod?.status == "RUNNING" && !workspace.isStopping)
+        #expect(workspace.message.contains("not stopped and is still billing"))
+        #expect(await agent.keptCheckpoints.isEmpty)
+
+        // A row whose checkpoint the trainer already removed cannot be kept, and says so.
+        await workspace.keepAndStop(grid.rows[2])
+        #expect(workspace.message.contains("no saved checkpoint to keep"))
+        #expect(workspace.pod?.status == "RUNNING")
+
+        await agent.show(grid)
+        #expect(await workspace.keepCheckpoint(grid.rows[1]))
+        #expect(await agent.keptCheckpoints == ["source/source_000000250.safetensors"])
+    }
+
+    @MainActor @Test
+    func aModelThatCannotDrawSamplesIsNeverAskedTo() throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let workspace = makeWorkspace(GPUTransport(), preferences)
+        workspace.samplesEnabled = true
+        let facts = (profile: "plain", triggers: "NORA7", video: false)
+        let able = try #require(ModelTable.shared.models.first { $0.preview.trainingSamples })
+        let unable = try #require(ModelTable.shared.models.first { !$0.preview.trainingSamples })
+
+        workspace.trainer = able.trainer
+        workspace.baseModel = able.modelRef
+        let asked = workspace.trainingParams(dataset: "d", inputFacts: facts, items: 20)
+        #expect(asked["sample_prompts"]?.arrayValue?.count == SampleGridPlan.columns.count)
+        #expect(asked["sample_every"] == asked["save_every"])
+
+        workspace.trainer = unable.trainer
+        workspace.baseModel = unable.modelRef
+        #expect(!workspace.samplesSupported)
+        let spared = workspace.trainingParams(dataset: "d", inputFacts: facts, items: 20)
+        #expect(spared["sample_every"]?.intValue == 0 && spared["sample_prompts"] == nil)
+    }
+}
