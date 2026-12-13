@@ -161,10 +161,47 @@ struct PairedReferenceDatasetTests {
         #expect(try contents() == before)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).allSatisfy { !$0.hasPrefix(".dataset") })
 
-        // An accepted, smaller rewrite leaves nothing of the earlier dataset behind.
-        try PairedReferenceDataset.write([example(["customer": other, "suit": suit])], to: folder)
-        let after = try contents()
-        #expect(after.keys.allSatisfy { !$0.contains("0002") } && after.count == 5)
-        #expect(try after["/references/1-character/0001.jpg"] == Data(contentsOf: other))
+        // A smaller, valid set for a new run cannot replace pictures needed to resume the first.
+        let smaller = [example(["customer": other, "suit": suit])]
+        #expect(throws: ShotsMediaError.self) {
+            try PairedReferenceDataset.write(smaller, to: folder)
+        }
+        #expect(try contents() == before)
+        let another = root.appendingPathComponent("another")
+        try PairedReferenceDataset.write(smaller, to: another)
+        #expect(try Data(contentsOf: another.appendingPathComponent("references/1-character/0001.jpg"))
+            == Data(contentsOf: other))
+        #expect(!FileManager.default.fileExists(atPath: another.appendingPathComponent("answers/0002.jpg").path))
+    }
+
+    @Test func foreignFolderAndUnsupportedInputsAreLeftAlone() throws {
+        let root = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("unrelated")
+        let old = folder.appendingPathComponent("answers")
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let keep = try picture("keep.jpg", in: old)
+        let map = try fitting(in: root)
+        let person = try picture("person.jpg", in: root)
+        let suit = try picture("suit.png", in: root)
+        let answer = try picture("answer.WebP", in: root)
+        var example = PairedReferenceDataset.Example(
+            references: map, pictures: ["customer": person, "suit": suit],
+            answer: answer, description: "Fitted."
+        )
+        #expect(throws: ShotsMediaError.self) { try PairedReferenceDataset.write([example], to: folder) }
+        #expect(try Data(contentsOf: keep) == Data("keep.jpg".utf8))
+        let output = root.appendingPathComponent("new")
+        let directory = root.appendingPathComponent("directory.jpg")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for invalid in try [picture("front.heic", in: root), picture("clip.mov", in: root), directory] {
+            example.pictures["customer"] = invalid
+            #expect(throws: ShotsMediaError.self) { try PairedReferenceDataset.write([example], to: output) }
+            example.pictures["customer"] = person
+            example.answer = invalid
+            #expect(throws: ShotsMediaError.self) { try PairedReferenceDataset.write([example], to: output) }
+            example.answer = answer
+            #expect(!FileManager.default.fileExists(atPath: output.path))
+        }
     }
 }

@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 
 /// Writes a paired reference training set: each answer picture with the reference pictures the
@@ -51,9 +52,8 @@ public enum PairedReferenceDataset {
     /// The trainer reads at most three ordered reference folders.
     public static let maxReferences = 3
 
-    /// Writes the dataset whole or not at all: it is built beside `folder` and swapped in only when
-    /// every example was accepted, so a refused rewrite leaves an earlier dataset exactly as it was
-    /// and an accepted one leaves nothing of the earlier behind.
+    /// A run and its later retries must see the same pictures. Publish a complete dataset
+    /// under a fresh name in one rename, leaving any existing destination alone.
     @discardableResult
     public static func write(_ examples: [Example], to folder: URL) throws -> [Pairing] {
         guard !examples.isEmpty else { throw Problem.empty }
@@ -62,16 +62,12 @@ public enum PairedReferenceDataset {
             .appendingPathComponent(".\(folder.lastPathComponent)-\(UUID().uuidString)")
         defer { try? files.removeItem(at: staging) }
         let pairings = try build(examples, in: staging, files: files)
-        try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let parts = ["answers", "references", "pairs.json"]
-        // Nothing live is touched unless the whole staged dataset is there to replace it.
-        guard parts.allSatisfy({ files.fileExists(atPath: staging.appendingPathComponent($0).path) }) else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        for part in parts {
-            let live = folder.appendingPathComponent(part)
-            if files.fileExists(atPath: live.path) { try files.removeItem(at: live) }
-            try files.moveItem(at: staging.appendingPathComponent(part), to: live)
+        guard renamex_np(staging.path, folder.path, UInt32(RENAME_EXCL)) == 0 else {
+            let code = errno
+            if code == EEXIST {
+                throw ShotsMediaError("This folder is already in use. Choose a new folder for the training set.")
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         return pairings
     }
@@ -128,8 +124,11 @@ public enum PairedReferenceDataset {
     }
 
     private static func copy(_ source: URL, to destination: URL, files: FileManager) throws {
+        guard source.isFileURL, Sources.imageSuffixes.contains("." + source.pathExtension.lowercased()),
+              try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw ShotsMediaError("Choose a JPEG, PNG or WebP file for \(source.lastPathComponent).")
+        }
         try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if files.fileExists(atPath: destination.path) { try files.removeItem(at: destination) }
         try files.copyItem(at: source, to: destination)
     }
 }
