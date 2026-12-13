@@ -8,7 +8,7 @@ private actor ServerlessLifecycleWire: HTTPTransport {
     enum StreamReply: Sendable {
         case items(state: String, items: [JSONValue])
         case fail(URLError.Code)
-        case holdUntilCancelled
+        case holdUntilCancelled(AsyncStream<Void>.Continuation)
     }
 
     private(set) var runRequests = 0
@@ -17,7 +17,6 @@ private actor ServerlessLifecycleWire: HTTPTransport {
     private(set) var statusRequests = 0
     private var streamQueue: [StreamReply]
     private var statusReply: (state: String, error: String?, executionTime: Int?)
-    private(set) var didEnterHold = false
 
     init(
         streams: [StreamReply],
@@ -33,15 +32,6 @@ private actor ServerlessLifecycleWire: HTTPTransport {
 
     func enqueueStreams(_ replies: [StreamReply]) {
         streamQueue.append(contentsOf: replies)
-    }
-
-    func observed(_ condition: @Sendable (isolated ServerlessLifecycleWire) -> Bool) async -> Bool {
-        let end = ContinuousClock.now + .seconds(10)
-        while !condition(self) {
-            guard ContinuousClock.now < end else { return false }
-            await Task.yield()
-        }
-        return true
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -62,10 +52,13 @@ private actor ServerlessLifecycleWire: HTTPTransport {
             switch next {
             case let .fail(code):
                 throw URLError(code)
-            case .holdUntilCancelled:
-                didEnterHold = true
-                try await Task.sleep(for: .seconds(30))
-                throw CancellationError()
+            case let .holdUntilCancelled(entered):
+                let held = AsyncStream<Void>.makeStream()
+                entered.yield(())
+                var events = held.stream.makeAsyncIterator()
+                _ = await events.next()
+                try Task.checkCancellation()
+                throw StudioError.message("The stream ended without cancellation.")
             case let .items(state, items):
                 let wrapped: [JSONValue] = items.map { .object(["output": $0]) }
                 let payload: JSONObject = ["status": .string(state), "stream": .array(wrapped)]
@@ -341,21 +334,24 @@ extension RunPodServerlessTests {
     }
 
     @Test func cancellingRunningServerlessJobDistinguishesStopRequestFromConfirmedRemoteState() async throws {
+        let entered = AsyncStream<Void>.makeStream()
         let wire = ServerlessLifecycleWire(
-            streams: [.holdUntilCancelled],
+            streams: [.holdUntilCancelled(entered.continuation)],
             status: ("IN_PROGRESS", nil, nil)
         )
         let fixture = try await makeServerlessTakeFixture(wire: wire, jobID: "rp-cancel-1")
         defer { fixture.cleanup() }
 
         fixture.session.perform("Following the accepted job") {
+            defer { entered.continuation.finish() }
             try await fixture.session.followHubRender(fixture.take, project: fixture.project, sceneID: fixture.sceneID)
         }
-        try #require(await wire.observed { $0.didEnterHold })
+        var events = entered.stream.makeAsyncIterator()
+        let started = await events.next() != nil
+        try #require(started)
         try await fixture.session.requestHubStop(fixture.take.id)
         fixture.session.cancel()
         await fixture.session.task?.value
-        try #require(await wire.observed { $0.cancelRequests > 0 })
 
         // While RunPod still reports IN_PROGRESS, the stop request is recorded but not marked confirmed failed.
         let pendingTake = try fixture.project.take(

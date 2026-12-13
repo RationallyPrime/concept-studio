@@ -80,7 +80,7 @@ take in flight for cost comparisons.
 
 ## Which GPU for 20 seconds?
 
-Use one RTX PRO 6000 96 GB in `BLACKWELL_96` for the first comparison. Match the
+The 20-second comparison below used the 96 GB `BLACKWELL_96` pool. Match the
 pod graph, resolution, assets, seed, attention settings and window plan. Twenty
 seconds spans overlapping windows. Peak usage depends on the largest active
 window, reference tokens, model residency and decoding.
@@ -189,6 +189,35 @@ and cannot determine the bill on its own. The two visual repairs used a
 384 × 672 clip. Outside the requested edit, ProRes re-encoding changed RGB
 values by at most 3 levels out of 255. The line and finish checks used
 a half-second synthetic 1080p clip with a calibration tone.
+
+## Twenty seconds on the queue and a pod
+
+On 13 December the same 7,062-byte Swift graph ran four times using the
+renderer from `ab5b53a6`. Paper Ferry uses FL2VA, Turbo 4, Sol, seed 124813,
+no references and two windows overlapping by 97 frames. Each movie decoded
+with sound and 481 frames at 544 × 320 and 24 fps.
+
+| Start | Queue | Render including Comfy and model load | Return | Wall to saved movie |
+| --- | ---: | ---: | ---: | ---: |
+| First accepted on ready worker | 3.70 s | 75.54 s | 3.30 s | 85.30 s |
+| Immediate repeat, same worker | 0.15 s | 78.22 s | 3.26 s | 84.21 s |
+| New ready worker after forced zero | 3.76 s | 79.56 s | 3.42 s | 88.98 s |
+| Fresh 96 GB RTX PRO 6000 pod | — | 93.43 s | 3.01 s | 295.58 s |
+
+The queue used a provisioned cache. Its wall times exclude reactivation
+and two HTTP 409 refusals before acceptance. Return measures worker
+streaming for the queue and download for the pod. The pod clock starts at
+rental request and includes 80.31 s to SSH and 114.75 s staging 70.60 GB
+of weights. Model load was not timed separately. The difference in startup
+conditions matters more here than the spread in render times. These are
+observed delivery times, not billed seconds or a first-install estimate.
+
+After baseline verification the pod refined the retained latents at 1.5×
+with the xmarre upscaler at `1ddcc33e9b674aaabbccc3808fe36e1a47bdd36d`,
+Euler/simple, three steps and denoise 0.25. The separate pass took 119.50 s
+to deliver 832 × 480 with the same frame count and less than 9 ms between
+audio and video durations. This pass requires the pod's saved latents.
+The queue's 2× post-processing test above starts with a movie.
 
 ## CPU checks and build
 
