@@ -1,6 +1,8 @@
 # Serverless RefPack builds: plan
 
-Status: plan only, 2026-12-11. Nothing is built. Decisions marked **Owner** are Hákon's.
+Status: drafted 2026-12-11; RefPack serverless builds, Mac-side media preparation and Hub RefPack
+publishing have shipped on `main` (see Measured and Steps below). One-take serverless H3 rendering
+is documented in [SERVERLESS-RENDER.md](SERVERLESS-RENDER.md). Decisions marked **Owner** are Hákon's.
 
 ## Goal
 
@@ -170,11 +172,11 @@ code (`GPUWorkspace.buildReferenceAsset`) published the 51 MB pack intact, 63 s 
    build time and peak VRAM for a 6-picture pack, a pack with a 10 s clip and audio, and the
    largest pack the app allows; on a 4090, a 5090 and an L40S. **Owner** go: it bills a few
    dollars.
-2. Worker image + handler + CI Dockerfile check. Done; the image is not yet built or pushed.
-3. App: endpoint lifecycle, inline transport, job phases, cancel. Done, behind the image pin.
-   Still to do: resize pictures on the Mac to the build's target size before sending, with a
-   parity test against the worker's resize, so more packs fit under the request cap.
-4. HF transport for large packs.
+2. Worker image + handler + CI Dockerfile check. Done; image built, pushed and pinned in the app.
+3. App: endpoint lifecycle, inline transport, Mac-side media preparation, job phases, cancel. Done.
+4. HF transport / publishing for RefPacks: private `<user>/conceptstudio-refpacks` publishing and
+   pinned Hub reuse shipped for serverless rendering (#212, #214); large-input Hub transport for
+   oversized serverless RefPack builds remains optional follow-up.
 5. Acceptance: build a RefPack through the app on a fresh endpoint, then render a take with it
    on a pod; the pack must match one built by the pod path byte for byte. **Owner** go.
 

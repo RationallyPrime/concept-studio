@@ -1,4 +1,4 @@
-"""Render one frozen Concept Studio take. See app/docs/SERVERLESS-RENDER.md."""
+"""Render, repair or finish one frozen Concept Studio take. See app/docs/SERVERLESS-RENDER.md."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -31,6 +32,12 @@ GRAPH = Path("/opt/render/fixed-graph.json")
 CHUNK = 512 * 1024
 SERVER = "http://127.0.0.1:8188"
 SHA256 = re.compile("[0-9a-f]{64}")
+POST = {
+    "StudioSaveRepair",
+    "StudioRepairDialogue",
+    "StudioUpscalePlacement",
+    "StudioInterpolatePlacement",
+}
 
 
 def snapshot() -> Path:
@@ -40,7 +47,7 @@ def snapshot() -> Path:
     return CACHE / ("models--" + REPO.replace("/", "--")) / "snapshots" / revision
 
 
-def link_models(cache: Path, models: Path, checkpoint: str) -> None:
+def link_models(cache: Path, models: Path, required: Path) -> None:
     """Resolve the exact mounted snapshot, including on a variant-specific endpoint."""
     if not (cache / "inventory.json").is_file():
         raise ValueError(f"Missing render cache inventory at {cache}. Check the model reference.")
@@ -52,7 +59,9 @@ def link_models(cache: Path, models: Path, checkpoint: str) -> None:
         name = Path(entry["path"])
         if name.is_absolute() or ".." in name.parts or name.suffix != ".safetensors":
             raise ValueError("Invalid model path in cache inventory.")
-        if name.parent == Path("diffusion_models") and name.name != checkpoint:
+        if required.parent == Path("frame_interpolation") and name != required:
+            continue
+        if name.parent == Path("diffusion_models") and name != required:
             continue
         source = cache / name
         if not source.is_file() or source.stat().st_size != entry["bytes"]:
@@ -71,11 +80,75 @@ def link_models(cache: Path, models: Path, checkpoint: str) -> None:
         target = models / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(source)
-    if not (models / "diffusion_models" / checkpoint).is_file():
-        raise ValueError("The selected checkpoint is absent from this endpoint's cache.")
+    if not (models / required).is_file():
+        raise ValueError("The selected model is absent from this endpoint's cache.")
 
 
-def check_graph(graph: dict, template: dict) -> None:
+def check_post(graph: dict, template: dict) -> Path | None:
+    """Check TakeRepair / SceneFinish wiring and return the mounted model this operation needs."""
+    operation = graph["71"]["class_type"]
+    result = graph["71"]["inputs"]
+    required = None
+
+    def interval(first, end, *, inclusive=False):
+        if (
+            type(first) is not int
+            or type(end) is not int
+            or not 0 <= first <= end
+            or (first == end and not inclusive)
+        ):
+            raise ValueError("Invalid repair interval.")
+
+    if operation == "StudioSaveRepair":
+        repair = template["repair"]
+        expected = deepcopy(repair["graph"])
+        # Like TakeRepair on the Mac, bind all three loaders to the bundled model station.
+        settings = template["base"]["41"]["inputs"]
+        for key in ("1", "2", "3"):
+            fields = expected[key]["inputs"]
+            expected[key]["inputs"] = {field: settings[name] for field, name in fields.items()}
+        required = Path("diffusion_models") / settings["unet_name"]
+        window = graph["20"]["inputs"]
+        prompt = graph["21"]["inputs"]["prompt"]
+        seed = graph["30"]["inputs"]["seed"]
+        interval(window["frame_start"], window["frame_end"], inclusive=True)
+        if not isinstance(prompt, str) or not prompt.strip() or type(seed) is not int or seed < 0:
+            raise ValueError("Expected a repair prompt and nonnegative seed.")
+        expected["10"]["inputs"]["source"] = graph["10"]["inputs"]["source"]
+        expected["20"]["inputs"].update(
+            frame_start=window["frame_start"], frame_end=window["frame_end"]
+        )
+        expected["21"]["inputs"]["prompt"] = prompt
+        expected["30"]["inputs"]["seed"] = seed
+        if "11" in graph:
+            expected["11"]["inputs"]["image"] = graph["11"]["inputs"]["image"]
+        else:
+            del expected["11"], expected["20"]["inputs"]["mask"]
+            expected["30"]["inputs"]["denoise"] = repair["span_denoise"]
+    else:
+        inputs = {"source": result["source"]}
+        if operation == "StudioRepairDialogue":
+            first, end = result["first_frame"], result["end_frame"]
+            interval(first, end)
+            inputs.update(audio=result["audio"], first_frame=first, end_frame=end)
+        elif operation == "StudioUpscalePlacement":
+            inputs["scale"] = 2
+        elif operation == "StudioInterpolatePlacement":
+            model = template["base"]["140"]["inputs"]["interpolation.model"]
+            required = Path("frame_interpolation") / model
+            inputs.update(model_name=model, multiplier=2)
+        expected = {"71": {"class_type": operation, "inputs": inputs}}
+    if graph != expected:
+        raise ValueError("Expected the app's fixed repair or finishing graph.")
+    return required
+
+
+def check_graph(graph: dict, template: dict) -> Path | None:
+    if graph["71"]["class_type"] in POST:
+        try:
+            return check_post(graph, template)
+        except (KeyError, TypeError) as error:
+            raise ValueError("Incomplete repair or finishing graph.") from error
     allowed = template["base"] | template["optional"]
     for key, node in graph.items():
         if key not in allowed or node["class_type"] != allowed[key]["class_type"]:
@@ -98,11 +171,29 @@ def check_graph(graph: dict, template: dict) -> None:
         if key.startswith("item_")
     ):
         raise ValueError("A take with a RefPack requires the Ref2VA checkpoint.")
+    return Path("diffusion_models") / name
 
 
 def inputs_for(graph: dict) -> dict[str, Path]:
     """The graph already carries the same staged names and strengths as on a pod."""
     paths = {}
+    operation = graph["71"]["class_type"]
+    if operation in POST:
+
+        def stage(key, field, extension):
+            name = graph[key]["inputs"][field]
+            if not isinstance(name, str) or not re.fullmatch(
+                r"[0-9a-f]{64}\.(" + extension + ")", name
+            ):
+                raise ValueError(f"Expected a digest-named {field} file.")
+            paths[name] = Path("input") / name
+
+        stage("10" if operation == "StudioSaveRepair" else "71", "source", "mov|mp4")
+        if "11" in graph:
+            stage("11", "image", "png")
+        if operation == "StudioRepairDialogue":
+            stage("71", "audio", "wav")
+        return paths
     for key in ("88", "90", "92", "94", "96", "98", "100"):
         if key in graph:
             name = graph[key]["inputs"]["video" if key == "100" else "image"]
@@ -228,6 +319,12 @@ def stage_inputs(graph: dict, assets: dict, root: Path, cache: Path | None = Non
         digest = asset["sha256"]
         if not SHA256.fullmatch(digest) or Path(name).name.split(".")[0] != digest:
             raise ValueError("Invalid frozen input digest.")
+        if graph["71"]["class_type"] in POST:
+            size = asset.get("bytes")
+            if ("data" in asset) == ("url" in asset) or (
+                "url" in asset and (type(size) is not int or size <= 0)
+            ):
+                raise ValueError("Provide inline media or a pinned source with its byte count.")
         if "layout" in asset:
             if not name.endswith(".references.safetensors"):
                 raise ValueError("Only a RefPack can have a scene layout.")
@@ -334,7 +431,10 @@ def render(graph: dict, root: Path) -> Path:
                     raise RuntimeError(
                         f"Comfy failed to render the take at {node.get('node_type')}: {str(node.get('exception_message', ''))[:480]}"
                     )
-                movies = result["outputs"].get("71", {}).get("images", [])
+                key, extension = (
+                    ("files", ".mov") if graph["71"]["class_type"] in POST else ("images", ".mp4")
+                )
+                movies = result["outputs"].get("71", {}).get(key, [])
                 if len(movies) != 1 or movies[0].get("type") != "output":
                     raise RuntimeError("The take must deliver exactly one movie.")
                 movie = movies[0]
@@ -342,7 +442,8 @@ def render(graph: dict, root: Path) -> Path:
                 path = (output / movie["subfolder"] / movie["filename"]).resolve()
                 if (
                     not path.is_relative_to(output.resolve())
-                    or path.suffix != ".mp4"
+                    or path.suffix != extension
+                    or not path.is_file()
                     or not path.stat().st_size
                 ):
                     raise RuntimeError("Invalid take output.")
@@ -370,15 +471,18 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
     started = time.monotonic()
     payload = job["input"]
     graph = payload["graph"]
-    check_graph(graph, json.loads(GRAPH.read_text()))
+    required = check_graph(graph, json.loads(GRAPH.read_text()))
     with tempfile.TemporaryDirectory(prefix="take-") as scratch:
         root = Path(scratch)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            linked = pool.submit(
-                link_models, snapshot(), root / "models", graph["41"]["inputs"]["unet_name"]
+            linked = (
+                pool.submit(link_models, snapshot(), root / "models", required)
+                if required
+                else None
             )
             stage_inputs(graph, payload.get("assets", {}), root, cache)
-            linked.result()
+            if linked:
+                linked.result()
         staged = time.monotonic()
         if cache is not None:
             yield {
@@ -405,7 +509,9 @@ if __name__ == "__main__":
     import runpod  # ty: ignore  # Installed in the dedicated worker venv.
 
     if sys.argv[1:] == ["--check"]:
-        assert json.loads(GRAPH.read_text())["base"]["71"]["class_type"] == "MMH3GenerateTakes"
+        template = json.loads(GRAPH.read_text())
+        assert template["base"]["71"]["class_type"] == "MMH3GenerateTakes"
+        assert template["repair"]["graph"]["71"]["class_type"] == "StudioSaveRepair"
         print("Render worker ready", runpod.__version__)
     else:
         with tempfile.TemporaryDirectory(prefix="hub-") as cache_dir:

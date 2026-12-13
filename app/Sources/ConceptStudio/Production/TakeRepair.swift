@@ -197,52 +197,33 @@ extension TakeRepair {
             ]))])
         }
         let model = try H3CockpitGraph.bundled()
-        func setting(_ name: String) throws -> JSONValue {
-            guard let value = model.value(at: .init(node: "41", input: name), overrides: [:]) else {
-                throw StudioError.message("Restore the bundled H3 model settings.")
+        let repair = model.repairTemplate
+        guard let graph = repair["graph"]?.objectValue, let spanDenoise = repair["span_denoise"] else {
+            throw StudioError.message("Restore the bundled H3 repair graph.")
+        }
+        var draft = H3CockpitGraph.Draft(graph)
+        // The three repair loaders name their settings on the same models station as generation.
+        for id in ["1", "2", "3"] {
+            guard let fields = graph[id]?.objectValue?["inputs"]?.objectValue else {
+                throw StudioError.message("Restore the bundled H3 repair loaders.")
             }
-            return value
+            for (field, key) in fields.pairs {
+                guard let name = key.stringValue,
+                      let setting = model.value(at: .init(node: "41", input: name)) else {
+                    throw StudioError.message("Restore the bundled H3 model settings.")
+                }
+                draft.set(id, field, setting)
+            }
         }
-        func link(_ id: String, _ slot: Int = 0) -> JSONValue {
-            .array([.string(id), .int(slot)])
+        if operation == .span {
+            draft.nodes["11"] = nil
+            draft.set("20", "mask", nil)
+            draft.set("30", "denoise", spanDenoise)
         }
-        var window: JSONObject = [
-            "images": link("10"), "vae": link("3"), "frame_start": .int(frames.lowerBound),
-            "frame_end": .int(frames.upperBound - 1), "denoise": .double(1), "ramp_frames": .int(0),
-            "context_frames": .int(17), "crop_to_window": .bool(true), "mask_grow": .int(0), "mask_feather": .int(0),
-        ]
-        if operation == .region { window["mask"] = link("11") }
-        var graph: JSONObject = try [
-            "1": node("UNETLoader", ["unet_name": setting("unet_name"), "weight_dtype": setting("weight_dtype")]),
-            "2": node("CLIPLoader", [
-                "clip_name": setting("clip_name"), "type": setting("clip_type"), "device": setting("clip_device"),
-            ]),
-            "3": node("VAELoader", ["vae_name": setting("video_vae")]),
-            "5": node(
-                "MiniMaxH3SigmaShift",
-                ["model": link("1"), "shift_video": .double(12), "shift_audio": .double(3)]
-            ),
-            "10": node("StudioLoadTake", ["source": .string("")]),
-            "20": node("H3ForgeRenoiseWindow", window),
-            "21": node("MiniMaxH3ImageToVideo", [
-                "clip": link("2"), "vae": link("3"), "prompt": .string(change),
-                "width": link("20", 2), "height": link("20", 3), "length": link("20", 4),
-            ]),
-            "23": node("ConditioningZeroOut", ["conditioning": link("21")]),
-            "30": node("KSampler", [
-                "model": link("5"), "seed": .int(seed), "steps": .int(30), "cfg": .double(1),
-                "sampler_name": .string("res_multistep"), "scheduler": .string("simple"),
-                "positive": link("21"), "negative": link("23"), "latent_image": link("20"),
-                "denoise": .double(operation == .span ? 0.85 : 0.6),
-            ]),
-            "31": node("LTXVSeparateAVLatent", ["av_latent": link("30")]),
-            "32": node("VAEDecode", ["vae": link("3"), "samples": link("31")]),
-            "33": node("H3ForgeRenoiseStitch", ["plan": link("20", 1), "renoised_images": link("32")]),
-        ]
-        if operation == .region {
-            graph["11"] = node("LoadImageMask", ["image": .string(""), "channel": .string("red")])
-        }
-        graph[output] = node("StudioSaveRepair", ["source": link("10", 1), "images": link("33")])
-        return graph
+        draft.set("20", "frame_start", .int(frames.lowerBound))
+        draft.set("20", "frame_end", .int(frames.upperBound - 1))
+        draft.set("21", "prompt", .string(change))
+        draft.set("30", "seed", .int(seed))
+        return draft.nodes
     }
 }

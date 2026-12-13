@@ -18,10 +18,16 @@ struct ServerlessReferenceMediaPrepTests {
 
         // 4:3 landscape phone HEIC (>1.5x RefPack target) tagged EXIF Orientation 6 -> upright portrait 1350 x 1800.
         let heicURL = dir.appendingPathComponent("IMG_0001.heic")
-        try writeDetailedImage(to: heicURL, width: 1800, height: 1350, type: .heic, orientation: 6, whiteBorder: false)
+        try FileManager.default.copyItem(at: MediaFixtures.rotatedHEIC, to: heicURL)
+        let original = try #require(CGImageSourceCreateWithURL(heicURL as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(original, 0, nil) as? [CFString: Any])
+        #expect(CGImageSourceGetType(original) as String? == UTType.heic.identifier)
+        #expect(properties[kCGImagePropertyOrientation] as? Int == 6)
+        #expect(properties[kCGImagePropertyPixelWidth] as? Int == 1800)
+        #expect(properties[kCGImagePropertyPixelHeight] as? Int == 1350)
         // 12 MP white-cut PNG (large uncompressed cutout).
         let cutURL = dir.appendingPathComponent("violet-cut.png")
-        try writeDetailedImage(to: cutURL, width: 4032, height: 3024, type: .png, orientation: 1, whiteBorder: true)
+        try writeWhiteCutPNG(to: cutURL)
 
         let rawFiles = [
             StagedReferenceInput(source: heicURL, stagedName: "s0001.heic", sampleID: "IMG_0001.heic", isAudio: false),
@@ -96,7 +102,7 @@ struct ServerlessReferenceMediaPrepTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         let cutURL = dir.appendingPathComponent("violet-cut.png")
-        try writeDetailedImage(to: cutURL, width: 4032, height: 3024, type: .png, orientation: 1, whiteBorder: true)
+        try writeWhiteCutPNG(to: cutURL)
         let voiceURL = dir.appendingPathComponent("voice-10s.wav")
         try writeStereoWAV(to: voiceURL, sampleRate: 96000, seconds: 10.0)
         let setFiles = (1 ... 6).map { index in
@@ -300,14 +306,8 @@ extension ServerlessReferenceMediaPrepTests {
         )
     }
 
-    private func writeDetailedImage(
-        to url: URL,
-        width: Int,
-        height: Int,
-        type: UTType,
-        orientation: Int,
-        whiteBorder: Bool
-    ) throws {
+    private func writeWhiteCutPNG(to url: URL) throws {
+        let width = 4032, height = 3024
         let tileSize = 128
         var tilePixels = [UInt8](repeating: 255, count: tileSize * tileSize * 4)
         for y in 0 ..< tileSize {
@@ -345,8 +345,8 @@ extension ServerlessReferenceMediaPrepTests {
         }
         ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let insetX = whiteBorder ? width / 5 : 0
-        let insetY = whiteBorder ? height / 5 : 0
+        let insetX = width / 5
+        let insetY = height / 5
         ctx.clip(to: CGRect(x: insetX, y: insetY, width: width - 2 * insetX, height: height - 2 * insetY))
         ctx.draw(tile, in: CGRect(x: 0, y: 0, width: tileSize, height: tileSize), byTiling: true)
         ctx.setBlendMode(.multiply)
@@ -357,12 +357,12 @@ extension ServerlessReferenceMediaPrepTests {
             options: []
         )
         guard let image = ctx.makeImage(),
-              let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw StudioError.message("Could not create test image destination.")
         }
-        let props: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
+        let props: [CFString: Any] = [kCGImagePropertyOrientation: 1]
         CGImageDestinationAddImage(dest, image, props as CFDictionary)
-        guard MediaFixtures.finalizeDestination(dest, type: type) else {
+        guard CGImageDestinationFinalize(dest) else {
             throw StudioError.message("Could not finalize test image.")
         }
     }
