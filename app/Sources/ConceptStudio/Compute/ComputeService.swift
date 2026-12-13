@@ -193,6 +193,9 @@ final class ComputeService {
         let controller = rental
         let receiptID = controller.receipt?.id
         let id = resume ? receiptID : nil
+        if approval.includeLTX {
+            guard await gpu.reviewLicence(for: .renderRental, model: gpu.modelTable.row(id: "ltx-2.5")) else { return }
+        }
         guard await gpu.reviewRenderLicence(),
               controller === rental, controller.receipt?.id == receiptID else { return }
         let request = ComputeStart(

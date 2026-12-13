@@ -14,6 +14,7 @@ final class CockpitPodRental {
     private let transport: any HTTPTransport
     var spendingLimit = GPUWorkspace.defaultRentalBudget
     var idleMinutes = GPUWorkspace.defaultIdleMinutes
+    var includeLTX = false
     private(set) var lastGuardStatus: CockpitPodGuardStatus? {
         didSet {
             guard let lastGuardStatus, let id = lastGuardStatus.runningPromptID else { return }
@@ -66,12 +67,7 @@ final class CockpitPodRental {
         self.guardStatus = guardStatus
         if let data = preferences.data(forKey: Self.storageKey) {
             do {
-                receipt = try JSONDecoder().decode(Receipt.self, from: data)
-                receipt?.idleSince = nil
-                if let policy = receipt?.protection {
-                    spendingLimit = policy.spendingLimitUSD
-                    idleMinutes = policy.idleMinutes
-                }
+                try restore(JSONDecoder().decode(Receipt.self, from: data))
             } catch {
                 unreadableReceipt = true
                 problem = "The saved H3 rental could not be read. Check your pods in RunPod."
@@ -421,6 +417,7 @@ extension CockpitPodRental {
         if let policy = saved?.protection {
             spendingLimit = policy.spendingLimitUSD
             idleMinutes = policy.idleMinutes
+            includeLTX = policy.includeLTX == true
         }
     }
 

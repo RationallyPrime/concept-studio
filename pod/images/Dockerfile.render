@@ -55,7 +55,7 @@ COPY pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/ custom_nodes/ComfyUI
 
 COPY app/Sources/ConceptStudio/Resources/Cockpit/pod_watchdog.py app/Sources/ConceptStudio/Resources/compute_policy.py /opt/render/
 COPY pod/images/render/weights.txt pod/images/render/runtime-packs.txt /opt/render/
-COPY --chmod=0755 pod/images/render/start-render.sh pod/images/render/start-comfy.sh /opt/render/
+COPY --chmod=0755 pod/images/render/start-render.sh pod/images/render/start-comfy.sh pod/images/render/fetch-weights.sh /opt/render/
 # The standalone render image activates Comfy globally. In production only its child service does.
 FROM render-runtime
 ENV PATH="/opt/render-venv/bin:${PATH}"

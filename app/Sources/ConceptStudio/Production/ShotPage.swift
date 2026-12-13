@@ -503,6 +503,7 @@ extension ShotPage {
             }
             session.message = "Queued 1 take for \(shot.name)."
             if session.compute.rental.renderLease == nil, !session.compute.rental.mayBeBilling {
+                if shot.model == .ltx25 { session.compute.rental.includeLTX = true }
                 session.showRenderQuote = true
                 session.workspace = .compute
             } else { session.compute.jobs.ready() }

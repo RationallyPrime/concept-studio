@@ -7,9 +7,16 @@ import PackagePlugin
 struct BundleBetaDocuments: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
         let root = context.package.directoryURL.deletingLastPathComponent()
-        return ["TERMS.md", "PRIVACY.md", "LICENSE"].map { name in
+        let files = [
+            "TERMS.md",
+            "PRIVACY.md",
+            "LICENSE",
+            "pod/images/render/weights.txt",
+            "pod/images/render/fetch-weights.sh",
+        ]
+        return files.map { name in
             let source = root.appending(path: name)
-            let output = context.pluginWorkDirectoryURL.appending(path: name)
+            let output = context.pluginWorkDirectoryURL.appending(path: source.lastPathComponent)
             return .buildCommand(
                 displayName: "Bundle \(name)", executable: URL(filePath: "/bin/cp"),
                 arguments: [source.path, output.path], inputFiles: [source], outputFiles: [output]

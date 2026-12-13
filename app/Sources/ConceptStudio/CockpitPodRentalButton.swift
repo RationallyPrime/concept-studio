@@ -63,6 +63,13 @@ struct CockpitPodRentalSheet: View {
                 DisclosureGroup("Model licence") { ModelLicenceNotice(licence: licence) }
             }
             if showOffers, rental.receipt == nil || rental.receipt?.stopped == true {
+                Toggle("Include LTX-2.5 Clip weights (39.71 GB)", isOn: $rental.includeLTX)
+                if rental.includeLTX {
+                    Text(
+                        "Accept Lightricks access on the Hub account linked to your RunPod template. Startup is billed."
+                    )
+                    .font(.callout)
+                }
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
                         TextField("USD", value: $rental.spendingLimit, format: .number)
@@ -132,6 +139,7 @@ struct CockpitPodRentalSheet: View {
                     (quoted
                         .keepsRunningWhenIdle ? "Keep running when idle. " :
                         "Idle stop after \(quoted.idleMinutes) minutes. ")
+                    + (quoted.includeLTX ? "Includes LTX-2.5 weights (39.71 GB). " : "")
                     + "GPU billing starts during boot. "
                     + "RunPod bills storage separately, including while stopped. " + ComputePresentation.spendingNotice
             )
