@@ -32,7 +32,7 @@ struct GPUResultTests {
         ]))
         #expect(params["resolution"]?.intValue == 1024)
         #expect(params["sample_every"]?.intValue == 200)
-        #expect(params["sample_prompts"] == .array([.string("NORA7")]))
+        #expect(params["sample_prompts"] == .array(SampleGridPlan.prompts(triggers: ["NORA7"]).map(JSONValue.string)))
         await transport.finish("trainer-aitoolkit", state: "exited")
         await workspace.refresh()
         #expect(workspace.result?.state == .pushed(repo: "me/lora"))
@@ -436,10 +436,11 @@ extension GPUResultTests {
         let files = [
             "output/x_000000250.safetensors", "output/x_000000500.safetensors", "output/x.safetensors",
             "tensorboard/events.out.tfevents.1", "samples/1.png", "run.json", "preprocessed/latents/a.json",
-            "trainer.log", "../escape.json",
+            "trainer.log", "../escape.json", "_kept/x_000000250.safetensors",
         ].map { RunFile(path: $0, size: 1, sha256: "") }
+        // The final model, the checkpoint the user chose to keep, and no other checkpoint.
         #expect(RunArtifacts.selection(files).map(\.path) == [
-            "output/x.safetensors", "samples/1.png", "run.json", "trainer.log",
+            "output/x.safetensors", "_kept/x_000000250.safetensors", "samples/1.png", "run.json", "trainer.log",
         ])
         let numbered = ["ckpt/lora_00250.safetensors", "ckpt/lora_01000.safetensors"]
             .map { RunFile(path: $0, size: 1, sha256: "") }

@@ -296,3 +296,29 @@ targets need a caption. Every picture in the folder must be listed; a missing fi
 two roles, a target that is also a reference, or an unlisted picture stops the run before the
 model loads. `h3-inputs.json` in the run folder records each target with its references for
 inspection. Caption text is not yet derived from the roles.
+
+## The fitting-room exam (`fitting_exam.py`)
+
+Plans and tallies a blind comparison of takes rendered with a reference adapter off and on. It
+renders nothing and reads no pictures.
+
+```
+python3 fitting_exam.py plan  spec.json exam.json
+python3 fitting_exam.py blind exam.json sheet.json key.json --seed 5
+python3 fitting_exam.py tally exam.json key.json choices.json report.json
+```
+
+`spec.json` names the `kind` (`outfit`, `room` or `object`), the `people`, the `things`, the
+`poses`, the `seeds`, and optionally who and what is `held_out` of training. An outfit exam crosses
+every customer with every other person the outfit was photographed on, so three people give six
+ordered transfers per outfit and pose; a room or object exam crosses people with things. Each
+transfer is rendered on every seed with the adapter off and on. `exam.json` also lists the pairs
+of transfers that differ in exactly one person (`swaps`) and the reference order to render with.
+
+Keep `key.json` with the person preparing the comparison. Only the reviewer needs
+`sheet.json`. Copy its codes in full. The prefix ties every choice to the exact exam
+and shuffle, even when two exams have the same number of transfers.
+`choices.json` holds, per pair, the `chosen` code (or `null` for neither) and, per take, an
+optional `rejected` reason and pass/fail `checks` (`shoulders`, `limbs`, `identity`, `motion`)
+counted only when `has_target` says a photograph of the real dressed person exists. The report
+counts trained and held-out transfers apart and says nothing about whether a garment fits.

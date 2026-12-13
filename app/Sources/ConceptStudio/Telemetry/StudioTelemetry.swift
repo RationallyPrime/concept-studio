@@ -16,6 +16,10 @@ final class StudioTelemetry {
         history.map(\.body)
     }
 
+    var hasPendingUploads: Bool {
+        !pending.isEmpty
+    }
+
     private var sequence: Int
     private var sessionID = UUID()
     private var installID: UUID

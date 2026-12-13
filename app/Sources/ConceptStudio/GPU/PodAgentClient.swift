@@ -144,6 +144,9 @@ protocol PodAgent: Sendable {
     func latest(runID: String) async throws -> TrainingPoint?
     func history(runID: String) async throws -> [TrainingPoint]
     func runFiles(runID: String) async throws -> [RunFile]
+    func sampleGrid(runID: String) async throws -> SampleGrid
+    /// Protects one checkpoint from the trainer's own pruning; returns where it is kept.
+    func keepCheckpoint(runID: String, path: String) async throws -> String
     /// Nil when this agent does not report checkpoint custody.
     func hasPendingCheckpoints(runID: String) async throws -> Bool?
     func download(runID: String, path: String, to destination: URL) async throws
@@ -170,6 +173,14 @@ struct AgentCannotReportGPUMemory: Error, LocalizedError {
 }
 
 extension PodAgent {
+    func sampleGrid(runID _: String) async throws -> SampleGrid {
+        throw StudioError.message("This cloud GPU cannot list training samples.")
+    }
+
+    func keepCheckpoint(runID _: String, path _: String) async throws -> String {
+        throw StudioError.message("This cloud GPU cannot keep a checkpoint.")
+    }
+
     func health() async throws -> AgentHealth {
         AgentHealth(watchdog: false)
     }
@@ -452,6 +463,31 @@ struct PodAgentClient: PodAgent {
     func hasPendingCheckpoints(runID: String) async throws -> Bool? {
         try await runInventory(runID: runID).hasPendingCheckpoints
     }
+
+    func sampleGrid(runID: String) async throws -> SampleGrid {
+        let reply = try await response("runs/\(runID)/samples", accepting: [404])
+        guard reply.status != 404 else { throw Self.noSampleGrid }
+        return try JSONDecoder().decode(SampleGrid.self, from: reply.body)
+    }
+
+    func keepCheckpoint(runID: String, path: String) async throws -> String {
+        let reply = try await response(
+            "runs/\(runID)/kept-checkpoints", method: "POST", body: ["path": .string(path)], accepting: [404]
+        )
+        guard reply.status != 404, let kept = try JSONValue(parsing: reply.body).objectValue?["path"]?.stringValue
+        else {
+            throw StudioError.message(
+                "That checkpoint is no longer on this cloud GPU, or its software is older than keeping "
+                    + "checkpoints. Nothing was kept."
+            )
+        }
+        return kept
+    }
+
+    private static let noSampleGrid = StudioError.message(
+        "This cloud GPU has no sample pictures for this run: the run is on other storage, or the GPU's "
+            + "software is older than sample pictures."
+    )
 
     func runLogFiles(runID: String) async throws -> [RunFile] {
         struct Result: Decodable { let files: [RunFile] }

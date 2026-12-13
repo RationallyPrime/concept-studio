@@ -184,8 +184,24 @@ final class GPUWorkspace {
     /// Set while the pod draws regularisation images, before the trainer reports its first measurement.
     var regularizationProgress: RegularizationProgress?
 
-    /// Sample images during training. Off by default: sample generation is unverified (POD-SPEC 4.2).
+    /// Draw the four sample pictures before training and at every saved checkpoint. Off by default:
+    /// sample file names have not been checked against a live run of each trainer.
     var samplesEnabled = false
+    /// The monitored run's sample pictures, as last read from its cloud GPU.
+    var sampleGrid: SampleGrid?
+    var sampleGridSource: SampleGrid.Source?
+    var sampleGridNote = ""
+    /// The displayed pictures, including the first frame of each movie, keyed by remote path.
+    var samplePictures: [String: URL] = [:]
+    var unavailableSamples: Set<String> = []
+    /// The assistant's last reading of those pictures.
+    var sampleReading: SampleGridReading?
+    var sampleReadingNote = ""
+    var isReadingSamples = false
+    @ObservationIgnored var sampleRefresh: Task<Void, Never>?
+    /// This app session's own folder for those pictures; never shared with another session or run.
+    @ObservationIgnored let samplePictureFolder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("concept-studio-samples-" + UUID().uuidString)
     var runID = ""
     static let defaultSeed = 42
     var seed = GPUWorkspace.defaultSeed

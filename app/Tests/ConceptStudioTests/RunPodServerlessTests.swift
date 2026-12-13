@@ -343,7 +343,7 @@ private actor RunPodWire: HTTPTransport {
 
     /// The worker's stream: each file deflated, in parts of `chunk` bytes, then the list of sizes and SHA-256
     /// digests of the files as written.
-    func workerStream(_ files: [String: Data], chunk: Int = 4, corrupt: String? = nil, drop: Int? = nil)
+    private func workerStream(_ files: [String: Data], chunk: Int = 4, corrupt: String? = nil, drop: Int? = nil)
         throws -> [JSONValue] {
         var items: [JSONValue] = []
         for (path, original) in files.sorted(by: { $0.key < $1.key }) {

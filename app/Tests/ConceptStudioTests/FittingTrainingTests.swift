@@ -40,6 +40,7 @@ import Testing
             workspace.triggerWords = "NORA7"
             workspace.hubToken = hasToken ? "synthetic" : ""
             workspace.batchSize = 2
+            workspace.samplesEnabled = true
             try workspace.chooseFitting(set)
             #expect(workspace.usesLocalDataset && !workspace.trainingDatasetContainsVideo)
             await workspace.train(datasetRepo: "synthetic/other", captureLocal: {
@@ -59,6 +60,9 @@ import Testing
             let params = try #require(starts.first { $0.service == "trainer-aitoolkit" }?.params)
             #expect(params["batch_size"] == .int(1))
             #expect(params["train_audio"] == .bool(false))
+            let prompts = SampleGridPlan.prompts(triggers: ["NORA7"]).map(JSONValue.string)
+            #expect(params["sample_prompts"] == .array(prompts))
+            #expect(params["sample_every"] == params["save_every"])
             #expect(params["augmentation"] == nil && params["regularization"] == nil)
             let model = try #require(params["extra"]?.objectValue?["model"]?.objectValue)
             #expect(model["arch"] == .string("minimax_h3_ref2va"))
