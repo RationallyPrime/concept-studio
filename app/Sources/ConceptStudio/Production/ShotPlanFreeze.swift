@@ -52,6 +52,8 @@ extension ProductionProject {
             namingText = request.reviewedPrompt
         } else {
             let graph = try ShotPlan.graph()
+            let overrides = plan.generationOverrides
+            try H3CockpitGraph.checkStockSampling { graph.value(at: $0, overrides: overrides) }
             let problems = ShotPromptCompiler.problems(prompt, scene: context.scene, referenceMap: context.references)
             guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
             let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
@@ -67,7 +69,6 @@ extension ProductionProject {
             )
             built.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
             request = built
-            let overrides = plan.overrides
             func field(_ input: String) -> String {
                 let address = H3CockpitFieldAddress(node: "35", input: input)
                 return graph.value(at: address, overrides: overrides)?.stringValue ?? ""

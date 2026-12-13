@@ -85,6 +85,7 @@ extension StudioSession {
         hubTransport: any HTTPTransport = URLSessionTransport(timeout: 30),
         verifiedAccess: Bool = false, post: ServerlessPost.Approval? = nil
     ) async throws {
+        try H3CockpitGraph.checkStockSampling(in: original.request.graph)
         let route = try original.serverlessVariant
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
