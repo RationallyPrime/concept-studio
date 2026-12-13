@@ -27,7 +27,9 @@ upload happens once per build. The same upload is available ahead of time from
 "Publish to Hub" on a built RefPack. A fine-grained read token needs that repo added.
 Bytes already in that repo are pinned where they are and not sent again, so a copied
 project uploads nothing. A pinned source the read token cannot reach stops the render
-with the repo's name before any upload or rental.
+with the repo's name before any rental. If a RefPack had already been uploaded by then
+(a fine-grained token without the new repo), the message says which RefPacks went to
+which repo and that they stay there; otherwise it says nothing was uploaded.
 The render route publishes nothing else.
 
 ## Which cache?

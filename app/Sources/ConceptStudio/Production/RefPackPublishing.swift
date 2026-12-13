@@ -106,8 +106,9 @@ extension ReferenceAssetRecord {
 
 @MainActor
 extension RenderHub {
-    /// Pin every frozen file on the Hub. A source the read token cannot reach stops here, before
-    /// any upload or rental. Only RefPack files that no readable repo holds are published.
+    /// Pin every frozen file on the Hub. Only RefPack files that no readable repo holds are published.
+    /// A repo the read token cannot open stops the render before any rental, and the message says
+    /// whether a RefPack had already left the Mac by then.
     func pin(
         _ take: inout TakeRecord, in project: ProductionProject, repositories: [String],
         publish: @MainActor ([ReferenceAssetRecord]) async throws -> [HubArtifactOrigin]
@@ -117,7 +118,15 @@ extension RenderHub {
         var origins = take.inputs.flatMap { $0.hubSources ?? [] }
         // A build published after this take was frozen is already pinned on its receipt.
         origins += project.refPackOrigins(holding: digests.subtracting(origins.map(\.sha256)))
-        let pins = try await resolve(digests, repositories: known, origins: origins, allowMissing: true)
+        let grant = "Give the read token read access to that repo on Hugging Face, then render again."
+        let pins: [String: RenderHubFile]
+        do {
+            pins = try await resolve(digests, repositories: known, origins: origins, allowMissing: true)
+        } catch let blocked as RenderHubUnreadable {
+            throw StudioError.message(
+                "The read token cannot read \(blocked.repo). \(grant) Nothing was uploaded or rented."
+            )
+        }
         guard pins.count < digests.count else { return pins }
         let local = project.refPackBuilds(holding: digests.subtracting(pins.keys))
         let added = local.isEmpty ? [] : try await publish(local)
@@ -125,7 +134,21 @@ extension RenderHub {
         for index in take.inputs.indices where take.inputs[index].role == "refpack" && !added.isEmpty {
             take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
         }
-        return try await resolve(digests, repositories: known, origins: origins)
+        do {
+            return try await resolve(digests, repositories: known, origins: origins)
+        } catch let blocked as RenderHubUnreadable {
+            guard let destination = added.first?.repo else {
+                throw StudioError.message(
+                    "The read token cannot read \(blocked.repo). \(grant) Nothing was uploaded or rented."
+                )
+            }
+            let names = local.map(\.name).joined(separator: ", ")
+            throw StudioError.message(
+                "\(names) \(local.count == 1 ? "was" : "were") uploaded to your private repo \(destination) "
+                    + "and \(local.count == 1 ? "stays" : "stay") there, but the read token cannot read "
+                    + "\(blocked.repo). \(grant) Nothing uploads twice, and nothing was rented."
+            )
+        }
     }
 }
 

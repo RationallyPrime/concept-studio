@@ -33,6 +33,10 @@ final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
         lock.withLock { readable = false }
     }
 
+    func grantRead() {
+        lock.withLock { readable = true }
+    }
+
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let path = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
@@ -82,7 +86,9 @@ final class RefPackTestHub: HTTPTransport, @unchecked Sendable {
             ] })
         }
         if path.contains("/revision/") {
-            guard lock.withLock({ readable }) else { return HTTPResponse(status: 404) }
+            // Only the worker's read token is refused; the signed-in account still sees its repo.
+            let worker = request.value(forHTTPHeaderField: "Authorization") == "Bearer read"
+            guard lock.withLock({ readable }) || !worker else { return HTTPResponse(status: 403) }
             return try json(["sha": head, "siblings": held.map {
                 ["rfilename": $0.key, "size": $0.value.size, "lfs": ["sha256": $0.value.oid]]
             }])
@@ -204,8 +210,38 @@ struct RefPackPublishingTests {
             }
             Issue.record("An unreadable source must stop the render.")
         } catch {
-            #expect(StudioSession.describe(error).contains("cannot read artist/conceptstudio-refpacks"))
+            let message = StudioSession.describe(error)
+            #expect(message.contains("cannot read artist/conceptstudio-refpacks"))
+            #expect(message.contains("Nothing was uploaded or rented."))
         }
         #expect(publications == 0 && hub.uploads == 3 && hub.commitCount == 1)
+    }
+
+    @Test func aFirstUploadTheWorkerThenCannotReadSaysWhereTheRefPacksWent() async throws {
+        let root = temporaryTestDirectory("refpack-publish-denied")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, freeze) = try await fitting(at: root)
+        let worker = RenderHub(token: "read", transport: hub)
+        // A fine-grained read token without the new repo: the upload succeeds, the worker is refused.
+        hub.revokeRead()
+        var take = try await freeze()
+        do {
+            _ = try await worker.pin(&take, in: project, repositories: []) { try await publish($0) }
+            Issue.record("A worker that cannot read the published RefPacks must stop the render.")
+        } catch {
+            let message = StudioSession.describe(error)
+            #expect(message.contains("uploaded to your private repo artist/conceptstudio-refpacks"))
+            #expect(message.contains("Ava") && message.contains("Suit"))
+            #expect(message.contains("read access") && message.contains("nothing was rented"))
+            #expect(!message.contains("Nothing was uploaded"))
+        }
+        #expect(hub.uploads == 3 && hub.commitCount == 1)
+        // Once the token is granted the repo, the same take renders without sending anything again.
+        hub.grantRead()
+        let pins = try await worker.pin(&take, in: project, repositories: []) { _ in
+            Issue.record("Nothing is left to publish.")
+            return []
+        }
+        #expect(Set(pins.keys) == take.requiredHubDigests && hub.uploads == 3 && hub.commitCount == 1)
     }
 }
