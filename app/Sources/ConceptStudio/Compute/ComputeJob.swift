@@ -187,7 +187,14 @@ final class ComputeJobList {
                 "Exact replay needs verified image, model and node-pack revisions. This H3 lease does not report them."
             )
         }
-        guard takes.allSatisfy({ $0.operationTitle == nil || $0.cost.operationQuote?.budget == budget }) else {
+        guard takes.allSatisfy({ take in
+            if take.operationTitle == nil { return true }
+            if let price = take.cost.serverlessQuote {
+                return take.execution.renderEndpoint != nil && take.cost.operationQuote == nil
+                    && take.cost.approvedHourlyRate == price.hourlyRate && price.budget == budget
+            }
+            return take.cost.operationQuote?.budget == budget
+        }) else {
             throw StudioError.message("Review the price of each operation before queueing.")
         }
         let grant = try makeBookmark(project.directory)

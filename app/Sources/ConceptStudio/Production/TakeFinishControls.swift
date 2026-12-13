@@ -1,3 +1,4 @@
+import ConceptCore
 import PrevisCore
 import SwiftUI
 
@@ -73,6 +74,20 @@ struct TakeFinishControls: View {
             Text("Finishing failed").font(.caption).foregroundStyle(InstantPrint.attentionText)
         }
         if !readOnly, media != nil, quote == nil, upscale || interpolate {
+            if let take, upscale != interpolate {
+                ServerlessPostButton(session: session, project: project, sceneID: sceneID, freeze: {
+                    let passes = try await project.freezeTakeFinishes(
+                        sceneID: sceneID, shotID: take.shotID, takeID: take.id, upscale: upscale,
+                        interpolate: interpolate
+                    )
+                    guard passes.count == 1, let pass = passes.first else {
+                        throw StudioError.message("Select a single finishing pass.")
+                    }
+                    return pass
+                }).disabled(submitting || pending)
+            } else if upscale, interpolate {
+                Text("Choose one serverless pass at a time or queue both on a pod.").font(.caption)
+            }
             Button("Open Compute") { session.workspace = .compute }
         }
     }

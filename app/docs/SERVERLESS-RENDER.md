@@ -1,8 +1,7 @@
 # One H3 take on a Runpod queue worker
 
-The image runs the pod renderer with the app's staged, generate-only Comfy graph.
-It takes prepared beat prompts and returns one MP4. Enhancement, repair and
-assembly of multiple takes stay on the pod path.
+Generate a take as an MP4 or return a repaired or finished child as a MOV.
+Each job runs one frozen graph. Cut assembly stays in the project.
 
 In a shot choose **Render on RunPod Serverless…**. The app checks the current
 rate, the configured RunPod account and read access before submitting a paid
@@ -30,7 +29,27 @@ project uploads nothing. A pinned source the read token cannot reach stops the r
 with the repo's name before any rental. If a RefPack had already been uploaded by then
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
-The render route publishes nothing else.
+Generation publishes no other files.
+
+## Repair or finish an existing movie
+
+With the rental stopped, choose **Review serverless…** from a repair, the
+chosen take’s finishing controls or an individual cut placement. Review the
+marked frames, replacement line or region, input sizes, destination and price.
+**Send and run** submits one job. A repair uses the original timing. Choose
+either a 2× upscale or 48 fps interpolation per finishing job. A placement
+is trimmed before finishing, so interpolation cannot cross the next cut.
+
+Small inputs travel directly in the request. Larger files, including any
+recognisable people or voices in them, stay in the private dataset
+`<user>/conceptstudio-takes`. The app refuses public destinations. The
+worker needs read access to that dataset. It checks the exact commit, size
+and digest before opening each file. These operations use the FL2VA queue.
+
+Collection saves each consumed stream page locally. After a disconnect, check
+the original job in Compute. Recovery never submits a second job. A complete
+stream with a missing part, wrong checksum or wrong timing fails without
+changing the original. The execution quote excludes startup and idle time.
 
 ## Which cache?
 
@@ -61,7 +80,7 @@ take in flight for cost comparisons.
 
 ## Which GPU for 20 seconds?
 
-Use one RTX PRO 6000 96 GB in `BLACKWELL_96` for the first comparison. Match the
+The 20-second comparison below used the 96 GB `BLACKWELL_96` pool. Match the
 pod graph, resolution, assets, seed, attention settings and window plan. Twenty
 seconds spans overlapping windows. Peak usage depends on the largest active
 window, reference tokens, model residency and decoding.
@@ -148,11 +167,57 @@ The CPU parity test also compares the actual bytes for a scene with duplicate
 assets, stills, video and audio. Neither the installed app UI nor a 20-second
 GPU render was exercised in this acceptance.
 
-The app now pins `render-serverless-20261212-d75dd0c`, built from main at
-`d75dd0c`. Its source differs from the accepted image's only in the render
-nodes: they rebuild changed RefPack media only, and no longer refuse or re-plan
-references for their size. The worker script and graph are the same. It passed
-the container start check and the CI graph contract. It has not run a GPU job.
+## Repair and finish screening
+
+The app pins `render-serverless-20261213-ab5b53a` by digest. The FL2VA queue
+ran the following five frozen requests on a single-worker Blackwell endpoint
+on 13 December. The Swift collector checked the files and reopened each
+project with the original choice intact. A test driver handled submission
+and stream reads. These times describe individual jobs.
+
+| Request | Queue | Execution | Decoded check |
+| --- | ---: | ---: | --- |
+| Marked region | 344.59 s | 69.20 s | 124 frames, unchanged sound |
+| Time span | 1.99 s | 85.01 s | 124 frames, unchanged sound |
+| Replace a line | 2.17 s | 8.17 s | 12 identical pictures, only the designated PCM samples changed |
+| 2× upscale | 0.16 s | 23.40 s | 3840 × 2160, unchanged sound |
+| Interpolate | 0.15 s | 10.15 s | 24 frames at 48 fps, unchanged sound |
+
+The first job included worker image and cache setup in its queue delay.
+Execution includes return streaming. It excludes some local delivery time
+and cannot determine the bill on its own. The two visual repairs used a
+384 × 672 clip. Outside the requested edit, ProRes re-encoding changed RGB
+values by at most 3 levels out of 255. The line and finish checks used
+a half-second synthetic 1080p clip with a calibration tone.
+
+## Twenty seconds on the queue and a pod
+
+On 13 December the same 7,062-byte Swift graph ran four times using the
+renderer from `ab5b53a6`. Paper Ferry uses FL2VA, Turbo 4, Sol, seed 124813,
+no references and two windows overlapping by 97 frames. Each movie decoded
+with sound and 481 frames at 544 × 320 and 24 fps.
+
+| Start | Queue | Render including Comfy and model load | Return | Wall to saved movie |
+| --- | ---: | ---: | ---: | ---: |
+| First accepted on ready worker | 3.70 s | 75.54 s | 3.30 s | 85.30 s |
+| Immediate repeat, same worker | 0.15 s | 78.22 s | 3.26 s | 84.21 s |
+| New ready worker after forced zero | 3.76 s | 79.56 s | 3.42 s | 88.98 s |
+| Fresh 96 GB RTX PRO 6000 pod | — | 93.43 s | 3.01 s | 295.58 s |
+
+The queue used a provisioned cache. Its wall times exclude reactivation
+and two HTTP 409 refusals before acceptance. Return measures worker
+streaming for the queue and download for the pod. The pod clock starts at
+rental request and includes 80.31 s to SSH and 114.75 s staging 70.60 GB
+of weights. Model load was not timed separately. The difference in startup
+conditions matters more here than the spread in render times. These are
+observed delivery times, not billed seconds or a first-install estimate.
+
+After baseline verification the pod refined the retained latents at 1.5×
+with the xmarre upscaler at `1ddcc33e9b674aaabbccc3808fe36e1a47bdd36d`,
+Euler/simple, three steps and denoise 0.25. The separate pass took 119.50 s
+to deliver 832 × 480 with the same frame count and less than 9 ms between
+audio and video durations. This pass requires the pod's saved latents.
+The queue's 2× post-processing test above starts with a movie.
 
 ## CPU checks and build
 
