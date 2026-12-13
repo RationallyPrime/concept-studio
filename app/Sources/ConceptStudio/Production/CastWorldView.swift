@@ -6,6 +6,7 @@ struct CastWorldView: View {
     @Bindable var session: StudioSession
 
     @Environment(\.colorScheme) private var scheme
+    @State private var makingStills = false
     @State private var adding = false
     @State private var importing = false
     @State private var importingHub = false
@@ -53,6 +54,7 @@ struct CastWorldView: View {
                         }
                     }.listStyle(.plain).scrollContentBackground(.hidden)
                     Divider()
+                    CastLink("Make or edit with AI…") { makingStills = true }
                     CastLink("Bring in from another project…") { importing = true }
                     CastLink("Import from Hugging Face…") { importingHub = true }
                 }
@@ -104,6 +106,13 @@ struct CastWorldView: View {
                     .contains(where: { $0.id == session.castSelection }) {
                     session.castSelection = project.assets.first?.id
                 }
+            }
+            .sheet(isPresented: $makingStills) {
+                StillSheet(
+                    session: session, project: project,
+                    quote: { ProductionOperationQuote(rental: session.compute.rental) },
+                    submit: { try await session.makeStills($0, in: project) }
+                )
             }
             .sheet(isPresented: $adding) {
                 CastAssetEditor(session: session) { asset in session.castSelection = asset.id }
