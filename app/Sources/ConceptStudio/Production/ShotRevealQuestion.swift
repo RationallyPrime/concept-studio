@@ -41,7 +41,7 @@ struct ShotRevealQuestion {
             "Cut in source frames\n\(cut.joined(separator: " → "))",
         ]
         if let rehearsal {
-            lines.append("\(rehearsal.name) first visible in Blockout at frame \(rehearsal.original.frame).")
+            lines.append("\(rehearsal.name) first visible in the pose guide at frame \(rehearsal.original.frame).")
             for setup in rehearsal.alternatives {
                 lines.append("\(setup.change) · first visible frame \(setup.frame)")
             }

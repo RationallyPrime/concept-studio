@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+@testable import ShotsMedia
 import SwiftUI
 import Testing
 
@@ -18,6 +19,7 @@ private struct KitchenRehearsal {
         var made = try ProductionProject.create(at: directory)
         var scene = try made.createScene(named: "The Kitchen")
         scene.shots[0].name = "Doorway"
+        scene.shots[0].guideFrames = [24, 96]
         var reverse = scene.shots[0]
         reverse.id = PrevisIDs.make("shot")
         reverse.camera.marks[0].id = PrevisIDs.make("cam")
@@ -99,10 +101,22 @@ struct ShotRevealTests {
         #expect(rehearsal.seed == 73)
         for setup in setups {
             let evaluator = try ShotEvaluator(scene: setup.scene, shotID: setup.shot.id, catalog: f.catalog)
-            let first = (0 ..< setup.shot.frameCount).first { frame in
-                StagingAnalysis.characters(in: evaluator.frame(frame)).contains { $0.entityID == "man" && $0.isVisible }
+            // Compare the actual RGB pose pixels with and without the entering actor.
+            // The other actor remains on screen throughout.
+            func changed(_ index: Int) throws -> Bool {
+                var frame = evaluator.frame(index)
+                let size = frame.canvas.pixelSize
+                func pixels() throws -> Data {
+                    let image = try PassDrawing.image(size: size) { PassDrawing.drawPose(frame, in: $0) }
+                    return try #require(image.dataProvider?.data) as Data
+                }
+                let full = try pixels()
+                frame.entities.removeAll { $0.id == "man" }
+                return try full != pixels()
             }
-            #expect(first == setup.frame)
+            try #require(setup.frame > 0)
+            #expect(try !changed(setup.frame - 1))
+            #expect(try changed(setup.frame))
             #expect(setup.shot.camera == f.shot.camera)
             #expect(setup.scene.shots[1] == f.scene.shots[1])
         }
@@ -320,6 +334,7 @@ extension CockpitComfyClientTests {
         #expect(takes.allSatisfy { $0.request.seed == 73 && $0.request.branches.contains(.controlVideo) })
         let guides = takes.flatMap(\.inputs).filter { $0.role == H3CockpitGraph.Branch.controlVideo.rawValue }
         #expect(Set(guides.map(\.digest)).count == 2)
+        #expect(takes.allSatisfy { $0.request.blockoutMarks == [24, 96] && $0.request.stillGuideFrames.isEmpty })
         #expect(try reopened.edit(for: f.scene.id) == f.edit)
         #expect(reopened.scenes == [f.scene])
         #expect(CockpitComfyTestProtocol.script.withLock { $0.requests.isEmpty })

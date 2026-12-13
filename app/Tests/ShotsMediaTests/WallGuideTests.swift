@@ -15,13 +15,17 @@ struct WallGuideTests {
             placement: Placement(position: .zero, heading: 0, scale: 1)
         )
         scene.entities = [actor]
-        let visible = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
+        let open = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog)
+        let visible = open.frame(0)
+        #expect(try open.firstPoseFrame(of: actor.id) == 0)
         let piece = SetPiece.standard(kind, inPlate: false)
         scene.entities.append(PrevisEntity(
             id: "wall", assetID: piece.assetID, name: "Wall",
             placement: Placement(position: Vec3(0, 0, 2), heading: 0, scale: 1), setPiece: piece
         ))
-        let hidden = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog).frame(0)
+        let blocked = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: catalog)
+        let hidden = blocked.frame(0)
+        #expect(try blocked.firstPoseFrame(of: actor.id) == nil)
         let nose = try #require(visible.entities[0].keypoints.first { $0.name == .nose })
         let size = visible.canvas.pixelSize
         let pixel = try #require(visible.camera.project(nose.position, size: size))

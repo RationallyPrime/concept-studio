@@ -61,11 +61,30 @@ struct RepairRegion: Codable, Equatable {
               !sourceWidth.multipliedReportingOverflow(by: sourceHeight).overflow else {
             throw StudioError.message("The mask does not fit its source movie.")
         }
+        // H3 uses this mask both to resample and to paste. A blur on the worker
+        // would spill past the marks. Fade inward over at most one latent cell,
+        // keeping the middle two thirds solid. No seam at a picture boundary.
+        let feather = min(16, min(width, height) / 6)
+        let levels = (0 ... feather).map { distance -> UInt8 in
+            let t = Double(distance + 1) / Double(feather + 1)
+            return UInt8((255 * t * t * (3 - 2 * t)).rounded())
+        }
+        func weights(start: Int, count: Int, limit: Int) -> [UInt8] {
+            (0 ..< count).map { i in
+                let near = start == 0 ? feather : i
+                let far = start + count == limit ? feather : count - 1 - i
+                return levels[min(near, far, feather)]
+            }
+        }
+        let columns = weights(start: x, count: width, limit: sourceWidth)
+        let rows = weights(start: y, count: height, limit: sourceHeight)
         var bytes = Data(count: sourceWidth * sourceHeight)
-        bytes.withUnsafeMutableBytes { buffer in
-            for row in y ..< y + height {
-                let start = row * sourceWidth + x
-                buffer[start ..< start + width].initializeMemory(as: UInt8.self, repeating: 255)
+        bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            for row in rows.indices {
+                let start = (y + row) * sourceWidth + x
+                for col in columns.indices {
+                    buffer[start + col] = min(rows[row], columns[col])
+                }
             }
         }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

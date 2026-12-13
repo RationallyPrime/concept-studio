@@ -22,7 +22,7 @@ struct ShotsShotInspector: View {
             ShotsFightEditor(store: store, shot: shot)
             Divider()
             Text("Guide frames").font(.headline).accessibilityAddTraits(.isHeader)
-                .help("Frames exported as still pictures to steer the video. The first and last frames always are.")
+                .help("These marks add stills to the Blockout export. Choose first and last frame guides in Staging.")
             ForEach(shot.guideFrames, id: \.self) { frame in
                 HStack {
                     Text("Frame \(frame)")
