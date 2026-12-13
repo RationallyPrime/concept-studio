@@ -114,10 +114,42 @@ struct TakeRepairTests {
         #expect(image.width == 64 && image.height == 32 && image.bitsPerPixel == 8)
         for row in 0 ..< image.height {
             for col in 0 ..< image.width {
-                #expect(pixels[row * image.bytesPerRow + col] == ((16 ..< 32).contains(col)
-                        && (2 ..< 24).contains(row) ? 255 : 0))
+                let inside = (16 ..< 32).contains(col) && (2 ..< 24).contains(row)
+                let value = pixels[row * image.bytesPerRow + col]
+                #expect((value > 0) == inside)
+                if (18 ..< 30).contains(col), (4 ..< 22).contains(row) { #expect(value == 255) }
             }
         }
+    }
+
+    @Test func handRepairBlendsInsideTheBoxAndKeepsPictureEdgesSolid() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let project = try ProductionProject.create(at: root)
+        func values(_ region: RepairRegion, row: Int) throws -> [UInt8] {
+            let mask = try region.retainMask(in: project)
+            let file = root.appendingPathComponent(mask.retainedPath)
+            let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            let data = try #require(image.dataProvider?.data)
+            let pixels = try #require(CFDataGetBytePtr(data))
+            return (0 ..< image.width).map { pixels[row * image.bytesPerRow + $0] }
+        }
+        let hand = RepairRegion(sourceWidth: 384, sourceHeight: 672, x: 164, y: 348, width: 114, height: 150)
+        let row = try values(hand, row: 410)
+        #expect(row[163] == 0 && row[278] == 0)
+        #expect(row[180 ... 261].allSatisfy { $0 == 255 })
+        #expect(row[164 ..< 180].elementsEqual(row[262 ..< 278].reversed()))
+        for col in 164 ... 180 {
+            #expect((1 ... 23).contains(Int(row[col]) - Int(row[col - 1])))
+        }
+        let top = try values(hand, row: 348)
+        #expect(top[220] == row[164])
+        let corner = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 0, y: 0, width: 36, height: 32)
+        #expect(try values(corner, row: 0).first == 255)
+        #expect(try values(corner, row: 31).first == 255)
+        let dot = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 3, y: 8, width: 1, height: 1)
+        #expect(try values(dot, row: 8)[3] == 255)
     }
 
     @Test(arguments: ["H3ForgeRenoiseWindow", "H3ForgeRenoiseStitch"])
