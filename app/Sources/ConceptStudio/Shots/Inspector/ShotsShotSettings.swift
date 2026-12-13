@@ -20,6 +20,11 @@ struct ShotsShotSettings: View {
                 .help("Shot length. The video model accepts lengths 17 frames apart, so it changes in steps of 17.")
                 Text("\(shot.duration, specifier: "%.2f") seconds at 24 frames per second")
                     .font(.caption).foregroundStyle(.secondary)
+                if let frames = shot.editFrameCount {
+                    let seconds = Double(frames) / Double(FrameGrid.fps)
+                    Text("Scene cut · \(seconds, specifier: "%.2f") s (\(frames) frames)")
+                        .font(.caption)
+                }
                 if !FrameGrid.trainedRange.contains(shot.frameCount) {
                     Label(
                         "The model was trained on 124–362 frames; other lengths may look worse.",

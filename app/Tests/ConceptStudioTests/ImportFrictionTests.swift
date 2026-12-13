@@ -2,10 +2,8 @@ import ConceptCore
 @testable import ConceptStudio
 import CoreGraphics
 import Foundation
-import ImageIO
 import os
 import Testing
-import UniformTypeIdentifiers
 
 final class FakePhotoLibraryClient: PhotoLibraryClient, Sendable {
     struct State: Sendable {
@@ -432,7 +430,7 @@ extension ImportFrictionTests {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let pngBytes = try MediaEditor.png(MediaFixtures.image(width: 96, height: 72))
-        let heicBytes = try encodeHEICWithEXIFDate("2026:07:15 14:30:22")
+        let heicBytes = try Data(contentsOf: MediaFixtures.datedHEIC)
         let sourceVideo = directory.appendingPathComponent("wave.mp4")
         try await MediaFixtures.video(at: sourceVideo, times: (0 ..< 9).map { Double($0) / 24 })
 
@@ -528,19 +526,5 @@ extension ImportFrictionTests {
             )
         }
         #expect(client.snapshot.exportedAssetIDs == ["first"])
-    }
-
-    private func encodeHEICWithEXIFDate(_ dateString: String) throws -> Data {
-        let image = try MediaFixtures.image(width: 80, height: 60)
-        let output = NSMutableData()
-        let destination = try #require(
-            CGImageDestinationCreateWithData(output, UTType.heic.identifier as CFString, 1, nil)
-        )
-        let properties: [CFString: Any] = [
-            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: dateString],
-        ]
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        #expect(MediaFixtures.finalizeDestination(destination, type: .heic))
-        return output as Data
     }
 }

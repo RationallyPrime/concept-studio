@@ -34,6 +34,7 @@ public struct ShotEvaluator: Sendable {
     let corrections: Corrections
     let sceneID: SceneID
     let shot: Shot
+    let rehearsalDuration: Double
     let aspect: Double
     let plate: LocationPlate?
     let surfaces: SetSurfaces
@@ -82,6 +83,8 @@ public struct ShotEvaluator: Sendable {
         graph = corrections.contains(.attachmentGraph) ? Self.graph(resolved, plans) : nil
         sceneID = scene.id
         self.shot = shot
+        rehearsalDuration = scene.shots.lazy.filter { $0.blockingTakeID == shot.blockingTakeID }
+            .map(\.duration).max() ?? shot.duration
         self.aspect = aspect ?? shot.canvas.aspect
         plate = shot.plateID.flatMap { id in scene.plates.first { $0.id == id } }
         surfaces = SetSurfaces(entities: scene.entities)

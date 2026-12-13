@@ -14,9 +14,9 @@ public enum ShotsCommandLine {
            --plates is the folder of plate images; by default the Shots/Plates folder beside the document's project.
            A document export packages its bound reference assets from the project's .conceptstudio/reference-assets.
            --plate-sample blocks the built-in throne-room sample over your image, to see a plate export.
-           shots-export --document <shots.json> --shot <id> [--plates <dir>] --fit-check <picture.png>
+           shots-export --document <shots.json> --shot <id> [--plates <dir>] [--frame N] --fit-check <picture.png>
            --block places the shots a briefs file describes and saves them into the document; it exports nothing.
-           --fit-check writes one picture: the shot's first frame over its plate with the set pieces showing
+           --fit-check writes one picture: the selected frame (default 0) over its plate with the set pieces showing
            faintly and names on the stand-ins, to check how the camera match and the set pieces sit.
     Writes one validated shot package and prints its path.
 
@@ -55,15 +55,18 @@ public enum ShotsCommandLine {
 }
 
 extension ShotsCommandLine {
-    /// `--document <shots.json> --shot <id> [--plates <dir>] --fit-check <picture.png>`: what the app's shot-camera
-    /// view shows for the first frame, as a file.
+    /// `--document <shots.json> --shot <id> [--plates <dir>] [--frame N] --fit-check <picture.png>`: what the app's
+    /// shot-camera
+    /// view shows with set fitting enabled, as a file.
     @MainActor static func fitCheck(arguments: [String]) async -> Int32 {
         do {
             var values: [String: String] = [:]
             var remaining = arguments[...]
             while let argument = remaining.popFirst() {
-                guard ["--document", "--shot", "--plates", "--fit-check"].contains(argument) else {
-                    throw UsageError("--fit-check takes --document, --shot and --plates only, not \(argument).")
+                guard ["--document", "--shot", "--plates", "--frame", "--fit-check"].contains(argument) else {
+                    throw UsageError(
+                        "--fit-check takes --document, --shot, --frame and --plates only, not \(argument)."
+                    )
                 }
                 guard let value = remaining.popFirst() else { throw UsageError("\(argument) needs a value.") }
                 values[argument] = value
@@ -76,16 +79,22 @@ extension ShotsCommandLine {
             guard let scene = document.scenes.first(where: { $0.shots.contains { $0.id == shotID } }),
                   let shot = scene.shots.first(where: { $0.id == shotID })
             else { throw ShotsMediaError("\(path) has no shot with id \(shotID).") }
-            let frame = try ShotEvaluator(scene: scene, shotID: shotID, catalog: ContentCatalog.bundled()).frame(0)
+            guard let index = Int(values["--frame"] ?? "0"), (0 ..< shot.frameCount).contains(index) else {
+                throw UsageError("--frame must be a frame index in this shot.")
+            }
+            let frame = try ShotEvaluator(scene: scene, shotID: shotID, catalog: ContentCatalog.bundled()).frame(index)
             guard let plate = frame.plate else {
                 throw ShotsMediaError("Shot \"\(shot.name)\" isn't blocked over a plate, so there is no fit to check.")
             }
             let folder = values["--plates"].map { URL(fileURLWithPath: $0, isDirectory: true) }
                 ?? PlateImages.folder(inProject: url.deletingLastPathComponent().deletingLastPathComponent())
-            let image = try await ShotFrameRenderer().image(
-                of: frame, over: PlateImages.read(PlateImages.url(of: plate, in: folder), name: plate.name),
-                look: PrevisLook(scene: scene), options: .blocking, sensor: shot.camera.sensor,
-                size: (shot.keyCanvas ?? ShotCanvas(width: plate.size.width, height: plate.size.height)).pixelSize
+            let guide = try await ShotCompositionGuide(
+                frame: frame, scene: scene, shot: shot, plate: plate, images: PlateImages(folder: folder)
+            )
+            let image = try await guide.image(
+                renderer: ShotFrameRenderer(),
+                look: PrevisLook(scene: scene),
+                options: .blocking
             )
             try StillWriter.writePNG(image, to: URL(fileURLWithPath: out))
             FileHandle.standardOutput.write(Data((out + "\n").utf8))

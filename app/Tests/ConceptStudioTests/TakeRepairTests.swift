@@ -8,6 +8,74 @@ import Testing
 @Suite("Production repair marks, masks and requests")
 @MainActor
 struct TakeRepairTests {
+    @Test func workerAcceptsThePodGraphsWithDigestNamedInputs() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Worker contract")
+        let shot = try #require(scene.shots.first?.id)
+        let parent = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: shot, frames: 9, dialogue: true
+        )
+        let output = try #require(parent.completedMovie)
+        let media = try #require(output.media)
+        let movie = output.digest + ".mov"
+        let region = RepairRegion(sourceWidth: 64, sourceHeight: 32, x: 4, y: 7, width: 8, height: 16)
+        var graphs = [JSONValue]()
+        for operation in TakeRepair.Operation.allCases {
+            let repair = try TakeRepair(
+                operation: operation, frames: 2 ..< 5, output: output, change: "Open the hand.",
+                region: operation == .region ? region : nil
+            )
+            var graph = try H3CockpitGraph.Draft(repair.graph(seed: parent.request.seed))
+            if operation == .dialogue {
+                graph.set("71", "source", .string(movie))
+                graph.set("71", "audio", .string(String(repeating: "a", count: 64) + ".wav"))
+            } else {
+                #expect(graph.input("30", "denoise") == .double(operation == .region ? 0.6 : 0.85))
+                #expect(graph.input("71", "images") == .array([.string("33"), .int(0)]))
+                graph.set("10", "source", .string(movie))
+                if operation == .region {
+                    graph.set("11", "image", .string(String(repeating: "b", count: 64) + ".png"))
+                } else {
+                    #expect(graph.nodes["11"] == nil && graph.input("20", "mask") == nil)
+                }
+            }
+            graphs.append(.object(graph.nodes))
+        }
+        for setting in SceneFinish.Settings.allCases {
+            let finish = SceneFinish(
+                placementID: nil, sourceTakeID: parent.id, sourceDigest: output.digest,
+                trim: 0 ..< media.frameCount, settings: setting, media: media
+            )
+            graphs.append(.object(finish.request(source: movie).graph))
+        }
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.currentDirectoryURL = repo.appendingPathComponent("pod/scripts")
+        process.arguments = [
+            "python3",
+            "-c",
+            """
+            import json, sys
+            from pathlib import Path
+            from render_serverless import check_graph, inputs_for
+            template = json.loads(Path(sys.argv[1]).read_bytes())
+            for graph in json.loads(sys.argv[2]):
+                check_graph(graph, template)
+                assert sys.argv[3] in inputs_for(graph)
+            """,
+            repo.appendingPathComponent("app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json").path,
+            JSONValue.array(graphs).pythonDumps(),
+            movie,
+        ]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
     @Test func regionUsesSourcePixelsAfterResizingAndClipsAtLetterbox() throws {
         let a = RepairRegion.selection(
             from: .init(x: 64, y: 80),

@@ -68,6 +68,51 @@ struct PlateExportTests {
         return (image.width, image.height, bytes)
     }
 
+    @Test func zoomAndPanSampleThePhotographEvenAboveTheHorizon() async throws {
+        let project = try project()
+        defer { try? FileManager.default.removeItem(at: project) }
+        var scene = scene()
+        scene.entities = []
+        scene.blocking[0].tracks = []
+        let match = PlateMatch.unmatched
+        scene.plates[0].match = match
+        var mark = match.cameraMark(id: "crop")
+        mark.focalLength *= 2
+        mark.pan += 0.02
+        mark.tilt += 0.03
+        scene.shots[0].camera.marks = [mark]
+        let shot = scene.shots[0]
+        let frame = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: ContentCatalog.bundled()).frame(0)
+        let size = shot.canvas.pixelSize
+        let plate = scene.plates[0]
+        let images = PlateImages(folder: PlateImages.folder(inProject: project))
+        let guide = try await ShotCompositionGuide(
+            frame: frame, scene: scene, shot: shot, plate: plate, images: images, outputSize: size
+        )
+        let image = try await guide.image(
+            renderer: ShotFrameRenderer(),
+            look: PrevisLook(scene: scene),
+            options: .guide
+        )
+        let url = project.appendingPathComponent("crop.png")
+        try StillWriter.writePNG(image, to: url)
+        let result = try pixels(url)
+        for (x, y) in [(12, 12), (144, 256), (270, 480)] {
+            let ray = frame.camera.ray(through: Point2(x: Double(x), y: Double(y)), size: size)
+            let point = Vec3(ray.direction.x, match.position.y + ray.direction.y, ray.direction.z)
+            let source = try #require(match.camera(aspect: plate.aspect).project(point, size: plate.size))
+            let offset = (y * result.width + x) * 4
+            #expect(abs(Double(result.rgba[offset]) - source.x * 255 / Double(plate.size.width)) < 3)
+            #expect(abs(Double(result.rgba[offset + 1]) - source.y * 255 / Double(plate.size.height)) < 3)
+        }
+        var moved = frame.camera
+        moved.position.x += 0.5
+        #expect(match.cropCorners(for: moved, output: size, source: plate.size) == nil)
+        moved = frame.camera
+        moved.pan += 0.8
+        #expect(match.cropCorners(for: moved, output: size, source: plate.size) == nil)
+    }
+
     @Test func productionKeysIncludeBothCompositesWithoutGeneratingAReferenceMovie() async throws {
         let project = try project()
         defer { try? FileManager.default.removeItem(at: project) }
