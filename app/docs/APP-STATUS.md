@@ -33,6 +33,16 @@ In a separate offline SwiftUI replay, all 20 cells selected the right row. Steps
 repeated the same four pictures, leaving 16 distinct images. These checks established checkpoint
 recovery. The pictures showed no clear improvement in clothing transfer.
 
+**Budget for sample pictures.** On one RTX PRO 6000 Blackwell Server Edition, two three-step
+Ref2VA fittings used the same synthetic example, once with samples off and once with them on.
+Four 1024 × 1024 pictures at 20 sampling steps took 17–18 seconds to draw per row. After dataset
+caching, the run with samples took 123.4 seconds versus 20.2 without. That extra time included
+45.8 seconds before the first training step and 57.4 seconds across the three checkpoint rows.
+The app allows about 46 seconds up front and 19 seconds per checkpoint for this setup. At
+US$2.69/hour, the usual 3,000 steps with a checkpoint every 300 would add about four minutes
+and US$0.18 for 44 pictures. This is a projection from a short run. Model loading, dataset
+caching, training and storage are separate. Other configurations show a picture count only.
+
 **Start a scene.** In **Cast & World → Make or edit with AI…**, an H3 rental can use
 still-only RefPacks for a photograph. Animation is priced separately. A live comparison
 confirmed that both video jobs received the exact chosen picture. In this one test, FL2VA

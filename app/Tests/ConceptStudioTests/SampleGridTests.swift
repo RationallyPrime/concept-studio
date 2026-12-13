@@ -170,6 +170,54 @@ struct SampleGridTests {
         #expect(await agent.keptCheckpoints.isEmpty)
     }
 
+    @MainActor @Test func sampleQuoteCountsPicturesWithoutGuessingTheTime() throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let workspace = makeWorkspace(UnreachableAgentTransport(), preferences)
+        workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        workspace.samplesEnabled = true
+        workspace.steps = 1000
+        workspace.checkpointEvery = 300
+        #expect(workspace.sampleOverhead.contains("Adds 20 pictures"))
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+        workspace.checkpointEvery = 0
+        #expect(!workspace.sampleOverhead.contains("before training"))
+    }
+
+    @MainActor @Test func fittingQuoteUsesTheSelectedCardThenOnlyTheRunningCard() throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let workspace = makeWorkspace(UnreachableAgentTransport(), preferences)
+        workspace.projectFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        workspace.samplesEnabled = true
+        workspace.hubToken = "fixture"
+        let card = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
+        let offer = GPUOffer(
+            gpuID: card, name: card, memory: 96, price: 2.69, maxCount: 2,
+            dataCenters: [.init(id: "studio", availability: "HIGH")]
+        )
+        workspace.offers = [offer]
+        workspace.selectedGPU = offer.id
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+        workspace.fittingDigest = "synthetic"
+        #expect(workspace.sampleOverhead.contains("Adds 44 pictures"))
+        #expect(workspace.sampleOverhead.contains(StudioMoney.format(0.18)))
+        workspace.gpuCount = 2
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+        workspace.gpuCount = 1
+        workspace.pod = .init(id: "active", status: "RUNNING", cost: 3.60, gpu: .init(count: 1))
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+        workspace.pod = .init(id: "active", status: "RUNNING", cost: 3.60, gpu: .init(count: 1, id: card))
+        workspace.steps = 1000
+        #expect(workspace.sampleOverhead.contains(StudioMoney.format(0.12))) // Baseline and four rows.
+        workspace.repeatSourceRunID = "custom"
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+        workspace.repeatSourceRunID = ""
+        workspace.trainingResolutions = [512]
+        #expect(workspace.sampleOverhead.contains("No time estimate"))
+    }
+
     @Test func samplesIncludeTheFinalToolkitRowBetweenIntervals() {
         #expect(SampleGridPlan.pictures(steps: 1000, every: 300, trainer: "aitoolkit") == 20)
         #expect(SampleGridPlan.pictures(steps: 1000, every: 250, trainer: "aitoolkit") == 20)
