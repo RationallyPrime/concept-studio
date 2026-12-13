@@ -12,6 +12,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {
     public var formatVersion: Int
     public var createdBy: String
     public var shot: ShotRef
+    public var renderModel: ShotRenderModel?
     public var frameRate: Int
     public var frameCount: Int
     public var canvas: ShotCanvas
@@ -26,6 +27,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {
         formatVersion: Int,
         createdBy: String,
         shot: ShotRef,
+        renderModel: ShotRenderModel? = nil,
         frameRate: Int,
         frameCount: Int,
         canvas: ShotCanvas,
@@ -42,6 +44,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {
         self.formatVersion = formatVersion
         self.createdBy = createdBy
         self.shot = shot
+        self.renderModel = renderModel
         self.frameRate = frameRate
         self.frameCount = frameCount
         self.canvas = canvas
@@ -50,7 +53,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case format, formatVersion, createdBy, shot, frameRate, frameCount, canvas, passes, files
+        case format, formatVersion, createdBy, shot, renderModel, frameRate, frameCount, canvas, passes, files
         case keyCanvas, plate, referenceAssets
     }
 
@@ -60,6 +63,7 @@ public struct PackageManifest: Codable, Sendable, Equatable {
         formatVersion = try c.decode(Int.self, forKey: .formatVersion)
         createdBy = try c.decode(String.self, forKey: .createdBy)
         shot = try c.decode(ShotRef.self, forKey: .shot)
+        renderModel = try c.decodeIfPresent(ShotRenderModel.self, forKey: .renderModel)
         frameRate = try c.decode(Int.self, forKey: .frameRate)
         frameCount = try c.decode(Int.self, forKey: .frameCount)
         canvas = try c.decode(ShotCanvas.self, forKey: .canvas)

@@ -12,6 +12,8 @@ struct RevealChoice: Codable, Equatable {
 }
 
 struct ShotReveal {
+    static let needsH3 = "Reveal takes use H3 pose guidance. Choose MiniMax H3 in Setup."
+
     struct Setup: Identifiable {
         let scene: PrevisScene
         let shot: Shot
@@ -46,6 +48,7 @@ struct ShotReveal {
     @MainActor static func rehearse(
         scene: PrevisScene, shot: Shot, actorID: EntityID, catalog: ContentCatalog, edit: SceneEdit, plan: ShotPlan
     ) async throws -> Self {
+        guard shot.model == .h3 else { throw StudioError.message(needsH3) }
         guard let actor = scene.entities.first(where: { $0.id == actorID }), scene.shots.contains(shot),
               let frame = try await reveal(scene, shot: shot, actorID: actorID, catalog: catalog), frame > 0 else {
             throw StudioError
@@ -130,6 +133,7 @@ struct ShotReveal {
     @MainActor func freeze(
         selected: Set<Int>, project: ProductionProject, catalog: ContentCatalog, session: StudioSession
     ) async throws -> [TakeRecord] {
+        guard original.shot.model == .h3 else { throw StudioError.message(Self.needsH3) }
         let pair = alternatives.filter { selected.contains($0.frame) }
         guard pair.count == 2, selected.count == 2 else {
             throw StudioError.message("Choose exactly two rehearsed reveals.")

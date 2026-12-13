@@ -126,6 +126,7 @@ extension StudioSession {
             editingBlockout = false
             shotStep = .setup
             sceneShots = sceneStores[id]
+            sceneShots?.defaultRenderModel = production.defaultRenderModel
             if let shotID { sceneShots?.selectShot(shotID) }
             workspace = edit ? .sceneEdit(production.id, id) : .sceneShots(production.id, id)
             recents.rememberScene(id, in: production.directory)

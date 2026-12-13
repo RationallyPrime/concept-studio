@@ -3,6 +3,25 @@ import Foundation
 import Testing
 
 struct DecodingTests {
+    @Test func shotModelIsStoredOnlyForLTXAndChangingItSnapsOnTheSameClock() throws {
+        var shot = fullDocument().scenes[0].shots[0]
+        let old = try encoder.encode(shot)
+        #expect(String(data: old, encoding: .utf8)?.contains("renderModel") == false)
+        #expect(try JSONDecoder().decode(Shot.self, from: old).model == .h3)
+        shot.setRenderModel(.ltx25)
+        #expect(shot.frameCount == 41)
+        #expect(shot.model.isValid(shot.frameCount))
+        let saved = try encoder.encode(shot)
+        #expect(try JSONDecoder().decode(Shot.self, from: saved) == shot)
+        shot.setRenderModel(.h3)
+        #expect(try encoder.encode(shot) == old)
+        shot.resize(frames: 500)
+        shot.setRenderModel(.ltx25)
+        #expect(shot.frameCount > shot.model.maxFrames)
+        shot.resize(frames: 0)
+        #expect(shot.frameCount == 9)
+    }
+
     private let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

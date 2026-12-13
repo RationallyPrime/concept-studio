@@ -203,7 +203,8 @@ struct ShotTakesStep: View {
             Button(chosen == take.id.uuidString ? (placed ? "Open in scene" : "Add to scene") : "Choose") {
                 choose(take)
             }.disabled(choosing || readOnly)
-            Button("Repair") { repair(take.id) }.disabled(readOnly)
+            Button("Repair") { repair(take.id) }.disabled(readOnly || take.request.renderModel == .ltx25)
+                .help(take.request.renderModel == .ltx25 ? "Repair uses H3 nodes." : "Repair a span of this take.")
         } else if take.repair != nil, take.execution.state == .failed {
             Button("Retry repair…") { review(take.id) }.disabled(readOnly)
         }

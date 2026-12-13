@@ -86,6 +86,9 @@ extension TakeRecord {
 
     var serverlessVariant: H3VideoVariant {
         get throws {
+            guard request.renderModel != .ltx25 else {
+                throw StudioError.message("Serverless uses H3. Use a pod with LTX-2.5 weights for this take.")
+            }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.
             if isServerlessPost { return .fl2va }
             return try H3VideoVariant(graph: request.graph)

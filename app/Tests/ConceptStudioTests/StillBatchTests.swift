@@ -84,6 +84,14 @@ struct StillBatchTests {
         #expect(try RunArtifacts.sha256(of: root.appendingPathComponent(path)) == chosen.sha256)
         #expect(try reopened.stillGallery().count == 2)
         #expect(try reopened.stillBatch(original.id).pictures[2] == third)
+        var ltx = scene
+        ltx.shots[0].setRenderModel(.ltx25)
+        #expect(throws: StudioError.self) {
+            try reopened.setFirstFrame(third, scene: ltx, shot: ltx.shots[0], reuseCast: true)
+        }
+        try reopened.setFirstFrame(third, scene: ltx, shot: ltx.shots[0], reuseCast: false)
+        let guided = try reopened.plan(sceneID: ltx.id, shot: ltx.shots[0], scene: ltx)
+        #expect(guided.routes.isEmpty && guided.source(for: .first) != .none)
         try reopened.setFirstFrame(third, scene: scene, shot: shot, reuseCast: true)
         let reused = try reopened.plan(sceneID: scene.id, shot: shot)
         #expect(reused.routes == draft.routes && reused.outfit(wornBy: "ava") == "suit")

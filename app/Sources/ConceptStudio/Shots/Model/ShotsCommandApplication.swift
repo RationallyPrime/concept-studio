@@ -89,13 +89,10 @@ enum ShotsCommandApplication {
             try duplicateShot(id, as: newID, in: &document)
         case let .renameShot(id, name):
             try editShot(id, in: &document) { $0.name = name }
+        case let .setRenderModel(id, model):
+            try editShot(id, in: &document) { $0.setRenderModel(model) }
         case let .setFrameCount(id, count):
-            try editShot(id, in: &document) {
-                $0.frameCount = FrameGrid.snap(count)
-                let last = $0.frameCount - 1
-                $0.guideFrames.removeAll { $0 <= 0 || $0 >= last }
-                if let edit = $0.editFrameCount, edit >= $0.frameCount { $0.editFrameCount = nil }
-            }
+            try editShot(id, in: &document) { $0.resize(frames: count) }
         case let .setEditFrameCount(id, frames):
             try editShot(id, in: &document) { $0.editFrameCount = frames == $0.frameCount ? nil : frames }
         case let .setCanvas(id, canvas):

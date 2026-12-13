@@ -345,7 +345,8 @@
         "name": "LTX-2.x Community License Agreement",
         "url": "https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x",
         "notice": "LTX-2.5 is released under the LTX-2.x Community License Agreement. Read its terms before using this model, a LoRA trained on it, or their outputs commercially.",
-        "show_notice": true
+        "show_notice": true,
+        "show_before_first_use": true
       },
       "usage_note": "Gated on Hugging Face: before renting, sign in at huggingface.co/Lightricks/LTX-2.5 with the account whose token is in Settings and accept the licence. Without it the first download fails before training starts.",
       "default_trainer": "ltx",

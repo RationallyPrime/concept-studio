@@ -239,6 +239,20 @@ struct ComputeServiceTests {
         #expect(presented == [h3.license] && fixture.compute.jobs.records.isEmpty)
     }
 
+    @Test func cancellingLTXTermsCannotSwapOrRentAPod() async throws {
+        let fixture = try await ready()
+        let row = try #require(fixture.compute.gpu.modelTable.row(id: "ltx-2.5"))
+        var requested = fixture.quote
+        requested.includeLTX = true
+        var presented: [ModelRow.License] = []
+        fixture.compute.presentLicenceNotice = { presented.append($0); return false }
+        await fixture.compute.renderStart(requested, resume: false, confirmSwapOnly: true)
+        #expect(presented == [row.license])
+        #expect(fixture.compute.swap == nil && fixture.compute.rental.receipt == nil)
+        #expect(await fixture.wire.events.isEmpty)
+        #expect(row.huggingFaceURL?.absoluteString == "https://huggingface.co/Lightricks/LTX-2.5")
+    }
+
     @Test func renderRentalNeedsItsOwnNoticeBeforeOfferingEvenAQueuedSwap() async throws {
         let fixture = try await ready()
         let gpu = fixture.compute.gpu

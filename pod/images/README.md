@@ -111,11 +111,12 @@ pictures, video and audio belong to the project owner.
 | `turbo4`, `turbo8`, `pika` | Iwannapose PDMD 4-NFE v6, Kijai FL2VA Acc 8-Step, and Pika Flex Ref2VA v1 BF16 respectively. The two turbo paths come from the manifest, Pika from the kit's LoRA library. |
 | `controlnet` | Fun ControlNet Union 2.0 pruned INT8 ConvRot patch from Comfy-Org, for a take with control video. |
 | `seedvr2` | SeedVR2 7B INT8 ConvRot and EMA FP16 VAE from Comfy-Org. The diffusion model's hash comes from the kit's weight storage, the VAE's from the manifest. |
+| `ltx` | Lightricks LTX-2.5 distilled INT8 ConvRot, projected Gemma 4 INT8, BF16 video and audio VAEs, and the 2× latent upscaler. Gated, 39.71 GB. Requires an approved Hub account and token. |
 | `interpolation` | FILM FP16 and RIFE v4.25 standard/heavy/lite from Comfy-Org, matching the kit manifest. |
 
 The default `RENDER_WEIGHT_GROUPS=base,enhance` stages a full 30-step take and its existing
 default enhancement. Include other comma-separated groups for the presets in that rental.
-`all` stages the entire inventory. An optional `HF_TOKEN` authenticates downloads to
+The `all` preset remains H3-only. Choose `base,enhance,ltx` for both families. An optional `HF_TOKEN` authenticates downloads to
 huggingface.co as the operator. Model access and use are subject to the publishers' terms.
 
 ### Remaining kit dependencies and acceptance

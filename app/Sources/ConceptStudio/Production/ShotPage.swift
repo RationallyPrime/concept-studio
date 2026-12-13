@@ -59,7 +59,7 @@ struct ShotPage: View {
         }
         if let draft {
             if !draft.hasValidDuration(for: shot) {
-                reasons.append(ShotPlan.durationError)
+                reasons.append(ShotPlan.durationError(for: shot))
             }
             reasons += project.routeIssues(
                 scene: scene,
@@ -119,9 +119,10 @@ struct ShotPage: View {
                         Button("Render on RunPod Serverless…") {
                             serverlessPresentation = ServerlessRenderPresentation.open(session: session)
                         }
-                        .disabled(!canRender || session.busy)
+                        .disabled(shot.model == .ltx25 || !canRender || session.busy)
                         .help(
-                            renderBlockedReason
+                            shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
+                                renderBlockedReason
                                 ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
                                 + "and any RefPack upload before submitting."
                         )
@@ -509,6 +510,7 @@ extension ShotPage {
             }
             session.message = "Queued 1 take for \(shot.name)."
             if session.compute.rental.renderLease == nil, !session.compute.rental.mayBeBilling {
+                if shot.model == .ltx25 { session.compute.rental.includeLTX = true }
                 session.showRenderQuote = true
                 session.workspace = .compute
             } else { session.compute.jobs.ready() }

@@ -21,6 +21,7 @@ enum ShotsEditingError: Error, LocalizedError {
 
 @MainActor @Observable
 final class ShotsStore {
+    var defaultRenderModel: ShotRenderModel = .h3
     let catalog: ContentCatalog
     private(set) var document: ShotsDocument
     let isReadOnly: Bool

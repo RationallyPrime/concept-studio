@@ -78,7 +78,7 @@ struct DirectorNoteSheet: View {
         .task(id: previousSceneID) { await load() }
         .onDisappear { clock.pause() }
         .sheet(item: $reviewing) { action in
-            if let context {
+            if let context, context.current.take.request.renderModel != .ltx25 {
                 TakeRepairSheet(
                     session: session, project: project, sceneID: scene.id, parent: context.current.take,
                     frames: first ..< (last + 1), retry: nil, operation: $operation, attempts: context.attempts,
@@ -191,7 +191,10 @@ struct DirectorNoteSheet: View {
                 Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px")
                     .font(.caption.monospacedDigit())
             } else { Text("Draw the affected area in the review.").font(.caption) }
-            if queued.contains(action.id) {
+            if context.current.take.request.renderModel == .ltx25 {
+                Text("Hand and coat repairs require an H3 take. The local pause preview works with LTX-2.5.")
+                    .font(.callout)
+            } else if queued.contains(action.id) {
                 Text("Queued separately in Compute").font(.callout.bold())
             } else if !hand, context.previous == nil {
                 Text("Choose a continuity reference before restoring the coat.").font(.callout)

@@ -13,11 +13,17 @@ struct ShotsShotSettings: View {
                 Stepper {
                     Text("\(shot.frameCount) frames")
                 } onIncrement: {
-                    if shot.frameCount <= Int.max - 17 { store.run(.setFrameCount(shot.id, shot.frameCount + 17)) }
+                    if shot.frameCount < shot.model.maxFrames { store.run(.setFrameCount(
+                        shot.id,
+                        shot.frameCount + shot.model.step
+                    )) }
                 } onDecrement: {
-                    if shot.frameCount > 5 { store.run(.setFrameCount(shot.id, shot.frameCount - 17)) }
+                    if shot.frameCount > shot.model.minFrames { store.run(.setFrameCount(
+                        shot.id,
+                        shot.frameCount - shot.model.step
+                    )) }
                 }
-                .help("Shot length. The video model accepts lengths 17 frames apart, so it changes in steps of 17.")
+                .help("\(shot.model.title) length changes in steps of \(shot.model.step) frames.")
                 Text("\(shot.duration, specifier: "%.2f") seconds at 24 frames per second")
                     .font(.caption).foregroundStyle(.secondary)
                 if let frames = shot.editFrameCount {

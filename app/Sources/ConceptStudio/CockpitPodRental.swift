@@ -14,6 +14,7 @@ final class CockpitPodRental {
     private let transport: any HTTPTransport
     var spendingLimit = GPUWorkspace.defaultRentalBudget
     var idleMinutes = GPUWorkspace.defaultIdleMinutes
+    var includeLTX = false
     private(set) var lastGuardStatus: CockpitPodGuardStatus? {
         didSet {
             guard let lastGuardStatus, let id = lastGuardStatus.runningPromptID else { return }
@@ -66,12 +67,7 @@ final class CockpitPodRental {
         self.guardStatus = guardStatus
         if let data = preferences.data(forKey: Self.storageKey) {
             do {
-                receipt = try JSONDecoder().decode(Receipt.self, from: data)
-                receipt?.idleSince = nil
-                if let policy = receipt?.protection {
-                    spendingLimit = policy.spendingLimitUSD
-                    idleMinutes = policy.idleMinutes
-                }
+                try restore(JSONDecoder().decode(Receipt.self, from: data))
             } catch {
                 unreadableReceipt = true
                 problem = "The saved H3 rental could not be read. Check your pods in RunPod."
@@ -112,7 +108,7 @@ final class CockpitPodRental {
             let name = Self.namePrefix + UUID().uuidString.lowercased()
             startingName = name
             defer { startingName = nil }
-            let current = try await verifiedOffer(quoted, provider: provider)
+            let current = try await verifiedOffer(approval, provider: provider)
             let policy = try approvedProtection(approval)
             guard let template = inventory?.template else { throw StudioError.message("Refresh the H3 GPU offers.") }
             try save(Receipt(
@@ -168,7 +164,7 @@ final class CockpitPodRental {
             guard let stopped = try await provider.cockpitPod(id: id) else { try save(nil); return }
             _ = try match(stopped)
             guard Self.retainsStoppedDisk(stopped) else { try await confirm(stopped, provider: provider); return }
-            _ = try await verifiedOffer(quoted, provider: provider)
+            _ = try await verifiedOffer(approval, provider: provider)
             let policy = try approvedProtection(approval)
             guard let template = inventory?.template else { throw StudioError.message("Refresh the H3 GPU offers.") }
             try await provider.prepareCockpitPodResume(id: id, protection: policy, template: template)
@@ -247,7 +243,8 @@ final class CockpitPodRental {
         }
     }
 
-    func verifiedOffer(_ quoted: GPUOffer, provider: RunPodProvider) async throws -> GPUOffer {
+    func verifiedOffer(_ approval: CockpitRentalApproval, provider: RunPodProvider) async throws -> GPUOffer {
+        let quoted = approval.offer
         let available = try await provider.cockpitInventory()
         inventory = available
         guard let current = available.offers.first(where: { $0.id == quoted.id }) else {
@@ -256,6 +253,7 @@ final class CockpitPodRental {
         guard compute == nil ? current.price <= quoted.price : current.price == quoted.price else {
             throw StudioError.message("The hourly rate changed. Review the updated price before continuing.")
         }
+        if approval.includeLTX { _ = try CockpitPodProtection.ltxBoot(template: available.template) }
         return current
     }
 
@@ -421,6 +419,7 @@ extension CockpitPodRental {
         if let policy = saved?.protection {
             spendingLimit = policy.spendingLimitUSD
             idleMinutes = policy.idleMinutes
+            includeLTX = policy.includeLTX == true
         }
     }
 

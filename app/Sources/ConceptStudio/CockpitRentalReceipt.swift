@@ -5,6 +5,7 @@ struct CockpitRentalApproval {
     let spendingLimit: Double
     let idleMinutes: Int
     var keepsRunningWhenIdle = false
+    var includeLTX = false
 }
 
 extension CockpitPodRental {
@@ -60,7 +61,9 @@ extension CockpitPodRental {
         if receipt.id == nil { return "Waiting for RunPod to confirm the rental" }
         if pod?.status == "ERROR" { return "H3 Lab failed to start · Output storage retained" }
         if receipt.stopped { return "Stopped · Output storage retained" }
-        if readyURL != nil { return "Running · H3 ready" }
+        if readyURL != nil {
+            return receipt.protection?.includeLTX == true ? "Running · H3 and LTX-2.5 ready" : "Running · H3 ready"
+        }
         return pod?.status == "RUNNING" ? "Starting H3 Lab" : "Waiting for the cloud GPU"
     }
 
@@ -69,7 +72,7 @@ extension CockpitPodRental {
             offer: offer,
             spendingLimit: spendingLimit,
             idleMinutes: idleMinutes,
-            keepsRunningWhenIdle: compute?.gpu.keepsRunningWhenIdle ?? false
+            keepsRunningWhenIdle: compute?.gpu.keepsRunningWhenIdle ?? false, includeLTX: includeLTX
         )
     }
 
@@ -87,7 +90,8 @@ extension CockpitPodRental {
             hourlyRateUSD: rate,
             idleMinutes: idleMinutes,
             startsAt: clock(),
-            minimumSpentUSD: spent, controlNonce: UUID(), keepsRunningWhenIdle: approval.keepsRunningWhenIdle
+            minimumSpentUSD: spent, controlNonce: UUID(), keepsRunningWhenIdle: approval.keepsRunningWhenIdle,
+            includeLTX: approval.includeLTX ? true : nil
         )
     }
 
