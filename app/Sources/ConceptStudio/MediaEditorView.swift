@@ -62,6 +62,7 @@ struct MediaEditorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(isVideo ? "Inspect and select a training segment" : "Edit your training photo").font(.title2.bold())
+            if !isVideo { TrainingPictureAction(session: session, original: media.url) }
             Text(media.id).foregroundStyle(StudioStyle.supportingText).lineLimit(1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {

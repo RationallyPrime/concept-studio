@@ -40,9 +40,12 @@ enum PreviousShotFrame: Equatable {
 }
 
 extension ProductionProject {
-    func importFramePicture(_ url: URL) throws -> ShotFrameSource {
+    func importFramePicture(_ url: URL, receipt: PictureReceipt? = nil) throws -> ShotFrameSource {
         _ = try MediaEditor.orientedImage(Data(contentsOf: url))
         let input = try retainTakeInput(url, role: "picture", slot: "picture", sourceID: nil, socket: nil)
+        if let receipt = receipt ?? PictureReceipt.read(url) {
+            try receipt.write(beside: directory.appendingPathComponent(input.retainedPath))
+        }
         return .picture(input.retainedPath)
     }
 

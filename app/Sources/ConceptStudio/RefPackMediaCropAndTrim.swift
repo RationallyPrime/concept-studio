@@ -25,6 +25,10 @@ extension ReferenceFaceAudit {
 struct RefPackPictureCropSheet: View {
     let pictureName: String
     let imageURL: URL
+    let session: StudioSession
+    let project: ProductionProject
+    let asset: ProductionAsset
+    @State private var draft: PictureSource?
     let role: RefPackRole
     let onApply: (_ rectangle: CGRect, _ recutAfter: Bool) -> Void
 
@@ -64,6 +68,18 @@ struct RefPackPictureCropSheet: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
+                Button("Edit crop with AI…") {
+                    do {
+                        draft = try PictureSource(
+                            png: MediaEditor.cropped(Data(contentsOf: imageURL), rectangle: rectangle),
+                            name: pictureName
+                        )
+                    } catch { errorText = StudioSession.describe(error) }
+                }
+                .disabled(image == nil)
+                .sheet(item: $draft) { input in
+                    CastPictureSheet(session: session, project: project, asset: asset, inputs: [input])
+                }
                 if role.supportsWhiteCut {
                     Button("Apply crop") {
                         onApply(rectangle, false)

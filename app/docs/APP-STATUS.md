@@ -43,7 +43,11 @@ US$2.69/hour, the usual 3,000 steps with a checkpoint every 300 would add about 
 and US$0.18 for 44 pictures. This is a projection from a short run. Model loading, dataset
 caching, training and storage are separate. Other configurations show a picture count only.
 
-**Start a scene.** In **Cast & World → Make or edit with AI…**, an H3 rental can use
+**Make a picture.** Use **Make or edit with AI…** on a Cast & World asset or picture,
+shot frame, plate or training set. Sunburst, Flare and Nano Banana 3 use your API key
+directly from the Mac. See [picture preparation](IMAGE-GENERATION-PLAN.md).
+
+**Start a scene.** In **Cast & World → H3 Image on rental…**, an H3 rental can use
 still-only RefPacks for a photograph. Animation is priced separately. A live comparison
 confirmed that both video jobs received the exact chosen picture. In this one test, FL2VA
 with the first frame alone held the framing more closely than Ref2VA with the cast attached.

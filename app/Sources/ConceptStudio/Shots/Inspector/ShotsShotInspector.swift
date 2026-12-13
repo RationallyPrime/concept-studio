@@ -15,7 +15,7 @@ struct ShotsShotInspector: View {
             ShotsSceneEditInspector(store: store, shot: shot)
             ShotsDialogueEditor(store: store, shot: shot).id(ObjectIdentifier(store))
             Divider()
-            ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory)
+            ShotsPlateSection(store: store, shot: shot, projectDirectory: session.planningDirectory, session: session)
             Divider()
             ShotsReferenceEditor(store: store, shot: shot)
             ShotsShotReferenceSection(store: store, shot: shot, projectDirectory: session.planningDirectory)

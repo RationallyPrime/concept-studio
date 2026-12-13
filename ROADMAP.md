@@ -91,7 +91,7 @@ H3 shots already run past fifteen seconds in overlapping windows. [Per-window ca
 
 > “Put her in the green dress, standing beside the window. Let me see it before she moves.”
 
-Pick a person, outfit and location in Cast & World. Use the same still-image RefPacks to make four photographs, edit the favourite, then choose that frame to open a video. Keep the original, the edit and the references together. Make H3 Image available alongside the [planned image providers](app/docs/IMAGE-GENERATION-PLAN.md).
+Pick a person, outfit and location in Cast & World. Use the same still-image RefPacks to make four photographs, edit the favourite, then choose that frame to open a video. Keep the original, the edit and the references together. Make H3 Image available alongside the [direct image providers](app/docs/IMAGE-GENERATION-PLAN.md).
 
 **One asset, one publication** · Publish once to a private Hub dataset and use the same pinned source files for stills and video. Reuse their cached vision pixels and latents. The dedicated image model takes still entries and an image prompt with `subject_definitions` and `description`. Tell the director which motion or audio references belong to the video. Let them choose the stills to use. An approved frame can also start a video on its own.
 
@@ -131,7 +131,7 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 | Film | Where it stands | Screening test |
 | --- | --- | --- |
 | **The Extra in the Bathroom** | Proposed prompt check | A director attaches a location and accidentally writes a different room into the shot. Highlight the conflicting words and any unused reference in that beat. Let deliberate overrides stand. |
-| **The Mannequin's Revenge** | [Media checks exist](app/Sources/ConceptStudio/RefPackMediaPrep.swift). [Image editing is planned](app/docs/IMAGE-GENERATION-PLAN.md). | From Cast & World, dress a neutral wearer, clean a plate and review the originals beside the edits. Carry the same action into shot frames, blockouts and training pictures. Warn about changed faces. Mark generated edits in the app and leave exported pixels clean. |
+| **The Mannequin's Revenge** | [Media checks exist](app/Sources/ConceptStudio/RefPackMediaPrep.swift). [Mac image editing and generation](app/docs/IMAGE-GENERATION-PLAN.md). | From Cast & World, dress a neutral wearer, clean a plate and review the originals beside the edits. Carry the same action into shot frames, blockouts and training pictures. Warn about changed faces. Mark generated edits in the app and leave exported pixels clean. |
 | **The Most Expensive Bad Haircut in Iceland** | Proposed quick test | Before committing to a long scene, quote and run a short preview with the actual cast and wardrobe. The director can catch the wrong face, coat or room and fix it once on the asset. |
 | **A Second Opinion** | [LTX-2.5 render plan](app/docs/LTX-RENDER-PLAN.md) | Render a clip with sound, end frames and a character adapter trained on dev. Test likeness on distilled. Cut it beside H3 and export. A decision remains on where to choose the model. |
 | **The Dragon Has Lost Its Passenger** | [Rig proposal](app/docs/shots/proposals/dragon-rig.md) | Bank a fifteen-metre dragon over Reykjavík. The rider stays on its back in the viewport and the exported guides. Check the silhouette from the street. |

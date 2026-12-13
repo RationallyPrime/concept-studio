@@ -10,6 +10,7 @@ struct CastAssetPage: View {
     let refresh: () -> Void
 
     @State private var editing = false
+    @State private var pictureStart: PictureStart?
     private enum BuildAction: String, Identifiable {
         case prepare, restore
         var id: Self {
@@ -76,6 +77,9 @@ struct CastAssetPage: View {
             }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $editing) { CastAssetEditor(session: session, asset: asset) { _ in } }
+        .sheet(item: $pictureStart) { start in
+            CastPictureSheet(session: session, project: project, asset: asset, inputs: start.inputs)
+        }
         .sheet(item: $cutReview) { review in
             CharacterCutReview(
                 role: asset.role,
@@ -100,6 +104,7 @@ struct CastAssetPage: View {
             RefPackPictureCropSheet(
                 pictureName: target.name,
                 imageURL: target.originalURL,
+                session: session, project: project, asset: asset,
                 role: asset.role
             ) { rectangle, recutAfter in
                 if cropPicture(target.id, to: rectangle), recutAfter {
@@ -219,6 +224,7 @@ struct CastAssetPage: View {
                 } ?? "")).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if asset.role.defaultMediaKind == .image {
+                    CastLink("Make or edit with AI…") { pictureStart = PictureStart() }
                     CastLink("Add pictures") { addPictures() }
                 }
             }
@@ -243,6 +249,9 @@ struct CastAssetPage: View {
                             needsCut: asset.requiresCut && picture.approvedCut == nil,
                             canMoveEarlier: index > 0,
                             canMoveLater: index + 1 < asset.pictures.count,
+                            onAI: { url in
+                                pictureStart = PictureStart(PictureSource(file: url, name: picture.name))
+                            },
                             onCrop: { beginCrop(for: picture) },
                             onRecut: { beginRecut(for: picture) },
                             onRevertToOriginal: { replaceCut(nil, for: picture.id) },

@@ -55,7 +55,7 @@ struct ShotsSceneList: View {
             ShotsSceneBoard(
                 store: store, sceneID: board.id, projectDirectory: projectDirectory,
                 folders: ShotsExportFolders(preferences: session?.preferences ?? .standard),
-                onClose: { boardScene = nil }
+                onClose: { boardScene = nil }, session: session
             )
         }
         .sheet(item: $blockingScene) { target in

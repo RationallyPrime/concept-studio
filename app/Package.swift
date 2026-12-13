@@ -45,7 +45,7 @@ let package = Package(
                 .product(name: "PrevisCore", package: "PrevisCore"), "ShotsMedia",
             ],
             resources: [
-                .copy("Resources/Demo"), .process("Resources/OpenAI"), .copy("Resources/Training"),
+                .copy("Resources/Demo"), .process("Resources/PictureGuides"), .process("Resources/OpenAI"), .copy("Resources/Training"),
                 .copy("Resources/compute_policy.py"), .copy("Resources/Version.txt"),
                 .copy("Resources/Glossary"), .copy("Resources/Fonts"), .copy("Resources/Cockpit"),
                 .copy("Resources/ShotPromptWriter.md"),

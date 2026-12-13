@@ -1,6 +1,6 @@
 # ConceptStudio and your data
 
-*Version 1, 9 December 2026.*
+*Version 2, 13 December 2026.*
 
 In short: your projects stay on your Mac and in accounts that are yours. The only thing we
 receive is a small set of usage and crash reports, and only while you leave sharing switched
@@ -28,6 +28,12 @@ under its own terms, in your account.
   - *Dataset advice* sends a sample of your pictures at reduced size, or a few frames of each
     sampled clip, with your concept descriptions, the samples' file names and the app's own
     warnings about them.
+  - *Make or edit with AI* sends your direction, selected pictures and any markup to the
+    image provider you choose. Keeping a result saves a receipt beside the picture in your
+    project, including the prompt, input names and hashes, settings, markup and usage.
+  - *Improve prompt* sends your direction and text instructions to your shot prompt model.
+    It includes the number of pictures, frame shape and whether markup is present. It sends
+    no pictures or markup.
   - *Concept drafting* sends the description you type.
   - *Reference mapping* sends the picture, your reference pictures and your concepts.
 - **RunPod** receives requests made with your RunPod key to rent, check and stop computers.
