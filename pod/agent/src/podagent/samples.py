@@ -1,0 +1,145 @@
+"""The sample grid of a training run: which picture was drawn at which step for which prompt.
+
+Trainers write sample pictures and checkpoints into the run's output directory under their own
+file names. This module reads those names back into rows (one per sampled or saved step, step 0
+being the untrained model) and columns (one per sample prompt, in the order the run was given
+them), so a client can show the same prompt and seed down a column.
+
+Nothing here guesses. A step the run should have sampled but has no picture for is a cell with
+no path; a row whose checkpoint the trainer has already pruned has no checkpoint. A kept
+checkpoint is a hard link under ``output/kept/``, outside the names any trainer prunes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from .artifacts import _check_relative, _real_file, output_root
+from .errors import NotFound, Validation
+
+KEPT_DIR = "kept"
+SAMPLE_DIRS = frozenset({"sample", "samples"})  # musubi writes ``sample`` until training ends
+SAMPLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".mp4"})
+# ``<name>_<step>_<prompt>``, optionally followed by a timestamp (ai-toolkit, musubi).
+_SAMPLE = re.compile(r"_(\d{4,9})_(\d{1,3})(?:_\d{6,})?$")
+# ``<run>_000000250`` (ai-toolkit), ``<run>-step00000100`` (musubi), ``step_000250`` (LTX).
+_CHECKPOINT = re.compile(r"(?:_|-step|^step_)(\d{4,9})$")
+
+
+class SampleCell(BaseModel):
+    prompt: int
+    path: str | None  # relative to the run's output directory; None where no picture exists
+
+
+class SampleRow(BaseModel):
+    step: int
+    base: bool  # the untrained model, before any training step
+    checkpoint: str | None
+    kept: bool
+    cells: list[SampleCell]
+
+
+class SampleGrid(BaseModel):
+    run_id: str
+    prompts: list[str]
+    seed: int | None
+    sample_every: int
+    rows: list[SampleRow]
+
+
+def _plain_files(root: Path) -> list[Path]:
+    found = []
+    for here, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = Path(here) / name
+            if stat.S_ISREG(path.lstat().st_mode):
+                found.append(path)
+    return found
+
+
+def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
+    config_path = run_dir / "run.json"
+    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+    prompts = [text for text in config.get("sample_prompts", []) if isinstance(text, str)]
+    every = config.get("sample_every", 0)
+    every = every if isinstance(every, int) and every > 0 and prompts else 0
+    seed = config.get("seed") if isinstance(config.get("seed"), int) else None
+    steps = config.get("steps") if isinstance(config.get("steps"), int) else None
+
+    root = output_root(run_dir)
+    samples: dict[int, dict[int, str]] = {}
+    checkpoints: dict[int, str] = {}
+    kept: set[str] = set()
+    files = [(path, path.relative_to(root)) for path in _plain_files(root)] if root else []
+    for path, relative in files:
+        if relative.parts[0] == KEPT_DIR:
+            if path.suffix == ".safetensors":
+                kept.add(path.name)
+            continue
+        if path.suffix == ".safetensors":
+            match = _CHECKPOINT.search(path.stem)
+            # A trainer's final file carries no step: it is the run's last step.
+            step = int(match.group(1)) if match else steps
+            if step is not None:
+                checkpoints.setdefault(step, relative.as_posix())
+        elif path.suffix.lower() in SAMPLE_SUFFIXES and SAMPLE_DIRS & set(relative.parts[:-1]):
+            match = _SAMPLE.search(path.stem)
+            if match:
+                samples.setdefault(int(match.group(1)), {})[int(match.group(2))] = (
+                    relative.as_posix()
+                )
+
+    reached = max([0, *samples, *checkpoints])
+    expected = set(range(0, reached + 1, every)) if every else set()
+    columns = max([len(prompts), *(max(row) + 1 for row in samples.values())])
+    rows = [
+        SampleRow(
+            step=step,
+            base=step == 0,
+            checkpoint=checkpoints.get(step),
+            kept=step in checkpoints and Path(checkpoints[step]).name in kept,
+            cells=[
+                SampleCell(prompt=index, path=samples.get(step, {}).get(index))
+                for index in range(columns)
+            ],
+        )
+        for step in sorted(expected | set(samples) | set(checkpoints))
+    ]
+    return SampleGrid(run_id=run_id, prompts=prompts, seed=seed, sample_every=every, rows=rows)
+
+
+def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
+    """Hard-link checkpoint ``relative`` under ``output/kept/``; its path there is returned.
+
+    The link shares the checkpoint's bytes, so keeping costs no disk and survives the trainer
+    deleting its own copy when it prunes old steps.
+    """
+    parts = _check_relative(relative, "output directory")
+    missing = NotFound(f"no checkpoint {relative!r} in the output of run {run_id!r}")
+    root = output_root(run_dir)
+    source = _real_file(root, parts, missing)
+    if source.suffix != ".safetensors" or parts[0] == KEPT_DIR or root is None:
+        raise Validation(
+            "Only a saved checkpoint of this run can be kept.",
+            detail={"field": "path", "value": relative},
+        )
+    folder = root / KEPT_DIR
+    if folder.is_symlink():
+        raise missing
+    folder.mkdir(exist_ok=True)
+    target = folder / source.name
+    if not target.exists():
+        os.link(source, target)
+    elif not target.samefile(source):
+        raise Validation(
+            "Another checkpoint with this name is already kept.",
+            detail={"field": "path", "value": relative},
+        )
+    return target.relative_to(root).as_posix()
