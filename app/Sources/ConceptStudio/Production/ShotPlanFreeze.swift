@@ -22,8 +22,8 @@ extension ProductionProject {
         let prompt = try plan.renderPrompt(for: shot, sceneRevision: scene.revision)
         let issues = routeIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
         guard issues.isEmpty else { throw StudioError.message(issues.joined(separator: "\n")) }
-        let graph = try ShotPlan.graph()
-        let inputs = try freezeRoutes(plan.routes, adapterFolder: adapterFolder)
+        guard plan.hasValidDuration(for: shot) else { throw StudioError.message(ShotPlan.durationError(for: shot)) }
+        let inputs = try freezeRoutes(plan.routes, model: shot.model, adapterFolder: adapterFolder)
         let context = try renderContext(
             scene: scene, shot: shot, plan: plan, videoLatentLimit: ShotPlan.videoLatents(for: shot.frameCount)
         )
@@ -31,14 +31,6 @@ extension ProductionProject {
         guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a shot in this scene.")
         }
-        let problems = ShotPromptCompiler.problems(prompt, scene: renderScene, referenceMap: context.references)
-        guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
-        let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
-        let draft = try await plan.writeTakePrompts(
-            for: shot, graph: graph, references: context.references,
-            sceneText: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
-            write: writePrompts
-        )
         // The exporter supplies media only; the recipe resolves the exact selected reference versions
         // and reviewed text. Never let the exporter's latest-by-slug catalog replace a frozen route.
         renderScene.shots[index].prompt = nil
@@ -48,12 +40,45 @@ extension ProductionProject {
         let guides = try await freezeGuides(scene: renderScene, shot: shot, plan: plan, catalog: catalog)
         let id = UUID()
         let seed = plan.fixedSeed ?? Int.random(in: 0 ... Int(Int32.max))
-        var request = try plan.request(
-            for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
-            wardrobe: wardrobe, writtenPrompts: draft.prompts, referenceMap: context.references,
-            windowTiming: draft.timing, refPackWindows: draft.refPackWindows
-        )
-        request.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
+        let request: TakeRequest
+        let namingText: String
+        var revisions: [String: String]?
+        if shot.model == .ltx25 {
+            guard let row = ModelTable.shared.row(id: shot.model.rawValue), let revision = row.source.revision else {
+                throw StudioError.message("Check the LTX-2.5 model inventory.")
+            }
+            request = try plan.ltxRequest(for: shot, id: id, seed: seed, inputs: inputs + guides, assets: assets)
+            revisions = [row.modelRef: revision]
+            namingText = request.reviewedPrompt
+        } else {
+            let graph = try ShotPlan.graph()
+            let problems = ShotPromptCompiler.problems(prompt, scene: context.scene, referenceMap: context.references)
+            guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
+            let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
+            let draft = try await plan.writeTakePrompts(
+                for: shot, graph: graph, references: context.references,
+                sceneText: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
+                write: writePrompts
+            )
+            var built = try plan.request(
+                for: shot, id: id, seed: seed, inputs: inputs + guides, graph: graph,
+                wardrobe: wardrobe, writtenPrompts: draft.prompts, referenceMap: context.references,
+                windowTiming: draft.timing, refPackWindows: draft.refPackWindows
+            )
+            built.promptRewriteFailed = writePrompts.map { _ in draft.prompts == nil }
+            request = built
+            let overrides = plan.overrides
+            func field(_ input: String) -> String {
+                let address = H3CockpitFieldAddress(node: "35", input: input)
+                return graph.value(at: address, overrides: overrides)?.stringValue ?? ""
+            }
+            namingText = """
+            Style: \(field("style"))
+            Shot: \(prompt.text)
+            Soundscape: \(field("soundscape"))
+            Music: \(field("music"))
+            """
+        }
         var take = TakeRecord(
             takeID: id,
             shotID: shot.id,
@@ -61,21 +86,11 @@ extension ProductionProject {
             request: request,
             inputs: inputs + guides
         )
+        take.execution.modelRevisions = revisions
         if let name = plan.runName, !name.isEmpty {
             take.runName = name
         } else {
-            let overrides = plan.overrides
-            func field(_ input: String) -> String {
-                let address = H3CockpitFieldAddress(node: "35", input: input)
-                return graph.value(at: address, overrides: overrides)?.stringValue ?? ""
-            }
-            let text = """
-            Style: \(field("style"))
-            Shot: \(prompt.text)
-            Soundscape: \(field("soundscape"))
-            Music: \(field("music"))
-            """
-            take.runName = await runNamer?.name(for: text) ?? ""
+            take.runName = await runNamer?.name(for: namingText) ?? ""
         }
         try Task.checkCancellation()
         take.runNumber = try plan.runNumber(after: takes(sceneID: scene.id, shotID: shot.id))
@@ -91,7 +106,7 @@ extension ProductionProject {
     ) async throws -> [TakeInput] {
         let endpoints = ShotFrameEndpoint.allCases
         let renderKeys = endpoints.contains { plan.source(for: $0) == .blockout }
-        let follow = plan.branches.contains(.controlVideo)
+        let follow = shot.model == .h3 && plan.branches.contains(.controlVideo)
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
@@ -186,7 +201,11 @@ extension ProductionProject {
         }
         var request = original.request
         var graph = H3CockpitGraph.Draft(request.graph)
-        graph.set("15", "run_name", .string(id.uuidString))
+        if request.renderModel == .ltx25 {
+            graph.set("71", "filename_prefix", .string("ConceptStudio/" + id.uuidString))
+        } else {
+            graph.set("15", "run_name", .string(id.uuidString))
+        }
         request.graph = graph.nodes
         request.submittedPath = nil
         request.submittedDigest = nil
@@ -197,6 +216,7 @@ extension ProductionProject {
             request: request,
             inputs: inputs
         )
+        take.execution.modelRevisions = original.execution.modelRevisions
         take.origin = "replay"
         take.parentTakeID = original.takeID
         return take

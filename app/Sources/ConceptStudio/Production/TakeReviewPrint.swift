@@ -73,6 +73,10 @@ struct TakeSettingsDetails: View {
     var body: some View {
         let controls = visibleControls
         return Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
+            row("Model", (take.request.renderModel ?? .h3).title)
+            ForEach((take.execution.modelRevisions ?? [:]).keys.sorted(), id: \.self) { name in
+                row(name, take.execution.modelRevisions?[name] ?? "")
+            }
             row("Recipe", take.request.recipeID.title)
             if let name = take.runName, !name.isEmpty { row("Run Name", name) }
             if let number = take.runNumber { row("Run Number", String(number)) }

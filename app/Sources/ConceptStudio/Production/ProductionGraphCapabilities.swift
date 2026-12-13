@@ -15,8 +15,26 @@ enum ProductionGraphCapabilities {
                 throw StudioError.message("Restore the frozen production workflow.")
             }
             guard let schema = info[kind]?.objectValue?["input"]?.objectValue else { throw missing(kind) }
-            let required = schema["required"]?.objectValue ?? [:]
-            let optional = schema["optional"]?.objectValue ?? [:]
+            var required = schema["required"]?.objectValue ?? [:]
+            var optional = schema["optional"]?.objectValue ?? [:]
+            // Comfy v3 exposes the selected SaveVideo codec and resize controls as dotted child inputs.
+            if take.request.renderModel == .ltx25 {
+                for (name, value) in inputs.pairs {
+                    guard let tuple = (required[name] ?? optional[name])?.arrayValue,
+                          tuple.first?.stringValue == "COMFY_DYNAMICCOMBO_V3",
+                          let options = tuple.dropFirst().first?.objectValue?["options"]?.arrayValue,
+                          let children = options.first(where: { $0.objectValue?["key"] == value })?
+                          .objectValue?["inputs"]?.objectValue else { continue }
+                    for (child, field) in children["required"]?.objectValue?
+                        .pairs ?? [] {
+                        required[name + "." + child] = field
+                    }
+                    for (child, field) in children["optional"]?.objectValue?
+                        .pairs ?? [] {
+                        optional[name + "." + child] = field
+                    }
+                }
+            }
             if let absent = required.keys.first(where: { inputs[$0] == nil }) {
                 throw StudioError.message("The installed \(kind) requires an additional input, \(absent).")
             }
@@ -27,6 +45,12 @@ enum ProductionGraphCapabilities {
                 if staged.contains(.init(node: id, input: key)) || H3CockpitGraph.link(value) != nil { continue }
                 let choices = type.arrayValue ?? field.dropFirst().first?.objectValue?["options"]?.arrayValue
                 if let choices, !choices.contains(where: { $0 == value || $0.objectValue?["key"] == value }) {
+                    if take.request.renderModel == .ltx25, value.stringValue?.hasSuffix(".safetensors") == true {
+                        throw StudioError
+                            .message(
+                                "LTX weights missing. Check your Hugging Face token and Lightricks access."
+                            )
+                    }
                     throw StudioError.message("The selected pod does not offer the requested \(kind) \(key).")
                 }
             }

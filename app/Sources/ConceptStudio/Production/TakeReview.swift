@@ -67,7 +67,12 @@ struct TakeReview: View {
                 TakeReviewMarks(clock: clock)
                 Divider()
                 HStack(alignment: .top, spacing: 20) {
-                    repairPanel.disabled(readOnly).frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading) {
+                        if current?.request.renderModel == .ltx25 {
+                            Text("Repair uses H3 nodes. LTX-2.5 takes can be finished and exported.")
+                        }
+                        repairPanel.disabled(readOnly || current?.request.renderModel == .ltx25)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                     TakeReviewComparison(
                         takes: [aID, bID].compactMap { id in playable.first { $0.id == id } },
                         title: { title($0) }, advanced: session.advancedUser, projectDirectory: project.directory
@@ -108,7 +113,7 @@ struct TakeReview: View {
         }
         .onAppear {
             open(); focused = true
-            if openingRepair, !readOnly {
+            if openingRepair, !readOnly, current?.request.renderModel != .ltx25 {
                 guard let current, current.id == (retry?.parentTakeID ?? selectedTakeID) else {
                     onClose()
                     session.errorMessage = "This take must finish collecting and have a readable movie before repair."

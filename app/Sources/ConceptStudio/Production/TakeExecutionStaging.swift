@@ -32,30 +32,10 @@ extension TakeRenderer {
                     take.inputs[index].checkpointVerified = true
                 }
                 name = try await rental.installTakeInput(input, file: file, takeID: take.id)
-                let inventory = try await client.installedChoices(classes: ["MMH3References"])
-                if input.role == "adapter" {
-                    guard inventory.loras.contains(name)
-                    else { throw StudioError.message("H3 did not list the staged adapter.") }
-                    let strength = JSONValue.double(input.strength ?? 1)
-                    adapters.append(.object([
-                        "name": .string(name),
-                        "active": .bool(true),
-                        "strength": strength,
-                        "clipStrength": strength,
-                    ]))
-                } else {
-                    let choices = inventory.options["MMH3References"]?[socket.input] ?? []
-                    let candidates = [
-                        input.role + ": " + name,
-                        input.role + ": " + (name as NSString).deletingPathExtension,
-                    ]
-                    guard let choice = candidates.first(where: choices.contains) else {
-                        throw StudioError
-                            .message("The H3 references station did not recognize the staged \(input.role).")
-                    }
-                    name = choice
-                    draft.set(socket, .string(choice))
-                }
+                name = try await bindStagedModel(
+                    name, input: input, socket: socket, ltx: take.request.renderModel == .ltx25,
+                    draft: &draft, adapters: &adapters
+                )
             } else {
                 if ["source", "placement", "dialogue"].contains(input.role) {
                     guard let rental else { throw StudioError.message("Stage this media on the approved render pod.") }
@@ -79,6 +59,46 @@ extension TakeRenderer {
             }
         }
         return try H3CockpitGraph.validatedRender(draft.nodes)
+    }
+
+    private func bindStagedModel(
+        _ staged: String, input: TakeInput, socket: H3CockpitFieldAddress, ltx: Bool,
+        draft: inout H3CockpitGraph.Draft, adapters: inout [JSONValue]
+    ) async throws -> String {
+        var name = staged
+        if ltx, input.role == "adapter" {
+            let inventory = try await client.installedChoices(classes: ["LoraLoaderModelOnly"])
+            guard inventory.options["LoraLoaderModelOnly"]?["lora_name"]?.contains(name) == true else {
+                throw StudioError.message("ComfyUI did not list the staged LTX-2.5 adapter.")
+            }
+            draft.set(socket, .string(name))
+            return name
+        }
+        let inventory = try await client.installedChoices(classes: ["MMH3References"])
+        if input.role == "adapter" {
+            guard inventory.loras.contains(name)
+            else { throw StudioError.message("H3 did not list the staged adapter.") }
+            let strength = JSONValue.double(input.strength ?? 1)
+            adapters.append(.object([
+                "name": .string(name),
+                "active": .bool(true),
+                "strength": strength,
+                "clipStrength": strength,
+            ]))
+        } else {
+            let choices = inventory.options["MMH3References"]?[socket.input] ?? []
+            let candidates = [
+                input.role + ": " + name,
+                input.role + ": " + (name as NSString).deletingPathExtension,
+            ]
+            guard let choice = candidates.first(where: choices.contains) else {
+                throw StudioError
+                    .message("The H3 references station did not recognize the staged \(input.role).")
+            }
+            name = choice
+            draft.set(socket, .string(choice))
+        }
+        return name
     }
 
     private func verifyCheckpoint(_ input: TakeInput, in request: TakeRequest, compute: ComputeService) async throws {
@@ -132,7 +152,7 @@ extension CockpitPodRental {
                 guard compute.combinedRenderPod?.pod.id == lease.id,
                       compute.jobs.permitsDispatch(lease.id, nil),
                       compute.jobs.records
-                          .contains(where: { $0.id == takeID && $0.podID == lease.id && $0.state == .preparing }),
+                      .contains(where: { $0.id == takeID && $0.podID == lease.id && $0.state == .preparing }),
                       gpu.watchdogStatus?.runBudgetID == takeID.uuidString else { throw CancellationError() }
             }
         } else {

@@ -48,17 +48,23 @@ struct ShotStagingStep: View {
                 Text(followLabel).fixedSize(horizontal: false, vertical: true)
                     .onTapGesture { followBlocking.wrappedValue.toggle() }
                     .accessibilityHidden(true)
-            }.disabled(!hasBlocking || store.isReadOnly)
+            }.disabled(shot.model == .ltx25 || !hasBlocking || store.isReadOnly)
+            if shot.model == .ltx25 {
+                Text(
+                    "Following blocking requires H3. LTX-2.5 can use Blockout frames as keys."
+                )
+                .font(.callout).foregroundStyle(.secondary)
+            }
             Button(action: editBlocking) { Text("Open Blockout").frame(maxWidth: .infinity) }
             if advanced {
                 ShotColumnHeading("Blocking settings", help: ShotStepHelp.blockingSettings)
-                ShotAdvancedControls(section: .blocking, plan: $plan).disabled(store.isReadOnly)
+                ShotAdvancedControls(section: .blocking, plan: $plan).disabled(store.isReadOnly || shot.model == .ltx25)
             }
         }
     }
 
     private var followBlocking: Binding<Bool> {
-        Binding(get: { hasBlocking && plan.branches.contains(.controlVideo) }, set: { on in
+        Binding(get: { shot.model == .h3 && hasBlocking && plan.branches.contains(.controlVideo) }, set: { on in
             guard !store.isReadOnly, hasBlocking else { return }
             if on { plan.branches.insert(.controlVideo) } else { plan.branches.remove(.controlVideo) }
         })

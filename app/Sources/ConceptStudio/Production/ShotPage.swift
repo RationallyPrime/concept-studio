@@ -119,9 +119,10 @@ struct ShotPage: View {
                         Button("Render on RunPod Serverless…") {
                             serverlessPresentation = ServerlessRenderPresentation.open(session: session)
                         }
-                        .disabled(!canRender || session.busy)
+                        .disabled(shot.model == .ltx25 || !canRender || session.busy)
                         .help(
-                            renderBlockedReason
+                            shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
+                                renderBlockedReason
                                 ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
                                 + "and any RefPack upload before submitting."
                         )

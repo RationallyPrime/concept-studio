@@ -15,15 +15,20 @@ enum ShotRecipe: String, Codable {
 
 struct ShotRoute: Codable, Equatable, Identifiable {
     enum Method: String, Codable, CaseIterable {
-        case refpack, adapter
+        case refpack, adapter, textOnly
 
         var title: String {
-            self == .refpack ? "RefPack" : "Adapter"
+            switch self {
+            case .refpack: "RefPack"
+            case .adapter: "Adapter"
+            case .textOnly: "Text only"
+            }
         }
 
         static func decodeLegacy(_ raw: String, codingPath: [CodingKey] = []) throws -> Self {
             switch raw {
             case "adapter": .adapter
+            case "textOnly": .textOnly
             case "refpack", "reference", "text": .refpack
             default:
                 throw DecodingError.dataCorrupted(.init(
@@ -339,7 +344,7 @@ extension ProductionProject {
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
-                plan.routes.append(defaultRoute(for: slug))
+                plan.routes.append(defaultRoute(for: slug, model: shot.model))
             }
         }
         return plan

@@ -57,6 +57,8 @@ struct TakeRenderer {
                       rental?.renderLease?.endpoint == endpoint, admission.externalEndpoint == nil else {
                     throw StudioError.message("Review this job’s pod and ceiling in Compute.")
                 }
+            }
+            if take.operationTitle != nil || take.request.renderModel == .ltx25 {
                 try await client.checkProductionGraph(take)
             }
             try await approve()
@@ -330,9 +332,13 @@ struct TakeRenderer {
             take.outputs.append(output)
             try project.saveTake(take, sceneID: sceneID)
         }
-        let missing = take.request.requiresContinuousMovie
-            ? "The take did not deliver one continuous movie at the requested frame count and timing."
-            : "The movie has no readable video frames."
+        let missing: String = if take.request.renderModel == .ltx25 {
+            "LTX-2.5 must deliver one movie with sound at the requested size, length and frame rate."
+        } else {
+            take.request.requiresContinuousMovie
+                ? "The take did not deliver one continuous movie at the requested frame count and timing."
+                : "The movie has no readable video frames."
+        }
         let mismatch = take.operationTitle.map { $0 + " did not deliver the approved media dimensions and timing." }
         let reason = failure ?? (take.playableOutput == nil ? (mismatch ?? missing) : nil)
         try finish(&take, failure: reason)
