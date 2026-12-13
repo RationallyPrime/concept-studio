@@ -124,6 +124,14 @@ extension GPUWorkspace {
             message += " The cloud GPU was not stopped and is still billing."
             return
         }
+        // Stopping now would leave a finished result unsaved. Agreeing to keep a checkpoint is not
+        // agreeing to that, so the stop is left to Stop everything, which asks about it by name.
+        guard !resultNeedsSaving else {
+            message = "\(row.title) is kept on this run's saved storage. The cloud GPU was not stopped and is "
+                + "still billing: this run has a finished result that is not saved yet. Save it first, or use "
+                + "Stop everything to stop without it."
+            return
+        }
         await stopEverything()
         message = "\(row.title) is kept on this run's saved storage. " + message
     }

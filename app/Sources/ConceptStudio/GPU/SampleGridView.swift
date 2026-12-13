@@ -140,7 +140,12 @@ struct SampleGridView: View {
                     }
                     .disabled(row.kept || workspace.isStopping)
                     Button("Keep it and stop the cloud GPU") { confirmingStop = true }
-                        .disabled(workspace.isStopping || !workspace.hasRunningPod)
+                        .disabled(workspace.isStopping || !workspace.hasRunningPod || workspace.resultNeedsSaving)
+                }
+                if workspace.resultNeedsSaving {
+                    Text("This run has a finished result that is not saved yet. Save it first; stopping without "
+                        + "it is done with Stop everything.")
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             } else {
                 Text(row.base ? "These pictures are the model before training. There is no checkpoint to keep."

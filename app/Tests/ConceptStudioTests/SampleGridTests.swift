@@ -86,6 +86,17 @@ struct SampleGridTests {
         await agent.show(grid)
         #expect(await workspace.keepCheckpoint(grid.rows[1]))
         #expect(await agent.keptCheckpoints == ["source/source_000000250.safetensors"])
+
+        // A finished output on this cloud GPU is not saved yet: the checkpoint is kept, the GPU is
+        // not stopped, and the message says it is still billing and why.
+        workspace.generation = GeneratedComparison(
+            runID: "comparison", sourceRunID: "source", checkpoint: "chosen.safetensors", trainer: "aitoolkit",
+            volumeID: "pod:offline", startedAt: Date(), state: .pending, paramsJSON: Data("{}".utf8)
+        )
+        #expect(workspace.resultNeedsSaving)
+        await workspace.keepAndStop(grid.rows[1])
+        #expect(workspace.pod?.status == "RUNNING" && !workspace.isStopping)
+        #expect(workspace.message.contains("is kept") && workspace.message.contains("still billing"))
     }
 
     @MainActor @Test
