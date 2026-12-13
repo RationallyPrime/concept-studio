@@ -37,14 +37,15 @@ struct SampleReadingView: View {
         let verdict = reading.verdict
         if let step = verdict.firstGainStep {
             finding(
-                "The training first shows at step \(step).", verdict.firstGainReason, verdict.firstGainCells, reading
+                "Among the inspected rows, the first gain is at step \(step).", verdict.firstGainReason,
+                verdict.firstGainCells, reading
             )
         } else {
-            Text("The assistant saw no clear gain over the untrained pictures.")
+            Text("The assistant saw no clear gain in the pictures it compared.")
         }
         if let step = verdict.firstRegressionStep {
             finding(
-                "The pictures first get worse at step \(step).", verdict.firstRegressionReason,
+                "Among the inspected rows, the first regression is at step \(step).", verdict.firstRegressionReason,
                 verdict.firstRegressionCells, reading
             )
             if let earlier = reading.earlier {
@@ -55,7 +56,7 @@ struct SampleReadingView: View {
                 }
             }
         } else if verdict.firstGainStep != nil {
-            Text("It saw no row where the pictures get worse.")
+            Text("It saw no regression in the pictures it compared.")
         }
         Text(footnote(reading)).font(.callout).foregroundStyle(StudioStyle.supportingText)
             .fixedSize(horizontal: false, vertical: true)
@@ -75,9 +76,8 @@ struct SampleReadingView: View {
     }
 
     private func footnote(_ reading: SampleGridReading) -> String {
-        let judged = "A model's reading of \(reading.shown.count) pictures"
-        let missing = reading.holes.isEmpty ? "."
-            : "; \(reading.holes.count) missing pictures were not judged."
+        let judged = "The assistant inspected \(reading.inspectedCount) of \(reading.shown.count) pictures sent."
+        let missing = reading.holes.isEmpty ? "" : " \(reading.holes.count) pictures were unavailable."
         return judged + missing + " Keeping a checkpoint and stopping are yours to decide."
     }
 }

@@ -56,6 +56,7 @@ extension GPUWorkspace {
             sampleGridSource = nil
             sampleGrid = nil
             samplePictures = [:]
+            unavailableSamples = []
             sampleReading = nil
             sampleReadingNote = ""
             sampleGridNote = ""
@@ -75,21 +76,38 @@ extension GPUWorkspace {
             sampleGridNote = ""
             let folder = samplePictureFolder.appendingPathComponent(id)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for path in grid.rows.flatMap(\.cells).compactMap(\.path) where samplePictures[path] == nil {
-                let file = folder.appendingPathComponent(path.replacingOccurrences(of: "/", with: "__"))
-                // A picture counts only once it has arrived whole.
-                let arriving = folder.appendingPathComponent(UUID().uuidString + ".part")
-                defer { try? FileManager.default.removeItem(at: arriving) }
-                try await agent.download(runID: id, path: path, to: arriving)
+            for cell in grid.rows.flatMap(\.cells) {
+                guard let path = cell.path, samplePictures[path] == nil else { continue }
                 guard currentSampleSource == origin else { return }
-                try? FileManager.default.removeItem(at: file)
-                try FileManager.default.moveItem(at: arriving, to: file)
-                samplePictures[path] = file
+                let file = folder.appendingPathComponent(UUID().uuidString).appendingPathExtension(
+                    (path as NSString).pathExtension
+                )
+                do {
+                    try await agent.download(runID: id, path: path, to: file)
+                    guard currentSampleSource == origin else { return }
+                    let picture = try await cell.isMovie ? Self.firstSampleFrame(file) : file
+                    guard currentSampleSource == origin else { return }
+                    samplePictures[path] = picture
+                    unavailableSamples.remove(path)
+                } catch {
+                    guard currentSampleSource == origin else { return }
+                    unavailableSamples.insert(path)
+                    sampleGridNote = error.localizedDescription
+                }
             }
         } catch {
             guard currentSampleSource == origin else { return }
             sampleGridNote = error.localizedDescription
         }
+    }
+
+    /// Keep one picture per prompt for both the grid and the assistant.
+    private static func firstSampleFrame(_ movie: URL) async throws -> URL {
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let frame = try await MediaEditor.frame(url: movie, seconds: 0)
+        let picture = movie.appendingPathExtension("png")
+        try MediaEditor.png(frame.image).write(to: picture, options: .atomic)
+        return picture
     }
 
     /// Asks the assistant where the training first shows and where it first gets worse. The
@@ -113,7 +131,7 @@ extension GPUWorkspace {
 
     /// Keeps a row's checkpoint from the trainer's pruning. Returns whether it is now kept.
     @discardableResult
-    func keepCheckpoint(_ row: SampleGrid.Row) async -> Bool {
+    func keepCheckpoint(_ row: SampleGrid.Row, refresh: Bool = true) async -> Bool {
         // The row must belong to the run on screen: a checkpoint path of another run means nothing here.
         guard let origin = sampleGridSource, currentSampleSource == origin, sampleGrid?.runID == origin.runID,
               sampleGrid?.rows.contains(row) == true else {
@@ -128,7 +146,7 @@ extension GPUWorkspace {
         }
         do {
             _ = try await agent.keepCheckpoint(runID: id, path: checkpoint)
-            await refreshSampleGrid()
+            if refresh { await refreshSampleGrid() }
             message = "\(row.title) is kept on this run's saved storage. The trainer will not remove it."
             return true
         } catch {
@@ -144,7 +162,7 @@ extension GPUWorkspace {
             message = "Select the current training run before keeping a checkpoint and stopping its cloud GPU."
             return
         }
-        guard await keepCheckpoint(row) else {
+        guard await keepCheckpoint(row, refresh: false) else {
             message += " The cloud GPU was not stopped and is still billing."
             return
         }

@@ -191,8 +191,9 @@ final class GPUWorkspace {
     var sampleGrid: SampleGrid?
     var sampleGridSource: SampleGrid.Source?
     var sampleGridNote = ""
-    /// Downloaded sample pictures by their path on the cloud GPU.
+    /// The displayed pictures, including the first frame of each movie, keyed by remote path.
     var samplePictures: [String: URL] = [:]
+    var unavailableSamples: Set<String> = []
     /// The assistant's last reading of those pictures.
     var sampleReading: SampleGridReading?
     var sampleReadingNote = ""

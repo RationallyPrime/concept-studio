@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import ImageIO
 import Testing
 
 @Suite("Checkpoint sample grid")
@@ -65,6 +66,40 @@ struct SampleGridTests {
                 #expect(try Data(contentsOf: file) == Data(path.utf8))
             }
         }
+    }
+
+    @MainActor @Test
+    func movieSamplesShareTheFirstFrameWithTheCriticAndKeepAnUnreadableCellSeparate() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let good = "samples/step_000200_1.mp4", damaged = "samples/step_000200_0.mp4"
+        let row = SampleGrid.Row(
+            step: 200, base: false, checkpoint: "step_000200.safetensors", kept: false,
+            cells: [.init(prompt: 0, path: damaged), .init(prompt: 1, path: good)]
+        )
+        let agent = HistoryAgent()
+        await agent.show(SampleGrid(
+            runID: "source", prompts: ["a", "b"], seed: 42, sampleEvery: 200, rows: [row]
+        ))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ProductionMovieFixture.copy(frames: 20, to: file)
+        let bytes = try Data(contentsOf: file)
+        await agent.serve([damaged: Data("corrupt".utf8), good: bytes])
+        let workspace = monitoring(agent, preferences)
+        await workspace.refreshSampleGrid()
+        #expect(workspace.unavailableSamples == [damaged])
+        #expect(workspace.samplePictures[damaged] == nil)
+        let frame = try #require(workspace.samplePictures[good])
+        let source = try #require(CGImageSourceCreateWithURL(frame as CFURL, nil))
+        #expect(CGImageSourceCreateImageAtIndex(source, 0, nil) != nil)
+        let first = try await MediaEditor.frame(url: file, seconds: 0)
+        #expect(try Data(contentsOf: frame) == MediaEditor.png(first.image))
+
+        await agent.serve([damaged: bytes])
+        await workspace.refreshSampleGrid()
+        #expect(workspace.samplePictures[good] == frame)
+        #expect(workspace.samplePictures[damaged] != nil && workspace.unavailableSamples.isEmpty)
     }
 
     @MainActor @Test

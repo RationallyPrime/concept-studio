@@ -15,6 +15,11 @@ struct SampleGrid: Decodable, Equatable, Sendable {
     struct Cell: Decodable, Equatable, Sendable {
         let prompt: Int
         let path: String?
+
+        var isMovie: Bool {
+            guard let path else { return false }
+            return Sources.isVideo(Sources.suffix(of: path))
+        }
     }
 
     struct Row: Decodable, Equatable, Sendable, Identifiable {

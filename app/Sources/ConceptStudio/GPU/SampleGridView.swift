@@ -73,6 +73,10 @@ struct SampleGridView: View {
 
     @ViewBuilder private func gridBody(_ grid: SampleGrid) -> some View {
         if !workspace.sampleGridNote.isEmpty { StudioNotice(workspace.sampleGridNote) }
+        if grid.rows.contains(where: { $0.cells.contains(where: \.isMovie) }) {
+            Text("For video samples, the grid and the assistant use the first frame only.")
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        }
         let columns = grid.rows.map(\.cells.count).max() ?? 0
         ScrollView(.horizontal) {
             Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 10) {
@@ -118,7 +122,10 @@ struct SampleGridView: View {
                    let image = NSImage(contentsOf: file) {
                     Image(nsImage: image).resizable().scaledToFit()
                 } else {
-                    Text(cell.path == nil ? "No picture" : "Loading")
+                    let failed = cell.path.map {
+                        workspace.unavailableSamples.contains($0) || workspace.samplePictures[$0] != nil
+                    } ?? false
+                    Text(cell.path == nil ? "No picture" : failed ? "Cannot read sample" : "Loading")
                         .font(.caption).foregroundStyle(StudioStyle.supportingText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.primary.opacity(0.06))

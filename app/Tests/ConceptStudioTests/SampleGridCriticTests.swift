@@ -77,6 +77,7 @@ struct SampleGridCriticTests {
         // The picture that does not exist was not shown and is listed as not judged.
         #expect(reading.holes == ["R3C3"] && reading.shown["R3C3"] == nil)
         #expect(reading.shown.count == 15)
+        #expect(reading.inspectedCount == 4)
         // The row its reasoning points to is the last one before the regression. Nothing is selected.
         #expect(reading.earlier?.step == 500)
         #expect(await client.count == 1)
@@ -120,7 +121,7 @@ struct SampleGridCriticTests {
     func whatAVerdictMayRestOn() throws {
         let shown: [String: SampleGridCritic.Shown] = [
             "R1C1": .init(step: 0, column: 0), "R2C1": .init(step: 250, column: 0),
-            "R3C1": .init(step: 500, column: 0),
+            "R3C1": .init(step: 500, column: 0), "R1C2": .init(step: 0, column: 1),
         ]
         func problems(_ text: String) throws -> [String] {
             let verdict = try JSONDecoder().decode(SampleGridVerdict.self, from: Data(text.utf8))
@@ -130,6 +131,9 @@ struct SampleGridCriticTests {
         #expect(try problems(verdict(gain: 250, gainCells: ["R1C1", "R2C1"], inspected: ["R1C1", "R2C1"])).isEmpty)
         // Each of these rests on something that was not there.
         let refused = try [
+            verdict(gain: nil, inspected: []),
+            verdict(gain: nil, inspected: ["R1C1", "R1C1"]),
+            verdict(gain: nil, inspected: ["R1C2", "R2C1"]),
             verdict(gain: 250, gainCells: ["R2C2"], inspected: ["R2C2"]), // a missing picture
             verdict(gain: 250, gainCells: ["R9C9"], inspected: ["R9C9"]), // a cell that was never shown
             verdict(gain: 250, gainCells: ["R1C1"], inspected: ["R1C1"]), // no cell from the row it names
@@ -158,6 +162,8 @@ struct SampleGridCriticTests {
         // The untrained row's pictures are missing.
         let noBase = pictures.filter { !$0.key.hasPrefix("samples/0_") }
         await #expect(throws: StudioError.self) { _ = try await critic.read(grid, pictures: noBase) }
+        let disjoint = pictures.filter { $0.key == "samples/0_0.png" || $0.key == "samples/250_1.png" }
+        await #expect(throws: StudioError.self) { _ = try await critic.read(grid, pictures: disjoint) }
         #expect(await client.count == 0)
     }
 }
