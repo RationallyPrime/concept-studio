@@ -51,8 +51,14 @@ final class ShotsStore {
 
     @ObservationIgnored var scratchImports: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored let saveURL: URL?
-    private var undoDocuments: [ShotsDocument] = []
-    private var redoDocuments: [ShotsDocument] = []
+    typealias RestorePlan = (_ current: ShotsDocument, _ undo: Bool) throws -> Void
+    private struct HistoryEntry {
+        let document: ShotsDocument
+        let restorePlan: RestorePlan?
+    }
+
+    private var undoDocuments: [HistoryEntry] = []
+    private var redoDocuments: [HistoryEntry] = []
     @ObservationIgnored private var lastEdit: (key: ShotsCoalescingKey, time: ContinuousClock.Instant)?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var dirty = false
@@ -123,9 +129,13 @@ final class ShotsStore {
     }
 
     func perform(
-        _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {}
+        _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {},
+        restorePlan: RestorePlan? = nil
     ) throws {
-        try perform([command], coalescingKey: command.coalescingKey, coalescing: coalescing, beforeCommit: beforeCommit)
+        try perform(
+            [command], coalescingKey: command.coalescingKey, coalescing: coalescing,
+            restorePlan: restorePlan, beforeCommit: beforeCommit
+        )
     }
 
     func perform(_ commands: [ShotsCommand]) throws {
@@ -136,6 +146,7 @@ final class ShotsStore {
         _ commands: [ShotsCommand],
         coalescingKey key: ShotsCoalescingKey?,
         coalescing: Bool,
+        restorePlan: RestorePlan? = nil,
         beforeCommit: () throws -> Void = {}
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
@@ -143,7 +154,7 @@ final class ShotsStore {
         let before = document
         var candidate = before
         try apply(commands, to: &candidate)
-        guard candidate != before else { preview = []; return }
+        guard candidate != before || restorePlan != nil else { preview = []; return }
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
         try beforeCommit()
@@ -177,7 +188,7 @@ final class ShotsStore {
         let joinsPrevious = coalescing && key != nil && lastEdit?.key == key
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
-            undoDocuments.append(before)
+            undoDocuments.append(HistoryEntry(document: before, restorePlan: restorePlan))
             if undoDocuments.count > 200 { undoDocuments.removeFirst() }
         }
         lastEdit = key.map { ($0, now) }
@@ -214,17 +225,29 @@ final class ShotsStore {
     private(set) var historyRestores = 0
 
     func undo() {
-        guard canUndo, let previous = undoDocuments.popLast() else { return }
-        redoDocuments.append(document)
-        document = previous
-        historyRestores += 1
-        historyDidChange()
+        restoreHistory(undo: true)
     }
 
     func redo() {
-        guard canRedo, let next = redoDocuments.popLast() else { return }
-        undoDocuments.append(document)
-        document = next
+        restoreHistory(undo: false)
+    }
+
+    private func restoreHistory(undo: Bool) {
+        guard !isReadOnly, let entry = undo ? undoDocuments.last : redoDocuments.last else { return }
+        // Leave both documents and the history position intact if the companion edit cannot be saved.
+        do { try entry.restorePlan?(document, undo) } catch {
+            onError?(error.localizedDescription)
+            return
+        }
+        let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan)
+        if undo {
+            undoDocuments.removeLast()
+            redoDocuments.append(reverse)
+        } else {
+            redoDocuments.removeLast()
+            undoDocuments.append(reverse)
+        }
+        document = entry.document
         historyRestores += 1
         historyDidChange()
     }

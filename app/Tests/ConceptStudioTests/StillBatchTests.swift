@@ -331,6 +331,13 @@ extension StillBatchTests {
         let controls = ShotControls(session: session)
         defer { controls.close() }
         try await controls.press("Remove from shot")
+        let store = try #require(session.sceneShots)
+        try #require(await eventually { !controls.containsText("Remove from shot") })
+        store.undo()
+        try await controls.requireText("Remove from shot")
+        #expect(store.currentShot?.referenceAssetSlugs == ["room"])
+        store.redo()
+        try #require(await eventually { !controls.containsText("Remove from shot") })
         try #require(session.flushShots())
         let opened = try ProductionProject.open(at: root)
         let current = try #require(opened.scenes.first)
@@ -361,12 +368,14 @@ extension StillBatchTests {
             try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         }
         #expect(plan.removalIssue(for: "ava", in: scene)?.contains("Wears") == true)
-        #expect(throws: StudioError.self) { try plan.removeAssignment("ava", from: shot, in: store, persist: persist) }
+        #expect(throws: StudioError.self) {
+            try plan.removeAssignment("ava", from: shot, in: store, project: project, persist: persist)
+        }
         #expect(plan.routes == draft.routes)
-        try plan.removeAssignment("suit", from: shot, in: store, persist: persist)
+        try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
         #expect(plan.outfit(wornBy: "ava") == nil)
         #expect(plan.routes == [draft.routes[0], draft.routes[2]])
-        try plan.removeAssignment("ava", from: shot, in: store, persist: persist)
+        try plan.removeAssignment("ava", from: shot, in: store, project: project, persist: persist)
         let reopened = try ProductionProject.open(at: root)
         #expect(try reopened.plan(sceneID: scene.id, shot: shot).routes == [draft.routes[2]])
         var linked = scene
@@ -378,9 +387,80 @@ extension StillBatchTests {
         try store.perform(.setShotReferenceAssets(shot.id, ["room"]))
         let bound = try #require(store.currentShot)
         #expect(throws: CancellationError.self) {
-            try plan.removeAssignment("room", from: bound, in: store) { _ in throw CancellationError() }
+            try plan
+                .removeAssignment("room", from: bound, in: store, project: project) { _ in throw CancellationError() }
         }
         #expect(store.currentShot == bound && plan.routes == [draft.routes[2]])
+    }
+
+    @Test func removingAnOutfitCannotRedirectTheWrittenPictureTagToTheRoom() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, draft) = try fitting(root)
+        let scene = try #require(project.scenes.first)
+        let shot = scene.shots[0]
+        let store = try ShotsStore(
+            catalog: .bundled(), document: .init(version: ShotsDocument.currentVersion, scenes: [scene]), saveURL: nil
+        )
+        let original = ShotPlan(writtenShot: "Copy the jacket in <Picture 4>.", routes: draft.routes)
+        var plan = original
+        func persist(_ plan: ShotPlan) throws {
+            try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        }
+        try persist(plan)
+        #expect(throws: StudioError.self) {
+            try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
+        }
+        #expect(!store.canUndo && plan == original)
+        #expect(try project.plan(sceneID: scene.id, shot: shot) == original)
+        plan.writtenShot = "<Subject 1> turns toward the window."
+        try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
+        // A new tag for the room must not move to the jacket when undoing this plan-only removal.
+        plan.writtenShot = "Use the window in <Picture 4>."
+        try persist(plan)
+        var problem: String?
+        store.onError = { problem = $0 }
+        store.undo()
+        #expect(problem?.contains("<Picture 4>") == true)
+        #expect(store.canUndo && !store.canRedo)
+        #expect(try project.plan(sceneID: scene.id, shot: shot) == plan)
+    }
+
+    @Test func undoRestoresTheExactWornAdapterAndItsPositionWithoutOverwritingNewDirection() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (project, draft) = try fitting(root)
+        var scene = try #require(project.scenes.first)
+        scene.shots[0].referenceAssetSlugs = ["suit", "room"]
+        let shot = scene.shots[0]
+        let store = try ShotsStore(
+            catalog: .bundled(), document: .init(version: ShotsDocument.currentVersion, scenes: [scene]),
+            saveURL: project.shotsURL(for: scene.id)
+        )
+        var routes = draft.routes
+        routes[1] = ShotRoute(
+            slug: "suit", method: .adapter, strength: 0.72, runID: "first", checkpoint: "coat.safetensors",
+            wornBy: "ava"
+        )
+        var plan = ShotPlan(routes: routes)
+        func persist(_ plan: ShotPlan) throws {
+            try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        }
+        try persist(plan)
+        try plan.removeAssignment("suit", from: shot, in: store, project: project, persist: persist)
+        plan.writtenShot = "Step into the light."
+        try persist(plan)
+        store.undo()
+        try store.flush()
+        let reopened = try ProductionProject.open(at: root)
+        let restored = try reopened.plan(sceneID: scene.id, shot: #require(store.currentShot))
+        #expect(restored.routes == routes && restored.writtenShot == plan.writtenShot)
+        #expect(store.currentShot?.referenceAssetSlugs == ["suit", "room"])
+        store.redo()
+        try store.flush()
+        let final = try ProductionProject.open(at: root)
+        #expect(store.currentShot?.referenceAssetSlugs == ["room"])
+        #expect(try final.plan(sceneID: scene.id, shot: #require(store.currentShot)) == plan)
     }
 
     @Test func recoveryOnlyRetriesBeforeTheDurableSubmitBoundary() async throws {

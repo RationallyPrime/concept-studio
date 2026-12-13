@@ -16,23 +16,23 @@ extension ShotPlan {
 
     @MainActor
     mutating func removeAssignment(
-        _ slug: String, from shot: Shot, in store: ShotsStore, persist: (ShotPlan) throws -> Void
+        _ slug: String, from shot: Shot, in store: ShotsStore, project: ProductionProject,
+        persist: (ShotPlan) throws -> Void
     ) throws {
         guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = store.currentScene, store.currentShot == shot,
               let index = routes.firstIndex(where: { $0.slug == slug }) else {
             throw ShotsEditingError.missing("shot assignment")
         }
-        if let issue = removalIssue(for: slug, in: scene) { throw StudioError.message(issue) }
-        var updated = self
-        updated.routes.remove(at: index)
-        // A still adds routes directly. Cast & References also binds the asset in the Shots document.
-        if shot.referenceAssetSlugs.contains(slug) {
-            let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
-            try store.perform(.setShotReferenceAssets(shot.id, remaining)) { try persist(updated) }
-        } else {
-            try persist(updated)
-        }
+        let change = AssignmentRemoval(
+            folder: project.directory, sceneID: scene.id, shotID: shot.id, route: routes[index], index: index
+        )
+        let updated = try change.apply(to: self, in: project, scene: scene, shot: shot, undo: false)
+        let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
+        try store.perform(
+            .setShotReferenceAssets(shot.id, remaining),
+            beforeCommit: { try persist(updated) }, restorePlan: change.restore
+        )
         self = updated
     }
 
@@ -56,6 +56,65 @@ extension ShotPlan {
             if !weights.isEmpty { choices[run.runID] = weights }
         }
         return choices
+    }
+}
+
+/// Keep the exact selection with the Shots edit. Other changes to the shot plan survive undo and redo.
+private struct AssignmentRemoval {
+    let folder: URL
+    let sceneID: SceneID
+    let shotID: ShotID
+    let route: ShotRoute
+    let index: Int
+
+    func restore(_ document: ShotsDocument, undo: Bool) throws {
+        guard let scene = document.scenes.first(where: { $0.id == sceneID }),
+              let shot = scene.shots.first(where: { $0.id == shotID }) else {
+            throw ShotsEditingError.missing("shot")
+        }
+        let project = try ProductionProject.open(at: folder)
+        try project.requireWritableScene(sceneID)
+        let plan = try project.plan(sceneID: sceneID, shot: shot, scene: scene)
+        let changed = try apply(to: plan, in: project, scene: scene, shot: shot, undo: undo)
+        try project.savePlan(changed, sceneID: sceneID, shotID: shotID)
+    }
+
+    func apply(
+        to plan: ShotPlan, in project: ProductionProject, scene: PrevisScene, shot: Shot, undo: Bool
+    ) throws -> ShotPlan {
+        var updated = plan
+        if undo {
+            guard !plan.routes.contains(where: { $0.slug == route.slug }) else {
+                throw StudioError.message("This asset is already in the shot. Review Cast & References.")
+            }
+            if let wearer = route.wornBy, plan.outfit(wornBy: wearer) != nil {
+                throw StudioError.message("Set Wears to None before restoring the previous outfit.")
+            }
+            updated.routes.insert(route, at: min(index, plan.routes.count))
+        } else {
+            if let issue = plan.removalIssue(for: route.slug, in: scene) { throw StudioError.message(issue) }
+            guard let current = plan.routes.firstIndex(of: route) else {
+                throw StudioError.message("This assignment changed. Review Cast & References before removing it.")
+            }
+            updated.routes.remove(at: current)
+        }
+        let tags = ShotPromptCompiler.nativeTags(in: plan.shotText(for: shot))
+        if route.method == .refpack, !tags.isEmpty {
+            let before = try project.renderContext(scene: scene, shot: shot, plan: plan).references
+            let after = try project.renderContext(scene: scene, shot: shot, plan: updated).references
+            for tag in tags {
+                func owner(in map: ShotReferenceMap?) -> (String?, Int?) {
+                    let group = map?.groups.first { $0.subjectTag == tag || $0.tags.contains(tag) }
+                    return (group?.slug, group?.tags.firstIndex(of: tag))
+                }
+                if owner(in: before) != owner(in: after) {
+                    throw StudioError.message(
+                        "This change would reassign or remove \(tag). Edit that tag in the shot first."
+                    )
+                }
+            }
+        }
+        return updated
     }
 }
 
