@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import CryptoKit
 import Foundation
+import Observation
 import SwiftUI
 import Testing
 
@@ -384,6 +385,15 @@ struct HuggingFaceAuthTests {
 }
 
 extension HuggingFaceAuthTests {
+    /// Start checking the SwiftUI presentation only after the held response reaches the connection.
+    private func resolvePublisher(_ connection: HuggingFaceConnection, releasing response: AsyncGate) async throws {
+        let finished = AsyncGate()
+        _ = withObservationTracking { connection.isBusy } onChange: { Task { await finished.open() } }
+        await response.open()
+        await finished.wait()
+        try #require(!connection.isBusy && connection.username == "manual-user")
+    }
+
     @Test func reviewManualRefPackBeforeUploadingOrCancelWithoutSendingIt() async throws {
         let prefs = IsolatedDefaults()
         defer { prefs.remove() }
@@ -400,12 +410,18 @@ extension HuggingFaceAuthTests {
         )
         let receipt = build.buildDirectory.appendingPathComponent("receipt.json")
         let original = try Data(contentsOf: receipt)
+        let requested = AsyncGate(), response = AsyncGate()
+        await fixture.holdManualLookup(started: requested, release: response)
         let row = ShotControls(content: RefPackHubRow(session: session, asset: build))
         defer { row.close() }
         try await row.requireText("Publish to Hub")
         #expect(await fixture.requests.isEmpty)
         #expect(!row.containsText("Upload RefPack"))
+        try #require(row.find("Publish to Hub", control: true)?.isAccessibilityEnabled?() == true)
         try await row.press("Publish to Hub")
+        await requested.wait()
+        #expect(session.huggingFace.isBusy && !row.containsText("Upload RefPack"))
+        try await resolvePublisher(session.huggingFace, releasing: response)
         try await row.requireText("datasets/manual-user/conceptstudio-refpacks")
         let bytes = build.receipt.artifacts.reduce(0) { $0 + $1.sizeBytes }
         try await row.requireText("Artist · \(bytes.formatted()) bytes")
@@ -453,8 +469,11 @@ extension HuggingFaceAuthTests {
         try #require(await eventually {
             row.find("Publish to Hub", control: true)?.isAccessibilityEnabled?() == true
         })
+        let refused = AsyncGate()
+        _ = withObservationTracking { session.errorMessage } onChange: { Task { await refused.open() } }
         try await row.press("Publish to Hub")
-        try #require(await eventually { session.errorMessage?.contains("Sign in to Hugging Face in Settings") == true })
+        await refused.wait()
+        try #require(session.errorMessage?.contains("Sign in to Hugging Face in Settings") == true)
         #expect(!row.containsText("Upload RefPack"))
         #expect(await fixture.requests.isEmpty)
     }
@@ -479,11 +498,17 @@ extension HuggingFaceAuthTests {
         let build = try writeTestRefPackBuild(in: root, slug: asset.slug, name: asset.name, role: .character)
         let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: build.buildDirectory.lastPathComponent)
         var submitted: RefPackPublishing.Review?
+        let requested = AsyncGate(), response = AsyncGate()
+        await fixture.holdManualLookup(started: requested, release: response)
         let sheet = ShotControls(content: ServerlessRenderSheet(
             session: session, project: project, draft: ShotPlan(routes: [route]), renderRepos: .constant(""),
             initialReadToken: "worker-read", onCancel: {}, onSubmit: { _, _, review in submitted = review }
         ))
         defer { sheet.close() }
+        try await sheet.requireText("Render one take")
+        await requested.wait()
+        #expect(sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == false)
+        try await resolvePublisher(session.huggingFace, releasing: response)
         try #require(await eventually {
             session.huggingFace.username == "manual-user" &&
                 sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
