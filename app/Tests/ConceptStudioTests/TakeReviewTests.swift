@@ -3,9 +3,73 @@ import AVFoundation
 import PrevisCore
 import Testing
 
+/// Hold a local movie until the test releases it, independent of disk speed and cache state.
+@MainActor private final class HeldMovie: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
+    private var pending: [AVAssetResourceLoadingRequest] = []
+    private var bytes: Data?
+    var requested: Bool {
+        !pending.isEmpty
+    }
+
+    func resourceLoader(
+        _: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        pending.append(request)
+        if let bytes { release(bytes) }
+        return true
+    }
+
+    func release(_ movie: Data) {
+        bytes = movie
+        let requests = pending
+        pending.removeAll()
+        for request in requests where !request.isCancelled {
+            let info = request.contentInformationRequest
+            info?.contentType = AVFileType.mov.rawValue
+            info?.contentLength = Int64(movie.count)
+            info?.isByteRangeAccessSupported = true
+            if let data = request.dataRequest {
+                let start = Int(data.currentOffset)
+                let end = data.requestsAllDataToEndOfResource ? movie.count
+                    : min(movie.count, Int(data.requestedOffset) + data.requestedLength)
+                if start < end { data.respond(with: movie[start ..< end]) }
+            }
+            request.finishLoading()
+        }
+    }
+}
+
 @Suite("Production Take review")
 @MainActor
 struct TakeReviewTests {
+    @Test(arguments: [false, true])
+    func earlyPlayWaitsForBothReelsUnlessScrubbed(scrub: Bool) async throws {
+        let root = temporaryTestDirectory()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let movie = root.appendingPathComponent("Numbered.mov")
+        try ProductionMovieFixture.copyNumbered(first: 0, frames: 9, to: movie)
+        let timing = try #require(try await TakeReviewTiming(
+            shotStart: .zero, timeline: MediaEditor.videoTimeline(url: movie)
+        ))
+        let held = HeldMovie()
+        let asset = try AVURLAsset(url: #require(URL(string: "fixture://review/Numbered.mov")))
+        asset.resourceLoader.setDelegate(held, queue: .main)
+        let first = TakeReviewClock.Reel(id: UUID(), url: movie, timing: timing)
+        let second = TakeReviewClock.Reel(id: UUID(), item: AVPlayerItem(asset: asset), timing: timing, audioTracks: 0)
+        let clock = TakeReviewClock()
+        clock.configure([first, second], plannedFrames: 9)
+        defer { clock.pause() }
+        clock.toggle()
+        try #require(await eventually { first.ready && held.requested })
+        #expect(clock.playing && !second.ready)
+        #expect(clock.frame == 0 && first.player.rate == 0 && second.player.rate == 0)
+        if scrub { clock.scrub(to: 2) }
+        try held.release(Data(contentsOf: movie))
+        try #require(await eventually { second.ready && !clock.playing })
+        #expect(clock.frame == (scrub ? 2 : 8))
+    }
+
     @Test func comparesDecodedFrameIdentitiesAcrossStartsCutsAndBackwardSteps() async throws {
         let root = temporaryTestDirectory()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
