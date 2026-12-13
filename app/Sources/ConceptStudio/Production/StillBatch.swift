@@ -154,6 +154,9 @@ extension ProductionProject {
         guard batch.pictures.contains(picture), scene.shots.contains(where: { $0.id == shot.id }) else {
             throw StudioError.message("Choose a saved picture and shot.")
         }
+        guard !reuseCast || shot.model == .h3 else {
+            throw StudioError.message("Set only the first frame. Reusing its RefPacks requires MiniMax H3.")
+        }
         var plan = try plan(sceneID: scene.id, shot: shot, scene: scene)
         if reuseCast {
             let slugs = Set(batch.routes.map(\.slug))

@@ -84,6 +84,7 @@ struct StillSheet: View {
             refresh()
         }
         .onChange(of: sceneID) { shotID = scene?.shots.first?.id ?? "" }
+        .onChange(of: shotID) { reuseCast = false }
         .onChange(of: session.busy) { if !session.busy { refresh() } }
     }
 
@@ -254,9 +255,14 @@ struct StillSheet: View {
                     )
                     .foregroundStyle(.secondary).font(.caption)
                 }
-            }
-            if !batch.routes.isEmpty {
-                Toggle("Also use these RefPacks in the shot, replacing matching assignments", isOn: $reuseCast)
+                if !batch.routes.isEmpty {
+                    if shot.model == .h3 {
+                        Toggle("Also use these RefPacks in the shot, replacing matching assignments", isOn: $reuseCast)
+                    } else {
+                        Text("LTX uses the picture as a first frame. Its RefPacks require MiniMax H3.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             HStack {
                 Text("Replaces the first frame. No video is queued.").font(.caption).foregroundStyle(.secondary)
@@ -313,7 +319,7 @@ struct StillSheet: View {
     private func approve(_ picture: StillBatch.Picture, scene: PrevisScene) {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
         do {
-            try project.setFirstFrame(picture, scene: scene, shot: shot, reuseCast: reuseCast)
+            try project.setFirstFrame(picture, scene: scene, shot: shot, reuseCast: reuseCast && shot.model == .h3)
             session.message = "First frame saved for \(shot.name)."
             dismiss()
         } catch { self.error = StudioSession.describe(error) }
