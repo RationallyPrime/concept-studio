@@ -5,14 +5,26 @@ import Foundation
 import SwiftUI
 import Testing
 
-private actor ServerlessPostCatalogTransport: HTTPTransport {
-    let reply: @Sendable (URLRequest) async throws -> HTTPResponse
-    init(_ reply: @escaping @Sendable (URLRequest) async throws -> HTTPResponse) {
-        self.reply = reply
+@MainActor private final class ServerlessPostCatalogTransport: HTTPTransport {
+    let gate: AsyncGate?
+    var reply: ((URLRequest) throws -> HTTPResponse)?
+    private(set) var requests: [String] = []
+    private(set) var returnedCancelled: Bool?
+
+    init(gate: AsyncGate? = nil) {
+        self.gate = gate
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
-        try await reply(request)
+        requests.append((request.httpMethod ?? "GET") + " " + (request.url?.path ?? ""))
+        await gate?.wait()
+        returnedCancelled = Task.isCancelled
+        if let reply { return try reply(request) }
+        guard request.url?.path == "/v2/catalog/gpus" else { throw URLError(.badURL) }
+        return HTTPResponse(
+            status: 200,
+            body: Data(#"{"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":2.25}}]}"#.utf8)
+        )
     }
 }
 
@@ -148,6 +160,60 @@ struct ServerlessPostTests {
         #expect(try project.edit(for: scene.id) == before)
     }
 
+    @Test func accountReplacementWhilePinningCannotSaveTheFirstAccountsTokenUnderTheSecondKey() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let secrets = MemorySecretStore()
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        let project = try ProductionProject.create(at: root)
+        let graph = try H3CockpitGraph.bundled().prompt(
+            for: .init(scene: "A train arrives.", seconds: 5, shotCount: 1, seed: 4),
+            stage: .generateOnly, branches: [.manualPrompts],
+            overrides: [.init(node: "35", input: "shots_json"): .string(#"[{"text":"A train arrives.","seconds":5}]"#)]
+        )
+        let digest = String(repeating: "1", count: 64)
+        let take = TakeRecord(
+            takeID: UUID(), shotID: "train", sceneRevision: 1,
+            request: .init(recipeID: .clip, seed: 4, expectedFrameCount: 124, graph: graph),
+            inputs: [.init(
+                role: "adapter",
+                slot: "actor",
+                socket: CockpitLoRAValues.rows,
+                digest: digest,
+                retainedPath: "unused"
+            )]
+        )
+        let runpod = ServerlessPostCatalogTransport()
+        session.gpu.provider = RunPodProvider(key: "first", transport: runpod)
+        let first = session.gpu.renderTokenKey
+        let hub = ServerlessPostCatalogTransport()
+        hub.reply = { request in
+            if request.httpMethod == "HEAD" {
+                session.gpu.provider = RunPodProvider(key: "second", transport: runpod)
+                return HTTPResponse(status: 200)
+            }
+            let revision = String(repeating: "2", count: 40)
+            return HTTPResponse(status: 200, body: Data("""
+            {"sha":"\(revision)","siblings":[{"rfilename":"a.safetensors","size":7,"lfs":{"sha256":"\(digest)"}}]}
+            """.utf8))
+        }
+        await #expect(throws: StudioError.self) {
+            try await session.submitHubRender(
+                take, project: project, sceneID: "scene", repositories: "user/adapter",
+                token: "first-token", hubTransport: hub, verifiedAccess: true
+            )
+        }
+        #expect(first != session.gpu.renderTokenKey)
+        #expect(try secrets.read(first) == nil)
+        #expect(try secrets.read(session.gpu.renderTokenKey) == nil)
+        #expect(runpod.requests == ["GET /v2/catalog/gpus"])
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
     @Test func serverlessPostSheetShowsRunPodSignUpWhenUnconfiguredAndModelLinksWhenReady() async throws {
         let root = temporaryTestDirectory("c1-serverless-post-sheet")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -160,71 +226,66 @@ struct ServerlessPostTests {
             in: project, sceneID: scene.id, shotID: shot, frames: 9
         )
 
-        // Clean account without a RunPod key: shows Settings + RunPod sign-up and never freezes or contacts RunPod.
+        // Freeze the two distinct receipts before opening the sheet, so only the quote is delayed.
+        func repair(_ line: String) async throws -> TakeRecord {
+            try await project.freezeRepair(
+                parentID: parent.id, sceneID: scene.id, shotID: shot,
+                operation: .span, frames: 2 ..< 5, change: line
+            )
+        }
+        let first = try await repair("Old account.")
+        let replacement = try await repair("Steady camera.")
+        let secrets = MemorySecretStore()
+        let session = StudioSession(
+            preferences: preferences.defaults, secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        let release = AsyncGate()
+        let old = ServerlessPostCatalogTransport(gate: release)
+        let current = ServerlessPostCatalogTransport()
         var freezeCalls = 0
-        let cleanSession = makeTestSession(preferences: preferences.defaults)
-        let missing = ShotControls(
+        let sheet = ShotControls(
             content: ServerlessPostSheet(
-                session: cleanSession,
-                project: project,
-                sceneID: scene.id,
+                session: session, project: project, sceneID: scene.id,
                 freeze: {
                     freezeCalls += 1
-                    return try await project.freezeRepair(
-                        parentID: parent.id, sceneID: scene.id, shotID: shot,
-                        operation: .span, frames: 2 ..< 5, change: "Steady camera.",
-                        region: nil, recording: nil
-                    )
+                    return freezeCalls == 1 ? first : replacement
                 },
-                collected: { _ in }
+                collected: { _ in Issue.record("Review must never submit a job.") }
             ),
-            size: CGSize(width: 560, height: 540)
+            size: CGSize(width: 560, height: 760)
         )
-        defer { missing.close() }
-        try await missing.requireText("Sign up for RunPod")
-        try await missing.requireText("Open Settings")
-        #expect(missing.find("Send and run", control: true) == nil)
+        defer {
+            sheet.close()
+            Task { await release.open() }
+        }
+        try await sheet.requireText("Sign up for RunPod")
+        try await sheet.requireText("Open Settings")
+        #expect(sheet.find("Send and run", control: true) == nil)
         #expect(freezeCalls == 0)
 
-        // Configured RunPod account with saved read token: loads saved token and shows model access + token links.
-        let secrets = MemorySecretStore()
-        let configuredSession = StudioSession(
-            preferences: preferences.defaults,
-            secrets: secrets,
-            computeURL: root.appendingPathComponent("compute.json")
-        )
-        let catalog = ServerlessPostCatalogTransport { request in
-            if request.url?.path.contains("catalog/gpus") == true {
-                return HTTPResponse(
-                    status: 200,
-                    body: Data(#"{"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":2.25}}]}"#.utf8)
-                )
-            }
-            return HTTPResponse(status: 500, body: Data())
-        }
-        configuredSession.gpu.provider = RunPodProvider(key: "rpa_post_tester", transport: catalog)
-        try secrets.save("hf_saved_post_read", account: configuredSession.gpu.renderTokenKey)
-        let ready = ShotControls(
-            content: ServerlessPostSheet(
-                session: configuredSession,
-                project: project,
-                sceneID: scene.id,
-                freeze: {
-                    try await project.freezeRepair(
-                        parentID: parent.id, sceneID: scene.id, shotID: shot,
-                        operation: .span, frames: 2 ..< 5, change: "Steady camera.",
-                        region: nil, recording: nil
-                    )
-                },
-                collected: { _ in }
-            ),
-            size: CGSize(width: 560, height: 540)
-        )
-        defer { ready.close() }
-        try await ready.requireText("Send and run")
-        try await ready.requireText("Render model access")
-        try await ready.requireText("Hugging Face tokens")
-        let submit = try #require(ready.find("Send and run", control: true))
+        // Leave this quote suspended. The same sheet must observe a direct key replacement.
+        session.gpu.provider = RunPodProvider(key: "first", transport: old)
+        try #require(await eventually { old.requests.count == 1 })
+        #expect(freezeCalls == 1)
+        session.gpu.provider = RunPodProvider(key: "second", transport: current)
+        try secrets.save("hf_saved_post_read", account: session.gpu.renderTokenKey)
+        try #require(await eventually { current.returnedCancelled == false })
+        try await sheet.requireText("Send and run")
+        await release.open()
+        try #require(await eventually { old.returnedCancelled == true })
+        try await sheet.requireText("Frames 2–4 · Steady camera.")
+        try await sheet.requireText("Render model access")
+        try await sheet.requireText("Hugging Face tokens")
+        let submit = try #require(sheet.find("Send and run", control: true))
         #expect(submit.isAccessibilityEnabled?() == true)
+        #expect(sheet.find("Frames 2–4 · Old account.") == nil)
+        #expect(freezeCalls == 2)
+        #expect(old.requests == ["GET /v2/catalog/gpus"])
+        #expect(current.requests == ["GET /v2/catalog/gpus"])
+        #expect(session.compute.jobs.records.isEmpty)
+
+        session.gpu.provider = nil
+        try await sheet.requireText("Sign up for RunPod")
+        #expect(sheet.find("Send and run", control: true) == nil)
     }
 }

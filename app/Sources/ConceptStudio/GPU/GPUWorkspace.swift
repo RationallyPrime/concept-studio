@@ -253,10 +253,10 @@ final class GPUWorkspace {
     @ObservationIgnored let uploader: any FileUploading
     @ObservationIgnored let downloader: any FileDownloading
     @ObservationIgnored let sleepGuard: SleepAssertion
-    /// Observed mirror of `provider != nil` so account-setup prompts update when the RunPod key changes.
-    private(set) var hasProvider = false
-    @ObservationIgnored var provider: (any GPUProvider)? {
-        didSet { hasProvider = provider != nil }
+    /// Observing the provider also catches replacement of one configured account with another.
+    var provider: (any GPUProvider)?
+    var hasProvider: Bool {
+        provider != nil
     }
 
     @ObservationIgnored var agent: (any PodAgent)?
@@ -348,7 +348,6 @@ final class GPUWorkspace {
         captionModel = Self.rememberedCaptionModel(preferences) ?? captionModel
         if demoMode {
             provider = DemoGPUProvider()
-            hasProvider = true
             imageName = "demo"
             message = "Demo cloud GPUs are simulated. No account, network or money is used."
         }
