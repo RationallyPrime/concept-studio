@@ -6,7 +6,7 @@ The [Qwen-Image-2.1 run](#end-to-end-run-through-the-app-2026-10-14) trained for
 in 1 h 19 min at US$3.99 of GPU cost**. The signed, notarised app handled the full workflow,
 including regularisation, REPA, private publication and automatic idle stop.
 
-Updated 2026-12-13 (`v0.9`). The shared model table lists **25 models and 26 model/trainer
+Updated 2026-12-13 (`v0.9`). The shared model table lists **26 models and 27 model/trainer
 pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
 Toolkit pairing; the other unverified models remain under Advanced user. The default GPU images
 include SeedVR2 restoration and report the services each image can run.
