@@ -196,6 +196,7 @@ final class GPUWorkspace {
     var sampleReading: SampleGridReading?
     var sampleReadingNote = ""
     var isReadingSamples = false
+    @ObservationIgnored var sampleRefresh: Task<Void, Never>?
     /// This app session's own folder for those pictures; never shared with another session or run.
     @ObservationIgnored let samplePictureFolder = FileManager.default.temporaryDirectory
         .appendingPathComponent("concept-studio-samples-" + UUID().uuidString)

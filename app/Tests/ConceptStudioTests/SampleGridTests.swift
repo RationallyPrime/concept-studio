@@ -71,6 +71,7 @@ struct SampleGridTests {
         let agent = HistoryAgent()
         await agent.show(grid, refusingKeep: true)
         let workspace = monitoring(agent, preferences)
+        await workspace.refreshSampleGrid()
 
         await workspace.keepAndStop(grid.rows[1])
         #expect(workspace.pod?.status == "RUNNING" && !workspace.isStopping)
@@ -85,6 +86,37 @@ struct SampleGridTests {
         await agent.show(grid)
         #expect(await workspace.keepCheckpoint(grid.rows[1]))
         #expect(await agent.keptCheckpoints == ["source/source_000000250.safetensors"])
+    }
+
+    @MainActor @Test
+    func anotherRunNeverShowsThisRunsPicturesOrKeepsItsCheckpoints() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let grid = try JSONDecoder().decode(SampleGrid.self, from: Self.reply)
+        let agent = HistoryAgent()
+        let pictures = grid.rows.flatMap(\.cells).compactMap(\.path)
+        await agent.serve(Dictionary(uniqueKeysWithValues: pictures.map { ($0, Data($0.utf8)) }))
+        await agent.show(grid)
+        let workspace = monitoring(agent, preferences)
+
+        // Refresh pressed while the automatic refresh is still downloading: both finish whole.
+        async let first: Void = workspace.refreshSampleGrid()
+        async let second: Void = workspace.refreshSampleGrid()
+        _ = await (first, second)
+        #expect(workspace.sampleGridNote.isEmpty && Set(workspace.samplePictures.keys) == Set(pictures))
+        for (path, file) in workspace.samplePictures {
+            #expect(try Data(contentsOf: file) == Data(path.utf8))
+        }
+
+        // The user turns to another run whose grid this cloud GPU cannot give.
+        workspace.runID = "other"
+        await agent.withholdGrid()
+        await workspace.refreshSampleGrid()
+        #expect(workspace.sampleGrid == nil && workspace.samplePictures.isEmpty)
+        #expect(!workspace.sampleGridNote.isEmpty)
+        // A row left over from the first run cannot be kept under the second.
+        #expect(await workspace.keepCheckpoint(grid.rows[1]) == false)
+        #expect(await agent.keptCheckpoints.isEmpty)
     }
 
     @MainActor @Test

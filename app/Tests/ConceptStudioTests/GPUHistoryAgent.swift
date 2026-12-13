@@ -143,6 +143,10 @@ actor HistoryAgent: PodAgent {
         keepFails = refusingKeep
     }
 
+    func withholdGrid() {
+        grid = nil
+    }
+
     func sampleGrid(runID _: String) throws -> SampleGrid {
         guard let grid else { throw StudioError.message("no grid") }
         return grid

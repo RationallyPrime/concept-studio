@@ -26,7 +26,28 @@ extension GPUWorkspace {
             + "model has not been measured."
     }
 
+    /// Reads the grid again. Calls run one after another, never side by side: two at once would
+    /// share picture downloads and could undo each other's finished files.
     func refreshSampleGrid() async {
+        let earlier = sampleRefresh
+        let task = Task {
+            await earlier?.value
+            await self.readSampleGridOnce()
+        }
+        sampleRefresh = task
+        await task.value
+    }
+
+    private func readSampleGridOnce() async {
+        // Pictures and checkpoints of another run must never sit under this one, even when
+        // this run's own grid cannot be read.
+        if sampleGrid?.runID != monitoredRunID {
+            sampleGrid = nil
+            samplePictures = [:]
+            sampleReading = nil
+            sampleReadingNote = ""
+            sampleGridNote = ""
+        }
         guard let id = monitoredRunID, let agent, hasRunningPod else {
             if sampleGrid == nil {
                 sampleGridNote = "Sample pictures are read from the run's cloud GPU while it is running."
@@ -36,11 +57,6 @@ extension GPUWorkspace {
         do {
             let grid = try await agent.sampleGrid(runID: id)
             guard monitoredRunID == id else { return }
-            if sampleGrid?.runID != id {
-                samplePictures = [:]
-                sampleReading = nil
-                sampleReadingNote = ""
-            }
             sampleGrid = grid
             sampleGridNote = ""
             let folder = samplePictureFolder.appendingPathComponent(id)
@@ -48,8 +64,8 @@ extension GPUWorkspace {
             for path in grid.rows.flatMap(\.cells).compactMap(\.path) where samplePictures[path] == nil {
                 let file = folder.appendingPathComponent(path.replacingOccurrences(of: "/", with: "__"))
                 // A picture counts only once it has arrived whole.
-                let arriving = file.appendingPathExtension("part")
-                try? FileManager.default.removeItem(at: arriving)
+                let arriving = folder.appendingPathComponent(UUID().uuidString + ".part")
+                defer { try? FileManager.default.removeItem(at: arriving) }
                 try await agent.download(runID: id, path: path, to: arriving)
                 guard monitoredRunID == id else { return }
                 try? FileManager.default.removeItem(at: file)
@@ -79,6 +95,11 @@ extension GPUWorkspace {
     /// Keeps a row's checkpoint from the trainer's pruning. Returns whether it is now kept.
     @discardableResult
     func keepCheckpoint(_ row: SampleGrid.Row) async -> Bool {
+        // The row must belong to the run on screen: a checkpoint path of another run means nothing here.
+        guard sampleGrid?.runID == monitoredRunID, sampleGrid?.rows.contains(row) == true else {
+            message = "These sample pictures are not from the run on screen. Refresh them, then keep a checkpoint."
+            return false
+        }
         guard let id = monitoredRunID, let agent, hasRunningPod, let checkpoint = row.checkpoint else {
             message = row.checkpoint == nil
                 ? "\(row.title) has no saved checkpoint to keep: the trainer has already removed it."
