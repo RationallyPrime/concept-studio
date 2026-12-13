@@ -666,3 +666,24 @@ def test_graphql_sends_the_injected_key_and_reports_a_refusal_without_it(monkeyp
     monkeypatch.setenv("RUNPOD_API_KEY", "pod-scoped-test-key")
     assert watchdog.graphql("query { x }") == {"data": {"pod": None}}
     assert sent == [("https://api.runpod.io/graphql", "Bearer pod-scoped-test-key", 10)]
+
+
+def test_refpack_probe_verifies_all_existing_bytes_without_sending_them(tmp_path):
+    body = b"person outfit room"
+    digest = watchdog.hashlib.sha256(body).hexdigest()
+    headers = {
+        "X-Input-Role": "refpack",
+        "X-Input-Digest": digest,
+        "X-Input-Offset": "0",
+        "X-Input-Bytes": str(len(body)),
+    }
+    assert watchdog.install_take_chunk(headers, b"", tmp_path) == {"received": 0}
+    installed = watchdog.install_take_chunk(headers, body, tmp_path)
+    assert watchdog.install_take_chunk(headers, b"", tmp_path) == installed
+    destination = tmp_path / "models/refpacks/references" / installed["name"]
+    destination.write_bytes(b"x" * len(body))
+    assert watchdog.install_take_chunk(headers, b"", tmp_path) == {"received": 0}
+    assert watchdog.install_take_chunk(headers, body, tmp_path) == installed
+    for invalid in ({"X-Input-Offset": "1"}, {"X-Input-Role": "adapter"}, {"X-Input-Bytes": "0"}):
+        with pytest.raises(ValueError):
+            watchdog.install_take_chunk(headers | invalid, b"", tmp_path)

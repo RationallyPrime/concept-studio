@@ -27,6 +27,8 @@ private struct SceneEditView: View {
     @State private var takeNumbers: [UUID: Int] = [:]
     @State private var shotTakes: [ShotID: Int] = [:]
     @State private var showingPlacement = false
+    @State private var showingNote = false
+    @State private var lastPause: DirectorPause?
     @State private var selection: UUID?
     @State private var revision = 0
     @State private var canvas: ShotCanvas?
@@ -54,6 +56,17 @@ private struct SceneEditView: View {
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if let lastPause, edit == lastPause.proposed {
+                            Button("Undo pause") {
+                                do {
+                                    try lastPause.undo(in: project)
+                                    self.lastPause = nil
+                                    refresh()
+                                } catch { session.errorMessage = StudioSession.describe(error) }
+                            }
+                        }
+                        Button("Director’s note…") { player.pause(); showingNote = true }
+                            .disabled(selection == nil || cut == nil || edit == nil)
                         Menu("Add shot") {
                             ForEach(scene.shots) { shot in
                                 Button(shot.name) { add(shot.id) }
@@ -89,6 +102,14 @@ private struct SceneEditView: View {
             return false
         }) { refresh() }
         .onDisappear { player.pause() }
+        .sheet(isPresented: $showingNote, onDismiss: refresh) {
+            if let edit, let cut, let selection {
+                DirectorNoteSheet(
+                    session: session, project: project, scene: scene, edit: edit, cut: cut,
+                    placementID: selection, endpoint: session.promptEndpoint
+                ) { lastPause = $0 }
+            }
+        }
         .sheet(isPresented: $showingExport) {
             if let cut = exportCut {
                 SceneExportSheet(session: session, cut: cut, mode: mode, codec: codec, target: loudness) {

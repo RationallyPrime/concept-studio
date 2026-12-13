@@ -15,7 +15,7 @@ extension StudioSession {
                 guard let id = compute.rental.renderLease?.id else { return }
                 grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
             }
-        case .productionTake, .productionFinish:
+        case .productionTake, .productionFinish, .stills:
             guard let id = compute.rental.renderLease?.id else { return }
             grant = ComputeDispatchGrant(jobID: job.id, podID: id, external: nil)
         case .training, .upscale, .reference:
@@ -76,6 +76,8 @@ extension StudioSession {
                 record: { try self.recordUpscale($0, in: origin, runFolder: folder, model: model, target: target) },
                 progress: { self.message = $0 }
             )
+        case .stills:
+            try await runStills(job, in: ProductionProject.open(at: origin))
         case let .productionTake(sceneID, _), let .productionFinish(sceneID, _):
             try await runProductionTake(job, sceneID: sceneID, origin: origin)
         case let .render(_, _, external, _):

@@ -92,6 +92,7 @@ struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
     let hourlyRateUSD: Double
     let idleMinutes: Int
 
+    var acceptsRefPackProbe: Bool?
     var watchdog: PodWatchdogStatus?
     var activity: String?
     var runningPromptID: String?
@@ -101,6 +102,7 @@ struct CockpitPodGuardStatus: Decodable, Equatable, Sendable {
     var stopProbe: String?
 
     private enum CodingKeys: String, CodingKey {
+        case acceptsRefPackProbe = "accepts_refpack_probe"
         case watchdog, activity
         case stopProbe = "stop_probe"
         case runningPromptID = "running_prompt_id"

@@ -116,6 +116,7 @@ final class StudioSession {
         didSet {
             guard let production, production.id == oldValue?.id else {
                 sceneStores.removeAll()
+                stillDraft = StillDraft()
                 sceneShots = nil
                 return
             }
@@ -127,6 +128,7 @@ final class StudioSession {
 
     var showRenderQuote = false
     var castSelection: UUID?
+    var stillDraft = StillDraft()
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?
