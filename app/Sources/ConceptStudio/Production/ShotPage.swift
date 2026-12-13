@@ -334,7 +334,7 @@ struct ShotPage: View {
                     try session.compute.jobs.cancelWaiting(job.id)
                 } else if let endpoint = take.execution.renderEndpoint, let id = job.remoteID,
                           let provider = session.gpu.provider as? RunPodProvider,
-                          try session.gpu.renderEndpoint(H3VideoVariant(graph: take.request.graph)) == endpoint {
+                          try session.gpu.renderEndpoint(take.serverlessVariant) == endpoint {
                     try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(
                         id,
                         on: endpoint

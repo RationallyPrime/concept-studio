@@ -50,7 +50,9 @@ struct SceneFinishControls: View {
                         confirming = true
                     }.disabled(preparing)
                 } else {
-                    Text("Open Compute for a priced render pod before queuing this placement.").font(.caption)
+                    ServerlessPostButton(session: session, project: project, sceneID: scene.id, freeze: {
+                        try await project.freezeFinish(scene: scene, edit: edit, placementID: item.id)
+                    })
                     Button("Open Compute") { session.workspace = .compute }
                 }
             }

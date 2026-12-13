@@ -77,7 +77,9 @@ struct TakeRepairSheet: View {
                     Text("GPU spending ceiling \(StudioMoney.format(quote.budget)), including spend so far.")
                         .font(.callout)
                 } else { Text(quote.description).font(.callout) }
-            } else { Text("Open Compute to review the hourly rate and approve a render pod.").font(.callout) }
+            } else {
+                Text("Review a single serverless repair or approve a render pod in Compute.").font(.callout)
+            }
             if let failure {
                 Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
             }
@@ -89,6 +91,10 @@ struct TakeRepairSheet: View {
                         .buttonStyle(PrintButtonStyle(kind: .primary))
                         .disabled(!canQueue)
                 } else {
+                    ServerlessPostButton(
+                        session: session, project: project, sceneID: sceneID, freeze: freezeChild,
+                        collected: { queued($0); dismiss() }
+                    ).disabled(!canQueue)
                     Button("Open Compute") { dismiss(); openCompute() }
                 }
             }
@@ -134,21 +140,22 @@ struct TakeRepairSheet: View {
         }.frame(height: 168).accessibilityLabel("Draw repair region on the source frame")
     }
 
+    private func freezeChild() async throws -> TakeRecord {
+        if let retry { return try await project.retryRepair(retry, sceneID: sceneID) }
+        return try await project.freezeRepair(
+            parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
+            operation: operation, frames: frames, change: change,
+            region: operation == .region ? region : nil, recording: recording
+        )
+    }
+
     private func submit(_ quote: ProductionOperationQuote) {
         guard canQueue else { return }
         submitting = true
         Task { @MainActor in
             defer { submitting = false }
             do {
-                let child: TakeRecord = if let retry {
-                    try await project.retryRepair(retry, sceneID: sceneID)
-                } else {
-                    try await project.freezeRepair(
-                        parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,
-                        operation: operation, frames: frames, change: change,
-                        region: operation == .region ? region : nil, recording: recording
-                    )
-                }
+                let child = try await freezeChild()
                 try await session.queueProductionOperation(child, sceneID: sceneID, in: project, quote: quote)
                 queued(child.id)
                 dismiss()

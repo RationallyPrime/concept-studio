@@ -1,8 +1,7 @@
 # One H3 take on a Runpod queue worker
 
-The image runs the pod renderer with the app's staged, generate-only Comfy graph.
-It takes prepared beat prompts and returns one MP4. Enhancement, repair and
-assembly of multiple takes stay on the pod path.
+Generate a take as an MP4 or return a repaired or finished child as a MOV.
+Each job runs one frozen graph. Cut assembly stays in the project.
 
 In a shot choose **Render on RunPod Serverless…**. The app checks the current
 rate, the configured RunPod account and read access before submitting a paid
@@ -30,7 +29,27 @@ project uploads nothing. A pinned source the read token cannot reach stops the r
 with the repo's name before any rental. If a RefPack had already been uploaded by then
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
-The render route publishes nothing else.
+Generation publishes no other files.
+
+## Repair or finish an existing movie
+
+With the rental stopped, choose **Review serverless…** from a repair, the
+chosen take’s finishing controls or an individual cut placement. Review the
+marked frames, replacement line or region, input sizes, destination and price.
+**Send and run** submits one job. A repair uses the original timing. Choose
+either a 2× upscale or 48 fps interpolation per finishing job. A placement
+is trimmed before finishing, so interpolation cannot cross the next cut.
+
+Small inputs travel directly in the request. Larger files, including any
+recognisable people or voices in them, stay in the private dataset
+`<user>/conceptstudio-takes`. The app refuses public destinations. The
+worker needs read access to that dataset. It checks the exact commit, size
+and digest before opening each file. These operations use the FL2VA queue.
+
+Collection saves each consumed stream page locally. After a disconnect, check
+the original job in Compute. Recovery never submits a second job. A complete
+stream with a missing part, wrong checksum or wrong timing fails without
+changing the original. The execution quote excludes startup and idle time.
 
 ## Which cache?
 
