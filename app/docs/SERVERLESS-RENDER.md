@@ -167,11 +167,28 @@ The CPU parity test also compares the actual bytes for a scene with duplicate
 assets, stills, video and audio. Neither the installed app UI nor a 20-second
 GPU render was exercised in this acceptance.
 
-The app now pins `render-serverless-20261212-d75dd0c`, built from main at
-`d75dd0c`. Its source differs from the accepted image's only in the render
-nodes: they rebuild changed RefPack media only, and no longer refuse or re-plan
-references for their size. The worker script and graph are the same. It passed
-the container start check and the CI graph contract. It has not run a GPU job.
+## Repair and finish screening
+
+The app pins `render-serverless-20261213-ab5b53a` by digest. The FL2VA queue
+ran the following five frozen requests on a single-worker Blackwell endpoint
+on 13 December. The Swift collector checked the files and reopened each
+project with the original choice intact. A test driver handled submission
+and stream reads. These times describe individual jobs.
+
+| Request | Queue | Execution | Decoded check |
+| --- | ---: | ---: | --- |
+| Marked region | 344.59 s | 69.20 s | 124 frames, unchanged sound |
+| Time span | 1.99 s | 85.01 s | 124 frames, unchanged sound |
+| Replace a line | 2.17 s | 8.17 s | 12 identical pictures, only the designated PCM samples changed |
+| 2× upscale | 0.16 s | 23.40 s | 3840 × 2160, unchanged sound |
+| Interpolate | 0.15 s | 10.15 s | 24 frames at 48 fps, unchanged sound |
+
+The first job included worker image and cache setup in its queue delay.
+Execution includes return streaming. It excludes some local delivery time
+and cannot determine the bill on its own. The two visual repairs used a
+384 × 672 clip. Outside the requested edit, ProRes re-encoding changed RGB
+values by at most 3 levels out of 255. The line and finish checks used
+a half-second synthetic 1080p clip with a calibration tone.
 
 ## CPU checks and build
 
