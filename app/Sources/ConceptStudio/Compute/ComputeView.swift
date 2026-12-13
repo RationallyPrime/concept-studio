@@ -9,12 +9,19 @@ struct ComputeView: View {
 
     var body: some View {
         if let demoStep = session.demoComputeStep {
-            GPUJourneyView(session: session, step: trainingStep ?? demoStep, showsSpendControls: false)
-                .padding(.horizontal, 26).padding(.vertical, 18)
-                .instantPrintGround()
+            VStack(alignment: .leading, spacing: 14) {
+                if trainingStep == nil { heading }
+                GPUJourneyView(session: session, step: trainingStep ?? demoStep, showsSpendControls: false)
+            }
+            .padding(.horizontal, 26).padding(.vertical, 18)
+            .instantPrintGround()
         } else if !session.demoMode {
             liveCompute
         }
+    }
+
+    private var heading: some View {
+        Text("Compute").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
     }
 
     private var liveCompute: some View {
@@ -24,7 +31,7 @@ struct ComputeView: View {
             if trainingStep == nil {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Compute").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+                        heading
                         Text("One rented GPU at a time, shared by training and rendering. "
                             + "This is what it is doing and what it has cost.")
                             .foregroundStyle(StudioStyle.supportingText)
