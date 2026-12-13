@@ -228,7 +228,7 @@ enum StudioAssets {
     static let setCategory = "set"
     static let creatures = "creatures"
 
-    static let all: [AssetSpec] = SetPiece.Kind.allCases.map(setAsset) + Dragons.assets
+    static let all: [AssetSpec] = SetPiece.Kind.allCases.map(setAsset) + Dragons.assets + [Tableware.spoon]
 
     private static func setAsset(_ kind: SetPiece.Kind) -> AssetSpec {
         let piece = SetPiece.standard(kind, inPlate: false)

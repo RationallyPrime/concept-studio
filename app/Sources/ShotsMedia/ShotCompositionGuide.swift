@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import PrevisCore
 
 /// The same camera, photographed background and stand-ins for the Staging well and the exported key.
@@ -12,10 +13,17 @@ import PrevisCore
         shot.keyCanvas ?? plate.map { ShotCanvas(width: $0.size.width, height: $0.size.height) } ?? shot.canvas
     }
 
-    package init(frame: SceneFrame, scene: PrevisScene, shot: Shot, plate: LocationPlate, images: PlateImages)
+    package init(
+        frame: SceneFrame,
+        scene: PrevisScene,
+        shot: Shot,
+        plate: LocationPlate,
+        images: PlateImages,
+        outputSize: PixelSize? = nil
+    )
     async throws {
         sensor = shot.camera.sensor
-        size = Self.canvas(shot: shot, plate: plate).pixelSize
+        size = outputSize ?? Self.canvas(shot: shot, plate: plate).pixelSize
         var frame = frame
         let camera = frame.camera
         frame.camera.verticalFOV = CameraFrame.make(
@@ -27,8 +35,8 @@ import PrevisCore
             for: frame,
             plate: plate,
             images: images,
-            scene: scene,
-            shot: shot,
+            plates: scene.plates,
+            sensor: sensor,
             size: size
         )
     }
@@ -37,22 +45,44 @@ import PrevisCore
         try await renderer.image(of: frame, over: background, look: look, options: options, sensor: sensor, size: size)
     }
 
+    private static let context = CIContext()
+
+    /// Rectify the photographed quadrilateral before compositing. Core Image uses bottom-left coordinates.
+    private static func reframe(_ image: CGImage, corners: [Point2], size: PixelSize) throws -> CGImage {
+        let points = corners.map { CIVector(x: $0.x, y: Double(image.height) - $0.y) }
+        let crop = CIImage(cgImage: image).applyingFilter("CIPerspectiveCorrection", parameters: [
+            "inputTopLeft": points[0], "inputTopRight": points[1],
+            "inputBottomRight": points[2], "inputBottomLeft": points[3],
+        ])
+        let bounds = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        let scaled = crop.transformed(by: CGAffineTransform(
+            scaleX: bounds.width / crop.extent.width, y: bounds.height / crop.extent.height
+        ))
+        guard let result = context.createCGImage(scaled, from: bounds) else {
+            throw ShotsMediaError("The camera crop could not be drawn.")
+        }
+        return result
+    }
+
     /// At a matched viewpoint, keep the original photograph, including details outside the modeled set.
     /// For a different viewpoint only photographed surfaces visible from a source camera supply pixels.
-    private static func background(
+    package static func background(
         for frame: SceneFrame,
         plate: LocationPlate,
         images: PlateImages,
-        scene: PrevisScene, shot: Shot, size: PixelSize
+        plates: [LocationPlate], sensor: Sensor, size: PixelSize
     ) async throws -> CGImage {
         func matchesView(_ source: LocationPlate) -> Bool {
-            source.match?.sensor == shot.camera.sensor && source.match?.agrees(with: frame.camera) == true
+            source.match?.sensor == sensor && source.match?.agrees(with: frame.camera) == true
         }
         let activeImage = try images.image(for: plate)
         guard plate.match != nil, !matchesView(plate) else { return activeImage }
-        let auxiliary = scene.plates.filter { $0.id != plate.id && $0.match != nil }
+        let auxiliary = plates.filter { $0.id != plate.id && $0.match != nil }
         for source in auxiliary where matchesView(source) {
             if let image = try? images.image(for: source) { return image }
+        }
+        if let corners = plate.match?.cropCorners(for: frame.camera, output: size, source: plate.size) {
+            return try reframe(activeImage, corners: corners, size: size)
         }
         var sources = [(plate: plate, image: activeImage)]
         for source in auxiliary where !matchesView(source) {
