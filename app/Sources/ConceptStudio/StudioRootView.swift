@@ -162,7 +162,7 @@ struct StudioRootView: View {
         let scene = session.sceneShots?.currentScene?.name
         switch session.workspace {
         case .training, .adapter, .adapterLibrary: return "Adapter library · usable in every project"
-        case .compute: return "Compute · shared by every project"
+        case .compute: return session.demoMode ? "Demo GPU" : "Compute · shared by every project"
         case .sceneShots:
             let shot = session.sceneShots?.currentShot
             let step = session.editingBlockout || shot == nil ? nil : session.shotStep.title
@@ -177,6 +177,7 @@ struct StudioRootView: View {
 
     private var progress: String? {
         if session.workspace == .compute {
+            if session.demoMode { return nil }
             let waiting = session.compute.jobs.records.count { $0.state == .waiting }
             let jobs = waiting == 1 ? "1 job waiting" : "\(waiting) jobs waiting"
             let receipt = session.compute.presentation(at: .now)

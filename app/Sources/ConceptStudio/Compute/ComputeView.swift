@@ -8,13 +8,30 @@ struct ComputeView: View {
     @State private var extendingPod: String?
 
     var body: some View {
+        if let demoStep = session.demoComputeStep {
+            VStack(alignment: .leading, spacing: 14) {
+                if trainingStep == nil { heading }
+                GPUJourneyView(session: session, step: trainingStep ?? demoStep, showsSpendControls: false)
+            }
+            .padding(.horizontal, 26).padding(.vertical, 18)
+            .instantPrintGround()
+        } else if !session.demoMode {
+            liveCompute
+        }
+    }
+
+    private var heading: some View {
+        Text("Compute").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+    }
+
+    private var liveCompute: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Inside a training journey the title strip already names the screen (Cloud GPU, Monitor) and the
             // footer names the project, so the Compute heading appears only on the Compute page itself.
             if trainingStep == nil {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Compute").font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+                        heading
                         Text("One rented GPU at a time, shared by training and rendering. "
                             + "This is what it is doing and what it has cost.")
                             .foregroundStyle(StudioStyle.supportingText)
@@ -32,7 +49,7 @@ struct ComputeView: View {
                 if showTrainingControls {
                     Button("All jobs", systemImage: "chevron.backward") { showTrainingControls = false }
                 }
-                if let folder = session.project?.directory, trainingStep != nil, !session.demoMode {
+                if let folder = session.project?.directory, trainingStep != nil {
                     ComputeJobsView(session: session, folder: folder)
                         .task(id: folder) {
                             do { try session.compute.jobs.planTraining(in: folder) } catch {
@@ -49,7 +66,7 @@ struct ComputeView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
-                        if !session.gpu.hasProvider, !session.demoMode {
+                        if !session.gpu.hasProvider {
                             RunPodAccountPrompt()
                         }
                         TimelineView(.periodic(from: .now, by: 5)) { context in
@@ -225,7 +242,7 @@ struct ComputeView: View {
                     openLimits = false
                     showTrainingControls = true
                 }
-                Button("H3 render GPU…") { session.showRenderQuote = true }.disabled(session.demoMode)
+                Button("H3 render GPU…") { session.showRenderQuote = true }
             }.fixedSize()
         }
     }
