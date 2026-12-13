@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -242,3 +243,13 @@ def test_the_grid_shows_what_the_trainer_was_actually_told_to_sample(
     native["config"]["process"][0]["train"]["disable_sampling"] = True
     (run / "native-config.json").write_text(json.dumps(native))
     assert client.get(f"/runs/{RUN}/samples").json()["sample_every"] == 0
+
+
+def test_two_keeps_of_one_checkpoint_at_once_both_succeed(run: Path) -> None:
+    saved = checkpoint(run, 250)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        kept = list(pool.map(lambda _: keep_checkpoint(RUN, run, saved), range(8)))
+    assert set(kept) == {f"kept/{RUN}_000000250.safetensors"}
+    # One whole copy and no leftovers from the requests that waited.
+    assert [p.name for p in (run / "output" / "kept").iterdir()] == [f"{RUN}_000000250.safetensors"]
+    assert (run / "output" / kept[0]).read_bytes() == (run / "output" / saved).read_bytes()

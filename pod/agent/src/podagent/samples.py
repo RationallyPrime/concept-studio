@@ -19,6 +19,8 @@ import re
 import shutil
 import stat
 import struct
+import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,7 @@ SAMPLE_DIRS = frozenset({"sample", "samples"})  # musubi writes ``sample`` until
 SAMPLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".mp4"})
 # ``<name>_<step>_<prompt>``, optionally followed by a timestamp (ai-toolkit, musubi).
 _MAX_HEADER = 32 << 20
+_KEEPING = threading.Lock()
 _SAMPLE = re.compile(r"_(\d{4,9})_(\d{1,3})(?:_\d{6,})?$")
 # ``<run>_000000250`` (ai-toolkit), ``<run>-step00000100`` (musubi), ``step_000250`` (LTX).
 _CHECKPOINT = re.compile(r"(?:_|-step|^step_)(\d{4,9})$")
@@ -229,29 +232,31 @@ def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
         if step is not None:
             name = f"{run_id}_{step:09d}.safetensors"
     target = folder / name
-    if not target.exists():
-        # The trainer may still be writing this file: keep only bytes that did not change
-        # while they were copied and that make a whole checkpoint.
-        arriving = folder / f".{name}.part"
-        try:
-            before = source.stat()
-            shutil.copyfile(source, arriving)
-            after = source.stat()
-            same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
-            if not same or not _complete(arriving):
-                raise Validation(
-                    "That checkpoint is still being written. Keep it again in a moment.",
-                    detail={"field": "path", "value": relative},
-                )
-            # The copy keeps the original's time, so exports that pick the newest weights by
-            # time are not steered toward an older kept checkpoint.
-            os.utime(arriving, ns=(after.st_atime_ns, after.st_mtime_ns))
-            os.replace(arriving, target)
-        finally:
-            arriving.unlink(missing_ok=True)
-    elif not filecmp.cmp(source, target, shallow=False):
-        raise Validation(
-            "Another checkpoint with this name is already kept.",
-            detail={"field": "path", "value": relative},
-        )
+    # One keep at a time: a retry during a large copy waits, then finds the checkpoint kept.
+    with _KEEPING:
+        if not target.exists():
+            # The trainer may still be writing this file: keep only bytes that did not change
+            # while they were copied and that make a whole checkpoint.
+            arriving = folder / f".{name}.{uuid.uuid4().hex}.part"
+            try:
+                before = source.stat()
+                shutil.copyfile(source, arriving)
+                after = source.stat()
+                same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
+                if not same or not _complete(arriving):
+                    raise Validation(
+                        "That checkpoint is still being written. Keep it again in a moment.",
+                        detail={"field": "path", "value": relative},
+                    )
+                # The copy keeps the original's time, so exports that pick the newest weights by
+                # time are not steered toward an older kept checkpoint.
+                os.utime(arriving, ns=(after.st_atime_ns, after.st_mtime_ns))
+                os.replace(arriving, target)
+            finally:
+                arriving.unlink(missing_ok=True)
+        elif not filecmp.cmp(source, target, shallow=False):
+            raise Validation(
+                "Another checkpoint with this name is already kept.",
+                detail={"field": "path", "value": relative},
+            )
     return target.relative_to(root).as_posix()
