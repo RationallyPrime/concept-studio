@@ -5,9 +5,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from podagent.checkpoint_spool import checkpoint_queue
@@ -60,6 +62,9 @@ class FakeHub:
     def create_repo(self, repo_id, *, private):
         self.calls.append(("create_repo", repo_id, private))
         return self.url
+
+    def require_private_model(self, repo_id):
+        assert self.calls[-1] == ("create_repo", repo_id, True)
 
     def commit(self, repo_id, files, *, commit_message):
         self.calls.append(("commit", repo_id, [path for path, _ in files], commit_message))
@@ -510,6 +515,70 @@ def test_incremental_checkpoint_checks_remote_bytes(tmp_path: Path) -> None:
     assert hub.checkpoint_matches("owner/model", path, source)
     source.write_bytes(b"updated")
     assert not hub.checkpoint_matches("owner/model", path, source)
+
+
+@pytest.mark.parametrize("visibility", [False, None, "true", "offline", True])
+def test_private_publication_requires_a_confirmed_private_model(tmp_path, visibility):
+    run_dir = make_run(tmp_path)
+    hub = push.Hub("synthetic")
+    calls = []
+
+    class API:
+        def create_repo(self, repo, *, repo_type, private, exist_ok):
+            assert (repo, repo_type, private, exist_ok) == ("owner/model", "model", True, True)
+            calls.append("existing")
+            return "https://huggingface.co/owner/model"
+
+        def model_info(self, repo, *, expand):
+            assert (repo, expand) == ("owner/model", ["private"])
+            calls.append("visibility")
+            if visibility == "offline":
+                raise OSError("visibility unavailable")
+            return SimpleNamespace(private=visibility)
+
+        def create_commit(self, **kwargs):
+            assert kwargs["operations"]
+            calls.append("upload")
+            return SimpleNamespace(oid="commit")
+
+    hub.api = API()
+    args = ["--run-dir", str(run_dir), "--repo", "owner/model", "--private"]
+    if visibility is True:
+        assert push.main(args, hub=hub) == 0
+        assert calls == ["existing", "visibility", "upload"]
+        assert (run_dir / "push.json").is_file()
+    else:
+        with pytest.raises((ValueError, OSError), match=r"private|visibility"):
+            push.main(args, hub=hub)
+        assert calls == ["existing", "visibility"]
+        assert not (run_dir / "push.json").exists()
+        assert push.find_weights(run_dir)
+
+
+def test_each_private_checkpoint_checks_visibility_before_upload(tmp_path):
+    upload = runpy.run_path(str(SCRIPTS / "checkpoint_uploads.py"))["publish_checkpoint"]
+    hub = push.Hub("synthetic")
+    commits = []
+
+    class API:
+        def get_paths_info(self, *_args, **_kwargs):
+            assert not commits, "a public copy must not count as a private save"
+            return []
+
+        def model_info(self, *_args, **_kwargs):
+            return SimpleNamespace(private=not commits)
+
+        def create_commit(self, **kwargs):
+            commits.append(kwargs["operations"][0].path_in_repo)
+
+    hub.api = API()
+    first = _touch(tmp_path / "first.safetensors", 1)
+    second = _touch(tmp_path / "second.safetensors", 2)
+    upload(first, first.name, "owner/model", hub, private=True)
+    with pytest.raises(ValueError, match="private"):
+        upload(second, second.name, "owner/model", hub, private=True)
+    assert commits == [first.name]
+    assert not first.exists() and second.exists()
 
 
 def test_checkpoint_hub_uses_the_replaced_token_file_at_the_next_request(

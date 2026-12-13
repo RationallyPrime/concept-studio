@@ -113,6 +113,9 @@ class RecordingHub:
     def create_repo(self, repo, *, private):
         self.created.append((repo, private))
 
+    def require_private_model(self, repo):
+        assert self.created[-1] == (repo, True)
+
     def checkpoint_matches(self, repo, path, source):
         return self.committed.get(path) == source.read_bytes()
 

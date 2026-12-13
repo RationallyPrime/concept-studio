@@ -1788,7 +1788,9 @@ fully captioned set before installation and preserves the previous dataset on fa
 ### 7.2 `push_lora.py`
 
 `--run-dir DIR --repo ID [--private] [--no-samples] [--all-checkpoints] [--commit-message M]`.
-Creates the model repo if needed (`HfApi.create_repo(exist_ok=True)`), uploads in one
+Creates the model repo if needed (`HfApi.create_repo(exist_ok=True)`). With `--private`, each
+checkpoint and final upload requires the Hub to confirm private visibility. A public or
+unverifiable destination leaves the files on disk. The script uploads in one
 `create_commit`: the final `*.safetensors` (newest when there are several, unless
 `--all-checkpoints`), `run.json`, `config.yaml`, `samples/*` (unless `--no-samples`), the training
 logs under `logs/` (`trainer.log` as `logs/trainer.log` and every file under `tensorboard/` as

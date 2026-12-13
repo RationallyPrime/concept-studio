@@ -134,7 +134,7 @@ public struct HubClient: Sendable {
 
     // MARK: - Public API
 
-    /// POST /api/repos/create; 409 is success when existOK.
+    /// A 409 can reuse a repository, but it does not change that repository's visibility.
     public func createRepo(_ repo: RepoID, private isPrivate: Bool = false, existOK: Bool = true) async throws {
         var body: JSONObject = ["type": .string("dataset"), "name": .string(repo.name)]
         if let namespace = repo.namespace {
@@ -142,13 +142,21 @@ public struct HubClient: Sendable {
         }
         body["private"] = .bool(isPrivate)
         _ = try await send(jsonRequest("POST", url("/api/repos/create"), body: body), accepting: existOK ? [409] : [])
+        if isPrivate { try await requirePrivateDataset(repo) }
     }
 
     /// Verify an existing destination before sending private project media.
     public func requirePrivateDataset(_ repo: RepoID) async throws {
         let response = try await send(request("GET", url("/api/datasets/\(HubClient.encodePath(repo.id))")))
-        guard try parseJSON(response.body).objectValue?["private"]?.boolValue == true else {
-            throw ConfigurationError("This dataset is public. Choose a private dataset for this adult-content project.")
+        guard let isPrivate = try parseJSON(response.body).objectValue?["private"]?.boolValue else {
+            throw ConfigurationError(
+                "Hugging Face did not confirm whether \(repo.id) is private. Nothing was uploaded."
+            )
+        }
+        guard isPrivate else {
+            throw ConfigurationError(
+                "\(repo.id) is public. Choose a private dataset or make it private on Hugging Face."
+            )
         }
     }
 

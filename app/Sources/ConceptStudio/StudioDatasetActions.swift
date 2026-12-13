@@ -117,7 +117,6 @@ extension StudioSession {
                     let client = self.hubClient()
                     let repo = try RepoID(self.repoID)
                     try await client.createRepo(repo, private: self.privateDataset)
-                    if project.job.adultContent { try await client.requirePrivateDataset(repo) }
                     try self.ensurePublishIsCurrent(publishID, projectDirectory: project.directory)
                     let remotePaths = try await Set(client.listFiles(repo: repo).map(\.path))
                     try self.ensurePublishIsCurrent(publishID, projectDirectory: project.directory)

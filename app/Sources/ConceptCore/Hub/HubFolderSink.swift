@@ -122,7 +122,10 @@ public actor HubFolderSink: CaptionSink {
         let staging = FileManager.default.temporaryDirectory
             .appendingPathComponent("concept-captioner-hub-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
-        if !candidates.isEmpty {
+        if candidates.isEmpty {
+            // A caption-only commit to the origin skips repository creation.
+            if isPrivate == true { try await client.requirePrivateDataset(repo) }
+        } else {
             try await client.createRepo(repo, private: isPrivate ?? false, existOK: true)
             let present = try await Set(client.listFiles(repo: repo, revision: revision).map(\.path))
             let missing = candidates.filter { !present.contains($0) }

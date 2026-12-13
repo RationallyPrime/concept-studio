@@ -71,12 +71,13 @@ struct HubFolderSinkTests {
         #expect(untouched.isEmpty, "push: false never touches the Hub")
     }
 
-    @Test("folder origin: the repo is created and the commit carries the images with metadata.jsonl")
-    func folderOriginFinalize() async throws {
+    @Test("private folder uploads verify new and existing repositories", arguments: [200, 409])
+    func folderOriginFinalize(status: Int) async throws {
         let folder = try LocalFolderSource(directory: Fixtures.imagesFolder())
         let transport = Hub.commitTransport { request in
             switch Hub.route(request) {
-            case "POST /api/repos/create": try StubTransport.json(["url": "https://huggingface.co/datasets/ns/name"])
+            case "POST /api/repos/create": HTTPResponse(status: status)
+            case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
             case Hub.treeRoute: try StubTransport.json([Hub.file(".gitattributes", size: 10, lfs: false)])
             default: nil
             }
@@ -106,7 +107,9 @@ struct HubFolderSinkTests {
 
         let requests = await transport.requests
         let routes = requests.map(Hub.route)
-        #expect(routes.prefix(4) == ["POST /api/repos/create", Hub.treeRoute, Hub.preuploadRoute, Hub.batchRoute])
+        #expect(routes.prefix(5) == [
+            "POST /api/repos/create", "GET /api/datasets/ns/name", Hub.treeRoute, Hub.preuploadRoute, Hub.batchRoute,
+        ])
         #expect(routes.count(where: { $0.hasPrefix("PUT /upload/") }) == 3 && routes.last == Hub.commitRoute)
         #expect(try StubTransport.body(of: requests[0])["private"] as? Bool == true)
 
@@ -127,6 +130,38 @@ struct HubFolderSinkTests {
         #expect(try Set(puts.compactMap(\.httpBody)) == Set(folder.files.map { try Data(contentsOf: $0) }))
     }
 
+    @Test(
+        "a private upload sends no file samples or captions without proof of privacy",
+        arguments: [#"{"private":false}"#, "{}", #"{"private":"true"}"#, "unavailable"]
+    )
+    func refusesUnverifiedDestination(reply: String) async throws {
+        let transport = Hub.commitTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": HTTPResponse(status: 409)
+            case "GET /api/datasets/ns/name":
+                HTTPResponse(status: reply == "unavailable" ? 503 : 200, body: Data(reply.utf8))
+            default: nil
+            }
+        }
+        let folder = try LocalFolderSource(directory: Fixtures.imagesFolder())
+        let sink = try HubFolderSink(
+            client: Hub.client(transport), repo: RepoID(Hub.repo), origin: .folder(folder), private: true
+        )
+        await #expect(throws: (any Error).self) { try await sink.finalize() }
+        #expect(await transport.requests.map(Hub.route) == ["POST /api/repos/create", "GET /api/datasets/ns/name"])
+    }
+
+    @Test("private captions stay local when the existing origin is public")
+    func refusesPublicOrigin() async throws {
+        let transport = Hub.commitTransport { request in
+            #expect(Hub.route(request) == "GET /api/datasets/ns/name")
+            return try StubTransport.json(["private": false])
+        }
+        let sink = try HubFolderSink(client: Hub.client(transport), origin: .hub(Hub.origin(transport)), private: true)
+        await #expect(throws: ConfigurationError.self) { try await sink.finalize() }
+        #expect(await transport.requests.map(Hub.route) == ["GET /api/datasets/ns/name"])
+    }
+
     @Test("another target is created and gets only the images it lacks, downloaded from the hub origin")
     func hubOriginToOtherRepo() async throws {
         let transport = Hub.commitTransport { request in
@@ -141,7 +176,9 @@ struct HubFolderSinkTests {
             }
         }
         let origin = try Hub.origin(transport)
-        let sink = try HubFolderSink(client: Hub.client(transport), repo: RepoID("ns/copy"), origin: .hub(origin))
+        let sink = try HubFolderSink(
+            client: Hub.client(transport), repo: RepoID("ns/copy"), origin: .hub(origin), private: false
+        )
         #expect(await sink.materialize().newImages == ["a.png", "b.jpg"])
         let before = try Set(Hub.stagingFolders())
         let progress = Hub.ProgressLog()
