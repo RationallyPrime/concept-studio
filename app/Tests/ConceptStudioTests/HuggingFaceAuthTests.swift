@@ -2,7 +2,19 @@ import ConceptCore
 @testable import ConceptStudio
 import CryptoKit
 import Foundation
+import SwiftUI
 import Testing
+
+private struct RenderReadAccount: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer worker-read")
+        if request.url?.path == "/api/whoami-v2" {
+            return HTTPResponse(status: 200, body: Data(#"{"auth":{"accessToken":{"role":"read"}}}"#.utf8))
+        }
+        #expect(request.httpMethod == "HEAD" && request.url?.lastPathComponent == "inventory.json")
+        return HTTPResponse(status: 200)
+    }
+}
 
 @Suite("Hugging Face account ownership")
 @MainActor
@@ -87,6 +99,98 @@ struct HuggingFaceAuthTests {
         #expect(config.manualToken == "manual-token")
         #expect(config.oauthToken == nil)
         #expect(store.writes.isEmpty)
+    }
+
+    @Test func restoredManualTokenResolvesOnlyForPrivatePublication() async throws {
+        let store = HuggingFaceTestSecrets()
+        let original = huggingFaceTestConnection(store, HuggingFaceAuthFixture())
+        #expect(await original.saveManualToken("saved-manual"))
+        let writes = store.writes
+        let fixture = HuggingFaceAuthFixture()
+        let restored = huggingFaceTestConnection(store, fixture)
+        await restored.load()
+        #expect(restored.isConnected && restored.username == nil)
+        #expect(try await restored.optionalAccessToken() == "saved-manual")
+        #expect(await fixture.requests.isEmpty)
+        let owner = try #require(try await restored.loadPublishingProfile())
+        #expect(try RefPackPublishing.repo(owner: owner).id == "manual-user/conceptstudio-refpacks")
+        #expect(restored.username == owner)
+        #expect(try await restored.loadPublishingProfile() == owner)
+        let calls = await fixture.requests
+        #expect(calls.map(\.url?.path) == ["/api/whoami-v2"])
+        #expect(calls.first?.value(forHTTPHeaderField: "Authorization") == "Bearer saved-manual")
+        #expect(store.writes == writes)
+        #expect(store.values == ["huggingface": "saved-manual"])
+    }
+
+    @Test func rejectedSavedProfileBlocksPublicationAndCanBeRetried() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HuggingFaceTestSecrets(["huggingface": "manual-secret"])
+        let fixture = HuggingFaceAuthFixture()
+        await fixture.configure(profileStatus: 403)
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(store, fixture),
+            secrets: store, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.demoMode = true
+        await #expect(throws: StudioError.self) { try await session.publishRefPacks([]) }
+        #expect(await fixture.requests.isEmpty)
+        session.demoMode = false
+        let refusal = await #expect(throws: StudioError.self) { try await session.publishRefPacks([]) }
+        #expect(refusal?.localizedDescription.contains("replace the Advanced token") == true)
+        #expect(refusal?.localizedDescription.contains("manual-secret") == false)
+        #expect(session.huggingFace.username == nil)
+        await fixture.configure()
+        _ = try await session.publishRefPacks([])
+        #expect(session.huggingFace.username == "manual-user")
+        #expect(await fixture.requests.count == 2)
+        #expect(store.writes.isEmpty)
+    }
+
+    @Test func onlyPendingLocalPacksNeedAPublishingIdentityAtRenderPreflight() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = HuggingFaceTestSecrets(["huggingface": "publisher"])
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(store, fixture),
+            secrets: store, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "fixture", transport: fixture)
+        func review(pending: Bool, repositories: String = "") async throws {
+            try await session.preflightHubRender(
+                for: .ref2va, hasPendingRefPacks: pending, repositories: repositories,
+                token: "worker-read", hubTransport: RenderReadAccount()
+            )
+        }
+        try await review(pending: false)
+        try await review(pending: true, repositories: "existing/repo")
+        #expect(await fixture.requests.isEmpty)
+        try await review(pending: true)
+        #expect(session.huggingFace.username == "manual-user")
+        #expect(await fixture.requests.count == 1)
+        #expect(await fixture.requests.first?.value(forHTTPHeaderField: "Authorization") == "Bearer publisher")
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
+    @Test func manualLookupCannotRestoreTheProfileAfterSignOut() async throws {
+        let store = HuggingFaceTestSecrets(["huggingface": "manual"])
+        let fixture = HuggingFaceAuthFixture()
+        let started = AsyncGate(), release = AsyncGate()
+        await fixture.holdManualLookup(started: started, release: release)
+        let session = huggingFaceTestSession(store, fixture)
+        let pending = Task { try await session.loadPublishingProfile() }
+        await started.wait()
+        try await session.signOut()
+        await release.open()
+        await #expect(throws: CancellationError.self) { try await pending.value }
+        #expect(await session.cachedStatus() == .disconnected)
+        #expect(store.values.isEmpty)
     }
 
     @Test func sharedRefreshRotatesAndPersistsBeforeBothCallersReturn() async throws {
@@ -268,5 +372,39 @@ struct HuggingFaceAuthTests {
     private static func record(_ store: HuggingFaceTestSecrets) throws -> HuggingFaceOAuthRecord {
         let text = try #require(store.values[HuggingFaceSession.oauthAccount])
         return try JSONDecoder().decode(HuggingFaceOAuthRecord.self, from: Data(text.utf8))
+    }
+}
+
+extension HuggingFaceAuthTests {
+    @Test func openingRenderWithLocalRefPackRestoresTheManualPublisher() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let secrets = HuggingFaceTestSecrets(["huggingface": "publisher"])
+        let fixture = HuggingFaceAuthFixture()
+        let session = StudioSession(
+            preferences: prefs.defaults, huggingFace: huggingFaceTestConnection(secrets, fixture),
+            secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
+        )
+        session.gpu.provider = RunPodProvider(key: "fixture", transport: fixture)
+        await session.huggingFace.load()
+        #expect(session.huggingFace.isConnected && session.huggingFace.username == nil)
+        var project = try ProductionProject.create(at: root)
+        let asset = project.newAsset(name: "Artist", role: .character)
+        try project.storeAsset(asset)
+        let build = try writeTestRefPackBuild(in: root, slug: asset.slug, name: asset.name, role: .character)
+        let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: build.buildDirectory.lastPathComponent)
+        let sheet = ShotControls(content: ServerlessRenderSheet(
+            session: session, project: project, draft: ShotPlan(routes: [route]), renderRepos: .constant(""),
+            initialReadToken: "worker-read", onCancel: {}, onSubmit: { _ in Issue.record("Unexpected submit") }
+        ))
+        defer { sheet.close() }
+        try #require(await eventually {
+            session.huggingFace.username == "manual-user" &&
+                sheet.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
+        })
+        #expect(await fixture.requests.count == 1)
+        #expect(session.compute.jobs.records.isEmpty)
     }
 }

@@ -75,6 +75,16 @@ actor HuggingFaceSession {
         return cachedStatus()
     }
 
+    /// A manual token survives relaunch, but its profile lives only for this session.
+    func loadPublishingProfile() async throws {
+        try loadSaved()
+        guard oauth == nil, !blocked, let manualToken, manualProfile == nil else { return }
+        let version = generation
+        let identity = try await profile(token: manualToken, oauth: false)
+        try check(version)
+        manualProfile = identity
+    }
+
     func cachedStatus() -> HuggingFaceStatus {
         if let oauth {
             let expiredWithoutRefresh = oauth.tokens.map {

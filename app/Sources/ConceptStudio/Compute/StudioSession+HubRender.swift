@@ -60,16 +60,13 @@ extension StudioSession {
             throw StudioError.message("Paste a Hugging Face read token first.")
         }
         let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        if hasPendingRefPacks, repos.isEmpty {
-            // Only Settings loads saved sign-in at launch; load lazily before blocking local RefPacks.
-            if !demoMode, !huggingFace.isConnected { await huggingFace.load() }
-            if !huggingFace.isConnected || huggingFace.username == nil {
-                throw StudioError.message(
-                    "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
-                        + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
-                )
-            }
+        if hasPendingRefPacks, repos.isEmpty, try await huggingFace.loadPublishingProfile() == nil {
+            throw StudioError.message(
+                "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
+                    + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
+            )
         }
+        guard !demoMode else { throw CancellationError() }
         message = "Checking Hugging Face access…"
         try await RenderHub(token: trimmed, transport: hubTransport).checkAccess(route)
     }

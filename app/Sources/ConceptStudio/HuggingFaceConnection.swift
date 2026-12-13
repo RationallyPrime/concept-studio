@@ -67,6 +67,20 @@ final class HuggingFaceConnection {
         _ = await run { self.status = try await self.session.load() }
     }
 
+    /// Only a user-requested private transfer needs the publishing account's name.
+    func loadPublishingProfile() async throws -> String? {
+        if let operationTask { _ = await operationTask.value }
+        try Task.checkCancellation()
+        if isConnected, let username { return username }
+        let loaded = await run { try await self.session.loadPublishingProfile() }
+        try Task.checkCancellation()
+        guard loaded else {
+            if let errorMessage { throw StudioError.message(errorMessage) }
+            throw CancellationError()
+        }
+        return isConnected ? username : nil
+    }
+
     @discardableResult
     func signIn() async -> Bool {
         await run {

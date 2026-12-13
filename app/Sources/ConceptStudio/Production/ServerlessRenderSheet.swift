@@ -143,9 +143,9 @@ struct ServerlessRenderSheet: View {
         }
         .padding(24)
         .frame(width: 540)
-        .task {
-            if !session.demoMode, !session.huggingFace.isConnected {
-                await session.huggingFace.load()
+        .task(id: hasRunPod && !pending.isEmpty) {
+            if !session.demoMode, hasRunPod, !pending.isEmpty {
+                _ = try? await session.huggingFace.loadPublishingProfile()
             }
         }
         .onChange(of: session.gpu.hasProvider) { _, hasProvider in
@@ -180,6 +180,9 @@ struct ServerlessRenderSheet: View {
             )
             .fixedSize(horizontal: false, vertical: true)
             if !canUploadLocalRefPacks, !session.huggingFace.isBusy {
+                if let issue = session.huggingFace.errorMessage {
+                    Text(issue).foregroundStyle(.red)
+                }
                 SettingsLink { Text("Open Settings") }
             }
         }
