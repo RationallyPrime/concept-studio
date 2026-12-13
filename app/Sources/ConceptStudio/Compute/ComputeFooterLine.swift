@@ -23,6 +23,19 @@ struct ComputeFooterLine: View {
     var didOpen: () -> Void = {}
 
     var body: some View {
+        if let step = session.demoComputeStep {
+            Button("Demo GPU · \(session.gpu.computerStatus)") {
+                session.showTraining(step)
+                didOpen()
+            }
+            .buttonStyle(.plain).foregroundStyle(InstantPrint.frameItem)
+            .help("Open the simulated GPU. No charges.")
+        } else if !session.demoMode {
+            liveStatus
+        }
+    }
+
+    private var liveStatus: some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             let receipt = session.compute.presentation(at: context.date)
             let detail = detail(receipt)
@@ -78,8 +91,8 @@ struct ComputeStopButton: View {
     var beforeStop: () -> Void = {}
 
     var body: some View {
-        if session.hasStoppableCloudWork {
-            let compute = session.workspace == .compute
+        if session.hasStoppableCloudWork, !session.demoMode || session.gpu.demoMode {
+            let compute = session.workspace == .compute && !session.gpu.demoMode
             Button(session.isStoppingCloudWork ? "Stopping…" : compute ? "Stop pod now" : "Stop everything") {
                 beforeStop()
                 session.requestStopEverything()
@@ -89,7 +102,7 @@ struct ComputeStopButton: View {
                 vertical: false
             )
             .disabled(session.isStoppingCloudWork)
-            .help("Cancel waiting jobs and stop the cloud GPUs.")
+            .help(session.gpu.demoMode ? "Stop the simulation." : "Cancel waiting jobs and stop the cloud GPUs.")
             .padding(.horizontal, 8)
         }
     }

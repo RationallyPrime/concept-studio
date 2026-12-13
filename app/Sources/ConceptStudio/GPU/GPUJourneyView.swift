@@ -496,6 +496,11 @@ struct TrainingResultSection: View {
 }
 
 extension StudioSession {
+    var demoComputeStep: StudioStep? {
+        guard gpu.demoMode else { return nil }
+        return gpu.runID.isEmpty ? .pods : .monitor
+    }
+
     var hasStoppableCloudWork: Bool {
         gpu.hasRunningPod || gpu.isStopping || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
             .mayBeBilling == true
@@ -506,7 +511,8 @@ extension StudioSession {
     }
 
     func requestStopEverything() {
-        Task {
+        Task { [gpu] in
+            guard gpu === self.gpu else { return }
             var discardingPendingResult = false
             if gpu.resultNeedsSaving {
                 switch await ask(.stopWithPendingResult) {
@@ -517,11 +523,21 @@ extension StudioSession {
                 case .cancel: return
                 }
             }
+            guard gpu === self.gpu else { return }
             await stopEverything(discardingPendingResult: discardingPendingResult)
         }
     }
 
     func stopEverything(discardingPendingResult: Bool = false) async {
+        // The shared queue and its project receipts remain real while the demo is open.
+        if demoMode || gpu.demoMode {
+            let demo = gpu
+            guard demo.demoMode else { return }
+            await leaveComputerRunning()
+            await demo.stopEverything(discardingPendingResult: discardingPendingResult)
+            if demo.pod?.status == "EXITED" { demo.message = "Demo GPU stopped. No charges." }
+            return
+        }
         guard !compute.stoppingAll else { return }
         compute.stoppingAll = true
         defer { compute.stoppingAll = false }

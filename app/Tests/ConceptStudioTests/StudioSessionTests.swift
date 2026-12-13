@@ -177,6 +177,7 @@ struct StudioSessionTests {
         #expect(session.gpu.profile == "flux-image")
         await session.gpu.train(datasetRepo: session.repoID)
         #expect(!session.gpu.runID.isEmpty)
+        #expect(session.demoComputeStep == .monitor)
         for _ in 0 ..< 10 {
             await session.gpu.refresh()
         }
@@ -189,6 +190,57 @@ struct StudioSessionTests {
         await session.closeProject()
         #expect(session.project == nil)
         #expect(!session.gpu.hasRunningPod)
+    }
+
+    @Test func demoComputeAndStopPreserveAWaitingProductionTake() async throws {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let secrets = MemorySecretStore()
+        let session = makeTestSession(preferences: preferences.defaults, secrets: secrets)
+        let fixture = try ExecutionFixture()
+        defer { fixture.clean() }
+        let take = fixture.take()
+        let jobs = session.compute.jobs
+        jobs.makeBookmark = fixture.jobs.makeBookmark
+        jobs.resolveBookmark = fixture.jobs.resolveBookmark
+        try jobs.enqueueTakes([take], sceneID: fixture.scene, in: fixture.project, budget: 2)
+        let queued = jobs.records
+        let real = session.gpu
+
+        session.useDemo()
+        await session.task?.value
+        try #require(session.demoMode && session.gpu.demoMode)
+        session.stopImageAnalysis()
+        let startupReads = secrets.readAccounts
+        defer { try? FileManager.default.removeItem(at: session.demoDirectory) }
+        let demo = session.gpu
+        await demo.refreshOffers()
+        session.workspace = .compute
+        let controls = ShotControls(session: session)
+        defer { controls.close() }
+        try await controls.requireText("Choose a cloud GPU")
+        #expect(!controls.containsText("Every project"))
+        #expect(!controls.containsText("1 job waiting"))
+        try await controls.press("Demo GPU · Not rented")
+        #expect(session.workspace == .training && session.step == .pods)
+        await demo.rent()
+        try #require(demo.hasRunningPod)
+        try await controls.press("Stop everything")
+        try #require(await eventually {
+            !demo.hasRunningPod && !demo.isStopping && demo.message == "Demo GPU stopped. No charges."
+        })
+        #expect(session.errorMessage == nil)
+        #expect(secrets.readAccounts == startupReads)
+        #expect(jobs.records == queued)
+        #expect(try fixture.read(take).execution.state == .waiting)
+        await session.closeProject()
+        #expect(session.gpu === real)
+        #expect(jobs.records == queued)
+
+        // The ordinary stop action after leaving the demo still removes the queued take.
+        await session.stopEverything()
+        #expect(jobs.records.first?.state == .failed)
+        #expect(try fixture.read(take).execution.failure == TakeExecution.StopReason.removed.rawValue)
     }
 
     @Test func cancellationSettlesBeforeProjectClose() async throws {
@@ -227,6 +279,8 @@ struct StudioSessionTests {
         session.project = try await DemoProject.create(at: demoDirectory)
         session.gpu.projectFolder = demoDirectory
         session.demoMode = true
+        await session.stopEverything()
+        #expect(realWorkspace.hasRunningPod)
         await session.closeProject()
 
         #expect(!session.demoMode)
