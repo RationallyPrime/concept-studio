@@ -97,7 +97,7 @@ extension StudioProject {
         if recordUndo { curationUndo.append(.inclusion(id: id, wasIncluded: !included)) }
     }
 
-    /// Media and its two caption sidecars travel together. Roll back a partial move.
+    /// Media, captions and any image receipt travel together. Roll back a partial move.
     func moveTarget(_ source: URL, to directory: URL) throws -> URL {
         let files = Self.mediaAndSidecars(at: source).filter { FileManager.default.fileExists(atPath: $0.path) }
         var moved: [(URL, URL)] = []
@@ -146,6 +146,7 @@ extension StudioProject {
         let previousProfile = job.profile
         do {
             try write(target)
+            try PictureReceipt.read(backup.appendingPathComponent(id))?.write(beside: target)
             images.removeAll { $0.id == id }
             images.append(ProjectImage(url: target))
             job.samples.removeValue(forKey: id)
@@ -156,6 +157,7 @@ extension StudioProject {
             try save()
         } catch {
             try? FileManager.default.removeItem(at: target)
+            try? FileManager.default.removeItem(at: PictureReceipt.sidecar(target))
             _ = try? moveTarget(backup.appendingPathComponent(id), to: imagesDirectory)
             images.removeAll { $0.id == target.lastPathComponent }; images.append(image)
             job.samples.removeValue(forKey: target.lastPathComponent)

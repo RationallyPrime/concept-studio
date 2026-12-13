@@ -143,6 +143,7 @@ struct ImagesView: View {
             .help(session.demoMode
                 ? "Close the demo to import from Apple Photos."
                 : "Browse Apple Photos albums and import images or clips.")
+        TrainingPictureAction(session: session, original: nil)
         Button("Hugging Face dataset…") { showHub = true }
     }
 
@@ -266,7 +267,7 @@ struct ImagesView: View {
         let upscaled = session.upscaleRecord(for: image.id)
         return VStack(alignment: .leading, spacing: 0) {
             TrainingTargetPreview(url: image.url, fill: true)
-                .frame(maxWidth: .infinity).frame(height: 150).clipped()
+                .frame(maxWidth: .infinity).frame(height: 150).clipped().pictureMark(image.url)
                 .mediaViewerPreview(.project(image.id), among: MediaViewerItem.projects(visibleImages))
                 .opacity(included ? 1 : 0.55)
                 .overlay { if !included { StrikeLine() } }

@@ -1,0 +1,375 @@
+import ConceptCore
+import ShotsMedia
+import SwiftUI
+
+struct PictureSheet: View {
+    let session: StudioSession
+    let client: ImageModelClient
+    let purpose: PicturePurpose
+    let destination: String
+    let keep: (GeneratedPicture) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var recipe = PictureRecipe(model: .sunburst)
+    @State private var models = [PictureModel]()
+    @State private var sources: [PictureSource]
+    @State private var markup: Data?
+    @State private var preview: Data?
+    @State private var attempts = [Candidate]()
+    @State private var selection: UUID?
+    @State private var task: Task<Void, Never>?
+    @State private var message = ""
+    @State private var error = ""
+    @State private var confirmClose = false
+    @State private var priorPrompt: String?
+    @State private var marking = false
+
+    struct Candidate: Identifiable {
+        var id: UUID {
+            result.id
+        }
+
+        let result: GeneratedPicture
+        var kept = false
+    }
+
+    init(
+        session: StudioSession,
+        purpose: PicturePurpose,
+        destination: String,
+        inputs: [PictureSource],
+        transport: any HTTPTransport = URLSessionTransport(),
+        keep: @escaping (GeneratedPicture) throws -> Void
+    ) {
+        client = ImageModelClient(keys: session.keyStore, transport: transport)
+        self.session = session
+        self.purpose = purpose
+        self.destination = destination
+        self.keep = keep
+        _sources = State(initialValue: inputs)
+    }
+
+    private var chosen: Candidate? {
+        attempts.first { $0.id == selection }
+    }
+
+    private var empty: Bool {
+        recipe.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var provider: String {
+        recipe.model == .banana ? "Google" : "OpenAI"
+    }
+
+    private var running: Bool {
+        task != nil
+    }
+
+    private var hasDrafts: Bool {
+        attempts.contains { !$0.kept }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Make or edit with AI").font(.title2.bold())
+                Text(destination).foregroundStyle(.secondary)
+                Spacer()
+                Button("Done") { if hasDrafts { confirmClose = true } else { dismiss() }}
+                    .keyboardShortcut(.cancelAction).disabled(running)
+            }
+            Divider()
+            if models.isEmpty {
+                ContentUnavailableView(
+                    "Add an image provider in Settings",
+                    systemImage: "key",
+                    description: Text("Use an OpenAI API key or Gemini API key. ChatGPT sign-in is for text.")
+                )
+            } else {
+                HStack(alignment: .top, spacing: 16) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            settings
+                            references
+                            promptEditor
+                        }.padding(3)
+                    }.frame(width: 352).disabled(running)
+                    Divider()
+                    gallery
+                }
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled).lineLimit(4) }
+            if running {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(message)
+                    Spacer()
+                    Button("Cancel") { task?.cancel() }
+                }
+            }
+        }
+        .padding(20).frame(width: 935, height: 702)
+        .interactiveDismissDisabled(hasDrafts || running)
+        .confirmationDialog("Discard unkept pictures?", isPresented: $confirmClose) {
+            Button("Discard and close", role: .destructive) { dismiss() }
+        }
+        .onAppear(perform: loadModels)
+        .onDisappear { task?.cancel() }
+        .sheet(isPresented: $marking) {
+            if let first = sources.first {
+                PictureMarkup(source: first, markup: $markup)
+            }
+        }
+    }
+
+    private func loadModels() {
+        guard models.isEmpty else { return }
+        guard !session.demoMode else { error = "Open a local project to make pictures."; return }
+        do {
+            models = try client.availableModels()
+            guard let first = models.first else { return }
+            let saved = session.preferences.string(forKey: purpose.preference)
+            recipe.model = models.first { $0.rawValue == saved } ?? first
+            switch purpose {
+            case .asset(.character), .asset(.outfit): recipe.shape = .portrait
+            case .plate, .first, .last: recipe.shape = .wide
+            default: break
+            }
+        } catch { self.error = StudioSession.describe(error) }
+    }
+
+    private var settings: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Model", selection: $recipe.model) {
+                ForEach(models, id: \.self) { model in Text(model.title).tag(model) }
+            }.onChange(of: recipe.model) { _, model in
+                if model == .banana { markup = nil; recipe.transparent = false }
+            }
+            Picker("Frame", selection: $recipe.shape) {
+                ForEach(PictureRecipe.Shape.allCases, id: \.self) { shape in
+                    let (w, h) = shape.pixels
+                    Text(recipe.model == .banana ? shape.rawValue : "\(shape.rawValue) · \(w) × \(h)").tag(shape)
+                }
+            }
+            if recipe.model == .banana {
+                Picker("Size", selection: $recipe.resolution) {
+                    ForEach(PictureRecipe.Resolution.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+            } else {
+                Picker("Quality", selection: $recipe.quality) {
+                    ForEach(PictureRecipe.Quality.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("Transparent background", isOn: $recipe.transparent)
+            }
+            if case .training = purpose {
+                Label(
+                    "An edit can change a face and weaken likeness training. Compare before keeping.",
+                    systemImage: "exclamationmark.triangle"
+                ).foregroundStyle(InstantPrint.attentionText)
+            }
+        }
+    }
+
+    private var references: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("Pictures").font(.headline)
+                Spacer()
+                if let project = session.production {
+                    Menu("Cast & World") {
+                        ForEach(project.assets.filter { !$0.pictures.isEmpty }) { asset in
+                            Menu(asset.name) {
+                                ForEach(asset.pictures) { picture in
+                                    Button(picture.name) {
+                                        do { try sources.append(PictureSource(
+                                            file: picture.source(in: project.directory),
+                                            name: picture.name
+                                        )) } catch { self.error = StudioSession.describe(error) }
+                                    }
+                                }
+                            }
+                        }
+                    }.fixedSize()
+                }
+                Button("Files…") { sources += ProjectAccess.chooseImages().map { PictureSource(file: $0) } }
+            }
+            if sources.isEmpty {
+                Text("No pictures selected. Start with words alone.").foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(sources.enumerated()), id: \.element.id) { index, item in
+                    HStack {
+                        thumbnail(item).frame(width: 48, height: 52)
+                        VStack(alignment: .leading) {
+                            Text(index == 0 ? "1 · Base" : "\(index + 1) · Reference").font(.caption.bold())
+                            Text(item.name).lineLimit(1).truncationMode(.middle)
+                        }
+                        Spacer()
+                        if index > 0 {
+                            Button("Move up", systemImage: "arrow.up") {
+                                if index == 1 { markup = nil }
+                                sources.swapAt(index, index - 1)
+                            }.labelStyle(.iconOnly)
+                        }
+                        Button("Remove", systemImage: "xmark") {
+                            if index == 0 { markup = nil }
+                            sources.remove(at: index)
+                        }.labelStyle(.iconOnly)
+                    }
+                }
+                if recipe.model != .banana {
+                    HStack {
+                        Button(markup == nil ? "Mark an area…" : "Redraw markup…") { marking = true }
+                        if markup != nil { Button("Clear markup") { markup = nil }}
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func thumbnail(_ item: PictureSource) -> some View {
+        if let file = item.file {
+            PhotoView(url: file, fill: false)
+        } else if let data = item.data, let image = NSImage(data: data) {
+            Image(nsImage: image).resizable()
+                .scaledToFit()
+        }
+    }
+
+    private var promptEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Direction").font(.headline)
+                Spacer()
+                if !purpose.suggestions.isEmpty, !sources.isEmpty {
+                    Menu("Prep a reference") {
+                        ForEach(purpose.suggestions, id: \.0) { title, prompt in
+                            Button(title) { priorPrompt = recipe.prompt; recipe.prompt = prompt }
+                        }
+                    }.fixedSize()
+                }
+            }
+            TextEditor(text: $recipe.prompt).accessibilityLabel("Picture direction").font(.body).frame(height: 108)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(.quaternary))
+            HStack {
+                Button("Improve prompt…") { improve() }.disabled(empty)
+                    .help("Send just the text to your shot prompt model. Review the rewrite before making a picture.")
+                if let old = priorPrompt { Button("Undo rewrite") { recipe.prompt = old; priorPrompt = nil }}
+            }
+            Text("Improve sends only your words to the shot prompt model.").font(.caption).foregroundStyle(.secondary)
+            Text("Send the prompt and \(sources.count) picture(s) to \(provider) from this Mac. No rental.")
+                .font(.callout)
+            Text("Output ≈ $\(recipe.outputUSD, specifier: "%.3f") USD. Inputs, reasoning and previews may cost extra.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button(attempts.isEmpty ? "Generate with \(provider)" : "Generate again with \(provider)") { generate() }
+                .buttonStyle(.borderedProminent).disabled(empty || session.demoMode)
+        }
+    }
+
+    private var gallery: some View {
+        VStack(spacing: 10) {
+            if let bytes = preview ?? chosen?.result.png ?? sources.first?.data, let image = NSImage(data: bytes) {
+                Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let file = sources.first?.file {
+                PhotoView(url: file, fill: false).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView(
+                    "Start a new picture",
+                    systemImage: "photo",
+                    description: Text("Describe the image, or select a picture to edit. Originals stay in place.")
+                )
+            }
+            if !attempts.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        ForEach(attempts) { item in
+                            if let image = NSImage(data: item.result.png) {
+                                Button(action: { selection = item.id }, label: {
+                                    Image(nsImage: image).resizable().scaledToFit().frame(width: 65, height: 70)
+                                        .overlay { if selection == item.id { RoundedRectangle(cornerRadius: 4)
+                                                .stroke(Color.accentColor, lineWidth: 2)
+                                        }}
+                                        .overlay(alignment: .topTrailing) {
+                                            if item.kept { Image(systemName: "checkmark.circle.fill") }
+                                        }
+                                }).buttonStyle(.plain)
+                            }
+                        }
+                    }.padding(2)
+                }.frame(height: 80)
+            }
+            if let chosen, preview == nil {
+                let receipt = chosen.result.receipt
+                HStack {
+                    Text("\(receipt.recipe.model.title) · \(receipt.width) × \(receipt.height)")
+                    if let dollars = receipt.estimatedUSD { Text("≈ $\(dollars, specifier: "%.3f") USD") }
+                }.font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    if !sources.isEmpty {
+                        Button("View base") { selection = nil }
+                    }
+                    Button("Use as base") {
+                        sources = [PictureSource(png: chosen.result.png, name: chosen.result.filename)]
+                        markup = nil; priorPrompt = nil; recipe.prompt = ""; selection = nil
+                    }
+                    if !chosen.kept {
+                        Button("Discard", role: .destructive) {
+                            attempts.removeAll { $0.id == chosen.id }
+                            selection = attempts.last?.id
+                        }
+                        Button("Keep in \(destination)") { save(chosen) }.buttonStyle(.borderedProminent)
+                    } else { Label("Kept", systemImage: "checkmark") }
+                }
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).disabled(running)
+    }
+
+    private func save(_ candidate: Candidate) {
+        do {
+            try keep(candidate.result)
+            if let index = attempts.firstIndex(where: { $0.id == candidate.id }) { attempts[index].kept = true }
+            error = ""
+            if case .asset = purpose { return }
+            dismiss()
+        } catch { self.error = StudioSession.describe(error) }
+    }
+
+    private func run(_ title: String, action: @escaping @MainActor () async throws -> Void) {
+        guard !running, !session.demoMode else { return }
+        message = title
+        error = ""
+        task = Task {
+            defer { preview = nil; task = nil }
+            do { try await action() } catch {
+                self.error = Task.isCancelled ? "Cancelled. A submitted request may still be billed." :
+                    StudioSession.describe(error)
+            }
+        }
+    }
+
+    private func improve() {
+        run("Rewriting text with the shot prompt model…") {
+            let value = try await PicturePrompt.improve(
+                recipe,
+                count: sources.count, marked: markup != nil,
+                endpoint: session.promptEndpoint()
+            )
+            try Task.checkCancellation()
+            priorPrompt = recipe.prompt
+            recipe.prompt = value
+        }
+    }
+
+    private func generate() {
+        run("Making a picture with \(recipe.model.title)…") {
+            let files = sources
+            let inputs = try await Task.detached(priority: .userInitiated) { try files.map { try $0.input() }}.value
+            session.preferences.set(recipe.model.rawValue, forKey: purpose.preference)
+            let result = try await client.generate(recipe, inputs: inputs, markup: markup) { data in
+                await MainActor.run { preview = data }
+            }
+            try Task.checkCancellation()
+            let item = Candidate(result: result)
+            attempts.append(item)
+            selection = item.id
+        }
+    }
+}

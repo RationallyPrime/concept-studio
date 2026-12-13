@@ -11,6 +11,7 @@ struct ShotsSceneBoard: View {
     let projectDirectory: URL?
     let folders: ShotsExportFolders
     let onClose: () -> Void
+    var session: StudioSession?
     @State private var pictures: [ShotID: CGImage] = [:]
     @State private var notice: String?
 
@@ -42,7 +43,21 @@ struct ShotsSceneBoard: View {
                             columns: [GridItem(.adaptive(minimum: 190, maximum: 240), spacing: 14)],
                             spacing: 14
                         ) {
-                            ForEach(rows, id: \.shotID) { row in card(row, in: scene) }
+                            ForEach(rows, id: \.shotID) { row in
+                                VStack {
+                                    card(row, in: scene)
+                                    if let session, let projectDirectory,
+                                       let shot = scene.shots.first(where: { $0.id == row.shotID }) {
+                                        PlatePictureAction(
+                                            session: session,
+                                            store: store,
+                                            shot: shot,
+                                            directory: projectDirectory,
+                                            guide: true
+                                        )
+                                    }
+                                }
+                            }
                         }
                         table(rows)
                     }
@@ -78,6 +93,9 @@ struct ShotsSceneBoard: View {
                 }
                 .aspectRatio(aspect, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
+                .pictureMark(scene.plates.first { $0.id == shot?.plateID }.flatMap { plate in
+                    store.plateFolder.flatMap { try? PlateImages.url(of: plate, in: $0) }
+                })
                 .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.2)) }
                 Text(row.shot).font(.headline)
                 Text(row.framing).font(.callout)

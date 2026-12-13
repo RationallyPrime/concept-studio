@@ -54,7 +54,7 @@ struct CastWorldView: View {
                         }
                     }.listStyle(.plain).scrollContentBackground(.hidden)
                     Divider()
-                    CastLink("Make or edit with AI…") { makingStills = true }
+                    CastLink("H3 Image on rental…") { makingStills = true }
                     CastLink("Bring in from another project…") { importing = true }
                     CastLink("Import from Hugging Face…") { importingHub = true }
                 }

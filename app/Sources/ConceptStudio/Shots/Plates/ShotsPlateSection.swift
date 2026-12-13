@@ -10,6 +10,7 @@ struct ShotsPlateSection: View {
     @Bindable var store: ShotsStore
     let shot: Shot
     let projectDirectory: URL?
+    var session: StudioSession?
     @State private var showsImporter = false
     @State private var matching: LocationPlate?
     @State private var renaming: LocationPlate?
@@ -53,6 +54,24 @@ struct ShotsPlateSection: View {
                     .accessibilityLabel("Actions for plate \(plate.name)")
                     .help("Rename this plate, or remove it from the scene. Its image stays in the project folder.")
                 }
+            }
+            if let session, let projectDirectory {
+                PlatePictureAction(
+                    session: session,
+                    store: store,
+                    shot: shot,
+                    directory: projectDirectory,
+                    guide: false,
+                    saved: { matching = $0 }
+                )
+                PlatePictureAction(
+                    session: session,
+                    store: store,
+                    shot: shot,
+                    directory: projectDirectory,
+                    guide: true,
+                    saved: { matching = $0 }
+                )
             }
             if let plate = store.currentPlate {
                 matchStatus(plate)

@@ -1,3 +1,4 @@
+import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
@@ -170,11 +171,19 @@ extension ShotsStore {
 
     /// Adds an image as a plate of the current scene and blocks the current shot over it, as one undo step.
     @discardableResult
-    func addPlate(from source: URL, projectDirectory: URL) throws -> PlateID {
+    func addPlate(from source: URL, projectDirectory: URL, receipt: PictureReceipt? = nil) throws -> PlateID {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = currentScene, let shot = currentShot else { throw ShotsEditingError.missing("shot") }
         let plate = try ShotsPlateFiles.importPlate(from: source, intoProject: projectDirectory, id: newID("plate"))
-        try perform([.addPlate(scene.id, plate), .setShotPlate(shot.id, plate.id)])
+        let url = try PlateImages.url(of: plate, in: PlateImages.folder(inProject: projectDirectory))
+        do {
+            try (receipt ?? PictureReceipt.read(source))?.write(beside: url)
+            try perform([.addPlate(scene.id, plate), .setShotPlate(shot.id, plate.id)])
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: PictureReceipt.sidecar(url))
+            throw error
+        }
         return plate.id
     }
 

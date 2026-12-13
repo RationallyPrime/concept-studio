@@ -8,6 +8,7 @@ struct CastPicturePrint: View {
     let needsCut: Bool
     let canMoveEarlier: Bool
     let canMoveLater: Bool
+    let onAI: (URL) -> Void
     let onCrop: () -> Void
     let onRecut: () -> Void
     let onRevertToOriginal: () -> Void
@@ -33,7 +34,7 @@ struct CastPicturePrint: View {
                 if let displayURL {
                     PhotoView(url: displayURL, fill: true)
                         .frame(height: 168).clipped()
-                        .id(displayURL)
+                        .id(displayURL).pictureMark(try? picture.source(in: directory, useCut: false))
                 }
                 HStack(spacing: 4) {
                     Text(picture.name).font(.caption.weight(.semibold)).lineLimit(1)
@@ -111,6 +112,7 @@ struct CastPicturePrint: View {
                     showingOriginal.toggle()
                 }
             }
+            pictureAction
             Button("Crop picture…") {
                 details = false
                 onCrop()
@@ -147,10 +149,17 @@ struct CastPicturePrint: View {
         .padding(12).frame(width: 260, alignment: .leading)
     }
 
+    @ViewBuilder private var pictureAction: some View {
+        if let url = try? picture.source(in: directory, useCut: !showingOriginal) {
+            Button("Make or edit with AI…") { details = false; onAI(url) }
+        }
+    }
+
     @ViewBuilder private var actionMenu: some View {
         if hasCut {
             Button(showingOriginal ? "Show on white" : "Show original") { showingOriginal.toggle() }
         }
+        pictureAction
         Button("Crop picture…") { onCrop() }
         if role.supportsWhiteCut {
             Button(hasCut ? "Re-cut onto white…" : "Cut onto white…") { onRecut() }

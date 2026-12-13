@@ -1,3 +1,4 @@
+import ConceptCore
 import CoreGraphics
 import Foundation
 import PrevisCore
@@ -226,13 +227,18 @@ extension ProductionProject {
             )
             try croppedData.write(to: target, options: .atomic)
             written = target
+            if let receipt = PictureReceipt.read(originalURL) { try receipt.write(beside: target) }
             asset.pictures[index].original = newPath
             asset.pictures[index].approvedCut = nil
             try storeAsset(asset)
         } catch {
-            if let written { try? FileManager.default.removeItem(at: written) }
+            if let written {
+                try? FileManager.default.removeItem(at: written)
+                try? FileManager.default.removeItem(at: PictureReceipt.sidecar(written))
+            }
             throw error
         }
+        try? FileManager.default.removeItem(at: PictureReceipt.sidecar(originalURL))
         for oldPath in [oldOriginalPath, oldCutPath].compactMap(\.self) where oldPath != newPath {
             if let oldURL = ReferenceAssetCatalog.safeRelativeURL(oldPath, base: directory) {
                 try? FileManager.default.removeItem(at: oldURL)
@@ -249,6 +255,7 @@ extension ProductionProject {
         for relative in [removed.original, removed.approvedCut].compactMap(\.self) {
             if let url = ReferenceAssetCatalog.safeRelativeURL(relative, base: directory) {
                 try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: PictureReceipt.sidecar(url))
             }
         }
     }
@@ -368,6 +375,13 @@ extension ProductionProject {
         }
 
         try copy(file, to: path)
+        if let receipt = PictureReceipt.read(file), let target = ReferenceAssetCatalog.safeRelativeURL(
+            path,
+            base: directory
+        ) {
+            try receipt.write(beside: target)
+            written.append(PictureReceipt.sidecar(target))
+        }
         if let cut, let cutPath { try copy(cut, to: cutPath) }
         return ProductionPicture(id: pictureID, name: name, original: path, approvedCut: cutPath)
     }

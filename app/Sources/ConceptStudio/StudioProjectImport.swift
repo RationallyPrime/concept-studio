@@ -41,6 +41,19 @@ extension StudioProject {
         }
     }
 
+    mutating func keepTrainingPicture(_ result: GeneratedPicture) throws -> String {
+        let target = try availableTarget(for: result.filename)
+        try result.png.write(to: target, options: .withoutOverwriting)
+        do {
+            try result.receipt.write(beside: target)
+            try commitImport(ProjectImage(url: target), origin: nil)
+            return target.lastPathComponent
+        } catch {
+            Self.discardImport(at: target)
+            throw error
+        }
+    }
+
     mutating func importData(_ data: Data, name: String, origin: String? = nil) throws -> String {
         let imported = try MediaEditor.normalizedImport(data, name: URL(fileURLWithPath: name).lastPathComponent)
         return try importMedia(.image(imported.data), name: imported.name, origin: origin)
@@ -107,7 +120,7 @@ extension StudioProject {
 
     static func mediaAndSidecars(at target: URL) -> [URL] {
         let stem = target.deletingPathExtension()
-        return [target] + sidecarExtensions.map { stem.appendingPathExtension($0) }
+        return [target, PictureReceipt.sidecar(target)] + sidecarExtensions.map { stem.appendingPathExtension($0) }
     }
 
     static func droppedFiles(_ urls: [URL]) async throws -> (files: [ImportFile], ignoredCount: Int) {

@@ -1,3 +1,4 @@
+import ConceptCore
 import PrevisCore
 import ShotsMedia
 import SwiftUI
@@ -104,12 +105,51 @@ struct ShotStagingStep: View {
                 .disabled(previous.unavailableReason != nil)
             }
             StagingRadio(title: "None", checked: source == .none) { plan.setSource(.none, for: selected) }
+            pictureAction(selected, from: selected)
+            if selected == .last, plan.source(for: .first) != .none {
+                pictureAction(.last, from: .first)
+            }
             if isPicture {
                 Button { choosePicture(for: selected) } label: {
                     Text("Replace picture…").frame(maxWidth: .infinity)
                 }.padding(.top, 6)
             }
         }
+    }
+
+    private func pictureAction(_ endpoint: ShotFrameEndpoint, from base: ShotFrameEndpoint) -> some View {
+        PictureAction(
+            session: session,
+            purpose: endpoint == .first ? .first : .last,
+            destination: endpoint.rawValue.lowercased(),
+            title: base == endpoint ? "Make or edit with AI…" : "Edit first frame…",
+            base: {
+                let source = plan.source(for: base)
+                if source == .blockout {
+                    let image = try await store.pictureGuide(
+                        shot: shot,
+                        directory: project.directory,
+                        last: base == .last
+                    )
+                    return try PictureSource(png: MediaEditor.png(image), name: "Blockout")
+                }
+                if let current = try await project.externalFrame(source, scene: scene, shot: shot) {
+                    return try PictureSource(png: MediaEditor.png(current.image), name: base.rawValue)
+                }
+                return nil
+            }, keep: { result in
+                guard !store.isReadOnly, session.production?.id == project.id else {
+                    throw StudioError.message("Reopen this shot to set its frame.")
+                }
+                let picture = try result.withFile { try project.importFramePicture($0, receipt: result.receipt) }
+                plan.setSource(picture, for: endpoint)
+            }
+        )
+    }
+
+    private func markedURL(_ source: ShotFrameSource) -> URL? {
+        guard case let .picture(path) = source else { return nil }
+        return ReferenceAssetPaths.confinedURL(relativePath: path, in: project.directory)
     }
 
     private var isPicture: Bool {
@@ -136,6 +176,7 @@ struct ShotStagingStep: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pictureMark(markedURL(source))
             .accessibilityLabel(endpoint.rawValue)
             .accessibilityAddTraits(selected == endpoint ? .isSelected : [])
             .overlay {
@@ -252,7 +293,7 @@ private struct ShotKeyPreview: View {
             failure = nil
             do {
                 let key = if source == .blockout {
-                    try await blockout()
+                    try await store.pictureGuide(shot: shot, directory: project.directory, last: endpoint == .last)
                 } else {
                     try await project.externalFrame(source, scene: scene, shot: shot)?.image
                 }
@@ -262,20 +303,5 @@ private struct ShotKeyPreview: View {
                 if !Task.isCancelled { failure = StudioSession.describe(error) }
             }
         }
-    }
-
-    private func blockout() async throws -> CGImage {
-        let renderer = try ShotFrameRenderer()
-        let evaluator = try ShotEvaluator(scene: scene, shotID: shot.id, catalog: store.catalog)
-        let frame = evaluator.frame(endpoint == .first ? 0 : shot.frameCount - 1)
-        let look = PrevisLook(scene: scene)
-        if let plate = frame.plate {
-            let folder = PlateImages.folder(inProject: project.directory)
-            let guide = try await ShotCompositionGuide(
-                frame: frame, scene: scene, shot: shot, plate: plate, images: PlateImages(folder: folder)
-            )
-            return try await guide.image(renderer: renderer, look: look, options: .guide)
-        }
-        return try await renderer.image(of: frame, look: look)
     }
 }
