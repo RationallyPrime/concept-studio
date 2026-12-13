@@ -1142,6 +1142,12 @@ def minimax_h3_trainer_config(
             quality, rules["read_initialization"](run_dir, cfg["initialization"], cfg["rank"])
         )
     quality = deep_merge(quality, extra)
+    paired = any("control_path_1" in row for row in groups)
+    reference = rules["REFERENCE_PARTITION"]
+    if paired:
+        quality = rules["reference_settings"](quality)
+    elif quality["model"].get("model_kwargs", {}).get("partition") == reference:
+        raise ConfigError("The H3 Ref2VA model trains only on a paired dataset with pairs.json")
     rules["validate_guidance"](quality)
     process = document["config"]["process"][0]
     process.pop("dataset", None)
@@ -1157,7 +1163,12 @@ def minimax_h3_trainer_config(
     model.pop("use_training_adapter", None)
     model.pop("training_adapter", None)
     process["model"] = deep_merge(
-        rules["model_config"](workspace_root(), training_adapter=adapter), model
+        rules["model_config"](
+            workspace_root(),
+            training_adapter=adapter,
+            partition=reference if paired else "fl2va_pruned",
+        ),
+        model,
     )
     process["network"] = deep_merge(process["network"], quality["network"])
     process["network"].update(linear=cfg["rank"], linear_alpha=cfg["alpha"])
@@ -1199,7 +1210,9 @@ def minimax_h3_prelaunch(native: dict[str, Any]) -> None:
     rules = runpy.run_path(str(Path(__file__).with_name("h3_recipe.py")))
     model = native["config"]["process"][0]["model"]
     rules["download_assets"](
-        workspace_root(), training_adapter=rules["adapter_named"](model.get("assistant_lora_path"))
+        workspace_root(),
+        training_adapter=rules["adapter_named"](model.get("assistant_lora_path")),
+        partition=model["model_kwargs"]["partition"],
     )
 
 

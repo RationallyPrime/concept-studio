@@ -206,6 +206,46 @@ def test_initialized_resume_uses_captured_pair_after_stage_deleted(settings, mon
         parse_params("trainer-aitoolkit", {**resumed, "initialization": None}, paths)
 
 
+@pytest.mark.parametrize("paired", [False, True])
+def test_published_h3_recipe_matches_actual_trainer_partition(settings, monkeypatch, paired):
+    paths = settings.paths
+    raw = request(paths, None)
+    dataset = Path(raw["dataset"]["path"])
+    if paired:
+        pair = {"target": "photo.png", "character": "person.png", "outfit": "suit.png"}
+        (dataset / "person.png").write_bytes(b"person")
+        (dataset / "suit.png").write_bytes(b"suit")
+        (dataset / "pairs.json").write_text(
+            json.dumps({"version": 1, "roles": ["character", "outfit"], "pairs": [pair]})
+        )
+
+    params = parse_params("trainer-aitoolkit", raw, paths)
+    CATALOG["trainer-aitoolkit"].prepare(params, paths)
+    run = paths.run_dir(raw["run_id"])
+    payload = json.loads((run / "run.json").read_text())
+    helper = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "scripts/launch_aitoolkit.py")
+    )
+    monkeypatch.setenv("PODAGENT_WORKSPACE", str(dataset.parent.parent))
+    cfg = helper["validate_run_config"](payload, dataset.parent.parent)
+    native = helper["build_native_config"](cfg, run)["config"]["process"][0]["model"]
+    saved = payload["extra"]["model"]
+    partition = "ref2va_pruned" if paired else "fl2va_pruned"
+    assert saved["model_kwargs"]["partition"] == native["model_kwargs"]["partition"] == partition
+    assert saved["arch"] == native["arch"]
+    assert saved["use_training_adapter"] == ("assistant_lora_path" in native) == (not paired)
+
+
+def test_malformed_pairing_is_a_validation_error_before_publishing_run(settings):
+    paths = settings.paths
+    raw = request(paths, None)
+    (Path(raw["dataset"]["path"]) / "pairs.json").write_text("{}")
+    params = parse_params("trainer-aitoolkit", raw, paths)
+    with pytest.raises(Validation, match=r"pairs\.json"):
+        CATALOG["trainer-aitoolkit"].prepare(params, paths)
+    assert not (paths.run_dir(raw["run_id"]) / "run.json").exists()
+
+
 @pytest.mark.parametrize(
     ("sampling", "skips_first"),
     [

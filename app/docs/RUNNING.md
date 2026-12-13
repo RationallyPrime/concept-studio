@@ -5,8 +5,8 @@ Prepare your examples, generate captions, train on a cloud GPU and bring the LoR
 one Mac app. ConceptStudio runs on **macOS 15 or newer**, with no terminal or local GPU required.
 
 The release is signed and notarised for macOS. Open ConceptStudio from Finder and approve
-Keychain access when asked to connect your saved accounts. Choose **Try the demo** to explore
-the workflow, or **New project…** to start with your own media.
+Keychain access when asked to connect your saved accounts. Choose **Open the demo** to explore
+the workflow, or **Train an adapter** / **Start a scene** to work with your own media.
 
 ## App updates
 
@@ -43,7 +43,7 @@ cancels outstanding requests. Previously sent reports remain visible locally.
 
 ## First run: the offline demo
 
-Choose **Try the demo** in Welcome to explore the complete workflow with 24 synthetic
+Choose **Open the demo** in Welcome to explore the complete workflow with 24 synthetic
 portraits, prepared captions and simulated cloud services. The demo simulates the model and cloud services, uses no account credentials and incurs no charges.
 To explore it entirely offline, turn off beta reports and automatic app updates. Its Demo badge stays visible; Apple Photos import is
 disabled. Close the project to return to Welcome and connect your accounts.
@@ -77,9 +77,9 @@ training model in the model picker and explore the techniques behind it in Help.
 
 ## A real project
 
-Choose **New project…**, name it in the macOS Save panel and choose its parent folder.
+Choose **Train an adapter** in Welcome (or **File → New adapter…**), name it in the macOS Save panel and choose its parent folder.
 ConceptStudio remembers the last parent. An existing project opens; an unrelated existing
-folder is refused. **New project from Hugging Face dataset…** on Welcome and File accepts
+folder is refused. **Train from a Hugging Face dataset…** in Welcome’s more-options menu (or **File → New adapter from Hugging Face dataset…**) accepts
 `owner/name` or a dataset URL, including `/tree/<revision>/<subfolder>`. Save the suggested
 project name and location to start importing. Define the first concept on Concepts. The project folder holds your media, references, settings and
 captions. Mark a caption **Final** to protect it from future model runs. Projects move between

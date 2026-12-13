@@ -906,5 +906,77 @@
         }
       }
     }
+  },
+  "repair": {
+    "span_denoise": 0.85,
+    "graph": {
+      "1": {
+        "class_type": "UNETLoader",
+        "inputs": {"unet_name": "unet_name", "weight_dtype": "weight_dtype"}
+      },
+      "2": {
+        "class_type": "CLIPLoader",
+        "inputs": {"clip_name": "clip_name", "type": "clip_type", "device": "clip_device"}
+      },
+      "3": {
+        "class_type": "VAELoader",
+        "inputs": {"vae_name": "video_vae"}
+      },
+      "5": {
+        "class_type": "MiniMaxH3SigmaShift",
+        "inputs": {"model": ["1", 0], "shift_video": 12.0, "shift_audio": 3.0}
+      },
+      "10": {
+        "class_type": "StudioLoadTake",
+        "inputs": {"source": ""}
+      },
+      "11": {
+        "class_type": "LoadImageMask",
+        "inputs": {"image": "", "channel": "red"}
+      },
+      "20": {
+        "class_type": "H3ForgeRenoiseWindow",
+        "inputs": {
+          "images": ["10", 0], "vae": ["3", 0], "mask": ["11", 0],
+          "frame_start": 0, "frame_end": 0, "denoise": 1.0, "ramp_frames": 0,
+          "context_frames": 17, "crop_to_window": true, "mask_grow": 0, "mask_feather": 0
+        }
+      },
+      "21": {
+        "class_type": "MiniMaxH3ImageToVideo",
+        "inputs": {
+          "clip": ["2", 0], "vae": ["3", 0], "prompt": "",
+          "width": ["20", 2], "height": ["20", 3], "length": ["20", 4]
+        }
+      },
+      "23": {
+        "class_type": "ConditioningZeroOut",
+        "inputs": {"conditioning": ["21", 0]}
+      },
+      "30": {
+        "class_type": "KSampler",
+        "inputs": {
+          "model": ["5", 0], "seed": 0, "steps": 30, "cfg": 1.0,
+          "sampler_name": "res_multistep", "scheduler": "simple",
+          "positive": ["21", 0], "negative": ["23", 0], "latent_image": ["20", 0], "denoise": 0.6
+        }
+      },
+      "31": {
+        "class_type": "LTXVSeparateAVLatent",
+        "inputs": {"av_latent": ["30", 0]}
+      },
+      "32": {
+        "class_type": "VAEDecode",
+        "inputs": {"vae": ["3", 0], "samples": ["31", 0]}
+      },
+      "33": {
+        "class_type": "H3ForgeRenoiseStitch",
+        "inputs": {"plan": ["20", 1], "renoised_images": ["32", 0]}
+      },
+      "71": {
+        "class_type": "StudioSaveRepair",
+        "inputs": {"source": ["10", 1], "images": ["33", 0]}
+      }
+    }
   }
 }

@@ -49,7 +49,7 @@ from typing_extensions import TypedDict
 from . import availability, reference_upload
 from .artifacts import resolve_run_file
 from .checkpoints import checkpoint_step, latest_checkpoint
-from .errors import SECRET_FIELDS, AgentError
+from .errors import SECRET_FIELDS, AgentError, Validation
 from .ltx_rules import check_preprocess
 from .musubi_rules import check_extra as check_musubi_extra
 from .settings import Paths, Settings
@@ -1531,6 +1531,14 @@ def _minimax_h3_trainer_config(
     )
     quality = merge(rules["quality_settings"](video=videos), imported)
     payload["extra"] = merge(quality, cfg.extra)
+    # The Hub importer checks both the agent's run.json and the launcher's native config.
+    # Resolve the variant from the same manifest before this receipt leaves the agent.
+    read_pairs = runpy.run_path(str(helper.with_name("h3_dataset.py")))["read_pairs"]
+    try:
+        if read_pairs(Path(cfg.dataset.path)) is not None:
+            payload["extra"] = rules["reference_settings"](payload["extra"])
+    except (OSError, ValueError, TypeError) as error:
+        raise Validation(f"Cannot prepare paired H3 references: {error}") from error
     # A sampled run draws the untrained model first: the row every later picture is read against.
     # Only the request's own setting overrides that; the recipe's default does not.
     if cfg.sample_every > 0 and cfg.sample_prompts:

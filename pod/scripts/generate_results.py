@@ -448,15 +448,22 @@ def h3_generate(
     native = json.loads((checkpoint.parent / "source-native-config.json").read_text())
     process = native["config"]["process"][0]
     model_values = process["model"].copy()
-    if model_values.get("arch") != "minimax_h3" or process["network"].get("type") != "lora":
-        raise ValueError("H3 comparison requires the trained minimax_h3 LoRA recipe")
+    rules = runpy.run_path(str(Path(__file__).with_name("h3_recipe.py")))
+    # A paired reference run trains the Ref2VA transformer; compare on the model it was trained on.
+    partition = model_values.get("model_kwargs", {}).get("partition", "fl2va_pruned")
+    expected = (
+        rules["REFERENCE_ARCH"] if partition == rules["REFERENCE_PARTITION"] else "minimax_h3"
+    )
+    if model_values.get("arch") != expected or process["network"].get("type") != "lora":
+        raise ValueError("H3 comparison requires the trained H3 LoRA recipe")
     # The frozen image-training adapter is disabled by upstream previews. Omit it entirely
     # here on both sides; it is never the trained adapter or a base-only hidden addition.
     for key in ("assistant_lora_path", "inference_lora_path", "lora_path"):
         model_values.pop(key, None)
-    rules = runpy.run_path(str(Path(__file__).with_name("h3_recipe.py")))
     rules["download_assets"](
-        Path(os.environ.get("PODAGENT_WORKSPACE", "/workspace")), training_adapter=None
+        Path(os.environ.get("PODAGENT_WORKSPACE", "/workspace")),
+        training_adapter=None,
+        partition=partition,
     )
     model = ModelConfig(**model_values)
     cls = get_model_class(model)

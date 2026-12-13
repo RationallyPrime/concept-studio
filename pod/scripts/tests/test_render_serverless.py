@@ -49,11 +49,11 @@ def graph(monkeypatch, tmp_path):
     return nodes
 
 
-def cache(*names):
+def cache(*names, folder="diffusion_models"):
     root = worker.snapshot()
     entries = []
     for name in names:
-        path = root / "diffusion_models" / name
+        path = root / folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         data = name.encode()
         path.write_bytes(data)
@@ -150,10 +150,10 @@ def test_wrong_or_damaged_snapshot_cannot_render(graph, tmp_path, monkeypatch):
     root = cache(REF)
     assert root.name == "a" * 40
     with pytest.raises(ValueError, match="absent"):
-        worker.link_models(root, tmp_path / "models", fl)
+        worker.link_models(root, tmp_path / "models", Path("diffusion_models") / fl)
     (root / "diffusion_models" / REF).write_bytes(b"x" * len(REF))
     with pytest.raises(ValueError, match="digest mismatch"):
-        worker.link_models(root, tmp_path / "models", REF)
+        worker.link_models(root, tmp_path / "models", Path("diffusion_models") / REF)
 
 
 def test_missing_or_corrupt_assets_are_rejected(graph, tmp_path):
@@ -217,13 +217,13 @@ def test_pinned_mount_checks_inventory_and_lengths_without_rereading_weights(
         pytest.fail("Cold worker read fixed weights twice")
 
     monkeypatch.setattr(hashlib, "file_digest", no_hash)
-    worker.link_models(root, tmp_path / "models", REF)
+    worker.link_models(root, tmp_path / "models", Path("diffusion_models") / REF)
     (root / "diffusion_models" / REF).write_bytes(b"x")
     with pytest.raises(ValueError, match="incomplete"):
-        worker.link_models(root, tmp_path / "other", REF)
+        worker.link_models(root, tmp_path / "other", Path("diffusion_models") / REF)
     inv.write_text("[]")
     with pytest.raises(ValueError, match="inventory"):
-        worker.link_models(root, tmp_path / "other", REF)
+        worker.link_models(root, tmp_path / "other", Path("diffusion_models") / REF)
 
 
 def test_bundle_uses_verified_warm_inputs_and_checks_final_bytes(graph, monkeypatch, tmp_path):
@@ -289,3 +289,171 @@ def test_headless_lora_manager_can_open_the_staged_basename(graph, tmp_path, mon
     monkeypatch.setenv("HF_TOKEN", "test")
     with worker.comfy(tmp_path, cpu=True):
         pass
+
+
+def repair(source, mask=None):
+    """One marked frame. The app supplies the model station values, region, prompt and seed."""
+    template = json.loads(GRAPH.read_text())
+    graph = template["repair"]["graph"]
+    models = template["base"]["41"]["inputs"]
+    graph["1"]["inputs"].update(unet_name=models["unet_name"], weight_dtype=models["weight_dtype"])
+    graph["2"]["inputs"].update(
+        clip_name=models["clip_name"], type=models["clip_type"], device=models["clip_device"]
+    )
+    graph["3"]["inputs"]["vae_name"] = models["video_vae"]
+    graph["10"]["inputs"]["source"] = source
+    graph["20"]["inputs"].update(frame_start=24, frame_end=24)
+    graph["21"]["inputs"]["prompt"] = "Open the hand."
+    graph["30"]["inputs"]["seed"] = 101
+    if mask:
+        graph["11"]["inputs"]["image"] = mask
+    else:
+        del graph["11"], graph["20"]["inputs"]["mask"]
+        graph["30"]["inputs"]["denoise"] = 0.85
+    return graph
+
+
+@pytest.mark.parametrize("operation", ["span", "region", "dialogue", "upscale", "interpolate"])
+def test_post_returns_one_exact_mov_from_the_staged_graph(graph, monkeypatch, operation):
+    # A large parent travels as a pin. The returned MOV can span many pages.
+    parent = b"sample" * (1_800_001 if operation == "region" else 1)
+    movie = digest(parent) + (".mp4" if operation == "region" else ".mov")
+    url = f"https://huggingface.co/datasets/owner/clips/resolve/{'a' * 40}/{movie}"
+    assets = {movie: dict(url=url, bytes=len(parent), sha256=digest(parent))}
+    staged = {movie: parent}
+    model = None
+
+    def inline(content, extension):
+        name = digest(content) + extension
+        staged[name] = content
+        assets[name] = dict(data=base64.b64encode(content).decode(), sha256=digest(content))
+        return name
+
+    if operation in {"region", "span"}:
+        checkpoint = graph["41"]["inputs"]["unet_name"]
+        model = Path("diffusion_models") / checkpoint
+        cache(checkpoint, REF)
+        prompt = repair(movie, inline(b"mask", ".png") if operation == "region" else None)
+    else:
+        settings = {"source": movie}
+        if operation == "dialogue":
+            node = "StudioRepairDialogue"
+            settings.update(audio=inline(b"line", ".wav"), first_frame=24, end_frame=25)
+        elif operation == "upscale":
+            node = "StudioUpscalePlacement"
+            settings["scale"] = 2
+        else:
+            node = "StudioInterpolatePlacement"
+            rife = "rife_v4.26_heavy.safetensors"
+            model = Path("frame_interpolation") / rife
+            cache(rife, folder="frame_interpolation")
+            settings.update(model_name=rife, multiplier=2)
+        prompt = {"71": {"class_type": node, "inputs": settings}}
+
+    def read(request, timeout):
+        assert request.full_url == url
+        return io.BytesIO(parent)
+
+    child = b"child" + parent
+
+    def comfy(root):
+        assert {p.name: p.read_bytes() for p in (root / "input").iterdir()} == staged
+        linked = list((root / "models").rglob("*.safetensors"))
+        assert linked == ([root / "models" / model] if model else [])
+        folder = root / "output/production"
+        folder.mkdir(parents=True)
+        (folder / "child.mov").write_bytes(child)
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    frozen = json.dumps(prompt)
+
+    def api(route, body=None):
+        if route == "/prompt":
+            assert body == {"prompt": json.loads(frozen)}
+            return {"prompt_id": "post"}
+        assert route == "/history/post"
+        item = dict(filename="child.mov", subfolder="production", type="output")
+        return {"post": {"status": {"status_str": "success"}, "outputs": {"71": {"files": [item]}}}}
+
+    monkeypatch.setattr(worker, "urlopen", read)
+    monkeypatch.setattr(worker, "comfy", comfy)
+    monkeypatch.setattr(worker, "api", api)
+    payload = dict(graph=prompt, assets=assets)
+    assert len(json.dumps(payload)) < 9 * 1024 * 1024
+    stream = worker.handler({"input": payload})
+    received = hashlib.sha256()
+    count = (len(child) + worker.CHUNK - 1) // worker.CHUNK
+    for index in range(count):
+        page = next(stream)
+        assert (page["path"], page["chunk"], page["chunks"]) == ("child.mov", index, count)
+        assert len(json.dumps(page)) < 1_000_000
+        received.update(base64.b64decode(page["data"]))
+    assert next(stream) == {
+        "files": [dict(path="child.mov", size=len(child), sha256=digest(child))]
+    }
+    assert received.hexdigest() == digest(child)
+    assert "stats" in next(stream)
+    assert next(stream, None) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda g: g.update(extra={"class_type": "SaveImage", "inputs": {}}),
+        lambda g: g["20"]["inputs"].pop("mask"),
+        lambda g: g["20"]["inputs"].update(frame_end=23),
+        lambda g: g["30"]["inputs"].update(steps=999),
+        lambda g: g["1"]["inputs"].update(unet_name=REF),
+        lambda g: g["71"]["inputs"].update(images=["32", 0]),
+        lambda g: g["11"].update(class_type="LoadImage"),
+        lambda g: g.pop("10"),
+    ],
+)
+def test_worker_refuses_to_change_repair_wiring_or_fixed_controls(change):
+    graph = repair("a" * 64 + ".mov", "b" * 64 + ".png")
+    change(graph)
+    with pytest.raises(ValueError):
+        worker.check_graph(graph, json.loads(GRAPH.read_text()))
+
+
+def test_rejects_wrong_media_stale_pin_and_invalid_dialogue_before_comfy(tmp_path):
+    source, line = digest(b"parent") + ".mov", digest(b"line") + ".wav"
+    args = dict(source=source, audio=line, first_frame=1, end_frame=1)
+    graph = {"71": {"class_type": "StudioRepairDialogue", "inputs": args}}
+    with pytest.raises(ValueError, match="interval"):
+        worker.check_graph(graph, json.loads(GRAPH.read_text()))
+    args.update(end_frame=2, audio="../" + line)
+    with pytest.raises(ValueError, match="audio"):
+        worker.inputs_for(graph)
+    args["audio"] = line
+    with pytest.raises(ValueError, match="exactly"):
+        worker.stage_inputs(graph, {}, tmp_path)
+    assets = {
+        source: dict(sha256=digest(b"parent"), url="https://huggingface.co/a/b/resolve/main/movie"),
+        line: dict(sha256=digest(b"line"), data=base64.b64encode(b"line").decode()),
+    }
+    with pytest.raises(ValueError, match="byte count"):
+        worker.stage_inputs(graph, assets, tmp_path)
+    assets[source]["bytes"] = 6
+    with pytest.raises(ValueError, match="commit"):
+        worker.stage_inputs(graph, assets, tmp_path)
+
+
+@pytest.mark.parametrize("slot,filename", [("images", "take.mov"), ("files", "take.mp4")])
+def test_post_must_deliver_a_production_mov(tmp_path, monkeypatch, slot, filename):
+    graph = {
+        "71": {
+            "class_type": "StudioUpscalePlacement",
+            "inputs": {"source": "f" * 64 + ".mov", "scale": 2},
+        }
+    }
+    (tmp_path / "output").mkdir()
+    (tmp_path / "output" / filename).write_bytes(b"video")
+    item = dict(filename=filename, subfolder="", type="output")
+    result = {"id": {"status": {"status_str": "success"}, "outputs": {"71": {slot: [item]}}}}
+    monkeypatch.setattr(worker, "comfy", lambda _: nullcontext(SimpleNamespace(poll=lambda: None)))
+    monkeypatch.setattr(
+        worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else result
+    )
+    with pytest.raises(RuntimeError):
+        worker.render(graph, tmp_path)

@@ -52,6 +52,12 @@ extension H3VideoVariant {
 }
 
 /// A resolved file is recorded on the take. Never follow a moving Hub branch during rendering.
+/// A pinned repo the worker's read token cannot open. The caller says what had already been
+/// uploaded when this happened; the token check itself never knows.
+struct RenderHubUnreadable: Error {
+    let repo: String
+}
+
 struct RenderHubFile: Codable, Equatable, Sendable {
     let url: String
     let sha256: String
@@ -122,7 +128,12 @@ struct RenderHub {
                 url.append(path: "revision/\(pieces[1])")
             }
             url.append(queryItems: [URLQueryItem(name: "blobs", value: "true")])
-            let info = try await JSONValue(parsing: request(url)).objectValue
+            let info: JSONObject?
+            do {
+                info = try await JSONValue(parsing: request(url)).objectValue
+            } catch is StudioError {
+                throw RenderHubUnreadable(repo: id.id)
+            }
             guard let revision = info?["sha"]?.stringValue, revision.wholeMatch(of: /[a-f0-9]{40}/) != nil,
                   let rows = info?["siblings"]?.arrayValue else {
                 throw StudioError.message("Could not pin the Hub revision for \(id.id).")

@@ -200,7 +200,10 @@ def test_full_mixed_approved_inputs_grouped_without_global_trigger(
     }
 
 
-def test_h3_pair_binds_actual_trained_network_recipe_and_no_assistant(tmp_path, monkeypatch):
+@pytest.mark.parametrize("partition", ["fl2va_pruned", "ref2va_pruned"])
+def test_h3_pair_binds_actual_trained_network_recipe_and_no_assistant(
+    tmp_path, monkeypatch, partition
+):
     monkeypatch.setenv("PODAGENT_WORKSPACE", str(tmp_path))
     calls = {"models": [], "networks": [], "configs": []}
 
@@ -281,7 +284,7 @@ def test_h3_pair_binds_actual_trained_network_recipe_and_no_assistant(tmp_path, 
     (run / "source-run.json").write_text(json.dumps(cfg))
     checkpoint = run / "selected-checkpoint.safetensors"
     checkpoint.write_bytes(weights())
-    model = recipe.model_config(tmp_path)
+    model = recipe.model_config(tmp_path, partition=partition)
     native = {
         "config": {
             "process": [
@@ -336,7 +339,10 @@ def test_h3_pair_binds_actual_trained_network_recipe_and_no_assistant(tmp_path, 
 
     monkeypatch.setattr(generation.runpy, "run_path", offline_rules)
     assert generation.generate(path, "aitoolkit") == 0
-    assert len(calls["models"]) == 1 and calls["download"] == {"training_adapter": None}
+    assert len(calls["models"]) == 1 and calls["download"] == {
+        "training_adapter": None,
+        "partition": partition,
+    }
     assert "assistant_lora_path" not in vars(calls["models"][0]["model_config"])
     assert "lora_path" not in vars(calls["models"][0]["model_config"])
     binding = calls["networks"][0]
