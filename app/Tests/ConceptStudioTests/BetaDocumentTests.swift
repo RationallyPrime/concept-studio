@@ -88,22 +88,44 @@ struct BetaDocumentTests {
         })
     }
 
-    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() {
-        let suite = IsolatedDefaults()
-        defer { suite.remove() }
-        let spy = ReportSpy()
-        let first = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
-        first.launch()
-        first.setSharing(false)
-        first.continueFromSheet()
-        // Simulate an abrupt exit (no quit call) followed by a relaunch and MetricKit crash delivery.
-        let second = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
-        second.launch()
-        let receiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { second.record($0) }
-        receiver.didReceive([BetaGateDiagnosticPayload()])
-        #expect(!second.sharingEnabled)
-        #expect(spy.bodies.isEmpty)
-        #expect(second.recentBodies.isEmpty)
+    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() async throws {
+        // Positive control: the same abrupt exit + crash payload emits reports when sharing is on.
+        let onSuite = IsolatedDefaults()
+        defer { onSuite.remove() }
+        let onSpy = ReportSpy()
+        let firstOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
+        firstOn.launch()
+        firstOn.continueFromSheet()
+        let secondOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
+        secondOn.launch()
+        let onReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { secondOn.record($0) }
+        onReceiver.didReceive([BetaGateDiagnosticPayload()])
+        try #require(await eventually(within: 10) {
+            onSpy.bodies.contains { String(bytes: $0, encoding: .utf8)?.contains("Crash diagnostic") == true }
+        })
+
+        // Sharing off: await diagnostic delivery into `secondOff.record` and confirm zero uploads.
+        let offSuite = IsolatedDefaults()
+        defer { offSuite.remove() }
+        let offSpy = ReportSpy()
+        let firstOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
+        firstOff.launch()
+        firstOff.setSharing(false)
+        firstOff.continueFromSheet()
+        let secondOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
+        secondOff.launch()
+        var delivered = 0
+        let offReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { report in
+            secondOff.record(report)
+            delivered += 1
+        }
+        offReceiver.didReceive([BetaGateDiagnosticPayload()])
+        try #require(await eventually(within: 10) { delivered == 1 })
+        await Task.detached(priority: .utility) {}.value
+        await Task.yield()
+        #expect(!secondOff.sharingEnabled)
+        #expect(offSpy.bodies.isEmpty)
+        #expect(secondOff.recentBodies.isEmpty)
     }
 
     @MainActor private static func containsText(_ needle: String, in root: AnyObject) -> Bool {
