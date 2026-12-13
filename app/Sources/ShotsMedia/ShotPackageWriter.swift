@@ -121,6 +121,7 @@ import PrevisCore
                 (Bundle.main
                     .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build"),
             shot: ShotRef(id: shot.id, name: shot.name, sceneID: scene.id, sceneRevision: scene.revision),
+            renderModel: shot.renderModel,
             frameRate: FrameGrid.fps,
             frameCount: frames.count,
             canvas: shot.canvas,

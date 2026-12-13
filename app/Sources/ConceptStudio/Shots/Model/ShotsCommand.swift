@@ -10,6 +10,7 @@ enum ShotsCommand: Codable, Sendable, Equatable {
     case renameShot(ShotID, name: String)
     case moveShot(ShotID, by: Int)
     case deleteShot(ShotID)
+    case setRenderModel(ShotID, ShotRenderModel)
     case setFrameCount(ShotID, Int)
     case setEditFrameCount(ShotID, Int?)
     case setCanvas(ShotID, ShotCanvas)

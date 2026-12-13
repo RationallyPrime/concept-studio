@@ -205,26 +205,35 @@ struct ShotPlan: Codable, Equatable {
         try .bundled()
     }
 
-    static func frameCount(seconds: Double) -> Int {
-        guard seconds.isFinite else { return FrameGrid.defaultFrameCount }
-        return FrameGrid.snap(FrameGrid.frame(atTime: min(60, max(0, seconds))) + 1)
+    static func frameCount(seconds: Double, model: ShotRenderModel = .h3) -> Int {
+        guard seconds.isFinite else { return model.snap(FrameGrid.defaultFrameCount) }
+        return model.snap(FrameGrid.frame(atTime: min(60, max(0, seconds))) + 1)
     }
 
     func duration(for shot: Shot) -> Double {
         if let requestedSeconds,
-           Self.frameCount(seconds: requestedSeconds) == shot.frameCount { return requestedSeconds }
+           Self.frameCount(seconds: requestedSeconds, model: shot.model) == shot.frameCount { return requestedSeconds }
+        if shot.model == .ltx25 { return shot.duration }
         if shot.frameCount == Self.frameCount(seconds: ShotRecipe.clipLimit) { return ShotRecipe.clipLimit }
         if shot.frameCount == Self.frameCount(seconds: 60) { return 60 }
         return shot.duration
     }
 
     func recipe(for shot: Shot) -> ShotRecipe {
-        duration(for: shot) <= ShotRecipe.clipLimit ? .clip : .longTake
+        shot.model == .ltx25 || duration(for: shot) <= ShotRecipe.clipLimit ? .clip : .longTake
     }
 
     static let durationError = "Set Duration to more than 0 and at most 60 seconds."
 
+    static func durationError(for shot: Shot) -> String {
+        shot.model == .ltx25
+            ? "LTX-2.5 supports Clips up to 257 frames. Shorten the shot or switch to H3 for a Long take."
+            : durationError
+    }
+
     func hasValidDuration(for shot: Shot) -> Bool {
+        if shot
+            .model == .ltx25 { return shot.model.isValid(shot.frameCount) && shot.frameCount <= shot.model.maxFrames }
         let seconds = duration(for: shot)
         return seconds > 0 && seconds <= 60 && FrameGrid.isValid(shot.frameCount)
             && shot.frameCount <= Self.frameCount(seconds: 60)

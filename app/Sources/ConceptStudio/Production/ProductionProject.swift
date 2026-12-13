@@ -50,6 +50,7 @@ struct ProductionProject: Identifiable {
         let projectID: UUID
         var name: String
         var assets: [ProductionAsset] = []
+        var defaultRenderModel: ShotRenderModel?
     }
 
     let directory: URL
@@ -107,6 +108,17 @@ struct ProductionProject: Identifiable {
         return project
     }
 
+    var defaultRenderModel: ShotRenderModel {
+        record.defaultRenderModel ?? .h3
+    }
+
+    mutating func saveDefaultRenderModel(_ model: ShotRenderModel) throws {
+        var updated = record
+        updated.defaultRenderModel = model == .h3 ? nil : model
+        try AtomicFile.write(JSONEncoder().encode(updated), to: ProjectFolderKind.production.recordURL(in: directory))
+        record = updated
+    }
+
     mutating func saveAssets(_ assets: [ProductionAsset]) throws {
         var updated = record
         updated.assets = assets
@@ -154,6 +166,7 @@ struct ProductionProject: Identifiable {
             shotID: UUID().uuidString, cameraMarkID: UUID().uuidString
         )
         scene.shots[0].canvas = .portrait9x16
+        scene.shots[0].setRenderModel(defaultRenderModel)
         let files = FileManager.default
         let staging = scenesDirectory.appendingPathComponent(".\(scene.id)", isDirectory: true)
         try files.createDirectory(at: staging, withIntermediateDirectories: true)

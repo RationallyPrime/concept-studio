@@ -21,8 +21,9 @@ public enum PackageValidator {
             ]
         }
         var problems: [String] = []
-        if !FrameGrid.isValid(manifest.frameCount) {
-            problems.append("The frame count \(manifest.frameCount) is off the 17k + 5 grid.")
+        let model = manifest.renderModel ?? .h3
+        if !model.isValid(manifest.frameCount) {
+            problems.append("The frame count \(manifest.frameCount) is off the \(model.title) grid.")
         }
         let repeated = Dictionary(grouping: manifest.files.map(\.path)) { $0 }.filter { $0.value.count > 1 }.keys
         problems += repeated.sorted().map { "\($0) is listed more than once." }

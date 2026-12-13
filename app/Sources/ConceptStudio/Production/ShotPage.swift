@@ -59,7 +59,7 @@ struct ShotPage: View {
         }
         if let draft {
             if !draft.hasValidDuration(for: shot) {
-                reasons.append(ShotPlan.durationError)
+                reasons.append(ShotPlan.durationError(for: shot))
             }
             reasons += project.routeIssues(
                 scene: scene,
@@ -178,7 +178,7 @@ struct ShotPage: View {
     private func followHistory() {
         guard var updated = draft, !store.isReadOnly,
               let restored = store.document.scenes.first(where: { $0.id == scene.id })?.shots
-                  .first(where: { $0.id == shot.id }),
+              .first(where: { $0.id == shot.id }),
               updated.followHistory(to: restored) else { return }
         save(updated)
     }

@@ -226,6 +226,24 @@ public struct Shot: Codable, Sendable, Equatable, Identifiable {
     public var id: ShotID
     public var name: String
     public var frameCount: Int // on the grid
+    /// A missing model denotes an H3 shot. The production default only applies at creation.
+    public var renderModel: ShotRenderModel?
+    public var model: ShotRenderModel {
+        renderModel ?? .h3
+    }
+
+    public mutating func setRenderModel(_ choice: ShotRenderModel) {
+        renderModel = choice == .h3 ? nil : choice
+        resize(frames: frameCount)
+    }
+
+    public mutating func resize(frames: Int) {
+        frameCount = model.snap(frames)
+        let last = frameCount - 1
+        guideFrames.removeAll { $0 <= 0 || $0 >= last }
+        if let editFrameCount, editFrameCount >= frameCount { self.editFrameCount = nil }
+    }
+
     public var canvas: ShotCanvas
     public var blockingTakeID: TakeID
     public var camera: ShotCamera
