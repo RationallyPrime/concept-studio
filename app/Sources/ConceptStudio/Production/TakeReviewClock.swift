@@ -63,17 +63,23 @@ enum TakeReviewMode: String, CaseIterable {
 final class TakeReviewClock {
     struct Reel {
         let id: UUID
-        let url: URL
+        @MainActor var url: URL? {
+            (player.currentItem?.asset as? AVURLAsset)?.url
+        }
+
         let timing: TakeReviewTiming
         let player: AVPlayer
         let audioTracks: Int
 
         init(id: UUID, url: URL, timing: TakeReviewTiming, audioTracks: Int = 0) {
+            self.init(id: id, item: AVPlayerItem(url: url), timing: timing, audioTracks: audioTracks)
+        }
+
+        init(id: UUID, item: AVPlayerItem, timing: TakeReviewTiming, audioTracks: Int) {
             self.id = id
-            self.url = url
             self.timing = timing
             self.audioTracks = audioTracks
-            player = AVPlayer(url: url)
+            player = AVPlayer(playerItem: item)
             player.automaticallyWaitsToMinimizeStalling = false
             player.isMuted = true
             player.actionAtItemEnd = .pause
@@ -98,7 +104,8 @@ final class TakeReviewClock {
 
     struct AudioTrack: Hashable {
         let reel: UUID
-        let index: Int
+        /// Only cut comparisons play every stream together. Ordinary take review selects one.
+        let index: Int?
     }
 
     private(set) var audible: AudioTrack?
@@ -146,12 +153,19 @@ final class TakeReviewClock {
         }
         guard let track, let reel = reels.first(where: { $0.id == track.reel }) else { return }
         let streams = (reel.player.currentItem?.tracks ?? []).filter { $0.assetTrack?.mediaType == .audio }
+        guard let selection = track.index else {
+            for stream in streams {
+                stream.isEnabled = true
+            }
+            reel.player.isMuted = reel.audioTracks == 0
+            return
+        }
         for (index, stream) in streams.enumerated() {
-            stream.isEnabled = index == track.index
+            stream.isEnabled = index == selection
         }
         // The item may still be loading. toggle() reapplies the selection after awaiting its initial seek.
-        let singleStream = reel.audioTracks == 1 && track.index == 0
-        reel.player.isMuted = !singleStream && !streams.indices.contains(track.index)
+        let singleStream = reel.audioTracks == 1 && selection == 0
+        reel.player.isMuted = !singleStream && !streams.indices.contains(selection)
     }
 
     func markIn(at target: Int) {
