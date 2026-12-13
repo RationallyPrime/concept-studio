@@ -131,7 +131,8 @@ def blind(exam: dict[str, Any], seed: int) -> tuple[dict[str, Any], dict[str, An
     # Position-based take names recur in other exams. Bind every copied code to this
     # exact plan and shuffle without disclosing a name or which side has the adapter.
     prefix = hashlib.sha256(shuffle.encode()).hexdigest()[:12]
-    codes = [f"{prefix}-{n:04d}" for n in rng.sample(range(10000), 2 * len(pairs))]
+    codes = [f"{prefix}-{n:04d}" for n in range(2 * len(pairs))]
+    rng.shuffle(codes)
     sheet, key = [], {}
     for number, (transfer, run_seed) in enumerate(pairs, start=1):
         takes = [take for take in transfer["takes"] if take["seed"] == run_seed]

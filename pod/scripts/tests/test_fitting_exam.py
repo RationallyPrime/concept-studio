@@ -246,3 +246,18 @@ def test_target_flag_must_be_boolean():
     row = {"code": sheet["pairs"][0]["left"], "has_target": "false", "checks": {"motion": True}}
     with pytest.raises(ValueError, match="has_target"):
         exam_tool.tally(exam, key, {"takes": [row]})
+
+
+def test_every_take_gets_a_unique_code_when_there_are_more_than_ten_thousand():
+    exam = exam_tool.plan(
+        {
+            "kind": "room",
+            "people": [f"person-{i}" for i in range(101)],
+            "things": [f"room-{i}" for i in range(50)],
+            "poses": ["standing"],
+            "seeds": [1],
+        }
+    )
+    sheet, key = exam_tool.blind(exam, seed=5)
+    codes = [pair[side] for pair in sheet["pairs"] for side in ("left", "right")]
+    assert len(set(codes)) == len(codes) == len(key["codes"]) == 10100
