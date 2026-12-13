@@ -297,7 +297,11 @@ P1 (shell, production folders, Cast & World) merged 2026-12-05; P2 (one Compute)
 
 ### Implementation snapshot
 
-Nothing is built. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md): telemetry (B2), Sparkle (B1), terms and notices (B3), guard checks for the GPU session (B4), and the next step towards a second render model (B5).
+Updated 2026-12-13: telemetry (B2), Sparkle updates behind the Developer ID build flag (B1), and
+terms, privacy notice, H3 licence notices and non-guarantee spending disclaimers (B3) are
+implemented on `main` (receipts in [APP-STATUS](../app/docs/APP-STATUS.md)). Live two-build
+notarised Sparkle upgrade testing, B4 live Secure Cloud guard checks, and the second render model
+(LTX-2.5, B5) remain open. The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md).
 
 This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
 

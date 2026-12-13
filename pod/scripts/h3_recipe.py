@@ -43,6 +43,39 @@ ASSETS = {
     if key.startswith("asset.")
 }
 ADAPTERS = {name: field_policy()[f"training_adapter.{name}"][0] for name in ADAPTER_SOURCES}
+# Paired reference training runs on the Ref2VA transformer from the same pinned revision. Every
+# other asset is shared, and a run downloads only the transformer it trains.
+REFERENCE_ARCH = "minimax_h3_ref2va"
+REFERENCE_PARTITION = "ref2va_pruned"
+REFERENCE_DIT = "diffusion_models/minimax_h3_ref2va_pruned_bf16.safetensors"
+
+
+def assets_for(partition: str) -> dict[str, str]:
+    if partition == "fl2va_pruned":
+        return ASSETS
+    if partition != REFERENCE_PARTITION:
+        raise ValueError(f"H3 training supports fl2va_pruned and {REFERENCE_PARTITION}")
+    shared = {key: file for key, file in ASSETS.items() if not key.startswith("dit_")}
+    return {f"dit_{REFERENCE_PARTITION}_path": REFERENCE_DIT, **shared}
+
+
+def reference_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """The quality recipe moved onto the Ref2VA model for a paired reference dataset."""
+    model = settings["model"]
+    if model.get("arch") not in ("minimax_h3", REFERENCE_ARCH) or model.get("model_kwargs", {}).get(
+        "partition", "fl2va_pruned"
+    ) not in ("fl2va_pruned", REFERENCE_PARTITION):
+        raise ValueError("Paired reference training runs only on the pruned H3 Ref2VA model")
+    return {
+        **settings,
+        "model": {
+            **model,
+            "arch": REFERENCE_ARCH,
+            # The pinned training adapters were made for the first-frame model.
+            "use_training_adapter": False,
+            "model_kwargs": {**model.get("model_kwargs", {}), "partition": REFERENCE_PARTITION},
+        },
+    }
 
 
 def adapter_default(*, video: bool) -> str:
@@ -265,18 +298,20 @@ def read_initialization(folder: Path, value: dict[str, str], rank: int) -> dict[
     return recipe
 
 
-def model_config(workspace: Path, *, training_adapter: str | None = None) -> dict[str, Any]:
+def model_config(
+    workspace: Path, *, training_adapter: str | None = None, partition: str = "fl2va_pruned"
+) -> dict[str, Any]:
     root = workspace / "models/h3-bf16-quality"
     config = {
         "name_or_path": MODEL,
-        "arch": "minimax_h3",
+        "arch": REFERENCE_ARCH if partition == REFERENCE_PARTITION else "minimax_h3",
         "quantize": False,
         "quantize_te": False,
         "low_vram": False,
         "te_name_or_path": str(root / ASSETS["text_encoder_path"]),
         "model_kwargs": {
-            "partition": "fl2va_pruned",
-            **{key: str(root / file) for key, file in ASSETS.items()},
+            "partition": partition,
+            **{key: str(root / file) for key, file in assets_for(partition).items()},
         },
     }
     if training_adapter:
@@ -342,12 +377,14 @@ def quality_settings(*, video: bool = False) -> dict[str, Any]:
     }
 
 
-def download_assets(workspace: Path, *, training_adapter: str | None = None) -> None:
+def download_assets(
+    workspace: Path, *, training_adapter: str | None = None, partition: str = "fl2va_pruned"
+) -> None:
     # Pinned controlled destinations. No old pod path or client-supplied download location.
     from huggingface_hub import hf_hub_download
 
     root = workspace / "models/h3-bf16-quality"
-    for filename in ASSETS.values():
+    for filename in assets_for(partition).values():
         hf_hub_download(
             repo_id=MODEL,
             filename=filename,

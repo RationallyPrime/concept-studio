@@ -23,6 +23,9 @@ actor ShotPromptModelStub: ModelClient {
     ) async throws -> ModelReply {
         #expect(instructions.contains("integrated_multimodal_description:"))
         #expect(instructions.contains("Repeat the previous beat's closing sentence word for word"))
+        #expect(instructions.contains("Let the references establish appearance"))
+        #expect(instructions.contains("emit only the corresponding native labels"))
+        #expect(instructions.contains("Name the place by its label"))
         #expect(output.name == "ShotPrompts")
         if case let .text(text) = messages.first?.content.first { scene = text }
         if wait > .zero { try await Task.sleep(for: wait) }

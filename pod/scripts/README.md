@@ -276,6 +276,27 @@ cannot promise `finally` execution. Every pair must exist before `state: complet
 This source path has offline/fake-runtime checks only; see POD-STATUS for the separate image,
 hosted H3 training/Resume/generation and capacity acceptance gaps.
 
+## Paired reference datasets (H3 Ref2VA)
+
+A dataset folder that holds `pairs.json` trains each target picture against its own ordered
+reference pictures on the pruned Ref2VA model, at batch size 1:
+
+```json
+{
+  "version": 1,
+  "roles": ["character", "outfit"],
+  "pairs": [
+    {"target": "answers/a.jpg", "character": "people/a.jpg", "outfit": "catalogue/suit.png"}
+  ]
+}
+```
+
+`roles` is the picture order the model sees (`<Picture 1>`, `<Picture 2>`, up to three). Only
+targets need a caption. Every picture in the folder must be listed; a missing file, a picture in
+two roles, a target that is also a reference, or an unlisted picture stops the run before the
+model loads. `h3-inputs.json` in the run folder records each target with its references for
+inspection. Caption text is not yet derived from the roles.
+
 ## The fitting-room exam (`fitting_exam.py`)
 
 Plans and tallies a blind comparison of takes rendered with a reference adapter off and on. It

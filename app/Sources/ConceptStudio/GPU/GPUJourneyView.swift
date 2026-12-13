@@ -69,7 +69,7 @@ struct GPUJourneyView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { if workspace.offers.isEmpty { await workspace.refreshOffers() } }
+        .task { if workspace.hasProvider, workspace.offers.isEmpty { await workspace.refreshOffers() } }
         .confirmationDialog("Stop the running GPU and start this kept GPU?", isPresented: Binding(
             get: { keptToStart != nil }, set: { if !$0 { keptToStart = nil } }
         )) {
