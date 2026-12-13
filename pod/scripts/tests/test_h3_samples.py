@@ -94,3 +94,26 @@ def test_h3_rejects_boolean_negative_prompt_before_launch(tmp_path, monkeypatch)
             sample_every=1,
             extra={"sample": {"neg": False}},
         )
+
+
+def test_overrides_can_enable_samples_independently_of_the_app_switch(tmp_path, monkeypatch):
+    native = process(
+        tmp_path,
+        monkeypatch,
+        sample_prompts=PROMPTS,
+        sample_every=0,
+        extra={"train": {"disable_sampling": False}},
+    )
+    assert native["sample"]["neg"] == ""
+
+
+@pytest.mark.parametrize("value", [False, None])
+def test_h3_rejects_non_text_per_picture_overrides(tmp_path, monkeypatch, value):
+    with pytest.raises(wrapper.ConfigError, match="neg must be text"):
+        process(
+            tmp_path,
+            monkeypatch,
+            sample_prompts=PROMPTS,
+            sample_every=1,
+            extra={"sample": {"samples": [{"prompt": "portrait", "neg": value}]}},
+        )
