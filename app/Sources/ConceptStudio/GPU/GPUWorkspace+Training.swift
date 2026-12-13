@@ -356,14 +356,18 @@ extension GPUWorkspace {
         return product.overflow ? Int.max : product.partialValue
     }
 
+    func checkpointInterval(steps: Int) -> Int {
+        let checkpoints = effectiveModelRow.recipe.checkpoints
+        return checkpoints.editable ? checkpointEvery : min(checkpoints.every, steps)
+    }
+
     func trainingParams(
         dataset: String, inputFacts: (profile: String, triggers: String, video: Bool), items: Int? = nil
     ) -> JSONObject {
         let words = inputFacts.triggers.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
         let row = effectiveModelRow
         let totalSteps = trainerSteps(items: items ?? datasetItemCount)
-        let saveInterval = row.recipe.checkpoints.editable
-            ? checkpointEvery : min(row.recipe.checkpoints.every, totalSteps)
+        let saveInterval = checkpointInterval(steps: totalSteps)
         var params: JSONObject = [
             "run_id": .string(dataset),
             "dataset": .object(["path": .string("/workspace/datasets/\(dataset)")]),
@@ -374,14 +378,14 @@ extension GPUWorkspace {
             "resolution": trainingResolutions.count > 1
                 ? .array(trainingResolutions.map(JSONValue.int)) : .int(resolution),
             "seed": .int(seed),
-            "save_every": .int(saveInterval), "sample_every": .int(samplesEnabled ? saveInterval : 0),
+            "save_every": .int(saveInterval), "sample_every": .int(drawsSamples ? saveInterval : 0),
         ]
         if effectiveAugmentation != .none {
             params["augmentation"] = .string(effectiveAugmentation.rawValue)
         }
         if isH3Training { params["train_audio"] = .bool(trainAudio) }
-        if samplesEnabled {
-            params["sample_prompts"] = .array([.string(words.joined(separator: " "))])
+        if drawsSamples {
+            params["sample_prompts"] = .array(SampleGridPlan.prompts(triggers: words).map(JSONValue.string))
         }
         for setting in trainerSettingOverrides.pairs {
             params[setting.key] = setting.value

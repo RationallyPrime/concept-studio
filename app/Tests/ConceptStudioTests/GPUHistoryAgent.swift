@@ -134,6 +134,53 @@ actor HistoryAgent: PodAgent {
         []
     }
 
+    var grid: SampleGrid?
+    var keepFails = false
+    private(set) var keptCheckpoints: [String] = []
+
+    func show(_ grid: SampleGrid, refusingKeep: Bool = false) {
+        self.grid = grid
+        keepFails = refusingKeep
+    }
+
+    func withholdGrid() {
+        grid = nil
+    }
+
+    func sampleGrid(runID _: String) throws -> SampleGrid {
+        guard let grid else { throw StudioError.message("no grid") }
+        return grid
+    }
+
+    private var pauseCheckpoint = false
+    private var keepStarted: CheckedContinuation<Void, Never>?
+    private var keepRelease: CheckedContinuation<Void, Never>?
+
+    func pauseKeep() {
+        pauseCheckpoint = true
+    }
+
+    func waitForKeep() async {
+        if keepRelease == nil { await withCheckedContinuation { keepStarted = $0 } }
+    }
+
+    func releaseKeep() {
+        keepRelease?.resume()
+        keepRelease = nil
+    }
+
+    func keepCheckpoint(runID _: String, path: String) async throws -> String {
+        if pauseCheckpoint {
+            pauseCheckpoint = false
+            keepStarted?.resume()
+            keepStarted = nil
+            await withCheckedContinuation { keepRelease = $0 }
+        }
+        if keepFails { throw StudioError.message("That checkpoint is no longer on this cloud GPU.") }
+        keptCheckpoints.append(path)
+        return "_kept/" + (path as NSString).lastPathComponent
+    }
+
     func runFiles(runID: String) -> [RunFile] {
         listedRunIDs.append(runID)
         return files
