@@ -16,6 +16,9 @@ struct ComputePresentation {
     static let spendingNotice =
         "Spending and idle limits are conveniences, and RunPod's console is the record of what is running."
 
+    static let serverlessExtras = "Worker startup, idle time before shutdown and container storage cost extra."
+    static let refPackBilling = "RunPod Serverless charges for RefPack processing. " + serverlessExtras
+
     var state: State
     var detail: String
     var gpuName: String?
@@ -100,7 +103,7 @@ extension ComputeService {
         if let first = waiting.first {
             return .init(state: .queued, detail: "\(first.title) · \(first.originName) · \(waiting.count) waiting")
         }
-        return .init(state: .none, detail: "nothing is billing")
+        return .init(state: .none, detail: "serverless billed separately")
     }
 
     var unlistedRecovery: [RecoveredLease] {
