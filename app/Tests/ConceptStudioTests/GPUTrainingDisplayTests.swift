@@ -38,6 +38,82 @@ struct GPUTrainingDisplayTests {
         #expect(gpu.curveDisplay == .available)
     }
 
+    private let limitedDownload = """
+    [launch_aitoolkit] wrote /workspace/runs/fixture-run/config.yaml
+    Traceback (most recent call last):
+      File "launch_aitoolkit.py", line 1, in minimax_h3_prelaunch
+      File "file_download.py", line 1, in hf_hub_download
+    ConnectionError: Rate limited: Request error: HTTP status client error (429 Too Many Requests), private-details
+    """
+
+    @Test(arguments: [true, false])
+    func failedModelDownloadExplainsTheLimitWithoutRetrying(authenticated: Bool) async throws {
+        let (defaults, suite) = try temporaryPreferences()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gpu = workspace(defaults)
+        let agent = HistoryAgent()
+        gpu.hubToken = authenticated ? "fixture" : ""
+        gpu.pod = RentedPod(id: "fixture", status: "RUNNING", cost: 0, gpu: .init(count: 1))
+        gpu.runID = "fixture-run"
+        gpu.logs = limitedDownload
+        gpu.result = TrainingResult(
+            runID: gpu.runID, outputRepo: "", destination: .download, volumeID: gpu.currentVolumeID, state: .training
+        )
+        #expect(gpu.hubDownloadIssue == nil)
+        try await gpu.settleResult(agent, services: [
+            AgentService(name: "trainer-aitoolkit", state: "failed", groupAlive: false, runID: gpu.runID),
+        ])
+        let issue = try #require(gpu.hubDownloadIssue)
+        #expect(gpu.message == issue && gpu.result?.state == .failed)
+        #expect(issue.contains("Hugging Face") && issue.contains("429") && issue.contains("Try again later"))
+        #expect(issue.contains("Secure Cloud GPU") == !authenticated)
+        #expect(issue.contains("GPU time is billed") && !issue.contains("private-details"))
+        let stored = try JSONEncoder().encode(gpu.result)
+        #expect(stored.range(of: Data("private-details".utf8)) == nil)
+        #expect(await agent.starts.isEmpty)
+        gpu.serviceInventory = [AgentService(name: "generate-aitoolkit", state: "running", groupAlive: true)]
+        #expect(gpu.hubDownloadIssue?.localizedCaseInsensitiveContains("stop") != true)
+        gpu.pod = RentedPod(id: "fixture", status: "EXITED", cost: 0, gpu: .init(count: 1))
+        #expect(gpu.hubDownloadIssue?.localizedCaseInsensitiveContains("stop") != true)
+    }
+
+    @Test func unrelatedLimitsAndEarlierRunsDoNotExplainTheCurrentFailure() throws {
+        let (defaults, suite) = try temporaryPreferences()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let gpu = workspace(defaults)
+        gpu.runID = "fixture-run"
+        gpu.result = TrainingResult(
+            runID: gpu.runID, outputRepo: "", destination: .download, volumeID: gpu.currentVolumeID, state: .failed
+        )
+        for log in [
+            limitedDownload.replacingOccurrences(of: "fixture-run", with: "previous-run"),
+            limitedDownload.replacingOccurrences(of: "hf_hub_download", with: "upload"),
+            limitedDownload.replacingOccurrences(of: "minimax_h3_prelaunch", with: "push_on_finish"),
+            limitedDownload.replacingOccurrences(of: "429 Too Many Requests", with: "403 Forbidden"),
+            limitedDownload + "\nRuntimeError: another cause",
+            limitedDownload + "\n[launch_aitoolkit] wrote /workspace/runs/fixture-run/config.yaml\n"
+                + "ConnectionError: Rate limited: 429 Too Many Requests",
+        ] {
+            gpu.logs = log
+            #expect(gpu.hubDownloadIssue == nil)
+        }
+        gpu.logs = limitedDownload
+        try #require(gpu.hubDownloadIssue != nil)
+        gpu.points = [.init(step: 1, loss: 0.1)]
+        #expect(gpu.hubDownloadIssue == nil)
+        gpu.points = []
+        gpu.runHistory = [TrainingRun(
+            runID: "older", trainer: "aitoolkit", datasetRepo: "", datasetContainsVideo: false,
+            paramsJSON: JSONValue.object([:]).pythonDumpsData(), volumeID: gpu.currentVolumeID,
+            startedAt: Date(), updatedAt: Date(), result: nil, podSpendAtStart: 0
+        )]
+        gpu.selectedHistoryRunID = "older"
+        #expect(gpu.hubDownloadIssue == nil)
+        gpu.selectedHistoryRunID = ""
+        gpu.runID = "other-run"
+        #expect(gpu.hubDownloadIssue == nil)
+    }
+
     @Test func computerRunningDoesNotClaimThatTrainingHasStartedOrContinuesAfterStop() throws {
         let (defaults, suite) = try temporaryPreferences()
         defer { defaults.removePersistentDomain(forName: suite) }
