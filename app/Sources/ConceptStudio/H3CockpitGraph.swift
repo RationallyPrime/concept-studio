@@ -89,9 +89,7 @@ struct H3CockpitGraph: Sendable {
     private static let seedInput = H3CockpitFieldAddress(node: "15", input: "seed")
 
     private struct Template: Sendable {
-        let base: JSONObject
-        let optional: JSONObject
-        let choices: JSONObject
+        let base, optional, choices, repair: JSONObject
     }
 
     private static let resource = Result<Template, any Error> {
@@ -99,10 +97,11 @@ struct H3CockpitGraph: Sendable {
               let document = try JSONValue(parsing: Data(contentsOf: url)).objectValue,
               let base = document["base"]?.objectValue,
               let optional = document["optional"]?.objectValue,
-              let choices = document["choices"]?.objectValue else {
+              let choices = document["choices"]?.objectValue,
+              let repair = document["repair"]?.objectValue else {
             throw StudioError.message("The fixed Cockpit workflow is missing from the app bundle.")
         }
-        return Template(base: base, optional: optional, choices: choices)
+        return Template(base: base, optional: optional, choices: choices, repair: repair)
     }
 
     static var stationNodeClasses: [String: String] {
@@ -125,14 +124,13 @@ struct H3CockpitGraph: Sendable {
     private let optional: JSONObject
     private let template: Template
 
+    var repairTemplate: JSONObject {
+        template.repair
+    }
+
     static func bundled() throws -> Self {
-        let template = try resource.get()
-        return try Self(
-            graph: template.base,
-            optional: template.optional,
-            branches: defaultBranches,
-            template: template
-        )
+        let graph = try resource.get()
+        return try Self(graph: graph.base, optional: graph.optional, branches: defaultBranches, template: graph)
     }
 
     static func load(from url: URL = fileURL) throws -> Self {

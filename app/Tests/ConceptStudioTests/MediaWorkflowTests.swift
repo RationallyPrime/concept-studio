@@ -9,14 +9,12 @@ import Testing
 import UniformTypeIdentifiers
 
 enum MediaFixtures {
-    /// macOS 26 virtualized CI runners (`VCPHEVC`) deadlock when multiple test threads finalize
-    /// `UTType.heic` `CGImageDestination`s concurrently; serialize HEIC writes process-wide.
-    private static let heicEncodeLock = NSLock()
-
-    static func finalizeDestination(_ destination: CGImageDestination, type: UTType) -> Bool {
-        guard type == .heic else { return CGImageDestinationFinalize(destination) }
-        return heicEncodeLock.withLock { CGImageDestinationFinalize(destination) }
-    }
+    /// The HEIC encoder can hang even on a single write on virtualized Macs. Exercise real decoding
+    /// with synthetic inputs generated once by Fixtures/HEIC/regenerate.swift.
+    private static let heicFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().appending(path: "Fixtures/HEIC")
+    static let datedHEIC = heicFolder.appendingPathComponent("dated.heic")
+    static let rotatedHEIC = heicFolder.appendingPathComponent("rotated.heic")
 
     static func image(width: Int = 80, height: Int = 60) throws -> CGImage {
         let context = try #require(CGContext(
@@ -32,7 +30,7 @@ enum MediaFixtures {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
-        #expect(finalizeDestination(destination, type: type))
+        #expect(CGImageDestinationFinalize(destination))
         return data as Data
     }
 
@@ -130,7 +128,11 @@ struct MediaWorkflowTests {
         let directory = temporaryTestDirectory("format-import")
         defer { try? FileManager.default.removeItem(at: directory) }
         var project = try StudioProject.create(at: directory)
-        let data = try MediaFixtures.encoded(MediaFixtures.image(), type: type)
+        let data = try type == .heic
+            ? Data(contentsOf: MediaFixtures.datedHEIC)
+            : MediaFixtures.encoded(MediaFixtures.image(), type: .tiff)
+        let original = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+        #expect(CGImageSourceGetType(original) as String? == type.identifier)
         let id = try project.importData(data, name: "portrait." + #require(type.preferredFilenameExtension))
         #expect(id == "portrait.png")
         let source = try LocalFolderSource(directory: project.imagesDirectory)

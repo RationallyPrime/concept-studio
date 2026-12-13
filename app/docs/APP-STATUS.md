@@ -6,12 +6,25 @@ The [Qwen-Image-2.1 run](#end-to-end-run-through-the-app-2026-10-14) trained for
 in 1 h 19 min at US$3.99 of GPU cost**. The signed, notarised app handled the full workflow,
 including regularisation, REPA, private publication and automatic idle stop.
 
-Updated 2026-11-30 (`v0.6.0`). The shared model table lists **25 models and 26 model/trainer
+Updated 2026-12-13 (`v0.9`). The shared model table lists **26 models and 27 model/trainer
 pairings**, including **seven verified recipes**. Krea 2 offers musubi-tuner and an unverified AI
 Toolkit pairing; the other unverified models remain under Advanced user. The default GPU images
 include SeedVR2 restoration and report the services each image can run.
-[Get started](RUNNING.md), explore [captioning](CORE-STATUS.md) and
-[GPU services](../../pod/docs/POD-STATUS.md), or see [published images](../../pod/images/README.md).
+[Get started](RUNNING.md), explore [captioning](CORE-STATUS.md),
+[GPU services](../../pod/docs/POD-STATUS.md) and [serverless rendering](SERVERLESS-RENDER.md),
+or see [published images](../../pod/images/README.md).
+
+## Distribution & beta readiness snapshot (2026-12-13)
+
+- **Shipped on `main`:** Developer ID Sparkle updater plumbing behind `--with-sparkle` (B1),
+  direct OTLP/HTTP usage and crash reporting behind the first-launch sheet (B2), offline terms,
+  privacy notice, H3 licence notices and non-guarantee spending disclaimers (B3), serverless
+  RefPack builds with Mac-side media preparation, and one-take serverless H3 rendering with
+  pinned Hub RefPack reuse ([SERVERLESS-RENDER.md](SERVERLESS-RENDER.md)).
+- **Still awaiting live / signed acceptance:** two notarised Developer ID builds for live Sparkle
+  upgrade testing (the latest GitHub Release `v0.7.0` predates `appcast.xml`), B4 live Secure
+  Cloud spending/idle guard checks, a live non-owner clean-account walkthrough, and the second
+  render model (`LTX-2.5`, B5).
 
 ## Private beta B1 — Developer ID updates (2026-12-09)
 

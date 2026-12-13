@@ -62,9 +62,8 @@ struct StudioProjectTests {
             try? FileManager.default.removeItem(at: directory)
         }
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        let encoded = try MediaFixtures.encoded(MediaFixtures.image(), type: .heic)
         let heic = source.appendingPathComponent("Portrait.HEIC")
-        try encoded.write(to: heic)
+        try FileManager.default.copyItem(at: MediaFixtures.datedHEIC, to: heic)
         let image = source.appendingPathComponent("Second.png")
         try MediaEditor.png(MediaFixtures.image()).write(to: image)
         let sourceSink = try SidecarSink(directory: source)
