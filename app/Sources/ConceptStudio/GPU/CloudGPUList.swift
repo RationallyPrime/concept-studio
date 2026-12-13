@@ -13,7 +13,8 @@ struct CloudGPUList: View {
                 VStack(alignment: .leading, spacing: 8) { filters }
             }
             Text("Community Cloud GPUs run on independent hosts, so ConceptStudio keeps your Hugging Face credentials "
-                + "off them and saves the trained model to your Mac instead of publishing it.")
+                + "off them and saves the trained model to your Mac instead of publishing it. Automatic spending and "
+                + "idle stops on Community Cloud only work while ConceptStudio is open and online.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             list

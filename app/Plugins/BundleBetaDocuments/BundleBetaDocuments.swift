@@ -7,7 +7,7 @@ import PackagePlugin
 struct BundleBetaDocuments: BuildToolPlugin {
     func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] {
         let root = context.package.directoryURL.deletingLastPathComponent()
-        return ["TERMS.md", "PRIVACY.md", "LICENSE"].map { name in
+        return ["TERMS.md", "PRIVACY.md", "LICENSE", "THIRD-PARTY-LICENSES.md"].map { name in
             let source = root.appending(path: name)
             let output = context.pluginWorkDirectoryURL.appending(path: name)
             return .buildCommand(

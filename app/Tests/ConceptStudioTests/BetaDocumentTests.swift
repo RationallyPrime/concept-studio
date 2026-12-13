@@ -1,6 +1,51 @@
 @testable import ConceptStudio
 import Foundation
+import MetricKit
+import SwiftUI
 import Testing
+
+private final class BetaGateCrashTree: MXCallStackTree {
+    override func jsonRepresentation() -> Data {
+        Data(
+            """
+            {"callStacks":[{"callStackRootFrames":[{\
+            "binaryUUID":"00000000-0000-0000-0000-000000000002","address":4096}]}]}
+            """.utf8
+        )
+    }
+}
+
+private final class BetaGateCrash: MXCrashDiagnostic {
+    override var applicationVersion: String {
+        "0.9"
+    }
+
+    override var signal: NSNumber? {
+        11
+    }
+
+    override var exceptionType: NSNumber? {
+        1
+    }
+
+    override var callStackTree: MXCallStackTree {
+        BetaGateCrashTree()
+    }
+}
+
+private final class BetaGateDiagnosticPayload: MXDiagnosticPayload {
+    override var timeStampBegin: Date {
+        Date(timeIntervalSinceReferenceDate: 100)
+    }
+
+    override var timeStampEnd: Date {
+        Date(timeIntervalSinceReferenceDate: 110)
+    }
+
+    override var crashDiagnostics: [MXCrashDiagnostic]? {
+        [BetaGateCrash()]
+    }
+}
 
 struct BetaDocumentTests {
     /// A source symlink can work in a development checkout and break when the app is moved.
@@ -8,12 +53,69 @@ struct BetaDocumentTests {
         let repository = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        for document in [BetaDocument.terms, .privacy, .license] {
+        for document in [BetaDocument.terms, .privacy, .license, .thirdPartyLicenses] {
             let bundled = document.url
             let kind = try bundled.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
             #expect(kind.isSymbolicLink != true && kind.isRegularFile == true)
             let original = try Data(contentsOf: repository.appending(path: document.rawValue))
             #expect(try Data(contentsOf: bundled) == original)
         }
+    }
+
+    @Test func bundledThirdPartyCreditsCoverEveryShippedDependency() throws {
+        let credits = try String(contentsOf: BetaDocument.thirdPartyLicenses.url, encoding: .utf8)
+        for dependency in ["Sparkle", "Yams", "ONNX Runtime", "Ubuntu Sans", "Blockout"] {
+            #expect(credits.contains(dependency), "Missing third-party credit for \(dependency)")
+        }
+        let terms = try String(contentsOf: BetaDocument.terms.url, encoding: .utf8)
+        let privacy = try String(contentsOf: BetaDocument.privacy.url, encoding: .utf8)
+        #expect(terms.contains("privacy@sokrates.is"))
+        #expect(privacy.contains("privacy@sokrates.is"))
+        #expect(terms.contains("conveniences, not guarantees"))
+    }
+
+    @MainActor @Test func helpCreditsAndCloudGPUShowBundledLicencesAndCommunityCloudLimits() async throws {
+        let help = ShotControls(content: StudioHelpView(page: .credits), size: CGSize(width: 720, height: 560))
+        defer { help.close() }
+        try await help.requireText("Bundled dependencies")
+        try await help.requireText("Third-party licences")
+
+        let workspace = GPUWorkspace(demoMode: true)
+        let list = ShotControls(content: CloudGPUList(workspace: workspace), size: CGSize(width: 720, height: 420))
+        defer { list.close() }
+        try #require(await eventually(within: 5) {
+            Self.containsText("only work while ConceptStudio is open and online", in: list.host)
+        })
+    }
+
+    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() {
+        let suite = IsolatedDefaults()
+        defer { suite.remove() }
+        let spy = ReportSpy()
+        let first = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        first.launch()
+        first.setSharing(false)
+        first.continueFromSheet()
+        // Simulate an abrupt exit (no quit call) followed by a relaunch and MetricKit crash delivery.
+        let second = StudioTelemetry(preferences: suite.defaults, transport: spy, diagnosticsEnabled: false)
+        second.launch()
+        let receiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { second.record($0) }
+        receiver.didReceive([BetaGateDiagnosticPayload()])
+        #expect(!second.sharingEnabled)
+        #expect(spy.bodies.isEmpty)
+        #expect(second.recentBodies.isEmpty)
+    }
+
+    @MainActor private static func containsText(_ needle: String, in root: AnyObject) -> Bool {
+        func search(_ element: AnyObject) -> Bool {
+            if let label = element.accessibilityLabel?(), label.contains(needle) { return true }
+            let value: Any? = element.accessibilityValue?()
+            if let text = value as? String, text.contains(needle) { return true }
+            for child in element.accessibilityChildren?() ?? [] where search(child as AnyObject) {
+                return true
+            }
+            return false
+        }
+        return search(root)
     }
 }
