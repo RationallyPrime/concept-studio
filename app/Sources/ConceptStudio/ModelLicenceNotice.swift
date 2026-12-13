@@ -59,11 +59,10 @@ struct ModelLicenceNotice: View {
     /// Asked once per Runpod account, before the first serverless RefPack build creates its endpoint.
     @MainActor static func reviewRefPackEndpoint() async -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Build on your Runpod account"
-        alert.informativeText = "No cloud GPU is running, so ConceptStudio will create a serverless build "
-            + "endpoint on your Runpod account and build the RefPack there. The endpoint costs nothing while "
-            + "idle; each build is billed for the seconds its GPU runs. You can delete the endpoint at any time "
-            + "in the Runpod console."
+        alert.messageText = "Build on your RunPod account"
+        alert.informativeText = "ConceptStudio will create an endpoint on your RunPod account to build this RefPack. "
+            + ComputePresentation.refPackBilling
+            + " GPU charges stop at zero workers. You can remove the endpoint in Compute."
         alert.addButton(withTitle: "Create and Build")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         return await accepted(alert)

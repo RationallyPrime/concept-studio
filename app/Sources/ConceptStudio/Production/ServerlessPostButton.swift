@@ -78,8 +78,8 @@ private struct ServerlessPostSheet: View {
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
                 let price = approval.price
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
-                    +
-                    "Maximum execution charge \(StudioMoney.format(price.budget)). Startup and idle charges are extra.")
+                    + "Maximum execution charge \(StudioMoney.format(price.budget)) for this job. "
+                    + ComputePresentation.serverlessExtras)
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
             } else if failure == nil {
                 ProgressView("Verifying the source, range and price…")

@@ -12,7 +12,7 @@ extension GPUWorkspace {
 
     var refPackBuildSummary: String? {
         if refPackBuildUsesServerless {
-            return "Builds on Runpod serverless — no pod rental, billed only while encoding."
+            return ComputePresentation.refPackBilling
         }
         if let rate = referenceAssetHourlyRate {
             return "Uses your running cloud GPU at \(StudioMoney.perHour(rate))."
@@ -40,7 +40,7 @@ struct RefPackServerlessEndpointSection: View {
             if let endpoint {
                 VStack(alignment: .leading, spacing: 6) {
                     LabeledContent("RefPack endpoint", value: endpoint.endpointID).textSelection(.enabled)
-                    Text("Serverless build endpoint on your Runpod account · scales to zero ($0/hr idle).")
+                    Text("GPU charges stop when the endpoint scales down to zero workers.")
                         .font(.caption).foregroundStyle(StudioStyle.supportingText)
                         .fixedSize(horizontal: false, vertical: true)
                     Button(removing ? "Removing build endpoint…" : "Remove build endpoint", role: .destructive) {

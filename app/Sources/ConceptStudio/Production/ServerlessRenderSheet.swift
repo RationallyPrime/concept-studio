@@ -86,8 +86,8 @@ struct ServerlessRenderSheet: View {
             Text("Render one take on RunPod").font(.title2)
             Text(
                 "One 96 GB worker at up to \(StudioMoney.perHour(H3VideoVariant.maximumRate)). "
-                    + "The job times out after \(Int(H3VideoVariant.timeout / 60)) minutes. "
-                    + "Startup and five seconds of idle time are also billed. The queue scales to zero."
+                    + "Execution is limited to \(Int(H3VideoVariant.timeout / 60)) minutes per job. "
+                    + ComputePresentation.serverlessExtras
             )
             Text(
                 "ConceptStudio creates a queue for the \(variant.rawValue.uppercased()) checkpoint on your RunPod "

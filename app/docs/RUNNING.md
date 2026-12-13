@@ -414,6 +414,17 @@ the GPU at whichever cap it reaches first. Estimates cover GPU time. RunPod bill
 separately. The rental controls and **Compute → Spend** carry the reminder from the terms.
 Spending and idle limits are conveniences, and RunPod's console is the record of what is running.
 
+**RunPod Serverless.** ConceptStudio sets each endpoint to run at most one worker and
+scale down to zero after five idle seconds.
+[RunPod bills for worker startup, execution and the idle wait](https://docs.runpod.io/serverless/pricing).
+GPU charges end when the worker stops. Container storage costs extra.
+
+RefPack builds have a ten-minute execution timeout. A rebuild that reuses every encoded
+input locally sends no job. A render, repair or finishing pass has a 15-minute execution
+timeout. ConceptStudio checks the cost of one full execution against the render spending
+limit before submission. That check and the execution estimate exclude startup, idle time
+and storage. The total bill can exceed the displayed amount.
+
 **Pod-side watchdog and Mac fallback.** Once a watchdog-capable cloud GPU's control agent first
 answers (`/health` advertises `"watchdog": true`), ConceptStudio asks the pod to arm its own spending-cap
 and idle watchdog. It sends changes to the settings when raising the pod or run budget
