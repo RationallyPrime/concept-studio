@@ -26,6 +26,27 @@ private actor RunPodWire: HTTPTransport {
     private let image = "ghcr.io/rationallyprime/concept-studio-refpack-serverless:test"
 
     @Test(arguments: H3VideoVariant.allCases)
+    func unsupportedSamplingCannotReachTheQueue(route: H3VideoVariant) async throws {
+        let wire = RunPodWire([:])
+        let client = RunPodServerless(key: "key", transport: wire, render: route)
+        let endpoint = RunPodServerless.Endpoint(endpointID: "queue", templateID: "template", image: image)
+        let graph = try H3CockpitGraph.bundled()
+        for (field, value) in [("sampler", "res_2s"), ("scheduler", "beta57")] {
+            let nodes = try graph.prompt(for: graph.defaults, overrides: [
+                .init(node: "49", input: "preset." + field): .string(value),
+            ])
+            do {
+                _ = try await client.submit(["graph": .object(nodes)], to: endpoint)
+                Issue.record("Submitted an unsupported \(field)")
+            } catch {
+                #expect(error.localizedDescription.contains(value))
+                #expect(error.localizedDescription.contains("RES4LYF"))
+            }
+        }
+        #expect(await wire.requests.isEmpty)
+    }
+
+    @Test(arguments: H3VideoVariant.allCases)
     func renderEndpointsUseTheCorrectSnapshotAndBoundedWorker(route: H3VideoVariant) async throws {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id":"template"}"#),

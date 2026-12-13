@@ -182,6 +182,9 @@ final class ComputeJobList {
             throw StudioError.message("Queue fresh attempts with a positive spending ceiling.")
         }
         try project.checkPendingCockpitTake()
+        for take in takes {
+            try H3CockpitGraph.checkStockSampling(in: take.request.graph)
+        }
         if takes.contains(where: { $0.origin == "replay" }) {
             throw StudioError.message(
                 "Exact replay needs verified image, model and node-pack revisions. This H3 lease does not report them."

@@ -205,6 +205,7 @@ struct RunPodServerless {
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
         if render != nil {
+            if let graph = input["graph"]?.objectValue { try H3CockpitGraph.checkStockSampling(in: graph) }
             body["policy"] = .object([
                 "executionTimeout": .int(Int(H3VideoVariant.timeout * 1000)), "ttl": .int(1_200_000),
             ])

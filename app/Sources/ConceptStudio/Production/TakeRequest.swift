@@ -54,6 +54,12 @@ struct TakeRequest: Codable {
 }
 
 extension ShotPlan {
+    /// Timing, transport and route fields have exactly one owner, even after opening an edited plan.
+    var generationOverrides: H3CockpitGraph.Overrides {
+        let allowed = Set(Self.advancedFields.compactMap(\.address) + [Self.megapixels, Self.steps, Self.sampler])
+        return overrides.filter { allowed.contains($0.key) }
+    }
+
     func request(
         for shot: Shot,
         id: UUID,
@@ -76,12 +82,9 @@ extension ShotPlan {
         }
         let texts = writtenPrompts ?? [compiled.beat]
         let beats = zip(texts, lengths).map { TakeBeat(text: $0, frameCount: $1) }
-        var effective = overrides
+        var effective = generationOverrides
         var active = renderBranches.intersection(Self.allowedBranches)
         active.insert(.manualPrompts)
-        // Timing, transport and route fields have exactly one owner, even after opening an edited plan.
-        let allowed = Set(Self.advancedFields.compactMap(\.address) + [Self.megapixels, Self.steps, Self.sampler])
-        effective = effective.filter { allowed.contains($0.key) }
         effective[.init(node: "15", input: "run_name")] = .string(id.uuidString)
         effective[.init(node: "15", input: "next_free")] = .bool(false)
         effective[.init(node: "71", input: "if_exists")] = .string("error")
