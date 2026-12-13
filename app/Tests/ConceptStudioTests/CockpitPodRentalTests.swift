@@ -313,6 +313,7 @@ struct CockpitPodRentalTests {
 
     static func model(
         _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key",
+        acceptsRefPackProbe: Bool? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         isReady: @escaping @Sendable (URL) async -> Bool = { $0.host() == "exact123-8188.proxy.runpod.net" }
     ) -> CockpitPodRental {
@@ -328,7 +329,8 @@ struct CockpitPodRentalTests {
                     spentUSD: policy.minimumSpentUSD,
                     spendingLimitUSD: policy.spendingLimitUSD,
                     hourlyRateUSD: policy.hourlyRateUSD,
-                    idleMinutes: policy.idleMinutes
+                    idleMinutes: policy.idleMinutes,
+                    acceptsRefPackProbe: acceptsRefPackProbe
                 )
             },
             queuedWork: { _ in false },
@@ -367,6 +369,7 @@ private final class CockpitRentalReadyProtocol: URLProtocol {
 }
 
 actor CockpitRentalWire: HTTPTransport {
+    private var stagedPacks = Set<String>()
     static let proGPU = "NVIDIA RTX PRO 6000 Blackwell Server Edition"
     static let emptyPage = #"{"pods":[],"pagination":{"hasNextPage":false}}"#
     private(set) var requests: [URLRequest] = []
@@ -524,6 +527,13 @@ actor CockpitRentalWire: HTTPTransport {
         let offset = try #require(request.value(forHTTPHeaderField: "X-Input-Offset").flatMap(Int.init))
         let total = try #require(request.value(forHTTPHeaderField: "X-Input-Bytes").flatMap(Int.init))
         let end = try offset + #require(request.httpBody).count
+        if request.value(forHTTPHeaderField: "X-Input-Role") == "refpack" {
+            if end == total { stagedPacks.insert(digest) }
+            if stagedPacks.contains(digest) {
+                let name = "conceptstudio/" + digest + ".references.safetensors"
+                return json(#"{"received":\#(total),"digest":"\#(digest)","name":"\#(name)"}"#)
+            }
+        }
         if end < total { return json(#"{"received":\#(end)}"#) }
         let ext = request.value(forHTTPHeaderField: "X-Input-Format") ?? "safetensors"
         return json(#"{"received":\#(end),"digest":"\#(digest)","name":"conceptstudio/\#(digest).\#(ext)"}"#)

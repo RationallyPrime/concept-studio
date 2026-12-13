@@ -57,7 +57,8 @@ extension ProductionProject {
     /// Single ordered RefPack resolution shared by both preview (`renderContext`) and render (`freezeRoutes`).
     func resolvedRefPackSelection(
         for routes: [ShotRoute],
-        verifyDigests: Bool = false
+        verifyDigests: Bool = false,
+        visualsOnly: Bool = false
     ) throws -> ResolvedRefPackSelection {
         var records: [ReferenceAssetRecord] = []
         var descriptions: [String: String] = [:]
@@ -70,8 +71,16 @@ extension ProductionProject {
                 continue
             }
             let record = try refPackRecord(for: route, asset: asset)
+            if visualsOnly, record.artifactURL(for: .refpackVisual) == nil {
+                throw StudioError
+                    .message("Choose a still RefPack for \(asset.name). Use audio or clips in a video shot.")
+            }
             if verifyDigests {
-                for kind in [ShotsMedia.ReferenceAssetArtifact.Kind.refpackVisual, .refpackAudio] {
+                let kinds: [ShotsMedia.ReferenceAssetArtifact.Kind] = visualsOnly ? [.refpackVisual] : [
+                    .refpackVisual,
+                    .refpackAudio,
+                ]
+                for kind in kinds {
                     guard let artifact = record.artifact(for: kind),
                           let url = record.artifactURL(for: kind),
                           !artifact.sha256.isEmpty else { continue }
@@ -86,6 +95,7 @@ extension ProductionProject {
             identities.append("\(asset.id)/\(record.buildDirectory.lastPathComponent)")
         }
         let entries = ReferenceAssetSafetensors.bundleInputs(for: records, descriptions: descriptions)
+            .filter { !visualsOnly || $0.role != .audio }
         return ResolvedRefPackSelection(records: records, entries: entries, identities: identities)
     }
 
@@ -326,28 +336,35 @@ extension ProductionProject {
         if model == .ltx25 { return inputs }
         let selection = try resolvedRefPackSelection(for: routes, verifyDigests: true)
         if !selection.records.isEmpty {
-            let bundleName = ReferenceAssetSlug.sanitize(selection.records.map(\.slug).joined(separator: "-"))
-            let tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: tempFolder) }
-            let bundleURL = tempFolder.appendingPathComponent(bundleName + ReferenceAssetPaths.referencesSuffix)
-            let frozen = try ReferenceAssetSafetensors.freezeBundle(
-                entries: selection.entries, bundleName: bundleName, outputURL: bundleURL
-            )
-            var input = try retainTakeInput(
-                bundleURL,
-                role: "refpack",
-                slot: bundleName,
-                sourceID: selection.identities.joined(separator: ","),
-                strength: 1,
-                socket: H3CockpitFieldAddress(node: "192", input: "item_1")
-            )
-            let origins = selection.records.flatMap { $0.receipt.hubSources ?? [] }
-            if !origins.isEmpty { input.hubSources = origins }
-            input.bundleLayout = frozen.layout
-            input.bundleBytes = try bundleURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            inputs.append(input)
+            try inputs.append(freezeRefPacks(selection, socket: .init(node: "192", input: "item_1")).input)
         }
         return inputs
+    }
+
+    func freezeRefPacks(
+        _ selection: ResolvedRefPackSelection, socket: H3CockpitFieldAddress?
+    ) throws -> (input: TakeInput, map: SceneReferenceMap) {
+        let bundleName = ReferenceAssetSlug.sanitize(selection.records.map(\.slug).joined(separator: "-"))
+        let tempFolder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempFolder) }
+        let bundleURL = tempFolder.appendingPathComponent(bundleName + ReferenceAssetPaths.referencesSuffix)
+        let frozen = try ReferenceAssetSafetensors.freezeBundle(
+            entries: selection.entries, bundleName: bundleName, outputURL: bundleURL
+        )
+        var input = try retainTakeInput(
+            bundleURL,
+            role: "refpack",
+            slot: bundleName,
+            sourceID: selection.identities.joined(separator: ","),
+            strength: 1,
+            socket: socket
+        )
+        let digests = Set(frozen.layout.parts.values.map(\.digest))
+        let origins = selection.records.flatMap { $0.receipt.hubSources ?? [] }.filter { digests.contains($0.sha256) }
+        if !origins.isEmpty { input.hubSources = origins }
+        input.bundleLayout = frozen.layout
+        input.bundleBytes = try bundleURL.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        return (input, frozen.map)
     }
 }
