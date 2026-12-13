@@ -111,6 +111,19 @@ def test_newest_safetensors_is_selected_by_mtime(tmp_path: Path):
     assert weight.name == "nora7-h3-001_000000500.safetensors"
 
 
+def test_a_kept_older_checkpoint_is_not_exported_as_the_newest(tmp_path: Path):
+    run_dir = make_run(tmp_path)
+    (newest,) = push.select_weights(run_dir, all_checkpoints=False)
+    kept = run_dir / "output/kept/nora7-h3-001_000000250.safetensors"
+    kept.parent.mkdir()
+    kept.write_bytes(b"an older checkpoint the user kept, copied just now")
+    assert push.select_weights(run_dir, all_checkpoints=False) == [newest]
+    # With the trainer's own files gone, the kept copy is what there is to export.
+    for own in (run_dir / "output/nora7-h3-001").glob("*.safetensors"):
+        own.unlink()
+    assert push.select_weights(run_dir, all_checkpoints=False) == [kept]
+
+
 def test_all_checkpoints_keeps_every_weight_but_not_caches(tmp_path: Path):
     run_dir = make_run(tmp_path)
     names = [push.relative(run_dir, w) for w in push.select_weights(run_dir, all_checkpoints=True)]

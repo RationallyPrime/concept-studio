@@ -497,8 +497,9 @@ the model saved and says the logs were not.
 
 `GET /runs/{id}/samples` reads the output directory's sample pictures and checkpoints into a
 grid: `{run_id, prompts, seed, sample_every, rows}`, each row `{step, base, checkpoint, kept,
-cells}` and each cell `{prompt, path}`. `prompts`, `seed` and `sample_every` come from
-`run.json`. A row exists for every step that has a picture, has a checkpoint, or should have
+cells}` and each cell `{prompt, path}`. `prompts`, `seed` and `sample_every` are the ones the
+trainer was given: from the saved `native-config.json` when the run has one (a recipe can override
+the request's own), otherwise from `run.json`. A row exists for every step that has a picture, has a checkpoint, or should have
 been sampled (every `sample_every` steps up to the furthest step seen); step 0 is the untrained
 model (`base`). A cell without a picture has `path: null`, and a row whose checkpoint the
 trainer pruned has `checkpoint: null`, unless it was kept: then `checkpoint` is the kept copy. Paths are relative to the output directory and fetched
@@ -511,7 +512,10 @@ fixtures and have not been checked against a live run of each trainer.
 `POST /runs/{id}/kept-checkpoints` with `{"path": "<checkpoint>"}` copies that checkpoint
 under `output/kept/` and returns its path there. It is a copy because a hard link would change
 the original's inode times, which Resume orders checkpoints by. A file without a step in its
-name is kept as `<run_id>_<step>.safetensors`. Only a `.safetensors` file of this run's output
+name is kept as `<run_id>_<step>.safetensors`. A file that changes while it is copied, or is not
+a whole safetensors file, is refused (`422`): the trainer is still writing it. The copy keeps
+the original's modification time, and `push_lora.py` never picks a kept copy as the newest
+weight while the trainer's own files exist. Only a `.safetensors` file of this run's output
 is accepted. A kept copy carries no training state, so Resume never starts from one.
 
 ### 2.11 `GET /runs/{id}/files/{path}`

@@ -35,9 +35,17 @@ def sample(run: Path, step: int, prompt: int, folder: str = "samples") -> str:
     return path.relative_to(run / "output").as_posix()
 
 
+def weights(step: int | None, body: bytes = b"w") -> bytes:
+    """A whole safetensors file with one tensor, saying which step it holds when given one."""
+    meta = {} if step is None else {"training_info": json.dumps({"step": step, "epoch": 1})}
+    tensor = {"dtype": "U8", "shape": [len(body)], "data_offsets": [0, len(body)]}
+    header = json.dumps({"__metadata__": meta, "t": tensor}).encode()
+    return struct.pack("<Q", len(header)) + header + body
+
+
 def checkpoint(run: Path, step: int) -> str:
     path = run / "output" / RUN / f"{RUN}_{step:09d}.safetensors"
-    path.write_bytes(f"weights at {step}".encode())
+    path.write_bytes(weights(None, f"weights at {step}".encode()))
     return path.relative_to(run / "output").as_posix()
 
 
@@ -110,7 +118,7 @@ def test_a_kept_checkpoint_survives_the_trainer_pruning_it(client: TestClient, r
     again = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": row["checkpoint"]})
     assert again.status_code == 200 and again.json() == {"path": row["checkpoint"]}
     assert client.get(f"/runs/{RUN}/files/kept/{RUN}_000000250.safetensors").content == (
-        b"weights at 250"
+        weights(None, b"weights at 250")
     )
     files = [file["path"] for file in client.get(f"/runs/{RUN}/files").json()["files"]]
     assert f"kept/{RUN}_000000250.safetensors" in files
@@ -154,18 +162,12 @@ def test_a_kept_ltx_checkpoint_is_never_the_resume_point(settings: Settings) -> 
     folder = run / "output" / "checkpoints"
     folder.mkdir(parents=True)
     newest = folder / "lora_weights_step_00250.safetensors"
-    newest.write_bytes(b"weights")
+    newest.write_bytes(weights(None))
     assert keep_checkpoint(RUN, run, "checkpoints/lora_weights_step_00250.safetensors") == (
         "kept/lora_weights_step_00250.safetensors"
     )
     # The link shares the original's modification time and sorts after it by path.
     assert latest_checkpoint(run, "ltx", RUN) == newest.resolve()
-
-
-def weights(step: int | None, body: bytes = b"w") -> bytes:
-    meta = {} if step is None else {"training_info": json.dumps({"step": step, "epoch": 1})}
-    header = json.dumps({"__metadata__": meta}).encode()
-    return struct.pack("<Q", len(header)) + header + body
 
 
 def test_keeping_an_older_checkpoint_does_not_change_which_one_resume_picks(
@@ -203,3 +205,40 @@ def test_a_final_file_stays_at_the_step_it_was_saved_at_after_a_longer_resume(
     rows = {row["step"]: row for row in client.get(f"/runs/{RUN}/samples").json()["rows"]}
     assert rows[750]["checkpoint"] == f"kept/{RUN}_000000750.safetensors" and rows[750]["kept"]
     assert rows[1500]["checkpoint"] == f"{RUN}/{RUN}.safetensors" and not rows[1500]["kept"]
+
+
+def test_a_checkpoint_still_being_written_is_not_kept(client: TestClient, run: Path) -> None:
+    saved = checkpoint(run, 250)
+    whole = (run / "output" / saved).read_bytes()
+    (run / "output" / saved).write_bytes(whole[:-5])  # the trainer has not finished saving it
+    early = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved})
+    assert early.status_code == 422 and "still being written" in early.text
+    assert not list((run / "output" / "kept").iterdir())
+    # Once the save is complete, keeping it works and holds the whole file.
+    (run / "output" / saved).write_bytes(whole)
+    assert client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved}).status_code == 200
+    assert (run / "output" / "kept" / f"{RUN}_000000250.safetensors").read_bytes() == whole
+
+
+def test_the_grid_shows_what_the_trainer_was_actually_told_to_sample(
+    client: TestClient, run: Path
+) -> None:
+    # The request said four prompts every 250 steps on seed 42; the recipe overrode all three.
+    native = {
+        "config": {
+            "process": [
+                {
+                    "train": {"disable_sampling": False},
+                    "sample": {"prompts": ["profile"], "sample_every": 100, "seed": 99},
+                }
+            ]
+        }
+    }
+    (run / "native-config.json").write_text(json.dumps(native))
+    sample(run, 100, 0)
+    grid = client.get(f"/runs/{RUN}/samples").json()
+    assert (grid["prompts"], grid["sample_every"], grid["seed"]) == (["profile"], 100, 99)
+    assert [row["step"] for row in grid["rows"]] == [0, 100]
+    native["config"]["process"][0]["train"]["disable_sampling"] = True
+    (run / "native-config.json").write_text(json.dumps(native))
+    assert client.get(f"/runs/{RUN}/samples").json()["sample_every"] == 0

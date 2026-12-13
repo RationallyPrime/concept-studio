@@ -20,6 +20,7 @@ import shutil
 import stat
 import struct
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -64,6 +65,40 @@ def _configured_steps(run_dir: Path) -> int | None:
     return steps if isinstance(steps, int) else None
 
 
+def _native_sampling(run_dir: Path) -> dict[str, Any] | None:
+    """What the trainer was actually told to sample, after the run's recipe overrides.
+
+    AI Toolkit's launcher saves the effective config beside the run; a request's top-level
+    prompts, interval and seed can be overridden on the way there, so that file wins.
+    """
+    try:
+        process = json.loads((run_dir / "native-config.json").read_text())["config"]["process"][0]
+        sample = process["sample"]
+        disabled = bool(process.get("train", {}).get("disable_sampling"))
+        return {
+            "sample_prompts": [] if disabled else sample.get("prompts", []),
+            "sample_every": sample.get("sample_every", 0),
+            "seed": sample.get("seed"),
+        }
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+
+
+def _complete(path: Path) -> bool:
+    """Whether ``path`` is a whole safetensors file: its header's tensors end where it ends."""
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as file:
+            (length,) = struct.unpack("<Q", file.read(8))
+            if length > min(_MAX_HEADER, size):
+                return False
+            header = json.loads(file.read(length))
+        ends = [v["data_offsets"][1] for k, v in header.items() if k != "__metadata__"]
+        return bool(ends) and 8 + length + max(ends) == size
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error):
+        return False
+
+
 def _plain_files(root: Path) -> list[Path]:
     found = []
     for here, dirnames, filenames in os.walk(root, followlinks=False):
@@ -78,10 +113,13 @@ def _plain_files(root: Path) -> list[Path]:
 def sample_grid(run_id: str, run_dir: Path) -> SampleGrid:
     config_path = run_dir / "run.json"
     config = json.loads(config_path.read_text()) if config_path.is_file() else {}
-    prompts = [text for text in config.get("sample_prompts", []) if isinstance(text, str)]
-    every = config.get("sample_every", 0)
+    sampling = _native_sampling(run_dir) or config
+    listed = sampling.get("sample_prompts", [])
+    prompts = [text for text in listed if isinstance(text, str)] if isinstance(listed, list) else []
+    every = sampling.get("sample_every", 0)
     every = every if isinstance(every, int) and every > 0 and prompts else 0
-    seed = config.get("seed") if isinstance(config.get("seed"), int) else None
+    seed = sampling.get("seed")
+    seed = seed if isinstance(seed, int) else None
     steps = config.get("steps") if isinstance(config.get("steps"), int) else None
 
     root = output_root(run_dir)
@@ -192,9 +230,25 @@ def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
             name = f"{run_id}_{step:09d}.safetensors"
     target = folder / name
     if not target.exists():
+        # The trainer may still be writing this file: keep only bytes that did not change
+        # while they were copied and that make a whole checkpoint.
         arriving = folder / f".{name}.part"
-        shutil.copyfile(source, arriving)
-        os.replace(arriving, target)
+        try:
+            before = source.stat()
+            shutil.copyfile(source, arriving)
+            after = source.stat()
+            same = (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
+            if not same or not _complete(arriving):
+                raise Validation(
+                    "That checkpoint is still being written. Keep it again in a moment.",
+                    detail={"field": "path", "value": relative},
+                )
+            # The copy keeps the original's time, so exports that pick the newest weights by
+            # time are not steered toward an older kept checkpoint.
+            os.utime(arriving, ns=(after.st_atime_ns, after.st_mtime_ns))
+            os.replace(arriving, target)
+        finally:
+            arriving.unlink(missing_ok=True)
     elif not filecmp.cmp(source, target, shallow=False):
         raise Validation(
             "Another checkpoint with this name is already kept.",
