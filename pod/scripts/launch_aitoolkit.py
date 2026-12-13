@@ -1201,8 +1201,12 @@ def minimax_h3_trainer_config(
     # A sampled run also draws the untrained model at step 0: the row every later one is read
     # against. The recipe's own choice wins when it names one.
     sampled = cfg["sample_every"] > 0 and bool(cfg["sample_prompts"])
-    if sampled and "skip_first_sample" not in extra.get("train", {}):
-        process["train"]["skip_first_sample"] = False
+    if sampled:
+        # AI Toolkit defaults an omitted neg to False. H3 calls strip() on both cached prompts.
+        if not isinstance(process["sample"].setdefault("neg", ""), str):
+            raise ConfigError("H3 sample.neg must be text")
+        if "skip_first_sample" not in extra.get("train", {}):
+            process["train"]["skip_first_sample"] = False
 
 
 def minimax_h3_prelaunch(native: dict[str, Any]) -> None:

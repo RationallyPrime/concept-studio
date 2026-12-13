@@ -70,3 +70,27 @@ def test_a_sampled_h3_run_draws_the_untrained_model_first(
         assert native["sample"]["prompts"] == PROMPTS
         assert native["sample"]["seed"] == 7 and native["sample"]["sample_every"] == 250
         assert native["train"]["disable_sampling"] is False
+
+
+@pytest.mark.parametrize("override", [None, "avoid text"])
+def test_cached_h3_sample_prompts_always_have_text_on_both_sides(tmp_path, monkeypatch, override):
+    native = process(
+        tmp_path,
+        monkeypatch,
+        sample_every=250,
+        sample_prompts=PROMPTS,
+        extra={"sample": {"neg": override}} if override is not None else {},
+    )
+    # AI Toolkit's SampleConfig defaults a missing neg to False. H3 strips both prompts.
+    assert native["sample"].get("neg", False) == (override or "")
+
+
+def test_h3_rejects_boolean_negative_prompt_before_launch(tmp_path, monkeypatch):
+    with pytest.raises(wrapper.ConfigError, match=r"sample\.neg must be text"):
+        process(
+            tmp_path,
+            monkeypatch,
+            sample_prompts=PROMPTS,
+            sample_every=1,
+            extra={"sample": {"neg": False}},
+        )

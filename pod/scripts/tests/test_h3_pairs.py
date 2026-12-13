@@ -260,3 +260,11 @@ def test_a_paired_run_downloads_the_reference_transformer_only(tmp_path, monkeyp
     transformers = [name for name in fetched if name.startswith("diffusion_models/")]
     assert transformers == [recipe.REFERENCE_DIT]
     assert len(fetched) == len(recipe.ASSETS)
+
+
+def test_ref2va_can_cache_the_untrained_sample_row(tmp_path, monkeypatch):
+    _, run, cfg = fitting(tmp_path, monkeypatch, sample_prompts=["NORA7, portrait"], sample_every=1)
+    native = wrapper.build_native_config(cfg, run)["config"]["process"][0]
+    assert native["model"]["arch"] == "minimax_h3_ref2va"
+    assert native["train"]["skip_first_sample"] is False
+    assert native["sample"]["neg"] == ""
