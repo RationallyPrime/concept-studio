@@ -227,3 +227,14 @@ def test_audio_suffixes_are_accepted_in_uploads(client, settings, name):
     response = client.put(f"/uploads/audio-stage/{name}", content=b"audio-bytes")
     assert response.status_code == 200
     assert (settings.paths.uploads / "audio-stage" / name).read_bytes() == b"audio-bytes"
+
+
+def test_paired_upload_keeps_the_flat_authenticated_boundary(client, settings):
+    for file in ("pairs.json", "answers~0001.jpg", "references~1-character~0001.png"):
+        assert client.put(f"/uploads/fitting/{file}", content=b"data").status_code == 200
+    claim_stage(settings.paths, "fitting")
+    assert client.put("/uploads/fitting/answers~0001.jpg", content=b"different").status_code == 422
+    release_stage(settings.paths, "fitting")
+    assert client.put("/uploads/fitting/metadata.jsonl", content=b"{}").status_code == 200
+    with pytest.raises(Exception, match="one training manifest"):
+        claim_stage(settings.paths, "fitting")
