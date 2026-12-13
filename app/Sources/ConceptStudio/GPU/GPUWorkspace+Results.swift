@@ -322,7 +322,7 @@ extension GPUWorkspace {
             } else { false }
             guard hasWeights || hasPendingCheckpoints else {
                 endTraining(run, .failed, service: own)
-                message = "The training run ended without a trained model. Read its log for the cause."
+                message = hubDownloadIssue ?? "The run ended without a trained model. Read its log for the cause."
                 return
             }
             endTraining(run, .pending, service: own)

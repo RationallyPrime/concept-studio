@@ -430,7 +430,8 @@ extension GPUJourneyView {
             Divider()
             TrainingResultSection(
                 state: workspace.monitoredResultState, busy: workspace.isBusy,
-                localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false
+                localFolder: workspace.monitoredResult?.localFolder, showsRetrieveButton: false,
+                failureExplanation: workspace.hubDownloadIssue
             ) {
                 Task { await workspace.collectMonitoredRun() }
             }
@@ -443,6 +444,7 @@ struct TrainingResultSection: View {
     let busy: Bool
     var localFolder: String?
     var showsRetrieveButton = true
+    var failureExplanation: String?
     let retrieve: () -> Void
 
     var body: some View {
@@ -482,7 +484,7 @@ struct TrainingResultSection: View {
                 savedCopy(in: folder)
             case .failed?:
                 Label(
-                    "The run ended without a trained model. Read the training log for the cause.",
+                    failureExplanation ?? "The run ended without a trained model. Read the training log for the cause.",
                     systemImage: "exclamationmark.triangle"
                 )
             }

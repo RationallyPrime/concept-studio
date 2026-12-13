@@ -109,6 +109,26 @@ extension GPUWorkspace {
         }
     }
 
+    /// The live log can also belong to a comparison or an older attempt. Match only
+    /// the current launcher's final exception. Never copy the traceback into a notice.
+    var hubDownloadIssue: String? {
+        guard monitoringCurrentRun, let result, result.runID == runID, result.state == .failed,
+              resultIsOnThisPod(result), monitoredPoints.isEmpty else { return nil }
+        let lines = logs.split(whereSeparator: \.isNewline)
+        guard let error = lines.last, error.hasPrefix("ConnectionError: Rate limited:"),
+              error.contains("429 Too Many Requests"),
+              let start = lines.lastIndex(where: { $0.hasPrefix("[launch_aitoolkit] wrote ") }),
+              lines[start].hasSuffix("/\(runID)/config.yaml"),
+              lines[start...].contains(where: { $0.hasSuffix("in minimax_h3_prelaunch") }),
+              lines[start...].contains(where: { $0.hasSuffix("in hf_hub_download") }) else { return nil }
+
+        let issue = "Hugging Face limited the model download (429). Training did not start. Try again later. "
+            + "GPU time is billed while a rental runs."
+        guard !cloudGPUHoldsHubToken else { return issue }
+        return issue + " For authenticated downloads, sign in to Hugging Face in Settings before renting "
+            + "a Secure Cloud GPU."
+    }
+
     var curveDisplay: TrainingCurveDisplay {
         if !monitoredPoints.isEmpty { return .available }
         if monitoredResultState == .failed { return .failed }
