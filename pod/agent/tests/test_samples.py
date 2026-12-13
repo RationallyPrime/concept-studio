@@ -105,7 +105,7 @@ def test_a_kept_checkpoint_survives_the_trainer_pruning_it(client: TestClient, r
     saved = checkpoint(run, 250)
     sample(run, 250, 0)
     kept = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved})
-    assert kept.status_code == 200 and kept.json() == {"path": f"kept/{RUN}_000000250.safetensors"}
+    assert kept.status_code == 200 and kept.json() == {"path": f"_kept/{RUN}_000000250.safetensors"}
     # Keeping twice changes nothing.
     assert client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved}).status_code == 200
     [row] = [row for row in client.get(f"/runs/{RUN}/samples").json()["rows"] if row["step"] == 250]
@@ -114,30 +114,30 @@ def test_a_kept_checkpoint_survives_the_trainer_pruning_it(client: TestClient, r
     (run / "output" / saved).unlink()  # the trainer prunes its own copy
     # Rebuilt from the files alone, the row still has its checkpoint: the kept link.
     [row] = [row for row in client.get(f"/runs/{RUN}/samples").json()["rows"] if row["step"] == 250]
-    assert row["kept"] is True and row["checkpoint"] == f"kept/{RUN}_000000250.safetensors"
+    assert row["kept"] is True and row["checkpoint"] == f"_kept/{RUN}_000000250.safetensors"
     # Keeping it again from that row changes nothing.
     again = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": row["checkpoint"]})
     assert again.status_code == 200 and again.json() == {"path": row["checkpoint"]}
-    assert client.get(f"/runs/{RUN}/files/kept/{RUN}_000000250.safetensors").content == (
+    assert client.get(f"/runs/{RUN}/files/_kept/{RUN}_000000250.safetensors").content == (
         weights(None, b"weights at 250")
     )
     files = [file["path"] for file in client.get(f"/runs/{RUN}/files").json()["files"]]
-    assert f"kept/{RUN}_000000250.safetensors" in files
+    assert f"_kept/{RUN}_000000250.safetensors" in files
 
 
 @pytest.mark.parametrize(
     "path",
-    ["../../run.json", f"{RUN}/samples/1765500000__000000250_0.jpg", "kept/missing.safetensors"],
+    ["../../run.json", f"{RUN}/samples/1765500000__000000250_0.jpg", "_kept/missing.safetensors"],
 )
 def test_only_a_saved_checkpoint_of_this_run_can_be_kept(
     client: TestClient, run: Path, path: str
 ) -> None:
     sample(run, 250, 0)
-    (run / "output" / "kept").mkdir()
-    (run / "output" / "kept" / "x.safetensors").write_bytes(b"already kept")
+    (run / "output" / "_kept").mkdir()
+    (run / "output" / "_kept" / "x.safetensors").write_bytes(b"already kept")
     response = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": path})
     assert response.status_code in (404, 422)
-    assert sorted(p.name for p in (run / "output" / "kept").iterdir()) == ["x.safetensors"]
+    assert sorted(p.name for p in (run / "output" / "_kept").iterdir()) == ["x.safetensors"]
 
 
 def test_a_run_id_ending_in_digits_does_not_turn_its_final_file_into_a_step(
@@ -165,7 +165,7 @@ def test_a_kept_ltx_checkpoint_is_never_the_resume_point(settings: Settings) -> 
     newest = folder / "lora_weights_step_00250.safetensors"
     newest.write_bytes(weights(None))
     assert keep_checkpoint(RUN, run, "checkpoints/lora_weights_step_00250.safetensors") == (
-        "kept/lora_weights_step_00250.safetensors"
+        "_kept/lora_weights_step_00250.safetensors"
     )
     # The link shares the original's modification time and sorts after it by path.
     assert latest_checkpoint(run, "ltx", RUN) == newest.resolve()
@@ -193,7 +193,7 @@ def test_a_final_file_stays_at_the_step_it_was_saved_at_after_a_longer_resume(
     final = run / "output" / RUN / f"{RUN}.safetensors"
     final.write_bytes(weights(750))
     kept = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": f"{RUN}/{RUN}.safetensors"})
-    assert kept.json() == {"path": f"kept/{RUN}_000000750.safetensors"}
+    assert kept.json() == {"path": f"_kept/{RUN}_000000750.safetensors"}
     # The run is resumed toward 1500 steps: run.json changes, the old final file does not.
     (run / "run.json").write_text(
         json.dumps({"sample_prompts": PROMPTS, "sample_every": 250, "seed": 42, "steps": 1500})
@@ -204,7 +204,7 @@ def test_a_final_file_stays_at_the_step_it_was_saved_at_after_a_longer_resume(
     # The trainer overwrites its final file at 1500; the kept copy still holds step 750.
     final.write_bytes(weights(1500, b"later"))
     rows = {row["step"]: row for row in client.get(f"/runs/{RUN}/samples").json()["rows"]}
-    assert rows[750]["checkpoint"] == f"kept/{RUN}_000000750.safetensors" and rows[750]["kept"]
+    assert rows[750]["checkpoint"] == f"_kept/{RUN}_000000750.safetensors" and rows[750]["kept"]
     assert rows[1500]["checkpoint"] == f"{RUN}/{RUN}.safetensors" and not rows[1500]["kept"]
 
 
@@ -214,11 +214,11 @@ def test_a_checkpoint_still_being_written_is_not_kept(client: TestClient, run: P
     (run / "output" / saved).write_bytes(whole[:-5])  # the trainer has not finished saving it
     early = client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved})
     assert early.status_code == 422 and "still being written" in early.text
-    assert not list((run / "output" / "kept").iterdir())
+    assert not list((run / "output" / "_kept").iterdir())
     # Once the save is complete, keeping it works and holds the whole file.
     (run / "output" / saved).write_bytes(whole)
     assert client.post(f"/runs/{RUN}/kept-checkpoints", json={"path": saved}).status_code == 200
-    assert (run / "output" / "kept" / f"{RUN}_000000250.safetensors").read_bytes() == whole
+    assert (run / "output" / "_kept" / f"{RUN}_000000250.safetensors").read_bytes() == whole
 
 
 def test_the_grid_shows_what_the_trainer_was_actually_told_to_sample(
@@ -249,7 +249,58 @@ def test_two_keeps_of_one_checkpoint_at_once_both_succeed(run: Path) -> None:
     saved = checkpoint(run, 250)
     with ThreadPoolExecutor(max_workers=8) as pool:
         kept = list(pool.map(lambda _: keep_checkpoint(RUN, run, saved), range(8)))
-    assert set(kept) == {f"kept/{RUN}_000000250.safetensors"}
+    assert set(kept) == {f"_kept/{RUN}_000000250.safetensors"}
     # One whole copy and no leftovers from the requests that waited.
-    assert [p.name for p in (run / "output" / "kept").iterdir()] == [f"{RUN}_000000250.safetensors"]
+    assert [p.name for p in (run / "output" / "_kept").iterdir()] == [
+        f"{RUN}_000000250.safetensors"
+    ]
     assert (run / "output" / kept[0]).read_bytes() == (run / "output" / saved).read_bytes()
+
+
+def test_a_run_named_kept_still_gets_a_real_copy(client: TestClient, settings: Settings) -> None:
+    settings.paths.ensure()
+    run = settings.paths.run_dir("kept")
+    (run / "output" / "kept").mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps({"steps": 500}))
+    own = run / "output" / "kept" / "kept_000000250.safetensors"
+    own.write_bytes(weights(None))
+    [row] = client.get("/runs/kept/samples").json()["rows"]
+    assert row["kept"] is False and row["checkpoint"] == "kept/kept_000000250.safetensors"
+    reply = client.post("/runs/kept/kept-checkpoints", json={"path": row["checkpoint"]})
+    assert reply.json() == {"path": "_kept/kept_000000250.safetensors"}
+    own.unlink()  # the trainer prunes its own file
+    [row] = client.get("/runs/kept/samples").json()["rows"]
+    assert row["kept"] is True and row["checkpoint"] == "_kept/kept_000000250.safetensors"
+
+
+def test_a_file_pruned_while_the_grid_is_read_is_simply_absent(
+    client: TestClient, run: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gone, stays = checkpoint(run, 250), checkpoint(run, 500)
+    real = Path.lstat
+
+    def pruned_meanwhile(self: Path):  # type: ignore[no-untyped-def]
+        if self.name == Path(gone).name:
+            raise FileNotFoundError(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "lstat", pruned_meanwhile)
+    reply = client.get(f"/runs/{RUN}/samples")
+    assert reply.status_code == 200
+    saved = {row["step"]: row["checkpoint"] for row in reply.json()["rows"]}
+    assert saved[500] == stays and saved.get(250) is None
+
+
+def test_an_ltx_run_shows_the_validation_settings_its_trainer_was_given(
+    client: TestClient, run: Path
+) -> None:
+    yaml = pytest.importorskip("yaml")
+    validation = {"prompts": ["profile"], "interval": 100, "seed": 99}
+    (run / "config.yaml").write_text(yaml.safe_dump({"validation": validation}))
+    grid = client.get(f"/runs/{RUN}/samples").json()
+    assert (grid["prompts"], grid["sample_every"], grid["seed"]) == (["profile"], 100, 99)
+    # A null interval is how the LTX trainer is told not to validate.
+    (run / "config.yaml").write_text(
+        yaml.safe_dump({"validation": {**validation, "interval": None}})
+    )
+    assert client.get(f"/runs/{RUN}/samples").json()["sample_every"] == 0

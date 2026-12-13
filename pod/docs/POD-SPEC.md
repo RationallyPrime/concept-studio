@@ -510,7 +510,7 @@ named exactly `<run_id>.safetensors` holds the step its header records (AI Toolk
 fixtures and have not been checked against a live run of each trainer.
 
 `POST /runs/{id}/kept-checkpoints` with `{"path": "<checkpoint>"}` copies that checkpoint
-under `output/kept/` and returns its path there. It is a copy because a hard link would change
+under `output/_kept/` and returns its path there. It is a copy because a hard link would change
 the original's inode times, which Resume orders checkpoints by. A file without a step in its
 name is kept as `<run_id>_<step>.safetensors`. A file that changes while it is copied, or is not
 a whole safetensors file, is refused (`422`): the trainer is still writing it. The copy keeps

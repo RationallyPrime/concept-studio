@@ -173,9 +173,9 @@ def select_weights(run_dir: Path, *, all_checkpoints: bool) -> list[Path]:
     found = find_weights(run_dir)
     if not found or all_checkpoints:
         return found
-    # output/kept/ holds copies of checkpoints the user protected from pruning; one of those
+    # output/_kept/ holds copies of checkpoints the user protected from pruning; one of those
     # is the newest weight only when the trainer's own files are gone.
-    own = [path for path in found if "kept" not in path.relative_to(run_dir).parts[:-1]]
+    own = [path for path in found if "_kept" not in path.relative_to(run_dir).parts[:-1]]
     return [(own or found)[-1]]
 
 

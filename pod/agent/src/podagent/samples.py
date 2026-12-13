@@ -7,7 +7,7 @@ them), so a client can show the same prompt and seed down a column.
 
 Nothing here guesses. A step the run should have sampled but has no picture for is a cell with
 no path; a row whose checkpoint the trainer has already pruned has no checkpoint. A kept
-checkpoint is a copy under ``output/kept/``, outside the names any trainer prunes.
+checkpoint is a copy under ``output/_kept/``, outside the names any trainer prunes.
 """
 
 from __future__ import annotations
@@ -84,6 +84,26 @@ def _native_sampling(run_dir: Path) -> dict[str, Any] | None:
             "seed": sample.get("seed"),
         }
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return _ltx_sampling(run_dir)
+
+
+def _ltx_sampling(run_dir: Path) -> dict[str, Any] | None:
+    """The LTX trainer's own validation settings, from the config its launcher saved."""
+    try:
+        text = (run_dir / "config.yaml").read_text()
+        try:
+            import yaml
+
+            validation = yaml.safe_load(text)["validation"]
+        except ImportError:
+            validation = json.loads(text)["validation"]
+        interval = validation.get("interval")
+        return {
+            "sample_prompts": validation.get("prompts", []) if interval else [],
+            "sample_every": interval or 0,
+            "seed": validation.get("seed"),
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -108,7 +128,11 @@ def _plain_files(root: Path) -> list[Path]:
         dirnames.sort()
         for name in sorted(filenames):
             path = Path(here) / name
-            if stat.S_ISREG(path.lstat().st_mode):
+            try:
+                regular = stat.S_ISREG(path.lstat().st_mode)
+            except OSError:
+                continue  # pruned or renamed by the trainer since the folder was listed
+            if regular:
                 found.append(path)
     return found
 
@@ -202,7 +226,7 @@ def saved_step(path: Path) -> int | None:
 
 
 def keep_checkpoint(run_id: str, run_dir: Path, relative: str) -> str:
-    """Copy checkpoint ``relative`` under ``output/kept/``; its path there is returned.
+    """Copy checkpoint ``relative`` under ``output/_kept/``; its path there is returned.
 
     A copy, not a link: a link would change the original's inode times, which AI Toolkit and
     the agent order checkpoints by, and so could change which checkpoint a Resume starts from.

@@ -114,7 +114,7 @@ def test_newest_safetensors_is_selected_by_mtime(tmp_path: Path):
 def test_a_kept_older_checkpoint_is_not_exported_as_the_newest(tmp_path: Path):
     run_dir = make_run(tmp_path)
     (newest,) = push.select_weights(run_dir, all_checkpoints=False)
-    kept = run_dir / "output/kept/nora7-h3-001_000000250.safetensors"
+    kept = run_dir / "output/_kept/nora7-h3-001_000000250.safetensors"
     kept.parent.mkdir()
     kept.write_bytes(b"an older checkpoint the user kept, copied just now")
     assert push.select_weights(run_dir, all_checkpoints=False) == [newest]
