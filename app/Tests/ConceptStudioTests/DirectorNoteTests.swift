@@ -84,6 +84,7 @@ struct DirectorNoteTests {
         try await pause.compare(with: f.cut, clock: clock)
         #expect(clock.reels.map(\.timing.endFrameExclusive) == [6, 18])
         #expect(clock.audible?.reel == clock.reels.last?.id)
+        #expect(clock.audible?.index == nil)
         for reel in clock.reels {
             let asset = try #require(reel.player.currentItem?.asset)
             let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -118,7 +119,13 @@ struct DirectorNoteTests {
         repeated.placements[1].outFrameExclusive = nil
         var finished = f.edit
         finished.sceneFinish = .upscale
-        for edit in [short, repeated, finished] {
+        var repeatedTail = f.edit
+        repeatedTail.append(shotID: f.scene.shots[0].id)
+        repeatedTail.placements[2].inFrame = 3
+        var repeatedHead = f.edit
+        repeatedHead.append(shotID: f.scene.shots[1].id)
+        repeatedHead.placements[2].outFrameExclusive = 6
+        for edit in [short, repeated, finished, repeatedTail, repeatedHead] {
             let cut = try await f.project.resolveCut(scene: f.scene, edit: edit)
             let proposal = try await DirectorPause.prepare(
                 project: f.project, scene: f.scene, edit: edit, cut: cut, index: 1
@@ -143,6 +150,9 @@ struct DirectorNoteTests {
         let model = NoteClient()
         let result = try await note.propose("Hand, coat, wait.", frames: 6 ..< 8, using: .init(client: model))
         #expect(result.map(\.kind) == [.hand, .coat, .pause])
+        let queued = Set([result[0].id])
+        let revised = try await note.propose("Hand again.", frames: 8 ..< 9, using: .init(client: NoteClient()))
+        #expect(!queued.contains(revised[0].id))
         let messages = await model.input
         #expect(messages.count(where: { if case .image = $0 { true } else { false } }) == 2)
         let text = messages.compactMap { if case let .text(value) = $0 { value } else { nil } }.joined(separator: "\n")
@@ -172,6 +182,29 @@ struct DirectorNoteTests {
         }
         #expect(masks.count == 2)
         #expect(try f.project.edit(for: f.scene.id) == f.edit)
+    }
+
+    @Test func failedContinuityLeavesHandAndPauseAvailableButTheActiveSourceIsRequired() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root)
+        let baseline = try await f.note()
+        let wardrobe = try #require(baseline.previous?.url)
+        try Data("unreadable".utf8).write(to: wardrobe)
+        for missing in [false, true] {
+            if missing { try FileManager.default.removeItem(at: wardrobe) }
+            let note = try await f.note()
+            #expect(note.previous == nil)
+            #expect(note.previousIssue?.contains("select another scene") == true)
+            #expect(note.pause != nil)
+            let model = NoteClient()
+            let actions = try await note.propose("Hand", frames: 6 ..< 8, using: .init(client: model))
+            #expect(actions.first?.kind == .hand)
+            let input = await model.input
+            #expect(input.count(where: { if case .image = $0 { true } else { false } }) == 1)
+        }
+        try FileManager.default.removeItem(at: baseline.current.url)
+        await #expect(throws: (any Error).self) { try await f.note() }
     }
 
     @Test func approveJustThePauseInTheSheetThenUndoWithNoComputeJobs() async throws {

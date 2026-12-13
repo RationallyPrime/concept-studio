@@ -21,7 +21,7 @@ struct DirectorNoteSheet: View {
     @State private var last = 0
     @State private var actions: [DirectorNote.Action] = []
     @State private var reviewing: DirectorNote.Action?
-    @State private var queued = Set<DirectorNote.Kind>()
+    @State private var queued = Set<UUID>()
     @State private var operation = TakeRepair.Operation.region
     @State private var clock = TakeReviewClock()
     @State private var planning = false
@@ -82,7 +82,7 @@ struct DirectorNoteSheet: View {
                 TakeRepairSheet(
                     session: session, project: project, sceneID: scene.id, parent: context.current.take,
                     frames: first ..< (last + 1), retry: nil, operation: $operation, attempts: context.attempts,
-                    queued: { _ in queued.insert(action.kind) },
+                    queued: { _ in queued.insert(action.id) },
                     openCompute: { dismiss(); session.workspace = .compute },
                     change: action.change, region: action.region(in: context.current.media)
                 )
@@ -98,7 +98,7 @@ struct DirectorNoteSheet: View {
             }
         }
         if context.previous == nil {
-            Text("No earlier chosen frame. Select a scene to match a coat.").font(.caption)
+            Text(context.previousIssue ?? "No earlier chosen frame. Select a scene to match a coat.").font(.caption)
         }
         let source = context.current
         Group {
@@ -149,7 +149,7 @@ struct DirectorNoteSheet: View {
                         VStack(spacing: 5) {
                             TakeReviewPicture(player: reel.player).frame(height: 176).background(.black)
                             Button(index == 0 ? "Hear original" : "Hear pause") {
-                                clock.listen(to: .init(reel: reel.id, index: 0))
+                                clock.listen(to: .init(reel: reel.id, index: nil))
                             }
                             .disabled(reel.audioTracks == 0)
                             .accessibilityValue(clock.audible?.reel == reel.id ? "Playing audio" : "Muted")
@@ -191,7 +191,7 @@ struct DirectorNoteSheet: View {
                 Text("Suggested area \(region.x), \(region.y) · \(region.width) × \(region.height) px")
                     .font(.caption.monospacedDigit())
             } else { Text("Draw the affected area in the review.").font(.caption) }
-            if queued.contains(action.kind) {
+            if queued.contains(action.id) {
                 Text("Queued separately in Compute").font(.callout.bold())
             } else if !hand, context.previous == nil {
                 Text("Choose a continuity reference before restoring the coat.").font(.callout)

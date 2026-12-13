@@ -33,7 +33,12 @@ struct DirectorNote {
     }
 
     let current: Source
-    let previous: Source?
+    private let continuity: (source: Source, image: UserContent)?
+    var previous: Source? {
+        continuity?.source
+    }
+
+    let previousIssue: String?
     let pause: DirectorPause?
     let attempts: [TakeRecord]
 
@@ -49,20 +54,32 @@ struct DirectorNote {
         guard let current = try source(selected, in: scene, edit: edit, project: project) else {
             throw StudioError.message("Choose a delivered take for this placement first.")
         }
-        let previous: Source?
-        if previousSceneID == scene.id {
-            previous = try edit.placements.prefix(index).last.flatMap {
-                try source($0, in: scene, edit: edit, project: project)
-            }
-        } else if let other = project.scenes.first(where: { $0.id == previousSceneID }) {
-            let prior = try project.edit(for: other.id)
-            previous = try prior.placements.last(where: { prior.chosenTakeByShot[$0.shotID] != nil }).flatMap {
-                try source($0, in: other, edit: prior, project: project)
-            }
-        } else { previous = nil }
+        let continuity: (source: Source, image: UserContent)?
+        let issue: String?
+        do {
+            let previous: Source?
+            if previousSceneID == scene.id {
+                previous = try edit.placements.prefix(index).last.flatMap {
+                    try source($0, in: scene, edit: edit, project: project)
+                }
+            } else if let other = project.scenes.first(where: { $0.id == previousSceneID }) {
+                let prior = try project.edit(for: other.id)
+                previous = try prior.placements.last(where: { prior.chosenTakeByShot[$0.shotID] != nil }).flatMap {
+                    try source($0, in: other, edit: prior, project: project)
+                }
+            } else { previous = nil }
+            if let previous {
+                continuity = try await (previous, previous.picture(at: previous.frames.upperBound - 1))
+            } else { continuity = nil }
+            issue = nil
+        } catch {
+            try Task.checkCancellation()
+            continuity = nil
+            issue = "The earlier movie is missing or unreadable. Restore it or select another scene to match a coat."
+        }
         let pause = try await DirectorPause.prepare(project: project, scene: scene, edit: edit, cut: cut, index: index)
         return try Self(
-            current: current, previous: previous, pause: pause,
+            current: current, continuity: continuity, previousIssue: issue, pause: pause,
             attempts: project.takes(sceneID: scene.id, shotID: selected.shotID)
         )
     }
@@ -97,9 +114,9 @@ struct DirectorNote {
             .text("Chosen take\n\(current.facts)\nMarked source frames \(frames.lowerBound)–\(frames.upperBound - 1)"),
             current.picture(at: frames.lowerBound),
         ]
-        if let previous {
-            content.append(.text("Continuity reference\n\(previous.facts)"))
-            try await content.append(previous.picture(at: previous.frames.upperBound - 1))
+        if let continuity {
+            content.append(.text("Continuity reference\n\(continuity.source.facts)"))
+            content.append(continuity.image)
         }
         let timing = pause?.changes.joined(separator: "\n") ?? "No spare half-second in the edit."
         content.append(.text("Available timeline edit\n\(timing)\nDirector’s note\n\(note)"))
@@ -135,9 +152,7 @@ struct DirectorNote {
         let kind: Kind
         let change: String
         let box: [Int]
-        var id: Kind {
-            kind
-        }
+        let id = UUID()
 
         func region(in media: TakeMedia) -> RepairRegion? {
             guard kind != .pause, box.count == 4, box.allSatisfy({ (0 ... 1000).contains($0) }),
@@ -177,4 +192,9 @@ struct DirectorNote {
             "additionalProperties": .bool(false),
         ])
     }
+}
+
+extension DirectorNote.Action {
+    /// Identity belongs to this specific proposal, even if a revised note requests the same kind.
+    private enum CodingKeys: CodingKey { case kind, change, box }
 }

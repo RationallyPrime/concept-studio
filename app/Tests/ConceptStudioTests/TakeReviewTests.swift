@@ -82,6 +82,42 @@ struct TakeReviewTests {
         #expect(a.player.isMuted && b.player.isMuted)
     }
 
+    @Test func cutComparisonPlaysEveryStreamOnOnlyTheSelectedReel() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent("tone.wav")
+        try Self.writeTone(to: url)
+        let asset = AVURLAsset(url: url)
+        let source = try #require(try await asset.loadTracks(withMediaType: .audio).first)
+        let range = try await source.load(.timeRange)
+        let timing = try #require(TakeReviewTiming(
+            shotStart: .zero, timeline: VideoTimeline(times: [.zero], end: range.duration)
+        ))
+        let composition = AVMutableComposition()
+        for _ in 0 ..< 2 {
+            let track = try #require(composition.addMutableTrack(
+                withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid
+            ))
+            try track.insertTimeRange(range, of: source, at: .zero)
+        }
+        let reels = (0 ..< 2).map { _ in
+            TakeReviewClock.Reel(id: UUID(), item: AVPlayerItem(asset: composition), timing: timing, audioTracks: 2)
+        }
+        let clock = TakeReviewClock()
+        clock.configure(reels, plannedFrames: 24)
+        defer { clock.pause() }
+        for reel in reels {
+            #expect(await reel.player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero))
+            let streams = try #require(reel.player.currentItem?.tracks)
+            clock.listen(to: .init(reel: reel.id, index: 0))
+            #expect(streams.map(\.isEnabled) == [true, false])
+            clock.listen(to: .init(reel: reel.id, index: nil))
+            #expect(streams.map(\.isEnabled) == [true, true])
+            #expect(reels.filter { !$0.player.isMuted }.map(\.id) == [reel.id])
+        }
+    }
+
     private static func writeTone(to url: URL) throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24000))

@@ -20,10 +20,14 @@ struct DirectorPause {
               cut.placements.indices.contains(index) else { return nil }
         let answer = cut.placements[index]
         let preceding = index > 0 ? cut.placements[index - 1] : nil
-        let sameShot = index > 0 && edit.placements[index - 1].shotID == edit.placements[index].shotID
-        // When both placements come from one take, the same unused frame must not appear twice.
-        let gap = sameShot ? max(0, answer.inFrame - (preceding?.outFrameExclusive ?? 0)) : Int.max
-        guard gap >= frames else { return nil }
+        // A shot can return after several intervening cuts. Never replay those frames or their dialogue.
+        func unused(_ frame: Int, for position: Int) -> Bool {
+            !edit.placements.indices.contains { other in
+                guard edit.placements[other].shotID == edit.placements[position].shotID else { return false }
+                let occupied = cut.placements[other]
+                return frame >= occupied.inFrame && frame < occupied.outFrameExclusive
+            }
+        }
         func available(_ position: Int) throws -> Bool {
             let item = cut.placements[position]
             let placement = edit.placements[position]
@@ -38,12 +42,21 @@ struct DirectorPause {
 
         var updated = edit
         var changes: [String] = []
-        let head = try answer.inFrame > 0 && available(index) ? min(frames, answer.inFrame) : 0
+        var head = 0
+        if try answer.inFrame > 0 && available(index) {
+            while head < min(frames, answer.inFrame), unused(answer.inFrame - head - 1, for: index) {
+                head += 1
+            }
+        }
         let tail = frames - head
         if tail > 0 {
             guard let preceding, preceding.frameCount - preceding.outFrameExclusive >= tail,
-                  try available(index - 1) else { return nil }
+                  (try? available(index - 1)) == true else { return nil }
             let start = preceding.outFrameExclusive
+            let extra = start ..< (start + tail)
+            guard extra.allSatisfy({ unused($0, for: index - 1) }) else { return nil }
+            if edit.placements[index - 1].shotID == edit.placements[index].shotID,
+               extra.overlaps((answer.inFrame - head) ..< answer.inFrame) { return nil }
             try updated.trim(
                 preceding.id, first: preceding.inFrame, last: start + tail - 1, frameCount: preceding.frameCount
             )
@@ -94,6 +107,6 @@ struct DirectorPause {
         try Task.checkCancellation()
         clock.configure(pair, plannedFrames: 1)
         clock.scrub(to: max(0, atFrame - FrameGrid.fps))
-        if let last = pair.last, last.audioTracks > 0 { clock.listen(to: .init(reel: last.id, index: 0)) }
+        if let last = pair.last, last.audioTracks > 0 { clock.listen(to: .init(reel: last.id, index: nil)) }
     }
 }
