@@ -275,8 +275,9 @@ struct CleanAccountWalkthroughTests {
         #expect(presentation.initialToken == "  hf_saved_read_token  ")
         #expect(fixture.session.gpu.hasProvider)
 
-        var submitted: [String] = []
-        var keep: [Bool] = []
+        var submitted: [(token: String, retain: Bool)] = []
+        // Another test can close its window before this sheet's first accessibility query.
+        let earlier = ShotControls(content: Text("Other window"))
         let sheetReady = ShotControls(
             content: ServerlessRenderSheet(
                 session: fixture.session,
@@ -285,14 +286,12 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: presentation.initialToken,
                 onCancel: {},
-                onSubmit: { token, retain in
-                    submitted.append(token)
-                    keep.append(retain)
-                }
+                onSubmit: { submitted.append(($0, $1)) }
             ),
             size: CGSize(width: 580, height: 680)
         )
         defer { sheetReady.close() }
+        earlier.close()
         try #require(await eventually(within: 5) { fixture.session.huggingFace.username == "fixture-user" })
         try #require(await eventually(within: 5) {
             sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
@@ -301,11 +300,12 @@ struct CleanAccountWalkthroughTests {
         #expect(containsSubstring("Violet", in: sheetReady.host))
         #expect(containsSubstring("encoded reference pictures", in: sheetReady.host))
         try await sheetReady.press("Render one take")
-        #expect(submitted == ["hf_saved_read_token"])
-        #expect(keep == [false])
+        #expect(submitted.first?.token == "hf_saved_read_token")
+        #expect(submitted.first?.retain == false)
         try await sheetReady.press("Keep the latent for later refinement")
         try await sheetReady.press("Render one take")
-        #expect(keep == [false, true])
+        #expect(submitted.map(\.retain) == [false, true])
+        #expect(submitted.last?.token == "hf_saved_read_token")
     }
 
     @Test func serverlessPreflightFailsBeforeFreezingOrContactingRunPod() async throws {
