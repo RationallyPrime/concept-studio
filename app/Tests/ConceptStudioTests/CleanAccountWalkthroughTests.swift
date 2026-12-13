@@ -214,7 +214,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: "hf_read_only",
                 onCancel: {},
-                onSubmit: { submitted.append($0) }
+                onSubmit: { token, _ in submitted.append(token) }
             )
             .environment(\.openURL, OpenURLAction { url in
                 opened.append(url)
@@ -243,7 +243,7 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: "  hf_read_only  ",
                 onCancel: {},
-                onSubmit: { submitted.append($0) }
+                onSubmit: { token, _ in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -276,6 +276,7 @@ struct CleanAccountWalkthroughTests {
         #expect(fixture.session.gpu.hasProvider)
 
         var submitted: [String] = []
+        var keep: [Bool] = []
         let sheetReady = ShotControls(
             content: ServerlessRenderSheet(
                 session: fixture.session,
@@ -284,20 +285,27 @@ struct CleanAccountWalkthroughTests {
                 renderRepos: .constant(""),
                 initialReadToken: presentation.initialToken,
                 onCancel: {},
-                onSubmit: { submitted.append($0) }
+                onSubmit: { token, retain in
+                    submitted.append(token)
+                    keep.append(retain)
+                }
             ),
             size: CGSize(width: 580, height: 680)
         )
         defer { sheetReady.close() }
+        try #require(await eventually(within: 5) { fixture.session.huggingFace.username == "fixture-user" })
         try #require(await eventually(within: 5) {
-            fixture.session.huggingFace.username == "fixture-user"
-                && containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host)
-                && containsSubstring("Violet", in: sheetReady.host)
-                && containsSubstring("encoded reference pictures", in: sheetReady.host)
-                && sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
+            sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
         })
+        #expect(containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host))
+        #expect(containsSubstring("Violet", in: sheetReady.host))
+        #expect(containsSubstring("encoded reference pictures", in: sheetReady.host))
         try await sheetReady.press("Render one take")
         #expect(submitted == ["hf_saved_read_token"])
+        #expect(keep == [false])
+        try await sheetReady.press("Keep the latent for later refinement")
+        try await sheetReady.press("Render one take")
+        #expect(keep == [false, true])
     }
 
     @Test func serverlessPreflightFailsBeforeFreezingOrContactingRunPod() async throws {
@@ -495,7 +503,7 @@ extension CleanAccountWalkthroughTests {
         let sheet = ShotControls(
             content: ServerlessRenderSheet(
                 session: session, project: project, draft: draft, renderRepos: .constant(""),
-                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _ in }
+                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _, _ in }
             ),
             size: CGSize(width: 580, height: 680)
         )

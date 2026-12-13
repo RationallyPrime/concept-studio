@@ -6,6 +6,10 @@ extension TakeRecord {
         origin == "refine"
     }
 
+    var displayRecipe: String {
+        isRefinement ? "H3 latent refinement" : request.recipeID.title
+    }
+
     var refinementSourceDigest: String? {
         guard isRefinement else { return nil }
         return inputs.first { $0.role == "latent" }?.sourceID
@@ -20,7 +24,7 @@ extension ProductionProject {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: takeID)
         let latents = parent.outputs.filter { $0.role == .latent }
         guard parent.request.renderModel != .ltx25, parent.request.stage == .generateOnly,
-              !parent.isServerlessPost, !parent.isRefinement, parent.execution.attemptID == takeID,
+              !parent.isServerlessPost, parent.execution.attemptID == takeID,
               let movie = parent.completedMovie, movie.format == "mp4",
               let media = movie.media, media.covers(request: parent.request),
               latents.count == 1, let latent = latents.first, latent.format == "h3latent" else {
@@ -49,6 +53,7 @@ extension ProductionProject {
             request: parent.request.refinement(latent: latent), inputs: inputs
         )
         child.origin = "refine"
+        child.refinementSourceCanvas = .init(width: media.width, height: media.height)
         child.parentTakeID = parent.id
         child.execution.hubFiles = parent.execution.hubFiles
         child.execution.modelRevisions = parent.execution.modelRevisions
@@ -61,6 +66,7 @@ private extension TakeRequest {
         let template = try H3CockpitGraph.bundled()
         var result = self
         result.stage = .enhanceOnly
+        result.refPackWindows = nil // The recorded token counts were for the original canvas.
         result.branches.formIntersection([.flexAttention, .sageAttention, .sparseAttention, .feta, .nag, .int8Backend])
         result.submittedPath = nil
         result.submittedDigest = nil
@@ -86,8 +92,8 @@ private extension TakeRequest {
             }
             draft.nodes[id] = node
         }
-        guard let denoise = draft.value(ShotPlan.refineDenoise)?.doubleValue, denoise > 0 else {
-            throw StudioError.message("Choose an H3 take with refinement denoise above zero.")
+        guard let denoise = draft.value(ShotPlan.refineDenoise)?.doubleValue, denoise > 0, denoise <= 1 else {
+            throw StudioError.message("Choose an H3 take with refinement denoise above zero and at most one.")
         }
         // Guide PNGs travel in the retained archive, never as live LoadImage connections.
         draft.set("192", "start_frame", nil)

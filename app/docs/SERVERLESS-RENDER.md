@@ -1,6 +1,6 @@
 # One H3 take on a Runpod queue worker
 
-Generate a take as an MP4 or return a repaired or finished child as a MOV.
+Generation and H3 latent refinement return MP4 takes. Repairs and pixel or frame-rate finishes return MOV files.
 Each job runs one frozen graph. Cut assembly stays in the project.
 
 In a shot choose **Render on RunPod Serverless…**. The app checks the current
@@ -30,6 +30,26 @@ with the repo's name before any rental. If a RefPack had already been uploaded b
 (a fine-grained token without the new repo), the message says which RefPacks went to
 which repo and that they stay there; otherwise it says nothing was uploaded.
 Generation publishes no other files.
+
+## Keep a take for H3 refinement
+
+Before generating a take, select **Keep the latent for later refinement**.
+This downloads an extra file alongside the movie. It contains the original
+video and audio latents, the prompts and any saved guide frames. Leaving it
+off downloads only the movie. An MP4 alone cannot reproduce those latents.
+
+Choose the original take, then select **Review H3 latent refinement…** under
+Finishing. Review the transfer and the separate execution price. Small inputs
+go straight to the worker. For a large input the app asks to stage the file
+in the private dataset described below. Original model and reference pins
+must still be accessible. The worker uses the same FL2VA or Ref2VA variant,
+adapter strengths and RefPacks, even if the shot has since changed.
+
+This pass runs the H3 3D latent upscaler and refinement with the saved speed
+settings. The worker fetches the same pinned latent upscaler code as a pod
+at runtime. The result has a larger canvas, the original frame clock and an
+audio track. It appears as a separate take to compare with the original.
+The current choice and edit stay in place until you change them.
 
 ## Repair or finish an existing movie
 

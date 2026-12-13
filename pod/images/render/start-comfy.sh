@@ -3,9 +3,6 @@ set -euo pipefail
 
 # The app's existing /take-input handler stages models relative to this path.
 export PATH="/opt/render-venv/bin:$PATH"
-output=${RENDER_OUTPUT_DIRECTORY:-/outputs/output}
-mkdir -p /workspace/runpod-slim "$output"
-ln -sTfn /opt/ComfyUI /workspace/runpod-slim/ComfyUI
 cd /opt/ComfyUI
 
 # Packs the image does not redistribute come straight from their pinned public commit.
@@ -19,6 +16,11 @@ while IFS='|' read -r directory repo rev; do
     echo "$rev" > "$directory.partial/.render-rev"
     rm -rf -- "$directory" && mv -- "$directory.partial" "$directory"
 done < /opt/render/runtime-packs.txt
+[[ ${1:-} != --runtime-packs-only ]] || exit 0
+
+output=${RENDER_OUTPUT_DIRECTORY:-/outputs/output}
+mkdir -p /workspace/runpod-slim "$output"
+ln -sTfn /opt/ComfyUI /workspace/runpod-slim/ComfyUI
 
 /opt/render/fetch-weights.sh models /opt/render/weights.txt
 

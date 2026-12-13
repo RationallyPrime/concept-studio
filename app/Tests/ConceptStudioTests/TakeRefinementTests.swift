@@ -176,6 +176,71 @@ struct TakeRefinementTests {
         #expect(try f.project.takeIDs(sceneID: f.sceneID, shotID: f.parent.shotID) == [f.parent.id])
     }
 
+    @Test(arguments: [false, true])
+    func stagingReusesOriginalPinsAndOnlyTransfersTheLatent(withCast: Bool) async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await fixture(root, withCast: withCast)
+        try await f.choose()
+        var child = try f.freeze()
+        let plan = try ServerlessPost(take: child, project: f.project, owner: nil)
+        let pins = f.parent.execution.hubFiles ?? [:]
+        #expect(plan.media.map(\.input.role) == ["latent"])
+        #expect(plan.destination == nil && plan.retainedPins == pins)
+        #expect(child.serverlessFileExtension == "mp4")
+        #expect(child.displayRecipe == "H3 latent refinement")
+        let price = ServerlessPost.Price(hourlyRate: 2.7, seconds: H3VideoVariant.timeout, account: "user")
+        let approval = ServerlessPost.Approval(plan: plan, price: price)
+        func verify(_ record: TakeRecord) throws {
+            try approval.verify(
+                record, owner: nil, account: "user", rate: 2.7, project: f.project, sceneID: f.sceneID
+            )
+        }
+        try verify(child)
+        var wrong = child
+        wrong.parentTakeID = UUID()
+        #expect(throws: (any Error).self) { try verify(wrong) }
+        if withCast {
+            #expect(throws: StudioError.self) { try wrong.prepareHubPost(plan, pins: [:]) }
+        }
+        let original = child.request.graph
+        let payload = try child.prepareHubPost(plan, pins: pins)
+        #expect(payload["parent_sha256"] == .string(f.parent.outputs[0].digest))
+        #expect(payload["retain_latent"] == nil)
+        let assets = try #require(payload["assets"]?.objectValue)
+        #expect(assets.keys.count == (withCast ? 3 : 1))
+        let name = f.parent.outputs[1].digest + ".h3latent"
+        #expect(assets[name]?.objectValue?["data"] == .string("AQID"))
+        #expect(child.request.graph == original)
+        #expect(child.request.graph["71"] == nil && child.request.graph["88"] == nil)
+        #expect(try child.serverlessVariant == f.parent.serverlessVariant)
+        #expect(child.execution.hubFiles == pins)
+        let media = try #require(f.parent.completedMovie?.media)
+        func result(_ scale: Int, _ tracks: Int) -> TakeMedia {
+            .init(
+                startSeconds: 0, frameCount: media.frameCount, frameRateNumerator: media.frameRateNumerator,
+                frameRateDenominator: media.frameRateDenominator, durationSeconds: media.durationSeconds,
+                presentationTimes: media.presentationTimes, width: media.width * scale, height: media.height * scale,
+                audioTracks: tracks
+            )
+        }
+        #expect(child.accepts(result(2, 1)))
+        #expect(!child.accepts(result(1, 1)))
+        #expect(!child.accepts(result(2, 0)))
+    }
+
+    @Test func retentionIsExplicitAndDoesNotChangeTheGenerationGraph() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var take = try await fixture(root, withCast: false).parent
+        let initial = try take.prepareHubTake(files: [:], directory: root)
+        #expect(initial["retain_latent"] == nil)
+        take.execution.retainLatent = true
+        let saving = try take.prepareHubTake(files: [:], directory: root)
+        #expect(saving["retain_latent"] == .bool(true))
+        #expect(saving["graph"] == initial["graph"])
+    }
+
     @Test func rejectsAChangedMovieLatentOrModelAndAnUnfinishedTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -191,6 +256,11 @@ struct TakeRefinementTests {
             var draft = H3CockpitGraph.Draft(take.request.graph)
             draft.set("49", "preset", .string("Custom"))
             draft.set(ShotPlan.refineDenoise, .double(0))
+            take.request.graph = draft.nodes
+        }
+        try rejected { take in
+            var draft = H3CockpitGraph.Draft(take.request.graph)
+            draft.set(ShotPlan.refineDenoise, .double(1.1))
             take.request.graph = draft.nodes
         }
         try rejected { $0.outputs.removeLast() }

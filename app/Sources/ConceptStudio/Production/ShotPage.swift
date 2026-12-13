@@ -139,9 +139,9 @@ struct ShotPage: View {
                 renderRepos: $renderRepos,
                 initialReadToken: presentation.initialToken,
                 onCancel: { serverlessPresentation = nil },
-                onSubmit: { token in
+                onSubmit: { token, retainLatent in
                     serverlessPresentation = nil
-                    enqueue(serverlessToken: token)
+                    enqueue(serverlessToken: token, retainLatent: retainLatent)
                 }
             )
         }
@@ -295,7 +295,10 @@ struct ShotPage: View {
                         Button(needsJobCheck ? "Check job" : "Open Compute") { session.workspace = .compute }
                     }
                     if presentation.state == .failed {
-                        if let failed = takes.last(where: { $0.execution.state == .failed }), failed.repair != nil {
+                        let failed = takes.last(where: { $0.execution.state == .failed })
+                        if let failed, failed.isRefinement {
+                            Text("Choose the original take in Takes and review H3 latent refinement again.")
+                        } else if let failed, failed.repair != nil {
                             Button("Retry repair…") { reviewTake(failed.id) }.disabled(store.isReadOnly)
                         } else {
                             Button("Retry", action: enqueue).disabled(!canRender)
@@ -448,7 +451,7 @@ extension ShotPage {
         enqueue(serverlessToken: nil)
     }
 
-    private func enqueue(serverlessToken: String?) {
+    private func enqueue(serverlessToken: String?, retainLatent: Bool = false) {
         guard canRender, let draft, session.flushShots() else { return }
         session.perform("Preparing \(shot.name) for Compute…", gate: serverlessToken == nil ? .edit : .run) {
             do {
@@ -484,6 +487,7 @@ extension ShotPage {
                     adapterFolder: session.adapterLibrary.resolve
                 )
                 if let serverlessToken {
+                    frozen.execution.retainLatent = retainLatent
                     let verified = (try? H3VideoVariant(graph: frozen.request.graph)) == preflightVariant
                     try await session.submitHubRender(
                         frozen, project: project, sceneID: scene.id, repositories: renderRepos, token: serverlessToken,

@@ -1,6 +1,7 @@
 import AVFoundation
 import ConceptCore
 import Foundation
+import PrevisCore
 
 struct TakeInput: Codable, Equatable {
     let role: String
@@ -163,6 +164,7 @@ struct TakeRecord: Codable, Identifiable {
     var finish: SceneFinish?
     var origin = "render"
     var parentTakeID: UUID?
+    var refinementSourceCanvas: ShotCanvas?
     var repair: TakeRepair?
     var reveal: RevealChoice?
     let jobID: UUID
