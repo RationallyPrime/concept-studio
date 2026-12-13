@@ -86,6 +86,9 @@ extension ProductionProject {
         frames: Range<Int>, change: String, region: RepairRegion? = nil, recording: URL? = nil
     ) async throws -> TakeRecord {
         let parent = try take(sceneID: sceneID, shotID: shotID, id: parentID)
+        guard parent.request.renderModel != .ltx25 else {
+            throw StudioError.message("Repairs need an H3 source take. LTX-2.5 takes support finishing and export.")
+        }
         guard let output = parent.completedMovie else {
             throw StudioError.message("Choose a delivered take to repair.")
         }

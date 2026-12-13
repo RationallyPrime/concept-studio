@@ -1,4 +1,5 @@
 import AppKit
+import PrevisCore
 import SwiftUI
 
 extension ModelRow {
@@ -67,6 +68,20 @@ struct ModelLicenceNotice: View {
         alert.addButton(withTitle: "Create and Build")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         return await accepted(alert)
+    }
+}
+
+/// The managed renderer fetches gated weights with the template's Hub account.
+struct LTXRenderAccess: View {
+    var body: some View {
+        if let row = ModelTable.shared.row(id: ShotRenderModel.ltx25.rawValue) {
+            if let licence = row.firstUseLicence {
+                DisclosureGroup("LTX-2.5 model licence") { ModelLicenceNotice(licence: licence) }
+            }
+            if let url = row.huggingFaceURL {
+                Link("Review LTX-2.5 access on Hugging Face", destination: url)
+            }
+        }
     }
 }
 

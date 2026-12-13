@@ -118,3 +118,23 @@ def test_image_registers_production_operations(registry, kind, required, output_
     assert required == node["input"]["required"].keys()
     assert node["output"] == output_types
     assert node["output_node"] is (not output_types)
+
+
+def test_ltx_clip_sockets_and_staged_adapter(registry):
+    """The three native LTX branches share a template. Swift adds the model-only LoRA chain."""
+    graph = json.loads((COCKPIT / "ltx-clip.json").read_text())
+    graph["adapter"] = {
+        "class_type": "LoraLoaderModelOnly",
+        "inputs": {"lora_name": "", "strength_model": 1, "model": ["model", 0]},
+    }
+    for node in graph.values():
+        kind = node["class_type"]
+        socket_groups = registry[kind]["input"]
+        inputs = node["inputs"]
+        schema = declared_inputs(socket_groups)
+        assert socket_groups.get("required", {}).keys() <= inputs.keys(), kind
+        for name in inputs:
+            base, dot, child = name.partition(".")
+            assert base in schema, (kind, name)
+            if dot:
+                assert child in dynamic_inputs(schema[base])[inputs[base]], (kind, name)

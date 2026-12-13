@@ -35,6 +35,7 @@ struct ShotSetupStep: View {
     var body: some View {
         ShotStepColumns {
             ShotColumnHeading("Production", help: ShotStepHelp.production)
+            productionPicker
             runFields.disabled(store.isReadOnly)
             Text("Shot name").font(.callout.weight(.semibold))
             TextField("Shot name", text: $proposedName)
@@ -53,7 +54,7 @@ struct ShotSetupStep: View {
         } right: {
             ShotColumnHeading("Generation", help: ShotStepHelp.generation)
             generation.disabled(store.isReadOnly)
-            speed
+            speed.disabled(shot.model == .ltx25)
             if session.advancedUser {
                 advancedGeneration.disabled(store.isReadOnly)
             }
@@ -154,6 +155,7 @@ struct ShotSetupStep: View {
                 }
                 .containerRelativeFrame(.horizontal) { width, _ in width * 0.53 }
             }
+            .disabled(shot.model == .ltx25)
         }
     }
 
@@ -216,6 +218,7 @@ struct ShotSetupStep: View {
 
     @ViewBuilder private var generation: some View {
         let frame = ShotFrame(shot: shot, plan: plan)
+        shotPicker
         aspectPicker(frame)
         if let field = ShotPlan.catalog?.fields.first(where: { $0.address == ShotPlan.megapixels }),
            let minimum = field.minimum, let maximum = field.maximum, let step = field.step {
@@ -234,7 +237,7 @@ struct ShotSetupStep: View {
         numberField("Duration", unit: "seconds", value: Binding(get: { plan.duration(for: shot) }, set: { seconds in
             guard seconds.isFinite, seconds > 0, seconds <= 60 else { return }
             do {
-                try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds)))
+                try store.perform(.setFrameCount(shot.id, ShotPlan.frameCount(seconds: seconds, model: shot.model)))
                 plan.requestedSeconds = seconds
             } catch { session.errorMessage = StudioSession.describe(error) }
         }), range: 1 ... 60, step: 1, precision: .fractionLength(0 ... 3))
@@ -292,6 +295,7 @@ struct ShotSetupStep: View {
             weightField("FETA weight", id: ShotFieldSection.fetaWeight).frame(width: 54)
                 .disabled(!plan.branches.contains(.feta))
         }
+        .disabled(shot.model == .ltx25)
     }
 
     private func dropdown(
@@ -407,6 +411,43 @@ struct ShotSetupStep: View {
             .padding(.horizontal, 7).padding(.vertical, 3)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
             .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.separator) }
+        }
+    }
+}
+
+private extension ShotSetupStep {
+    var productionPicker: some View {
+        Picker("New shots", selection: Binding(
+            get: { project.defaultRenderModel },
+            set: { model in
+                do {
+                    try session.production?.saveDefaultRenderModel(model)
+                    for open in session.sceneStores.values {
+                        open.defaultRenderModel = model
+                    }
+                } catch { session.errorMessage = StudioSession.describe(error) }
+            }
+        )) {
+            ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .disabled(store.isReadOnly)
+        .help("The production default applies to new shots. Existing shots keep their model.")
+    }
+
+    @ViewBuilder var shotPicker: some View {
+        Picker("Render model", selection: Binding(get: { shot.model }, set: { model in
+            do {
+                try store.perform(.setRenderModel(shot.id, model))
+                plan.requestedSeconds = nil
+            } catch { session.errorMessage = StudioSession.describe(error) }
+        })) {
+            ForEach(ShotRenderModel.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        if shot.model == .ltx25 {
+            Text("LTX-2.5 distilled · Clip with sound · \(shot.frameCount) frames at 24 fps")
+            Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
+                .font(.callout).foregroundStyle(.secondary)
+            LTXRenderAccess()
         }
     }
 }

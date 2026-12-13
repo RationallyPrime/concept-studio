@@ -39,11 +39,13 @@ enum ShotAspect: CaseIterable, RawRepresentable, Codable {
 
 struct ShotFrame {
     private let canvas: ShotCanvas
+    private let needsHalfSize: Bool
     let aspect: ShotAspect?
     let megapixels: Double
 
     init(shot: Shot, plan: ShotPlan) {
         canvas = shot.canvas
+        needsHalfSize = shot.model == .ltx25 && plan.source(for: .last) == .none
         let saved = plan.controls[ShotPlan.megapixels.fieldID]?.doubleValue ?? 0.5
         if let choice = plan.namedAspect, Self.validMegapixels.contains(saved),
            Self.documentCanvas(for: choice, megapixels: saved) == shot.canvas {
@@ -58,6 +60,12 @@ struct ShotFrame {
     /// The dimensions frozen at submission, even after Setup has moved on to another canvas.
     static func resolution(for request: TakeRequest) -> ShotCanvas? {
         let controls = request.controls
+        if request.renderModel == .ltx25 {
+            guard let width = controls["video.width"]?.intValue, let height = controls["video.height"]?.intValue,
+                  (1 ... 4096).contains(width), (1 ... 4096).contains(height) else { return nil }
+            let scale = request.graph["upscale"] == nil ? 1 : 2
+            return ShotCanvas(width: width * scale, height: height * scale)
+        }
         guard let name = controls["18.aspect_ratio"]?.stringValue else { return nil }
         if name == "custom" {
             guard let width = controls["18.aspect_ratio.width"]?.intValue,
@@ -93,7 +101,12 @@ struct ShotFrame {
     private static let validMegapixels = 0.0625 ... 16.0
 
     func resolution() throws -> ShotCanvas {
-        try resolution(at: megapixels)
+        let size = try resolution(at: megapixels)
+        guard needsHalfSize else { return size }
+        func aligned(_ axis: Int) -> Int {
+            (axis + 32) / 64 * 64
+        }
+        return ShotCanvas(width: aligned(size.width), height: aligned(size.height))
     }
 
     private func resolution(at megapixels: Double) throws -> ShotCanvas {

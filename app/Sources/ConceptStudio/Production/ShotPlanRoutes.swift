@@ -36,11 +36,11 @@ extension ShotPlan {
         self = updated
     }
 
-    static func checkpoints(in adapter: URL) -> [String: [String]] {
+    static func checkpoints(in adapter: URL, model: ShotRenderModel = .h3) -> [String: [String]] {
         let access = adapter.startAccessingSecurityScopedResource()
         defer { if access { adapter.stopAccessingSecurityScopedResource() } }
         var choices: [String: [String]] = [:]
-        for run in ProjectTrainingRecord.load(from: adapter).runs where run.modelRow()?.id == "minimax-h3" {
+        for run in ProjectTrainingRecord.load(from: adapter).runs where run.modelRow()?.id == model.rawValue {
             guard let path = run.localSavedFolder else { continue }
             let root = URL(fileURLWithPath: path)
             guard let files = FileManager.default.enumerator(
@@ -125,7 +125,8 @@ extension ProductionProject {
         }
     }
 
-    func defaultRoute(for slug: String) -> ShotRoute {
+    func defaultRoute(for slug: String, model: ShotRenderModel = .h3) -> ShotRoute {
+        if model == .ltx25 { return ShotRoute(slug: slug, method: .textOnly) }
         if let latest = refPackBuilds(slug: slug).first {
             return ShotRoute(slug: slug, method: .refpack, buildID: latest.buildDirectory.lastPathComponent)
         }
@@ -222,9 +223,14 @@ extension ProductionProject {
         for missing in bound.subtracting(plan.routes.map(\.slug)).sorted() {
             issues.append("Choose a render route for \(missing).")
         }
-        issues += plan.routes.compactMap { routeIssue(for: $0, adapterFolder: adapterFolder) }
+        issues += plan.routes.compactMap { routeIssue(for: $0, model: shot.model, adapterFolder: adapterFolder) }
         if Set(plan.routes.map(\.slug)).count != plan.routes.count {
             issues.append("Choose one route per participant.")
+        }
+        if shot.model == .ltx25 {
+            if plan.source(for: .last) != .none,
+               plan.source(for: .first) == .none { issues.append(LTXClip.lastNeedsFirst) }
+            return issues
         }
         if let prompt = try? plan.renderPrompt(for: shot, sceneRevision: scene.revision),
            let context = try? renderContext(scene: scene, shot: shot, plan: plan) {
@@ -233,9 +239,13 @@ extension ProductionProject {
         return issues
     }
 
-    func routeIssue(for route: ShotRoute, adapterFolder: (UUID) throws -> URL) -> String? {
+    func routeIssue(
+        for route: ShotRoute,
+        model: ShotRenderModel = .h3,
+        adapterFolder: (UUID) throws -> URL
+    ) -> String? {
         do {
-            _ = try routeSource(route, adapterFolder: adapterFolder)
+            _ = try routeSource(route, model: model, adapterFolder: adapterFolder)
             return nil
         } catch { return error.localizedDescription }
     }
@@ -259,7 +269,11 @@ extension ProductionProject {
         return "This adapter was trained for \(variant.title). This take uses \(takeVariant.title)."
     }
 
-    func routeSource(_ route: ShotRoute, adapterFolder: (UUID) throws -> URL) throws -> RouteSource? {
+    func routeSource(
+        _ route: ShotRoute,
+        model: ShotRenderModel = .h3,
+        adapterFolder: (UUID) throws -> URL
+    ) throws -> RouteSource? {
         guard let asset = assets.first(where: { $0.slug == route.slug }) else {
             throw StudioError.message("Restore \(route.slug) in Cast & World or remove its blocking binding.")
         }
@@ -267,36 +281,18 @@ extension ProductionProject {
             throw StudioError.message("Choose a valid adapter strength or a different RefPack for \(asset.name).")
         }
         switch route.method {
+        case .textOnly:
+            guard model == .ltx25 else {
+                throw StudioError.message("Choose an H3 adapter or RefPack for \(asset.name).")
+            }
+            return nil
         case .adapter:
-            if let importedID = route.importedAdapterID {
-                guard let adapter = asset.hubAdapters.first(where: { $0.id == importedID }),
-                      let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory)
-                else { throw StudioError.message("Restore the selected imported adapter for \(asset.name).") }
-                return RouteSource(
-                    url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256,
-                    imported: adapter.source
-                )
-            }
-            guard let id = asset.adapterID, let runID = route.runID, let weight = route.checkpoint else {
-                throw StudioError.message("Select a retrieved H3 run and checkpoint for \(asset.name).")
-            }
-            let folder = try adapterFolder(id)
-            let access = folder.startAccessingSecurityScopedResource()
-            defer { if access { folder.stopAccessingSecurityScopedResource() } }
-            guard ShotPlan.checkpoints(in: folder)[runID]?.contains(weight) == true,
-                  let url = ReferenceAssetPaths.confinedURL(relativePath: "results/\(runID)/\(weight)", in: folder)
-            else {
-                throw StudioError.message("Retrieve the selected checkpoint from H3 run \(runID) for \(asset.name).")
-            }
-            let run = ProjectTrainingRecord.load(from: folder).runs.first { $0.runID == runID }
-            let checksum = ([run?.retrievedCheckpoint].compactMap(\.self) + (run?.checkpoints ?? []))
-                .first { $0.path == weight }?.sha256
-            var source = RouteSource(
-                url: url, role: "adapter", identity: "\(id)/\(runID)/\(weight)", expectedDigest: checksum, scope: folder
-            )
-            if case let .pushed(repo) = run?.result?.state { source.publishedRepo = repo }
-            return source
+            return try adapterSource(route, asset: asset, model: model, adapterFolder: adapterFolder)
         case .refpack:
+            guard model == .h3 else {
+                throw StudioError
+                    .message("RefPacks require H3. Choose an LTX-2.5 adapter or Text only for \(asset.name).")
+            }
             let record = try refPackRecord(for: route, asset: asset)
             let artifactKind: ShotsMedia.ReferenceAssetArtifact.Kind = record.artifactURL(for: .refpackVisual) != nil
                 ? .refpackVisual : .refpackAudio
@@ -311,6 +307,51 @@ extension ProductionProject {
                 expectedDigest: record.artifact(for: artifactKind)?.sha256
             )
         }
+    }
+
+    private func adapterSource(
+        _ route: ShotRoute, asset: ProductionAsset, model: ShotRenderModel, adapterFolder: (UUID) throws -> URL
+    ) throws -> RouteSource {
+        if model == .ltx25, route.importedAdapterID != nil {
+            throw StudioError
+                .message("The imported adapter is for H3. Train \(asset.name) on LTX-2.5 or use Text only.")
+        }
+        if let importedID = route.importedAdapterID {
+            guard let adapter = asset.hubAdapters.first(where: { $0.id == importedID }),
+                  let url = ReferenceAssetPaths.confinedURL(relativePath: adapter.relativePath, in: directory)
+            else { throw StudioError.message("Restore the selected imported adapter for \(asset.name).") }
+            return RouteSource(
+                url: url, role: "adapter", identity: importedID.uuidString, expectedDigest: adapter.source.sha256,
+                imported: adapter.source
+            )
+        }
+        guard let id = asset.adapterID, let runID = route.runID, let weight = route.checkpoint else {
+            if model == .ltx25 {
+                throw StudioError
+                    .message("Select a retrieved LTX-2.5 checkpoint for \(asset.name) or use Text only.")
+            }
+            throw StudioError.message("Select a retrieved H3 run and checkpoint for \(asset.name).")
+        }
+        let folder = try adapterFolder(id)
+        let access = folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        guard ShotPlan.checkpoints(in: folder, model: model)[runID]?.contains(weight) == true,
+              let url = ReferenceAssetPaths.confinedURL(relativePath: "results/\(runID)/\(weight)", in: folder)
+        else {
+            if model == .ltx25 {
+                throw StudioError
+                    .message("Retrieve a checkpoint trained for \(asset.name) on LTX-2.5 or use Text only.")
+            }
+            throw StudioError.message("Retrieve the selected checkpoint from H3 run \(runID) for \(asset.name).")
+        }
+        let run = ProjectTrainingRecord.load(from: folder).runs.first { $0.runID == runID }
+        let checksum = ([run?.retrievedCheckpoint].compactMap(\.self) + (run?.checkpoints ?? []))
+            .first { $0.path == weight }?.sha256
+        var source = RouteSource(
+            url: url, role: "adapter", identity: "\(id)/\(runID)/\(weight)", expectedDigest: checksum, scope: folder
+        )
+        if case let .pushed(repo) = run?.result?.state { source.publishedRepo = repo }
+        return source
     }
 
     func retainTakeInput(
@@ -361,10 +402,14 @@ extension ProductionProject {
 
     /// Freezes all Adapter checkpoints and auto-bundles all selected RefPack assets into a single
     /// `.references.safetensors` set locally on this Mac with zero GPU cost.
-    func freezeRoutes(_ routes: [ShotRoute], adapterFolder: (UUID) throws -> URL) throws -> [TakeInput] {
+    func freezeRoutes(
+        _ routes: [ShotRoute],
+        model: ShotRenderModel = .h3,
+        adapterFolder: (UUID) throws -> URL
+    ) throws -> [TakeInput] {
         var inputs: [TakeInput] = []
         for route in routes where route.method == .adapter {
-            guard let source = try routeSource(route, adapterFolder: adapterFolder) else { continue }
+            guard let source = try routeSource(route, model: model, adapterFolder: adapterFolder) else { continue }
             let access = source.scope?.startAccessingSecurityScopedResource() == true
             defer { if access { source.scope?.stopAccessingSecurityScopedResource() } }
             var input = try retainTakeInput(
@@ -373,7 +418,8 @@ extension ProductionProject {
                 slot: route.slug,
                 sourceID: source.identity,
                 strength: route.strength,
-                socket: CockpitLoRAValues.rows
+                socket: model == .ltx25
+                    ? .init(node: "adapter\(inputs.count)", input: "lora_name") : CockpitLoRAValues.rows
             )
             if let expected = source.expectedDigest, !expected.isEmpty {
                 guard input.digest == expected.lowercased() else {
@@ -385,6 +431,7 @@ extension ProductionProject {
             input.hubSources = source.imported.map { [$0] }
             inputs.append(input)
         }
+        if model == .ltx25 { return inputs }
         let selection = try resolvedRefPackSelection(for: routes, verifyDigests: true)
         if !selection.records.isEmpty {
             try inputs.append(freezeRefPacks(selection, socket: .init(node: "192", input: "item_1")).input)

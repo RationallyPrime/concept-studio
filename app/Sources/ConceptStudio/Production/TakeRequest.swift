@@ -15,6 +15,7 @@ struct TakeRequest: Codable {
     let seed: Int
     let expectedFrameCount: Int
     var graph: JSONObject
+    var renderModel: ShotRenderModel?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts]
     var routes: [ShotRoute] = []
     var guideFrames: [Int] = []
@@ -36,7 +37,8 @@ struct TakeRequest: Codable {
     /// Version 1 allowed either recipe at exactly 15 s. Preserve its delivery contract
     /// on frozen receipts, and require the complete movie for either path under automatic selection.
     var requiresContinuousMovie: Bool {
-        recipeID == .longTake || (recipeVersion >= 2 && requestedSeconds == ShotRecipe.clipLimit)
+        renderModel == .ltx25 || recipeID == .longTake ||
+            (recipeVersion >= 2 && requestedSeconds == ShotRecipe.clipLimit)
     }
 
     var controls: [String: JSONValue] {

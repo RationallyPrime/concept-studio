@@ -62,6 +62,11 @@ extension TakeRecord {
     func accepts(_ media: TakeMedia) -> Bool {
         if let repair { return repair.accepts(media) }
         if let finish { return finish.accepts(media) }
+        if request.renderModel == .ltx25 {
+            guard let canvas = ShotFrame.resolution(for: request) else { return false }
+            return media.audioTracks == 1 && media.width == canvas.width && media.height == canvas.height
+                && media.covers(request: request)
+        }
         if reveal != nil { return media.covers(request: request) }
         return !request.requiresContinuousMovie || media.covers(request: request)
     }

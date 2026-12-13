@@ -103,6 +103,47 @@ struct CockpitPodWatchdogTests {
         }
     }
 
+    @Test func ltxBootOptsIntoExactlyThePinnedGraphInventoryUnderTheSpendingGuard() throws {
+        let boot = #"curl -fsSL https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"#
+        var policy = protection()
+        policy.includeLTX = true
+        #expect(throws: StudioError.self) { try policy.bootArguments(for: template(boot: boot), accountKey: "fixture") }
+        let pod = template(boot: boot, env: [CockpitPodProtection.hubTokenFallback: "fixture-read-token"])
+        let payload = try policy.bootArguments(for: pod, accountKey: "fixture-account-key")
+        let command = try #require(payload["cmd"]?.arrayValue?.first?.stringValue)
+        #expect(!command.contains("fixture-read-token"))
+        #expect(!command.contains("fixture-account-key"))
+        #expect(payload["env"] == nil)
+        let guardStart = try #require(command.range(of: "exec python3 -u")?.lowerBound)
+        let download = try #require(command.range(of: "RENDER_WEIGHT_GROUPS=ltx")?.lowerBound)
+        #expect(guardStart < download)
+        let manifest = try #require(Bundle.module.url(forResource: "weights", withExtension: "txt"))
+        let rows = try String(contentsOf: manifest, encoding: .utf8).split(separator: "\n")
+            .filter { $0.hasPrefix("ltx|") }
+        let revision = try #require(ModelTable.shared.row(id: "ltx-2.5")?.source.revision)
+        let graph = try LTXClip.graph(
+            id: UUID(), prompt: "A cube moves.", seed: 1, frames: 121,
+            canvas: .init(width: 768, height: 512), inputs: []
+        )
+        #expect(rows.count == 5)
+        for row in rows {
+            let parts = row.split(separator: "|")
+            try #require(parts.count == 4)
+            #expect(parts[2].count == 64)
+            #expect(parts[3] == "Lightricks/LTX-2.5/resolve/\(revision)/\(parts[1])")
+            let filename = try #require(parts[1].split(separator: "/").last)
+            #expect(JSONValue.object(graph).pythonDumps().contains(String(filename)))
+        }
+        for script in try [command, CockpitPodProtection.ltxBoot(template: pod)] {
+            let check = Process()
+            check.executableURL = URL(fileURLWithPath: "/bin/bash")
+            check.arguments = ["-n", "-c", script]
+            try check.run()
+            check.waitUntilExit()
+            #expect(check.terminationStatus == 0)
+        }
+    }
+
     private func protection(rate: Double = 1.8) -> CockpitPodProtection {
         CockpitPodProtection(
             spendingLimitUSD: 9.5, hourlyRateUSD: rate, idleMinutes: 12,

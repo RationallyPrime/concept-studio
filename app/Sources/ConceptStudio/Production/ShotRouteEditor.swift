@@ -1,3 +1,4 @@
+import PrevisCore
 import ShotsMedia
 import SwiftUI
 
@@ -25,6 +26,7 @@ struct ShotRouteEditor: View {
     let project: ProductionProject
     @Binding var route: ShotRoute
     let takeVariant: H3VideoVariant
+    let model: ShotRenderModel
     let outfits: [ProductionAsset]
     @Binding var wornOutfit: String?
     @State private var checkpoints: [String: [String]] = [:]
@@ -47,9 +49,17 @@ struct ShotRouteEditor: View {
                     methodPicker.controlSize(.mini)
                 }
             }
+            if model == .ltx25 {
+                Text(
+                    "RefPacks require H3. Use an LTX-2.5 adapter or describe the asset in text."
+                )
+                .font(.callout).foregroundStyle(.secondary)
+            }
             switch route.method {
+            case .textOnly:
+                Text("The name and asset description go into the shot prompt. Pictures stay in Cast & World.")
             case .refpack:
-                refPackPicker
+                refPackPicker.disabled(model != .h3)
             case .adapter:
                 adapterSettings
             }
@@ -67,7 +77,7 @@ struct ShotRouteEditor: View {
             }.buttonStyle(.link)
         }
         .task(id: route.method) {
-            if route.method == .refpack {
+            if route.method == .refpack, model == .h3 {
                 builds = project.refPackBuilds(slug: route.slug)
                 if route.buildID == nil, let latest = builds.first {
                     route = route.choosingRefPack(latest.buildDirectory.lastPathComponent)
@@ -76,8 +86,8 @@ struct ShotRouteEditor: View {
                 }
             } else if route.method == .adapter {
                 if let id = asset?.adapterID, let folder = try? session.adapterLibrary.resolve(id) {
-                    checkpoints = ShotPlan.checkpoints(in: folder)
-                } else if route.importedAdapterID == nil {
+                    checkpoints = ShotPlan.checkpoints(in: folder, model: model)
+                } else if model == .h3, route.importedAdapterID == nil {
                     route.importedAdapterID = asset?.hubAdapters.last?.id
                 }
             }
@@ -90,13 +100,19 @@ struct ShotRouteEditor: View {
             set: { route = route.selectingMethod($0) }
         )) {
             ForEach(ShotRoute.Method.allCases, id: \.self) { method in
-                Text(method.title).tag(method)
+                if method != .textOnly || model == .ltx25 || route.method == .textOnly {
+                    Text(method.title).tag(method)
+                        .disabled(method == .refpack && model == .ltx25 || method == .textOnly && model == .h3)
+                }
             }
         }.pickerStyle(.segmented).labelsHidden()
     }
 
     @ViewBuilder private var adapterSettings: some View {
-        if let adapters = asset?.hubAdapters, !adapters.isEmpty {
+        if model == .ltx25, route.importedAdapterID != nil {
+            Button("Use a retrieved LTX-2.5 checkpoint") { route.importedAdapterID = nil }
+        }
+        if model == .h3, let adapters = asset?.hubAdapters, !adapters.isEmpty {
             field("Adapter", help: ShotStepHelp.adapter, selection: $route.importedAdapterID) {
                 Text(asset?.adapterID == nil ? "Choose an imported adapter" : "Retrieved training checkpoint")
                     .tag(nil as UUID?)
@@ -109,10 +125,11 @@ struct ShotRouteEditor: View {
                 }
             }
         }
-        if route.importedAdapterID == nil, asset?.hubAdapters.isEmpty != false || asset?.adapterID != nil {
+        if route.importedAdapterID == nil,
+           model == .ltx25 || asset?.hubAdapters.isEmpty != false || asset?.adapterID != nil {
             trainingCheckpointSettings
         }
-        if let warning = project.adapterVariantWarning(
+        if model == .h3, let warning = project.adapterVariantWarning(
             for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
         ) {
             StudioNotice(warning, symbol: "exclamationmark.triangle")

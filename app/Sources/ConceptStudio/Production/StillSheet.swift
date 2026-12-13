@@ -86,7 +86,10 @@ struct StillSheet: View {
             refresh()
         }
         .onChange(of: sceneID) { shotID = scene?.shots.first?.id ?? "" }
-        .onChange(of: [sceneID, shotID], initial: true) { readAssignments() }
+        .onChange(of: [sceneID, shotID], initial: true) {
+            reuseCast = false
+            readAssignments()
+        }
         .onChange(of: session.busy) { if !session.busy { refresh() } }
     }
 
@@ -258,15 +261,19 @@ struct StillSheet: View {
                     .foregroundStyle(.secondary).font(.caption)
                 }
             }
-            if !batch.routes.isEmpty {
+            let allowsPacks = scene.shots.first { $0.id == shotID }?.model == .h3
+            if !batch.routes.isEmpty, allowsPacks {
                 Toggle("Add this picture’s RefPacks and replace matching assignments", isOn: $reuseCast)
+            } else if !batch.routes.isEmpty {
+                Text("LTX uses the picture as a first frame. Its RefPacks require MiniMax H3.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            let adding = reuseCast && !batch.routes.isEmpty
+            let adding = allowsPacks && reuseCast && !batch.routes.isEmpty
             if shotHasAssignments, !adding {
                 Text("This shot keeps its assignments. For the frame alone, remove them in Cast & References.")
                     .font(.caption)
             }
-            if adding || shotHasVisualRefPacks {
+            if adding || (allowsPacks && shotHasVisualRefPacks) {
                 Text("Visual RefPacks can change the opening pose and framing.")
                     .font(.caption).foregroundStyle(InstantPrint.attentionText)
             }
@@ -341,7 +348,7 @@ struct StillSheet: View {
     private func approve(_ picture: StillBatch.Picture, scene: PrevisScene) {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
         do {
-            try project.setFirstFrame(picture, scene: scene, shot: shot, reuseCast: reuseCast)
+            try project.setFirstFrame(picture, scene: scene, shot: shot, reuseCast: reuseCast && shot.model == .h3)
             session.message = "First frame saved for \(shot.name)."
             dismiss()
         } catch { self.error = StudioSession.describe(error) }

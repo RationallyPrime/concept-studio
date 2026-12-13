@@ -30,7 +30,7 @@ struct ShotCastStep: View {
                     Button(asset.name) {
                         do {
                             try store.perform(.setShotReferenceAssets(shot.id, shot.referenceAssetSlugs + [asset.slug]))
-                            plan.routes.append(project.defaultRoute(for: asset.slug))
+                            plan.routes.append(project.defaultRoute(for: asset.slug, model: shot.model))
                             selected = asset.slug
                         } catch { session.errorMessage = StudioSession.describe(error) }
                     }
@@ -66,7 +66,7 @@ struct ShotCastStep: View {
                             }
                         }
                     ),
-                    takeVariant: takeVariant,
+                    takeVariant: takeVariant, model: shot.model,
                     outfits: plan.routes.compactMap { route in
                         project.assets.first { $0.slug == route.slug && $0.role == .outfit }
                     },
@@ -74,7 +74,7 @@ struct ShotCastStep: View {
                         get: { plan.outfit(wornBy: slug) },
                         set: { plan.assignOutfit($0, to: slug, assets: project.assets) }
                     )
-                ).id(slug).disabled(store.isReadOnly)
+                ).id(slug + ":" + shot.model.rawValue).disabled(store.isReadOnly)
                 if let scene = store.currentScene, let issue = plan.removalIssue(for: slug, in: scene) {
                     Text(issue).font(.caption).fixedSize(horizontal: false, vertical: true)
                 } else {
@@ -106,10 +106,10 @@ struct ShotCastStep: View {
         let preview = (try? asset?.pictures.first?.source(in: project.directory))
             ?? project.refPackBuilds(slug: route.slug).first?.previewURL
         let current = selectedIndex.map { plan.routes[$0].id == route.id } ?? false
-        let issue = project.routeIssue(for: route, adapterFolder: session.adapterLibrary.resolve)
-            ?? project.adapterVariantWarning(
+        let issue = project.routeIssue(for: route, model: shot.model, adapterFolder: session.adapterLibrary.resolve)
+            ?? (shot.model == .h3 ? project.adapterVariantWarning(
                 for: route, takeVariant: takeVariant, adapterFolder: session.adapterLibrary.resolve
-            )
+            ) : nil)
         return Button { selected = route.id } label: {
             HStack(spacing: 7) {
                 Group {
@@ -199,6 +199,8 @@ private struct ShotCastPreview: View {
                         } else {
                             Text("\(asset.role.displayName) · Build a RefPack in Cast & World")
                         }
+                    } else if route.method == .textOnly {
+                        Text(asset.description.isEmpty ? asset.name : asset.description)
                     } else if let adapter = asset.hubAdapters.first(where: { $0.id == route.importedAdapterID }) {
                         Text("\(adapter.name) · \(adapter.variant.title)").lineLimit(1).truncationMode(.middle)
                         if !adapter.trigger.isEmpty { Text(adapter.trigger).textSelection(.enabled) }

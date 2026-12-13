@@ -214,6 +214,7 @@ public extension Shot {
             dialogue: c.value("dialogue", []),
             scratchAudio: c.optional("scratchAudio")
         )
+        renderModel = try c.optional("renderModel")
     }
 }
 

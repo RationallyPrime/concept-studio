@@ -213,10 +213,10 @@ private struct SceneChecker {
                 shot: shot.id
             ))
         }
-        if !FrameGrid.isValid(shot.frameCount) {
+        if !shot.model.isValid(shot.frameCount) {
             out.append(error(
-                "\(label) has \(shot.frameCount) frames, which is not on the grid (5, 22, 39, ... 17 more each time); "
-                    + "use \(FrameGrid.snap(shot.frameCount)).",
+                "\(label) has \(shot.frameCount) frames. "
+                    + "For \(shot.model.title), use \(shot.model.snap(shot.frameCount)) frames.",
                 shot: shot.id
             ))
         }

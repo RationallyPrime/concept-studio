@@ -91,6 +91,14 @@ struct ValidationTests {
         )
     }
 
+    @Test func aFrameCountCorrectionUsesTheSelectedModelGrid() {
+        let found = errors { scene in
+            scene.shots[0].setRenderModel(.ltx25)
+            scene.shots[0].frameCount = 100
+        }
+        #expect(found.contains { $0.message.contains("For \(ShotRenderModel.ltx25.title), use 97 frames.") })
+    }
+
     @Test func guideFramesOutOfRangeAreErrorsAndDisorderIsAWarning() {
         let outOfRange = errors { $0.shots[0].guideFrames = [0, 61, 123, 500] }
         #expect(outOfRange.count == 3)

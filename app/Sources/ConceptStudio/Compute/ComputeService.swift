@@ -193,6 +193,9 @@ final class ComputeService {
         let controller = rental
         let receiptID = controller.receipt?.id
         let id = resume ? receiptID : nil
+        if approval.includeLTX {
+            guard await gpu.reviewLicence(for: .renderRental, model: gpu.modelTable.row(id: "ltx-2.5")) else { return }
+        }
         guard await gpu.reviewRenderLicence(),
               controller === rental, controller.receipt?.id == receiptID else { return }
         let request = ComputeStart(
@@ -204,7 +207,7 @@ final class ComputeService {
             cap: approval.spendingLimit,
             idle: approval.idleMinutes, keepsRunning: approval.keepsRunningWhenIdle
         ) {
-            _ = try await controller.verifiedOffer(approval.offer, provider: controller.currentProvider())
+            _ = try await controller.verifiedOffer(approval, provider: controller.currentProvider())
         } start: {
             if resume {
                 await controller.resumeRenderPod(approval)

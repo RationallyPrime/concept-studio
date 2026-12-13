@@ -10,6 +10,7 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     var minimumSpentUSD = 0.0
     var controlNonce: UUID?
     var keepsRunningWhenIdle: Bool?
+    var includeLTX: Bool?
 
     static let jobControlPort = 8801
 
@@ -56,7 +57,8 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "idle_minutes": .int(idleMinutes),
             "minimum_spent_usd": .double(minimumSpentUSD),
         ]).pythonDumps()
-        let escapedBoot = original.replacingOccurrences(of: "'", with: "'\"'\"'")
+        let boot = try includeLTX == true ? Self.ltxBoot(template: template) : original
+        let escapedBoot = boot.replacingOccurrences(of: "'", with: "'\"'\"'")
         let wrapped = """
         export HF_TOKEN="${HF_TOKEN:-${\(Self.hubTokenFallback):-}}"
         guard_dir=$(mktemp -d) || exit 1
@@ -70,6 +72,50 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "entrypoint": .array([.string("/bin/bash"), .string("-lc")]), "cmd": .array([.string(wrapped)]),
             "ports": .array(ports.map(JSONValue.string)),
         ]
+    }
+
+    /// Run *inside* the protected workload. The kit replaces its Comfy installation during
+    /// startup, so link verified files only after its environment handoff. Kit library sync
+    /// ignores symlinks. Gated weights must not be copied into a shared model library.
+    static func ltxBoot(template: CockpitPodInventory.Template) throws -> String {
+        guard let original = template.protectedBootCommand else {
+            throw StudioError.message("Choose a guarded render template before adding LTX-2.5 weights.")
+        }
+        guard template.env?[hubTokenFallback]?.isEmpty == false else {
+            throw StudioError.message("Set the Hugging Face read secret \(hubTokenFallback) "
+                + "on the RunPod template. Use an account with LTX-2.5 access.")
+        }
+        guard let source = Bundle.module.url(forResource: "weights", withExtension: "txt"),
+              let downloader = Bundle.module.url(forResource: "fetch-weights", withExtension: "sh") else {
+            throw StudioError.message("The LTX-2.5 weight inventory is missing from the app.")
+        }
+        let rows = try String(contentsOf: source, encoding: .utf8).split(separator: "\n")
+            .filter { $0.hasPrefix("ltx|") }
+        guard rows.count == 5 else { throw StudioError.message("The LTX-2.5 weight inventory is incomplete.") }
+        let files = Data((rows.joined(separator: "\n") + "\n").utf8).base64EncodedString()
+        let script = try Data(contentsOf: downloader).base64EncodedString()
+        return """
+        set -eo pipefail
+        test -n "$HF_TOKEN" || exit 1
+        root=/workspace/conceptstudio-ltx
+        mkdir -p "$root"
+        printf %s \(files) | base64 -d > "$root/weights.txt"
+        printf %s \(script) | base64 -d > "$root/fetch.sh"
+        RENDER_WEIGHT_GROUPS=ltx /bin/bash "$root/fetch.sh" "$root" "$root/weights.txt"
+        rm -f /workspace/.h3-env-ready
+        (
+        \(original)
+        ) &
+        kit=$!
+        while [[ ! -f /workspace/.h3-env-ready ]]; do kill -0 "$kit" || exit 1; sleep 1; done
+        while IFS='|' read -r group path digest source; do
+            dest="/workspace/runpod-slim/ComfyUI/models/$path"
+            mkdir -p "$(dirname "$dest")"
+            if [[ -e $dest && ! -L $dest ]]; then echo "$digest  $dest" | sha256sum -c -; continue; fi
+            ln -sfn "$root/$path" "$dest"
+        done < "$root/weights.txt"
+        wait "$kit"
+        """
     }
 
     /// The boot command fetches the private H3 kit with `$HF_TOKEN`. RunPod strips a variable named `HF_TOKEN` from

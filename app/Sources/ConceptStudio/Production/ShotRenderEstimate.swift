@@ -17,7 +17,7 @@ struct ShotRenderEstimate {
         project: ProductionProject,
         rental: CockpitPodRental
     ) -> Self? {
-        guard let lease = rental.renderLease, let graph = try? ShotPlan.graph() else { return nil }
+        guard shot.model == .h3, let lease = rental.renderLease, let graph = try? ShotPlan.graph() else { return nil }
         let needsContext = plan.routes.contains { $0.method == .refpack || $0.wornBy != nil }
         let context: (scene: PrevisScene, references: ShotReferenceMap?)?
         if needsContext {

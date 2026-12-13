@@ -62,6 +62,21 @@ struct CockpitPodRentalTests {
         #expect(requests.filter { $0.url?.path == "/v2/pods/exact123" && $0.httpMethod == "DELETE" }.count == 1)
     }
 
+    @Test func missingLTXSecretRefusesTheOfferBeforeRecordingOrRequestingAPod() async throws {
+        let wire = CockpitRentalWire()
+        let preferences = Self.preferences()
+        let rental = Self.model(preferences, wire: wire)
+        await rental.refreshOffers()
+        let offer = try #require(rental.inventory?.offers.first)
+        rental.includeLTX = true
+        await rental.rent(rental.quote(offer))
+        #expect(rental.problem?.contains("Hugging Face read secret") == true)
+        #expect(!rental.mayBeBilling)
+        #expect(rental.receipt == nil)
+        #expect(Self.model(preferences, wire: wire).receipt == nil)
+        #expect(await !(wire.requests).contains { $0.httpMethod == "POST" })
+    }
+
     @Test func aHigherQuoteRequiresNewApprovalBeforeCreation() async throws {
         let wire = CockpitRentalWire()
         let rental = Self.model(Self.preferences(), wire: wire)

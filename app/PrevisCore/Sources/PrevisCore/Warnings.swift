@@ -130,7 +130,7 @@ extension ShotEvaluator {
     // MARK: Range and the end of the shot
 
     private func rangeWarnings() -> [ShotsProblem] {
-        guard !FrameGrid.trainedRange.contains(shot.frameCount) else { return [] }
+        guard shot.model == .h3, !FrameGrid.trainedRange.contains(shot.frameCount) else { return [] }
         let range = FrameGrid.trainedRange
         return [problem(
             "This shot is \(shot.frameCount) frames; the video model is trained on \(range.lowerBound) to "

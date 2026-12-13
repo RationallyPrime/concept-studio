@@ -73,6 +73,21 @@ private struct KitchenRehearsal {
 
 @MainActor
 struct ShotRevealTests {
+    @Test func onlyH3CanRehearseAPoseGuidedReveal() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let f = try await KitchenRehearsal(root)
+        var scene = f.scene
+        scene.shots[0].setRenderModel(.ltx25)
+        do {
+            _ = try await ShotReveal.rehearse(
+                scene: scene, shot: scene.shots[0], actorID: "man", catalog: f.catalog, edit: f.edit, plan: f.plan
+            )
+            Issue.record("LTX accepted a reveal without support for the pose guide.")
+        } catch { #expect(error.localizedDescription == ShotReveal.needsH3) }
+        #expect(try f.project.takes(sceneID: scene.id, shotID: f.shot.id).isEmpty)
+    }
+
     @Test func firstVisibleFramesUseTheRealCameraAndLeaveSharedBlockingIntact() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -329,8 +329,8 @@ public enum FrameGrid {
     public static let defaultFrameCount = 124
     public static let trainedRange = 124 ... 362
 
-    private static let base = 5
-    private static let step = 17
+    static let base = 5
+    static let step = 17
 
     public static func isValid(_ frameCount: Int) -> Bool {
         frameCount >= base && (frameCount - base) % step == 0

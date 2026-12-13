@@ -1,5 +1,31 @@
 # LTX-2.5 render plan (BETA-PLAN B5)
 
+## Implementation status, 13 December 2026
+
+The owner chose a model per shot and a production default for new shots. Missing selections
+mean H3. Existing shots keep their own selection when the production default changes.
+
+Use **Setup → Render model → LTX-2.5**, then enter a passage of action and sound. Leave the
+frame wells empty, supply a first frame, or supply both. Cast supports **Text only** and
+retrieved LTX-2.5 training checkpoints. Keep the character trigger in the Shot text. Render
+on a managed pod with **Include LTX-2.5 Clip weights** selected. The RunPod template's Hub
+read secret must have access to the [gated model](https://huggingface.co/Lightricks/LTX-2.5).
+The guard covers startup and the extra 39.71 GB download. A missing model or node fails
+preflight before the app uploads the keys or adapter. The H3 serverless worker cannot run it.
+
+The native workflows use 24 fps, 9 to 257 frames on the 8k + 1 grid, an INT8 distilled
+transformer, INT8 projected Gemma 4, and BF16 video and audio VAEs. Text and first-frame
+clips sample at half size then use the 2× latent upscaler. Paired keys use one full-size
+pass with both guides removed before decoding. The five file paths, exact revisions and
+SHA-256 digests live in the `ltx` group in [the manifest](../../pod/images/render/weights.txt).
+For a standalone render image select `RENDER_WEIGHT_GROUPS=ltx` for these weights alone.
+
+Six app graphs passed prompt validation on pinned CPU ComfyUI `4fcb662` with model menus
+and synthetic inputs. The app also accepted that node inventory. These tests establish graph
+compatibility only. Real checkpoint loading, adapter response and likeness, audible sync,
+memory, timing and paid acceptance remain open. The original proposal below records the
+design rationale. The owner decision above supersedes the open selection question.
+
 ## Summary
 
 Pick LTX-2.5 on a shot and render it there. Takes come back with sound, made from the shot's
