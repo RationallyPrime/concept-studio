@@ -57,9 +57,8 @@ struct BetaDocumentTests {
     }
 
     @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() {
-        // MetricKit payload decoding is covered by StudioDiagnosticsTests; here we deliver a
-        // prepared crash diagnostic synchronously to `record(_:)` so approval gating is isolated
-        // from executor starvation under full-suite parallel load.
+        // StudioDiagnosticsTests covers MetricKit decoding and delivery. Here a prepared
+        // event exercises the same reporting decision before the send task can run.
         let crash = TelemetryEvent.crash(
             stack: DiagnosticStack(BetaGateCrashTree()),
             signal: 11,
@@ -67,25 +66,25 @@ struct BetaDocumentTests {
             origin: DiagnosticOrigin(version: "0.9", build: "1")
         )
 
-        // Positive control: the same abrupt exit and crash report reach the transport when sharing is on.
         let onSuite = IsolatedDefaults()
         defer { onSuite.remove() }
         let onSpy = ReportSpy()
-        let firstOn = StudioTelemetry(
-            preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false, encodeDiagnosticsAsync: false
-        )
+        let firstOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
         firstOn.launch()
+        firstOn.setSharing(false)
         firstOn.continueFromSheet()
-        let secondOn = StudioTelemetry(
-            preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false, encodeDiagnosticsAsync: false
-        )
+        #expect(onSpy.bodies.isEmpty)
+        firstOn.setSharing(true)
+        let secondOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
         secondOn.launch()
-        secondOn.record(crash)
         let sentBodies = onSpy.bodies.compactMap { String(bytes: $0, encoding: .utf8) }
         #expect(sentBodies.contains { $0.contains("App launched") && $0.contains("unclean") })
-        #expect(sentBodies.contains { $0.contains("Crash diagnostic") })
+        #expect(secondOn.sharingEnabled)
+        #expect(!secondOn.hasPendingUploads)
+        secondOn.record(crash)
+        #expect(secondOn.hasPendingUploads)
+        secondOn.setSharing(false)
 
-        // Sharing off: the same abrupt exit and crash report schedule neither an encoder nor an upload.
         let offSuite = IsolatedDefaults()
         defer { offSuite.remove() }
         let offSpy = ReportSpy()
@@ -95,9 +94,10 @@ struct BetaDocumentTests {
         firstOff.continueFromSheet()
         let secondOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
         secondOff.launch()
+        #expect(secondOff.hasAcceptedTerms && !secondOff.sharingEnabled)
+        #expect(!secondOff.hasPendingUploads)
         secondOff.record(crash)
         #expect(!secondOff.hasPendingUploads)
-        #expect(!secondOff.sharingEnabled)
         #expect(offSpy.bodies.isEmpty)
         #expect(secondOff.recentBodies.isEmpty)
     }

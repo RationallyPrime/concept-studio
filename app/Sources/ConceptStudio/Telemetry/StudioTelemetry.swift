@@ -30,7 +30,6 @@ final class StudioTelemetry {
     private var consentID = UUID()
     private var pending: [UUID: @MainActor () -> Void] = [:]
     private let diagnosticsEnabled: Bool
-    private let encodeDiagnosticsAsync: Bool
 
     private enum Key {
         static let sharing = "betaReports.sharing"
@@ -45,8 +44,7 @@ final class StudioTelemetry {
 
     init(
         preferences: UserDefaults, transport: (any ReportTransport)?,
-        diagnosticsEnabled: Bool = true, encodeDiagnosticsAsync: Bool = true,
-        context: TelemetryContext = .current,
+        diagnosticsEnabled: Bool = true, context: TelemetryContext = .current,
         termsVersion: Int = BetaDocument.termsVersion
     ) {
         self.termsVersion = termsVersion
@@ -54,7 +52,6 @@ final class StudioTelemetry {
         self.preferences = preferences
         self.transport = transport
         self.diagnosticsEnabled = diagnosticsEnabled
-        self.encodeDiagnosticsAsync = encodeDiagnosticsAsync
         sharingEnabled = preferences.object(forKey: Key.sharing) as? Bool ?? true
         hasAcceptedTerms = preferences.object(forKey: Key.acceptedTermsVersion) as? Int == termsVersion
         installID = preferences.string(forKey: Key.install).flatMap { UUID(uuidString: $0) } ?? UUID()
@@ -189,7 +186,7 @@ final class StudioTelemetry {
         guard hasAcceptedTerms, sharingEnabled, started != nil, transport != nil else { return }
         let report = OTLPReport(event, install: installID, session: sessionID, context: context)
         let id = UUID()
-        if report.kind.isDiagnostic, encodeDiagnosticsAsync {
+        if report.kind.isDiagnostic {
             let epoch = consentID
             let encoding = Task.detached(priority: .utility) { try? report.body() }
             pending[id] = { encoding.cancel() }
@@ -199,7 +196,7 @@ final class StudioTelemetry {
                 send(body, id: id, diagnostic: true)
             }
         } else {
-            send(try? report.body(), id: id, diagnostic: report.kind.isDiagnostic)
+            send(try? report.body(), id: id, diagnostic: false)
         }
     }
 
