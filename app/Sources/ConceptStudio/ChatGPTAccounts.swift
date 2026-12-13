@@ -54,18 +54,25 @@ final class ChatGPTAccounts {
     @ObservationIgnored private var operationTask: Task<Bool, Never>?
     @ObservationIgnored private var operationID = UUID()
 
+    convenience init(preferences: UserDefaults, secrets: any SecretStore) {
+        let account = "chatgpt.accounts"
+        self.init(
+            preferences: preferences,
+            loadCredentials: { try secrets.read(account).map { Data($0.utf8) } },
+            saveCredentials: {
+                guard let text = String(bytes: $0, encoding: .utf8) else {
+                    throw ChatGPTAuthError("ChatGPT credentials could not be saved.")
+                }
+                try secrets.save(text, account: account)
+            }
+        )
+    }
+
     init(
         preferences: UserDefaults = .standard,
         transport: any HTTPTransport = URLSessionTransport(timeout: 30),
-        loadCredentials: @escaping @Sendable () throws -> Data? = {
-            try KeychainStore().read("chatgpt.accounts").map { Data($0.utf8) }
-        },
-        saveCredentials: @escaping @Sendable (Data) throws -> Void = {
-            guard let text = String(bytes: $0, encoding: .utf8) else {
-                throw ChatGPTAuthError("ChatGPT credentials could not be saved.")
-            }
-            try KeychainStore().save(text, account: "chatgpt.accounts")
-        },
+        loadCredentials: @escaping @Sendable () throws -> Data?,
+        saveCredentials: @escaping @Sendable (Data) throws -> Void,
         callbackFactory: @escaping @Sendable () -> any ChatGPTCallback = { ChatGPTLoopbackCallback() },
         openBrowser: @escaping @Sendable (URL) async throws -> Void = { url in
             try await MainActor.run {

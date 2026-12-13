@@ -41,7 +41,7 @@ extension GPUWorkspace {
         if needsSwap, let compute {
             if computeJobs.scheduledOn != nil { throw ComputeJobWaiting() }
 
-            if offers.isEmpty { await refreshOffers() }
+            if hasProvider, offers.isEmpty { await refreshOffers() }
             await compute.trainingStart(confirmSwapOnly: true)
             throw ComputeJobWaiting()
         }

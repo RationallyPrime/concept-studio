@@ -313,8 +313,12 @@ extension StudioAssistant {
     ) async throws -> String {
         let notes = userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         var content: [UserContent] = []
-        let attached = try Self.attachReferenceMedia(sampleURLs: sampleURLs, audioURL: audioURL, into: &content)
-        guard attached > 0 else {
+        let hasVisual = try Self.attachReferenceMedia(sampleURLs: sampleURLs, audioURL: audioURL, into: &content)
+        let preserveViews = [.character, .outfit, .location, .item].contains(role)
+        if preserveViews, !hasVisual {
+            throw StudioError.message("Add a readable picture or video so the captioner can inspect this reference.")
+        }
+        guard !content.isEmpty else {
             throw StudioError.message(
                 "Add at least one picture, video, or audio clip so the captioner can inspect the RefPack media."
             )
@@ -345,19 +349,29 @@ extension StudioAssistant {
         }
         content.insert(.text(headerLines.joined(separator: "\n")), at: 0)
         let roleRule = Self.roleRule(for: role)
-        let modeRule = notes.isEmpty
-            ? "Write the description from scratch directly from what is visible or audible in the attached media."
-            : "Rewrite the user's notes into clean RefPack prose. Keep every explicit factual detail from the "
-            + "user's notes that the media does not contradict (such as real-world scale, dimensions, materials, "
-            + "or fixed traits), and ground visible or audible details in the attached media."
+        let modeRule: String = if preserveViews {
+            """
+            Write preservation instructions \(notes.isEmpty ? "from scratch" : "from the user's notes"). \
+            Let the pictures supply the details. Say what each view guides only when that view is visible. \
+            Never assume a missing view or infer details from names, filenames or audio. Avoid a visual inventory.
+            Keep every explicit factual detail and direction from the user's notes and key traits. \
+            Express deliberate changes as directions. Do not present them as observations.
+            """
+        } else {
+            (notes.isEmpty
+                ? "Write the description from scratch directly from what is visible or audible in the attached media."
+                : "Rewrite the user's notes into clean RefPack prose. Keep every explicit factual detail from the "
+                + "user's notes that the media does not contradict (such as real-world scale, dimensions, materials, "
+                + "or fixed traits), and ground visible or audible details in the attached media.")
+                + " Describe only what is present in the media or stated in the user's notes. "
+                + "Never contradict the media or invent unstated biography."
+        }
         let instructions = """
         Write a concise 1–2 sentence MiniMax H3 RefPack description that will be reused automatically in shot \
         prompts whenever this RefPack is attached.
         \(modeRule)
         \(roleRule)
         Rules:
-        - Describe only what is actually present in the attached RefPack media or explicitly stated in the user's \
-        notes; never contradict the media or invent unstated biography.
         - Do not include tags like <Subject 1> or <Picture 1>, role labels ("Outfit 1"), or file/slug names.
         - Output plain factual prose ready to drop into a Ref2VA subject_definitions block.
         """
@@ -369,8 +383,7 @@ extension StudioAssistant {
         sampleURLs: [URL],
         audioURL: URL?,
         into content: inout [UserContent]
-    ) throws -> Int {
-        var attached = 0
+    ) throws -> Bool {
         var imageCount = 0
         var videoCount = 0
         for url in sampleURLs {
@@ -382,20 +395,17 @@ extension StudioAssistant {
                 content.append(.text("Reference video \(url.lastPathComponent):"))
                 content.append(part)
                 videoCount += 1
-                attached += 1
             } else if Sources.isAudio(suffix) {
                 let data = try Data(contentsOf: url)
                 let part = try MediaInput.content(data: data, suffix: suffix)
                 content.append(.text("Reference audio \(url.lastPathComponent):"))
                 content.append(part)
-                attached += 1
             } else {
                 guard imageCount < 4 else { continue }
                 if let thumb = try? Self.thumbnail(url, maxPixels: 512) {
                     content.append(.text("Reference picture \(url.lastPathComponent):"))
                     content.append(thumb)
                     imageCount += 1
-                    attached += 1
                 }
             }
         }
@@ -405,29 +415,30 @@ extension StudioAssistant {
             let part = try MediaInput.content(data: data, suffix: suffix.isEmpty ? ".wav" : suffix)
             content.append(.text("Reference audio \(audioURL.lastPathComponent):"))
             content.append(part)
-            attached += 1
         }
-        return attached
+        return imageCount + videoCount > 0
     }
 
     private static func roleRule(for role: RefPackRole) -> String {
         switch role {
         case .character:
-            "Describe only the person's invariant visual traits visible in the pictures (apparent age, build, "
-                + "skin tone, facial structure, hair color and style, permanent marks). Ignore backdrops, poses, "
-                + "and temporary lighting."
+            "Preserve the person's appearance and natural proportions as shown. Use portraits for facial "
+                + "identity and full-length views for physique when available. Do not infer or list physical traits "
+                + "unless explicitly supplied. Ignore clothing and background unless requested."
         case .subject:
             "Describe only the creature or subject's invariant visual traits visible in the pictures "
                 + "(silhouette, proportions, coloring, markings, texture, anatomy). Ignore backdrops and lighting."
         case .outfit:
-            "Describe only the garments and accessories visible in the pictures (pieces, cut, fabrics, colors, "
-                + "fasteners, footwear). Never describe the wearer's face, hair, or body."
+            "Transfer only the clothing and accessories shown to the intended wearer. Keep the wearer's "
+                + "own identity and body proportions. Use full views for the ensemble and detail views for cut, "
+                + "construction, fabric and colours when available."
         case .location:
-            "Describe only the invariant physical place visible in the pictures (architecture, layout, surfaces, "
-                + "fixed structures, foliage). Never add competing time-of-day, weather, lighting, or people."
+            "Preserve the referenced architecture, spatial relationships, furnishings and surface materials. "
+                + "Use wide views for layout and close views for materials when available. Avoid naming a new "
+                + "setting or adding people, lighting, weather or time of day unless requested."
         case .item:
-            "Describe only the object visible in the pictures (shape, proportions, materials, colors, markings, "
-                + "wear). Ignore hands or backdrops."
+            "Preserve the object's shape, construction, proportions and surface appearance. Use whole-object "
+                + "views for shape and detail views for surface finish when available. Exclude hands and backdrops."
         case .style:
             "Describe only the visual aesthetic visible in the pictures (medium, palette, texture, grain, lens "
                 + "look). Never describe specific characters or story."

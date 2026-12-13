@@ -164,7 +164,10 @@ struct ShotInputReplayTests {
         #expect(request.controls["41.unet_name"]?.stringValue == ShotPlan.referenceCheckpoint)
         let sections = try #require(request.controls["35.reference_sections"]?.stringValue)
         #expect(sections.contains("subject_definitions:"))
-        #expect(sections.contains(cast.description))
+        #expect(sections.components(separatedBy: cast.description).count == 2)
+        #expect(sections.contains("<Subject 1> is the person shown in <Picture 1>."))
+        #expect(sections.contains("<Audio 1> supplies an audio reference for <Subject 1>."))
+        #expect(sections.contains("summary: [reference generation] One continuous shot of <Subject 1>."))
         #expect(!sections.contains("Stale conflicting definition."))
         #expect(sections.contains("retention_analysis:"))
 
