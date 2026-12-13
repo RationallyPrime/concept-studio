@@ -15,6 +15,8 @@ struct ShotCameraRenderRequest: Sendable, Equatable {
     /// Where the plate images are, and the shot's film format: what drawing the frame over its plate needs.
     var plateFolder: URL?
     var sensor: Sensor = .super35
+    var plates: [LocationPlate] = []
+    var fittingSet = false
 
     @MainActor
     static func make(from store: ShotsStore) -> ShotCameraRenderRequest? {
@@ -24,6 +26,10 @@ struct ShotCameraRenderRequest: Sendable, Equatable {
         else {
             return nil
         }
+        var fittingSet = false
+        if case let .entities(ids) = store.selection {
+            fittingSet = frame.entities.contains { ids.contains($0.id) && $0.isInPlate }
+        }
         return ShotCameraRenderRequest(
             sceneID: scene.id,
             sceneRevision: scene.revision,
@@ -32,7 +38,7 @@ struct ShotCameraRenderRequest: Sendable, Equatable {
             frame: frame,
             look: PrevisLook(scene: scene),
             plateFolder: store.plateFolder,
-            sensor: shot.camera.sensor
+            sensor: shot.camera.sensor, plates: scene.plates, fittingSet: fittingSet
         )
     }
 }
@@ -78,13 +84,17 @@ final class ShotCameraPreviewSession {
                 guard let renderer = box.renderer else {
                     throw ShotsMediaError("Shots couldn't initialize the frame renderer.")
                 }
-                // A shot blocked over a plate is drawn over it, with the plate's own set pieces showing faintly
-                // so they can be fitted to it.
+                // Use the same photographed view and occlusion as the composition guide.
                 if let plate = frame.plate, let request = box.request, let folder = request.plateFolder {
                     if box.plates?.folder != folder { box.plates = PlateImages(folder: folder) }
-                    if let image = try? box.plates?.image(for: plate) {
+                    if let images = box.plates {
+                        let image = try await ShotCompositionGuide.background(
+                            for: frame, plate: plate, images: images, plates: request.plates,
+                            sensor: request.sensor, size: frame.canvas.pixelSize
+                        )
                         return try await renderer.image(
-                            of: frame, over: image, look: look, options: .blocking, sensor: request.sensor
+                            of: frame, over: image, look: look,
+                            options: request.fittingSet ? .blocking : .labelledGuide, sensor: request.sensor
                         )
                     }
                 }

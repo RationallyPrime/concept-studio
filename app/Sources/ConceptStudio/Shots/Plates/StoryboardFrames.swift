@@ -49,11 +49,11 @@ enum StoryboardFrames {
                     height: height
                 )
                 var picture: CGImage?
-                if let plate = frame.plate, let image = try? plates?.image(for: plate) {
-                    picture = try? await renderer.image(
-                        of: frame, over: image, look: look, options: .labelledGuide, sensor: shot.camera.sensor,
-                        size: size
+                if let plate = frame.plate, let plates {
+                    let guide = try? await ShotCompositionGuide(
+                        frame: frame, scene: scene, shot: shot, plate: plate, images: plates, outputSize: size
                     )
+                    picture = try? await guide?.image(renderer: renderer, look: look, options: .labelledGuide)
                 }
                 if picture == nil { picture = try? await renderer.image(of: frame, look: look, size: size) }
                 guard !Task.isCancelled else { return }

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="480" viewBox="0 0 1440 480" role="img" aria-labelledby="title desc">
+  <title id="title">The Reykjavík Festival of Impossible Shots</title>
+  <desc id="desc">A winged dragon flies above Reykjavík at midnight. Two cups of coffee wait on the windowsill.</desc>
+  <defs>
+    <clipPath id="disc"><circle cx="1032" cy="237" r="202"/></clipPath>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#f96645"/><stop offset="1" stop-color="#ffcd74"/>
+    </linearGradient>
+    <pattern id="slots" width="41" height="18" patternUnits="userSpaceOnUse"><rect width="20" height="10" rx="2" fill="#101e2b"/></pattern>
+  </defs>
+  <rect width="1440" height="480" fill="#101e2b"/>
+  <path fill="#ffbd68" d="M1304 0H1440V480H1304Z"/>
+  <path stroke="#101e2b" stroke-width="3" stroke-dasharray="7 8" d="M1318 0V480"/>
+  <path fill="#101e2b" d="M1440 215a25 25 0 0 0 0 50Z"/>
+  <g fill="#ffbd68">
+    <circle cx="798" cy="90" r="3"/><circle cx="886" cy="39" r="2"/><circle cx="1239" cy="84" r="3"/>
+    <path d="M1198 42l3 10 10 3-10 2-3 11-2-11-10-2 10-3ZM825 162l2 8 8 2-8 2-2 8-2-8-8-2 8-2Z"/>
+  </g>
+  <g clip-path="url(#disc)">
+    <rect x="825" y="31" width="415" height="418" fill="url(#sky)"/>
+    <path fill="#e25b41" d="M810 302L893 225L931 254L1004 203L1078 266L1162 206L1255 282V460H810Z"/>
+    <path fill="#334d58" d="M810 265L930 301L1021 247L1077 279L1160 248L1245 276V450H810Z"/>
+    <path fill="#71a097" d="M824 298H1250V402H824Z"/>
+    <path stroke="#fbd692" stroke-width="3" d="M849 305h80m18 0h26m105 4h92m-55 11h89m-292-3h47"/>
+    <path fill="#101e2b" d="M810 355L871 328V309L891 295L913 309V330H920V315L941 302L963 315V336H981V293L991 279L998 250L1003 209L1012 194L1016 157L1020 194L1029 209L1035 250L1042 279L1051 293V335H1074V322L1097 306L1119 322V340H1137V312L1167 290L1198 312V335H1255V460H810Z"/>
+    <circle cx="1016" cy="222" r="6" fill="#ffcd74"/>
+    <path stroke="#e9995e" stroke-width="3" d="M995 281v43m8-63v63m13-86v86m13-63v63m8-43v43"/>
+    <path stroke="#ffbe68" stroke-width="6" stroke-dasharray="5 7" d="M877 316h30m23 6h27m132 7h21m39-12h37"/>
+  </g>
+  <rect x="840" y="418" width="390" height="25" fill="#101e2b"/>
+  <!-- A rider between the wings. -->
+  <path fill="#101e2b" d="M1213 125Q1182 178 1112 143Q1084 129 1050 141L994 145Q970 142 952 151L939 149L924 155L902 147L921 137L930 127L927 138L949 132Q966 131 988 135L1026 117L1068 119Q1100 117 1130 141Q1176 166 1213 125Z"/>
+  <path fill="#101e2b" d="M1019 134Q992 93 947 83L864 109Q931 97 949 121Q969 105 992 133L1011 141ZM1040 128L1110 57L1245 116Q1166 98 1153 138Q1115 109 1102 134L1069 141Z"/>
+  <path fill="#101e2b" d="M1026 124L1028 107L1037 101L1042 119L1064 127H1032M1023 107L1007 117L1029 112Z"/>
+  <circle cx="1034" cy="97" r="5" fill="#101e2b"/>
+  <path stroke="#ffbd68" stroke-width="4" d="M797 416H1260"/>
+  <g fill="#fff1cf" stroke="#fff1cf" stroke-width="6">
+    <path d="M869 368H946Q944 403 931 409H885Q873 405 869 368Z"/>
+    <path d="M945 374C975 360 971 395 941 396M909 378L886 328" fill="none" stroke-linecap="round"/>
+    <path d="M1001 368H1078Q1076 403 1063 409H1017Q1005 405 1001 368Z"/>
+    <path d="M1077 374C1107 360 1103 395 1073 396" fill="none"/>
+  </g>
+  <g font-family="Helvetica Neue,Arial,sans-serif" font-weight="bold">
+    <text x="54" y="76" fill="#ffbd68" font-size="31" letter-spacing="5">THE REYKJAVÍK FESTIVAL OF</text>
+    <g fill="#fff1cf" font-weight="900" letter-spacing="-3">
+      <text x="46" y="217" font-size="123" textLength="713" lengthAdjust="spacingAndGlyphs">IMPOSSIBLE</text>
+      <text x="42" y="376" font-size="193" textLength="676" lengthAdjust="spacingAndGlyphs">SHOTS</text>
+    </g>
+    <text x="56" y="434" fill="#8ccbc0" font-family="Menlo,monospace" font-size="22" letter-spacing="3">CONCEPTSTUDIO  /  MIDNIGHT PROGRAMME</text>
+    <g transform="translate(1394 424) rotate(-90)" fill="#101e2b">
+      <text font-size="42" letter-spacing="4">ADMIT ONE</text>
+      <text y="-40" font-family="Menlo,monospace" font-size="20" letter-spacing="3">24 FPS  /  SCREEN 01</text>
+      <rect x="311" y="-74" width="62" height="86" fill="url(#slots)"/>
+    </g>
+  </g>
+</svg>

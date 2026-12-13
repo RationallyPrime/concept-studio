@@ -2,14 +2,45 @@ import ConceptCore
 import ShotsMedia
 import SwiftUI
 
+struct ServerlessRenderPresentation: Identifiable {
+    let id = UUID()
+    let initialToken: String
+
+    @MainActor static func open(session: StudioSession) -> Self {
+        if session.gpu.provider == nil { session.configureGPU() }
+        let saved = session.gpu.provider is RunPodProvider
+            ? (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
+            : ""
+        return Self(initialToken: saved)
+    }
+}
+
 struct ServerlessRenderSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let draft: ShotPlan?
     @Binding var renderRepos: String
-    @Binding var readToken: String
+    @State private var readToken: String
     let onCancel: () -> Void
     let onSubmit: (String) -> Void
+
+    init(
+        session: StudioSession,
+        project: ProductionProject,
+        draft: ShotPlan?,
+        renderRepos: Binding<String>,
+        initialReadToken: String,
+        onCancel: @escaping () -> Void,
+        onSubmit: @escaping (String) -> Void
+    ) {
+        self.session = session
+        self.project = project
+        self.draft = draft
+        _renderRepos = renderRepos
+        _readToken = State(initialValue: initialReadToken)
+        self.onCancel = onCancel
+        self.onSubmit = onSubmit
+    }
 
     private var hasRunPod: Bool {
         session.gpu.hasProvider && session.gpu.provider is RunPodProvider
@@ -40,6 +71,9 @@ struct ServerlessRenderSheet: View {
             return "Add your RunPod API key in Settings first."
         }
         if !pendingRefPacks.isEmpty, !canUploadLocalRefPacks, trimmedRepos.isEmpty {
+            if session.huggingFace.isBusy {
+                return "Checking Hugging Face sign-in…"
+            }
             return "Sign in to Hugging Face in Settings to upload local RefPacks, "
                 + "or enter a Hub repo that already holds them."
         }
@@ -109,6 +143,17 @@ struct ServerlessRenderSheet: View {
         }
         .padding(24)
         .frame(width: 540)
+        .task {
+            if !session.demoMode, !session.huggingFace.isConnected {
+                await session.huggingFace.load()
+            }
+        }
+        .onChange(of: session.gpu.hasProvider) { _, hasProvider in
+            if hasProvider, readToken.isEmpty, session.gpu.provider is RunPodProvider {
+                readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
+            }
+        }
+        .onDisappear { readToken = "" }
     }
 
     private var localRefPackNotice: some View {
@@ -122,6 +167,8 @@ struct ServerlessRenderSheet: View {
             "Any not already in your repos upload first to your private Hugging Face dataset "
                 + "datasets/\(owner)/\(RefPackPublishing.repoName) before RunPod is charged. "
                 + "A fine-grained read token needs read access to that dataset repo."
+        } else if session.huggingFace.isBusy {
+            "Checking your Hugging Face sign-in…"
         } else {
             "Sign in to Hugging Face in Settings to upload them to your private "
                 + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo below that already holds them."
@@ -132,7 +179,7 @@ struct ServerlessRenderSheet: View {
                 systemImage: "arrow.up.circle"
             )
             .fixedSize(horizontal: false, vertical: true)
-            if !canUploadLocalRefPacks {
+            if !canUploadLocalRefPacks, !session.huggingFace.isBusy {
                 SettingsLink { Text("Open Settings") }
             }
         }

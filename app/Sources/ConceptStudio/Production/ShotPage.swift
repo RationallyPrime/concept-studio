@@ -22,8 +22,7 @@ struct ShotPage: View {
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
-    @State private var reviewingServerless = false
-    @State private var readToken = ""
+    @State private var serverlessPresentation: ServerlessRenderPresentation?
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
@@ -118,11 +117,7 @@ struct ShotPage: View {
                     } else {
                         Spacer()
                         Button("Render on RunPod Serverless…") {
-                            if session.gpu.provider == nil { session.configureGPU() }
-                            readToken = session.gpu.provider is RunPodProvider
-                                ? (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
-                                : ""
-                            reviewingServerless = true
+                            serverlessPresentation = ServerlessRenderPresentation.open(session: session)
                         }
                         .disabled(!canRender || session.busy)
                         .help(
@@ -135,20 +130,19 @@ struct ShotPage: View {
             }
             status
         }
-        .sheet(isPresented: $reviewingServerless) {
+        .sheet(item: $serverlessPresentation) { presentation in
             ServerlessRenderSheet(
                 session: session,
                 project: project,
                 draft: draft,
                 renderRepos: $renderRepos,
-                readToken: $readToken,
-                onCancel: { reviewingServerless = false },
+                initialReadToken: presentation.initialToken,
+                onCancel: { serverlessPresentation = nil },
                 onSubmit: { token in
-                    reviewingServerless = false
+                    serverlessPresentation = nil
                     enqueue(serverlessToken: token)
                 }
             )
-            .onDisappear { readToken = "" }
         }
         .instantPrintGround()
         .preference(key: ShotPrimaryAction.self, value: footer)

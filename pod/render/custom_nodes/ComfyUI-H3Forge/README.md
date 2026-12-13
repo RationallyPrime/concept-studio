@@ -6,6 +6,26 @@ retain their Apache-2.0 attribution. The full license accompanies this pack.
 ConceptStudio now maintains the imported nodes. The upstream project describes
 its design lineage below. [Source at import](https://github.com/RationallyPrime/ComfyUI-H3Forge/tree/3179e04db82924b527e4e2cbc836c63825a3f0c7)
 
+## A still from a saved RefPack scene
+
+Place the existing `*.references.safetensors` scene under `models/refpacks/references/`.
+In **H3 Forge — RefPack Image Conditioning**, select it and connect the MiniMax H3
+Qwen3-VL text encoder. Use an H3 Image checkpoint for sampling and its matching
+image VAE for decoding. The node returns positive conditioning, a blank image
+latent at the requested size and the reference map. The scene already carries
+the vision pixels and reference latents.
+
+For a person in pictures 1–3, a coat in 4–5 and a room in 6, try
+`<Character 1> wears the outfit in <Outfit 1> beside the window at <Location 1>.`
+The image prompt keeps the subject definitions and puts the resolved instruction
+in `description`. Leave raw mode off to expand the labels. Use raw mode only
+with a complete image prompt whose picture numbers already match the map.
+
+A still originally encoded for Ref2VA works here. A clip or audio entry requires
+a stills-only selection or a video take. Before submitting a job, a Python caller
+can run `refpack_set.check_image_set(path)` on the saved header without a model.
+The CPU example is in [test_refpack_image.py](tests/test_refpack_image.py).
+
 ## Design lineage and nearby work
 
 H3Forge is an original implementation informed by native ComfyUI's MiniMax-H3 packed layout and wrapper seams, [ComfyUI's context-window pyramid and ordered-halving sequence](https://github.com/Comfy-Org/ComfyUI/blob/master/comfy/context_windows.py), WanVideoWrapper's context scheduling, and Enhance-A-Video/FETA's off-diagonal temporal-attention gain. The H3 ecosystem now has several useful neighboring projects:

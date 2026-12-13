@@ -1,9 +1,11 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-"""Encode independent beats against one pre-encoded H3 RefPack set."""
+"""Condition an H3 image or independent video beats on a pre-encoded RefPack set."""
 
 from __future__ import annotations
 
 from typing import Any
+
+import torch
 
 from . import refpack_prompt, refpack_set, refpack_windows
 from .prompt import (
@@ -16,6 +18,55 @@ from .prompt import (
 
 CANVAS_MULTIPLE = 32
 validate_h3_references = refpack_set.check_groups
+
+
+def _check_canvas(width, height):
+    if any(not isinstance(n, int) or n < 64 or n % CANVAS_MULTIPLE for n in (width, height)):
+        raise ValueError(
+            f"H3 output width and height must be multiples of {CANVAS_MULTIPLE} (at least 64)."
+        )
+
+
+def _condition(clip, tokens, blocks):
+    cond = clip.encode_from_tokens_scheduled(tokens)
+    if not cond or any("minimax_token_tags" not in c[1] for c in cond):
+        raise ValueError(
+            "CLIP did not produce native H3 token tags. Load the H3 Qwen3-VL encoder with CLIPLoader type minimax."
+        )
+    return [[c, {**meta, "minimax_refs": list(blocks)}] for c, meta in cond]
+
+
+def encode_refpack_image(
+    clip,
+    references: dict,
+    prompt: str,
+    width: int,
+    height: int,
+    *,
+    auto_outfit: bool = True,
+    allow_raw_prompt: bool = False,
+):
+    """Match MiniMaxH3ImageConditioning using the set's existing vision pixels and latents."""
+    _check_canvas(width, height)
+    compiled, blocks, items, report = refpack_prompt.assemble(
+        references, prompt, "h3_image", auto_outfit, allow_raw_prompt
+    )
+    # H3 Image labels vision slots "Picture 1: " while the prompt uses "<Picture 1>".
+    tokens = clip.tokenize(
+        compiled, images=[item["data"] for item in items], picture_label="Picture %d: "
+    )
+    positive = _condition(clip, tokens, blocks)
+    for _, metadata in positive:
+        metadata["bexplains_refpacks"] = {
+            "version": refpack_prompt.VERSION,
+            "reference_map": report,
+            "prompt": compiled,
+        }
+
+    from comfy.model_management import intermediate_device
+
+    samples = torch.zeros([1, 24, 1, height // 16, width // 16], device=intermediate_device())
+    return positive, {"samples": samples}, report
 
 
 def scoped_text(compiled, dropped):
@@ -90,19 +141,7 @@ def encode_refpack_pipe_prompt(
 
     Zero VAE encode calls occur. Returns (positive_conditioning, av_latent, reference_map).
     """
-    if (
-        not isinstance(width, int)
-        or isinstance(width, bool)
-        or not isinstance(height, int)
-        or isinstance(height, bool)
-        or width < 64
-        or height < 64
-        or width % CANVAS_MULTIPLE
-        or height % CANVAS_MULTIPLE
-    ):
-        raise ValueError(
-            f"H3 output width and height must be multiples of {CANVAS_MULTIPLE} (at least 64)."
-        )
+    _check_canvas(width, height)
     if not isinstance(length, int) or isinstance(length, bool) or length < 5:
         raise ValueError("H3 video length must be an integer >= 5 frames.")
 
@@ -167,14 +206,8 @@ def encode_refpack_pipe_prompt(
             tokens = tokenize_selected(clip, compiled, beat_items, labels, keep)
         else:
             tokens = clip.tokenize(compiled, minimax_ref_items=beat_items)
-        cond = clip.encode_from_tokens_scheduled(tokens)
-        if not cond or any("minimax_token_tags" not in c[1] for c in cond):
-            raise ValueError(
-                "CLIP did not produce native H3 token tags. Load the H3 Qwen3-VL encoder with CLIPLoader type minimax."
-            )
         # Keep per-beat metadata keys strictly uniform for combine_conditioning_segments.
-        cond = [[c, {**meta, "minimax_refs": list(shared_blocks)}] for c, meta in cond]
-        conditionings.append(cond)
+        conditionings.append(_condition(clip, tokens, shared_blocks))
 
     combined = combine_conditioning_segments(
         conditionings, durations, refpack_selection=packed_selection

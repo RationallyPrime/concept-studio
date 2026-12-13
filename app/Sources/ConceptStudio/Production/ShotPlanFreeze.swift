@@ -225,7 +225,7 @@ private extension ShotPlan {
             beatFrames: timing.beatFrames,
             windowSeconds: timing.windowSeconds,
             handOverSeconds: timing.handOverSeconds,
-            referenceGlossary: timing.beatFrames.count > 1 ? glossary : []
+            referenceGlossary: glossary
         )
         let prompts: [String]?
         do {

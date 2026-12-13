@@ -268,6 +268,7 @@ struct CastAssetPage: View {
             if let buildEntry, buildEntry.hasRefPack {
                 Text("Built · \(buildEntry.refPackTokens) tokens")
                     .font(.callout).monospacedDigit()
+                RefPackHubRow(session: session, asset: buildEntry.asset).id(buildEntry.asset.buildDirectory)
                 if let request = buildEntry.rebuildRequest {
                     Button("Rebuild RefPack") {
                         let updated = asset.rebuiltRequest(

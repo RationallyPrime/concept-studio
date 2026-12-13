@@ -162,12 +162,13 @@ struct CleanAccountWalkthroughTests {
 
         let missingRepoPermission = CleanAccountTransport { _ in HTTPResponse(status: 403, body: Data()) }
         let digest = String(repeating: "a", count: 64)
-        let repoError = await #expect(throws: StudioError.self) {
+        let repoError = await #expect(throws: RenderHubUnreadable.self) {
             try await RenderHub(token: "hf_read", transport: missingRepoPermission).resolve(
                 [digest],
                 repositories: ["datasets/alice/\(RefPackPublishing.repoName)"]
             )
         }
+        #expect(repoError?.repo == "alice/\(RefPackPublishing.repoName)")
         #expect(repoError?.localizedDescription.contains("datasets/alice/\(RefPackPublishing.repoName)") == true)
         #expect(repoError?.localizedDescription.contains("read permission") == true)
     }
@@ -211,7 +212,7 @@ struct CleanAccountWalkthroughTests {
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                readToken: .constant("hf_read_only"),
+                initialReadToken: "hf_read_only",
                 onCancel: {},
                 onSubmit: { submitted.append($0) }
             )
@@ -240,7 +241,7 @@ struct CleanAccountWalkthroughTests {
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                readToken: .constant("  hf_read_only  "),
+                initialReadToken: "  hf_read_only  ",
                 onCancel: {},
                 onSubmit: { submitted.append($0) }
             ),
@@ -253,17 +254,26 @@ struct CleanAccountWalkthroughTests {
         #expect(submitted.isEmpty)
     }
 
-    @Test func serverlessSheetDisclosesPrivateDatasetDestinationAndTrimsReadToken() async throws {
-        let root = temporaryTestDirectory("c1-serverless-sheet-ready")
+    @Test func serverlessSheetFirstOpenEnablesSavedTokenAndLoadsSignInWithoutCancelReopen() async throws {
+        let root = temporaryTestDirectory("c1-serverless-sheet-first-open")
         defer { try? FileManager.default.removeItem(at: root) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let secrets = HuggingFaceTestSecrets()
-        let fixture = try makeLocalRefPackFixture(root: root, preferences: preferences.defaults, secrets: secrets)
-        fixture.session.gpu.provider = RunPodProvider(key: "rpa_tester", transport: NeverCalledTransport())
+        let runpodKey = "rpa_saved_first_open"
+        try secrets.save(runpodKey, account: "runpod")
+        let renderTokenAccount = "\(H3VideoVariant.secret).\(SavedPod.fingerprint(runpodKey))"
+        try secrets.save("  hf_saved_read_token  ", account: renderTokenAccount)
         try secrets.save(huggingFaceSavedRecord(), account: HuggingFaceSession.oauthAccount)
-        await fixture.session.huggingFace.load()
-        try #require(fixture.session.huggingFace.username == "fixture-user")
+
+        let fixture = try makeLocalRefPackFixture(root: root, preferences: preferences.defaults, secrets: secrets)
+        // Cold launch: neither configureGPU() nor huggingFace.load() has run yet.
+        #expect(fixture.session.gpu.provider == nil)
+        #expect(!fixture.session.huggingFace.isConnected)
+
+        let presentation = ServerlessRenderPresentation.open(session: fixture.session)
+        #expect(presentation.initialToken == "  hf_saved_read_token  ")
+        #expect(fixture.session.gpu.hasProvider)
 
         var submitted: [String] = []
         let sheetReady = ShotControls(
@@ -272,7 +282,7 @@ struct CleanAccountWalkthroughTests {
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                readToken: .constant("  hf_read_only  "),
+                initialReadToken: presentation.initialToken,
                 onCancel: {},
                 onSubmit: { submitted.append($0) }
             ),
@@ -280,12 +290,14 @@ struct CleanAccountWalkthroughTests {
         )
         defer { sheetReady.close() }
         try #require(await eventually(within: 5) {
-            containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host)
+            fixture.session.huggingFace.username == "fixture-user"
+                && containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host)
                 && containsSubstring("Violet", in: sheetReady.host)
                 && containsSubstring("encoded reference pictures", in: sheetReady.host)
+                && sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
         })
         try await sheetReady.press("Render one take")
-        #expect(submitted == ["hf_read_only"])
+        #expect(submitted == ["hf_saved_read_token"])
     }
 
     @Test func serverlessPreflightFailsBeforeFreezingOrContactingRunPod() async throws {
@@ -334,6 +346,32 @@ struct CleanAccountWalkthroughTests {
             )
         }
         #expect(modelError?.localizedDescription.contains(H3VideoVariant.repo) == true)
+
+        // Cold launch with saved HF credentials loads sign-in lazily before checking local RefPack eligibility.
+        let coldSecrets = HuggingFaceTestSecrets()
+        try coldSecrets.save(huggingFaceSavedRecord(), account: HuggingFaceSession.oauthAccount)
+        let coldSession = StudioSession(
+            preferences: preferences.defaults,
+            huggingFace: huggingFaceTestConnection(coldSecrets, HuggingFaceAuthFixture()),
+            secrets: coldSecrets,
+            computeURL: root.appendingPathComponent("compute-cold.json")
+        )
+        coldSession.gpu.provider = RunPodProvider(key: "rpa_tester", transport: NeverCalledTransport())
+        #expect(!coldSession.huggingFace.isConnected)
+        let readyHub = CleanAccountTransport { request in
+            if request.url?.path == "/api/whoami-v2" {
+                return HTTPResponse(status: 200, body: Data(#"{"auth":{"accessToken":{"role":"read"}}}"#.utf8))
+            }
+            return HTTPResponse(status: 200, body: Data())
+        }
+        try await coldSession.preflightHubRender(
+            for: .ref2va,
+            hasPendingRefPacks: true,
+            repositories: "",
+            token: "hf_read",
+            hubTransport: readyHub
+        )
+        #expect(coldSession.huggingFace.username == "fixture-user")
     }
 
     // MARK: - First film (offline read-only fixture)

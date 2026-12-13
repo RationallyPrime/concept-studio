@@ -37,7 +37,8 @@
     "prim.wall",
     "prim.stairs",
     "prim.ramp",
-    "prop.tree"
+    "prop.tree",
+    "prop.cup"
   ],
   "cameraMoves": [
     "slow-push-in",

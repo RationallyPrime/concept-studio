@@ -214,7 +214,12 @@ struct ActorPlan: Sendable {
         if let legIndex = r.leg {
             let leg = track.legs[legIndex]
             let from = marks[leg.from], to = marks[leg.to]
-            gait = to.gait.travels ? to.gait : .walk
+            // Joint-only keyframes preserve the authored pose through the arrival frame.
+            if leg.path.length == 0, from.gait == .sit, to.gait == .sit {
+                gait = .sit
+            } else {
+                gait = to.gait.travels ? to.gait : .walk
+            }
             let u = easedProgress(r.legProgress, easeOut: from.easeOut, easeIn: to.easeIn)
             joints = Self.blend(from.joints, to.joints, u)
         }
