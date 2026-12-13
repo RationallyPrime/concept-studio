@@ -38,6 +38,8 @@ class CheckpointLocation(NamedTuple):
 class CheckpointHub(Protocol):
     def create_repo(self, repo_id: str, *, private: bool) -> str: ...
 
+    def require_private_model(self, repo_id: str) -> None: ...
+
     def checkpoint_matches(self, repo_id: str, path: str, source: Path) -> bool: ...
 
     def commit(
@@ -225,7 +227,11 @@ def checkpoint_repo_root(run_id: str) -> Path:
     return Path("checkpoints", run_id)
 
 
-def publish_checkpoint(checkpoint: Path, repo_path: str, repo: str, hub: CheckpointHub) -> None:
+def publish_checkpoint(
+    checkpoint: Path, repo_path: str, repo: str, hub: CheckpointHub, *, private: bool
+) -> None:
+    if private:
+        hub.require_private_model(repo)
     if hub.checkpoint_matches(repo, repo_path, checkpoint):
         say(f"{repo_path} already on {repo}")
     else:
@@ -277,7 +283,7 @@ def drain(
             if not repo_ready:
                 hub.create_repo(repo, private=private)
                 repo_ready = True
-            publish_checkpoint(checkpoint, repo_path, repo, hub)
+            publish_checkpoint(checkpoint, repo_path, repo, hub, private=private)
             retry = RETRY_SECONDS
             final_failures = 0
         except Exception as error:

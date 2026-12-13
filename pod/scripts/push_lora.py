@@ -24,8 +24,8 @@ What goes up, in one commit, at its path relative to DIR unless said otherwise:
   table has ``license.show_notice``, the card also carries the licence in its front matter and a
   closing ``## Licence`` section.
 
-The repo is created when missing (``create_repo(exist_ok=True)``; ``--private`` applies to that
-creation). Prints the repo URL and writes ``DIR/push.json`` (repo, url, commit, files). Token
+The repo is created when missing. With ``--private``, each upload requires the Hub to confirm
+a private model repo. Prints the repo URL and writes ``DIR/push.json`` (repo, url, commit, files). Token
 from ``HF_TOKEN``. Heavy imports happen inside ``main`` so ``python -I push_lora.py --help``
 needs nothing beyond the standard library.
 """
@@ -455,6 +455,15 @@ class Hub:
         self._refresh_checkpoint_token()
         return str(self.api.create_repo(repo_id, repo_type="model", private=private, exist_ok=True))
 
+    def require_private_model(self, repo_id: str) -> None:
+        """exist_ok accepts an existing public repo. Check again on each save during training."""
+        self._refresh_checkpoint_token()
+        if self.api.model_info(repo_id, expand=["private"]).private is not True:
+            raise ValueError(
+                f"Could not confirm that {repo_id} is private. Choose a private model repository "
+                "or make it private on Hugging Face before publishing."
+            )
+
     def checkpoint_matches(self, repo_id: str, path: str, source: Path) -> bool:
         """Compare the Hub's current safetensors hash before resending a checkpoint."""
         from huggingface_hub.errors import RevisionNotFoundError
@@ -510,7 +519,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--run-dir", required=True, help="/workspace/runs/<id>")
     parser.add_argument("--repo", required=True, help="model repo id (owner/name)")
-    parser.add_argument("--private", action="store_true", help="create the repo private")
+    parser.add_argument("--private", action="store_true", help="require a private model repository")
     parser.add_argument("--no-samples", action="store_true", help="leave samples/ out")
     parser.add_argument(
         "--all-checkpoints", action="store_true", help="every .safetensors, not only the newest"
@@ -566,6 +575,8 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
             flush=True,
         )
 
+        if args.private:
+            hub.require_private_model(args.repo)
         commit = hub.commit(
             args.repo,
             plan,

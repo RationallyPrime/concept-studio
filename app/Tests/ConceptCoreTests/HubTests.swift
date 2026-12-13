@@ -289,11 +289,15 @@ struct HubClientTests {
     @Test("createRepo posts the dataset shape and treats 409 as success only with existOK")
     func createRepo() async throws {
         let transport = StubTransport { request in
+            if Hub.route(request) == "GET /api/datasets/ns/name" {
+                return try StubTransport.json(["private": true])
+            }
             #expect(Hub.route(request) == "POST /api/repos/create")
             return try StubTransport.json(["error": "You already created this dataset repo"], status: 409)
         }
         let client = Hub.client(transport)
         try await client.createRepo(RepoID(Hub.repo), private: true)
+        #expect(await transport.requests.map(Hub.route) == ["POST /api/repos/create", "GET /api/datasets/ns/name"])
         let body = try StubTransport.body(of: #require(await transport.requests.first))
         #expect(body["type"] as? String == "dataset" && body["name"] as? String == "name")
         #expect(body["organization"] as? String == "ns" && body["private"] as? Bool == true)

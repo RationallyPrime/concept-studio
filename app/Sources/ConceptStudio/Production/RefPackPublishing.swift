@@ -63,11 +63,10 @@ enum RefPackPublishing {
                 throw StudioError.message("Restore the original bytes before publishing \(file.path).")
             }
         }
-        try await client.createRepo(repo, private: true)
         do {
-            try await client.requirePrivateDataset(repo)
-        } catch is ConfigurationError {
-            throw StudioError.message("\(repo.id) is public. Make it private on Hugging Face, then publish again.")
+            try await client.createRepo(repo, private: true)
+        } catch let error as ConfigurationError {
+            throw StudioError.message(error.message)
         }
         // Bytes already in the repo (a copied project, an earlier upload) are pinned where they are.
         let head = try await client.revisionSHA(repo: repo, revision: "main", kind: .dataset)
