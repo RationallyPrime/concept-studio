@@ -95,20 +95,23 @@ struct ReviewLayoutTests {
         window.contentView = host
         host.frame = CGRect(origin: .zero, size: size)
         defer { window.contentView = nil; window.close() }
-        let before = try await editorFrame(in: host)
-        session.setCaptionDraft(CaptionDraft(text: image.caption + " Edited caption.", isFinal: false), for: image.id)
-        let edited = try await editorFrame(in: host)
+        let before = try await editorFrame(in: host, expecting: image.caption)
+        let editedText = image.caption + " Edited caption."
+        session.setCaptionDraft(CaptionDraft(text: editedText, isFinal: false), for: image.id)
+        let edited = try await editorFrame(in: host, expecting: editedText)
         #expect(abs(edited.minX - before.minX) < 1)
         #expect(abs(edited.width - before.width) < 1)
         session.discardCaptionDraft(for: image)
-        let discarded = try await editorFrame(in: host)
+        let discarded = try await editorFrame(in: host, expecting: image.caption)
         #expect(abs(discarded.minX - before.minX) < 1)
         #expect(!window.isVisible)
     }
 
-    private func editorFrame(in host: NSView) async throws -> CGRect {
-        // Allow SwiftUI's observation/layout update to settle; never read an unchanged pending layout.
-        try await Task.sleep(for: .milliseconds(60))
+    private func editorFrame(in host: NSView, expecting expectedText: String) async throws -> CGRect {
+        try #require(await eventually(within: 10) {
+            host.layoutSubtreeIfNeeded()
+            return textEditor(in: host)?.string == expectedText
+        })
         host.layoutSubtreeIfNeeded()
         let editor = try #require(textEditor(in: host))
         let container: NSView = editor.enclosingScrollView ?? editor

@@ -22,12 +22,16 @@ struct SceneEditLayoutTests {
         try project.addToScene(shotID: shot.id, sceneID: scene.id)
         session.production = project
         session.openScene(scene.id, edit: true)
-        var footerTitle: String?
+        final class FooterState {
+            var title: String?
+            var disabled = true
+        }
+        let footer = FooterState()
         let content = ProductionEditView(session: session)
             .overlayPreferenceValue(ShotPrimaryAction.self) { action in
-                if let action, !action.disabled {
-                    Color.clear.onAppear { footerTitle = action.title }
-                }
+                Color.clear
+                    .onChange(of: action?.title, initial: true) { _, title in footer.title = title }
+                    .onChange(of: action?.disabled ?? true, initial: true) { _, disabled in footer.disabled = disabled }
             }
             .frame(width: size.width - StudioSidebar.sceneWidth, height: size.height - 102)
         _ = NSApplication.shared
@@ -45,7 +49,8 @@ struct SceneEditLayoutTests {
         // busy enough that this took ~100 s across both sizes before P6 (0.3 s alone), so allow 120 s.
         #expect(await eventually(within: 120) {
             host.layoutSubtreeIfNeeded()
-            return footerTitle == "Export scene" && Self.playerView(in: host)?.player?.currentItem != nil
+            return !footer.disabled && footer.title == "Export scene"
+                && Self.playerView(in: host)?.player?.currentItem != nil
         })
         let viewer = try #require(Self.playerView(in: host))
         let item = try #require(viewer.player?.currentItem)
