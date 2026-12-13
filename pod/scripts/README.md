@@ -315,7 +315,9 @@ ordered transfers per outfit and pose; a room or object exam crosses people with
 transfer is rendered on every seed with the adapter off and on. `exam.json` also lists the pairs
 of transfers that differ in exactly one person (`swaps`) and the reference order to render with.
 
-`sheet.json` shows coded pairs and nothing else; `key.json` stays with whoever is not choosing.
+Keep `key.json` with the person preparing the comparison. Only the reviewer needs
+`sheet.json`. Copy its codes in full. The prefix ties every choice to the exact exam
+and shuffle, even when two exams have the same number of transfers.
 `choices.json` holds, per pair, the `chosen` code (or `null` for neither) and, per take, an
 optional `rejected` reason and pass/fail `checks` (`shoulders`, `limbs`, `identity`, `motion`)
 counted only when `has_target` says a photograph of the real dressed person exists. The report

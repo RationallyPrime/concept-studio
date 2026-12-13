@@ -21,6 +21,7 @@ whether a garment would fit: the exam does not measure that.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import random
@@ -55,8 +56,12 @@ def plan(spec: dict[str, Any]) -> dict[str, Any]:
     if unknown:
         raise ValueError(f"held_out names something the exam does not list: {sorted(unknown)[0]}")
     seeds = spec.get("seeds")
-    if not isinstance(seeds, list) or not seeds or not all(isinstance(s, int) for s in seeds):
-        raise ValueError("seeds must be a list of whole numbers")
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or not all(type(s) is int and 0 <= s < 2**64 for s in seeds)
+    ):
+        raise ValueError("seeds must be a nonempty list of unsigned 64-bit integers")
     if len(set(seeds)) != len(seeds):
         raise ValueError("seeds repeats a number")
     if kind == "outfit":
@@ -79,7 +84,7 @@ def plan(spec: dict[str, Any]) -> dict[str, Any]:
                 **cast,
                 "thing": thing,
                 "pose": pose,
-                # Trained on neither this person nor this thing: the result is not memory.
+                # Separate a transfer if it includes any held-out person or thing.
                 "held_out": bool(held_out & {*cast.values(), thing}),
                 "takes": [
                     {"id": f"t{index:03d}-s{seed}-{arm}", "seed": seed, "adapter": arm}
@@ -106,16 +111,27 @@ def plan(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _exam_id(exam: dict[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(exam, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def blind(exam: dict[str, Any], seed: int) -> tuple[dict[str, Any], dict[str, Any]]:
     """A sheet of coded pairs to choose between, and the key that says which code was which."""
-    rng = random.Random(seed)
+    identity = _exam_id(exam)
+    shuffle = f"{identity}:{seed}"
+    rng = random.Random(shuffle)
     pairs = [
         (transfer, run_seed)
         for transfer in exam["transfers"]
         for run_seed in sorted({take["seed"] for take in transfer["takes"]})
     ]
     rng.shuffle(pairs)
-    codes = [f"{n:04d}" for n in rng.sample(range(10000), 2 * len(pairs))]
+    # Position-based take names recur in other exams. Bind every copied code to this
+    # exact plan and shuffle without disclosing a name or which side has the adapter.
+    prefix = hashlib.sha256(shuffle.encode()).hexdigest()[:12]
+    codes = [f"{prefix}-{n:04d}" for n in rng.sample(range(10000), 2 * len(pairs))]
     sheet, key = [], {}
     for number, (transfer, run_seed) in enumerate(pairs, start=1):
         takes = [take for take in transfer["takes"] if take["seed"] == run_seed]
@@ -126,15 +142,28 @@ def blind(exam: dict[str, Any], seed: int) -> tuple[dict[str, Any], dict[str, An
             key[code] = take["id"]
             shown.append(code)
         sheet.append({"pair": number, "left": shown[0], "right": shown[1]})
-    return {"version": 1, "checks": list(CHECKS), "pairs": sheet}, {"version": 1, "codes": key}
+    return {"version": 1, "checks": list(CHECKS), "pairs": sheet}, {
+        "version": 1,
+        "exam": identity,
+        "codes": key,
+    }
 
 
 def tally(exam: dict[str, Any], key: dict[str, Any], choices: dict[str, Any]) -> dict[str, Any]:
     """Count blind choices and rejected takes per arm, apart for held-out transfers."""
+    if key.get("exam") != _exam_id(exam):
+        raise ValueError("This key does not match the exam")
     takes = {
         take["id"]: (transfer, take) for transfer in exam["transfers"] for take in transfer["takes"]
     }
-    codes = key["codes"]
+    codes = key.get("codes")
+    if (
+        not isinstance(codes, dict)
+        or len(codes) != len(takes)
+        or not all(isinstance(name, str) for name in codes.values())
+        or set(codes.values()) != takes.keys()
+    ):
+        raise ValueError("The key must name every take in the exam exactly once")
 
     def take_of(code: object) -> tuple[dict[str, Any], dict[str, Any]]:
         if not isinstance(code, str) or code not in codes:
@@ -186,7 +215,10 @@ def tally(exam: dict[str, Any], key: dict[str, Any], choices: dict[str, Any]) ->
             rejected.append({"take": take["id"], "adapter": take["adapter"], "reason": reason})
         # Checks compare a take with a photograph of the real dressed person. Without that
         # photograph there is nothing to compare with, so the check is not counted either way.
-        if not row.get("has_target"):
+        has_target = row.get("has_target", False)
+        if not isinstance(has_target, bool):
+            raise ValueError("has_target must be true or false")
+        if not has_target:
             continue
         for check, passed in (row.get("checks") or {}).items():
             if check not in CHECKS or not isinstance(passed, bool):

@@ -212,3 +212,37 @@ def test_one_take_is_assessed_once():
     takes = [{"code": code, "rejected": "blurred"}, {"code": code, "rejected": "blurred"}]
     with pytest.raises(ValueError, match="assessed twice"):
         exam_tool.tally(exam, key, {"pairs": [], "takes": takes})
+
+
+def test_other_exam_cannot_reuse_codes_keys_or_answers():
+    exam = exam_tool.plan(FITTING)
+    another = exam_tool.plan({**FITTING, "people": ["ALDA", "BIRTA", "DORA", "EVA"]})
+    sheet, key = exam_tool.blind(exam, seed=3)
+    other_sheet, other_key = exam_tool.blind(another, seed=3)
+    rows = {"pairs": [{**pair, "chosen": pair["left"]} for pair in sheet["pairs"]]}
+    with pytest.raises(ValueError, match="exam"):
+        exam_tool.tally(another, key, rows)
+    with pytest.raises(ValueError, match="not a code"):
+        exam_tool.tally(another, other_key, rows)
+    assert set(other_key["codes"]).isdisjoint(key["codes"])
+    assert sheet != other_sheet
+    _, reshuffled = exam_tool.blind(exam, seed=4)
+    with pytest.raises(ValueError, match="not a code"):
+        exam_tool.tally(exam, reshuffled, rows)
+    key["codes"].pop(sheet["pairs"][0]["left"])
+    with pytest.raises(ValueError, match="exactly once"):
+        exam_tool.tally(exam, key, rows)
+
+
+@pytest.mark.parametrize("seed", [True, -1, 2**64, 0.5])
+def test_seed_must_be_a_valid_renderer_seed(seed):
+    with pytest.raises(ValueError, match="seeds"):
+        exam_tool.plan({**FITTING, "seeds": [seed]})
+
+
+def test_target_flag_must_be_boolean():
+    exam = exam_tool.plan(FITTING)
+    sheet, key = exam_tool.blind(exam, seed=3)
+    row = {"code": sheet["pairs"][0]["left"], "has_target": "false", "checks": {"motion": True}}
+    with pytest.raises(ValueError, match="has_target"):
+        exam_tool.tally(exam, key, {"takes": [row]})
