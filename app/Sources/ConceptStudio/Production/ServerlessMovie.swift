@@ -111,4 +111,29 @@ struct ServerlessMovie {
         }
         return file
     }
+
+    func collect(_ take: TakeRecord, in project: ProductionProject, output: URL) async throws -> TakeOutput {
+        let ext = take.serverlessFileExtension
+        let temporary = output.appendingPathComponent(".\(UUID().uuidString).\(ext)")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let savedPages = self
+        let file = try await Task.detached(priority: .userInitiated) {
+            try savedPages.assemble(to: temporary)
+        }.value
+        let media = try await TakeMedia.measure(temporary)
+        guard take.accepts(media) else { throw StudioError.message("The returned movie has the wrong timing.") }
+        let url = output.appendingPathComponent("take." + ext)
+        if FileManager.default.fileExists(atPath: url.path) {
+            guard try RunArtifacts.sha256(of: url) == file.sha256 else {
+                throw StudioError.message("A different movie already exists at this take’s destination.")
+            }
+        } else {
+            try FileManager.default.moveItem(at: temporary, to: url)
+        }
+        return try TakeOutput(
+            server: .init(filename: file.path, subfolder: "", type: "output"), role: .playable,
+            relativePath: ComputeJobRequest.relative(url, within: project.directory), format: ext,
+            byteCount: file.size, digest: file.sha256, downloadedAt: Date(), media: media
+        )
+    }
 }

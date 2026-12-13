@@ -66,7 +66,14 @@ private struct ServerlessPostSheet: View {
                     Text("Large inputs stay in the private Hugging Face dataset \(destination.id). "
                         + "This can include recognisable people and voices. Unchanged files are reused.")
                 }
-                Text("The worker receives the marked media and a read token through your RunPod account. "
+                if take.finish?.placementID != nil {
+                    Text("The worker receives the trimmed placement with its sound.")
+                } else {
+                    Text(
+                        "The entire movie and soundtrack go to the worker, including outside the marks."
+                    )
+                }
+                Text("The worker gets a read token through your RunPod account. "
                     + "The replacement movie returns to this project and leaves the original intact.")
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
                 let price = approval.price
@@ -83,7 +90,13 @@ private struct ServerlessPostSheet: View {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if submitted, session.busy {
-                    Button("Request stop") { session.cancel() }
+                    if let job = session.compute.jobs.records.first(where: { $0.id == review?.take.id }) {
+                        if job.canRequestHubStop {
+                            HubStopButton(session: session, jobID: job.id)
+                        } else if job.stopRequested == true {
+                            Text("Waiting for stop confirmation.")
+                        }
+                    }
                 } else if let (take, approval) = review, !submitted {
                     Button("Send and run") { start(take, approval) }
                         .buttonStyle(.borderedProminent)

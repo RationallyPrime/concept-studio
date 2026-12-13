@@ -332,15 +332,8 @@ struct ShotPage: View {
             do {
                 if job.state == .waiting {
                     try session.compute.jobs.cancelWaiting(job.id)
-                } else if let endpoint = take.execution.renderEndpoint, let id = job.remoteID,
-                          let provider = session.gpu.provider as? RunPodProvider,
-                          try session.gpu.renderEndpoint(take.serverlessVariant) == endpoint {
-                    try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(
-                        id,
-                        on: endpoint
-                    )
-                    try session.compute.jobs.confirmStopRequest(job.id)
-                    if !session.busy { session.checkComputeJob(job) }
+                } else if take.execution.renderEndpoint != nil {
+                    try await session.requestHubStop(job.id)
                 } else if let prompt = livePrompt, prompt.client == take.id {
                     let client = try CockpitComfyClient(baseURL: prompt.server)
                     if try await client.stop(promptID: prompt.prompt) {
