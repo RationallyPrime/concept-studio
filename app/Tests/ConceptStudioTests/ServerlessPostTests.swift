@@ -2,7 +2,19 @@ import AVFoundation
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import SwiftUI
 import Testing
+
+private actor ServerlessPostCatalogTransport: HTTPTransport {
+    let reply: @Sendable (URLRequest) async throws -> HTTPResponse
+    init(_ reply: @escaping @Sendable (URLRequest) async throws -> HTTPResponse) {
+        self.reply = reply
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        try await reply(request)
+    }
+}
 
 @MainActor @Suite("Serverless post-production")
 struct ServerlessPostTests {
@@ -134,5 +146,85 @@ struct ServerlessPostTests {
         #expect(child.finish?.targetRate == setting.outputRate)
         #expect(child.request.controls["71.source"]?.stringValue == child.inputs.first?.stagedName)
         #expect(try project.edit(for: scene.id) == before)
+    }
+
+    @Test func serverlessPostSheetShowsRunPodSignUpWhenUnconfiguredAndModelLinksWhenReady() async throws {
+        let root = temporaryTestDirectory("c1-serverless-post-sheet")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        var project = try ProductionProject.create(at: root)
+        let scene = try project.createScene(named: "Hallway")
+        let shot = scene.shots[0].id
+        let parent = try await ProductionMovieFixture.deliver(
+            in: project, sceneID: scene.id, shotID: shot, frames: 9
+        )
+
+        // Clean account without a RunPod key: shows Settings + RunPod sign-up and never freezes or contacts RunPod.
+        var freezeCalls = 0
+        let cleanSession = makeTestSession(preferences: preferences.defaults)
+        let missing = ShotControls(
+            content: ServerlessPostSheet(
+                session: cleanSession,
+                project: project,
+                sceneID: scene.id,
+                freeze: {
+                    freezeCalls += 1
+                    return try await project.freezeRepair(
+                        parentID: parent.id, sceneID: scene.id, shotID: shot,
+                        operation: .span, frames: 2 ..< 5, change: "Steady camera.",
+                        region: nil, recording: nil
+                    )
+                },
+                collected: { _ in }
+            ),
+            size: CGSize(width: 560, height: 540)
+        )
+        defer { missing.close() }
+        try await missing.requireText("Sign up for RunPod")
+        try await missing.requireText("Open Settings")
+        #expect(missing.find("Send and run", control: true) == nil)
+        #expect(freezeCalls == 0)
+
+        // Configured RunPod account with saved read token: loads saved token and shows model access + token links.
+        let secrets = MemorySecretStore()
+        let configuredSession = StudioSession(
+            preferences: preferences.defaults,
+            secrets: secrets,
+            computeURL: root.appendingPathComponent("compute.json")
+        )
+        let catalog = ServerlessPostCatalogTransport { request in
+            if request.url?.path.contains("catalog/gpus") == true {
+                return HTTPResponse(
+                    status: 200,
+                    body: Data(#"{"gpus":[{"pool":"BLACKWELL_96","price":{"serverless":2.25}}]}"#.utf8)
+                )
+            }
+            return HTTPResponse(status: 500, body: Data())
+        }
+        configuredSession.gpu.provider = RunPodProvider(key: "rpa_post_tester", transport: catalog)
+        try secrets.save("hf_saved_post_read", account: configuredSession.gpu.renderTokenKey)
+        let ready = ShotControls(
+            content: ServerlessPostSheet(
+                session: configuredSession,
+                project: project,
+                sceneID: scene.id,
+                freeze: {
+                    try await project.freezeRepair(
+                        parentID: parent.id, sceneID: scene.id, shotID: shot,
+                        operation: .span, frames: 2 ..< 5, change: "Steady camera.",
+                        region: nil, recording: nil
+                    )
+                },
+                collected: { _ in }
+            ),
+            size: CGSize(width: 560, height: 540)
+        )
+        defer { ready.close() }
+        try await ready.requireText("Send and run")
+        try await ready.requireText("Render model access")
+        try await ready.requireText("Hugging Face tokens")
+        let submit = try #require(ready.find("Send and run", control: true))
+        #expect(submit.isAccessibilityEnabled?() == true)
     }
 }

@@ -26,7 +26,7 @@ struct ServerlessPostButton: View {
     }
 }
 
-private struct ServerlessPostSheet: View {
+struct ServerlessPostSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let sceneID: String
@@ -36,6 +36,7 @@ private struct ServerlessPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var review: (take: TakeRecord, approval: ServerlessPost.Approval)?
     @State private var readToken = ""
+    @State private var missingRunPod = false
     @State private var failure: String?
     @State private var submitted = false
 
@@ -76,11 +77,18 @@ private struct ServerlessPostSheet: View {
                 Text("The worker gets a read token through your RunPod account. "
                     + "The replacement movie returns to this project and leaves the original intact.")
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
+                HStack(spacing: 16) {
+                    Link("Render model access", destination: H3VideoVariant.modelPageURL)
+                    Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+                }
+                .font(.caption)
                 let price = approval.price
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
                     +
                     "Maximum execution charge \(StudioMoney.format(price.budget)). Startup and idle charges are extra.")
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
+            } else if missingRunPod {
+                RunPodAccountPrompt(message: "Connect RunPod in Settings to review a serverless price.")
             } else if failure == nil {
                 ProgressView("Verifying the source, range and price…")
             }
@@ -106,13 +114,20 @@ private struct ServerlessPostSheet: View {
         }
         .padding(22).frame(width: 510)
         .task { await prepare() }
+        .onChange(of: session.gpu.hasProvider) { _, hasProvider in
+            if hasProvider, review == nil, !submitted { Task { await prepare() } }
+        }
+        .onDisappear { readToken = "" }
     }
 
     private func prepare() async {
         do {
+            missingRunPod = false
+            failure = nil
             if session.gpu.provider == nil { session.configureGPU() }
             guard let provider = session.gpu.provider as? RunPodProvider else {
-                throw StudioError.message("Connect RunPod in Settings to review a serverless price.")
+                missingRunPod = true
+                return
             }
             let account = session.gpu.runpodKeyFingerprint
             readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
