@@ -17,9 +17,7 @@ private actor ServerlessLifecycleWire: HTTPTransport {
     private(set) var statusRequests = 0
     private var streamQueue: [StreamReply]
     private var statusReply: (state: String, error: String?, executionTime: Int?)
-    private var streamingWaiters: [CheckedContinuation<Void, Never>] = []
-    private var cancelWaiters: [CheckedContinuation<Void, Never>] = []
-    private var didEnterHold = false
+    private(set) var didEnterHold = false
 
     init(
         streams: [StreamReply],
@@ -37,14 +35,13 @@ private actor ServerlessLifecycleWire: HTTPTransport {
         streamQueue.append(contentsOf: replies)
     }
 
-    func waitUntilHoldingStream() async {
-        if didEnterHold { return }
-        await withCheckedContinuation { streamingWaiters.append($0) }
-    }
-
-    func waitForCancelRequest() async {
-        if cancelRequests > 0 { return }
-        await withCheckedContinuation { cancelWaiters.append($0) }
+    func observed(_ condition: @Sendable (isolated ServerlessLifecycleWire) -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(10)
+        while !condition(self) {
+            guard ContinuousClock.now < end else { return false }
+            await Task.yield()
+        }
+        return true
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -52,15 +49,10 @@ private actor ServerlessLifecycleWire: HTTPTransport {
         let path = request.url?.path ?? ""
         if method == "POST", path.hasSuffix("/run") {
             runRequests += 1
-            return HTTPResponse(status: 200, body: Data(#"{"id":"unexpected-resubmit"}"#.utf8))
+            return HTTPResponse(status: 200, body: Data(#"{"id":"rp-reconnect-1"}"#.utf8))
         }
         if method == "POST", path.contains("/cancel/") {
             cancelRequests += 1
-            let waiters = cancelWaiters
-            cancelWaiters.removeAll()
-            for waiter in waiters {
-                waiter.resume()
-            }
             return HTTPResponse(status: 200, body: Data(#"{"status":"IN_PROGRESS"}"#.utf8))
         }
         if method == "GET", path.contains("/stream/") {
@@ -72,14 +64,7 @@ private actor ServerlessLifecycleWire: HTTPTransport {
                 throw URLError(code)
             case .holdUntilCancelled:
                 didEnterHold = true
-                let waiters = streamingWaiters
-                streamingWaiters.removeAll()
-                for waiter in waiters {
-                    waiter.resume()
-                }
-                try await withTaskCancellationHandler {
-                    try await Task.sleep(for: .seconds(30))
-                } onCancel: {}
+                try await Task.sleep(for: .seconds(30))
                 throw CancellationError()
             case let .items(state, items):
                 let wrapped: [JSONValue] = items.map { .object(["output": $0]) }
@@ -118,7 +103,7 @@ extension RunPodServerlessTests {
 
     private func makeServerlessTakeFixture(
         wire: ServerlessLifecycleWire, jobID: String = "rp-job-1"
-    ) throws -> ServerlessTakeFixture {
+    ) async throws -> ServerlessTakeFixture {
         let root = temporaryTestDirectory("c2-serverless-lifecycle")
         let preferences = IsolatedDefaults()
         let session = StudioSession(
@@ -165,6 +150,11 @@ extension RunPodServerlessTests {
         )
         take.execution.renderEndpoint = endpoint
         take.execution.server = endpoint.queueURL
+        if jobID == "rp-reconnect-1" {
+            let client = RunPodServerless(key: "rpa_c2_fixture", transport: wire, render: route)
+            let accepted = try await client.submit(["graph": .object(nodes)], to: endpoint)
+            try #require(accepted == jobID)
+        }
         take.execution.promptID = jobID
         take.execution.state = .submitted
         take.execution.submittedAt = Date()
@@ -191,9 +181,46 @@ extension RunPodServerlessTests {
         return try Data(contentsOf: clipURL)
     }
 
+    /// The movie worker streams raw chunks. The builder uses deflate for RefPack files.
+    private func movieStream(_ data: Data, corrupt: Bool = false, missing: Bool = false) -> [JSONValue] {
+        let chunk = 256
+        let count = (data.count + chunk - 1) / chunk
+        var items: [JSONValue] = []
+        for i in 0 ..< count where !missing || i != 0 {
+            let bytes = data[(i * chunk) ..< min(data.count, (i + 1) * chunk)]
+            items.append(.object([
+                "path": .string("take.mp4"), "chunk": .int(i), "chunks": .int(count),
+                "data": .string(bytes.base64EncodedString()),
+            ]))
+        }
+        let digest = corrupt ? String(repeating: "0", count: 64) : sha256(data)
+        items.append(.object(["files": .array([.object([
+            "path": .string("take.mp4"), "size": .int(data.count), "sha256": .string(digest),
+        ])])]))
+        return items
+    }
+
+    @Test func fullyDownloadedMovieCanBeCollectedOfflineAfterEndpointReplacement() async throws {
+        let wire = ServerlessLifecycleWire(streams: [])
+        let fixture = try await makeServerlessTakeFixture(wire: wire)
+        defer { fixture.cleanup() }
+        let output = try fixture.project.attemptFolder(fixture.take, sceneID: fixture.sceneID)
+            .appendingPathComponent("outputs")
+        var pages = try ServerlessMovie(output: output)
+        try pages.save(movieStream(fixture.movieBytes))
+        try pages.finish()
+        fixture.session.gpu.provider = nil
+        try await fixture.session.followHubRender(fixture.take, project: fixture.project, sceneID: fixture.sceneID)
+        let saved = try fixture.project.take(sceneID: fixture.sceneID, shotID: fixture.shotID, id: fixture.take.id)
+        #expect(saved.execution.state == .done)
+        #expect(await wire.runRequests == 0)
+        #expect(await wire.streamRequests == 0)
+        #expect(await wire.statusRequests == 0)
+    }
+
     @Test func lostStreamResponseReconnectsToOriginalJobAndCollectsMovieWithoutResubmitting() async throws {
         let movieBytes = try fixtureClipBytes()
-        let allItems = try workerStream(["take.mp4": movieBytes], chunk: 256)
+        let allItems = movieStream(movieBytes)
         try #require(allItems.count >= 3)
         let firstPage = Array(allItems.prefix(1))
         let remainingPages = Array(allItems.dropFirst(1))
@@ -205,7 +232,7 @@ extension RunPodServerlessTests {
             ],
             status: ("IN_PROGRESS", nil, nil)
         )
-        let fixture = try makeServerlessTakeFixture(wire: wire, jobID: "rp-reconnect-1")
+        let fixture = try await makeServerlessTakeFixture(wire: wire, jobID: "rp-reconnect-1")
         defer { fixture.cleanup() }
 
         // First collection drops after persisting page 0; take and Compute both enter `.unknown`.
@@ -234,7 +261,7 @@ extension RunPodServerlessTests {
         await fixture.session.task?.value
 
         #expect(fixture.session.errorMessage == nil)
-        #expect(await wire.runRequests == 0)
+        #expect(await wire.runRequests == 1)
         let finishedTake = try fixture.project.take(
             sceneID: fixture.sceneID, shotID: fixture.shotID, id: fixture.take.id
         )
@@ -255,17 +282,17 @@ extension RunPodServerlessTests {
             streams: [.holdUntilCancelled],
             status: ("IN_PROGRESS", nil, nil)
         )
-        let fixture = try makeServerlessTakeFixture(wire: wire, jobID: "rp-cancel-1")
+        let fixture = try await makeServerlessTakeFixture(wire: wire, jobID: "rp-cancel-1")
         defer { fixture.cleanup() }
 
-        let task = Task { @MainActor in
+        fixture.session.perform("Following the accepted job") {
             try await fixture.session.followHubRender(fixture.take, project: fixture.project, sceneID: fixture.sceneID)
         }
-        await wire.waitUntilHoldingStream()
-        try fixture.session.compute.jobs.confirmStopRequest(fixture.take.id)
-        task.cancel()
-        _ = await task.result
-        await wire.waitForCancelRequest()
+        try #require(await wire.observed { $0.didEnterHold })
+        try await fixture.session.requestHubStop(fixture.take.id)
+        fixture.session.cancel()
+        await fixture.session.task?.value
+        try #require(await wire.observed { $0.cancelRequests > 0 })
 
         // While RunPod still reports IN_PROGRESS, the stop request is recorded but not marked confirmed failed.
         let pendingTake = try fixture.project.take(
@@ -298,12 +325,7 @@ extension RunPodServerlessTests {
     @Test(arguments: [true, false])
     func corruptOrIncompleteCompletedStreamRefusesDeliveryAndNeverResubmits(corruptDigest: Bool) async throws {
         let movieBytes = try fixtureClipBytes()
-        let brokenItems = try workerStream(
-            ["take.mp4": movieBytes],
-            chunk: 256,
-            corrupt: corruptDigest ? "take.mp4" : nil,
-            drop: corruptDigest ? nil : 0
-        )
+        let brokenItems = movieStream(movieBytes, corrupt: corruptDigest, missing: !corruptDigest)
 
         let wire = ServerlessLifecycleWire(
             streams: [
@@ -312,7 +334,7 @@ extension RunPodServerlessTests {
             ],
             status: ("COMPLETED", nil, 15000)
         )
-        let fixture = try makeServerlessTakeFixture(
+        let fixture = try await makeServerlessTakeFixture(
             wire: wire, jobID: corruptDigest ? "rp-corrupt-1" : "rp-missing-page-1"
         )
         defer { fixture.cleanup() }
@@ -328,7 +350,10 @@ extension RunPodServerlessTests {
             .appendingPathComponent("outputs/take.mp4")
         #expect(!FileManager.default.fileExists(atPath: outputFile.path))
         #expect(savedTake.outputs.isEmpty)
-        #expect(savedTake.execution.state != .done)
+        #expect(savedTake.execution.state == .failed)
+        #expect(savedTake.execution.failure == job.detail)
+        #expect(job.detail.contains(corruptDigest ? "SHA-256" : "missing data"))
+        #expect(!job.state.occupiesGPU)
         #expect(savedTake.execution.state == job.state)
         #expect(await wire.runRequests == 0)
     }
