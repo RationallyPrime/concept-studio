@@ -7,8 +7,8 @@ set -euo pipefail
 shared='^(mise\.toml|\.github/workflows/ci\.yml|\.github/scripts/changed-areas\.sh)$'
 python='^(src/|tests/|examples/|pyproject\.toml$|uv\.lock$)'
 swift='^(app/|scripts/|tests/fixtures/|examples/|src/concept_captioner/skills/|pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/'
-# The app bundles the root TERMS.md, PRIVACY.md and LICENSE (BundleBetaDocuments) and tests them.
-swift+='|pod/agent/src/podagent/compute_policy\.py$|\.github/scripts/swift-test-watchdog\.sh$|TERMS\.md$|PRIVACY\.md$|LICENSE$)'
+# The app bundles the root TERMS.md, PRIVACY.md, LICENSE and THIRD-PARTY-LICENSES.md (BundleBetaDocuments).
+swift+='|pod/agent/src/podagent/compute_policy\.py$|\.github/scripts/swift-test-watchdog\.sh$|TERMS\.md$|PRIVACY\.md$|LICENSE$|THIRD-PARTY-LICENSES\.md$)'
 # pod/scripts has no pyproject of its own: its ruff settings come from the root one.
 pod='^(pod/|tests/fixtures/|app/Sources/ConceptStudio/Resources/|pyproject\.toml$)'
 

@@ -34,7 +34,11 @@ def stacks(envelope):
 
 
 def symbolize(dsym, envelope):
-    (dwarf,) = (dsym / "Contents/Resources/DWARF").iterdir()
+    (dwarf,) = [
+        path
+        for path in (dsym / "Contents/Resources/DWARF").iterdir()
+        if path.is_file() and not path.name.startswith(".")
+    ]
     uuids = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", dwarf], text=True)
     arches = {uuid.upper(): arch for uuid, arch in re.findall(r"UUID: ([\w-]+) \((\w+)\)", uuids)}
     found = False
