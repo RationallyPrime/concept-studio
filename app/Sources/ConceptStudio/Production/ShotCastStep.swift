@@ -8,6 +8,7 @@ struct ShotCastStep: View {
     let store: ShotsStore
     let shot: Shot
     @Binding var plan: ShotPlan
+    let remove: (String) -> Void
     @State private var selected: String?
 
     private var selectedIndex: Int? {
@@ -54,9 +55,17 @@ struct ShotCastStep: View {
         } right: {
             ShotColumnHeading("Use")
             if let selectedIndex {
-                let slug = plan.routes[selectedIndex].slug
+                let route = plan.routes[selectedIndex]
+                let slug = route.slug
                 ShotRouteEditor(
-                    session: session, project: project, route: $plan.routes[selectedIndex],
+                    session: session, project: project, route: Binding(
+                        get: { plan.routes.first { $0.slug == slug } ?? route },
+                        set: { changed in
+                            if let index = plan.routes.firstIndex(where: { $0.slug == slug }) {
+                                plan.routes[index] = changed
+                            }
+                        }
+                    ),
                     takeVariant: takeVariant, model: shot.model,
                     outfits: plan.routes.compactMap { route in
                         project.assets.first { $0.slug == route.slug && $0.role == .outfit }
@@ -66,6 +75,13 @@ struct ShotCastStep: View {
                         set: { plan.assignOutfit($0, to: slug, assets: project.assets) }
                     )
                 ).id(slug + ":" + shot.model.rawValue).disabled(store.isReadOnly)
+                if let scene = store.currentScene, let issue = plan.removalIssue(for: slug, in: scene) {
+                    Text(issue).font(.caption).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Button("Remove from shot") { remove(slug) }
+                        .disabled(store.isReadOnly)
+                        .help("Keep the asset in Cast & World and in other shots.")
+                }
             }
         }.textFieldStyle(.roundedBorder)
     }

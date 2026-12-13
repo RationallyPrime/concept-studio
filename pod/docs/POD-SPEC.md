@@ -493,6 +493,37 @@ The app saves them under `logs/` beside the model (`logs/trainer.log`, `logs/ten
 the layout `push_lora.py` gives the model repo (7.2), and an image older than this route leaves
 the model saved and says the logs were not.
 
+### 2.10b `GET /runs/{id}/samples` and `POST /runs/{id}/kept-checkpoints`
+
+`GET /runs/{id}/samples` reads the output directory's sample pictures and checkpoints into a
+grid: `{run_id, prompts, seed, sample_every, rows}`, each row `{step, base, checkpoint, kept,
+cells}` and each cell `{prompt, path}`. `prompts`, `seed` and `sample_every` are the ones the
+trainer was given. AI Toolkit reads the saved `native-config.json`, LTX uses the validation
+settings in `config.yaml` and the grid otherwise uses `run.json`. A row exists for each sample,
+checkpoint and scheduled draw up to the furthest step seen. The schedule honors skipped
+initial draws and AI Toolkit's `sample_start_step`. Step 0 is the untrained model (`base`).
+A missing picture has `path: null`. A pruned checkpoint has `checkpoint: null` unless a kept
+copy exists. Paths are relative to the output directory and fetched through 2.11.
+
+Published pictures in `sample` or `samples` use zero-based columns in the grid. AI Toolkit
+writes `<time>__<step>_<column>`. LTX writes `step_<step>_<column + 1>`. Musubi adds a
+timestamp, seed and frame suffix after `<run>_<step>_<column>` and uses `e000000` for its
+baseline. Hidden staging files and directories are ignored.
+Checkpoints use `_<step>`, `-step<step>` or `step_<step>`. The file
+named exactly `<run_id>.safetensors` holds the step its header records (AI Toolkit's
+`training_info`, musubi's `ss_steps`), or the run's configured length when it records none.
+The filename tests use examples from the pinned trainer sources. Live runs of all three
+trainers remain unverified.
+
+`POST /runs/{id}/kept-checkpoints` with `{"path": "<checkpoint>"}` copies that checkpoint
+under `output/_kept/` and returns its path there. It is a copy because a hard link would change
+the original's inode times, which Resume orders checkpoints by. A file without a step in its
+name is kept as `<run_id>_<step>.safetensors`. A file that changes while it is copied, or is not
+a whole safetensors file, is refused (`422`): the trainer is still writing it. The copy keeps
+the original's modification time, and `push_lora.py` never picks a kept copy as the newest
+weight while the trainer's own files exist. Only a `.safetensors` file of this run's output
+is accepted. A kept copy carries no training state, so Resume never starts from one.
+
 ### 2.11 `GET /runs/{id}/files/{path}`
 
 One file from that listing, streamed: `200`, `Content-Type: application/octet-stream`,

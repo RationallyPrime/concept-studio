@@ -35,6 +35,9 @@ OUTPUT_DIR = "output"
 LOG_FILE = "trainer.log"
 EVENTS_DIR = "tensorboard"
 RUN_CONFIG_FILES = frozenset({"native-config.json"})
+# output/_kept/: checkpoints the user protected from pruning (samples.py). A run id starts with a
+# letter or digit, so no trainer writes its own files under this name.
+KEPT_DIR = "_kept"
 _CHUNK = 1 << 20
 
 

@@ -77,6 +77,7 @@ from .events import RUN_ID_RE, summarize_run
 from .gpus import FakeBackend, GpuBackend, InventoryUnavailable, NvidiaSmiBackend
 from .plan import PlanRequest, PlanResponse, plan
 from .progress_telemetry import INTERVAL_S, ProgressReporter
+from .samples import SampleGrid, keep_checkpoint, sample_grid
 from .settings import Settings, load_settings
 from .storage import storage_usage
 from .supervisor import Supervisor
@@ -601,6 +602,17 @@ def create_app(
     def run_file(run_id: str, path: str) -> FileResponse:
         real = resolve_run_file(run_id, run_dir_or_404(run_id), path)
         return FileResponse(real, media_type="application/octet-stream", filename=real.name)
+
+    @app.get("/runs/{run_id}/samples", response_model=SampleGrid)
+    def run_samples(run_id: str) -> SampleGrid:
+        return sample_grid(run_id, run_dir_or_404(run_id))
+
+    @app.post("/runs/{run_id}/kept-checkpoints")
+    def keep_run_checkpoint(run_id: str, body: dict[str, Any]) -> dict[str, str]:
+        path = body.get("path")
+        if not isinstance(path, str):
+            raise Validation("Name the checkpoint to keep.", detail={"field": "path"})
+        return {"path": keep_checkpoint(run_id, run_dir_or_404(run_id), path)}
 
     @app.get("/runs/{run_id}/log-files", response_model=RunFiles)
     def run_log_files(run_id: str) -> RunFiles:

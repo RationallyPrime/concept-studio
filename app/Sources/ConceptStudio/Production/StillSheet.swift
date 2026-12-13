@@ -25,6 +25,8 @@ struct StillSheet: View {
     @State private var sceneID = ""
     @State private var shotID = ""
     @State private var reuseCast = false
+    @State private var shotHasAssignments = false
+    @State private var shotHasVisualRefPacks = false
 
     private var scene: PrevisScene? {
         project.scenes.first { $0.id == sceneID }
@@ -84,7 +86,10 @@ struct StillSheet: View {
             refresh()
         }
         .onChange(of: sceneID) { shotID = scene?.shots.first?.id ?? "" }
-        .onChange(of: shotID) { reuseCast = false }
+        .onChange(of: [sceneID, shotID], initial: true) {
+            reuseCast = false
+            readAssignments()
+        }
         .onChange(of: session.busy) { if !session.busy { refresh() } }
     }
 
@@ -255,17 +260,25 @@ struct StillSheet: View {
                     )
                     .foregroundStyle(.secondary).font(.caption)
                 }
-                if !batch.routes.isEmpty {
-                    if shot.model == .h3 {
-                        Toggle("Also use these RefPacks in the shot, replacing matching assignments", isOn: $reuseCast)
-                    } else {
-                        Text("LTX uses the picture as a first frame. Its RefPacks require MiniMax H3.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            }
+            let allowsPacks = scene.shots.first { $0.id == shotID }?.model == .h3
+            if !batch.routes.isEmpty, allowsPacks {
+                Toggle("Add this picture’s RefPacks and replace matching assignments", isOn: $reuseCast)
+            } else if !batch.routes.isEmpty {
+                Text("LTX uses the picture as a first frame. Its RefPacks require MiniMax H3.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            let adding = allowsPacks && reuseCast && !batch.routes.isEmpty
+            if shotHasAssignments, !adding {
+                Text("This shot keeps its assignments. For the frame alone, remove them in Cast & References.")
+                    .font(.caption)
+            }
+            if adding || (allowsPacks && shotHasVisualRefPacks) {
+                Text("Visual RefPacks can change the opening pose and framing.")
+                    .font(.caption).foregroundStyle(InstantPrint.attentionText)
             }
             HStack {
-                Text("Replaces the first frame. No video is queued.").font(.caption).foregroundStyle(.secondary)
+                Text("Replaces the first-frame guide. No video is queued.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Set first frame") { approve(picture, scene: scene) }
                     .disabled(shotID.isEmpty || session.busy || preparing)
@@ -273,6 +286,22 @@ struct StillSheet: View {
         } else {
             Text("Create a scene to use this picture as a first frame.").foregroundStyle(.secondary)
         }
+    }
+
+    private func readAssignments() {
+        shotHasAssignments = false
+        shotHasVisualRefPacks = false
+        guard let scene, let shot = scene.shots.first(where: { $0.id == shotID }) else { return }
+        do {
+            let routes = try project.plan(sceneID: scene.id, shot: shot, scene: scene).routes
+            shotHasAssignments = !routes.isEmpty
+            shotHasVisualRefPacks = routes.contains { route in
+                guard route.method == .refpack,
+                      let asset = project.assets.first(where: { $0.slug == route.slug }),
+                      let record = try? project.refPackRecord(for: route, asset: asset) else { return false }
+                return record.artifact(for: .refpackVisual) != nil
+            }
+        } catch { self.error = StudioSession.describe(error) }
     }
 
     private func refresh(_ batch: UUID? = nil) {

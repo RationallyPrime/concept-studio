@@ -1198,6 +1198,11 @@ def minimax_h3_trainer_config(
             # A real same-run Resume restores the newest checkpoint's saved step.
             process["train"].pop("start_step", None)
     process["sample"].update(num_frames=1, fps=24)
+    # A sampled run also draws the untrained model at step 0: the row every later one is read
+    # against. The recipe's own choice wins when it names one.
+    sampled = cfg["sample_every"] > 0 and bool(cfg["sample_prompts"])
+    if sampled and "skip_first_sample" not in extra.get("train", {}):
+        process["train"]["skip_first_sample"] = False
 
 
 def minimax_h3_prelaunch(native: dict[str, Any]) -> None:
