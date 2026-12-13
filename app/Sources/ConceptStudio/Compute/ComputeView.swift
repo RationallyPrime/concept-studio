@@ -209,10 +209,16 @@ struct ComputeView: View {
     private func rentalActions(_ status: ComputePresentation) -> some View {
         HStack {
             if status.state == .idle {
-                Button("Keep 30 min longer") { extendingPod = status.podID }
-                    .disabled(status.podID != session.gpu.pod?.id || session.gpu.keepsRunningWhenIdle ||
-                        session.gpu.idleMinutes > GPUWorkspace.maxWatchdogIdleMinutes - 30)
-                    .help("Extend this GPU’s idle interval. H3 Lab fixes its idle limit at rental.")
+                if status.podID == session.gpu.pod?.id {
+                    Button("Keep 30 min longer") { extendingPod = status.podID }
+                        .disabled(session.gpu.keepsRunningWhenIdle ||
+                            session.gpu.idleMinutes > GPUWorkspace.maxWatchdogIdleMinutes - 30)
+                        .help("Extend this GPU’s idle interval by 30 minutes.")
+                } else {
+                    Button("Idle limit fixed at rental") {}
+                        .disabled(true)
+                        .help("H3 Lab fixes its idle limit when the pod is rented.")
+                }
             }
             Menu("Change GPU…") {
                 Button("Training GPU…") {
