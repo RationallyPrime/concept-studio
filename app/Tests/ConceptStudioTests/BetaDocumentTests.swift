@@ -3,6 +3,7 @@ import Foundation
 import MetricKit
 import SwiftUI
 import Testing
+import XCTest
 
 private final class BetaGateCrashTree: MXCallStackTree {
     override func jsonRepresentation() -> Data {
@@ -88,7 +89,7 @@ struct BetaDocumentTests {
         })
     }
 
-    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() async throws {
+    @MainActor @Test func reportingOffEmitsZeroCrashOrUncleanExitReports() async {
         // Positive control: the same abrupt exit + crash payload emits reports when sharing is on.
         let onSuite = IsolatedDefaults()
         defer { onSuite.remove() }
@@ -98,11 +99,21 @@ struct BetaDocumentTests {
         firstOn.continueFromSheet()
         let secondOn = StudioTelemetry(preferences: onSuite.defaults, transport: onSpy, diagnosticsEnabled: false)
         secondOn.launch()
+        let sentCrash = XCTestExpectation(description: "Positive control crash diagnostic reached the transport")
+        var fulfilledCrash = false
+        onSpy.didSend = {
+            guard !fulfilledCrash,
+                  onSpy.bodies.contains(where: {
+                      String(bytes: $0, encoding: .utf8)?.contains("Crash diagnostic") == true
+                  })
+            else { return }
+            fulfilledCrash = true
+            sentCrash.fulfill()
+        }
         let onReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { secondOn.record($0) }
         onReceiver.didReceive([BetaGateDiagnosticPayload()])
-        try #require(await eventually(within: 10) {
-            onSpy.bodies.contains { String(bytes: $0, encoding: .utf8)?.contains("Crash diagnostic") == true }
-        })
+        // Match StudioDiagnosticsTests: the full CI suite saturates MainActor/utility queues for >60s.
+        #expect(await XCTWaiter.fulfillment(of: [sentCrash], timeout: 240) == .completed)
 
         // Sharing off: await diagnostic delivery into `secondOff.record` and check synchronously
         // that `record` scheduled neither an async diagnostic encoder nor a transport upload.
@@ -116,15 +127,15 @@ struct BetaDocumentTests {
         let secondOff = StudioTelemetry(preferences: offSuite.defaults, transport: offSpy, diagnosticsEnabled: false)
         secondOff.launch()
         #expect(!secondOff.hasPendingUploads)
-        var delivered = 0
+        let delivered = XCTestExpectation(description: "MetricKit diagnostic reached StudioTelemetry.record")
         var scheduledAfterRecord = true
         let offReceiver = StudioDiagnostics(since: Date(timeIntervalSinceReferenceDate: 50)) { report in
             secondOff.record(report)
             scheduledAfterRecord = secondOff.hasPendingUploads
-            delivered += 1
+            delivered.fulfill()
         }
         offReceiver.didReceive([BetaGateDiagnosticPayload()])
-        try #require(await eventually(within: 10) { delivered == 1 })
+        #expect(await XCTWaiter.fulfillment(of: [delivered], timeout: 240) == .completed)
         #expect(!scheduledAfterRecord)
         #expect(!secondOff.hasPendingUploads)
         #expect(!secondOff.sharingEnabled)
