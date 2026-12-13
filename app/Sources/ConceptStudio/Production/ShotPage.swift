@@ -176,11 +176,14 @@ struct ShotPage: View {
     }
 
     private func followHistory() {
-        guard var updated = draft, !store.isReadOnly,
-              let restored = store.document.scenes.first(where: { $0.id == scene.id })?.shots
-                  .first(where: { $0.id == shot.id }),
-              updated.followHistory(to: restored) else { return }
-        save(updated)
+        guard draft != nil, !store.isReadOnly,
+              let current = store.document.scenes.first(where: { $0.id == scene.id }),
+              let restored = current.shots.first(where: { $0.id == shot.id }) else { return }
+        do {
+            var updated = try project.plan(sceneID: current.id, shot: restored, scene: current)
+            if updated.followHistory(to: restored) { try persist(updated) }
+            draft = updated
+        } catch { session.errorMessage = StudioSession.describe(error) }
     }
 
     private var livePrompt: ShotLivePrompt? {
@@ -227,7 +230,9 @@ struct ShotPage: View {
                     changeFrame: changeFrame
                 )
             case .cast:
-                ShotCastStep(session: session, project: project, store: store, shot: shot, plan: plan)
+                ShotCastStep(
+                    session: session, project: project, store: store, shot: shot, plan: plan, remove: removeAssignment
+                )
             case .staging:
                 ShotStagingStep(
                     session: session,
@@ -422,6 +427,15 @@ extension ShotPage {
         guard var updated = draft else { return }
         do {
             try updated.setFrame(for: shot, aspect: aspect, megapixels: megapixels, in: store, persist: persist)
+            draft = updated
+            renderError = nil
+        } catch { session.errorMessage = StudioSession.describe(error) }
+    }
+
+    private func removeAssignment(_ slug: String) {
+        guard var updated = draft else { return }
+        do {
+            try updated.removeAssignment(slug, from: shot, in: store, project: project, persist: persist)
             draft = updated
             renderError = nil
         } catch { session.errorMessage = StudioSession.describe(error) }
