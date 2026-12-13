@@ -125,7 +125,7 @@ struct ShotPage: View {
                             }
                             readToken = (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
                             reviewingServerless = true
-                        }.disabled(!canRender || session.busy)
+                        }.disabled(!canRender || session.busy).help(renderBlockedReason ?? "")
                     }
                 }.padding(8)
             }
@@ -292,10 +292,6 @@ struct ShotPage: View {
         [.unknown, .retained].contains(presentation.job?.state)
     }
 
-    private var canRender: Bool {
-        !store.isReadOnly && !session.editing && draft?.hasShotText(for: shot) == true && issues.isEmpty
-    }
-
     private var footer: ShotPrimaryAction.Action {
         var title = "Render"
         if let draft, let estimate = ShotRenderEstimate.current(
@@ -308,6 +304,7 @@ struct ShotPage: View {
             context: shot.name,
             detail: session.shotStep.title,
             disabled: !canRender,
+            disabledReason: renderBlockedReason,
             run: enqueue
         )
     }
@@ -484,6 +481,23 @@ extension ShotPage {
 }
 
 private extension ShotPage {
+    var canRender: Bool {
+        renderBlockedReason == nil
+    }
+
+    /// Why Render is unavailable, shown on the disabled buttons.
+    var renderBlockedReason: String? {
+        if store.isReadOnly { return "This scene is read-only." }
+        if session.editing { return "Wait for the current action to finish." }
+        if draft?.hasShotText(for: shot) != true {
+            return ShotPlan.emptyShotMessage + " Write the shot on Setup first."
+        }
+        if let issue = issues.first {
+            return issues.count == 1 ? issue : "\(issues.count) shot issues to fix first. " + issue
+        }
+        return nil
+    }
+
     var serverlessSheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
@@ -493,10 +507,35 @@ private extension ShotPage {
                     + "Startup and five seconds of idle time are also billed. The queue scales to zero."
             )
             Text(
-                "Concept Studio creates a queue for the selected checkpoint on your RunPod account. "
+                "ConceptStudio creates a queue for the selected checkpoint on your RunPod account. "
                     + "The worker reads your adapter and RefPack files directly from Hugging Face."
             )
+            Text(
+                "You need three things:\n"
+                    + "1. A Hugging Face read token, pasted below. It is separate from the Hugging Face sign-in "
+                    + "in Settings.\n"
+                    + "2. Access to the gated render model for that token’s account. Request it on the model "
+                    + "page (link below).\n"
+                    + "3. Every adapter and RefPack this shot uses already on the Hub, in a repo the token "
+                    + "can read."
+            )
+            .fixedSize(horizontal: false, vertical: true)
             if let draft {
+                let pending = project.refPacksPendingPublication(for: draft.routes)
+                if !pending.isEmpty {
+                    let bytes = pending.flatMap(RefPackPublishing.pending).reduce(0) { $0 + $1.bytes }
+                    let size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                    let owner = session.huggingFace.username
+                    Label(
+                        "\(pending.count) RefPack\(pending.count == 1 ? " is" : "s are") only on this Mac (\(size)). "
+                            + "Any the worker cannot find in your repos upload first to your private repo "
+                            + "\(owner ?? "your-name")/\(RefPackPublishing.repoName). "
+                            + (owner == nil
+                                ? "Sign in to Hugging Face in Settings to allow that."
+                                : "A fine-grained read token needs that repo added."),
+                        systemImage: "arrow.up.circle"
+                    )
+                }
                 let variant = H3VideoVariant(hasRefPack: draft.routes.contains { $0.method == .refpack })
                 ForEach(draft.routes) { route in
                     if let warning = project.adapterVariantWarning(for: route, takeVariant: variant) {
@@ -512,7 +551,7 @@ private extension ShotPage {
             SecureField("Hugging Face read token", text: $readToken)
             Text(
                 "Saved in Keychain and as a RunPod secret. "
-                    + "Grant read access to the gated render model and your asset repos."
+                    + "The token must be able to read the gated render model and your asset repos."
             )
             .font(.caption)
             HStack {
@@ -525,7 +564,7 @@ private extension ShotPage {
                 Button("Render one take") {
                     reviewingServerless = false
                     enqueue(serverlessToken: readToken)
-                }.disabled(readToken.isEmpty)
+                }.disabled(readToken.isEmpty).help(readToken.isEmpty ? "Paste a Hugging Face read token first." : "")
             }
         }.padding(24).frame(width: 520)
     }

@@ -25,10 +25,45 @@ public enum ModelError: Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case let .http(status, body): "HTTP \(status): \(body)"
-        case let .transport(message): "transport: \(message)"
-        case let .malformedReply(message): "malformed reply: \(message)"
-        case let .missingKey(provider): "no API key for \(provider.rawValue)"
+        case let .http(status, body):
+            switch status {
+            case 401, 403:
+                "The model provider refused the request (HTTP \(status)): \(Self.providerMessage(in: body)) "
+                    + "Check that provider’s key in Settings."
+            default: "HTTP \(status): \(Self.providerMessage(in: body))"
+            }
+        case let .transport(message): "Could not reach the model provider: \(message)"
+        case let .malformedReply(message): "The model’s reply could not be read: \(message)"
+        case let .missingKey(provider):
+            "No \(provider.displayName) key is saved. Add it in Settings, then run again."
+        }
+    }
+
+    /// Providers answer errors with a JSON body; the sentence inside it is what a person can act on.
+    /// Anything else is shown as received.
+    static func providerMessage(in body: String) -> String {
+        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            return text
+        }
+        let error = object["error"]
+        let found = (error as? [String: Any])?["message"] as? String ?? error as? String
+            ?? object["message"] as? String ?? object["detail"] as? String
+        return found?.trimmingCharacters(in: .whitespacesAndNewlines) ?? text
+    }
+}
+
+extension Provider {
+    /// The name the provider goes by in Settings.
+    var displayName: String {
+        switch self {
+        case .google: "Google Gemini"
+        case .anthropic: "Anthropic"
+        case .openai: "OpenAI"
+        case .openrouter: "OpenRouter"
+        case .vercel: "Vercel AI Gateway"
+        case .gateway: "Pydantic AI Gateway"
+        case .vllm: "custom server"
         }
     }
 }

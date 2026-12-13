@@ -49,16 +49,26 @@ def list_sets() -> list[str]:
     return sorted(name for name in names if name.endswith(SUFFIX))
 
 
+def _manifest_references(file, path: Path) -> dict:
+    manifest = json.loads((file.metadata() or {}).get("bexplains_references", "null"))
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != "bexplains.references"
+        or manifest.get("version") != VERSION
+    ):
+        raise ValueError(f"{path.name}: expected a RefPack v1 reference set.")
+    return manifest.get("references")
+
+
+def check_image_set(path: Path) -> None:
+    """Preflight the saved scene from its header, before loading tensors or running nodes."""
+    with safe_open(str(path), framework="pt", device="cpu") as file:
+        check_image_groups(_manifest_references(file, path))
+
+
 def load_set(path: Path) -> dict:
     with safe_open(str(path), framework="pt", device="cpu") as file:
-        manifest = json.loads((file.metadata() or {}).get("bexplains_references", "null"))
-        if (
-            not isinstance(manifest, dict)
-            or manifest.get("format") != "bexplains.references"
-            or manifest.get("version") != VERSION
-        ):
-            raise ValueError(f"{path.name}: expected a RefPack v1 reference set.")
-        references = manifest.get("references")
+        references = _manifest_references(file, path)
         check_groups(references)
         for group in references["groups"]:
             for entry in group["entries"]:
@@ -153,6 +163,18 @@ def check_groups(references: dict) -> None:
                 raise ValueError(f"RefPack role {role!r} cannot contain {kind!r} media.")
     check_aliases(groups)
     subject_ids(groups)
+
+
+def check_image_groups(references: dict) -> None:
+    # A still encoded with the video VAE is valid. Only the media kind matters.
+    check_groups(references)
+    for group in references["groups"]:
+        for entry in group["entries"]:
+            if entry["kind"] != "image":
+                raise ValueError(
+                    f"H3 Image accepts still images only. '{group['name']}' contains "
+                    f"{entry['kind']}. Remove that reference or use H3 Ref2VA for video."
+                )
 
 
 def h3_latent(value, kind: str) -> torch.Tensor:

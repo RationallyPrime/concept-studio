@@ -100,7 +100,8 @@ struct RenderHub {
     func resolve(
         _ digests: Set<String>,
         repositories: [String],
-        origins: [HubArtifactOrigin] = []
+        origins: [HubArtifactOrigin] = [],
+        allowMissing: Bool = false
     ) async throws -> [String: RenderHubFile] {
         var found: [String: RenderHubFile] = [:]
         var visited = Set<String>()
@@ -141,7 +142,7 @@ struct RenderHub {
                 found[sha] = RenderHubFile(url: file.absoluteString, sha256: sha, bytes: bytes)
             }
         }
-        if let missing = digests.subtracting(found.keys).sorted().first {
+        if !allowMissing, let missing = digests.subtracting(found.keys).sorted().first {
             throw StudioError
                 .message("No matching Hub file for \(missing.prefix(12)). Check the selected builds and repositories.")
         }

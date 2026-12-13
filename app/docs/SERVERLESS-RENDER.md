@@ -17,7 +17,15 @@ are included automatically. The app matches the frozen SHA-256 to Hub LFS metada
 checks the pinned file with HEAD and records the URL, size and digest on the take.
 A newer file at the same path cannot replace it. For an older local build, name the
 revision that still contains its bytes. The project needs its local builds for
-the existing preview and freeze steps. The render route never publishes assets.
+the existing preview and freeze steps.
+
+A RefPack built in the app that the worker cannot find in any of those repositories
+is uploaded before the take is submitted and before anything is charged. It goes to
+one private dataset on the signed-in account, `<user>/conceptstudio-refpacks`, with the
+Hugging Face sign-in from Settings. The receipt records the pinned commit, so the
+upload happens once per build. The same upload is available ahead of time from
+"Publish to Hub" on a built RefPack. A fine-grained read token needs that repo added.
+The render route publishes nothing else.
 
 ## Which cache?
 

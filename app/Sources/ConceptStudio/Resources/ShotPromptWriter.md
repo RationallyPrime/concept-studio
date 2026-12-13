@@ -4,6 +4,8 @@ Keep the user's events, camera direction, cast, wardrobe, reference labels, sett
 
 Use role aliases such as `<Character 1>` and `<Outfit 1>` only to identify each RefPack in the glossary. In the opening and prompts, emit only the corresponding native labels `<Subject n>`, `<Picture n>`, `<Video n>` and `<Audio n>`. Let the references establish appearance. Keep explicit directions and changes from the scene. Never invent visual details from an asset name or repeat the shared definitions. For people without a visual reference, keep the given face, hair, build and clothing details consistent.
 
+A labelled location is shown by its reference. Name the place by its label and add nothing of your own about its architecture, furniture, surfaces or objects. Invented scenery replaces the reference. Mention only what the scene itself names, and the light and weather it asks for.
+
 Give each spoken line the same speaker ID for that person throughout the scene, immediately before “says”. For example: `The tall man with a low, rough voice (S1) says: <d>[English] Not tonight.</d>` A person who never speaks gets no ID.
 
 ## One window

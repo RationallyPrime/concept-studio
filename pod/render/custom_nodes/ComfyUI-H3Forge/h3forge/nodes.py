@@ -28,7 +28,7 @@ from .prompt import (
     parse_segment_durations,
     split_pipe_prompt,
 )
-from .refpacks import encode_refpack_pipe_prompt
+from .refpacks import CANVAS_MULTIPLE, encode_refpack_image, encode_refpack_pipe_prompt
 from .sol import guided_sol, native_dense_backend, native_sol_patch
 from .state import (
     AttentionPolicy,
@@ -1166,6 +1166,66 @@ class H3ForgeReferencePipePrompt:
         return combine_conditioning_segments(conditionings, durations), latent
 
 
+class H3ForgeRefPackImageConditioning:
+    @classmethod
+    def INPUT_TYPES(cls):
+        size = {"default": 2048, "min": 64, "max": 16384, "step": CANVAS_MULTIPLE}
+        return {
+            "required": {
+                "clip": ("CLIP",),
+                "references": (refpack_set.list_sets(),),
+                "prompt": ("STRING", {"multiline": True, "dynamicPrompts": True}),
+                "width": ("INT", size),
+                "height": ("INT", size),
+            },
+            "optional": {
+                "auto_outfit": ("BOOLEAN", {"default": True}),
+                "allow_raw_prompt": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "tooltip": "Pass an H3 Image prompt with subject_definitions and description through unchanged.",
+                    },
+                ),
+            },
+        }
+
+    RETURN_TYPES = ("CONDITIONING", "LATENT", "STRING")
+    RETURN_NAMES = ("positive", "LATENT", "reference_map")
+    FUNCTION = "encode"
+    CATEGORY = "conditioning/minimax"
+    DESCRIPTION = (
+        "Use a saved still-only RefPack scene from models/refpacks/references with MiniMax H3 Image. "
+        "Reuse its pictures and latents with the H3 Qwen3-VL encoder. Sample and decode with the H3 Image model and VAE."
+    )
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, references):
+        try:
+            refpack_set.check_image_set(refpack_set.set_path(references))
+        except (ValueError, OSError) as exc:
+            return str(exc)
+        return True
+
+    @classmethod
+    def IS_CHANGED(cls, references, **kwargs):
+        stat = refpack_set.set_path(references).stat()
+        return stat.st_mtime_ns, stat.st_size
+
+    def encode(
+        self, clip, references, prompt, width, height, auto_outfit=True, allow_raw_prompt=False
+    ):
+        return encode_refpack_image(
+            clip,
+            refpack_set.load_set(refpack_set.set_path(references)),
+            prompt,
+            width,
+            height,
+            auto_outfit=auto_outfit,
+            allow_raw_prompt=allow_raw_prompt,
+        )
+
+
 class H3ForgeRefPackPipePrompt:
     @classmethod
     def INPUT_TYPES(cls):
@@ -1283,7 +1343,6 @@ class H3ForgeRefPackPipePrompt:
 
 
 RENOISE_PLAN = "H3FORGE_RENOISE"
-CANVAS_MULTIPLE = 32
 
 
 class H3ForgeRenoiseWindow:
@@ -1985,6 +2044,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ForgeTimelineContextWindows": H3ForgeTimelineContextWindows,
     "H3ForgePipePrompt": H3ForgePipePrompt,
     "H3ForgeReferencePipePrompt": H3ForgeReferencePipePrompt,
+    "H3ForgeRefPackImageConditioning": H3ForgeRefPackImageConditioning,
     "H3ForgeRefPackPipePrompt": H3ForgeRefPackPipePrompt,
     "H3ForgeNAG": H3ForgeNAG,
     "H3ForgeBeatRefMods": H3ForgeBeatRefMods,
@@ -2000,6 +2060,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ForgeTimelineContextWindows": "H3 Forge — Timeline Context Windows",
     "H3ForgePipePrompt": "H3 Forge — Pipe Timeline Prompt",
     "H3ForgeReferencePipePrompt": "H3 Forge — Reference Pipe Timeline Prompt",
+    "H3ForgeRefPackImageConditioning": "H3 Forge — RefPack Image Conditioning",
     "H3ForgeRefPackPipePrompt": "H3 Forge — RefPack Pipe Timeline Prompt",
     "H3ForgeNAG": "H3 Forge — Normalized Attention Guidance",
     "H3ForgeBeatRefMods": "H3 Forge — RefMods Per Beat",
