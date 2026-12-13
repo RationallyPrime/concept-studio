@@ -143,6 +143,7 @@ def test_the_tally_counts_choices_rejections_and_checks_apart_for_held_out():
         (lambda pairs: pairs[0].update(right=pairs[1]["right"]), "not shown together"),
         (lambda pairs: pairs.append(dict(pairs[0])), "chosen twice"),
         (lambda pairs: pairs[0].update(left="nope"), "not a code"),
+        (lambda pairs: pairs[0].update(right=pairs[0]["left"]), "not shown together"),
     ],
 )
 def test_choices_that_do_not_match_the_sheet_are_refused(damage, problem):
@@ -162,6 +163,7 @@ def test_choices_that_do_not_match_the_sheet_are_refused(damage, problem):
         ({"seeds": []}, "seeds"),
         ({"held_out": ["NOBODY"]}, "does not list"),
         ({"things": ["a", "a"]}, "repeats"),
+        ({"seeds": [1, 1]}, "seeds repeats"),
     ],
 )
 def test_a_spec_the_exam_cannot_run_is_refused(change, problem):
@@ -187,3 +189,26 @@ def test_the_three_commands_run_end_to_end(tmp_path):
         == 0
     )
     assert json.loads(Path(paths["report"]).read_text())["complete"] is True
+
+
+def test_an_untouched_sheet_is_not_a_finished_exam():
+    exam = exam_tool.plan(FITTING)
+    sheet, key = exam_tool.blind(exam, seed=3)
+    # The sheet handed straight back: nobody has chosen anything.
+    report = exam_tool.tally(exam, key, {"pairs": sheet["pairs"]})
+    assert report["complete"] is False and report["pairs_chosen"] == 0
+    assert report["trained"]["neither"] == report["held_out"]["neither"] == 0
+    # An explicit null is an answer: neither take.
+    answered = [{**sheet["pairs"][0], "chosen": None}, *sheet["pairs"][1:]]
+    report = exam_tool.tally(exam, key, {"pairs": answered})
+    assert report["pairs_chosen"] == 1
+    assert report["trained"]["neither"] + report["held_out"]["neither"] == 1
+
+
+def test_one_take_is_assessed_once():
+    exam = exam_tool.plan(FITTING)
+    sheet, key = exam_tool.blind(exam, seed=3)
+    code = sheet["pairs"][0]["left"]
+    takes = [{"code": code, "rejected": "blurred"}, {"code": code, "rejected": "blurred"}]
+    with pytest.raises(ValueError, match="assessed twice"):
+        exam_tool.tally(exam, key, {"pairs": [], "takes": takes})

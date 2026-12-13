@@ -57,6 +57,8 @@ def plan(spec: dict[str, Any]) -> dict[str, Any]:
     seeds = spec.get("seeds")
     if not isinstance(seeds, list) or not seeds or not all(isinstance(s, int) for s in seeds):
         raise ValueError("seeds must be a list of whole numbers")
+    if len(set(seeds)) != len(seeds):
+        raise ValueError("seeds repeats a number")
     if kind == "outfit":
         if len(people) < 2:
             raise ValueError("An outfit exam needs at least two people: a customer and a wearer")
@@ -149,10 +151,15 @@ def tally(exam: dict[str, Any], key: dict[str, Any], choices: dict[str, Any]) ->
         }
         for name in ("trained", "held_out")
     }
-    rejected, seen = [], set()
+    rejected, seen, assessed = [], set(), set()
     for row in choices.get("pairs", []):
+        # A row copied from the sheet and not yet answered has no "chosen" at all; an answer of
+        # neither is an explicit null.
+        if "chosen" not in row:
+            continue
         left, right = take_of(row.get("left")), take_of(row.get("right"))
-        if left[0]["id"] != right[0]["id"] or left[1]["seed"] != right[1]["seed"]:
+        together = left[0]["id"] == right[0]["id"] and left[1]["seed"] == right[1]["seed"]
+        if not together or left[1]["adapter"] == right[1]["adapter"]:
             raise ValueError(f"{row.get('left')} and {row.get('right')} were not shown together")
         pair = (left[0]["id"], left[1]["seed"])
         if pair in seen:
@@ -160,7 +167,7 @@ def tally(exam: dict[str, Any], key: dict[str, Any], choices: dict[str, Any]) ->
         seen.add(pair)
         group = groups["held_out" if left[0]["held_out"] else "trained"]
         group["pairs"] += 1
-        chosen = row.get("chosen")
+        chosen = row["chosen"]
         if chosen is None:
             group["neither"] += 1
         elif chosen in (row["left"], row["right"]):
@@ -169,6 +176,9 @@ def tally(exam: dict[str, Any], key: dict[str, Any], choices: dict[str, Any]) ->
             raise ValueError(f"{chosen!r} is not one of the two takes in its pair")
     for row in choices.get("takes", []):
         transfer, take = take_of(row.get("code"))
+        if take["id"] in assessed:
+            raise ValueError(f"The take {row.get('code')} is assessed twice")
+        assessed.add(take["id"])
         group = groups["held_out" if transfer["held_out"] else "trained"]
         reason = row.get("rejected")
         if reason:
