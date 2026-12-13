@@ -313,6 +313,7 @@ struct CockpitPodRentalTests {
 
     static func model(
         _ preferences: UserDefaults, wire: CockpitRentalWire, key: String = "configured-key",
+        acceptsRefPackProbe: Bool? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         isReady: @escaping @Sendable (URL) async -> Bool = { $0.host() == "exact123-8188.proxy.runpod.net" }
     ) -> CockpitPodRental {
@@ -328,7 +329,8 @@ struct CockpitPodRentalTests {
                     spentUSD: policy.minimumSpentUSD,
                     spendingLimitUSD: policy.spendingLimitUSD,
                     hourlyRateUSD: policy.hourlyRateUSD,
-                    idleMinutes: policy.idleMinutes
+                    idleMinutes: policy.idleMinutes,
+                    acceptsRefPackProbe: acceptsRefPackProbe
                 )
             },
             queuedWork: { _ in false },

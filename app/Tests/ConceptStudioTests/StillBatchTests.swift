@@ -93,12 +93,30 @@ struct StillBatchTests {
         #expect(throws: StudioError.self) { try edit.freeze(in: reopened, quote: quote) }
     }
 
+    @Test func eitherBuildOfTheSameAssetFreezesItsOwnPictures() throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var (project, draft) = try fitting(root)
+        _ = try writeTestRefPackBuild(
+            in: root, slug: "ava", name: "Ava", role: .character, buildID: "two", imageCount: 1, seedByte: 9
+        )
+        let choices = project.refPackBuilds(slug: "ava").map(\.buildDirectory.lastPathComponent)
+        #expect(Set(choices) == ["one", "two"])
+        let first = try draft.freeze(in: project, quote: quote)
+        draft.routes[0].buildID = "two"
+        let second = try draft.freeze(in: project, quote: quote)
+        #expect(first.input?.digest != second.input?.digest)
+        #expect(second.prompt.contains("<Subject 1> wears the outfit in <Picture 2> and <Picture 3>."))
+        draft.routes[0].buildID = "one"
+        #expect(try draft.freeze(in: project, quote: quote).input?.digest == first.input?.digest)
+    }
+
     @Test func pictureInputsReusePublishedVisualPinsAndExcludeTheVoice() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let (project, draft) = try fitting(root)
         let hub = RefPackTestHub()
-        let records = try project.resolvedRefPackSelection(for: draft.routes).records
+        let records = project.refPacksPendingPublication(for: draft.routes)
         let pins = try await RefPackPublishing.publish(
             records,
             owner: "artist",
@@ -175,7 +193,10 @@ struct StillBatchTests {
             try await controls.press(asset.name)
         }
         try await controls.write("A walk to the window.", in: "Picture direction")
+        try #require(session.stillDraft.routes.count == 3)
+        try #require(session.stillDraft.prompt == "A walk to the window.")
         try await controls.press("Review inputs and price…")
+        await session.editTask?.value
         try await controls.requireText("Review before sending")
         #expect(submissions.isEmpty)
         try await controls.press("Make four pictures")
@@ -186,7 +207,9 @@ struct StillBatchTests {
         try await controls.press("Edit this one")
         try await controls.requireText("Edit this picture")
         try await controls.write("Move the chair.", in: "Picture direction")
+        try #require(session.stillDraft.prompt == "Move the chair.")
         try await controls.press("Review inputs and price…")
+        await session.editTask?.value
         try await controls.press("Make one picture")
         await session.task?.value
         let second = try #require(submissions.last)
@@ -201,13 +224,19 @@ struct StillBatchTests {
 }
 
 extension StillBatchTests {
-    @MainActor @Test func anUnchangedFittingAndTakeStageTheSameSceneOnlyOnce() async throws {
+    @MainActor @Test(arguments: [true, false])
+    func cacheProbesOnlyGoToGuardsThatAdvertiseThem(_ probes: Bool) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
         let wire = CockpitRentalWire()
-        let rental = CockpitPodRentalTests.model(prefs, wire: wire, isReady: { _ in true })
+        let rental = CockpitPodRentalTests.model(
+            prefs,
+            wire: wire,
+            acceptsRefPackProbe: probes ? true : nil,
+            isReady: { _ in true }
+        )
         await rental.refreshOffers()
         try await rental.rent(rental.quote(#require(rental.inventory?.offers.first)))
         await rental.refresh()
@@ -227,7 +256,10 @@ extension StillBatchTests {
         #expect(name == second && name.hasSuffix(".references.safetensors"))
         let requests = await wire.requests.filter { $0.url?.path == "/take-input" }
         let bytes = try Data(contentsOf: url)
-        #expect(requests.compactMap(\.httpBody).map(\.count) == [0, bytes.count, 0])
+        #expect(requests.compactMap(\.httpBody).map(\.count) == (probes ? [0, bytes.count, 0] : [
+            bytes.count,
+            bytes.count,
+        ]))
     }
 
     @Test func recoveryDelayDoesNotChangeTheExecutionEstimate() throws {

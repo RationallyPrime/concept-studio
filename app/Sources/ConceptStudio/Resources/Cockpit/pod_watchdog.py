@@ -185,6 +185,7 @@ class Guard:
             "watchdog": watchdog,
             "reason": self.reason,
             "stop_probe": STOP_PROBE["detail"],
+            "accepts_refpack_probe": True,
         }
 
     def approve_job(self, body, uptime, *, armed, busy):

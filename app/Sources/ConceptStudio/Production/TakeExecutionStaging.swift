@@ -178,7 +178,8 @@ extension CockpitPodRental {
         var offset = 0
         // A managed H3 rental boots the app's guard. Ask it to hash an existing scene
         // before repeating an upload when a fitting becomes a take on the same rental.
-        var probe = input.role == "refpack" && compute?.combinedRenderPod == nil
+        var probe = input.role == "refpack" && compute?.combinedRenderPod == nil && lastGuardStatus?
+            .acceptsRefPackProbe == true
         while offset < size {
             try Task.checkCancellation()
             let chunk: Data

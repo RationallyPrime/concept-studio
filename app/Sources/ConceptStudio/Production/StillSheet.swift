@@ -17,7 +17,10 @@ struct StillSheet: View {
     @State private var gallery: [StillBatch] = []
     @State private var selected: StillBatch.Picture?
     @State private var prepared: StillBatch?
-    @State private var preparing = false
+    private var preparing: Bool {
+        session.editing
+    }
+
     @State private var error: String?
     @State private var sceneID = ""
     @State private var shotID = ""
@@ -150,7 +153,7 @@ struct StillSheet: View {
                             draft.routes[index].buildID = value
                         }
                     })) {
-                        ForEach(builds) { build in
+                        ForEach(builds, id: \.buildDirectory) { build in
                             Text(build.buildDirectory.lastPathComponent).tag(build.buildDirectory.lastPathComponent)
                         }
                     }
@@ -275,17 +278,18 @@ struct StillSheet: View {
     }
 
     private func prepare() {
-        preparing = true
         error = nil
         let request = draft
-        Task {
-            defer { preparing = false }
+        session.perform("Checking the visual inputs…", gate: .edit) {
             do {
                 let quote = quote()
                 let project = project
-                prepared = try await Task.detached(priority: .userInitiated) {
+                let batch = try await Task.detached(priority: .userInitiated) {
                     try request.freeze(in: project, quote: quote)
                 }.value
+                try Task.checkCancellation()
+                prepared = batch
+                session.message = "Review inputs and price."
             } catch { self.error = StudioSession.describe(error) }
         }
     }
