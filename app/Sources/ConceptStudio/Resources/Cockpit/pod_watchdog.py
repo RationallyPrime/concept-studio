@@ -185,6 +185,7 @@ class Guard:
             "watchdog": watchdog,
             "reason": self.reason,
             "stop_probe": STOP_PROBE["detail"],
+            "accepts_refpack_probe": True,
         }
 
     def approve_job(self, body, uptime, *, armed, busy):
@@ -264,12 +265,25 @@ def install_take_chunk(headers, chunk, comfy):
     if (
         role not in roles
         or not re.fullmatch(r"[a-f0-9]{64}", digest)
-        or not (0 <= offset < end <= total)
+        or not (0 <= offset < end <= total or (role == "refpack" and offset == end == 0 < total))
     ):
         raise ValueError("Invalid frozen input chunk")
     group, suffix = roles[role]
     name = "conceptstudio/" + digest + suffix
     destination = comfy / group / name
+
+    def matches(path):
+        checksum = hashlib.sha256()
+        with path.open("rb") as stream:
+            while data := stream.read(1024 * 1024):
+                checksum.update(data)
+        return checksum.hexdigest() == digest
+
+    # A body-free RefPack probe must prove the bytes, not just the content-addressed filename.
+    if not chunk:
+        if destination.is_file() and destination.stat().st_size == total and matches(destination):
+            return {"received": total, "name": name, "digest": digest}
+        return {"received": 0}
     destination.parent.mkdir(parents=True, exist_ok=True)
     stage = destination.with_name("." + digest + ".part")
     with stage.open("wb" if offset == 0 else "ab") as stream:
@@ -278,11 +292,7 @@ def install_take_chunk(headers, chunk, comfy):
         stream.write(chunk)
     reply = {"received": end}
     if end == total:
-        checksum = hashlib.sha256()
-        with stage.open("rb") as stream:
-            while data := stream.read(1024 * 1024):
-                checksum.update(data)
-        if checksum.hexdigest() != digest:
+        if not matches(stage):
             stage.unlink()
             raise ValueError("Frozen input digest mismatch")
         stage.replace(destination)
@@ -306,7 +316,7 @@ class JobPolicyHandler(BaseHTTPRequestHandler):
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if self.path == "/take-input":
-                if not 0 < size <= 8 * 1024 * 1024:
+                if not 0 <= size <= 8 * 1024 * 1024:
                     return self.send_error(400)
                 self.connection.settimeout(15)
                 chunk = self.rfile.read(size)

@@ -116,6 +116,7 @@ final class StudioSession {
         didSet {
             guard let production, production.id == oldValue?.id else {
                 sceneStores.removeAll()
+                stillDraft = StillDraft()
                 sceneShots = nil
                 return
             }
@@ -127,6 +128,7 @@ final class StudioSession {
 
     var showRenderQuote = false
     var castSelection: UUID?
+    var stillDraft = StillDraft()
     var productionAccess: URL?
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?
@@ -299,7 +301,7 @@ final class StudioSession {
         self.secrets = secrets
         self.demoDirectory = demoDirectory
         self.adapterLibrary = adapterLibrary
-        self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences)
+        self.chatGPT = chatGPT ?? ChatGPTAccounts(preferences: preferences, secrets: secrets)
         self.openRouter = openRouter ?? OpenRouterConnection(secrets: secrets)
         self.huggingFace = huggingFace ?? HuggingFaceConnection(secrets: secrets)
         let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)

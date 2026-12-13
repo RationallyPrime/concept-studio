@@ -165,11 +165,31 @@ extension CockpitPodRental {
         let wire: any HTTPTransport = if let session = transport as? URLSessionTransport {
             NoRedirectHTTPTransport(session: session.session, timeout: 600)
         } else { transport }
+        return try await stageChunks(input, file: file, size: size, request: request, wire: wire, verify: verify)
+    }
+
+    private func stageChunks(
+        _ input: TakeInput, file: URL, size: Int, request: URLRequest, wire: any HTTPTransport,
+        verify: () throws -> Void
+    ) async throws -> String {
+        var request = request
         let stream = try FileHandle(forReadingFrom: file)
         defer { try? stream.close() }
         var offset = 0
-        while let chunk = try stream.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty {
+        // A managed H3 rental boots the app's guard. Ask it to hash an existing scene
+        // before repeating an upload when a fitting becomes a take on the same rental.
+        var probe = input.role == "refpack" && compute?.combinedRenderPod == nil && lastGuardStatus?
+            .acceptsRefPackProbe == true
+        while offset < size {
             try Task.checkCancellation()
+            let chunk: Data
+            if probe {
+                chunk = Data()
+            } else if let data = try stream.read(upToCount: 4 * 1024 * 1024), !data.isEmpty {
+                chunk = data
+            } else {
+                throw StudioError.message("Restore the complete frozen input before staging.")
+            }
             try verify()
             request.setValue(String(offset), forHTTPHeaderField: "X-Input-Offset")
             request.httpBody = chunk
@@ -178,10 +198,12 @@ extension CockpitPodRental {
             offset += chunk.count
             guard response.status == 200, response.body.count <= 4096,
                   let reply = try JSONValue(parsing: response.body).objectValue,
-                  reply["received"]?.intValue == offset else {
+                  let received = reply["received"]?.intValue,
+                  received == offset || (probe && received == size) else {
                 throw StudioError.message("The H3 guard could not stage the input. Review the render pod in Compute.")
             }
-            if offset == size, reply["digest"]?.stringValue == input.digest,
+            probe = false
+            if received == size, reply["digest"]?.stringValue == input.digest,
                let name = reply["name"]?.stringValue, !name.isEmpty { return name }
         }
         throw StudioError.message("The H3 guard did not verify the complete input digest.")

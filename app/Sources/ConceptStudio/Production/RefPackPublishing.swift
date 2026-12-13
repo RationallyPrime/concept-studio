@@ -14,6 +14,9 @@ enum RefPackPublishing {
         let bytes: Int
     }
 
+    /// Keep the exact files authorized for transfer with the receipt that should record them.
+    typealias Upload = (record: ReferenceAssetRecord, files: [File])
+
     static func repo(owner: String) throws -> RepoID {
         try RepoID("\(owner)/\(repoName)")
     }
@@ -33,14 +36,11 @@ enum RefPackPublishing {
         }
     }
 
-    /// Uploads every pending file in one commit and records the pinned origin on each build's receipt.
+    /// Publish only the selected files and record the pinned origins on their builds.
     static func publish(
-        _ records: [ReferenceAssetRecord], owner: String, client: HubClient,
+        _ builds: [Upload], owner: String, client: HubClient,
         onProgress: @escaping HubProgressHandler = { _ in }
     ) async throws -> [HubArtifactOrigin] {
-        var seen = Set<URL>()
-        let builds = records.filter { seen.insert($0.buildDirectory).inserted }.map { ($0, pending($0)) }
-            .filter { !$0.1.isEmpty }
         guard !builds.isEmpty else { return [] }
         for file in builds.flatMap(\.1) {
             guard try RunArtifacts.sha256(of: file.url) == file.sha256 else {
@@ -111,74 +111,71 @@ extension RenderHub {
     /// whether a RefPack had already left the Mac by then.
     func pin(
         _ take: inout TakeRecord, in project: ProductionProject, repositories: [String],
-        publish: @MainActor ([ReferenceAssetRecord]) async throws -> [HubArtifactOrigin]
+        publish: @MainActor ([RefPackPublishing.Upload]) async throws -> [HubArtifactOrigin]
     ) async throws -> [String: RenderHubFile] {
         let digests = take.requiredHubDigests
         let known = repositories + take.inputs.compactMap(\.publishedRepo)
         var origins = take.inputs.flatMap { $0.hubSources ?? [] }
         // A build published after this take was frozen is already pinned on its receipt.
         origins += project.refPackOrigins(holding: digests.subtracting(origins.map(\.sha256)))
-        let grant = "Give the read token read access to that repo on Hugging Face, then render again."
-        let pins: [String: RenderHubFile]
+        var uploaded: String?
         do {
-            pins = try await resolve(digests, repositories: known, origins: origins, allowMissing: true)
-        } catch let blocked as RenderHubUnreadable {
-            throw StudioError.message(
-                "The read token cannot read \(blocked.repo). \(grant) Nothing was uploaded or rented."
-            )
-        }
-        guard pins.count < digests.count else { return pins }
-        let local = project.refPackBuilds(holding: digests.subtracting(pins.keys))
-        let added = local.isEmpty ? [] : try await publish(local)
-        origins += added
-        for index in take.inputs.indices where take.inputs[index].role == "refpack" && !added.isEmpty {
-            take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
-        }
-        do {
+            let pins = try await resolve(digests, repositories: known, origins: origins, allowMissing: true)
+            guard pins.count < digests.count else { return pins }
+            let missing = take.requiredRefPackDigests.subtracting(pins.keys)
+            let local = project.refPacksPendingPublication(for: take.request.routes, matching: missing)
+            let added = local.isEmpty ? [] : try await publish(local)
+            if let destination = added.first?.repo {
+                let names = local.map(\.record.name).joined(separator: ", ")
+                uploaded = "\(names) \(local.count == 1 ? "was" : "were") uploaded to your private repo \(destination) "
+                    + "and \(local.count == 1 ? "stays" : "stay") there."
+                origins += added
+                for index in take.inputs.indices where take.inputs[index].role == "refpack" {
+                    take.inputs[index].hubSources = (take.inputs[index].hubSources ?? []) + added
+                }
+            }
             return try await resolve(digests, repositories: known, origins: origins)
         } catch let blocked as RenderHubUnreadable {
-            guard let destination = added.first?.repo else {
-                throw StudioError.message(
-                    "The read token cannot read \(blocked.repo). \(grant) Nothing was uploaded or rented."
-                )
+            guard let uploaded else {
+                throw StudioError.message("\(blocked.localizedDescription) Nothing was uploaded or rented.")
             }
-            let names = local.map(\.name).joined(separator: ", ")
             throw StudioError.message(
-                "\(names) \(local.count == 1 ? "was" : "were") uploaded to your private repo \(destination) "
-                    + "and \(local.count == 1 ? "stays" : "stay") there, but the read token cannot read "
-                    + "\(blocked.repo). \(grant) Nothing uploads twice, and nothing was rented."
+                "\(uploaded) \(blocked.localizedDescription) Nothing uploads twice, and nothing was rented."
             )
         }
     }
 }
 
 extension ProductionProject {
-    /// Builds in this production whose RefPack files a serverless take would have to upload.
-    func refPacksPendingPublication(for routes: [ShotRoute]) -> [ReferenceAssetRecord] {
-        ((try? resolvedRefPackSelection(for: routes))?.records ?? [])
-            .filter { !RefPackPublishing.pending($0).isEmpty }
+    /// The sheet and preflight exclude any digest already published by any build. Pinning further
+    /// narrows this to the frozen bundle parts that the read token couldn't find in the supplied repos.
+    func refPacksPendingPublication(
+        for routes: [ShotRoute], matching digests: Set<String>? = nil
+    ) -> [RefPackPublishing.Upload] {
+        guard let selection = try? resolvedRefPackSelection(for: routes) else { return [] }
+        var needed = digests ?? Set(selection.entries.compactMap(\.contentDigest))
+        guard !needed.isEmpty else { return [] }
+        needed.subtract(refPackOrigins(holding: needed).map(\.sha256))
+        return selection.records.compactMap { record in
+            let files = RefPackPublishing.pending(record).filter { needed.remove($0.sha256) != nil }
+            return files.isEmpty ? nil : (record, files)
+        }
     }
 
     func refPackOrigins(holding digests: Set<String>) -> [HubArtifactOrigin] {
         ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: directory))
             .flatMap { $0.receipt.hubSources ?? [] }.filter { digests.contains($0.sha256) }
     }
-
-    func refPackBuilds(holding digests: Set<String>) -> [ReferenceAssetRecord] {
-        ReferenceAssetCatalog.builds(in: ReferenceAssetCatalog.folder(inProject: directory)).filter {
-            RefPackPublishing.pending($0).contains { digests.contains($0.sha256) }
-        }
-    }
 }
 
 extension StudioSession {
-    func publishRefPacks(_ records: [ReferenceAssetRecord]) async throws -> [HubArtifactOrigin] {
+    func publishRefPacks(_ builds: [RefPackPublishing.Upload]) async throws -> [HubArtifactOrigin] {
         // Only the Settings page loads the sign-in; a render straight after launch has not seen it yet.
         if !demoMode, !huggingFace.isConnected { await huggingFace.load() }
         guard !demoMode, huggingFace.isConnected, let owner = huggingFace.username else {
             throw StudioError.message("Sign in to Hugging Face in Settings so the RefPacks can be uploaded.")
         }
         message = "Uploading RefPacks to \(owner)/\(RefPackPublishing.repoName)…"
-        return try await RefPackPublishing.publish(records, owner: owner, client: hubClient())
+        return try await RefPackPublishing.publish(builds, owner: owner, client: hubClient())
     }
 }
