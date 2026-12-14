@@ -200,6 +200,7 @@ extension GPUWorkspace {
         var announced: RunPodServerless.JobState?
         var items: [JSONValue] = []
         while true {
+            try Task.checkCancellation()
             let read = try await client.stream(of: job, on: endpoint)
             items += read.items
             if let error = items.lazy.compactMap({ $0.objectValue?["error"]?.stringValue }).first {
@@ -208,6 +209,7 @@ extension GPUWorkspace {
             if read.state != announced || !read.items.isEmpty {
                 announced = read.state
                 switch read.state {
+                case .unknown: progress("Waiting for RunPod to confirm the build status…")
                 case .queued: progress("Waiting for a serverless GPU on Runpod…")
                 case .running:
                     let parts = items.count(where: { $0.objectValue?["chunk"] != nil })
@@ -227,7 +229,7 @@ extension GPUWorkspace {
                 throw StudioError.message("The serverless build ran past its time limit and was stopped.")
             case .cancelled:
                 throw CancellationError()
-            case .queued, .running:
+            case .queued, .running, .unknown:
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             }
         }

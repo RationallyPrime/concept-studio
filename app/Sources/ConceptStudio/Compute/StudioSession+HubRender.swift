@@ -22,6 +22,16 @@ extension GPUWorkspace {
     }
 }
 
+private extension TakeCost {
+    mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
+        guard let status, [.completed, .failed, .timedOut, .cancelled].contains(status.state),
+              let milliseconds = status.executionMilliseconds, milliseconds >= 0,
+              let rate = approvedHourlyRate else { return }
+        gpuCost = rate * Double(milliseconds) / 3_600_000
+        basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
+    }
+}
+
 private struct StoppedRender: LocalizedError {
     let status: RunPodServerless.JobState
     var errorDescription: String? {
@@ -111,10 +121,7 @@ extension StudioSession {
             try await hub.checkAccess(route)
         }
         let rate = try await runpod.renderRate()
-        let budget = rate * H3VideoVariant.timeout / 3600
-        guard gpu.runpodKeyFingerprint == account, compute.rental.spendingLimit >= budget else {
-            throw StudioError.message("Check the RunPod account and spending limit in Compute.")
-        }
+        try requireServerlessAccount(account)
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
             post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil), rate: rate
@@ -139,8 +146,8 @@ extension StudioSession {
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
         guard gpu.runpodKeyFingerprint == account, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
-              compute.rental.spendingLimit >= budget, jobs.permitsDispatch(nil, endpoint.queueURL) else {
-            throw StudioError.message("The Compute account, rental or budget changed during preparation.")
+              jobs.permitsDispatch(nil, endpoint.queueURL) else {
+            throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
         if let post {
             try post.verify(
@@ -148,7 +155,7 @@ extension StudioSession {
                 rate: rate, project: project, sceneID: sceneID
             )
         }
-        try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: budget)
+        try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: nil)
         do {
             try jobs.dispatch(take.id, podID: nil, external: endpoint.queueURL, ceiling: nil, spend: nil)
             take.execution.state = .unknown
@@ -275,12 +282,8 @@ extension StudioSession {
                 }
             }
             take.outputs = try await pages.collect(original, in: project, output: output)
-            if let rate = take.cost.approvedHourlyRate,
-               let status = try? await client?.status(of: job, on: endpoint),
-               let milliseconds = status.executionMilliseconds {
-                take.cost.gpuCost = rate * Double(milliseconds) / 3_600_000
-                take.cost.basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
-            }
+            let status = try? await client?.status(of: job, on: endpoint)
+            take.cost.recordServerlessExecution(status)
             take.execution.failure = nil
             take.execution.state = .done
             take.execution.deliveredAt = Date()
@@ -295,6 +298,7 @@ extension StudioSession {
             take.outputs = []
             take.execution.deliveredAt = nil
             let state = await Task { @MainActor in try? await client?.status(of: job, on: endpoint) }.value
+            take.cost.recordServerlessExecution(state)
             if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {
                 // Verification failures are final. A transport or disk interruption can still
                 // collect the same job, without reserving the GPU or paying for a replacement.
@@ -309,7 +313,10 @@ extension StudioSession {
                     .error ?? (terminal ? error.localizedDescription : "Check the job in Compute.")
             }
             try project.saveTake(take, sceneID: sceneID)
-            try compute.jobs.update(take.id, state: take.execution.state, detail: take.execution.failure ?? "")
+            try compute.jobs.update(
+                take.id, state: take.execution.state, detail: take.execution.failure ?? "",
+                executionCost: take.cost.gpuCost
+            )
             throw error
         }
     }
@@ -332,15 +339,22 @@ extension StudioSession {
                     return pages
                 }
                 completed = true
-            case .queued, .running:
-                if pages.collecting {
+            case .queued, .running, .unknown:
+                if read.state == .unknown {
+                    message = "Waiting for RunPod to confirm the job status…"
+                } else if pages.collecting {
                     message = "Receiving the movie…"
                 } else if read.state == .queued {
                     message = "Waiting for a 96 GB worker…"
                 } else {
                     message = pages.stage == "staging" ? "Verifying Hub inputs…" : "Rendering on RunPod…"
                 }
-                try compute.jobs.update(takeID, state: pages.collecting ? .collecting : .running, detail: message)
+                let state: ComputeJob.State = if read.state == .unknown {
+                    .unknown
+                } else {
+                    pages.collecting ? .collecting : .running
+                }
+                try compute.jobs.update(takeID, state: state, detail: message)
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
                 throw StoppedRender(status: read.state)

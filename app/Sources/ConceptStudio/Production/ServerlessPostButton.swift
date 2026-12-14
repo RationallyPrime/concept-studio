@@ -93,7 +93,7 @@ struct ServerlessPostSheet: View {
                 .font(.caption)
                 let price = approval.price
                 Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
-                    + "Maximum execution charge \(StudioMoney.format(price.budget)) for this job. "
+                    + "Maximum execution charge \(StudioMoney.format(price.maximumExecutionCost)) for this job. "
                     + ComputePresentation.serverlessExtras)
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
             } else if account.isEmpty {
@@ -152,9 +152,6 @@ struct ServerlessPostSheet: View {
                 hourlyRate: runpod.renderRate(), seconds: H3VideoVariant.timeout, account: account
             )
             guard current() else { return }
-            guard session.compute.rental.spendingLimit >= price.budget else {
-                throw StudioError.message("Check the RunPod account and spending limit in Compute.")
-            }
             review = (take, ServerlessPost.Approval(plan: plan, price: price))
         } catch {
             if current() { failure = StudioSession.describe(error) }

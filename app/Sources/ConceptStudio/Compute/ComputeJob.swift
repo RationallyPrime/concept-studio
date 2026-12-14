@@ -176,10 +176,10 @@ final class ComputeJobList {
         return job
     }
 
-    func enqueueTakes(_ takes: [TakeRecord], sceneID: String, in project: ProductionProject, budget: Double) throws {
-        guard budget.isFinite, budget > 0, !takes.isEmpty, Set(takes.map(\.id)).count == takes.count,
+    func enqueueTakes(_ takes: [TakeRecord], sceneID: String, in project: ProductionProject, budget: Double?) throws {
+        guard !takes.isEmpty, Set(takes.map(\.id)).count == takes.count,
               takes.allSatisfy({ take in !records.contains { $0.id == take.id } }) else {
-            throw StudioError.message("Queue fresh attempts with a positive spending ceiling.")
+            throw StudioError.message("Queue fresh attempts only.")
         }
         try project.checkPendingCockpitTake()
         for take in takes {
@@ -191,12 +191,14 @@ final class ComputeJobList {
             )
         }
         guard takes.allSatisfy({ take in
-            if take.operationTitle == nil { return true }
-            if let price = take.cost.serverlessQuote {
-                return take.execution.renderEndpoint != nil && take.cost.operationQuote == nil
-                    && take.cost.approvedHourlyRate == price.hourlyRate && price.budget == budget
+            if take.execution.renderEndpoint != nil {
+                guard budget == nil, take.cost.operationQuote == nil,
+                      let rate = take.cost.approvedHourlyRate, rate.isFinite, rate > 0 else { return false }
+                guard let price = take.cost.serverlessQuote else { return take.operationTitle == nil }
+                return price.hourlyRate == rate && price.seconds == H3VideoVariant.timeout
             }
-            return take.cost.operationQuote?.budget == budget
+            guard let budget, budget.isFinite, budget > 0, take.cost.serverlessQuote == nil else { return false }
+            return take.operationTitle == nil || take.cost.operationQuote?.budget == budget
         }) else {
             throw StudioError.message("Review the price of each operation before queueing.")
         }

@@ -153,7 +153,7 @@ extension RunPodServerlessTests {
         take.execution.state = .submitted
         take.execution.submittedAt = Date()
         take.cost.approvedHourlyRate = 2.50
-        try session.compute.jobs.enqueueTakes([take], sceneID: scene.id, in: project, budget: 1.0)
+        try session.compute.jobs.enqueueTakes([take], sceneID: scene.id, in: project, budget: nil)
         try session.compute.jobs.dispatch(take.id, podID: nil, external: endpoint.queueURL, ceiling: nil, spend: nil)
         try session.compute.jobs.update(take.id, state: .submitted, remoteID: jobID, detail: "Queued on RunPod.")
 
@@ -164,6 +164,25 @@ extension RunPodServerlessTests {
             root: root, preferences: preferences, session: session, project: project,
             sceneID: scene.id, shotID: shot.id, take: take, endpoint: endpoint, movieBytes: movieBytes
         )
+    }
+
+    @Test func serverlessQueueTracksTheRateWithoutApplyingARentalCap() async throws {
+        let f = try await makeServerlessTakeFixture(wire: ServerlessLifecycleWire(streams: []))
+        defer { f.cleanup() }
+        let job = try #require(f.session.compute.jobs.records.first)
+        let saved = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: job.id)
+        #expect(job.budget == nil && job.ceiling == nil)
+        #expect(saved.cost.appliedJobCap == nil)
+        #expect(saved.cost.approvedHourlyRate == 2.50)
+        let rental = TakeRecord(
+            takeID: UUID(), shotID: f.shotID, sceneRevision: f.take.sceneRevision, request: f.take.request, inputs: []
+        )
+        let fresh = ComputeJobTests.withGrants()
+        #expect(throws: StudioError.self) {
+            try fresh.enqueueTakes([rental], sceneID: f.sceneID, in: f.project, budget: nil)
+        }
+        try fresh.enqueueTakes([rental], sceneID: f.sceneID, in: f.project, budget: 1)
+        #expect(fresh.records.first?.budget == 1)
     }
 
     private func fixtureClipBytes() throws -> Data {
@@ -257,6 +276,7 @@ extension RunPodServerlessTests {
         #expect(saved.execution.state == .failed)
         #expect(saved.execution.failure?.contains(state) == true)
         #expect(jobs.records.first?.state == .failed)
+        #expect(saved.cost.gpuCost == nil && jobs.records.first?.cost == nil)
         #expect(await wire.statusRequests == 1)
         #expect(await wire.runRequests == 0)
     }
@@ -274,7 +294,10 @@ extension RunPodServerlessTests {
         #expect(await wire.cancelRequests == 0)
     }
 
-    @Test func lostStreamResponseReconnectsToOriginalJobAndCollectsMovieWithoutResubmitting() async throws {
+    @Test(arguments: ["IN_PROGRESS", "NEW_PROVIDER_STATE"])
+    func lostStreamResponseReconnectsToOriginalJobAndCollectsMovieWithoutResubmitting(
+        _ firstStatus: String
+    ) async throws {
         let movieBytes = try fixtureClipBytes()
         let allItems = movieStream(movieBytes)
         try #require(allItems.count >= 3)
@@ -283,7 +306,7 @@ extension RunPodServerlessTests {
 
         let wire = ServerlessLifecycleWire(
             streams: [
-                .items(state: "IN_PROGRESS", items: firstPage),
+                .items(state: firstStatus, items: firstPage),
                 .fail(.networkConnectionLost),
             ],
             status: ("IN_PROGRESS", nil, nil)
@@ -365,7 +388,7 @@ extension RunPodServerlessTests {
         #expect(pendingJob.state == .unknown)
 
         // Once RunPod confirms CANCELLED, Check job settles both saved take and Compute to `.failed`.
-        await wire.setStatus("CANCELLED", error: "Cancelled by user")
+        await wire.setStatus("CANCELLED", error: "Cancelled by user", executionTime: 7200)
         await wire.enqueueStreams([.items(state: "CANCELLED", items: [])])
         fixture.session.checkComputeJob(pendingJob)
         await fixture.session.task?.value
@@ -378,6 +401,8 @@ extension RunPodServerlessTests {
         #expect(cancelledJob.state == .failed)
         #expect(cancelledTake.execution.failure == "Cancelled by user")
         #expect(cancelledJob.detail == "Cancelled by user")
+        #expect(cancelledTake.cost.gpuCost == 0.005)
+        #expect(cancelledJob.cost == cancelledTake.cost.gpuCost)
         #expect(await wire.runRequests == 0)
     }
 

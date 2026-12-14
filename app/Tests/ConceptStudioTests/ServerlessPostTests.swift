@@ -163,7 +163,7 @@ struct ServerlessPostTests {
         }
         let price = ServerlessPost.Price(hourlyRate: 2, seconds: H3VideoVariant.timeout, account: "account")
         let approval = ServerlessPost.Approval(plan: plan, price: price)
-        #expect(price.budget == 0.5)
+        #expect(price.maximumExecutionCost == 0.5)
         try approval.verify(child, owner: nil, account: "account", rate: 2, project: project, sceneID: scene.id)
         #expect(throws: StudioError.self) {
             try approval.verify(child, owner: nil, account: "account", rate: 3, project: project, sceneID: scene.id)
@@ -202,6 +202,7 @@ struct ServerlessPostTests {
                 retainedPath: "unused"
             )]
         )
+        session.compute.rental.spendingLimit = 0
         let runpod = ServerlessPostCatalogTransport()
         session.gpu.provider = RunPodProvider(key: "first", transport: runpod)
         let first = session.gpu.renderTokenKey
@@ -255,6 +256,7 @@ struct ServerlessPostTests {
         let session = StudioSession(
             preferences: preferences.defaults, secrets: secrets, computeURL: root.appendingPathComponent("compute.json")
         )
+        session.compute.rental.spendingLimit = 0
         let release = AsyncGate()
         let old = ServerlessPostCatalogTransport(gate: release)
         let current = ServerlessPostCatalogTransport()
