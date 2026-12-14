@@ -8,7 +8,14 @@ import Testing
 @MainActor private final class HeldMovie: NSObject, @preconcurrency AVAssetResourceLoaderDelegate {
     private var pending: [AVAssetResourceLoadingRequest] = []
     private var bytes: Data?
-    let requested = AsyncGate()
+    private var asked = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    /// Resumes on the main actor's next turn after AVFoundation first asks for the movie.
+    func firstRequest() async {
+        if asked { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
 
     func resourceLoader(
         _: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
@@ -17,7 +24,9 @@ import Testing
         if let bytes {
             release(bytes)
         } else {
-            Task { await requested.open() }
+            asked = true
+            waiter?.resume()
+            waiter = nil
         }
         return true
     }
@@ -55,30 +64,36 @@ struct TakeReviewTests {
         let timing = try #require(try await TakeReviewTiming(
             shotStart: .zero, timeline: MediaEditor.videoTimeline(url: movie)
         ))
+        let bytes = try Data(contentsOf: movie)
+        let loaded = TakeReviewClock.Reel(id: UUID(), url: movie, timing: timing)
+        try #require(await loaded.waitUntilReady())
         let held = HeldMovie()
         let asset = try AVURLAsset(url: #require(URL(string: "fixture://review/\(UUID())/Numbered.mov")))
         asset.resourceLoader.setDelegate(held, queue: .main)
-        let first = TakeReviewClock.Reel(id: UUID(), url: movie, timing: timing)
-        let second = TakeReviewClock.Reel(id: UUID(), item: AVPlayerItem(asset: asset), timing: timing, audioTracks: 0)
+        let loading = TakeReviewClock.Reel(id: UUID(), item: AVPlayerItem(asset: asset), timing: timing, audioTracks: 0)
         let clock = TakeReviewClock()
-        clock.configure([first, second], plannedFrames: 9)
+        clock.configure([loading, loaded], plannedFrames: 9)
         // The resource loader delegate is weak and AVFoundation can ask for more ranges after release.
         defer {
             clock.pause()
             withExtendedLifetime(held) {}
         }
         clock.toggle()
-        try #require(await first.waitUntilReady())
-        await held.requested.wait()
-        try #require(clock.playing && !second.ready)
-        #expect(clock.frame == 0 && first.player.rate == 0 && second.player.rate == 0)
+        // AVFoundation fails an item whose request goes unanswered for a minute or two (measured: failures from
+        // 75 s), and on a loaded runner each suspension here can wait a long time for the main actor. So the movie
+        // is held across this one suspension only. toggle() queued the clock's task before it, so when this resumes
+        // the clock is already waiting on the reel that has not loaded.
+        await held.firstRequest()
+        try #require(clock.playing && !loading.ready)
+        #expect(clock.frame == 0 && loaded.player.rate == 0 && loading.player.rate == 0)
         let stopped = AsyncGate()
         _ = withObservationTracking { clock.playing } onChange: { Task { await stopped.open() } }
         if scrub { clock.scrub(to: 2) }
-        try held.release(Data(contentsOf: movie))
-        try #require(await second.waitUntilReady())
+        held.release(bytes)
+        let ready = await loading.waitUntilReady()
+        try #require(ready, "\(String(describing: loading.player.currentItem?.error))")
         await stopped.wait()
-        #expect(second.ready && !clock.playing)
+        #expect(loading.ready && !clock.playing)
         #expect(clock.frame == (scrub ? 2 : 8))
     }
 
