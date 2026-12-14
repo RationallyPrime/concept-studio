@@ -253,8 +253,10 @@ final class ComputeService {
     }
 
     func refreshAwake() {
-        awake.hold(isStarting || pendingTrainingName != nil || gpu.hasRunningPod || rental.mayBeBilling ||
-            !gpu.strayPods.isEmpty || store.records.training?.pod.isRunning == true)
+        awake.hold(
+            isStarting || pendingTrainingName != nil || gpu.hasRunningPod || rental.mayBeBilling ||
+                !gpu.strayPods.isEmpty || store.records.training?.pod.isRunning == true
+        )
     }
 
     private func executeStart(_ request: ComputeStart, decision: ComputeSwap?) async {
@@ -382,8 +384,10 @@ final class ComputeService {
         let trainingIDs = ([records.training].compactMap(\.self) + records.disks)
             .filter { $0.runpodKey == account || $0.runpodKey.isEmpty }.map(\.pod.id)
         let recoveredIDs = records.discovered.filter { $0.account == account }.map(\.pod.id)
-        let known = Set(trainingIDs + recoveredIDs + [records.render]
-            .compactMap { $0?.account == account ? $0?.id : nil })
+        let known = Set(
+            trainingIDs + recoveredIDs + [records.render]
+                .compactMap { $0?.account == account ? $0?.id : nil }
+        )
         let entries = try await runpod.podPages(PodListEntry.self, requireComplete: true)
         return try entries.compactMap { entry in
             if let id = entry.id, known.contains(id) { return try entry.pod.get() }

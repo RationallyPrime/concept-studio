@@ -77,9 +77,11 @@ struct CockpitStationFields: View {
                             HStack {
                                 Text(section).font(.headline)
                                 Spacer()
-                                Image(systemName: expanded.contains(section) || !filter
-                                    .isEmpty ? "chevron.down" : "chevron.right")
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Image(
+                                    systemName: expanded.contains(section) || !filter
+                                        .isEmpty ? "chevron.down" : "chevron.right"
+                                )
+                                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             }
                             .padding(12).contentShape(Rectangle())
                         }

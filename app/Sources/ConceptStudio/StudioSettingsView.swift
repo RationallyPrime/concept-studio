@@ -72,9 +72,11 @@ struct StudioSettingsView: View {
                     publishingAndTrainingAccounts
                     Divider()
                     if !session.advancedUser, !session.advancedAccountOverrides.isEmpty {
-                        StudioNotice("Advanced settings still in force: "
-                            + session.advancedAccountOverrides.joined(separator: "; ")
-                            + ". Turn on Advanced user to edit them.")
+                        StudioNotice(
+                            "Advanced settings still in force: "
+                                + session.advancedAccountOverrides.joined(separator: "; ")
+                                + ". Turn on Advanced user to edit them."
+                        )
                     }
                     if session.advancedUser {
                         DisclosureGroup("Advanced: custom servers and cloud GPU") {
@@ -115,8 +117,10 @@ struct StudioSettingsView: View {
         .alert("You’re using your ChatGPT plan", isPresented: $session.showChatGPTPlanNotice) {
             Button("Got it") { session.acknowledgeChatGPTPlan() }
         } message: {
-            Text("Eligible OpenAI requests in ConceptStudio count toward your ChatGPT plan or credits balance. "
-                + "Use Manage usage to review your allowance and set an app limit in ChatGPT settings.")
+            Text(
+                "Eligible OpenAI requests in ConceptStudio count toward your ChatGPT plan or credits balance. "
+                    + "Use Manage usage to review your allowance and set an app limit in ChatGPT settings."
+            )
         }
         .alert(
             "Something needs your attention",
@@ -198,14 +202,18 @@ struct StudioSettingsView: View {
                     saveManualKey()
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                .disabled(session.demoMode || session.busy || session.openRouter.isBusy
-                    || checkingAccount != nil
-                    || enteredKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    session.demoMode || session.busy || session.openRouter.isBusy
+                        || checkingAccount != nil
+                        || enteredKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
                 .help("Saves the key, then checks it with a read-only provider request that generates nothing.")
 
                 Button("Remove saved key") { removeKey(account) }
-                    .disabled(session.demoMode || session.busy || session.openRouter.isBusy
-                        || checkingAccount != nil || keyPresence[account] != true)
+                    .disabled(
+                        session.demoMode || session.busy || session.openRouter.isBusy
+                            || checkingAccount != nil || keyPresence[account] != true
+                    )
                     .help("Removes this key from the Mac; it does not revoke it at the provider.")
             }
         }
@@ -236,12 +244,16 @@ struct StudioSettingsView: View {
                     saveAdditionalKey("runpod", value: runPodKey)
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                .disabled(session.demoMode || session.busy || checkingAccount != nil
-                    || runPodKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    session.demoMode || session.busy || checkingAccount != nil
+                        || runPodKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
                 .help("Saves the key, then lists your cloud GPUs on RunPod; it creates and rents nothing.")
                 Button("Remove saved key") { removeKey("runpod") }
-                    .disabled(session.demoMode || session.busy || checkingAccount != nil
-                        || keyPresence["runpod"] != true)
+                    .disabled(
+                        session.demoMode || session.busy || checkingAccount != nil
+                            || keyPresence["runpod"] != true
+                    )
                     .help("Removes this key from the Mac; it does not revoke it at RunPod.")
             }
             RefPackServerlessEndpointSection(session: session, refreshToken: runPodEndpointRevision) {
@@ -407,8 +419,10 @@ extension StudioSettingsView {
                 TextField("vLLM server URL", text: $session.customBaseURL)
                     .help("An OpenAI-compatible server you control; the vLLM key goes only to this configured host.")
                 TextField("Saved storage ID", text: $session.volumeID, prompt: Text("Optional"))
-                    .help("An existing persistent storage volume (a RunPod network volume) in the data center "
-                        + "used for a rental.")
+                    .help(
+                        "An existing persistent storage volume (a RunPod network volume) in the data center "
+                            + "used for a rental."
+                    )
                 TextField(
                     "SSH public key",
                     text: $session.sshPublicKey,
@@ -416,15 +430,19 @@ extension StudioSettingsView {
                     axis: .vertical
                 )
                 .lineLimit(2 ... 4)
-                .help("Enables direct SSH and rsync on newly rented GPUs. Paste your public .pub key; "
-                    + "the private key stays on this Mac. Leave blank to keep SSH off.")
+                .help(
+                    "Enables direct SSH and rsync on newly rented GPUs. Paste your public .pub key; "
+                        + "the private key stays on this Mac. Leave blank to keep SSH off."
+                )
                 SecureField(
                     "Diagnostics token",
                     text: $diagnosticsToken,
                     prompt: Text(keyPresence["logfire"] == true ? "Saved in Keychain" : "Optional")
                 )
-                .help("A Logfire write token. Cloud GPUs rented while it is saved send their timings and states "
-                    + "to that Logfire project: never images, clips or captions. Without one, nothing is sent.")
+                .help(
+                    "A Logfire write token. Cloud GPUs rented while it is saved send their timings and states "
+                        + "to that Logfire project: never images, clips or captions. Without one, nothing is sent."
+                )
             }.formStyle(.columns)
             if keyPresence["logfire"] == true {
                 Button("Stop sending diagnostics") { removeKey("logfire") }

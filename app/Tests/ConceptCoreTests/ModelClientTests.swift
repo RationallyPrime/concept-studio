@@ -159,7 +159,7 @@ struct ResolveTests {
         // The rest of the pydantic-ai key set and boolean thinking: ModelClientSettingsTests.swift.
     }
 
-    @Test func rejectsBadSpecs() throws {
+    @Test func rejectsBadSpecs() {
         let gemini = #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve("gemini:gemini-3.8-flash", keys: Support.keys)
         }

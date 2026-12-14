@@ -33,8 +33,10 @@ struct ShotsFightEditor: View {
                             shot.id, preset, actors: [firstActor, secondActor], first: store.playhead, last: last
                         ))
                     }
-                    .disabled(firstActor.isEmpty || secondActor.isEmpty || firstActor == secondActor
-                        || last >= shot.frameCount)
+                    .disabled(
+                        firstActor.isEmpty || secondActor.isEmpty || firstActor == secondActor
+                            || last >= shot.frameCount
+                    )
                     .help("Replace both performers’ marks within the exchange interval.")
                 }
                 .padding(.vertical, 6)

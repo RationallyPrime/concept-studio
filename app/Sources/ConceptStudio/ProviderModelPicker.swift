@@ -47,10 +47,12 @@ struct ProviderModelPicker: View {
                             Text("\(model) · custom").tag(model)
                         }
                         ForEach(choices) { choice in
-                            Text(choice.displayName == choice.id
-                                ? choice.id
-                                : "\(choice.displayName) · \(choice.id)")
-                                .tag(choice.id)
+                            Text(
+                                choice.displayName == choice.id
+                                    ? choice.id
+                                    : "\(choice.displayName) · \(choice.id)"
+                            )
+                            .tag(choice.id)
                         }
                         Text("Other model…").tag(Self.otherModel)
                     }
@@ -66,9 +68,11 @@ struct ProviderModelPicker: View {
 
     private var modelIdentifier: some View {
         TextField("Model identifier", text: $model)
-            .help(providerKind == "vllm"
-                ? "Enter the Hugging Face model your server runs. A cloud GPU’s caption server starts this model."
-                : "Enter the exact model name from your provider or gateway.")
+            .help(
+                providerKind == "vllm"
+                    ? "Enter the Hugging Face model your server runs. A cloud GPU’s caption server starts this model."
+                    : "Enter the exact model name from your provider or gateway."
+            )
     }
 
     /// "List models" until the provider has listed any, then "Refresh"; either only reads the list.

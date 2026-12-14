@@ -232,8 +232,10 @@ struct TrainingReportTests {
         #expect(workspace.runHistory[0].podSpendAtStart == 0.1)
         workspace.saved?.accruedGPUCostUSD = 0.3
         workspace.finishReportBudget()
-        #expect(abs((ProjectTrainingRecord.load(from: project.directory).runs[0].estimatedGPUCostUSD ?? 0)
-                - 4.9) < 0.0001)
+        #expect(abs(
+            (ProjectTrainingRecord.load(from: project.directory).runs[0].estimatedGPUCostUSD ?? 0)
+                - 4.9
+        ) < 0.0001)
     }
 
     @Test func interruptedReportOffersContinuationAndKeepsItsDownloadedOutputs() async throws {

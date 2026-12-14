@@ -14,7 +14,7 @@ private actor EndpointWire: HTTPTransport {
 @Suite("app endpoint trust")
 @MainActor
 struct StudioEndpointTests {
-    @Test func chatGPTChoiceNeverFallsBackToSavedAPIKey() throws {
+    @Test func chatGPTChoiceNeverFallsBackToSavedAPIKey() {
         let session = makeTestSession()
         session.endpointKind = "openai"
         session.openAIUsesChatGPT = true

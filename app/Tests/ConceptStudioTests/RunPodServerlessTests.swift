@@ -230,7 +230,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(await wire.requests.count == 1)
     }
 
-    @Test func excessiveServerlessRateStopsBeforeAdmission() async throws {
+    @Test func excessiveServerlessRateStopsBeforeAdmission() async {
         let wire = RunPodWire([
             "GET api.runpod.io/v2/catalog/gpus": (
                 200,
@@ -303,7 +303,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(await wire.requests.map(\.method) == ["DELETE", "DELETE"])
     }
 
-    @Test func aGraphQLRefusalNamesItsReasonAndLeavesNoTemplateBehind() async throws {
+    @Test func aGraphQLRefusalNamesItsReasonAndLeavesNoTemplateBehind() async {
         let wire = RunPodWire([
             "POST api.runpod.io/v2/templates": (200, #"{"id": "tpl1"}"#),
             "POST api.runpod.io/graphql": (200, #"{"errors": [{"message": "max workers exceeded"}]}"#),
@@ -436,13 +436,13 @@ private actor RunPodWire: HTTPTransport {
         #expect(try GPUWorkspace.decodedServerlessOutputs(items).map(\.data) == [original])
     }
 
-    @Test func aLostPartIsRefused() throws {
+    @Test func aLostPartIsRefused() {
         #expect(throws: StudioError.self) {
             try GPUWorkspace.decodedServerlessOutputs(workerStream(builtPack(), drop: 1))
         }
     }
 
-    @Test func aFileDamagedInTransitIsRefused() throws {
+    @Test func aFileDamagedInTransitIsRefused() {
         #expect(throws: StudioError.self) {
             try GPUWorkspace.decodedServerlessOutputs(
                 workerStream(builtPack(), corrupt: "refpack/violet.safetensors")

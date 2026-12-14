@@ -57,7 +57,7 @@ struct HubLFSVerifyTests {
         }
     }
 
-    @Test func verificationFailureStopsBeforeCommit() async throws {
+    @Test func verificationFailureStopsBeforeCommit() async {
         let transport = transport(verifyStatus: 422)
         let error = await #expect(throws: HubError.self) {
             try await HubClient(token: "hf_test", transport: transport).uploadFile(

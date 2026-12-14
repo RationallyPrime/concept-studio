@@ -140,9 +140,11 @@ struct ImagesView: View {
         Button("Choose images or clips…") { session.importImages(ProjectAccess.chooseMedia()) }
         Button("Apple Photos…", systemImage: "photo") { showApplePhotos = true }
             .disabled(session.demoMode)
-            .help(session.demoMode
-                ? "Close the demo to import from Apple Photos."
-                : "Browse Apple Photos albums and import images or clips.")
+            .help(
+                session.demoMode
+                    ? "Close the demo to import from Apple Photos."
+                    : "Browse Apple Photos albums and import images or clips."
+            )
         TrainingPictureAction(session: session, original: nil)
         Button("Hugging Face dataset…") { showHub = true }
     }

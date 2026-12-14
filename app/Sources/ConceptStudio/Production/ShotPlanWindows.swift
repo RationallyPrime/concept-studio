@@ -13,8 +13,10 @@ extension ShotPlan {
     private static let windowCap = ShotRecipe.clipLimit
     static let windowOverlap = 3.0
     static let windowCapLatents = videoLatents(for: Int(windowCap * Double(FrameGrid.fps)))
-    private static let windowOverlapLatents = Int((windowOverlap * Double(FrameGrid.fps) * 5 / 17)
-        .rounded(.toNearestOrEven))
+    private static let windowOverlapLatents = Int(
+        (windowOverlap * Double(FrameGrid.fps) * 5 / 17)
+            .rounded(.toNearestOrEven)
+    )
     private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
     private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
 

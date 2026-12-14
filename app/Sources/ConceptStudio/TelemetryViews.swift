@@ -11,20 +11,30 @@ struct BeforeYouStartSheet: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("ConceptStudio is a Mac app for preparing pictures and clips, training adapters on them "
-                        + "and rendering shots with them. This beta is provided as is under the MIT License.")
-                    Text("Training and rendering run on computers you rent from RunPod, through your own RunPod "
-                        + "account. RunPod bills you directly. The budget cap, idle stop and quit warning "
-                        + "are conveniences.")
-                    Text("Each model has its own licence. You accept that licence yourself, and you are responsible "
-                        + "for following it.")
-                    Text("Your pictures, clips, captions, adapters and renders are yours. You are responsible for "
-                        + "having the right to use the material you train on, including the consent of any person "
-                        + "whose likeness you train an adapter on, and for what you make and publish with the app.")
+                    Text(
+                        "ConceptStudio is a Mac app for preparing pictures and clips, training adapters on them "
+                            + "and rendering shots with them. This beta is provided as is under the MIT License."
+                    )
+                    Text(
+                        "Training and rendering run on computers you rent from RunPod, through your own RunPod "
+                            + "account. RunPod bills you directly. The budget cap, idle stop and quit warning "
+                            + "are conveniences."
+                    )
+                    Text(
+                        "Each model has its own licence. You accept that licence yourself, and you are responsible "
+                            + "for following it."
+                    )
+                    Text(
+                        "Your pictures, clips, captions, adapters and renders are yours. You are responsible for "
+                            + "having the right to use the material you train on, including the consent of any person "
+                            + "whose likeness you train an adapter on, and for what you make and publish with the app."
+                    )
                     Divider()
-                    Text("Captioning sends each picture or clip to the provider you choose. Your rented computer "
-                        + "receives the files for the job you start on it. The reports carry a random install ID, "
-                        + "not your name or your accounts.")
+                    Text(
+                        "Captioning sends each picture or clip to the provider you choose. Your rented computer "
+                            + "receives the files for the job you start on it. The reports carry a random install ID, "
+                            + "not your name or your accounts."
+                    )
                     SharingSwitch(telemetry: telemetry)
                     Text("Sharing can start when you press Continue. You can change this in Settings at any time.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -85,10 +95,12 @@ struct TelemetrySettingsSection: View {
                     telemetry.resetInstallID()
                     didReset = true
                 }
-                Text(didReset
-                    ? "Install ID reset. Future reports use the new ID."
-                    : "Give future reports from this Mac a new random ID.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    didReset
+                        ? "Install ID reset. Future reports use the new ID."
+                        : "Give future reports from this Mac a new random ID."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
         }
     }

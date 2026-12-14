@@ -33,10 +33,12 @@ extension GPUJourneyView {
                     }
                     .disabled(workspace.hasRunningPod || workspace.isBusy)
                     .onChange(of: workspace.gpuCount) { _, _ in Task { await workspace.refreshOffers() } }
-                    Text(workspace.gpuCount == 1
-                        ? "Captioning and training share this GPU, one after the other."
-                        : "One GPU captions while the others train.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        workspace.gpuCount == 1
+                            ? "Captioning and training share this GPU, one after the other."
+                            : "One GPU captions while the others train."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }.formStyle(.columns)
                 if !workspace.hasProvider, !workspace.demoMode {
                     RunPodAccountPrompt()
@@ -77,11 +79,13 @@ extension GPUJourneyView {
                     .onChange(of: workspace.selectedVolume) { _, _ in workspace.selectAvailableOffer() }
                 }.formStyle(.columns)
                 if workspace.selectedVolume.isEmpty, !workspace.hasRunningPod {
-                    Text("The disk comes with the cloud GPU. Stopping the cloud GPU keeps your files; removing it "
-                        + "deletes them. When training finishes, the trained model is published to your Hugging Face "
-                        + "account if you chose a destination there and a Secure Cloud GPU, or saved to your Mac.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "The disk comes with the cloud GPU. Stopping the cloud GPU keeps your files; removing it "
+                            + "deletes them. When training finishes, the trained model is published to your Hugging Face "
+                            + "account if you chose a destination there and a Secure Cloud GPU, or saved to your Mac."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if let volume = workspace.volumes.first(where: { $0.id == workspace.selectedVolume }) {
                     Text("Only cloud GPUs in \(volume.dataCenter), where this storage lives, can use it.")
@@ -114,9 +118,11 @@ extension GPUJourneyView {
                     if let reason = workspace.serviceUnavailableReason("cleanup-datasets") {
                         Text(reason).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
-                    Text("Cleanup keeps active inputs and the last three resumable datasets. "
-                        + "Checkpoints, models, generated results and unknown or failed runs stay on storage.")
-                        .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "Cleanup keeps active inputs and the last three resumable datasets. "
+                            + "Checkpoints, models, generated results and unknown or failed runs stay on storage."
+                    )
+                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
                 }
             }
             Divider()
@@ -132,17 +138,21 @@ extension GPUJourneyView {
         if !workspace.rentsCaptionServer, !workspace.demoMode, let gated = workspace.exactModelRow, gated.source.gated {
             VStack(alignment: .leading, spacing: 6) {
                 if workspace.gatedModelWithoutHubToken != nil {
-                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. To train it, sign in with "
-                        + "Hugging Face below and accept its licence on the model’s Hugging Face page with the same "
-                        + "account. Models that are not gated train without a Hugging Face account.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "\(gated.displayName) (\(gated.modelRef)) is a gated model. To train it, sign in with "
+                            + "Hugging Face below and accept its licence on the model’s Hugging Face page with the same "
+                            + "account. Models that are not gated train without a Hugging Face account."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. Before renting a cloud GPU, "
-                        + "make sure your connected Hugging Face account has accepted its licence on the model page, "
-                        + "or choose an ungated model.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "\(gated.displayName) (\(gated.modelRef)) is a gated model. Before renting a cloud GPU, "
+                            + "make sure your connected Hugging Face account has accepted its licence on the model page, "
+                            + "or choose an ungated model."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
                 if let url = gated.huggingFaceURL {
                     Link("Open \(gated.displayName) on Hugging Face", destination: url)
@@ -163,12 +173,14 @@ extension GPUJourneyView {
                     Text(workspace.keptContents(kept)).font(.callout)
                     Text(workspace.keptStorageCost(kept)).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     HStack {
-                        Button("Start · " + StudioMoney
-                            .perHour(workspace.compute?.resumeRate(for: kept) ?? kept.hourlyRate)) {
-                                if workspace.hasRunningPod {
-                                    keptToStart = kept.pod.id
-                                } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
-                            }
+                        Button(
+                            "Start · " + StudioMoney
+                                .perHour(workspace.compute?.resumeRate(for: kept) ?? kept.hourlyRate)
+                        ) {
+                            if workspace.hasRunningPod {
+                                keptToStart = kept.pod.id
+                            } else { Task { await workspace.startKeptPod(id: kept.pod.id) } }
+                        }
                         Button("Remove…", role: .destructive) {
                             diskToRemove = DiskRemoval(
                                 id: kept.pod.id, kept: true,
@@ -219,8 +231,10 @@ extension GPUJourneyView {
                     TextField("Spending limit (USD)", value: $workspace.budget, format: .number)
                 }
                 Toggle("Keep this cloud GPU running while idle", isOn: $workspace.keepsRunningWhenIdle)
-                    .help("ConceptStudio won't stop it for sitting idle, for example while you map or review. "
-                        + "The spending limit still applies.")
+                    .help(
+                        "ConceptStudio won't stop it for sitting idle, for example while you map or review. "
+                            + "The spending limit still applies."
+                    )
                 TextField("Stop after idle minutes", value: Binding(
                     get: { workspace.idleMinutes },
                     set: { workspace.idleMinutes = GPUWorkspace.normalizedIdleMinutes($0) }
@@ -228,10 +242,12 @@ extension GPUJourneyView {
                     .disabled(workspace.keepsRunningWhenIdle)
             }.formStyle(.columns)
             if workspace.hasRunningPod, workspace.agentReadyAt == nil {
-                Text("Starting your cloud GPU. Idle timing begins when it is ready; "
-                    + "the spending limit still applies.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Starting your cloud GPU. Idle timing begins when it is ready; "
+                        + "the spending limit still applies."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if workspace.hasRunningPod, !workspace.demoMode {
                 StudioNotice(
@@ -254,10 +270,14 @@ extension GPUJourneyView {
                     if !workspace.hasRunningPod { additionalAllowanceControls(podID: pod.id) }
                 }
                 if !workspace.hasRunningPod {
-                    Button("Start this stopped cloud GPU · "
-                        + StudioMoney
-                        .perHour(workspace.saved
-                            .map { workspace.compute?.resumeRate(for: $0) ?? $0.hourlyRate } ?? 0)) {
+                    Button(
+                        "Start this stopped cloud GPU · "
+                            + StudioMoney
+                            .perHour(
+                                workspace.saved
+                                    .map { workspace.compute?.resumeRate(for: $0) ?? $0.hourlyRate } ?? 0
+                            )
+                    ) {
                         Task { await workspace.startStoppedComputer() }
                     }.disabled(workspace.isBusy)
                     Text(workspace.outputCustodyExplanation)
@@ -265,9 +285,11 @@ extension GPUJourneyView {
                 }
                 if workspace.saved?.adoptedOutputsUnsettled == true { recoveredOutputControls(podID: pod.id) }
                 if workspace.hasUndeliveredPodOutputs, !workspace.hasRunningPod {
-                    Text("Unsaved outputs keep this cloud GPU from being removed. "
-                        + workspace.stoppedPodDiskCostExplanation)
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "Unsaved outputs keep this cloud GPU from being removed. "
+                            + workspace.stoppedPodDiskCostExplanation
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     let shared = !workspace.currentVolumeID.hasPrefix("pod:")
                     Button(
                         shared ? "Remove without collecting these outputs…" : "Remove anyway and delete these outputs…",
@@ -278,8 +300,10 @@ extension GPUJourneyView {
                         )
                     }
                     .disabled(workspace.isBusy)
-                    .help(shared ? "Removing the cloud GPU ends collection of these outputs through Compute."
-                        : "Deletes the cloud GPU's disk with the outputs that were never published or saved.")
+                    .help(
+                        shared ? "Removing the cloud GPU ends collection of these outputs through Compute."
+                            : "Deletes the cloud GPU's disk with the outputs that were never published or saved."
+                    )
                 } else {
                     Button(
                         "Remove cloud GPU…",
@@ -342,8 +366,10 @@ extension GPUJourneyView {
                 Task { await workspace.startStoppedComputer(additionalAllowance: restart.amount, forPodID: restart.id) }
             }
         } message: { restart in
-            Text("The cloud GPU \(restart.id) can spend another \(StudioMoney.format(restart.amount)) "
-                + "above the upper estimate from its previous rental time. " + ComputePresentation.spendingNotice)
+            Text(
+                "The cloud GPU \(restart.id) can spend another \(StudioMoney.format(restart.amount)) "
+                    + "above the upper estimate from its previous rental time. " + ComputePresentation.spendingNotice
+            )
         }
     }
 
@@ -354,8 +380,10 @@ extension GPUJourneyView {
             ), presenting: recoveredPodToAcknowledge) { id in
                 Button("I verified my copy") { workspace.acknowledgeAdoptedOutputs(forPodID: id) }
             } message: { id in
-                Text("Confirm only after checking your copy of the recovered files from \(id). "
-                    + "ConceptStudio will still protect any training or generated outputs it tracks individually.")
+                Text(
+                    "Confirm only after checking your copy of the recovered files from \(id). "
+                        + "ConceptStudio will still protect any training or generated outputs it tracks individually."
+                )
             }
     }
 
@@ -366,14 +394,16 @@ extension GPUJourneyView {
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Button(workspace.quotedHourlyRate > 0
-                    ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"
-                    : "Choose a cloud GPU first") {
-                        Task { await workspace.rent() }
-                    }
-                    .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-                    .disabled(workspace.isBusy || workspace.hasRunningPod || workspace.quotedHourlyRate <= 0)
-                    .help("Renting starts GPU billing, so it has no keyboard shortcut.")
+                Button(
+                    workspace.quotedHourlyRate > 0
+                        ? "Rent cloud GPU · \(StudioMoney.perHour(workspace.quotedHourlyRate))"
+                        : "Choose a cloud GPU first"
+                ) {
+                    Task { await workspace.rent() }
+                }
+                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                .disabled(workspace.isBusy || workspace.hasRunningPod || workspace.quotedHourlyRate <= 0)
+                .help("Renting starts GPU billing, so it has no keyboard shortcut.")
                 if workspace.hasRunningPod {
                     Text("A cloud GPU is already running.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)

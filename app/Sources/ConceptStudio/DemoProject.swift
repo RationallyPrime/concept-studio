@@ -127,8 +127,10 @@ struct DemoModelClient: ModelClient {
         let concepts = view.objectValue?["concepts"]?.arrayValue ?? []
         guard concepts.count == 1,
               concepts.first?.objectValue?["target_concept"]?.stringValue == "facial_identity" else {
-            throw StudioError.message("The demo captions demonstrate one person's facial identity. "
-                + "Reopen the demo to restore that concept, or create a real project for another category.")
+            throw StudioError.message(
+                "The demo captions demonstrate one person's facial identity. "
+                    + "Reopen the demo to restore that concept, or create a real project for another category."
+            )
         }
         let mapping = view.objectValue?["inputs"]?.objectValue?["subject_mapping"]?.objectValue ?? [:]
         let words = mapping.keys.joined(separator: " and ")
@@ -149,7 +151,9 @@ struct DemoModelClient: ModelClient {
             let media = try MediaInput.content(data: Data(contentsOf: url), suffix: ".jpg")
             if inputs.contains(media) { return "\(words), a person, " + caption }
         }
-        throw StudioError.message("The offline demo has prepared captions for its own practice photos. "
-            + "Reopen the demo to restore them, or use a real project and captioning provider for edited targets.")
+        throw StudioError.message(
+            "The offline demo has prepared captions for its own practice photos. "
+                + "Reopen the demo to restore them, or use a real project and captioning provider for edited targets."
+        )
     }
 }

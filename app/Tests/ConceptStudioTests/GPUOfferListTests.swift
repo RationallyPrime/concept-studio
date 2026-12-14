@@ -204,7 +204,7 @@ struct GPUOfferListTests {
         #expect(byStock.map(\.offer.gpuID) == ["cheap", "pricey", "mid", "cheap-small"])
     }
 
-    @Test func savedStorageIsRefusedOnCommunityCloudBeforeAnyRequest() async throws {
+    @Test func savedStorageIsRefusedOnCommunityCloudBeforeAnyRequest() async {
         let transport = GPUTransport()
         let provider = RunPodProvider(key: "fixture", transport: transport)
         await #expect(throws: (any Error).self) {

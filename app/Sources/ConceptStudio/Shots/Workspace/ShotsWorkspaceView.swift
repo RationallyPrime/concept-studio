@@ -78,8 +78,10 @@ private struct ShotsWorkspaceContent: View {
                 Text("Side by side").tag(2)
             }
             .pickerStyle(.segmented).padding(12)
-            .help("Scene view: move freely around the stage. Shot camera: what the shot sees, over its plate. "
-                + "Side by side: both at once, so the plate follows while you block.")
+            .help(
+                "Scene view: move freely around the stage. Shot camera: what the shot sees, over its plate. "
+                    + "Side by side: both at once, so the plate follows while you block."
+            )
             if sideBySide {
                 HStack(spacing: 8) {
                     ShotsViewport(

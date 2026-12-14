@@ -117,16 +117,20 @@ extension GPUWorkspace {
                     throw StudioError.message("This cloud GPU is running. Start managing it before removing it.")
                 }
                 guard Set(self.undeliveredKeptPodOutputs(id: id)).isSubset(of: confirmed) else {
-                    throw StudioError.message("This kept cloud GPU has unsaved outputs. Retrieve them first, "
-                        + "or confirm that its disk and unsaved outputs can be deleted.")
+                    throw StudioError.message(
+                        "This kept cloud GPU has unsaved outputs. Retrieve them first, "
+                            + "or confirm that its disk and unsaved outputs can be deleted."
+                    )
                 }
                 try await provider.terminate(id: id)
             } else if self.runpodKeyFingerprint != fingerprint || !self.canForgetMissingKeptPod(
                 kept,
                 provider: provider
             ) {
-                throw StudioError.message("This RunPod account cannot confirm the recovered cloud GPU is gone. "
-                    + "Switch to the account that rented it to manage its unsaved outputs.")
+                throw StudioError.message(
+                    "This RunPod account cannot confirm the recovered cloud GPU is gone. "
+                        + "Switch to the account that rented it to manage its unsaved outputs."
+                )
             }
             self.keptPods.removeAll { $0.pod.id == id }
             self.persistKeptPods()

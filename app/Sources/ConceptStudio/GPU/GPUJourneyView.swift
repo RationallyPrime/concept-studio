@@ -77,8 +77,10 @@ struct GPUJourneyView: View {
                 if let id = keptToStart { Task { await workspace.startKeptPod(id: id) } }
             }
         } message: {
-            Text("The running GPU will stop first. Its files and storage are kept. "
-                + ComputePresentation.spendingNotice)
+            Text(
+                "The running GPU will stop first. Its files and storage are kept. "
+                    + ComputePresentation.spendingNotice
+            )
         }
         .confirmationDialog(
             diskToRemove?.title ?? "Remove cloud GPU?", isPresented: Binding(
@@ -122,14 +124,16 @@ struct GPUJourneyView: View {
                     }
                     receiptRow("Spending limit", StudioMoney.format(workspace.activeBudget ?? workspace.budget))
                 }
-                Text(workspace.fittingDigest != nil
-                    ? "Training uploads the person, outfit, separate result and caption shown below."
-                    : workspace.usesLocalDataset
-                    ? "Training uploads the included media, selected segments and saved captions "
-                    + "directly from this project."
-                    : "Training downloads this published dataset. Publish again after changing included media, crops, "
-                    + "segments or captions on this Mac.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    workspace.fittingDigest != nil
+                        ? "Training uploads the person, outfit, separate result and caption shown below."
+                        : workspace.usesLocalDataset
+                        ? "Training uploads the included media, selected segments and saved captions "
+                        + "directly from this project."
+                        : "Training downloads this published dataset. Publish again after changing included media, crops, "
+                        + "segments or captions on this Mac."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 Button("Refresh the plan") { Task { await workspace.refresh() } }
             }
             Divider()
@@ -146,18 +150,22 @@ struct GPUJourneyView: View {
                     }
                     trainingDestinationFields
                 }.formStyle(.columns)
-                Text("This project's own destination. With Hugging Face connected and a Secure Cloud "
-                    + "GPU, the trained model is published to this repository when training finishes. Without a "
-                    + "connection, or on a Community Cloud GPU, it is saved in this project's results folder "
-                    + "on your Mac.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "This project's own destination. With Hugging Face connected and a Secure Cloud "
+                        + "GPU, the trained model is published to this repository when training finishes. Without a "
+                        + "connection, or on a Community Cloud GPU, it is saved in this project's results folder "
+                        + "on your Mac."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
                 if !workspace.demoMode, let gated = workspace.exactModelRow, gated.source.gated,
                    !gated.license.showNotice {
-                    Text("\(gated.displayName) (\(gated.modelRef)) is a gated model. Accept its licence on "
-                        + "Hugging Face with the same account before renting a GPU.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "\(gated.displayName) (\(gated.modelRef)) is a gated model. Accept its licence on "
+                            + "Hugging Face with the same account before renting a GPU."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    .fixedSize(horizontal: false, vertical: true)
                     if let url = gated.huggingFaceURL {
                         Link("Open \(gated.displayName) on Hugging Face", destination: url)
                             .foregroundStyle(StudioStyle.accent)
@@ -197,8 +205,10 @@ struct GPUJourneyView: View {
                             .imageProfile
                     )
                     if !overrides.isEmpty {
-                        StudioNotice("Advanced settings still in force: " + overrides.joined(separator: "; ")
-                            + ". Turn on Advanced user to edit them.")
+                        StudioNotice(
+                            "Advanced settings still in force: " + overrides.joined(separator: "; ")
+                                + ". Turn on Advanced user to edit them."
+                        )
                     }
                 }
                 if session.advancedUser {
@@ -250,11 +260,13 @@ struct GPUJourneyView: View {
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help("Start training (⌘↩)")
-                .disabled(workspace.isBusy || workspace.isTraining || !workspace
-                    .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
-                    .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
-                    || workspace.fittingTrainingIssue != nil
-                    || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty))
+                .disabled(
+                    workspace.isBusy || workspace.isTraining || !workspace
+                        .hasRunningPod && !workspace.needsTrainingImageSwap || session.busy || session
+                        .editing || (workspace.trainingUnavailableReason != nil && !workspace.needsTrainingImageSwap)
+                        || workspace.fittingTrainingIssue != nil
+                        || (!workspace.usesLocalDataset && trainingDatasetRepo.isEmpty)
+                )
                 if workspace.needsTrainingImageSwap {
                     Text("Compute will show the price to switch from the H3 render pod.")
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -451,9 +463,11 @@ struct TrainingResultSection: View {
         StudioSection(title: "Your trained model") {
             switch state {
             case nil, .training?:
-                Text("When training finishes, the model is uploaded to your Hugging Face repository, or saved in "
-                    + "this project's results folder if Hugging Face is not connected.")
-                    .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "When training finishes, the model is uploaded to your Hugging Face repository, or saved in "
+                        + "this project's results folder if Hugging Face is not connected."
+                )
+                .foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             case .pending?:
                 if let localFolder {
                     savedCopy(in: localFolder)
@@ -499,10 +513,12 @@ struct TrainingResultSection: View {
         let parentName = url.deletingLastPathComponent().lastPathComponent
         Label("Saved to \(displayName)", systemImage: "checkmark.circle").font(.headline)
             .help(folder)
-        Text(parentName.isEmpty
-            ? "Saved on this Mac."
-            : "Saved in \(parentName) on this Mac.")
-            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+        Text(
+            parentName.isEmpty
+                ? "Saved on this Mac."
+                : "Saved in \(parentName) on this Mac."
+        )
+        .font(.callout).foregroundStyle(StudioStyle.supportingText)
         Button("Reveal in Finder", systemImage: "folder") {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }

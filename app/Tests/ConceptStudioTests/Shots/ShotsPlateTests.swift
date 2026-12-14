@@ -98,8 +98,9 @@ struct ShotsPlateTests {
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: project) }
         // A 2 × 3 PNG.
-        let png = try #require(Data(base64Encoded:
-            "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP4z8DAAMIM/xkYAA/9Av5dW9JlAAAAAElFTkSuQmCC"))
+        let png = try #require(Data(
+            base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP4z8DAAMIM/xkYAA/9Av5dW9JlAAAAAElFTkSuQmCC"
+        ))
         let source = project.appendingPathComponent("Throne staging.png")
         try png.write(to: source)
         let plate = try ShotsPlateFiles.importPlate(from: source, intoProject: project, id: "plate_x")

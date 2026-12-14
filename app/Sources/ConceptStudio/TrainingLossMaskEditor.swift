@@ -99,15 +99,19 @@ struct TrainingLossMaskEditor: View {
             } else {
                 ProgressView("Loading photo…").frame(maxWidth: .infinity, minHeight: 320)
             }
-            Text(existingMask
-                ? "This image already has a mask. Saving replaces it with the regions shown here."
-                : "Crop and colour edits change the training pixels and require a new mask.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(
+                existingMask
+                    ? "This image already has a mask. Saving replaces it with the regions shown here."
+                    : "Crop and colour edits change the training pixels and require a new mask."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
         } else {
             ContentUnavailableView(
                 "This trainer does not support loss masks", systemImage: "person.crop.rectangle.badge.xmark",
-                description: Text(session.gpu.effectiveModelRow.trainingTransforms
-                    .note + " Crop out the other person, or exclude this photo.")
+                description: Text(
+                    session.gpu.effectiveModelRow.trainingTransforms
+                        .note + " Crop out the other person, or exclude this photo."
+                )
             ).frame(maxWidth: .infinity, minHeight: 320)
         }
     }

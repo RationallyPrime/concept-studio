@@ -17,8 +17,10 @@ struct ShotsCameraMoveSection: View {
         .help("A ready-made camera movement, such as a slow push in.")
         Button("Apply camera move") { store.applyCameraMove(moveID) }
             .disabled(subjectName == nil)
-            .help("Replace this shot's camera marks with the chosen movement, built around the subject named below. "
-                + "A move that follows the subject turns aim lock on for it; any other move turns aim lock off.")
+            .help(
+                "Replace this shot's camera marks with the chosen movement, built around the subject named below. "
+                    + "A move that follows the subject turns aim lock on for it; any other move turns aim lock off."
+            )
         Text(note)
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }

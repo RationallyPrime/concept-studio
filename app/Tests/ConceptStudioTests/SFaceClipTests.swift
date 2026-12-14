@@ -115,8 +115,10 @@ struct SFaceClipTests {
         let sampleResults = try decoded.map { try #require(batch.samples[$0.lastPathComponent]) }
         #expect(sampleResults.filter { $0.singleMatch(for: "NORA7") }.count == 4)
         #expect(sampleResults.filter(\.faces.isEmpty).count == 1)
-        print("SFace native clip acceptance: times=\(sampled.map(\.seconds)); "
-            + "panZoom=\(clearResult.summary); mixed=\(mixedResult.summary); sampledFaces=4 match/1 missing")
+        print(
+            "SFace native clip acceptance: times=\(sampled.map(\.seconds)); "
+                + "panZoom=\(clearResult.summary); mixed=\(mixedResult.summary); sampledFaces=4 match/1 missing"
+        )
 
         let cancelled = Task {
             withUnsafeCurrentTask { $0?.cancel() }

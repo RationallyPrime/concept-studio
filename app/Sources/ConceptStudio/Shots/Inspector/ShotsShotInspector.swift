@@ -85,8 +85,10 @@ struct ShotsShotInspector: View {
             }
             Button(shot.prompt == nil ? "Write H3 prompt" : "Write H3 prompt again") { writePrompt() }
                 .disabled(promptTask != nil)
-                .help("Write the prompt from the blocking and notes with the language model chosen in Settings. "
-                    + "Demo projects and projects without a model use a fixed template.")
+                .help(
+                    "Write the prompt from the blocking and notes with the language model chosen in Settings. "
+                        + "Demo projects and projects without a model use a fixed template."
+                )
             if promptTask != nil {
                 ProgressView("Writing prompt…")
                 Button("Cancel") { promptTask?.cancel() }.accessibilityLabel("Cancel writing the prompt")

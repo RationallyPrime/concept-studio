@@ -266,7 +266,7 @@ struct HubClientTests {
     }
 
     @Test("HTTP failures, transport failures and non-JSON replies map to HubError")
-    func failures() async throws {
+    func failures() async {
         let failing = StubTransport { _ in HTTPResponse(status: 403, body: Data("Forbidden: nope".utf8)) }
         let denied = await #expect(throws: HubError.self) {
             try await Hub.client(failing).download(repo: RepoID(Hub.repo), path: "x.png")
@@ -521,7 +521,7 @@ struct HubFolderSourceTests {
     }
 
     @Test("a parquet-backed dataset is HubError.unsupported")
-    func parquet() async throws {
+    func parquet() async {
         let parquet = StubTransport { request in
             guard Hub.route(request) == Hub.treeRoute else { return HTTPResponse(status: 404) }
             return try StubTransport.json([Hub.file("data/train-00000-of-00001.parquet", size: 9000, lfs: true)])

@@ -28,9 +28,11 @@ struct ChatGPTSettingsSection: View {
                     }
                     .buttonStyle(ChatGPTSignInButtonStyle())
                     .disabled(session.busy || session.chatGPT.isBusy)
-                    .help(session.chatGPT.accounts.isEmpty
-                        ? "Signs in through your browser; saved sessions stay in this Mac’s Keychain."
-                        : "Add another ChatGPT account or workspace, or sign in again to the selected account.")
+                    .help(
+                        session.chatGPT.accounts.isEmpty
+                            ? "Signs in through your browser; saved sessions stay in this Mac’s Keychain."
+                            : "Add another ChatGPT account or workspace, or sign in again to the selected account."
+                    )
                     if session.chatGPT.isBusy {
                         ProgressView().controlSize(.small)
                         Button("Cancel") { session.chatGPT.cancelSignIn() }
@@ -53,10 +55,12 @@ struct ChatGPTSettingsSection: View {
             ChatGPTAccountPicker(session: session)
             if let account = session.chatGPT.selectedAccount {
                 HStack {
-                    Text(account.isSignedIn
-                        ? (account.hasPlanPermission ? "Plan access enabled" : "Plan access not enabled")
-                        : "Signed out")
-                        .foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        account.isSignedIn
+                            ? (account.hasPlanPermission ? "Plan access enabled" : "Plan access not enabled")
+                            : "Signed out"
+                    )
+                    .foregroundStyle(StudioStyle.supportingText)
                     Spacer()
                     Button(account.isSignedIn && !account.hasPlanPermission ? "Enable plan use" : "Sign in again") {
                         Task { await session.connectChatGPT(accountID: account.id) }
@@ -125,9 +129,11 @@ struct ChatGPTCaptioningControls: View {
                         Text(issue).fixedSize(horizontal: false, vertical: true)
                         Button("Use default model settings for ChatGPT") { session.useDefaultChatGPTSettings() }
                             .disabled(session.busy)
-                        Text("Clears custom OpenAI settings for this run and selects native structured output. "
-                            + "Your thinking-effort choices are kept.")
-                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        Text(
+                            "Clears custom OpenAI settings for this run and selects native structured output. "
+                                + "Your thinking-effort choices are kept."
+                        )
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
                 }
             } else {

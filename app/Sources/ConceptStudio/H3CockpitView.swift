@@ -226,9 +226,11 @@ struct H3CockpitView: View {
                         }
                         .buttonStyle(.borderedProminent).tint(InstantPrint.developerButton)
                         .disabled(run.demo || run.working || run.loadingServer || run.inputs == nil)
-                        .help(run
-                            .demo ? "Open a production project to render on a GPU." :
-                            "Queue the selected stages on the configured ComfyUI pod.")
+                        .help(
+                            run
+                                .demo ? "Open a production project to render on a GPU." :
+                                "Queue the selected stages on the configured ComfyUI pod."
+                        )
                     }
                 }
             }

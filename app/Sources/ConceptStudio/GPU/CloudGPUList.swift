@@ -12,11 +12,13 @@ struct CloudGPUList: View {
                 HStack(spacing: 20) { filters }
                 VStack(alignment: .leading, spacing: 8) { filters }
             }
-            Text("Community Cloud GPUs run on independent hosts, so ConceptStudio keeps your Hugging Face credentials "
-                + "off them and saves the trained model to your Mac instead of publishing it. Automatic spending and "
-                + "idle stops on Community Cloud only work while ConceptStudio is open and online.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Community Cloud GPUs run on independent hosts, so ConceptStudio keeps your Hugging Face credentials "
+                    + "off them and saves the trained model to your Mac instead of publishing it. Automatic spending and "
+                    + "idle stops on Community Cloud only work while ConceptStudio is open and online."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
             list
         }
         .disabled(workspace.hasRunningPod)
@@ -31,8 +33,10 @@ struct CloudGPUList: View {
         }
         .fixedSize()
         Toggle("Include Community Cloud (cheaper, less reliable)", isOn: $workspace.includeCommunityCloud)
-            .help("Community Cloud GPUs run on independent hosts' machines. They cost less but can be less "
-                + "reliable, and saved storage can't be used with them.")
+            .help(
+                "Community Cloud GPUs run on independent hosts' machines. They cost less but can be less "
+                    + "reliable, and saved storage can't be used with them."
+            )
     }
 
     private var list: some View {
@@ -61,10 +65,12 @@ struct CloudGPUList: View {
         .frame(height: 280)
         .overlay {
             if choices.isEmpty {
-                Text(workspace.offers.isEmpty
-                    ? "Refresh to see cloud GPUs and their prices."
-                    : "No cloud GPUs match these filters.")
-                    .foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    workspace.offers.isEmpty
+                        ? "Refresh to see cloud GPUs and their prices."
+                        : "No cloud GPUs match these filters."
+                )
+                .foregroundStyle(StudioStyle.supportingText)
             }
         }
         .accessibilityLabel("Cloud GPUs")

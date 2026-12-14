@@ -371,8 +371,10 @@ struct PodAgentClient: PodAgent {
         case (409, "watchdog_triggered"):
             // A staged-input collision leaves an existing run directory to reconcile.
             if error?["detail"]?.objectValue?["run_id"] != nil { throw failure }
-            throw AgentStartRefused(reason: "The cloud GPU watchdog blocked starting " + service +
-                ". Check its spending limit.")
+            throw AgentStartRefused(
+                reason: "The cloud GPU watchdog blocked starting " + service +
+                    ". Check its spending limit."
+            )
         case (409, "gpu_busy"):
             // The supervisor checks GPU holders before checking whether this very service
             // is running. A repeated start can report gpu_busy for its own accepted run.

@@ -147,7 +147,7 @@ struct RunnerTests {
         #expect(explicit.overwrite)
     }
 
-    @Test func initRejectsUnknownProfileAndBadConcurrency() throws {
+    @Test func initRejectsUnknownProfileAndBadConcurrency() {
         let endpoint = Fixtures.endpoint(Fixtures.captionerOK())
         #expect(throws: ConfigurationError.self) {
             try Runner(job: Fixtures.job(), captioner: endpoint, profile: "nope")

@@ -36,8 +36,10 @@ struct HubArtifactImportTests {
             "room/receipt.json": Data(contentsOf: source.buildDirectory.appendingPathComponent("receipt.json")),
         ]
         for artifact in source.receipt.artifacts {
-            files["room/" + artifact.path] = try Data(contentsOf: source.buildDirectory
-                .appendingPathComponent(artifact.path))
+            files["room/" + artifact.path] = try Data(
+                contentsOf: source.buildDirectory
+                    .appendingPathComponent(artifact.path)
+            )
         }
         let wire = FixtureHub(files: files)
         let client = HubClient(token: "fixture", transport: wire)

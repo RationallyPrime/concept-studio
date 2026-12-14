@@ -68,9 +68,11 @@ struct HuggingFaceAuthorization {
             throw HuggingFaceAuthError("Hugging Face's sign-in state did not match. Try again.")
         }
         if let error = values["error"] {
-            throw HuggingFaceAuthError(error == "access_denied"
-                ? "Hugging Face sign-in was declined. Your saved account was not changed."
-                : "Hugging Face could not finish sign-in. Try again.")
+            throw HuggingFaceAuthError(
+                error == "access_denied"
+                    ? "Hugging Face sign-in was declined. Your saved account was not changed."
+                    : "Hugging Face could not finish sign-in. Try again."
+            )
         }
         guard let code = values["code"], !code.isEmpty else {
             throw HuggingFaceAuthError("Hugging Face did not return a sign-in code. Try again.")

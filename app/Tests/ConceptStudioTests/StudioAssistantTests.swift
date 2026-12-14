@@ -11,16 +11,14 @@ struct StudioAssistantTests {
     }
 
     @Test func finiteDraftsDecodeAndMappingCannotInventTriggers() throws {
-        let boundary = try JSONValue(parsing:
-            #"""
+        let boundary = try JSONValue(parsing: #"""
             {"learn":["facial identity"],"describe":["clothing"],
              "decisions":[{"detail":"jacket","decision":"Describe it"}]}
             """#
         ).decode(BoundaryDraft.self)
         #expect(boundary.decisions.first?.detail == "jacket")
         #expect(boundary.decisions.first?.decision == "Describe it")
-        let draft = try JSONValue(parsing:
-            #"""
+        let draft = try JSONValue(parsing: #"""
             {"locators":[{"trigger":"NORA7","locator":"left person"},
                          {"trigger":"UNMAPPED","locator":"right person"}]}
             """#

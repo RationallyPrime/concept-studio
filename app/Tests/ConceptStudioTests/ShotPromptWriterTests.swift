@@ -190,7 +190,7 @@ struct ShotPromptModelSettingsTests {
         #expect(!reopened.rewriteShortShotPrompts)
     }
 
-    @Test func deadlineIsSixtySeconds() async throws {
+    @Test func deadlineIsSixtySeconds() async {
         let input = ShotPromptWriter.Input(scene: "A silent hallway.", beatFrames: [120], windowSeconds: 5)
         let now = ContinuousClock.now
         let model = ShotPromptModelStub(nil, wait: .seconds(120))

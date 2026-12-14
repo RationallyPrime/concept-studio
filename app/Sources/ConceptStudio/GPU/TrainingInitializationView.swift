@@ -14,11 +14,13 @@ struct TrainingInitializationView: View {
     private func recipeImport(_ row: ModelRow) -> some View {
         DisclosureGroup("Start a new \(row.shortName) run from existing LoRA weights") {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Import the native AI Toolkit recipe that trained the LoRA, then its .safetensors file. "
-                    + "The new run uses your selected dataset and starts at step zero. To continue a saved "
-                    + "ConceptStudio run on its original data, use Continue in Saved runs instead.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Import the native AI Toolkit recipe that trained the LoRA, then its .safetensors file. "
+                        + "The new run uses your selected dataset and starts at step zero. To continue a saved "
+                        + "ConceptStudio run on its original data, use Continue in Saved runs instead."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
                 StudioTermsHelp(terms: [.trainingRecipe, .warmStart, .checkpoint, .precision, .baseModel])
                 Button("Choose AI Toolkit recipe…") { chooseRecipe(for: row) }
                 if let recipe = workspace.nativeRecipeOriginal, workspace.nativeRecipe?.modelID == row.id {
@@ -93,11 +95,13 @@ struct TrainingBudgetView: View {
                 Button("Raise run budget…") { raiseBudget(from: cap) }
                     .disabled((higherCap ?? 0) <= cap)
             }
-            Text("The run budget includes input transfer, preparation, regularisation images and continued training. "
-                + "ConceptStudio tries to stop the GPU at whichever cap it reaches first. Estimates exclude "
-                + "separately billed storage. " + workspace.trainingBudgetProtectionNote)
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "The run budget includes input transfer, preparation, regularisation images and continued training. "
+                    + "ConceptStudio tries to stop the GPU at whichever cap it reaches first. Estimates exclude "
+                    + "separately billed storage. " + workspace.trainingBudgetProtectionNote
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.budget, .gpu, .resume])
         }
     }

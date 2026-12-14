@@ -12,9 +12,11 @@ private enum ThinkingWire {
         anthropic: Bool = false,
         api: GeminiClient.API = .developer
     ) async throws -> JSONValue {
-        let response = try StubTransport.json(anthropic
-            ? ["content": [["type": "text", "text": caption]]]
-            : ["candidates": [["content": ["parts": [["text": caption]]]]]])
+        let response = try StubTransport.json(
+            anthropic
+                ? ["content": [["type": "text", "text": caption]]]
+                : ["candidates": [["content": ["parts": [["text": caption]]]]]]
+        )
         let transport = StubTransport { _ in response }
         let client: any ModelClient = anthropic
             ? AnthropicClient(apiKey: "test", model: model, transport: transport)

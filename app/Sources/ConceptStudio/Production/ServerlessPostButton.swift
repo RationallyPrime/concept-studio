@@ -13,8 +13,10 @@ struct ServerlessPostButton: View {
 
     var body: some View {
         Button(title) { reviewing = true }
-            .disabled(session.busy || session.demoMode || session.compute.rental.mayBeBilling || session.gpu
-                .hasRunningPod)
+            .disabled(
+                session.busy || session.demoMode || session.compute.rental.mayBeBilling || session.gpu
+                    .hasRunningPod
+            )
             .sheet(isPresented: $reviewing) {
                 ServerlessPostSheet(
                     session: session,
@@ -70,12 +72,16 @@ struct ServerlessPostSheet: View {
                     )
                 }
                 if let destination = approval.plan.destination {
-                    Text("Large inputs stay in the private Hugging Face dataset \(destination.id). "
-                        + "This can include recognisable people and voices. Unchanged files are reused.")
+                    Text(
+                        "Large inputs stay in the private Hugging Face dataset \(destination.id). "
+                            + "This can include recognisable people and voices. Unchanged files are reused."
+                    )
                 }
                 if take.isRefinement {
-                    Text("The worker receives the saved video and sound latents, prompt and guide frames. "
-                        + "It reuses the original adapters and RefPacks. The refined result is a new take.")
+                    Text(
+                        "The worker receives the saved video and sound latents, prompt and guide frames. "
+                            + "It reuses the original adapters and RefPacks. The refined result is a new take."
+                    )
                 } else if take.finish?.placementID != nil {
                     Text("The worker receives the trimmed placement with its sound.")
                 } else {
@@ -83,8 +89,10 @@ struct ServerlessPostSheet: View {
                         "The entire movie and soundtrack go to the worker, including outside the marks."
                     )
                 }
-                Text("The worker gets a read token through your RunPod account. "
-                    + "The replacement movie returns to this project and leaves the original intact.")
+                Text(
+                    "The worker gets a read token through your RunPod account. "
+                        + "The replacement movie returns to this project and leaves the original intact."
+                )
                 SecureField("Hugging Face read token", text: $readToken).disabled(submitted)
                 HStack(spacing: 16) {
                     Link("Render model access", destination: H3VideoVariant.modelPageURL)
@@ -92,9 +100,11 @@ struct ServerlessPostSheet: View {
                 }
                 .font(.caption)
                 let price = approval.price
-                Text("\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
-                    + "Maximum execution charge \(StudioMoney.format(price.budget)) for this job. "
-                    + ComputePresentation.serverlessExtras)
+                Text(
+                    "\(StudioMoney.perHour(price.hourlyRate)) for up to \(Int(price.seconds)) s of execution. "
+                        + "Maximum execution charge \(StudioMoney.format(price.budget)) for this job. "
+                        + ComputePresentation.serverlessExtras
+                )
                 if submitted, session.busy { ProgressView(session.message).controlSize(.small) }
             } else if account.isEmpty {
                 RunPodAccountPrompt(message: "Connect RunPod in Settings to review a serverless price.")

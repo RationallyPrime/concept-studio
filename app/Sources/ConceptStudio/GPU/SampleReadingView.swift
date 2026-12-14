@@ -50,8 +50,10 @@ struct SampleReadingView: View {
             )
             if let earlier = reading.earlier {
                 HStack {
-                    Text("Step \(earlier.step) is the last inspected row before that."
-                        + (earlier.checkpoint == nil ? " Its checkpoint is no longer saved." : ""))
+                    Text(
+                        "Step \(earlier.step) is the last inspected row before that."
+                            + (earlier.checkpoint == nil ? " Its checkpoint is no longer saved." : "")
+                    )
                     Button("Show step \(earlier.step)") { show(earlier.step) }
                 }
             }
@@ -68,10 +70,12 @@ struct SampleReadingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.callout.weight(.semibold))
             Text(reason).fixedSize(horizontal: false, vertical: true)
-            Text("Looked at: " + cells.compactMap { cell in
-                reading.shown[cell].map { "step \($0.step) · \(SampleGridPlan.column($0.column))" }
-            }.joined(separator: "; "))
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(
+                "Looked at: " + cells.compactMap { cell in
+                    reading.shown[cell].map { "step \($0.step) · \(SampleGridPlan.column($0.column))" }
+                }.joined(separator: "; ")
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
         }
     }
 

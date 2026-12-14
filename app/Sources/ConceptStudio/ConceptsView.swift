@@ -17,10 +17,12 @@ struct ConceptsView: View {
             VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
                 Text("Choose the concept this LoRA will learn")
                     .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                Text("A concept can be a person, an object, a character, a visual style or a movement. "
-                    + "Start with one concept. The captions describe everything else in your training data, "
-                    + "while a trigger names the concept itself.")
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "A concept can be a person, an object, a character, a visual style or a movement. "
+                        + "Start with one concept. The captions describe everything else in your training data, "
+                        + "while a trigger names the concept itself."
+                )
+                .fixedSize(horizontal: false, vertical: true)
                 Toggle("Adult content", isOn: Binding(
                     get: { session.project?.job.adultContent ?? false },
                     set: { session.setAdultContent($0) }
@@ -44,17 +46,21 @@ struct ConceptsView: View {
                     .disabled(session.busy || session.editing)
                 }
                 if session.demoMode {
-                    StudioNotice("The demo starts with the facial identity of one fictional adult. "
-                        + "Its original trigger is NORA7. The 24 synthetic photos vary the clothes, "
-                        + "pose, setting and light.")
+                    StudioNotice(
+                        "The demo starts with the facial identity of one fictional adult. "
+                            + "Its original trigger is NORA7. The 24 synthetic photos vary the clothes, "
+                            + "pose, setting and light."
+                    )
                 }
                 ForEach(concepts, id: \.trigger) { concept in
                     conceptSummary(concept)
                 }
                 if !session.advancedUser, !session.advancedConceptOverrides.isEmpty {
-                    StudioNotice("Advanced settings still in force: "
-                        + session.advancedConceptOverrides.joined(separator: "; ")
-                        + ". Turn on Advanced user to edit them.")
+                    StudioNotice(
+                        "Advanced settings still in force: "
+                            + session.advancedConceptOverrides.joined(separator: "; ")
+                            + ". Turn on Advanced user to edit them."
+                    )
                 }
                 if session.advancedUser {
                     DisclosureGroup("Advanced settings") {
@@ -130,22 +136,26 @@ struct ConceptsView: View {
                     Button("Edit concept…", systemImage: "pencil") { editor = EditorSelection(existing: concept) }
                         .disabled(session.busy || session.editing)
                     if concept.targetConcept.requiresLocator {
-                        Button(concept.targetConcept
-                            .isPersonIdentity ? "Choose reference photo…" : "Choose reference image…") {
-                                if let url = ProjectAccess.chooseImages(multiple: false).first {
-                                    session.chooseReference(trigger: concept.trigger, from: url)
-                                }
-                            }.disabled(session.busy || session.editing)
+                        Button(
+                            concept.targetConcept
+                                .isPersonIdentity ? "Choose reference photo…" : "Choose reference image…"
+                        ) {
+                            if let url = ProjectAccess.chooseImages(multiple: false).first {
+                                session.chooseReference(trigger: concept.trigger, from: url)
+                            }
+                        }.disabled(session.busy || session.editing)
                     }
                 }
                 if let warnings = session.faceReferenceWarnings[concept.trigger], !warnings.isEmpty {
                     StudioNotice(warnings.joined(separator: " "), symbol: "exclamationmark.triangle")
                 }
                 if concept.targetConcept.requiresLocator {
-                    Text(concept.targetConcept.isPersonIdentity
-                        ? "Use a clear reference to help identify the same person in each sample."
-                        : "A reference helps the model locate this object or character in each sample.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        concept.targetConcept.isPersonIdentity
+                            ? "Use a clear reference to help identify the same person in each sample."
+                            : "A reference helps the model locate this object or character in each sample."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             }
         }
@@ -186,10 +196,12 @@ struct ConceptsView: View {
                 Text(concept.trigger).font(InstantPrint.display(size: 38)).tracking(2.5)
                     .foregroundStyle(InstantPrint.ink).lineLimit(1).minimumScaleFactor(0.5)
                     .textSelection(.enabled)
-                Text(concept.classNoun.caseInsensitiveCompare(concept.targetConcept.title) == .orderedSame
-                    ? concept.targetConcept.title
-                    : "\(concept.targetConcept.title) · class noun \(concept.classNoun)")
-                    .font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
+                Text(
+                    concept.classNoun.caseInsensitiveCompare(concept.targetConcept.title) == .orderedSame
+                        ? concept.targetConcept.title
+                        : "\(concept.targetConcept.title) · class noun \(concept.classNoun)"
+                )
+                .font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
             }
             .padding(.horizontal, 6).padding(.top, 10).padding(.bottom, 14)
         }
@@ -361,8 +373,10 @@ struct ConceptEditor: View {
                             + (!TargetConcept.beginnerChoices.contains(fields.target)
                                 ? ["Detailed category: \(fields.target.title)"] : [])
                         if !overrides.isEmpty {
-                            StudioNotice("Advanced settings still in force: " + overrides.joined(separator: "; ")
-                                + ". Turn on Advanced user to edit them.")
+                            StudioNotice(
+                                "Advanced settings still in force: " + overrides.joined(separator: "; ")
+                                    + ". Turn on Advanced user to edit them."
+                            )
                         }
                     }
                     if session.advancedUser {
@@ -372,8 +386,10 @@ struct ConceptEditor: View {
                                 Text("The ordinary noun used beside the trigger: person, dog, mug, style or motion.")
                                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
                                 Text("Caption detail overrides").font(.headline)
-                                Text("The category supplies these defaults. Change them only to refine which details "
-                                    + "the captions should describe; use one per line.").font(.callout)
+                                Text(
+                                    "The category supplies these defaults. Change them only to refine which details "
+                                        + "the captions should describe; use one per line."
+                                ).font(.callout)
                                 TextEditor(text: $fields.describe).frame(height: 100).border(.quaternary)
                                     .accessibilityLabel("Caption detail overrides")
                                 boundaryExceptions

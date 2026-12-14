@@ -11,16 +11,20 @@ struct RunHistoryView: View {
         VStack(alignment: .leading, spacing: StudioStyle.contentSpacing) {
             StudioSection(title: "Saved training runs", subtitle: "Settings and results stay with this project.") {
                 if workspace.runHistory.isEmpty {
-                    Text("No training runs yet. When you start one, its settings and results are saved here "
-                        + "so you can use them again.")
-                        .foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "No training runs yet. When you start one, its settings and results are saved here "
+                            + "so you can use them again."
+                    )
+                    .foregroundStyle(StudioStyle.supportingText)
                 } else {
                     Form {
                         Picker("Run", selection: $workspace.selectedHistoryRunID) {
                             ForEach(workspace.runHistory.reversed()) { run in
-                                Text("Run \((workspace.runHistory.firstIndex { $0.runID == run.runID } ?? 0) + 1) · "
-                                    + run.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                    .tag(run.runID)
+                                Text(
+                                    "Run \((workspace.runHistory.firstIndex { $0.runID == run.runID } ?? 0) + 1) · "
+                                        + run.startedAt.formatted(date: .abbreviated, time: .shortened)
+                                )
+                                .tag(run.runID)
                             }
                         }
                     }.formStyle(.columns)
@@ -94,14 +98,18 @@ struct RunHistoryView: View {
         if workspace.modelTable.canResume(run.trainer) {
             Divider()
             Text("Continue this run").font(.headline)
-            Text("A checkpoint is a saved version of the model during training. Continuing resumes the latest "
-                + "checkpoint on the same saved storage, keeping this run's data and training settings.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
+            Text(
+                "A checkpoint is a saved version of the model during training. Continuing resumes the latest "
+                    + "checkpoint on the same saved storage, keeping this run's data and training settings."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.checkpoint, .resume, .datasetRevision, .warmStart, .trainingRecipe])
             if run.localInputDigest != nil {
-                Text("For a direct upload, the included media, saved captions and job must still match this run. "
-                    + "Changed inputs need a new run instead.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "For a direct upload, the included media, saved captions and job must still match this run. "
+                        + "Changed inputs need a new run instead."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             Form {
                 TextField("Continue to total steps", value: $totalSteps, format: .number)
@@ -117,9 +125,11 @@ struct RunHistoryView: View {
                     captureLocal: session.captureTrainingInputs
                 ) }
             }
-            .disabled(workspace.isBusy || workspace.isTraining || !workspace.hasRunningPod
-                || session.busy || session.editing || run.checkpoints.isEmpty || totalSteps <= run.latestStep
-                || workspace.resumeUnavailableReason(run) != nil)
+            .disabled(
+                workspace.isBusy || workspace.isTraining || !workspace.hasRunningPod
+                    || session.busy || session.editing || run.checkpoints.isEmpty || totalSteps <= run.latestStep
+                    || workspace.resumeUnavailableReason(run) != nil
+            )
             .help("Find the checkpoints on this run's storage first. Continuing keeps its original data and settings.")
             if !run.checkpoints.isEmpty {
                 Text("\(run.checkpoints.count) saved checkpoints found for this run.")
@@ -134,9 +144,11 @@ struct RunHistoryView: View {
         } else {
             Divider()
             Text("Continue this run").font(.headline)
-            Text("This model's trainer cannot continue a run from a checkpoint. To train longer, use these "
-                + "settings for a new run with more steps.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
+            Text(
+                "This model's trainer cannot continue a run from a checkpoint. To train longer, use these "
+                    + "settings for a new run with more steps."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
         }
     }
 

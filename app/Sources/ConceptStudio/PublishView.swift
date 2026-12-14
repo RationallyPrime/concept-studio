@@ -21,12 +21,16 @@ struct PublishView: View {
                 Divider()
                 if session.gpu.usesLocalDataset {
                     StudioSection(title: "Upload directly to your cloud GPU") {
-                        Text("Check your saved training data here, then rent a "
-                            + "cloud GPU and start training. The app uploads your included targets directly over its "
-                            + "authenticated connection. No dataset account is required.")
-                        Text("Up to 2 GiB per file and 20 GiB per dataset. "
-                            + "Some starting models still require their own account or license access.")
-                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        Text(
+                            "Check your saved training data here, then rent a "
+                                + "cloud GPU and start training. The app uploads your included targets directly over its "
+                                + "authenticated connection. No dataset account is required."
+                        )
+                        Text(
+                            "Up to 2 GiB per file and 20 GiB per dataset. "
+                                + "Some starting models still require their own account or license access."
+                        )
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }
                 } else {
                     StudioSection(
@@ -36,9 +40,11 @@ struct PublishView: View {
                         TextField("Hugging Face owner/dataset", text: $session.repoID).textFieldStyle(.roundedBorder)
                         Toggle("Private dataset", isOn: $session.privateDataset)
                             .disabled(session.project?.job.adultContent == true)
-                        Text("Private datasets are visible only to accounts with access. "
-                            + "Keep this on for private images and clips.")
-                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        Text(
+                            "Private datasets are visible only to accounts with access. "
+                                + "Keep this on for private images and clips."
+                        )
+                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
                     }.disabled(session.busy)
                 }
                 HuggingFaceAccountView(session: session)
@@ -67,10 +73,14 @@ struct PublishView: View {
                     }
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help(session.gpu.usesLocalDataset
-                        ? "Check saved training data (⌘↩)" : "Publish the dataset (⌘↩)")
-                    .disabled(session.busy
-                        || (!session.demoMode && !session.gpu.usesLocalDataset && session.repoID.isEmpty))
+                    .help(
+                        session.gpu.usesLocalDataset
+                            ? "Check saved training data (⌘↩)" : "Publish the dataset (⌘↩)"
+                    )
+                    .disabled(
+                        session.busy
+                            || (!session.demoMode && !session.gpu.usesLocalDataset && session.repoID.isEmpty)
+                    )
                     if session.busy { ProgressView(session.message).controlSize(.small) }
                 }
                 Text(publishActionNote)
@@ -108,8 +118,10 @@ struct PublishView: View {
                 Spacer(minLength: 0)
             }
             if !session.uncaptionedPublishingImages.isEmpty {
-                StudioNotice("\(session.uncaptionedPublishingImages.count) samples have no caption "
-                    + (session.projectState.includeUncaptioned ? "and will be included." : "and will be left out."))
+                StudioNotice(
+                    "\(session.uncaptionedPublishingImages.count) samples have no caption "
+                        + (session.projectState.includeUncaptioned ? "and will be included." : "and will be left out.")
+                )
                 Toggle("Include them anyway", isOn: Binding(
                     get: { session.projectState.includeUncaptioned },
                     set: { value in session.updateProjectState { $0.includeUncaptioned = value } }

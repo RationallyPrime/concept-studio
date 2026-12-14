@@ -61,8 +61,10 @@ struct DirectorNoteSheet: View {
                             }
                             if actions.isEmpty {
                                 Text("Review changes separately").font(.headline)
-                                Text("Preview a longer pause here on your Mac. A hand or coat repair makes a new " +
-                                    "take only after a separate price and mask review.")
+                                Text(
+                                    "Preview a longer pause here on your Mac. A hand or coat repair makes a new " +
+                                        "take only after a separate price and mask review."
+                                )
                                 Button("Preview half a second locally") {
                                     actions = [.init(kind: .pause, change: "Give the answer half a second.", box: [])]
                                 }.disabled(planning)
@@ -108,9 +110,11 @@ struct DirectorNoteSheet: View {
         Text("What should change?").font(.headline)
         ShotWritingEditor(title: "Director’s instructions", text: $note, readOnly: planning || !actions.isEmpty)
             .field(height: 85)
-        Text("The shot prompt model receives these frames, their prompts, wardrobe and trim details, " +
-            "and your note. Provider charges may apply. Asking starts no render.")
-            .font(.caption).foregroundStyle(.secondary)
+        Text(
+            "The shot prompt model receives these frames, their prompts, wardrobe and trim details, " +
+                "and your note. Provider charges may apply. Asking starts no render."
+        )
+        .font(.caption).foregroundStyle(.secondary)
         if planning {
             ProgressView("Reading the note…").controlSize(.small)
         } else if actions.isEmpty {
@@ -140,9 +144,11 @@ struct DirectorNoteSheet: View {
             Text("+\(DirectorPause.frames) frames at \(FrameGrid.fps) fps · $0 on this Mac")
                 .font(.callout.bold())
             Text(pause.changes.joined(separator: "\n")).font(.callout.monospacedDigit())
-            Text("Restores picture and sound together. Listen for any speech in the extra footage. " +
-                "The rest of the cut shifts by half a second. The chosen takes stay intact.")
-                .font(.caption)
+            Text(
+                "Restores picture and sound together. Listen for any speech in the extra footage. " +
+                    "The rest of the cut shifts by half a second. The chosen takes stay intact."
+            )
+            .font(.caption)
             if clock.reels.count == 2 {
                 HStack {
                     ForEach(Array(clock.reels.enumerated()), id: \.element.id) { index, reel in
@@ -172,8 +178,10 @@ struct DirectorNoteSheet: View {
                     .buttonStyle(.borderedProminent)
             } else { ProgressView("Preparing the comparison…") }
         } else {
-            Text("There aren’t twelve unused frames on the 24 fps sources at this cut. Check the trims, " +
-                "overlapping placements and active finishes, or choose another performance.")
+            Text(
+                "There aren’t twelve unused frames on the 24 fps sources at this cut. Check the trims, " +
+                    "overlapping placements and active finishes, or choose another performance."
+            )
         }
     }
 

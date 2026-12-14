@@ -48,9 +48,11 @@ extension ComputeService {
     }
 
     func rememberDiscovered(_ observed: [RentedPod], account: String) throws {
-        let tracked = Set(([gpu.saved].compactMap(\.self) + gpu.keptPods)
-            .filter { $0.runpodKey == account }.map(\.pod.id) +
-            [rental.receipt].compactMap { $0?.account == account ? $0?.id : nil })
+        let tracked = Set(
+            ([gpu.saved].compactMap(\.self) + gpu.keptPods)
+                .filter { $0.runpodKey == account }.map(\.pod.id) +
+                [rental.receipt].compactMap { $0?.account == account ? $0?.id : nil }
+        )
         try store.update { records in
             var leases = records.discovered.filter { $0.account != account || !tracked.contains($0.pod.id) }
             for pod in observed where !tracked.contains(pod.id) {

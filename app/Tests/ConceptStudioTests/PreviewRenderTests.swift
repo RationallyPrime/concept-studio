@@ -37,8 +37,10 @@ struct PreviewRenderTests {
             isDirectory: true
         )
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let filter = Set((ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_SCREENS"] ?? "")
-            .split(separator: ",").map(String.init))
+        let filter = Set(
+            (ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_SCREENS"] ?? "")
+                .split(separator: ",").map(String.init)
+        )
         let suite = "ConceptStudio.previews." + UUID().uuidString
         let preferences = try #require(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }

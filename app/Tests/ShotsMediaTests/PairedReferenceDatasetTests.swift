@@ -59,10 +59,14 @@ struct PairedReferenceDatasetTests {
         let shot = ShotPromptCompiler.sharedReferenceSections(for: map)
         let caption = try String(contentsOf: folder.appendingPathComponent("answers/0001.txt"), encoding: .utf8)
         #expect(caption == pairing.caption)
-        #expect(caption.components(separatedBy: "\n").prefix(shot.joined(separator: "\n")
-                .components(separatedBy: "\n").count).joined(separator: "\n") == shot.joined(separator: "\n"))
-        #expect(caption.hasSuffix("detailed_description: <Subject 1> stands facing the camera wearing "
-                + "the outfit in <Picture 2>."))
+        #expect(caption.components(separatedBy: "\n").prefix(
+            shot.joined(separator: "\n")
+                .components(separatedBy: "\n").count
+        ).joined(separator: "\n") == shot.joined(separator: "\n"))
+        #expect(caption.hasSuffix(
+            "detailed_description: <Subject 1> stands facing the camera wearing "
+                + "the outfit in <Picture 2>."
+        ))
 
         let manifest = try JSONSerialization.jsonObject(
             with: Data(contentsOf: folder.appendingPathComponent("pairs.json"))

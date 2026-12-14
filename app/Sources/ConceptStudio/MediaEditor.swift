@@ -420,8 +420,10 @@ enum MediaEditor {
             )
         }
         guard timeline.supportsTiming(startFrame: startFrame, frameCount: frameCount, format: format) else {
-            throw StudioError.message("\(format.title) requires \(format.timingRequirement). "
-                + "Choose a compatible portion or import a compatible copy; no clip was retimed or replaced.")
+            throw StudioError.message(
+                "\(format.title) requires \(format.timingRequirement). "
+                    + "Choose a compatible portion or import a compatible copy; no clip was retimed or replaced."
+            )
         }
         guard let export = AVAssetExportSession(
             asset: AVURLAsset(url: url),
@@ -435,19 +437,25 @@ enum MediaEditor {
             try Task.checkCancellation()
             let exported = try await videoTimeline(url: output)
             guard exported.times.count == frameCount else {
-                throw StudioError.message("The exported clip did not contain exactly \(frameCount) frames. "
-                    + "Choose another start frame or another clip; no target was replaced.")
+                throw StudioError.message(
+                    "The exported clip did not contain exactly \(frameCount) frames. "
+                        + "Choose another start frame or another clip; no target was replaced."
+                )
             }
             guard exported.supportsTiming(startFrame: 0, frameCount: frameCount, format: format),
                   abs(exported.end.seconds - range.duration.seconds) < 0.002 else {
-                throw StudioError.message("The exported clip changed its duration or frame timing. "
-                    + "Choose another clip; no target was replaced.")
+                throw StudioError.message(
+                    "The exported clip changed its duration or frame timing. "
+                        + "Choose another clip; no target was replaced."
+                )
             }
             for (index, time) in exported.times.enumerated() {
                 let original = timeline.times[startFrame + index] - range.start
                 guard abs(time.seconds - original.seconds) < 0.002 else {
-                    throw StudioError.message("The exported clip changed frame timing. "
-                        + "Choose another clip; no target was replaced.")
+                    throw StudioError.message(
+                        "The exported clip changed frame timing. "
+                            + "Choose another clip; no target was replaced."
+                    )
                 }
             }
             return try await (range, videoInfo(url: output))

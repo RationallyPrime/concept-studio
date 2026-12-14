@@ -30,9 +30,11 @@ extension H3VideoVariant {
     var environment: JSONObject {
         [
             "RENDER_REVISION": .string(revision),
-            "RENDER_INVENTORY_SHA256": .string(self == .fl2va
-                ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
-                : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042"),
+            "RENDER_INVENTORY_SHA256": .string(
+                self == .fl2va
+                    ? "189b04087306fb098a6fcc6a4336ccea6c659f705f426a16fa7b2534c5202951"
+                    : "d856fa4ec17526c96b51cbddf656247388eff09011ecd836d3be374eeea6a042"
+            ),
             "RENDER_TIMEOUT_SECONDS": .string(String(Int(Self.timeout) - 80)),
             "HF_TOKEN": .string(PodSecrets.reference(Self.secret)),
         ]

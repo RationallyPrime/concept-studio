@@ -39,9 +39,11 @@ struct TrainingAugmentationControls: View {
                     Text(TrainingAugmentation.square.title).tag(TrainingAugmentation.square)
                 }
             }
-            Text("Off by default. Captions that name left or right are never flipped. "
-                + "Transforms run during training without creating media copies.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(
+                "Off by default. Captions that name left or right are never flipped. "
+                    + "Transforms run during training without creating media copies."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
             if workspace.trainingAugmentation != workspace.effectiveAugmentation {
                 Text("The saved augmentation choice is unavailable for these inputs and will not be applied.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)

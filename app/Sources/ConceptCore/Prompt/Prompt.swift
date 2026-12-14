@@ -65,8 +65,10 @@ public enum Prompt {
         mapping: Job.Mapping,
         isVideo: Bool = false
     ) throws -> String {
-        try join(sections(skill: skill, profileText: profileText, job: job, mapping: mapping, isVideo: isVideo)
-            + [captionerTask])
+        try join(
+            sections(skill: skill, profileText: profileText, job: job, mapping: mapping, isVideo: isVideo)
+                + [captionerTask]
+        )
     }
 
     /// For regularization images: skill instructions, profile, the skill's regularization guidance,
@@ -95,8 +97,10 @@ public enum Prompt {
         mapping: Job.Mapping,
         isVideo: Bool = false
     ) throws -> String {
-        try join(sections(skill: skill, profileText: profileText, job: job, mapping: mapping, isVideo: isVideo)
-            + [criticTask])
+        try join(
+            sections(skill: skill, profileText: profileText, job: job, mapping: mapping, isVideo: isVideo)
+                + [criticTask]
+        )
     }
 
     public static func criticUserTurn(caption: String) -> String {

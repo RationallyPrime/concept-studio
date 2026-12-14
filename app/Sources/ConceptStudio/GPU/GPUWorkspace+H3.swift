@@ -112,9 +112,11 @@ extension GPUWorkspace {
         adapter: H3TrainingAdapter, containsVideo: Bool, guidanceLoss: Bool
     ) throws {
         guard !guidanceLoss || !adapter.refusesGuidanceLoss(containsVideo: containsVideo) else {
-            throw StudioError.message("The Circlestone H3 training adapter requires guidance preservation loss "
-                + "to stay off. Choose the Ostris adapter in Advanced, or import a native recipe with "
-                + "use_training_adapter: false, to train with it.")
+            throw StudioError.message(
+                "The Circlestone H3 training adapter requires guidance preservation loss "
+                    + "to stay off. Choose the Ostris adapter in Advanced, or import a native recipe with "
+                    + "use_training_adapter: false, to train with it."
+            )
         }
     }
 
@@ -227,9 +229,11 @@ extension GPUWorkspace {
         guard !gpus.isEmpty, gpus.allSatisfy({ index in
             inventory.contains { $0.index == index && $0.memoryTotalMiB >= minimumMiB }
         }) else {
-            throw StudioError.message(row.gpu.verifyMessage
-                ?? "This computer does not have enough graphics memory for \(row.shortName). "
-                + "Rent a cloud GPU with at least \(row.gpu.minVRAMGB) GB per GPU for training.")
+            throw StudioError.message(
+                row.gpu.verifyMessage
+                    ?? "This computer does not have enough graphics memory for \(row.shortName). "
+                    + "Rent a cloud GPU with at least \(row.gpu.minVRAMGB) GB per GPU for training."
+            )
         }
     }
 
@@ -378,8 +382,10 @@ extension GPUWorkspace {
         guard let checkpoint = initialCheckpoint else { return nil }
         guard nativeRecipeHook != nil, let recipe = nativeRecipe, let original = nativeRecipeOriginal,
               rank == recipe.rank else {
-            throw StudioError.message("Starting LoRA weights require their imported \(nativeRecipeName) recipe "
-                + "and matching rank. Restore the imported rank or remove the starting weights for a new rank.")
+            throw StudioError.message(
+                "Starting LoRA weights require their imported \(nativeRecipeName) recipe "
+                    + "and matching rank. Restore the imported rank or remove the starting weights for a new rank."
+            )
         }
         let canonical = original.deletingLastPathComponent().appendingPathComponent("initial-recipe.json")
         // Initializer files bind model/network quality to starting weights. Editable save

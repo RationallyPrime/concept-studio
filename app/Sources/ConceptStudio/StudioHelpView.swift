@@ -67,10 +67,12 @@ struct StudioHelpView: View {
                 Text(PrevisCoreAttribution.notice()).font(.callout).textSelection(.enabled)
                 Divider()
                 Text("Bundled dependencies").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("ConceptStudio bundles Yams (MIT), ONNX Runtime (MIT), "
-                    + "Ubuntu Sans (Ubuntu Font Licence 1.0), and Sparkle in Developer ID builds (MIT/BSD/zlib).")
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "ConceptStudio bundles Yams (MIT), ONNX Runtime (MIT), "
+                        + "Ubuntu Sans (Ubuntu Font Licence 1.0), and Sparkle in Developer ID builds (MIT/BSD/zlib)."
+                )
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
                 BetaDocumentButton(title: "Third-party licences", document: .thirdPartyLicenses)
             }
             .frame(maxWidth: 760, alignment: .leading)

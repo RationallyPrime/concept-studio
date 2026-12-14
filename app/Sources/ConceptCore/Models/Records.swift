@@ -109,8 +109,10 @@ public struct ResponseRecord: Sendable, Equatable {
         requests = object["requests"]?.intValue ?? 0
         caption = object["caption"].flatMap { try? $0.decode(Caption.self) }
         critique = object["critique"].flatMap { try? $0.decode(Critique.self) }
-        extra = JSONObject(object.pairs.filter { !ResponseRecord.fixedKeys.contains($0.key) }
-            .map { ($0.key, $0.value) })
+        extra = JSONObject(
+            object.pairs.filter { !ResponseRecord.fixedKeys.contains($0.key) }
+                .map { ($0.key, $0.value) }
+        )
     }
 
     /// Fixed key order first, then `extra` in its stored order.

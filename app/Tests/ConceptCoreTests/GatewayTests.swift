@@ -104,7 +104,7 @@ struct GatewayTests {
     }
 
     @Test(arguments: ["openrouter", "vercel", "gateway/openai", "gateway/anthropic", "gateway/google"])
-    func refusesJobHost(kind: String) throws {
+    func refusesJobHost(kind: String) {
         let error = #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(
                 EndpointSpec(kind: kind, model: "model", baseURL: "https://job-controlled.test"), keys: GatewayWire.keys
@@ -114,21 +114,21 @@ struct GatewayTests {
     }
 
     @Test(arguments: ["gateway", "gateway/", "gateway/evil", "gateway/bedrock", "gateway/groq"])
-    func unsupportedProviderIsConfigurationError(_ kind: String) throws {
+    func unsupportedProviderIsConfigurationError(_ kind: String) {
         #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(EndpointSpec(kind: kind, model: "model"), keys: GatewayWire.keys)
         }
     }
 
     @Test(arguments: ["not-regional", "pylf_v1_evil_test", "pylf_vX_us_test", "pylf_v1_us_", "pylf_v1_us_test\n"])
-    func invalidGatewayKeyIsConfigurationError(_ key: String) throws {
+    func invalidGatewayKeyIsConfigurationError(_ key: String) {
         let error = #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve("gateway/openai:gpt-5.2", keys: StaticKeyStore([.gateway: key]))
         }
         #expect(error?.message == "Pydantic AI Gateway key must encode the supported us or eu region")
     }
 
-    @Test func requiresOwnKey() throws {
+    @Test func requiresOwnKey() {
         for (spec, provider): (String, Provider) in [
             ("vercel:openai/gpt-5.2", .vercel),
             ("gateway/openai:gpt-5.2", .gateway),
@@ -215,7 +215,7 @@ struct ResponsesGatewayTests {
         #expect(body["store"] == .bool(false))
     }
 
-    @Test func refusalAndMalformedRepliesAreErrors() throws {
+    @Test func refusalAndMalformedRepliesAreErrors() {
         for response: JSONValue in [
             .object(["output": .array([])]),
             .object(["output": .array([.object(["type": .string("message"), "content": .array([

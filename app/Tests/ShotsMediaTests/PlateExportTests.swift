@@ -368,7 +368,7 @@ struct PlateExportTests {
         }
     }
 
-    @Test func aPlateShotWithoutItsImageIsRefusedInWords() async throws {
+    @Test func aPlateShotWithoutItsImageIsRefusedInWords() async {
         let scene = scene()
         let empty = FileManager.default.temporaryDirectory
             .appendingPathComponent("shots-noplate-\(UUID().uuidString)", isDirectory: true)

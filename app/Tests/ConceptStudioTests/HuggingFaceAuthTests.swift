@@ -42,11 +42,13 @@ struct HuggingFaceAuthTests {
         #expect(saved.tokens?.refreshToken == "fresh-refresh")
         #expect(saved.tokens?.expiresAt == huggingFaceTestNow.addingTimeInterval(3600))
         let browser = try #require(await fixture.browserURLs.first)
-        let query = try Dictionary(uniqueKeysWithValues: #require(URLComponents(
-            url: browser,
-            resolvingAgainstBaseURL: false
-        )?
-            .queryItems?.map { ($0.name, $0.value!) }))
+        let query = try Dictionary(
+            uniqueKeysWithValues: #require(URLComponents(
+                url: browser,
+                resolvingAgainstBaseURL: false
+            )?
+                .queryItems?.map { ($0.name, $0.value!) })
+        )
         #expect(query["client_id"] == "fixture-public-client")
         #expect(try Set(#require(query["scope"]?.split(separator: " ").map(String.init))) ==
             Set(HuggingFaceAuthorization.scopes))
@@ -374,8 +376,10 @@ struct HuggingFaceAuthTests {
 
     private static func fields(_ request: URLRequest) -> [String: String] {
         let encoded = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
-        return Dictionary(uniqueKeysWithValues: URLComponents(string: "https://fixture.invalid/?" + encoded)!
-            .queryItems!.map { ($0.name, $0.value!) })
+        return Dictionary(
+            uniqueKeysWithValues: URLComponents(string: "https://fixture.invalid/?" + encoded)!
+                .queryItems!.map { ($0.name, $0.value!) }
+        )
     }
 
     private static func record(_ store: HuggingFaceTestSecrets) throws -> HuggingFaceOAuthRecord {

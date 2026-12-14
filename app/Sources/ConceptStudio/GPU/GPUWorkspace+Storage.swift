@@ -198,8 +198,10 @@ extension GPUWorkspace {
         }
         guard cap.isFinite, cap > saved.accruedGPUCostUSD else {
             if let explanation = offlineSpendExplanation {
-                throw StudioError.message(explanation + " To restart, choose a limit above the upper estimate "
-                    + "or explicitly authorize an additional GPU allowance.")
+                throw StudioError.message(
+                    explanation + " To restart, choose a limit above the upper estimate "
+                        + "or explicitly authorize an additional GPU allowance."
+                )
             }
             throw StudioError.message("Set the cloud GPU's budget above its GPU cost so far before starting it.")
         }
@@ -250,8 +252,10 @@ extension GPUWorkspace {
                     self.pod = pod
                 }
                 restartBlockedByHost = true
-                throw StudioError.message("This cloud GPU's host has no free GPU, so it cannot start now. "
-                    + "Try again later, or rent another GPU and keep this one’s files.")
+                throw StudioError.message(
+                    "This cloud GPU's host has no free GPU, so it cannot start now. "
+                        + "Try again later, or rent another GPU and keep this one’s files."
+                )
             }
             guard compute != nil || error is URLError || error is CancellationError else { throw error }
         }

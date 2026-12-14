@@ -256,8 +256,10 @@ extension GPUWorkspace {
         guard usesRegularization, !demoMode else { return nil }
         if ownRegularizationImages, regularizationFolder == nil, regularizationRemotePath != nil { return nil }
         guard let make else {
-            throw StudioError.message("Regularisation images are described by the captioner of the open project. "
-                + "Open the project and start training from the Training screen.")
+            throw StudioError.message(
+                "Regularisation images are described by the captioner of the open project. "
+                    + "Open the project and start training from the Training screen."
+            )
         }
         return try make(regularizationClassNouns)
     }

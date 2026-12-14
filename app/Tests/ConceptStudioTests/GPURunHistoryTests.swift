@@ -442,10 +442,14 @@ extension GPURunHistoryTests {
         #expect(workspace.result == pending)
         #expect(workspace.resultNeedsSaving)
         let saved = try #require(workspace.runHistory.first?.localFolder)
-        #expect(try Data(contentsOf: URL(fileURLWithPath: saved)
-                .appendingPathComponent("saved-run/final.safetensors")) == weights)
-        #expect(try Data(contentsOf: URL(fileURLWithPath: saved)
-                .appendingPathComponent("logs/tensorboard/run/events.out.tfevents.1")) == events)
+        #expect(try Data(
+            contentsOf: URL(fileURLWithPath: saved)
+                .appendingPathComponent("saved-run/final.safetensors")
+        ) == weights)
+        #expect(try Data(
+            contentsOf: URL(fileURLWithPath: saved)
+                .appendingPathComponent("logs/tensorboard/run/events.out.tfevents.1")
+        ) == events)
         #expect(workspace.message.contains("training logs are in the logs folder"))
         #expect(workspace.runHistory.first?.result?.state == .pushed(repo: "me/published-model"))
         let reopened = makeWorkspace(GPUTransport(), preferences)

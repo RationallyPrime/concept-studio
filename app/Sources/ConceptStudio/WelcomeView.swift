@@ -49,9 +49,11 @@ struct WelcomeView: View {
                             Text("Demo").font(.system(size: 12, weight: .semibold))
                                 .padding(.vertical, 3).padding(.horizontal, 8)
                                 .background(InstantPrint.demo, in: Capsule()).foregroundStyle(InstantPrint.demoText)
-                            Text("Try training an adapter with practice photos and simulated runs. "
-                                + "Nothing is rented or charged.")
-                                .foregroundStyle(StudioStyle.supportingText)
+                            Text(
+                                "Try training an adapter with practice photos and simulated runs. "
+                                    + "Nothing is rented or charged."
+                            )
+                            .foregroundStyle(StudioStyle.supportingText)
                             Spacer(minLength: 0)
                             Button { session.useDemo() } label: { Text("Open the demo").underline().bold() }
                                 .buttonStyle(.plain)

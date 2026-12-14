@@ -96,9 +96,11 @@ struct ChatGPTAuthorization {
         }
         guard values["state"] == state else { throw ChatGPTAuthError("The sign-in state did not match. Try again.") }
         if let error = values["error"] {
-            throw ChatGPTAuthError(error == "access_denied"
-                ? "ChatGPT sign-in was declined. No account was changed."
-                : "ChatGPT could not complete sign-in. Try again.")
+            throw ChatGPTAuthError(
+                error == "access_denied"
+                    ? "ChatGPT sign-in was declined. No account was changed."
+                    : "ChatGPT could not complete sign-in. Try again."
+            )
         }
         guard let code = values["code"], !code.isEmpty else {
             throw ChatGPTAuthError("ChatGPT did not return a sign-in code. Try again.")

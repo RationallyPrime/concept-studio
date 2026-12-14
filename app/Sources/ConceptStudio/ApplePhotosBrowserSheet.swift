@@ -313,9 +313,11 @@ struct ApplePhotosBrowserSheet: View {
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(payload == nil || session.busy || session.demoMode)
-                .help(session.demoMode
-                    ? "Close the demo to import from Apple Photos."
-                    : "Import selected photos and clips (⌘↩)")
+                .help(
+                    session.demoMode
+                        ? "Close the demo to import from Apple Photos."
+                        : "Import selected photos and clips (⌘↩)"
+                )
             }
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
@@ -326,9 +328,11 @@ struct ApplePhotosBrowserSheet: View {
             Label(title, systemImage: "magnifyingglass")
         }
         .disabled(session.demoMode || session.busy)
-        .help(session.demoMode
-            ? "Close the demo to import from Apple Photos."
-            : "Open Apple's system Photos picker, including People search and limited-access selection.")
+        .help(
+            session.demoMode
+                ? "Close the demo to import from Apple Photos."
+                : "Open Apple's system Photos picker, including People search and limited-access selection."
+        )
     }
 
     private func startFaceMatch(trigger: String, referenceURL: URL) {

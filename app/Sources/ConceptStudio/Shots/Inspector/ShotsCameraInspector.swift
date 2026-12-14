@@ -25,8 +25,10 @@ struct ShotsCameraInspector: View {
             })) {
                 ForEach(Rig.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
-            .help("What holds the camera. It sets the kind of natural shake the camera has. "
-                + "Car mount lets the camera ride on the entity chosen under Mount.")
+            .help(
+                "What holds the camera. It sets the kind of natural shake the camera has. "
+                    + "Car mount lets the camera ride on the entity chosen under Mount."
+            )
             ShotsInspectorSlider(
                 title: "Rig intensity",
                 value: shot.camera.rigIntensity,
@@ -52,8 +54,10 @@ struct ShotsCameraInspector: View {
                 Text("Nothing").tag("")
                 ForEach(store.currentScene?.entities ?? []) { Text($0.name).tag($0.id) }
             }
-            .help("With Rig set to Car mount, the camera rides on this person or prop, such as a car, "
-                + "and its marks are measured from it. Other rigs ignore it.")
+            .help(
+                "With Rig set to Car mount, the camera rides on this person or prop, such as a car, "
+                    + "and its marks are measured from it. Other rigs ignore it."
+            )
             ShotsFramingSection(store: store, shot: shot)
             ShotsCameraMoveSection(store: store)
         }

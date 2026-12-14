@@ -8,7 +8,7 @@ import Testing
 @Suite("modelclient extra_body privacy keys")
 struct JobExtraBodyPrivacyTests {
     @Test(arguments: ["store", "Store", "metadata", "user", "safety_identifier"])
-    func jobCannotControlProviderRetention(key: String) throws {
+    func jobCannotControlProviderRetention(key: String) {
         #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(
                 EndpointSpec(
