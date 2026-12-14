@@ -61,6 +61,9 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install_args: swiftlint swiftformat
       - run: swift --version
+      # Lint needs no build: a style failure reports in seconds, before the build and test minutes.
+      - run: swiftlint lint --strict --quiet
+      - run: swiftformat Sources Tests PrevisCore/Sources PrevisCore/Tests --lint
       # Tests are built here, outside the watchdog: compiling them takes two to five minutes on this runner, and
       # the watchdog's five minutes are for a hung test run, not a slow compile.
       - run: swift build --build-tests
@@ -72,8 +75,6 @@ jobs:
       - run: swift build --build-tests --package-path PrevisCore
       - name: swift test PrevisCore (standalone package, same watchdog)
         run: ../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore
-      - run: swiftlint lint --strict --quiet
-      - run: swiftformat Sources Tests PrevisCore/Sources PrevisCore/Tests --lint
 
   pod:
     name: pod (${{ matrix.tree }})
@@ -104,7 +105,8 @@ jobs:
         working-directory: pod/${{ matrix.tree }}
         run: |
           if [ "${{ matrix.tree }}" = scripts ]; then py=../agent/.venv/bin; else py=.venv/bin; fi
-          $py/python -m pytest tests -q
+          # -rs prints each skipped test with its reason.
+          $py/python -m pytest tests -q -rs
           ruff check .
           ruff format --check .
           ty check
