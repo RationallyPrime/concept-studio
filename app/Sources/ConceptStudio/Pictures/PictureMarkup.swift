@@ -48,6 +48,7 @@ struct PictureMarkup: View {
             Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             if !error.isEmpty { Text(error).foregroundStyle(.red) }
         }.padding().frame(width: 640, height: 610)
+            .instantPrintGround()
             .task {
                 do { let png = try await Task.detached { [source] in try source.input().png }.value
                     image = try MediaEditor.orientedImage(png)

@@ -108,6 +108,7 @@ struct PictureSheet: View {
             }
         }
         .padding(20).frame(width: 935, height: 702)
+        .instantPrintGround()
         .interactiveDismissDisabled(hasDrafts || running)
         .confirmationDialog("Discard unkept pictures?", isPresented: $confirmClose) {
             Button("Discard and close", role: .destructive) { dismiss() }

@@ -4,6 +4,7 @@ import ConceptCore
 import Foundation
 import PrevisCore
 import ShotsMedia
+import SwiftUI
 import Testing
 
 private struct PictureFixture: HTTPStreamingTransport {
@@ -135,6 +136,36 @@ struct DirectPictureTests {
             HTTPResponse(status: 200, body: Data("{\"data\":[{\"b64_json\":\"YWJj\"}]}".utf8))
         })
         await #expect(throws: ConfigurationError.self) { try await broken.generate(recipe) }
+    }
+
+    @MainActor @Test func pictureSheetsCoverTheDarkWindowBehindTheirLightControls() throws {
+        let source = try PictureSource(png: tile(), name: "Base")
+        let session = makeTestSession()
+        let sheet = PictureSheet(
+            session: session,
+            purpose: .asset(.style),
+            destination: "Study",
+            inputs: [source]
+        ) { _ in }
+        let markup = PictureMarkup(source: source, markup: .constant(nil))
+
+        func check(_ content: some View) throws {
+            // Cast & World provides light controls even when the native sheet behind them is dark.
+            let host = NSHostingView(rootView: content.environment(\.colorScheme, .light).background(Color.black))
+            let bounds = NSRect(origin: .zero, size: host.fittingSize)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            defer { window.contentView = nil; window.close() }
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let margin = try #require(bitmap.colorAt(x: 6, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceGray))
+            #expect(margin.whiteComponent > 0.9)
+        }
+        try check(sheet)
+        try check(markup)
     }
 
     @MainActor @Test func keepThreeViewsWithoutARental() async throws {
