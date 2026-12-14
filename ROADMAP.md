@@ -126,6 +126,15 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 
 **Screening test** · Rehearse all four for free. Approve two. Get exactly two new takes and keep the original scene intact. A question about the scene must never start a render.
 
+### 09 · Who Called Action?
+*Native ConceptStudio CLI · Planned*
+
+> “I picked take four on the Mac. Have the agent export my cut while I make coffee.”
+
+Give filmmakers and agents a native command line for the same production the director opens in ConceptStudio. The app and CLI share one implementation of project edits, validation, spend limits and execution. The original Python `concept-captioner` has a separate decision pending on extraction or retirement.
+
+**Screening test** · Choose take four in the app. Close it, inspect the shot from the terminal and export the cut. Reopen the project and compare the export with the director’s edit, frame for frame. Then ask both interfaces for the same over-budget retake. Both must refuse before a paid job starts.
+
 ## Shorts
 
 | Film | Where it stands | Screening test |
