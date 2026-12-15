@@ -57,6 +57,54 @@ struct FilmSetupTests {
         #expect(session.compute.jobs.records.isEmpty)
     }
 
+    @Test func closingSetupAndCheckingAnotherVariantCannotStrandTheRenderSheet() async throws {
+        let session = makeTestSession()
+        let wire = FilmAccountFixture()
+        try await session.saveFilmKey("rpa_one", account: "runpod", transport: wire)
+        try await session.saveFilmKey("hf_reader", account: session.gpu.renderTokenKey, transport: wire)
+        let held = HeldInventory()
+        let sheet = Task { await session.filmAccounts.refresh(session, route: .ref2va, transport: held) }
+        await held.entered.wait()
+        sheet.cancel()
+        await session.filmAccounts.refresh(session, route: .fl2va, transport: FilmAccountFixture(inventory: 403))
+        await held.release.open()
+        await sheet.value
+        #expect(session.checkedRenderToken(for: .ref2va) == "hf_reader")
+        #expect(session.checkedRenderToken(for: .fl2va) == nil)
+        try await session.saveFilmKey("hf_other", account: session.gpu.renderTokenKey, transport: wire)
+        await session.filmAccounts.refresh(session, route: .fl2va, transport: wire)
+        #expect(session.checkedRenderToken(for: .ref2va) == nil)
+    }
+
+    @Test func aKeylessPromptServerMustPassItsCheckBeforeItIsSaved() async throws {
+        let session = makeTestSession()
+        session.shotPromptProvider = "vllm"
+        session.shotPromptModel = "writer"
+        let address = "http://127.0.0.1:8000/v1"
+        session.customBaseURL = address
+        #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt) == [.prompt])
+        try await session.saveFilmKey("", account: "vllm", server: address, transport: LocalCatalog())
+        let restored = makeTestSession(preferences: session.preferences)
+        #expect(restored.customBaseURL == address)
+        #expect(restored.filmSetup(for: .fl2va).outstanding(for: .prompt).isEmpty)
+    }
+
+    @Test func setupRestoresManualPublicationAndOpenRouterAfterRelaunch() async throws {
+        let secrets = HuggingFaceTestSecrets()
+        let connected = huggingFaceTestConnection(secrets, HuggingFaceAuthFixture())
+        #expect(await connected.saveManualToken("saved-manual"))
+        try secrets.save("saved-router", account: "openrouter")
+        let session = StudioSession(
+            preferences: isolatedPreferences(),
+            huggingFace: huggingFaceTestConnection(secrets, HuggingFaceAuthFixture()),
+            secrets: secrets, computeURL: temporaryTestDirectory().appendingPathComponent("jobs")
+        )
+        await session.loadFilmConnections(.take(publish: false, long: false), all: true)
+        #expect(session.openRouter.isConnected)
+        #expect(session.filmSetup(for: .ref2va).states[.publishing] == .met)
+        #expect(session.huggingFace.username == "manual-user")
+    }
+
     @Test func returningFromTheProviderRechecksAccessWithoutSubmitting() async throws {
         let prefs = IsolatedDefaults()
         defer { prefs.remove() }
@@ -74,8 +122,8 @@ struct FilmSetupTests {
         defer { view.close() }
         try await view.requireText("Set up filmmaking")
         try await waitUntil {
-            if case .unknown = session.filmAccounts.setup.states[.modelAccess],
-               session.filmAccounts.setup.states[.readToken] == .met { return true }
+            if case .unknown = session.filmSetup(for: .fl2va).states[.modelAccess],
+               session.filmSetup(for: .fl2va).states[.readToken] == .met { return true }
             return false
         }
         await wire.grant()
@@ -126,5 +174,33 @@ private actor GateTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         #expect(request.httpMethod == "GET" || request.httpMethod == "HEAD")
         return try await FilmAccountFixture(inventory: status).send(request)
+    }
+}
+
+private struct HeldInventory: HTTPTransport {
+    let entered = AsyncGate(), release = AsyncGate()
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        if request.httpMethod == "HEAD" {
+            await entered.open()
+            await release.wait()
+            try Task.checkCancellation()
+        }
+        return try await FilmAccountFixture().send(request)
+    }
+}
+
+private struct LocalCatalog: HTTPTransport {
+    var refusesRedirects = false
+
+    func refusingRedirects(timeout _: TimeInterval?) -> any HTTPTransport {
+        LocalCatalog(refusesRedirects: true)
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        #expect(refusesRedirects)
+        #expect(request.url?.absoluteString == "http://127.0.0.1:8000/v1/models")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        return HTTPResponse(status: 200, body: Data(#"{"data":[{"id":"writer"}]}"#.utf8))
     }
 }

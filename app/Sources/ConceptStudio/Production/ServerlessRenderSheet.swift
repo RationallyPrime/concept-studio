@@ -9,6 +9,7 @@ struct ServerlessRenderSheet: View {
     @Binding var renderRepos: String
     var longTake = false
     var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
+    @State private var credentialsChanged = false
     @State private var retainLatent = false
     let onCancel: () -> Void
     let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
@@ -37,7 +38,7 @@ struct ServerlessRenderSheet: View {
                     Label(item.title, systemImage: "circle.dotted")
                 }
             }
-            FilmSetupButton(session: session, operation: operation, route: variant)
+            FilmSetupButton(session: session, operation: operation, route: variant, transport: transport)
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
@@ -58,12 +59,17 @@ struct ServerlessRenderSheet: View {
                 "Use owner/name or owner/name@revision. Imports and published runs are automatic."
             )
             .font(.caption)
+            if credentialsChanged {
+                Text("Your saved connection changed. Nothing was sent. Check setup before rendering again.")
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
                     guard remaining.isEmpty else { return }
                     guard let token = session.checkedRenderToken(for: variant) else {
+                        credentialsChanged = true
                         Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
                         return
                     }
@@ -78,11 +84,7 @@ struct ServerlessRenderSheet: View {
         .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
             await session.filmAccounts.refresh(session, route: variant, transport: transport)
         }
-        .task(id: !pending.isEmpty) {
-            if !session.demoMode, !pending.isEmpty {
-                _ = try? await session.huggingFace.loadPublishingProfile()
-            }
-        }
+        .task(id: operation) { await session.loadFilmConnections(operation) }
     }
 
     private func localRefPackNotice(_ pending: [RefPackPublishing.Upload], owner: String?) -> some View {

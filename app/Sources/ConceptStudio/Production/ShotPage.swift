@@ -189,6 +189,7 @@ struct ShotPage: View {
             session: session, operation: operation, route: route,
             label: remaining.isEmpty ? "Accounts ready" : "Finish setup (\(remaining.count))…"
         )
+        .task(id: operation) { await session.loadFilmConnections(operation) }
         .task(id: route.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
             await session.filmAccounts.refresh(session, route: route)
         }

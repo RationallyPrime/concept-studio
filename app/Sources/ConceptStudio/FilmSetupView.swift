@@ -7,13 +7,14 @@ struct FilmSetupButton: View {
     var route: H3VideoVariant = .fl2va
     var label = "Set up filmmaking"
     var onReturn: () -> Void = {}
+    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @State private var showing = false
 
     var body: some View {
         Button(label) { showing = true }
             .disabled(session.demoMode || session.busy)
             .sheet(isPresented: $showing, onDismiss: onReturn) {
-                FilmSetupView(session: session, operation: operation, route: route)
+                FilmSetupView(session: session, operation: operation, route: route, transport: transport)
             }
     }
 }
@@ -61,10 +62,10 @@ struct FilmSetupView: View {
             }
         }
         .frame(width: 600, height: 572).padding(24)
-        .task {
-            guard !session.demoMode else { return }
-            await session.chatGPT.load()
-            await session.loadHuggingFace()
+        .task { await session.loadFilmConnections(operation, all: true) }
+        .onDisappear {
+            session.chatGPT.cancelSignIn()
+            session.openRouter.cancel()
         }
         .task(id: revision) { await session.filmAccounts.refresh(session, route: route, transport: transport) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -160,9 +161,6 @@ struct FilmSetupView: View {
                 if session.promptKeyAccount == "openrouter" {
                     OpenRouterSettingsSection(session: session)
                 }
-                if session.promptKeyAccount == "vllm" {
-                    TextField("Custom server URL", text: $session.customBaseURL)
-                }
                 key(session.promptKeyAccount, ProviderChoices.title(session.promptModelRoute.kind) + " API key")
             }
         case .picture:
@@ -179,7 +177,7 @@ struct FilmSetupView: View {
         if let url = ProviderChoices.keyURL(for: account) {
             Link("Create a key", destination: url)
         }
-        FilmKeyField(session: session, account: account, label: label) {
+        FilmKeyField(session: session, account: account, label: label, transport: transport) {
             revision += 1
             if account == "runpod", case .take = operation {
                 expanded = .readToken
@@ -218,16 +216,24 @@ private struct FilmKeyField: View {
     let session: StudioSession
     let account: String
     let label: String
+    let transport: any HTTPTransport
     let saved: () -> Void
+    @State private var server = ""
     @State private var value = ""
     @State private var checking = false
     @State private var error: String?
 
     var body: some View {
+        let custom = account == "vllm"
+        if custom {
+            TextField("Custom server URL", text: $server)
+                .onAppear { server = session.customBaseURL }
+                .disabled(checking)
+        }
         HStack {
-            SecureField(label, text: $value)
+            SecureField(custom ? "API key (optional)" : label, text: $value)
             Button(checking ? "Checking…" : "Check and save") { checking = true }
-                .disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled((custom ? server : value).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .disabled(checking || session.demoMode || session.busy ||
             (account == "runpod" && session.hasStoppableCloudWork))
@@ -235,7 +241,9 @@ private struct FilmKeyField: View {
             guard checking else { return }
             defer { checking = false }
             do {
-                try await session.saveFilmKey(value, account: account)
+                try await session.saveFilmKey(
+                    value, account: account, server: custom ? server : nil, transport: transport
+                )
                 value = ""
                 error = nil
                 saved()

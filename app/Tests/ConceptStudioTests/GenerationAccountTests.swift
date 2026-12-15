@@ -76,6 +76,11 @@ struct GenerationAccountTests {
         #expect(submitted.isEmpty)
         try await sheet.press(title)
         #expect(submitted == ["second-read"])
+        try secrets.save("changed", account: session.gpu.renderTokenKey)
+        try await sheet.press(title)
+        try await sheet
+            .requireText("Your saved connection changed. Nothing was sent. Check setup before rendering again.")
+        #expect(submitted == ["second-read"])
         #expect(requests.calls.isEmpty)
     }
 

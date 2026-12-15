@@ -6,11 +6,18 @@ import Observation
 /// A successful setup check never substitutes for the final paid-job preflight.
 @MainActor @Observable
 final class FilmAccounts {
-    private(set) var setup = FilmSetup()
-    private var generation = 0
+    private var checks: [H3VideoVariant: FilmSetup] = [:]
+    @ObservationIgnored private var running: [H3VideoVariant: Task<Void, Never>] = [:]
     private(set) var account = ""
-    private(set) var route: H3VideoVariant?
     private(set) var tokenID = ""
+    private var picture: FilmSetup.State = .missing
+
+    func setup(for route: H3VideoVariant) -> FilmSetup {
+        var setup = checks[route] ?? FilmSetup()
+        setup.states[.picture] = picture
+        return setup
+    }
+
     private(set) var promptKey: String?
 
     func readLocalKeys(_ session: StudioSession) {
@@ -23,9 +30,9 @@ final class FilmAccounts {
         }
         do {
             let available = try ImageModelClient(keys: session.keyStore).availableModels()
-            setup.states[.picture] = available.isEmpty ? .missing : .met
+            picture = available.isEmpty ? .missing : .met
         } catch {
-            setup.states[.picture] = .unknown(StudioSession.describe(error))
+            picture = .unknown(StudioSession.describe(error))
         }
     }
 
@@ -34,39 +41,57 @@ final class FilmAccounts {
         transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     ) async {
         guard !session.demoMode else { return }
-        generation += 1
-        let current = generation
         if session.gpu.provider == nil { session.configureGPU() }
-        account = session.gpu.runpodKeyFingerprint
-        self.route = route
-        setup = FilmSetup()
-        readLocalKeys(session)
-        tokenID = ""
         let provider = session.gpu.provider as? RunPodProvider
-        setup.states[.runPod] = provider == nil ? .missing : .checking
+        let fingerprint = session.gpu.runpodKeyFingerprint
         let token: String
+        var initial = FilmSetup()
         do {
             token = try provider == nil ? "" : (session.secrets.read(session.gpu.renderTokenKey) ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            tokenID = SavedPod.fingerprint(token)
-            setup.states[.readToken] = token.isEmpty ? .missing : .checking
-            setup.states[.modelAccess] = token.isEmpty ? .unknown("Check with your read token.") : .checking
+            initial.states[.readToken] = token.isEmpty ? .missing : .checking
         } catch {
             token = ""
-            setup.states[.readToken] = .unknown(StudioSession.describe(error))
+            initial.states[.readToken] = .unknown(StudioSession.describe(error))
         }
+        let id = SavedPod.fingerprint(token)
+        if account != fingerprint || tokenID != id {
+            running.values.forEach { $0.cancel() }
+            running.removeAll()
+            checks.removeAll()
+            account = fingerprint
+            tokenID = id
+        }
+        readLocalKeys(session)
+        // The session owns the check. Closing one sheet must not cancel another window's result.
+        if let current = running[route] { return await current.value }
+        initial.states[.runPod] = provider == nil ? .missing : .checking
+        initial.states[.modelAccess] = token.isEmpty ? .unknown("Check with your read token.") : .checking
+        checks[route] = initial
+        let task = Task {
+            defer { if !Task.isCancelled { running[route] = nil } }
+            await check(session, route: route, provider: provider, token: token, transport: transport)
+        }
+        running[route] = task
+        await task.value
+    }
+
+    private func check(
+        _ session: StudioSession, route: H3VideoVariant, provider: RunPodProvider?, token: String,
+        transport: any HTTPTransport
+    ) async {
         func valid() -> Bool {
-            generation == current && !session.demoMode && !Task.isCancelled
-                && account == session.gpu.runpodKeyFingerprint
+            !session.demoMode && !Task.isCancelled && account == session.gpu.runpodKeyFingerprint
         }
+        guard valid() else { return }
         if let provider {
             do {
                 try await ProviderCredentialValidator.checkRunPod(key: provider.key, transport: transport)
                 guard valid() else { return }
-                setup.states[.runPod] = .met
+                checks[route]?.states[.runPod] = .met
             } catch {
                 guard valid() else { return }
-                setup.states[.runPod] = .unknown(error.localizedDescription)
+                checks[route]?.states[.runPod] = .unknown(error.localizedDescription)
             }
         }
         guard valid(), !token.isEmpty else { return }
@@ -74,40 +99,53 @@ final class FilmAccounts {
         do {
             try await hub.checkReadToken()
             guard valid() else { return }
-            setup.states[.readToken] = .met
+            checks[route]?.states[.readToken] = .met
             try await hub.checkModel(route)
             guard valid() else { return }
-            setup.states[.modelAccess] = .met
+            checks[route]?.states[.modelAccess] = .met
         } catch {
             guard valid() else { return }
-            if setup.states[.readToken] == .checking {
-                setup.states[.readToken] = .unknown(StudioSession.describe(error))
-                setup.states[.modelAccess] = .unknown("Check with a valid read token.")
+            if checks[route]?.states[.readToken] == .checking {
+                checks[route]?.states[.readToken] = .unknown(StudioSession.describe(error))
+                checks[route]?.states[.modelAccess] = .unknown("Check with a valid read token.")
             } else {
-                setup.states[.modelAccess] = .unknown(StudioSession.describe(error))
+                checks[route]?.states[.modelAccess] = .unknown(StudioSession.describe(error))
             }
         }
     }
 }
 
 extension StudioSession {
+    func loadFilmConnections(_ operation: FilmSetup.Operation, all: Bool = false) async {
+        guard !demoMode else { return }
+        let requirements = FilmSetup().requirements(for: operation)
+        if all || (requirements.contains(.prompt) && promptKeyAccount == "chatgpt") {
+            await chatGPT.load()
+        }
+        if all, !demoMode, !Task.isCancelled { await openRouter.load() }
+        if !demoMode, !Task.isCancelled, all || requirements.contains(.publishing) {
+            _ = try? await huggingFace.loadPublishingProfile()
+        }
+    }
+
     var promptKeyAccount: String {
         let kind = promptModelRoute.kind
         return kind.hasPrefix("gateway/") ? "gateway" : kind
     }
 
     func filmSetup(for route: H3VideoVariant) -> FilmSetup {
-        var setup = filmAccounts.setup
+        var setup = filmAccounts.setup(for: route)
         if demoMode { return FilmSetup() }
         if filmAccounts.account != gpu.runpodKeyFingerprint { setup = FilmSetup() }
-        if filmAccounts.route != route { setup.states[.modelAccess] = nil }
         if !(gpu.provider is RunPodProvider) { setup.states[.runPod] = .missing }
         setup.states[.publishing] = huggingFace.isBusy ? .checking :
             (huggingFace.isConnected && huggingFace.username != nil ? .met : .missing)
         if promptModelRoute.kind == "chatgpt" {
             setup.states[.prompt] = chatGPTReady && hasPromptModel ? .met : .missing
         } else {
-            let connected = promptKeyAccount == "vllm" || filmAccounts.promptKey == promptKeyAccount
+            let connected = promptKeyAccount == "vllm"
+                ? !customBaseURL.isEmpty && customBaseURL == preferences.string(forKey: "vllmBaseURL")
+                : filmAccounts.promptKey == promptKeyAccount
             setup.states[.prompt] = hasPromptModel && connected ? .met : .missing
         }
         return setup
@@ -116,12 +154,17 @@ extension StudioSession {
 
 extension StudioSession {
     func saveFilmKey(
-        _ text: String, account: String, transport: any HTTPTransport = URLSessionTransport(timeout: 15)
+        _ text: String, account: String, server: String? = nil,
+        transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     ) async throws {
         let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !demoMode, !key.isEmpty, !busy else { throw CancellationError() }
+        guard !demoMode, !key.isEmpty || account == "vllm", !busy else { throw CancellationError() }
         let original = try secrets.read(account)
-        let target = customBaseURL
+        let previousURL = customBaseURL
+        let target = (server ?? previousURL).trimmingCharacters(in: .whitespacesAndNewlines)
+        if account == "vllm", key.isEmpty, let original, !original.isEmpty {
+            throw StudioError.message("Re-enter your saved server key, or remove it in Settings first.")
+        }
         let rendering = account == gpu.renderTokenKey
         if account == "runpod" {
             try await ProviderCredentialValidator.checkRunPod(key: key, transport: transport)
@@ -131,27 +174,32 @@ extension StudioSession {
         } else {
             let kind = account == "gateway" ? "gateway/anthropic" : account
             _ = try await ProviderModelCatalog.list(
-                for: kind, apiKey: key, baseURL: customBaseURL, trustedBaseURL: customBaseURL, transport: transport
+                for: kind, apiKey: key, baseURL: target, trustedBaseURL: target,
+                transport: transport.refusingRedirects()
             )
         }
         try Task.checkCancellation()
         guard !busy, !demoMode, try secrets.read(account) == original,
               !rendering || account == gpu.renderTokenKey, account != "runpod" || !hasStoppableCloudWork,
-              account != "vllm" || target == customBaseURL else {
+              account != "vllm" || previousURL == customBaseURL else {
             throw StudioError.message("Your account or running jobs changed. Check the connection again.")
         }
-        try secrets.save(key, account: account)
+        if !key.isEmpty { try secrets.save(key, account: account) }
         clearProviderModelChoices(for: account == "gateway" ? "gateway/anthropic" : account)
         if account == "runpod" { configureGPU() }
-        if account == "vllm" { preferences.set(target, forKey: "vllmBaseURL") }
+        if account == "vllm" {
+            customBaseURL = target
+            preferences.set(target, forKey: "vllmBaseURL")
+        }
+        if account == "openrouter" { await openRouter.load() }
         providerCredentialRevision += 1
     }
 }
 
 extension StudioSession {
     func checkedRenderToken(for route: H3VideoVariant) -> String? {
-        guard !demoMode, filmAccounts.route == route, filmAccounts.account == gpu.runpodKeyFingerprint,
-              filmAccounts.setup.states[.modelAccess] == .met,
+        guard !demoMode, filmAccounts.account == gpu.runpodKeyFingerprint,
+              filmAccounts.setup(for: route).states[.modelAccess] == .met,
               let token = try? secrets.read(gpu.renderTokenKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !token.isEmpty, SavedPod.fingerprint(token) == filmAccounts.tokenID else { return nil }
         return token
