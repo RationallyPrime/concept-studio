@@ -75,5 +75,34 @@ class LazyModelTests(unittest.TestCase):
                 )
 
 
+def test_every_shipped_preset_drives_generation_and_refinement(monkeypatch):
+    cockpit = load_cockpit()
+    graph = PACK.parents[3] / "app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json"
+    monkeypatch.setattr(cockpit, "GRAPH_PATH", graph)
+    presets = cockpit.fixed_graph()["choices"]["49"]["preset"]
+    saved = cockpit.clean_preset(
+        {"strength": 0.75, "shift_video": 9.5, "refine_sampler": "lcm"}, presets["*"]
+    )
+    assert saved["strength"] == 0.75 and saved["shift_video"] == 9.5
+    monkeypatch.setattr(cockpit, "saved_presets", lambda: {"Saved": saved})
+    cockpit.MMH3SpeedPreset.define_schema()
+    options = cockpit.io.DynamicCombo.Input.call_args.kwargs["options"]
+    assert len(options) == len(presets) + 1
+    for name, fields in (*presets.items(), ("Saved", saved)):
+        name = "Custom" if name == "*" else name
+        preset = {"preset": name, **fields}
+        cockpit.MMH3SpeedPreset.execute(None, {}, preset)
+        result = cockpit.io.NodeOutput.call_args.args[1]
+        assert result["generation_steps"] == fields["steps"]
+        assert result["refine_steps"] == fields["refine_steps"]
+        for field in ("sampler", "scheduler"):
+            assert result["generation_" + field] == fields[field]
+            refine = fields["refine_" + field]
+            assert result["refine_" + field] == (
+                fields[field] if refine == "same as generation" else refine
+            )
+        assert result["refine_denoise"] == fields["refine_denoise"]
+
+
 if __name__ == "__main__":
     unittest.main()

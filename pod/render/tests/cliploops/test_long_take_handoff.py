@@ -1,4 +1,4 @@
-"""One take asks H3Forge for the one-way overlap handoff when the installed pack has it."""
+"""One take asks H3Forge for the one-way overlap handoff from its shipped pack."""
 
 import importlib.util
 import sys
@@ -55,30 +55,11 @@ class WithHandoff:
         return ({"model": model, "handoff": handoff, "lead": lead, "window": window_frames},)
 
 
-class WithoutHandoff:
-    def patch(
-        self,
-        model,
-        window_frames,
-        overlap_frames,
-        stagger,
-        blend,
-        segment_seams="blend",
-        freenoise=True,
-    ):
-        return ({"model": model, "window": window_frames},)
-
-
 class LongTakeHandoffTests(unittest.TestCase):
-    def test_new_forge_gets_lead_handoff(self):
+    def test_forge_gets_lead_handoff(self):
         patched = load_takes(WithHandoff).windowed("m", PLAN)
         self.assertEqual(
             (patched["handoff"], patched["lead"], patched["window"]), ("lead", 0.5, 85)
-        )
-
-    def test_old_forge_is_called_as_before(self):
-        self.assertEqual(
-            load_takes(WithoutHandoff).windowed("m", PLAN), {"model": "m", "window": 85}
         )
 
     def test_single_window_is_untouched(self):

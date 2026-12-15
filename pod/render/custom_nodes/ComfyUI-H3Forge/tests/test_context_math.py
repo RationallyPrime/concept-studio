@@ -18,7 +18,6 @@ from h3forge.context import (
 from h3forge.layout import padded_spatial_shape
 from h3forge.prompt import (
     combine_conditioning_segments,
-    encode_pipe_prompt,
     make_segmented_extra_conds,
     parse_segment_durations,
     segment_ranges,
@@ -452,54 +451,6 @@ def test_single_window_path_emits_step_zero_context_plan(capsys):
     assert "stride=10 min_overlap=0 blend=pyramid stagger=off" in receipt
 
 
-class _Clip:
-    @staticmethod
-    def tokenize(text):
-        return text
-
-    @staticmethod
-    def encode_from_tokens_scheduled(text):
-        tokens = len(text.split())
-        tags = torch.ones(tokens, dtype=torch.long)
-        if text.startswith("img"):
-            tags[0] = 2
-        meta = {"minimax_token_tags": tags}
-        if "extrameta" in text:
-            meta["extra_key"] = True
-        return [[torch.full((1, tokens, 2), float(tokens)), meta]]
-
-
-def test_pipe_segments_are_encoded_independently_and_annotated():
-    conditioning = encode_pipe_prompt(_Clip(), "short text | a deliberately longer segment")
-    context, metadata = conditioning[0]
-    assert tuple(context.shape) == (1, 2, 2)
-    assert metadata["h3forge_prompt_segment_count"] == 2
-    assert [tuple(x.shape) for x in metadata["h3forge_prompt_segments"]] == [(1, 2, 2), (1, 4, 2)]
-    assert torch.equal(metadata["minimax_token_tags"], torch.ones(2, dtype=torch.long))
-
-
-def test_pipe_prompt_repeats_global_anchor_and_carries_durations():
-    seen = []
-
-    class RecordingClip(_Clip):
-        @staticmethod
-        def tokenize(text):
-            seen.append(text)
-            return text
-
-    conditioning = encode_pipe_prompt(
-        RecordingClip(),
-        "first action | second action",
-        global_prompt="same red coat, 35mm film",
-        segment_durations="2, 8",
-    )
-    assert seen == [
-        "same red coat, 35mm film\n\nfirst action",
-        "same red coat, 35mm film\n\nsecond action",
-    ]
-    assert conditioning[0][1]["h3forge_prompt_segment_durations"] == (2.0, 8.0)
-
-
 def test_reference_conditioning_segments_retain_shared_native_payload():
     reference = {"kind": "image", "latent": torch.ones(1, 2, 3)}
     first = [
@@ -525,12 +476,16 @@ def test_reference_conditioning_segments_retain_shared_native_payload():
 
 def test_pipe_prompt_rejects_divergent_token_tags():
     with pytest.raises(ValueError, match="token tags"):
-        encode_pipe_prompt(_Clip(), "plain words here | img insert segment")
+        combine_conditioning_segments(
+            [[[torch.ones(1, 2, 4), {"minimax_token_tags": torch.tensor([n, 1])}]] for n in (1, 2)]
+        )
 
 
 def test_pipe_prompt_rejects_divergent_metadata_keys():
     with pytest.raises(ValueError, match="metadata keys"):
-        encode_pipe_prompt(_Clip(), "plain words here | words with extrameta")
+        combine_conditioning_segments(
+            [[[torch.ones(1, 2, 4), meta]] for meta in ({}, {"extra_key": True})]
+        )
 
 
 def test_segment_contexts_are_carried_through_minimax_payload():
@@ -710,99 +665,11 @@ def test_freenoise_wrapper_shuffles_video_only_and_only_when_windowed():
         assert seen["noise"] is packed
 
 
-@pytest.mark.parametrize(
-    "seconds,latents,count,window,overlap",
-    [
-        (5, 37, 1, 37, 0),
-        (15, 107, 1, 107, 0),
-        (16, 117, 2, 65, 13),
-        (20, 142, 2, 80, 13),
-        (30, 217, 3, 85, 13),
-        (60, 427, 5, 100, 13),
-        (120, 852, 10, 100, 13),
-    ],
-)
-def test_timeline_plan_prefers_few_even_cadence_aligned_windows(
-    seconds, latents, count, window, overlap
-):
-    from h3forge.timeline import plan_for_seconds
-
-    plan = plan_for_seconds(seconds)
-    assert (plan.latent_t, plan.count, plan.window, plan.overlap) == (
-        latents,
-        count,
-        window,
-        overlap,
-    )
-    assert plan.windowed == (count > 1)
-    if plan.windowed:
-        assert plan.window % 5 == 0 and plan.window <= 107
-        assert len(window_starts(plan.latent_t, plan.window, plan.overlap)) == plan.count
-
-
-@pytest.mark.parametrize("cap", [15, 23, 40, 61, 107, 129])
-@pytest.mark.parametrize("latent_t", [2, 7, 37, 112, 427, 1062])
-def test_timeline_plan_matches_the_real_planner_for_any_cap(cap, latent_t):
-    from h3forge.timeline import plan_windows
-
-    plan = plan_windows(latent_t, cap)
-    if latent_t <= cap:
-        assert plan == plan.__class__(latent_t, latent_t, 0, 1)
-        return
-    assert plan.window <= cap and plan.window - plan.overlap >= 3 and 8 <= plan.overlap <= 16
-    assert len(window_starts(latent_t, plan.window, plan.overlap)) == plan.count
-
-
-def test_every_offered_duration_plans_and_reaches_the_length_asked_for():
-    from h3forge.timeline import (
-        DEFAULT_DURATION_SECONDS,
-        DURATION_CHOICES,
-        FPS,
-        TRAINED_MAX_SECONDS,
-        frames_for_seconds,
-        plan_for_seconds,
-    )
-
-    assert (
-        tuple(range(5, 61, 5)) == DURATION_CHOICES and DEFAULT_DURATION_SECONDS in DURATION_CHOICES
-    )
-    for seconds in DURATION_CHOICES:
-        frames = frames_for_seconds(seconds)
-        assert (
-            frames / FPS >= seconds
-        )  # snapping up the grid never returns a clip shorter than asked
-        plan = plan_for_seconds(seconds, TRAINED_MAX_SECONDS)
-        assert plan.count == len(window_starts(plan.latent_t, plan.window, plan.overlap))
-        if plan.windowed:
-            # Every window is a clip length H3 was trained on, and the stagger floor is clear.
-            assert plan.window % 5 == 0 and plan.window <= 107 and plan.window - plan.overlap >= 3
-        else:
-            assert seconds <= TRAINED_MAX_SECONDS
-
-
-def test_timeline_rejects_unplannable_inputs():
-    from h3forge.timeline import frames_for_seconds, plan_for_seconds, plan_windows
-
-    assert frames_for_seconds(5.0) == 124 and frames_for_seconds(0.01) == 5
-    assert frames_for_seconds(5.17) == 141  # 124.08 frames snaps up, never down to a shorter clip
-    assert frames_for_seconds(124 / 24) == 124  # an exact grid duration stays put
-    with pytest.raises(ValueError):
-        plan_windows(100, 14)
-    with pytest.raises(ValueError):
-        plan_for_seconds(0)
-    with pytest.raises(ValueError):
-        plan_for_seconds(10, float("inf"))
-
-
 def test_cap_seconds_never_admits_a_longer_window_than_requested():
-    from h3forge.timeline import MIN_CAP, MIN_CAP_SECONDS, cap_latents_for_seconds, plan_for_seconds
+    from h3forge.timeline import cap_latents_for_seconds
 
     assert cap_latents_for_seconds(15.5) == 107
     assert cap_latents_for_seconds(15.07) == 102  # 361.68 frames floors below the 362 grid point
-    assert cap_latents_for_seconds(MIN_CAP_SECONDS) >= MIN_CAP
-    plan = plan_for_seconds(8.5, 4.5)
-    assert (plan.window, plan.count) == (30, 3) and plan.window * 17 / 5 / 24 <= 4.5
-    assert plan_for_seconds(1.0, MIN_CAP_SECONDS).windowed is False
 
 
 def test_subtract_intervals_carves_holes_in_order():
@@ -816,29 +683,13 @@ def test_subtract_intervals_carves_holes_in_order():
 
 
 def test_frames_for_latents_inverts_the_grid_and_rejects_off_grid_lengths():
-    from h3forge.timeline import (
-        av_latent_length,
-        frames_for_latents,
-        latents_for_seconds,
-        video_latent_t,
-    )
+    from h3forge.timeline import frames_for_latents, video_latent_t
 
-    for seconds in (1, 5, 20, 60):
-        latents = latents_for_seconds(seconds)
+    for latents in (2, 37, 107, 427):
         assert video_latent_t(frames_for_latents(latents)) == latents
     assert frames_for_latents(2) == 5 and frames_for_latents(427) == 1450
     with pytest.raises(ValueError):
         frames_for_latents(30)
-    from types import SimpleNamespace as NS
-
-    assert (
-        av_latent_length(
-            {"samples": NS(tensors=[torch.zeros(1, 24, 67, 2, 2), torch.zeros(1, 32, 2, 10)])}
-        )
-        == 67
-    )
-    with pytest.raises(ValueError):
-        av_latent_length({"samples": NS(tensors=[torch.zeros(1, 24, 67, 2, 2)])})
 
 
 @pytest.mark.parametrize("mode", ["earlier", "later", "lead"])

@@ -26,6 +26,8 @@ def load_writer():
             "clip_loops.cockpit",
         )
     }
+    graph = PACK.parents[3] / "app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json"
+    stubs["clip_loops.cockpit"].fixed_graph.return_value = json.loads(graph.read_text())
     package = types.ModuleType("clip_loops")
     package.__path__ = [str(PACK)]
     with mock.patch.dict(sys.modules, {**stubs, "clip_loops": package}):
@@ -94,7 +96,7 @@ class SkillInSystemPrompt(unittest.TestCase):
                 self.assertTrue(system.startswith(writer.skill_text(continuity, ref2va)))
                 self.assertIn("=== shot 1 ===", system)
                 self.assertIn("=== opening ===", system)
-                self.assertEqual("=== reference_sections ===" in system, ref2va)
+                self.assertEqual("=== reference_sections" in system, ref2va)
                 task = system[len(writer.skill_text(continuity, ref2va)) :]
                 self.assertNotIn("{", task)
                 self.assertNotIn("}", task)
@@ -102,7 +104,7 @@ class SkillInSystemPrompt(unittest.TestCase):
     def test_the_run_goes_in_the_user_message(self):
         writer = load_writer()
         message = writer.run_message(
-            "  A duel at dawn.  ", 3, 10, "relay", False, True, "PICTURE LINES"
+            "  A duel at dawn.  ", 3, 10, "relay", False, True, "PICTURE LINES", overlap=0
         )
         for part in (
             "Shots: 3, of about 10 seconds each (relay)",
@@ -115,7 +117,7 @@ class SkillInSystemPrompt(unittest.TestCase):
         ):
             self.assertIn(part, message)
         self.assertNotIn("Hand-over:", message)
-        plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "")
+        plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "", overlap=2)
         self.assertIn("- Hand-over: the first 2 seconds", plain)
         self.assertNotIn("Explicit", plain)
         self.assertIn(writer.DIALOGUE[True], plain)
@@ -171,8 +173,6 @@ class OverlapFromTheGraph(unittest.TestCase):
         }
         self.assertEqual(read({"1": nested}), 3.0)
         self.assertEqual(read({"1": flat}), 4.0)
-        self.assertEqual(read({"1": long_take("one take")}), 2.0)
-        self.assertEqual(read(None), 2.0)
 
     def test_the_hand_over_reaches_the_window_end_plus_the_stagger(self):
         reach = load_writer().hand_over_reach
@@ -200,7 +200,9 @@ class OverlapFromTheGraph(unittest.TestCase):
             writer.run_overlap({"take": {"overlap_seconds": 5.0}}, {"overlap": 3.0}, linked), 5.0
         )
         self.assertEqual(writer.run_overlap({}, {"overlap": 3.0}, linked), 3.0)
-        self.assertEqual(writer.run_overlap(None, None, linked), 2.0)
+        self.assertEqual(
+            writer.run_overlap(None, None, linked), writer.take_defaults()["overlap_seconds"]
+        )
         view = writer.graph_view(json.dumps({"continuity": "one take", "overlap": 4.5}), None)
         self.assertEqual(view["overlap"], 4.5)
 
@@ -235,18 +237,16 @@ class ContinuityFromTheGraph(unittest.TestCase):
             self.read({"4": long_take(["9", 0])})
         self.assertEqual(self.read({"4": long_take("relay"), "6": long_take("relay")}), "relay")
 
-    def test_the_frontends_context_is_an_input_and_wins_over_the_hidden_prompt(self):
+    def test_the_app_context_is_an_input_and_wins_over_the_hidden_prompt(self):
         view = load_writer().graph_view
-        context = json.dumps(
-            {"continuity": "one take", "take_references": True, "refmods": ["hall.safetensors"]}
-        )
+        context = json.dumps({"continuity": "one take"})
         self.assertEqual(
             view(context, {"4": long_take("relay")}),
-            {"continuity": "one take", "take_references": True, "refmods": ["hall.safetensors"]},
+            {"continuity": "one take"},
         )
         self.assertEqual(
-            view(json.dumps({"continuity": "relay", "take_references": None, "refmods": []}), None),
-            {"continuity": "relay", "take_references": None, "refmods": []},
+            view(json.dumps({"continuity": "relay"}), None),
+            {"continuity": "relay"},
         )
 
     def test_without_it_the_hidden_prompt_is_read(self):
@@ -254,115 +254,25 @@ class ContinuityFromTheGraph(unittest.TestCase):
         for empty in ("", "not json", '{"continuity": "sideways"}'):
             self.assertEqual(
                 view(empty, {"4": long_take("one take")}),
-                {"continuity": "one take", "take_references": False, "refmods": []},
+                {"continuity": "one take"},
             )
 
     def test_an_explicit_continuity_is_not_inferred_from_a_graph_that_cannot_be_read(self):
         view = load_writer().graph_view
-        linked = {"4": long_take(["9", 0]), "7": loader(mod_1="hall.safetensors")}
+        linked = {"4": long_take(["9", 0])}
         with self.assertRaisesRegex(ValueError, "linked"):
             view("", linked)
         self.assertEqual(
             view("", linked, "relay"),
-            {"continuity": "relay", "take_references": False, "refmods": ["hall.safetensors"]},
+            {"continuity": "relay"},
         )
         split = {"4": long_take("one take"), "6": long_take("relay")}
         self.assertEqual(view("", split, "one take")["continuity"], "one take")
-
-    def test_an_ambiguous_context_asks_for_a_choice_and_takes_an_explicit_one(self):
-        view = load_writer().graph_view
-        context = json.dumps({"ambiguous": True, "refmods": ["hall.safetensors"]})
-        with self.assertRaisesRegex(ValueError, "disagree"):
-            view(context, None)
-        self.assertEqual(
-            view(context, None, "one take"),
-            {"continuity": "one take", "take_references": None, "refmods": ["hall.safetensors"]},
-        )
 
     def test_the_node_takes_the_context_as_a_plain_input(self):
         node = load_writer().MMH3ShotPromptWriter
         self.assertIn("graph_context", node.INPUT_TYPES()["optional"])
         self.assertFalse(hasattr(node, "IS_CHANGED"))
-
-
-def loader(**inputs):
-    return {"class_type": "MiniMaxH3RefModsLoader", "inputs": {"show_info": False, **inputs}}
-
-
-def bridge(enable):
-    return {
-        "class_type": "MiniMaxH3RefModContinuumBridge",
-        "inputs": {"enable": enable, "retention": 1.0},
-    }
-
-
-class RefMods(unittest.TestCase):
-    def setUp(self):
-        self.writer = load_writer()
-
-    def test_reads_the_loaded_refmods_in_slot_order(self):
-        graph = {
-            "1": loader(
-                mod_2="loc/studio_hall_v1.safetensors",
-                mod_1="morgan_v3.safetensors",
-                mod_3="(none)",
-                mod_4="off.safetensors",
-                strength_4=0.0,
-                mod_10="late.safetensors",
-            ),
-            "2": bridge(True),
-        }
-        self.assertEqual(
-            self.writer.refmods_in_graph(graph),
-            ["morgan_v3.safetensors", "loc/studio_hall_v1.safetensors", "late.safetensors"],
-        )
-
-    def test_a_bridge_switched_off_or_no_loader_means_none(self):
-        self.assertEqual(
-            self.writer.refmods_in_graph({"1": loader(mod_1="a.safetensors"), "2": bridge(False)}),
-            [],
-        )
-        self.assertEqual(self.writer.refmods_in_graph({"9": long_take("relay")}), [])
-        self.assertEqual(self.writer.refmods_in_graph(None), [])
-
-    def test_lines_carry_the_notes_and_never_a_file_name(self):
-        lines = self.writer.refmod_lines(
-            ["loc/studio_hall_v1.safetensors"], ["the hall: red brick"]
-        )
-        self.assertIn("- the hall: red brick", lines)
-        self.assertNotIn("studio_hall_v1", lines)
-        bare = self.writer.refmod_lines(
-            ["loc/studio_hall_v1.safetensors", "morgan_v3.safetensors"], []
-        )
-        self.assertIn("2 loaded", bare)
-        self.assertNotIn("studio", bare)
-        self.assertEqual(self.writer.refmod_lines([], []), "")
-        self.assertIn("- the hall", self.writer.refmod_lines([], ["the hall"]))
-
-    def test_the_refmod_rules_are_a_fixed_branch_of_the_system_prompt(self):
-        writer = self.writer
-        for continuity in writer.CONTINUITY:
-            plain, branch = (
-                writer.system_prompt(continuity, False),
-                writer.system_prompt(continuity, False, True),
-            )
-            self.assertNotIn("RefMod", plain)
-            self.assertIn(writer.REFMODS, branch)
-            self.assertEqual(branch.replace(writer.REFMODS, ""), plain)
-            self.assertNotIn("{", branch[len(writer.skill_text(continuity, False)) :])
-        message = writer.run_message(
-            "A duel.", 2, 10, "relay", False, False, "", writer.refmod_lines(["a.safetensors"], [])
-        )
-        self.assertIn("RefMods loaded for this run", message)
-        self.assertLess(message.index("RefMods loaded"), message.index("Scene:"))
-
-    def test_writer_pictures_are_ref2va_only_when_the_long_take_gets_references(self):
-        has = self.writer.long_take_has_references
-        self.assertIsNone(has({}))
-        self.assertFalse(has({"4": long_take("one take")}))
-        with_reference = long_take("one take")
-        with_reference["inputs"]["reference_1"] = ["12", 0]
-        self.assertTrue(has({"4": with_reference}))
 
 
 if __name__ == "__main__":

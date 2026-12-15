@@ -51,7 +51,7 @@ the changes beyond formatting, including the source difference above.
 | `telemetry.py` | Ruff formatting and import sorting. The existing Logfire integration uses the pod owner's environment. |
 | `vllm_server.py` | Removes a personal credit from a tuning comment and uses `contextlib.suppress` for the existing process-cleanup exceptions. |
 | `writer.py` | Replaces private cast/set examples, including the example the model sees when a RefPack is selected. Removes personal credits and obsolete key-file instructions. Uses Pillow's named Lanczos resampling enum, checks that the Hub returned file metadata, and types the mixed fallback state. |
-| `web/mmh3_cockpit.js` | Removes menu hooks for excluded nodes. Retains the extension and controls for the registered graph nodes. |
+| Cockpit controls | ConceptStudio submits the fixed graph directly. The standalone browser extension and HTTP routes have been removed. |
 | `skills/h3-prompt-writing/SKILL.md.draft-20261110` | Excluded. The writer reads the active prompt materials only. |
 | `ty.toml` | Added to describe the image-only imports for CPU type checking. |
 
@@ -71,7 +71,7 @@ The writer opens these files at run time.
   The app's fixed graph never requests them. Metadata readers still recognize
   older names when inspecting a saved take.
 - Only the pack and seven test files were selected. Production assets, private
-  workflows, LoRAs, RefMods, shot prompts and identities, `pipeline/canon`,
+  workflows, LoRAs, shot prompts and identities, `pipeline/canon`,
   the kit, other node packs and repository tooling were excluded. The original
   project-specific scene, character, set and adapter examples in Python and
   tests have neutral replacements. The sibling NVIDIA pack in the overlay
@@ -88,7 +88,7 @@ The writer opens these files at run time.
   an authorized account. Hosted-writer failures can select the local model. Source for the optional
   shared, multi-GPU agent-model server launcher `/workspace/agent/enhancer.sh`
   lives in the private kit. Ordinary clip and long-take sampling does not call
-  that launcher. Runtime-selected RefPack/RefMod loaders and RTX effect nodes
+  that launcher. Runtime-selected RefPack loaders and RTX effect nodes
   are individual integrations, distinct from the graph's literal node types.
 - The three `test_cockpit_*` files, both hand-over files, the writer-skill test
   imported by the reference tests, and the studio run-path test come from the

@@ -103,14 +103,10 @@ def test_context_node_exposes_core_parity_defaults(monkeypatch):
     assert "audio_context" not in required  # optional so saved API graphs without it stay valid
     assert optional["audio_context"][0] == ["auto", "window", "full"]
     assert optional["audio_context"][1]["default"] == "auto"
-    timeline_optional = nodes.H3ForgeTimelineContextWindows.INPUT_TYPES()["optional"]
-    assert timeline_optional["audio_context"][0] == ["auto", "window", "full"]
-    assert timeline_optional["audio_context"][1]["default"] == "auto"
-    for inputs in (optional, timeline_optional):
-        assert inputs["handoff"][0] == ["off", "earlier", "later", "lead"]
-        assert inputs["handoff"][1]["default"] == "off"
-        kind, bounds = inputs["lead"]
-        assert (kind, bounds["default"], bounds["min"], bounds["max"]) == ("FLOAT", 0.5, 0.0, 1.0)
+    assert optional["handoff"][0] == ["off", "earlier", "later", "lead"]
+    assert optional["handoff"][1]["default"] == "off"
+    kind, bounds = optional["lead"]
+    assert (kind, bounds["default"], bounds["min"], bounds["max"]) == ("FLOAT", 0.5, 0.0, 1.0)
 
 
 def test_context_node_installs_freenoise_sampler_wrapper_and_rejects_bad_seams(monkeypatch):
@@ -225,10 +221,10 @@ def test_nag_and_attention_configs_stay_per_branch(monkeypatch):
 
     negative = [[torch.zeros(1, 5, 8), {}]]
     (nag_only,) = nodes.H3ForgeNAG().patch(
-        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5, False
+        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5
     )
     (with_both,) = nodes.H3ForgeAttention().patch(
-        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42, False
+        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42
     )
 
     nag_opts = nag_only.model_options["transformer_options"]
@@ -255,10 +251,10 @@ def test_forward_wrapper_resolves_config_from_the_sampled_clone(monkeypatch):
 
     negative = [[torch.zeros(1, 5, 8), {}]]
     (nag_only,) = nodes.H3ForgeNAG().patch(
-        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5, False
+        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5
     )
     (with_both,) = nodes.H3ForgeAttention().patch(
-        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42, False
+        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42
     )
     nag_opts = nag_only.model_options["transformer_options"]
     both_opts = with_both.model_options["transformer_options"]
@@ -297,10 +293,10 @@ def test_bound_forward_wrapper_survives_runtime_option_reconstruction(monkeypatc
 
     negative = [[torch.zeros(1, 5, 8), {}]]
     (nag_only,) = nodes.H3ForgeNAG().patch(
-        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5, False
+        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5
     )
     (with_both,) = nodes.H3ForgeAttention().patch(
-        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42, False
+        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42
     )
 
     state = with_both.model_options["transformer_options"][nodes.STATE_GETTER]()
@@ -397,159 +393,6 @@ def test_reference_pipe_node_prepares_native_refs_once(monkeypatch):
     assert latent == {"samples": "native-latent"}
 
 
-@pytest.mark.parametrize(
-    "seconds,windows,window,overlap,latents",
-    [
-        (20, 2, 80, 13, 142),
-        (5, 1, 37, 0, 37),
-        (35, 3, 95, 13, 252),
-        (45, 4, 95, 13, 322),
-        (20.0, 2, 80, 13, 142),
-    ],
-)
-def test_timeline_node_allocates_the_latent_and_sizes_the_windows(
-    monkeypatch, capsys, seconds, windows, window, overlap, latents
-):
-    nodes = _import_nodes(monkeypatch)
-    monkeypatch.setattr(nodes, "_require_h3", lambda model: object())
-    core = types.ModuleType("comfy_extras.nodes_minimax_h3")
-    allocations = []
-
-    def _empty_av_latent(width, height, length):
-        frames = length
-        while frames % 17 != 5:
-            frames += 1
-        allocations.append((width, height, length, frames))
-        return {"samples": f"latent-{frames}"}, frames
-
-    core._empty_av_latent = _empty_av_latent
-    monkeypatch.setitem(sys.modules, "comfy_extras", types.ModuleType("comfy_extras"))
-    monkeypatch.setitem(sys.modules, "comfy_extras.nodes_minimax_h3", core)
-    policies = []
-    monkeypatch.setattr(
-        nodes, "make_context_wrapper", lambda policy: policies.append(policy) or "ctx"
-    )
-    monkeypatch.setattr(nodes, "make_freenoise_wrapper", lambda policy: "noise")
-
-    class MinimalPatcher:
-        model = object()
-
-        def __init__(self):
-            self.wrappers = []
-
-        def clone(self):
-            return self
-
-        def get_model_object(self, name):
-            return lambda **kwargs: {}
-
-        def add_object_patch(self, name, value):
-            pass
-
-        def add_wrapper_with_key(self, kind, key, wrapper):
-            self.wrappers.append((kind, key, wrapper))
-
-    patched, latent = nodes.H3ForgeTimelineContextWindows().patch(
-        MinimalPatcher(), 1344, 768, seconds, 15.5, True, "pyramid"
-    )
-    required = nodes.H3ForgeTimelineContextWindows.INPUT_TYPES()["required"]
-    assert required["max_window_seconds"][1]["min"] == 2.5
-    # The duration is picked from every multiple of five up to a minute, not typed.
-    assert required["duration_seconds"][0] == list(range(5, 61, 5))
-    assert required["duration_seconds"][1]["default"] in required["duration_seconds"][0]
-    frames = allocations[0][3]
-    assert allocations == [(1344, 768, frames, frames)]
-    assert latent == {"samples": f"latent-{frames}"}
-    assert (frames - 5) // 17 * 5 + 2 == latents
-    (policy,) = policies
-    assert (policy.window_frames, policy.overlap_frames) == (window, overlap)
-    assert policy.stagger == (windows > 1)
-    assert ("sampler_sample", nodes.CTX_KEY, "noise") in patched.wrappers
-    log = capsys.readouterr().out
-    assert f"-> {latents} latents" in log
-    assert (
-        (f"{windows} windows of {window}/{overlap}" in log)
-        if windows > 1
-        else ("unwindowed" in log)
-    )
-
-    # A wrong model is rejected before any latent is allocated.
-    monkeypatch.setattr(
-        nodes, "_require_h3", lambda model: (_ for _ in ()).throw(ValueError("not H3"))
-    )
-    allocations.clear()
-    with pytest.raises(ValueError, match="not H3"):
-        nodes.H3ForgeTimelineContextWindows().patch(
-            MinimalPatcher(), 1344, 768, seconds, 15.5, True, "pyramid"
-        )
-    assert allocations == []
-
-
-def test_timeline_node_plans_from_a_connected_latent_and_passes_it_through(monkeypatch, capsys):
-    from types import SimpleNamespace as NS
-
-    nodes = _import_nodes(monkeypatch)
-    monkeypatch.setattr(nodes, "_require_h3", lambda model: object())
-    # No comfy_extras stub: a connected latent must not touch the native allocator at all.
-    monkeypatch.delitem(sys.modules, "comfy_extras.nodes_minimax_h3", raising=False)
-    policies = []
-    monkeypatch.setattr(
-        nodes, "make_context_wrapper", lambda policy: policies.append(policy) or "ctx"
-    )
-    monkeypatch.setattr(nodes, "make_freenoise_wrapper", lambda policy: "noise")
-
-    class MinimalPatcher:
-        model = object()
-        wrappers = []
-
-        def clone(self):
-            return self
-
-        def get_model_object(self, name):
-            return lambda **kwargs: {}
-
-        def add_object_patch(self, name, value):
-            pass
-
-        def add_wrapper_with_key(self, kind, key, wrapper):
-            pass
-
-    # 142 video latents (481 frames, 20.04 s) as an Image to Video node would allocate them.
-    video, audio = torch.zeros(1, 24, 142, 48, 84), torch.zeros(1, 32, 2, 802)
-    supplied = {"samples": NS(tensors=[video, audio], is_nested=True)}
-    _patched, latent = nodes.H3ForgeTimelineContextWindows().patch(
-        MinimalPatcher(),
-        32,
-        32,
-        3.0,
-        15.5,
-        True,
-        "pyramid",
-        latent=supplied,
-        audio_context="window",
-        handoff="lead",
-        lead=0.75,
-    )
-    assert latent is supplied  # passed through untouched, keyframe anchors stay valid
-    (policy,) = policies
-    assert (policy.window_frames, policy.overlap_frames, policy.stagger) == (80, 13, True)
-    assert (policy.audio_context, policy.handoff, policy.lead) == ("window", "lead", 0.75)
-    log = capsys.readouterr().out
-    assert "connected latent: 481 frames" in log and "2 windows of 80/13" in log
-
-    with pytest.raises(ValueError, match="AV latent"):
-        nodes.H3ForgeTimelineContextWindows().patch(
-            MinimalPatcher(),
-            32,
-            32,
-            3.0,
-            15.5,
-            True,
-            "pyramid",
-            latent={"samples": torch.zeros(1, 24, 142, 4, 4)},
-        )
-
-
 def test_nag_takes_one_negative_per_prompt_segment(monkeypatch):
     nodes = _import_nodes(monkeypatch)
 
@@ -559,7 +402,7 @@ def test_nag_takes_one_negative_per_prompt_segment(monkeypatch):
 
     model = FakePatcher()
     model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
-    knobs = ("lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5, False)
+    knobs = ("lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5)
     a, b, c = (torch.full((1, 5, 8), float(n)) for n in range(3))
 
     def patch(off):
@@ -570,12 +413,6 @@ def test_nag_takes_one_negative_per_prompt_segment(monkeypatch):
     assert config.segments[0] is a and config.segments[1] is None and config.segments[2] is c
     # Nothing to guide with: no negative at all, or every segment switched off.
     assert patch((0, 1, 2)) is model
-
-    later = nodes.nag_from_segment(patch(()), 2)
-    assert later.model_options["transformer_options"][nodes.NAG_KEY].first_segment == 2
-    assert nodes.nag_from_segment(model, 2) is model
-    plain = nodes.H3ForgeNAG().patch(model, [[a, {}]], *knobs)[0]
-    assert nodes.nag_from_segment(plain, 2) is plain
 
 
 def test_a_sampling_node_can_supply_the_negatives_to_the_nag_settings(monkeypatch):

@@ -92,7 +92,7 @@ def _atomic_save_safetensors(
         save_file(tensors, str(temporary), metadata=metadata)
 
 
-# --- geometry, sampling, and latent math (parity with ComfyUI-MiniMax-H3-RefPacks & H3Mod) ---
+# --- geometry, sampling, and latent math (parity with ComfyUI-MiniMax-H3-RefPacks) ---
 
 
 def _scaled_dims(

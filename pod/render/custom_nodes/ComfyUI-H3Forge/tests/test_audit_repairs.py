@@ -38,12 +38,12 @@ def test_node_composition_with_actual_comfy_setter(monkeypatch, order):
 
     def attention(m):
         return nodes.H3ForgeAttention().patch(
-            m, "flex_sliding", 40, 8, 40, 2, 0.15, True, 2, 1.15, 6, 42, True
+            m, "flex_sliding", 40, 8, 40, 2, 0.15, True, 2, 1.15, 6, 42
         )[0]
 
     def nag(m):
         return nodes.H3ForgeNAG().patch(
-            m, [[torch.ones(1, 3, 8), {}]], "lite", 3, 2.5, 0.15, 0.7, 8, 28, 1, 0.5, True
+            m, [[torch.ones(1, 3, 8), {}]], "lite", 3, 2.5, 0.15, 0.7, 8, 28, 1, 0.5
         )[0]
 
     patches = {"attention": attention, "nag": nag}

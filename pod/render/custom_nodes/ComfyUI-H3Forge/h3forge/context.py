@@ -8,7 +8,6 @@ from itertools import groupby, pairwise
 
 import torch
 
-from .beat_refs import BEAT_REFS_KEY, beat_ref_keeps, filter_payload
 from .control import control_window
 from .layout import (
     audio_range_for_video_window,
@@ -18,6 +17,7 @@ from .layout import (
 )
 from .nag import PROMPT_WINDOW_KEY
 from .prompt import segment_ranges, video_frame_boundaries
+from .refpack_windows import filter_payload
 from .state import require_eager_allocations, resolve_step
 
 LOG = "[H3Forge]"
@@ -707,25 +707,15 @@ def make_context_wrapper(policy: ContextPolicy):
         beat_layouts = policy.beat_layouts
         window = min(total_t, policy.window_frames)
         overlap = min(policy.overlap_frames, window - 1) if total_t > window else 0
-        beat_refs = transformer_options.get(BEAT_REFS_KEY)
+        ref_keeps = None
         positive = not payload.get("h3forge_negative_prompt", False)
-        ref_keeps = beat_ref_keeps(payload.get("refs"), beat_refs, len(prompts), positive=positive)
-        if ref_keeps is not None and step == 0:
-            print(f"{LOG} per-beat RefMods: {beat_refs.describe()}", flush=True)
         if positive and (refpack_selection := payload.get("h3forge_refpack_selection")) is not None:
             pack_count, pack_keeps = refpack_selection
             refs = payload.get("refs") or ()
             if pack_count > len(refs) or len(pack_keeps) != len(prompts):
                 raise ValueError("RefPack window selection does not match the conditioning.")
             other = tuple(range(pack_count, len(refs)))
-            ref_keeps = [
-                (*pack_keep, *other)
-                if mod_keep is None
-                else tuple(i for i in (*pack_keep, *other) if i in mod_keep)
-                for pack_keep, mod_keep in zip(
-                    pack_keeps, ref_keeps or [None] * len(prompts), strict=True
-                )
-            ]
+            ref_keeps = [(*keep, *other) for keep in pack_keeps]
         if not beat_layouts and total_t <= window and not segmented:
             if step == 0:
                 print(
