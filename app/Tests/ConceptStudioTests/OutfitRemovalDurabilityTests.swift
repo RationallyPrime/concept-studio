@@ -61,14 +61,14 @@ struct OutfitRemovalDurabilityTests {
     }
 
     /// Ava wears the Suit through an exact adapter selection, which a default route could never reproduce.
-    private func fixture() throws -> Fixture {
+    private func fixture(bound: Bool = true) throws -> Fixture {
         let root = temporaryTestDirectory()
         var project = try ProductionProject.create(at: root)
         var scene = try project.createScene(named: "Window")
         for (name, role) in [("Ava", ReferenceAssetRole.character), ("Suit", .outfit), ("Room", .location)] {
             try project.storeAsset(project.newAsset(name: name, role: role))
         }
-        scene.shots[0].referenceAssetSlugs = ["ava", "suit", "room"]
+        scene.shots[0].referenceAssetSlugs = bound ? ["ava", "suit", "room"] : ["ava", "room"]
         let shot = scene.shots[0]
         try ShotsDocumentFile.save(
             ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]), to: project.shotsURL(for: scene.id)
@@ -123,6 +123,23 @@ struct OutfitRemovalDurabilityTests {
         #expect(reopened.plan.routes == [setup.routes[0], setup.routes[2]])
         #expect(reopened.plan.writtenShot == plan.writtenShot)
         #expect(reopened.plan.outfit(wornBy: "ava") == nil)
+    }
+
+    @Test func aPlanOnlyRouteNeverNeedsASecondWrite() throws {
+        let setup = try fixture(bound: false)
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        var plan = setup.plan
+        try setup.withShotsWriteBlocked {
+            try plan.removeAssignment(
+                "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
+            )
+            #expect(try setup.freshOpen().plan == plan)
+            setup.store.undo()
+            #expect(try setup.freshOpen().plan == setup.plan)
+            setup.store.redo()
+            #expect(try setup.freshOpen().plan == plan)
+            #expect(setup.store.historyRestores == 2)
+        }
     }
 
     @Test(arguments: ["remove", "undo", "redo"])
