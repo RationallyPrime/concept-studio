@@ -37,6 +37,12 @@ private actor ServerlessLifecycleWire: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
+        if method == "POST", path.hasSuffix("/templates") {
+            return HTTPResponse(status: 200, body: Data(#"{"id":"fixture-template"}"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/graphql") {
+            return HTTPResponse(status: 200, body: Data(#"{"data":{"saveEndpoint":{"id":"fixture-endpoint"}}}"#.utf8))
+        }
         if method == "POST", path.hasSuffix("/run") {
             runRequests += 1
             return HTTPResponse(status: 200, body: Data(#"{"id":"rp-reconnect-1"}"#.utf8))
@@ -281,6 +287,57 @@ extension RunPodServerlessTests {
         #expect(await wire.runRequests == 0)
     }
 
+    @Test func missingSubmissionIDExpiresOnceWithoutResubmission() async throws {
+        let wire = ServerlessLifecycleWire(streams: [])
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        let jobs = f.session.compute.jobs
+        var row = try #require(jobs.records.first)
+        row.remoteID = nil
+        row.state = .unknown
+        var take = f.take
+        take.execution.promptID = nil
+        take.execution.state = .unknown
+        try f.project.saveTake(take, sceneID: f.sceneID)
+        for expired in [false, true] {
+            row.serverlessExpiry = Date().addingTimeInterval(expired ? -60 : 60)
+            jobs.restore([row])
+            f.session.checkComputeJob(row)
+            await f.session.task?.value
+            let saved = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: take.id)
+            #expect(saved.execution.state == (expired ? .failed : .unknown))
+            #expect(jobs.records.first?.state == saved.execution.state)
+        }
+        #expect(await wire.runRequests == 0)
+        #expect(await wire.streamRequests == 0)
+    }
+
+    @Test(arguments: ["IN_PROGRESS", "COMPLETED", "CANCELLED"])
+    func stopEverythingRecoversTheIDFromTheTakeBeforeStop(_ status: String) async throws {
+        let wire = ServerlessLifecycleWire(streams: [], status: (status, nil, 7200))
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        var row = try #require(f.session.compute.jobs.records.first)
+        row.remoteID = nil
+        row.state = .unknown
+        row.serverlessExpiry = Date.distantPast
+        f.session.compute.jobs.restore([row])
+        #expect(f.session.hasStoppableCloudWork)
+        await f.session.stopEverything()
+        let saved = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: f.take.id)
+        let updated = try #require(f.session.compute.jobs.records.first)
+        #expect(updated.remoteID == f.take.execution.promptID)
+        #expect(updated.stopRequested == true)
+        #expect(await wire.cancelRequests == 1)
+        #expect(await wire.runRequests == 0)
+        #expect(f.session.hasStoppableCloudWork == (status == "IN_PROGRESS"))
+        if status != "IN_PROGRESS" {
+            #expect(updated.state == (status == "COMPLETED" ? .retained : .failed))
+            #expect(saved.execution.state == updated.state)
+            #expect(updated.cost == 0.005)
+        }
+    }
+
     @Test func mismatchedReceiptNeverQueriesOrStopsAnotherJob() async throws {
         let wire = ServerlessLifecycleWire(streams: [])
         let fixture = try await makeServerlessTakeFixture(wire: wire)
@@ -440,5 +497,56 @@ extension RunPodServerlessTests {
         #expect(!job.state.occupiesGPU)
         #expect(savedTake.execution.state == job.state)
         #expect(await wire.runRequests == 0)
+    }
+}
+
+extension RunPodServerlessTests {
+    @Test func leaveRenderingDoesNotCancelTheRemoteJob() async throws {
+        let entered = AsyncStream<Void>.makeStream()
+        let wire = ServerlessLifecycleWire(streams: [.holdUntilCancelled(entered.continuation)])
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        let work = f.session.runningWork(for: .quit)
+        #expect(work.offerKeepRunning && work.serverlessNotice != nil)
+        f.session.perform("Collecting") {
+            defer { entered.continuation.finish() }
+            try await f.session.followHubRender(f.take, project: f.project, sceneID: f.sceneID)
+        }
+        var signal = entered.stream.makeAsyncIterator()
+        try #require(await signal.next() != nil)
+        #expect(await f.session.carryOut(.keepRunning))
+        #expect(await wire.cancelRequests == 0)
+        #expect(f.session.compute.jobs.records.first?.remoteID == f.take.execution.promptID)
+        #expect(f.session.hasStoppableCloudWork)
+    }
+
+    @Test(arguments: ["CANCELLED", "IN_PROGRESS"])
+    func stopWaitsForARefPackOnItsOriginalAccount(_ status: String) async throws {
+        let entered = AsyncStream<Void>.makeStream()
+        let wire = ServerlessLifecycleWire(
+            streams: [.holdUntilCancelled(entered.continuation)], status: (status, nil, nil)
+        )
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = makeTestSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        session.compute.presentRefPackEndpointNotice = { true }
+        let provider = RunPodProvider(key: "build-fixture", transport: wire)
+        session.gpu.provider = provider
+        session.perform("Encoding") {
+            defer { entered.continuation.finish() }
+            _ = try await session.gpu.runServerlessReferenceBuild(
+                [:], fileCount: 1, image: "worker-fixture", runpod: provider, progress: { _ in }
+            )
+        }
+        var signal = entered.stream.makeAsyncIterator()
+        try #require(await signal.next() != nil)
+        #expect(session.hasStoppableCloudWork)
+        #expect(!session.runningWork(for: .quit).offerKeepRunning)
+        session.gpu.provider = nil
+        await session.stopEverything()
+        #expect(await wire.cancelRequests == 1)
+        #expect(await wire.statusRequests == 1)
+        #expect((session.compute.unconfirmedBuildStop != nil) == (status == "IN_PROGRESS"))
+        #expect(!session.compute.buildingServerless)
     }
 }

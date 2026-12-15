@@ -67,6 +67,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
         #expect(input["executionTimeoutMs"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
+        #expect(requests[2].body?["policy"]?.objectValue?["ttl"] == .int(1_860_000))
         #expect(H3VideoVariant.fl2va.reference != H3VideoVariant.ref2va.reference)
     }
 
@@ -479,5 +480,16 @@ extension ReferenceAssetTests {
         let expected = try Data(contentsOf: bundleURL)
         let actual = try Data(contentsOf: dir.appendingPathComponent("worker"))
         #expect(expected == actual)
+    }
+}
+
+extension RunPodServerlessTests {
+    @Test func referenceBuildIncludesItsPolicyInTheWireSize() throws {
+        let client = RunPodServerless(key: "k", transport: RunPodWire([:]))
+        let body = try client.submission([:])
+        #expect(body["policy"]?.objectValue?["executionTimeout"] == .int(600_000))
+        #expect(body["policy"]?.objectValue?["ttl"] == .int(1_560_000))
+        let data = String(repeating: "x", count: RunPodServerless.maxRequestBytes - 40)
+        #expect(throws: StudioError.self) { try client.submission(["data": .string(data)]) }
     }
 }

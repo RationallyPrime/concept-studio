@@ -114,7 +114,7 @@ extension GPUWorkspace {
         return outcome
     }
 
-    private func runServerlessReferenceBuild(
+    func runServerlessReferenceBuild(
         _ input: JSONObject, fileCount: Int, image: String, runpod: RunPodProvider,
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> [IncrementalRefPackBuild.Output] {
@@ -124,17 +124,44 @@ extension GPUWorkspace {
         }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
+        compute?.buildingServerless = true
+        compute?.unconfirmedBuildStop = nil
+        defer { compute?.buildingServerless = false }
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
         let endpoint = try await client.ensureEndpoint(saved, image: image)
+        try Task.checkCancellation()
+        guard key == refPackEndpointKey, (provider as? RunPodProvider)?.key == runpod.key else {
+            throw StudioError.message("The RunPod account changed. Review the build again.")
+        }
         if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
         progress("Sending \(fileCount) reference \(fileCount == 1 ? "file" : "files") to Runpod…")
-        let job = try await client.submit(input, to: endpoint)
-        let items = try await withTaskCancellationHandler {
-            try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
-        } onCancel: {
-            Task { try? await client.cancel(job, on: endpoint) }
+        try Task.checkCancellation()
+        let job: String
+        do {
+            job = try await Task { try await client.submit(input, to: endpoint) }.value
+        } catch {
+            if Task.isCancelled {
+                compute?.unconfirmedBuildStop = "No RefPack job ID received. Check the RunPod queue for charges."
+            }
+            throw error
         }
-        return try Self.decodedServerlessOutputs(items)
+        do {
+            let items = try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
+            return try Self.decodedServerlessOutputs(items)
+        } catch {
+            if Task.isCancelled {
+                let stopped = await Task {
+                    try? await client.cancel(job, on: endpoint)
+                    let status = try? await client.status(of: job, on: endpoint)
+                    return status.map { [.failed, .cancelled, .timedOut, .completed].contains($0.state) } ?? false
+                }.value
+                if !stopped {
+                    compute?.unconfirmedBuildStop =
+                        "RunPod did not confirm the RefPack stop. Check job \(job) in the original account."
+                }
+            }
+            throw error
+        }
     }
 
     /// The job input: the manifest and every staged file inline, refused when it would pass Runpod's request cap.

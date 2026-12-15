@@ -40,6 +40,14 @@ final class ComputeService {
     private(set) var swap: ComputeSwap?
     private(set) var isStarting = false
     var stoppingAll = false
+    var buildingServerless = false
+    var leaveServerlessRendering = false
+    var unconfirmedBuildStop: String?
+
+    var hasServerlessWork: Bool {
+        buildingServerless || jobs.records.contains { $0.isServerlessRender && $0.state.occupiesGPU }
+    }
+
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored private let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?

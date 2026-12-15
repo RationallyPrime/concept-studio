@@ -8,12 +8,13 @@ struct StudioPrompt: Identifiable {
         let hasRunningPod: Bool
         let hourlyRate: Double?
         let spent: Double
-        let offerKeepRunning: Bool
+        var offerKeepRunning: Bool
         let purpose: StudioClosePurpose
         var podWatchdogProtects = false
         var keepsRunningWhenIdle = false
         var spendIncludesReserve = false
         var retainedStorage: String?
+        var serverlessNotice: String?
     }
 
     enum Kind {
@@ -34,7 +35,7 @@ struct StudioPrompt: Identifiable {
         switch kind {
         case .discardCaptionDrafts: "Discard unsaved caption edits?"
         case let .stopWork(work):
-            work.hasRunningPod
+            work.serverlessNotice != nil ? "Stop serverless work before \(work.purpose.verb)?" : work.hasRunningPod
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
         case let .stopCockpitPod(purpose, _, _): "Stop H3 Lab before \(purpose.verb)?"
@@ -91,7 +92,8 @@ struct StudioPrompt: Identifiable {
 
     var alternateTitle: String? {
         switch kind {
-        case let .stopWork(work) where work.offerKeepRunning: "Keep the cloud GPU running"
+        case let .stopWork(work) where work.offerKeepRunning:
+            work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave rendering"
         case .stopCockpitPod: "Keep H3 Lab running"
         case .stopWithPendingResult: "Stop anyway"
         default: nil
@@ -106,6 +108,7 @@ struct StudioPrompt: Identifiable {
     }
 
     private static func stopMessage(_ work: RunningWork) -> String {
+        if let notice = work.serverlessNotice, !work.hasRunningPod { return notice }
         guard work.hasRunningPod else {
             return "Completed captions are saved. Work still in progress will be cancelled first."
         }
@@ -134,6 +137,7 @@ struct StudioPrompt: Identifiable {
             }
         }
         if let storage = work.retainedStorage { text += "\n\n" + storage }
+        if let notice = work.serverlessNotice { text += "\n\n" + notice }
         return text
     }
 
@@ -222,7 +226,7 @@ extension StudioSession {
     }
 
     func runningWork(for purpose: StudioClosePurpose) -> StudioPrompt.RunningWork {
-        StudioPrompt.RunningWork(
+        var work = StudioPrompt.RunningWork(
             hasRunningPod: gpu.hasRunningPod || compute.hasRecoveryWork,
             hourlyRate: compute.recoveryHourlyRate ?? gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
             spent: gpu.elapsedCost,
@@ -233,6 +237,23 @@ extension StudioSession {
             keepsRunningWhenIdle: gpu.keepsRunningWhenIdle,
             spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
         )
+        if !demoMode, compute.hasServerlessWork {
+            let canReconnect = !compute.buildingServerless && compute.jobs.records.contains {
+                $0.isServerlessRender && $0.state.occupiesGPU && $0.remoteID != nil && $0.stopRequested != true
+            }
+            work.offerKeepRunning = canReconnect && purpose != .closeProject && !work.hasRunningPod
+            if compute.buildingServerless {
+                work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
+                    + "This build cannot be collected after closing. RunPod may charge for processing."
+            } else if canReconnect {
+                work.serverlessNotice = "RunPod may keep billing until the job stops. If you leave it rendering, "
+                    + "reopen Compute and check the job promptly. Results expire 30 minutes after completion."
+            } else {
+                work.serverlessNotice = "RunPod may still be billing. Check the original account. "
+                    + "Collection requires a saved job ID."
+            }
+        }
+        return work
     }
 
     /// Asks what to do with unsaved edits and running work. `nil` means keep the project open.
@@ -245,7 +266,7 @@ extension StudioSession {
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
         if gpu.hasRunningPod || compute
             .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT
-            .isBusy || openRouter.isBusy || gpu.isBusy {
+            .isBusy || openRouter.isBusy || gpu.isBusy || (!demoMode && compute.hasServerlessWork) {
             switch await ask(.stopWork(runningWork(for: purpose))) {
             case .confirm: break
             case .alternate: decision = .keepRunning
@@ -306,7 +327,8 @@ extension StudioSession {
     func consumeAutomaticWindowQuit() -> Bool {
         let approval = windowQuitApproval
         windowQuitApproval = nil
-        guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic else { return false }
+        guard !compute.isStarting, !compute.hasRecoveryWork, !compute.hasServerlessWork, let approval,
+              approval.automatic else { return false }
         return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
             && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
     }
@@ -320,6 +342,10 @@ extension StudioSession {
             guard !compute.isStarting else {
                 errorMessage = "Wait for the rental request to finish, then stop it in Compute."
                 return false
+            }
+            if !demoMode, compute.hasServerlessWork {
+                await stopServerlessWork()
+                if compute.hasServerlessWork || compute.unconfirmedBuildStop != nil { return false }
             }
             await compute.stopRecoveryPods()
             guard !compute.hasRecoveryWork else {
@@ -336,6 +362,8 @@ extension StudioSession {
             await closeProject()
             return !gpu.hasRunningPod && !hasOpenFolder
         case .keepRunning:
+            compute.leaveServerlessRendering = true
+            defer { compute.leaveServerlessRendering = false }
             await leaveComputerRunning()
             return true
         }
