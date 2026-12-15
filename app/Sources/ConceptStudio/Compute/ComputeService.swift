@@ -40,9 +40,31 @@ final class ComputeService {
     private(set) var swap: ComputeSwap?
     private(set) var isStarting = false
     var stoppingAll = false
+    var buildingServerless = false
+    var leaveServerlessRendering = false
+    var unconfirmedBuildStop: String?
+
+    /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
+    var savedRendersForClose: [UUID: String?]? {
+        guard !buildingServerless, unconfirmedBuildStop == nil else { return nil }
+        var ids: [UUID: String?] = [:]
+        for row in jobs.records where row.isServerlessRender && row.state.occupiesGPU {
+            guard row.canRequestHubStop ||
+                (row.state == .unknown && row.remoteID == nil && row.serverlessExpiry != nil) else { return nil }
+            ids.updateValue(row.remoteID, forKey: row.id)
+        }
+        return ids
+    }
+
+    var hasServerlessWork: Bool {
+        buildingServerless || unconfirmedBuildStop != nil || jobs.records
+            .contains { $0.isServerlessRender && $0.state.occupiesGPU }
+    }
+
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored private let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
+    @ObservationIgnored var confirmRefPackStop: (@MainActor (String) async -> Bool)?
     @ObservationIgnored var presentRefPackEndpointNotice: (@MainActor () async -> Bool)?
     var problem: String?
     private var resumeRates = [String: Double]()

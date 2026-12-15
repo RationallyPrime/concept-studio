@@ -67,6 +67,7 @@ private actor RunPodWire: HTTPTransport {
         #expect(input["modelReferences"] == .array([.string(route.reference)]))
         #expect(input["executionTimeoutMs"] == .int(900_000))
         #expect(requests[2].body?["policy"]?.objectValue?["executionTimeout"] == .int(900_000))
+        #expect(requests[2].body?["policy"]?.objectValue?["ttl"] == .int(1_860_000))
         #expect(H3VideoVariant.fl2va.reference != H3VideoVariant.ref2va.reference)
     }
 
@@ -479,5 +480,42 @@ extension ReferenceAssetTests {
         let expected = try Data(contentsOf: bundleURL)
         let actual = try Data(contentsOf: dir.appendingPathComponent("worker"))
         #expect(expected == actual)
+    }
+}
+
+extension RunPodServerlessTests {
+    @Test(arguments: [true, false])
+    func missingRemoteJobOnlySettlesAfterSubmittedExpiry(stopping: Bool) async throws {
+        let wire = ServerlessLifecycleWire(streams: [], status: ("MISSING", nil, nil))
+        let f = try await makeServerlessTakeFixture(wire: wire)
+        defer { f.cleanup() }
+        let jobs = f.session.compute.jobs
+        var row = try #require(jobs.records.first)
+        for expired in [false, true] {
+            row.serverlessExpiry = expired ? .distantPast : .distantFuture
+            jobs.restore([row])
+            if stopping {
+                await f.session.stopEverything()
+            } else {
+                f.session.checkComputeJob(row)
+                await f.session.task?.value
+            }
+            let take = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: row.id)
+            #expect(f.session.hasStoppableCloudWork != expired)
+            #expect((take.execution.state == .failed) == expired)
+            #expect((jobs.records.first?.state == .failed) == expired)
+            #expect(jobs.records.first?.stopRequested != true)
+            if expired { #expect(take.execution.failure?.contains("expired") == true) }
+        }
+        #expect(await wire.runRequests == 0)
+    }
+
+    @Test func referenceBuildIncludesItsPolicyInTheWireSize() throws {
+        let client = RunPodServerless(key: "k", transport: RunPodWire([:]))
+        let body = try client.submission([:])
+        #expect(body["policy"]?.objectValue?["executionTimeout"] == .int(600_000))
+        #expect(body["policy"]?.objectValue?["ttl"] == .int(1_560_000))
+        let data = String(repeating: "x", count: RunPodServerless.maxRequestBytes - 40)
+        #expect(throws: StudioError.self) { try client.submission(["data": .string(data)]) }
     }
 }

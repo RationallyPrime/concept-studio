@@ -129,13 +129,6 @@ struct ComputeJobsView: View {
     }
 }
 
-extension ComputeJob {
-    var canRequestHubStop: Bool {
-        kind == .render && request?.productionScene != nil && state.occupiesGPU
-            && externalEndpoint?.host == "api.runpod.ai" && remoteID?.isEmpty == false && stopRequested != true
-    }
-}
-
 struct HubStopButton: View {
     let session: StudioSession
     let jobID: UUID
