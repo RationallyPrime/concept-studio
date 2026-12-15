@@ -364,6 +364,7 @@ extension ShotPage {
             session.openScene(scene.id, shotID: shot.id, edit: true)
         } else {
             do {
+                try store.flush() // Blockout's latest order and length, which it saves after a short delay.
                 try project.addToScene(shotID: shot.id, sceneID: scene.id)
                 refreshTakes()
             } catch { session.errorMessage = StudioSession.describe(error) }
