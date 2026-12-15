@@ -444,6 +444,11 @@ def test_feta_scales_only_target_video_rows():
     )
 
 
+def test_reversed_feta_layer_range_is_rejected():
+    with pytest.raises(ValueError, match="feta_first_layer"):
+        AttentionPolicy(feta_first_layer=10, feta_last_layer=3)
+
+
 def test_each_runner_owns_its_dynamo_recompile_budget():
     """Shapes beyond Dynamo's per-code-object budget must not fall back to eager.
 
