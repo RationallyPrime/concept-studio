@@ -396,7 +396,15 @@ struct ShotPage: View {
                 self.previewTakeID = nil
             }
             edit = try project.edit(for: scene.id)
-        } catch { loadError = StudioSession.describe(error) }
+        } catch {
+            // Show the readable siblings, but keep the issue: recovery stopped, so Render stays blocked.
+            let shown = try? project.readableTakes(sceneID: scene.id, shotID: shot.id)
+            if let shown, shown.unreadable > 0 {
+                takes = shown.takes
+                loadError = ProductionProject.unreadableTakesNotice(shown.unreadable)
+                    + " Rendering waits until they are fixed."
+            } else { loadError = StudioSession.describe(error) }
+        }
         do {
             try project.checkPendingCockpitTake()
             cockpitIssue = nil

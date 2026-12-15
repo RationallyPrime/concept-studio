@@ -4,7 +4,7 @@ import PrevisCore
 import Testing
 
 @MainActor
-@Suite("One bad scene does not block the production")
+@Suite("One bad scene or take does not block the production")
 struct ProductionBrokenSceneTests {
     private func snapshot(_ folder: URL) throws -> [String: Data] {
         var files: [String: Data] = [:]
@@ -66,5 +66,32 @@ struct ProductionBrokenSceneTests {
         }
         try opened.reloadScenes()
         #expect(try folders.map(snapshot) == before)
+    }
+
+    @Test func anUnreadableTakeIsSkippedForDisplayButStillBlocksGuards() throws {
+        let directory = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var project = try ProductionProject.create(at: directory)
+        let scene = try project.createScene(named: "Scene")
+        let shot = scene.shots[0].id
+        let takes = [10.0, 20, 30].map { takeRecord(queued: $0, shot: shot) }
+        for take in takes {
+            try project.saveTake(take, sceneID: scene.id)
+        }
+        let middle = try project.takeFolder(sceneID: scene.id, shotID: shot, id: takes[1].id)
+        try Data("{ not json".utf8).write(to: middle.appendingPathComponent("take.json"))
+        let before = try snapshot(middle)
+
+        let shown = try project.readableTakes(sceneID: scene.id, shotID: shot)
+        #expect(shown.takes.map(\.id) == [takes[0].id, takes[2].id])
+        #expect(shown.unreadable == 1)
+        #expect(ProductionProject.unreadableTakesNotice(shown.unreadable).contains("1 take"))
+
+        // Recovery, run numbering and every other guard read the strict list.
+        #expect(throws: (any Error).self) { _ = try project.takes(sceneID: scene.id, shotID: shot) }
+        #expect(throws: (any Error).self) {
+            _ = try ComputeJobTests.withGrants().shotTakes(in: project, sceneID: scene.id, shotID: shot)
+        }
+        #expect(try snapshot(middle) == before)
     }
 }

@@ -316,7 +316,9 @@ struct TakeReview: View {
 
     private func refresh() {
         do {
-            refreshedTakes = try project.takes(sceneID: scene.id, shotID: shot.id)
+            let shown = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
+            refreshedTakes = shown.takes
+            if shown.unreadable > 0 { session.errorMessage = ProductionProject.unreadableTakesNotice(shown.unreadable) }
             if let child = playable.first(where: { $0.id == requestedChild }), compareRepair(child) {
                 requestedChild = nil
             }

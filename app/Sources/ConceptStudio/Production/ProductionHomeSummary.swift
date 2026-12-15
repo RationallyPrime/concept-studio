@@ -34,6 +34,8 @@ struct ProductionHomeSummary {
     var newest: Result?
     var scenes: [SceneID: Row] = [:]
     var waiting: [Waiting] = []
+    /// Takes whose file could not be read; they are left out of every count here.
+    var unreadableTakes = 0
 
     @MainActor static func load(_ project: ProductionProject, defaults: UserDefaults) async throws -> Self {
         var summary = Self()
@@ -45,7 +47,9 @@ struct ProductionHomeSummary {
             var movies: [ShotID: URL] = [:]
             var media: [ShotID: TakeMedia] = [:]
             for shot in scene.shots {
-                let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
+                let readable = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
+                let takes = readable.takes
+                summary.unreadableTakes += readable.unreadable
                 let chosen = edit.chosenTakeByShot[shot.id]
                 let matched = shotTakes(project, scene: scene, shot: shot, takes: takes, chosen: chosen)
                 if let candidate = matched.result, candidate.date >= summary.newest?.date ?? .distantPast {

@@ -353,7 +353,7 @@ private struct SceneEditView: View {
             var numbers: [UUID: Int] = [:]
             var counts: [ShotID: Int] = [:]
             for (shotID, placements) in Dictionary(grouping: edit.placements, by: \.shotID) {
-                guard let takes = try? project.takes(sceneID: scene.id, shotID: shotID) else { continue }
+                guard let takes = try? project.readableTakes(sceneID: scene.id, shotID: shotID).takes else { continue }
                 counts[shotID] = takes.count
                 if let ordinal = takes.firstIndex(where: { $0.id.uuidString == edit.chosenTakeByShot[shotID] }) {
                     for placement in placements {

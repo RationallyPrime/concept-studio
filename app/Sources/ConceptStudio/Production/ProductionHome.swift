@@ -101,6 +101,10 @@ struct ProductionHome: View {
                     link(item.link) { perform(item.action, in: project) }
                 }
             }
+            if summary.unreadableTakes > 0 {
+                Text(ProductionProject.unreadableTakesNotice(summary.unreadableTakes))
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
             if summary.waiting.isEmpty {
                 Text("No decisions waiting. Open a scene below to continue.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
