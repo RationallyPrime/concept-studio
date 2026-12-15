@@ -1,6 +1,7 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import Observation
 import PrevisCore
 import ShotsMedia
 import Testing
@@ -48,6 +49,39 @@ struct OutfitRemovalDurabilityTests {
         func unblockShotsWrite(_ bytes: Data) throws {
             try FileManager.default.removeItem(at: shotsURL)
             try bytes.write(to: shotsURL)
+        }
+
+        var planFolder: URL {
+            planURL.deletingLastPathComponent()
+        }
+
+        var isPlanFolderLocked: Bool {
+            let mode = try? FileManager.default.attributesOfItem(atPath: planFolder.path)[.posixPermissions] as? Int
+            return mode == 0o555
+        }
+
+        /// At the moment the store replaces its document (after a history step has restored plan.json, before it
+        /// writes shots.json) blocks the shots write and makes plan.json's folder unwritable, so the step fails
+        /// and the put-back of the plan fails too. Blocking earlier would stop the step before it writes anything.
+        /// Returns the shots.json bytes to put back.
+        @MainActor func failBothWritesWhenDocumentChanges() throws -> Data {
+            let bytes = try Data(contentsOf: shotsURL)
+            let shots = shotsURL
+            let folder = planFolder.path
+            withObservationTracking {
+                _ = store.document
+            } onChange: {
+                let files = FileManager.default
+                try? files.removeItem(at: shots)
+                try? files.createDirectory(at: shots, withIntermediateDirectories: false)
+                try? Data("x".utf8).write(to: shots.appendingPathComponent("blocker"))
+                try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+            }
+            return bytes
+        }
+
+        func unlockPlanFolder() {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: planFolder.path)
         }
 
         /// What a fresh launch sees: both files read from disk, nothing from memory.
@@ -228,21 +262,32 @@ struct OutfitRemovalDurabilityTests {
         #expect(opened.planBytes.range(of: Data("coat.safetensors".utf8)) == nil)
     }
 
-    @Test func knownGapUndoCrashBetweenPlanAndShotsOpensWithoutTheAssetAndTheRestoredRoute() throws {
+    @Test func knownGapUndoWithShotsAndPlanBothFailingKeepsMemoryAndSurfacesDisagreement() throws {
         let setup = try fixture()
         defer { try? FileManager.default.removeItem(at: setup.root) }
         var plan = setup.plan
         try plan.removeAssignment(
             "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
         )
-        // The undo has restored the route in plan.json; the process dies before shots.json is written.
-        try setup.persist(setup.plan)
+        let documentBefore = setup.store.document
+        var errors: [String] = []
+        setup.store.onError = { errors.append($0) }
+        let shotsBefore = try setup.failBothWritesWhenDocumentChanges()
+        defer { setup.unlockPlanFolder() }
+        setup.store.undo()
+        // The plan was restored first; only the put-back after the failed shots write could not be written.
+        #expect(setup.isPlanFolderLocked, "the step reached the shots write")
+        #expect(errors.count == 1 && errors.first?.contains("assets and routing may disagree") == true)
+        #expect(setup.store.document == documentBefore && setup.store.canUndo && !setup.store.canRedo)
+        #expect(setup.store.historyRestores == 0)
+        setup.unlockPlanFolder()
+        try setup.unblockShotsWrite(shotsBefore)
         let opened = try setup.freshOpen()
         #expect(opened.slugs == ["ava", "room"])
         #expect(opened.plan.routes == setup.routes && opened.plan.outfit(wornBy: "ava") == "suit")
     }
 
-    @Test func knownGapRedoCrashBetweenPlanAndShotsOpensWithTheAssetAndADefaultRoute() throws {
+    @Test func knownGapRedoWithShotsAndPlanBothFailingKeepsMemoryAndSurfacesDisagreement() throws {
         let setup = try fixture()
         defer { try? FileManager.default.removeItem(at: setup.root) }
         var plan = setup.plan
@@ -250,8 +295,18 @@ struct OutfitRemovalDurabilityTests {
             "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
         )
         setup.store.undo()
-        // The redo has removed the route from plan.json; the process dies before shots.json is written.
-        try setup.persist(plan)
+        let documentBefore = setup.store.document
+        var errors: [String] = []
+        setup.store.onError = { errors.append($0) }
+        let shotsBefore = try setup.failBothWritesWhenDocumentChanges()
+        defer { setup.unlockPlanFolder() }
+        setup.store.redo()
+        #expect(setup.isPlanFolderLocked, "the step reached the shots write")
+        #expect(errors.count == 1 && errors.first?.contains("assets and routing may disagree") == true)
+        #expect(setup.store.document == documentBefore && !setup.store.canUndo && setup.store.canRedo)
+        #expect(setup.store.historyRestores == 1)
+        setup.unlockPlanFolder()
+        try setup.unblockShotsWrite(shotsBefore)
         let opened = try setup.freshOpen()
         #expect(opened.slugs == ["ava", "suit", "room"])
         let route = try #require(opened.plan.routes.first { $0.slug == "suit" })

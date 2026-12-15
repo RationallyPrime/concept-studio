@@ -8,6 +8,7 @@ struct TakeReview: View {
     let shot: Shot
     let takes: [TakeRecord]
     @State private var refreshedTakes: [TakeRecord]?
+    @State private var reportedUnreadable = 0
     @State private var repairing = false
     @State private var retry: TakeRecord?
     @State private var requestedChild: UUID?
@@ -318,7 +319,13 @@ struct TakeReview: View {
         do {
             let shown = try project.readableTakes(sceneID: scene.id, shotID: shot.id)
             refreshedTakes = shown.takes
-            if shown.unreadable > 0 { session.errorMessage = ProductionProject.unreadableTakesNotice(shown.unreadable) }
+            // Job updates refresh often: report the skipped count once per change, not on every refresh.
+            if shown.unreadable != reportedUnreadable {
+                reportedUnreadable = shown.unreadable
+                if shown.unreadable > 0 {
+                    session.errorMessage = ProductionProject.unreadableTakesNotice(shown.unreadable)
+                }
+            }
             if let child = playable.first(where: { $0.id == requestedChild }), compareRepair(child) {
                 requestedChild = nil
             }

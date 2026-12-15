@@ -18,6 +18,7 @@ struct ShotPage: View {
     @State private var selected: UUID?
     @State private var choosing: UUID?
     @State private var loadError: String?
+    @State private var loadErrorIsUnreadableTakes = false
     @State private var cockpitIssue: String?
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
@@ -159,7 +160,10 @@ struct ShotPage: View {
         .onAppear {
             do {
                 draft = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-            } catch { loadError = StudioSession.describe(error) }
+            } catch {
+                loadError = StudioSession.describe(error)
+                loadErrorIsUnreadableTakes = false
+            }
         }
         .onChange(of: livePrompt, initial: true) { _, prompt in
             if let prompt {
@@ -396,6 +400,11 @@ struct ShotPage: View {
                 self.previewTakeID = nil
             }
             edit = try project.edit(for: scene.id)
+            // Every take reads again: drop only the unreadable-takes message, not an error from another cause.
+            if loadErrorIsUnreadableTakes {
+                loadError = nil
+                loadErrorIsUnreadableTakes = false
+            }
         } catch {
             // Show the readable siblings, but keep the issue: recovery stopped, so Render stays blocked.
             let shown = try? project.readableTakes(sceneID: scene.id, shotID: shot.id)
@@ -403,7 +412,11 @@ struct ShotPage: View {
                 takes = shown.takes
                 loadError = ProductionProject.unreadableTakesNotice(shown.unreadable)
                     + " Rendering waits until they are fixed."
-            } else { loadError = StudioSession.describe(error) }
+                loadErrorIsUnreadableTakes = true
+            } else {
+                loadError = StudioSession.describe(error)
+                loadErrorIsUnreadableTakes = false
+            }
         }
         do {
             try project.checkPendingCockpitTake()
