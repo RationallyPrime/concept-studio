@@ -25,7 +25,7 @@ extension ProductionProject {
         guard plan.hasValidDuration(for: shot) else { throw StudioError.message(ShotPlan.durationError(for: shot)) }
         let inputs = try freezeRoutes(plan.routes, model: shot.model, adapterFolder: adapterFolder)
         let context = try renderContext(
-            scene: scene, shot: shot, plan: plan, videoLatentLimit: ShotPlan.videoLatents(for: shot.frameCount)
+            scene: scene, shot: shot, plan: plan, videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
         )
         var renderScene = context.scene
         guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
