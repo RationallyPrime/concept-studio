@@ -164,7 +164,7 @@ extension ServerlessPost {
         let hourlyRate: Double
         let seconds: TimeInterval
         let account: String
-        var budget: Double {
+        var maximumExecutionCost: Double {
             hourlyRate * seconds / 3600
         }
     }

@@ -37,6 +37,15 @@ struct RunPodServerless {
     enum JobState: String {
         case queued = "IN_QUEUE", running = "IN_PROGRESS", completed = "COMPLETED"
         case failed = "FAILED", cancelled = "CANCELLED", timedOut = "TIMED_OUT"
+        case unknown
+
+        /// Reading a stream consumes its items, even if the provider just added a new status.
+        init(response: JSONObject?) throws {
+            guard let raw = response?["status"]?.stringValue, !raw.isEmpty else {
+                throw StudioError.message("RunPod omitted the job status.")
+            }
+            self = JobState(rawValue: raw) ?? .unknown
+        }
     }
 
     struct Job: Equatable {
@@ -229,9 +238,7 @@ struct RunPodServerless {
     func status(of job: String, on endpoint: Endpoint) async throws -> Job {
         let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
         let root = try JSONValue(parsing: reply.body).objectValue
-        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for job \(job).")
-        }
+        let state = try JobState(response: root)
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
         return Job(
             state: state,
@@ -245,9 +252,7 @@ struct RunPodServerless {
     func stream(of job: String, on endpoint: Endpoint) async throws -> (state: JobState, items: [JSONValue]) {
         let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/stream/\(job)"))
         let root = try JSONValue(parsing: reply.body).objectValue
-        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for job \(job).")
-        }
+        let state = try JobState(response: root)
         let items = root?["stream"]?.arrayValue?.compactMap { $0.objectValue?["output"] } ?? []
         return (state, items)
     }
