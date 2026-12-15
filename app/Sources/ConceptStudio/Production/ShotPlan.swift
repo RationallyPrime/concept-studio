@@ -24,25 +24,6 @@ struct ShotRoute: Codable, Equatable, Identifiable {
             case .textOnly: "Text only"
             }
         }
-
-        static func decodeLegacy(_ raw: String, codingPath: [CodingKey] = []) throws -> Self {
-            switch raw {
-            case "adapter": .adapter
-            case "textOnly": .textOnly
-            case "refpack", "reference", "text": .refpack
-            default:
-                throw DecodingError.dataCorrupted(.init(
-                    codingPath: codingPath,
-                    debugDescription: "Unknown ShotRoute.Method raw value: \(raw)"
-                ))
-            }
-        }
-
-        init(from decoder: Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            let raw = try container.decode(String.self)
-            self = try Self.decodeLegacy(raw, codingPath: container.codingPath)
-        }
     }
 
     var id: String {
@@ -90,11 +71,9 @@ struct ShotRoute: Codable, Equatable, Identifiable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         slug = try box.decode(String.self, forKey: .slug)
-        let rawMethod = try box.decodeIfPresent(String.self, forKey: .method)
-        method = try rawMethod.map { try Method.decodeLegacy($0, codingPath: box.codingPath) } ?? .refpack
-        let decodedStrength = try box.decodeIfPresent(Double.self, forKey: .strength) ?? 1
-        strength = rawMethod == "reference" || rawMethod == "text" ? 1 : decodedStrength
-        buildID = rawMethod == "text" ? nil : try box.decodeIfPresent(String.self, forKey: .buildID)
+        method = try box.decodeIfPresent(Method.self, forKey: .method) ?? .refpack
+        strength = try box.decodeIfPresent(Double.self, forKey: .strength) ?? 1
+        buildID = try box.decodeIfPresent(String.self, forKey: .buildID)
         runID = try box.decodeIfPresent(String.self, forKey: .runID)
         checkpoint = try box.decodeIfPresent(String.self, forKey: .checkpoint)
         importedAdapterID = try box.decodeIfPresent(UUID.self, forKey: .importedAdapterID)
@@ -119,12 +98,10 @@ struct ShotPlan: Codable, Equatable {
     // Distinguishes explicit requests either side of 15 s that land on the same H3 grid point.
     var requestedSeconds: Double?
     var branches: Set<H3CockpitGraph.Branch> = [.manualPrompts, .sparseAttention, .feta, .nag, .generationPreview]
-    // Absent sources mean None. Older plan versions stored endpoint choices as graph branches.
+    // Absent sources mean None.
     // Set them through setSource(_:for:). Plain vars keep the memberwise initializer internal on every compiler.
     var firstFrameSource: ShotFrameSource?
     var lastFrameSource: ShotFrameSource?
-    /// Before v5 the switch could explicitly enable a control movie even on an empty stage.
-    var legacyEmptyControlRevision: Int?
     var controls: [String: JSONValue] = [Self.style.fieldID: .string(ShotStyle.photorealistic.tag)]
 
     func runNumber(after takes: [TakeRecord]) -> Int {
@@ -146,7 +123,6 @@ struct ShotPlan: Codable, Equatable {
 
     mutating func setSource(_ source: ShotFrameSource, for endpoint: ShotFrameEndpoint) {
         guard source != self.source(for: endpoint), endpoint == .first || source != .previousShot else { return }
-        legacyEmptyControlRevision = nil
         let value: ShotFrameSource? = source == .none ? nil : source
         switch endpoint {
         case .first: firstFrameSource = value
@@ -159,8 +135,7 @@ struct ShotPlan: Codable, Equatable {
     }
 
     func resolvingBlocking(for shot: Shot, in scene: PrevisScene) -> ShotPlan {
-        guard branches.contains(.controlVideo), !shot.hasBlocking(in: scene),
-              legacyEmptyControlRevision != scene.revision else { return self }
+        guard branches.contains(.controlVideo), !shot.hasBlocking(in: scene) else { return self }
         var plan = self
         plan.branches.remove(.controlVideo)
         return plan
@@ -319,25 +294,14 @@ extension ProductionProject {
         let scene = currentScene ?? scenes.first { $0.id == sceneID }
         var plan: ShotPlan
         do {
-            plan = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: url))
-            switch plan.version {
-            case 1:
-                plan.writtenShot = nil
-                fallthrough
-            case 2, 3, 4:
-                // Duration determines the recipe. A render always queues one take.
-                // Earlier routes have no wearer. Codable reads their missing wornBy as nil.
-                // Through v4, each enabled frame branch supplied a Blockout key; an absent branch meant None.
-                for endpoint in ShotFrameEndpoint.allCases {
-                    plan.setSource(plan.branches.remove(endpoint.branch) == nil ? .none : .blockout, for: endpoint)
-                }
-                if let scene, plan.branches.contains(.controlVideo), !shot.hasBlocking(in: scene) {
-                    plan.legacyEmptyControlRevision = scene.revision
-                }
-                plan.version = ShotPlan.currentVersion
-            case ShotPlan.currentVersion: break
-            default: throw StudioError.message("This shot plan needs a newer app.")
+            let data = try Data(contentsOf: url)
+            do {
+                plan = try JSONDecoder().decode(ShotPlan.self, from: data)
+            } catch {
+                throw StudioError.message(Self.unreadablePlan(url))
             }
+            // Only the current version opens. The file is left as it is and nothing is written.
+            guard plan.version == ShotPlan.currentVersion else { throw StudioError.message(Self.unreadablePlan(url)) }
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             plan = .suggested(for: shot, in: scene)
         }
@@ -348,6 +312,11 @@ extension ProductionProject {
             }
         }
         return plan
+    }
+
+    private static func unreadablePlan(_ url: URL) -> String {
+        "The shot plan \(url.lastPathComponent) in \(url.deletingLastPathComponent().path) is not in the current "
+            + "format, so it was not opened or changed."
     }
 
     func savePlan(_ plan: ShotPlan, sceneID: String, shotID: String) throws {

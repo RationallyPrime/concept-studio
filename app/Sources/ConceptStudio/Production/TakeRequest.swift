@@ -28,7 +28,6 @@ struct TakeRequest: Codable {
     var batchCount = 1
     var seedPolicy = SeedPolicy.fixed
     var automaticVRAMProfile = true
-    var recipeVersion = 1
     var stage = H3CockpitGraph.Stage.generateOnly
     var fps = FrameGrid.fps
     var submittedPath: String?
@@ -46,11 +45,10 @@ struct TakeRequest: Codable {
         }
     }
 
-    /// Version 1 allowed either recipe at exactly 15 s. Preserve its delivery contract
-    /// on frozen receipts, and require the complete movie for either path under automatic selection.
+    /// Either recipe at exactly 15 s requires the complete movie under automatic selection.
     var requiresContinuousMovie: Bool {
         renderModel == .ltx25 || recipeID == .longTake ||
-            (recipeVersion >= 2 && requestedSeconds == ShotRecipe.clipLimit)
+            requestedSeconds == ShotRecipe.clipLimit
     }
 
     var controls: [String: JSONValue] {
@@ -150,7 +148,6 @@ extension ShotPlan {
             refPackWindows: refPackWindows,
             reviewedPrompt: reviewed
         )
-        request.recipeVersion = 2
         request.requestedSeconds = duration(for: shot)
         request.seedPolicy = fixedSeed == nil ? .independentRandom : .fixed
         request.automaticVRAMProfile = !self.controls.keys

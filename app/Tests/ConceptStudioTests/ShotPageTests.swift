@@ -86,7 +86,6 @@ import Testing
             // This request was labeled Long take before automatic selection. Its submitted graph is identical.
             var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(frozen)) as? [String: Any])
             saved["recipeID"] = "longTake"
-            saved["recipeVersion"] = 1
             frozen = try JSONDecoder().decode(TakeRequest.self, from: JSONSerialization.data(withJSONObject: saved))
         }
         var take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: scene.revision, request: frozen, inputs: [])

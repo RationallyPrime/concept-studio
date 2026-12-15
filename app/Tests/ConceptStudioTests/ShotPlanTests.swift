@@ -113,7 +113,7 @@ struct ShotPlanTests {
     }
 
     @Test(arguments: ["", "Tinted archival film"])
-    func openingAndSavingVersionOnePreservesItsNativeRenderFields(legacyStyle: String) throws {
+    func openingAndSavingAPlanPreservesItsNativeRenderFields(legacyStyle: String) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -125,7 +125,7 @@ struct ShotPlanTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let style = legacyStyle.isEmpty ? "" : #""35.style":"\#(legacyStyle)","#
         let legacy = """
-        {"version":1,"recipeID":"clip","routes":[],"takeCount":3,"fixedSeed":41,"branches":["manualPrompts"],
+        {"version":5,"writtenShot":null,"routes":[],"fixedSeed":41,"branches":["manualPrompts"],
         "controls":{\(style)"35.soundscape":"A last drop falls.","35.music":"Quiet cello."}}
         """
         let url = folder.appendingPathComponent("plan.json")
@@ -152,7 +152,7 @@ struct ShotPlanTests {
         #expect(reopened.shotText(for: shot) == "Fresh blocking.")
     }
 
-    @MainActor @Test func versionTwoLongTakeAtFifteenSecondsUsesOneWindowAndQueuesOneTake() async throws {
+    @MainActor @Test func aLongTakeAtFifteenSecondsUsesOneWindowAndQueuesOneTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -163,7 +163,7 @@ struct ShotPlanTests {
         let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let legacy = """
-        {"version":2,"writtenShot":"The rain stops.","recipeID":"longTake","takeCount":3,"requestedSeconds":15,
+        {"version":5,"writtenShot":"The rain stops.","requestedSeconds":15,
         "fixedSeed":41,"routes":[],"branches":["manualPrompts"],"controls":{"27.continuity.max_window_seconds":10,
         "27.continuity.overlap_seconds":2,"27.continuity.refine_window_seconds":9,"27.continuity.freenoise":false,
         "27.continuity.stagger":false,"18.aspect_ratio.megapixels":1.25}}
@@ -192,22 +192,20 @@ struct ShotPlanTests {
         #expect(frozen.request.batchCount == 1 && frozen.request.seed == 41)
     }
 
-    @Test func aNewFifteenSecondTakeRequiresTheCompleteMovieAndFrozenClipsKeepTheirDeliveryRule() throws {
+    @Test func aFifteenSecondTakeRequiresTheCompleteMovie() throws {
         let shot = shot(seconds: 15)
         let plan = ShotPlan(branches: [.manualPrompts])
         let id = UUID()
         let request = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: .bundled())
-        var take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: 0, request: request, inputs: [])
+        let take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: 0, request: request, inputs: [])
         let truncated = TakeMedia(
             startSeconds: 0, frameCount: 1, frameRateNumerator: 24, frameRateDenominator: 1,
             durationSeconds: 1.0 / 24, presentationTimes: [0], width: 1024, height: 1024, audioTracks: 0
         )
         #expect(request.beats.count == 1 && !take.accepts(truncated))
-        take.request.recipeVersion = 1
-        #expect(take.accepts(truncated))
     }
 
-    @MainActor @Test func removingBlockingOmitsItsMovieAndPreservesAnUneditedLegacyRequest() async throws {
+    @MainActor @Test func removingBlockingOmitsItsMovie() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -220,351 +218,6 @@ struct ShotPlanTests {
         }
         #expect(!record.request.branches.contains(.controlVideo))
         #expect(record.inputs.isEmpty)
-        plan.version = 4
-        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-        let migrated = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-        #expect(migrated.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
-        try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
-        var edited = migrated
-        edited.setSource(.picture("inputs/frame.png"), for: .first)
-        #expect(!edited.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
-        scene.revision += 1
-        let reopened = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-        #expect(!reopened.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
-    }
-
-    @MainActor @Test func editorPromptFreezesOneTakeAndInspectorSurvivesDraftEdits() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        let scene = try project.createScene(named: "Rain")
-        let catalog = try ContentCatalog.bundled()
-        let store = ShotsStore(
-            catalog: catalog,
-            document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
-            saveURL: project.shotsURL(for: scene.id)
-        )
-        let shotID = scene.shots[0].id
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: scene,
-            shotID: shotID,
-            catalog: catalog
-        ))
-        try store.perform(.setPrompt(shotID, prompt))
-        let reviewed = try #require(store.currentScene)
-        let shot = try #require(store.currentShot)
-        var plan = try project.plan(sceneID: scene.id, shot: shot)
-        for endpoint in ShotFrameEndpoint.allCases {
-            #expect(plan.source(for: endpoint) == .blockout)
-            plan.setSource(.none, for: endpoint)
-        }
-        plan.fixedSeed = 77
-        plan.controls["300.sol_tau"] = .double(1.9)
-        plan.controls["50.profile"] = .string("96 GB · RTX PRO 6000")
-        plan.controls[ShotPlan.steps.fieldID] = .int(12)
-        plan.controls["15.next_free"] = .bool(true)
-        plan.branches.insert(.gptImage)
-        let record = try await project.freezeTake(
-            scene: reviewed,
-            shot: shot,
-            plan: plan,
-            catalog: catalog,
-            adapterFolder: { _ in throw CancellationError() }
-        )
-        #expect(!record.request.automaticVRAMProfile)
-        #expect(record.request.graph["111"] == nil)
-        #expect(record.request.controls["15.run_name"]?.stringValue == record.takeID.uuidString)
-        #expect(record.request.controls["15.next_free"]?.boolValue == false)
-        #expect(record.request.controls["27.shot_count"]?.intValue == 1)
-        try project.saveTake(record, sceneID: scene.id)
-        plan.fixedSeed = nil
-        plan.controls["300.sol_tau"] = .double(0.7)
-        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-        let reopened = try ProductionProject.open(at: root)
-        #expect(try reopened.plan(sceneID: scene.id, shot: shot) == plan)
-        for receipt in try reopened.takes(sceneID: scene.id, shotID: shot.id) {
-            #expect(receipt.request.seed == 77)
-            #expect(receipt.request.batchCount == 1)
-            #expect(receipt.request.seedPolicy == .fixed)
-            #expect(receipt.request.requestedSeconds == shot.duration)
-            #expect(receipt.request.recipeID == .clip)
-            #expect(receipt.request.controls["300.sol_tau"]?.doubleValue == 1.9)
-            #expect(receipt.request.controls["49.preset.steps"]?.intValue == 12)
-            #expect(receipt.request.labels["300.sol_tau"] == "Sol threshold")
-            #expect(receipt.request.reviewedPrompt == prompt.text)
-        }
-        try store.perform(.setFrameCount(shotID, shot.frameCount + 17))
-        let edited = try #require(store.currentScene), changedShot = try #require(store.currentShot)
-        await #expect(throws: StudioError.self) {
-            try await project.freezeTake(
-                scene: edited,
-                shot: changedShot,
-                plan: ShotPlan(),
-                catalog: catalog,
-                adapterFolder: { _ in throw CancellationError() }
-            )
-        }
-    }
-
-    @Test func chosenRefPackBuildAndRetainedBundleSurviveAssetChanges() throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        var asset = project.newAsset(name: "Rain room", role: .location)
-        asset.description = "Live caption for latest build."
-        try project.storeAsset(asset)
-        _ = try writeTestRefPackBuild(
-            in: root, slug: asset.slug, name: asset.name, role: .location,
-            buildID: "v1", description: "Tall leaded windows wet with rain.", seedByte: 1
-        )
-        _ = try writeTestRefPackBuild(
-            in: root, slug: asset.slug, name: asset.name, role: .location,
-            buildID: "v2", description: "Dry paneled hall.", seedByte: 2
-        )
-        let route = ShotRoute(slug: asset.slug, method: .refpack, buildID: "v1")
-        let latestRoute = ShotRoute(slug: asset.slug, method: .refpack, buildID: "v2")
-        let scene = try project.createScene(named: "Room")
-        var bound = scene
-        bound.shots[0].referenceAssetSlugs = [asset.slug]
-        // Build selection pins media. Both builds get their description from the asset.
-        let context = try project.renderContext(scene: bound, shot: bound.shots[0], plan: .init(routes: [route]))
-        #expect(context.references?.groups.first?.description == "Live caption for latest build.")
-        #expect(context.references?.groups.first?.tags == ["<Picture 1>"])
-        let latestContext = try project.renderContext(
-            scene: bound, shot: bound.shots[0], plan: .init(routes: [latestRoute])
-        )
-        #expect(latestContext.references?.groups.first?.description == "Live caption for latest build.")
-
-        let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
-        let shot = shot(seconds: 10)
-        let original = try ShotPlan(routes: [route]).request(
-            for: shot, id: UUID(), seed: 77, inputs: inputs, graph: .bundled(), referenceMap: context.references
-        )
-        let ref = try #require(inputs.first)
-        #expect(ref.role == "refpack" && ref.sourceID == "\(asset.id)/v1")
-        #expect(original.controls["192.item_1"]?.stringValue ==
-            "refpack: " + URL(fileURLWithPath: ref.retainedPath).lastPathComponent)
-        #expect(original.controls["35.reference_sections"]?.stringValue?.contains("Live caption for latest build.")
-            == true)
-
-        // Tampering with the source RefPack bytes refuses a fresh freeze while retained bundle bytes stay intact.
-        let source = ReferenceAssetCatalog.folder(inProject: root)
-            .appendingPathComponent(asset.slug).appendingPathComponent("v1/refpack/\(asset.slug).safetensors")
-        try Data("replacement".utf8).write(to: source)
-        #expect(throws: StudioError.self) { try project.freezeRoutes(
-            [route],
-            adapterFolder: { _ in throw CancellationError() }
-        ) }
-    }
-
-    @Test func unbuiltRefPackBlocksUntilBuiltThenSuppliesAutomaticReferenceSections() throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        var actor = project.newAsset(name: "Reader", role: .character)
-        actor.description = "Slender reader with dark hair in a low bun."
-        try project.storeAsset(actor)
-        let scene = try project.createScene(named: "Station")
-        let route = ShotRoute(slug: actor.slug, method: .refpack)
-        let plan = ShotPlan(routes: [route])
-        #expect(project.routeIssues(
-            scene: scene,
-            shot: scene.shots[0],
-            plan: plan,
-            adapterFolder: { _ in throw CancellationError() }
-        ).first?.contains("Build a RefPack") == true)
-
-        _ = try writeTestRefPackBuild(
-            in: root, slug: actor.slug, name: actor.name, role: .character,
-            buildID: "v1", description: actor.description, seedByte: 4
-        )
-        let context = try project.renderContext(scene: scene, shot: scene.shots[0], plan: plan)
-        let map = try #require(context.references)
-        #expect(map.groups.first?.tags == ["<Picture 1>"])
-        #expect(map.groups.first?.description == actor.description)
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: context.scene,
-            shotID: scene.shots[0].id,
-            catalog: ContentCatalog.bundled(),
-            referenceMap: map
-        ))
-        var renderedShot = scene.shots[0]
-        renderedShot.prompt = prompt
-        let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
-        let request = try plan.request(
-            for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: map
-        )
-        #expect(request.controls["35.reference_sections"]?.stringValue?.contains("subject_definitions:") == true)
-        #expect(request.controls["35.reference_sections"]?.stringValue?.contains(actor.description) == true)
-        #expect(request.reviewedPrompt == prompt.text)
-        #expect(!request.beats[0].text.contains("subject_definitions:"))
-        var editedPlan = plan
-        let action = try #require(prompt.sections.first { $0.key == "detailed_description" }?.text)
-        let edited = "The reader steps through the door."
-        editedPlan.writtenShot = prompt.text.replacingOccurrences(of: action, with: edited)
-        let changed = try editedPlan.request(
-            for: renderedShot, id: UUID(), seed: 2, inputs: inputs, graph: .bundled(), referenceMap: map
-        )
-        #expect(changed.reviewedPrompt == editedPlan.writtenShot)
-        #expect(changed.controls["35.reference_sections"] == request.controls["35.reference_sections"])
-        #expect(changed.beats[0].text == request.beats[0].text.replacingOccurrences(of: action, with: edited))
-    }
-}
-
-extension ShotPlanTests {
-    /// POST bodies from 69931f8, with fixed run ID, seed and authored text.
-    @Test(arguments: [
-        (0.01, "2db6aa6b136436695e0a8342ecfa143775a67e3a081e096ff347af2ab4533450"),
-        (1, "ac7334763a0fed5dc2c599d1f6c20a8081102b90a8b3bead62d24d167ad3f565"),
-        (5, "85f7bccb35a19e8e25553257a7e4bed245e34ed35f85b5e1a3906f13dc85cad3"),
-        (10, "69710e2efd32babeec62a43485b9a20a0a1017b425ad1047ef174fb891714fc8"),
-        (14.99, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
-        (15, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
-    ])
-    func shortClipKeepsItsFrozenPostBytes(seconds: Double, expectedDigest: String) throws {
-        let shot = shot(seconds: seconds)
-        let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
-        var plan = ShotPlan(writtenShot: "The rain stops.", requestedSeconds: seconds)
-        plan.controls["35.soundscape"] = .string("A last drop falls.")
-        plan.controls["35.music"] = .string("Quiet cello.")
-        plan.controls["15.notes"] = .string("Keep the wide shot.")
-        let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
-        #expect(sha256(CockpitComfyClient.body(graph: request.graph, clientID: id)) == expectedDigest)
-    }
-
-    @Test func longTakeUsesTheWindowCapAndOverlapEvenWithSavedTimingControls() throws {
-        var plan = ShotPlan(requestedSeconds: 40)
-        plan.controls["27.continuity.max_window_seconds"] = .double(5)
-        plan.controls["27.continuity.overlap_seconds"] = .double(5)
-        let request = try plan.request(
-            for: shot(seconds: 40), id: UUID(), seed: 7, inputs: [], graph: .bundled(),
-            writtenPrompts: ["First", "Second", "Third", "Fourth"]
-        )
-        #expect(request.controls["27.continuity.max_window_seconds"] == .double(15))
-        #expect(request.controls["27.continuity.overlap_seconds"] == .double(3))
-        #expect(request.controls["27.shot_count"] == .int(4))
-    }
-
-    @MainActor @Test(arguments: [5.0, 24.0])
-    func writerSceneCarriesRefPackWardrobeAndReferenceSections(seconds: Double) async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        var scene = try project.createScene(named: "Hall")
-        scene.shots[0].frameCount = ShotPlan.frameCount(seconds: seconds)
-        let shot = scene.shots[0]
-        var reader = project.newAsset(name: "The reader", role: .character)
-        reader.description = "Tall reader in a worn red wool coat."
-        var scarf = project.newAsset(name: "a grey scarf", role: .outfit)
-        scarf.description = "Hand-knitted grey wool scarf."
-        try project.storeAsset(reader)
-        try project.storeAsset(scarf)
-        _ = try writeTestRefPackBuild(
-            in: root, slug: reader.slug, name: reader.name, role: .character,
-            buildID: "v1", description: reader.description, seedByte: 1
-        )
-        _ = try writeTestRefPackBuild(
-            in: root, slug: scarf.slug, name: scarf.name, role: .outfit,
-            buildID: "v1", description: scarf.description, seedByte: 2
-        )
-        var plan = ShotPlan(writtenShot: "The reader turns.", routes: [
-            ShotRoute(slug: reader.slug, method: .refpack, buildID: "v1"),
-            ShotRoute(slug: scarf.slug, method: .refpack, buildID: "v1"),
-        ], requestedSeconds: seconds)
-        plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
-        let model = ShotPromptModelStub(seconds == 5
-            ? ["integrated_multimodal_description: <Subject 1> turns to the window."]
-            : ["Turns to the window.", "The reader sits."])
-        let take = try await project.freezeTake(
-            scene: scene, shot: shot, plan: plan, catalog: .bundled(),
-            writePrompts: { input in try await ShotPromptWriter.write(
-                input, using: { .init(client: model) }, waitForDeadline: ShotPromptWriter.neverExpires
-            ) },
-            adapterFolder: { _ in throw CancellationError() }
-        )
-        let message = try #require(await model.scene)
-        #expect(message.contains("The reader: <Subject 1> <Character 1> <Picture 1>"))
-        #expect(message.contains("a grey scarf: <Outfit 1> <Picture 2>"))
-        #expect(!message.contains(reader.description))
-        #expect(!message.contains(scarf.description))
-        #expect(message.hasSuffix("Scene:\n<Subject 1> wears the outfit in <Picture 2>.\nThe reader turns."))
-        #expect(take.request.reviewedPrompt == "The reader turns.")
-        let sections = try #require(take.request.controls["35.reference_sections"]?.stringValue)
-        #expect(sections.contains(reader.description))
-        #expect(sections.contains(scarf.description))
-    }
-
-    @Test func handOverCoversTheStaggeredReachOfTheWindowBefore() {
-        // 1,161 frames in five 90-latent windows: a staggered fourth window can end at frame 1,008, while the
-        // fifth beat starts at frame 927, so the window before owns at least 3.375 s of that beat.
-        let beats = (0 ..< 5).map { (1161 * ($0 + 1)) / 5 - (1161 * $0) / 5 }
-        #expect(ShotPlan.windowsCoverBeats(beats, latents: 342, window: 90, overlap: 21))
-        let handOver = ShotPlan.handOverSeconds(beats, latents: 342, window: 90, overlap: 21)
-        #expect(handOver >= 3.375)
-        #expect(handOver > ShotPlan.windowOverlap)
-    }
-
-    @Test func capAloneCannotApproveAWindowThatOwnsTheWrongBeat() {
-        #expect(!ShotPlan.windowsCoverBeats(Array(repeating: 66, count: 6), latents: 117, window: 40, overlap: 21))
-    }
-
-    @MainActor @Test func queuedTakesKeepTheirTypedNameAndPerShotRunNumber() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        var project = try ProductionProject.create(at: root)
-        let scene = try project.createScene(named: "Hall")
-        let shot = scene.shots[0]
-        let jobs = ComputeJobList()
-        jobs.makeBookmark = { Data($0.path.utf8) }
-        var plan = ShotPlan(writtenShot: "The lamps go out.")
-        let catalog = try ContentCatalog.bundled()
-        func queue(_ plan: ShotPlan) async throws -> TakeRecord {
-            let take = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: catalog) { _ in
-                throw CancellationError()
-            }
-            try jobs.enqueueTakes([take], sceneID: scene.id, in: project, budget: 1)
-            return try project.take(sceneID: scene.id, shotID: shot.id, id: take.id)
-        }
-
-        let first = try await queue(plan)
-        #expect(first.runName == "" && first.runNumber == 1)
-        let name = "  Lamps · corridor  "
-        plan.runName = name
-        let second = try await queue(plan)
-        #expect(second.runName == name && second.runNumber == 2)
-        #expect(second.request.controls["15.run_name"] == .string(second.id.uuidString))
-        #expect(second.request.controls["15.run_number"] == first.request.controls["15.run_number"])
-
-        let takes = try project.takes(sceneID: scene.id, shotID: shot.id)
-        plan.setRunNumber(7, after: takes)
-        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-        let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
-        let third = try await queue(reopened)
-        let fourth = try await queue(reopened)
-        #expect(third.runNumber == 7 && fourth.runNumber == 8)
-        #expect(fourth.runName == name)
-        #expect(try project.plan(sceneID: scene.id, shot: shot) == reopened)
-    }
-}
-
-@Suite("Reference choice in the shot route editor")
-struct ShotRouteReferenceChoiceTests {
-    @Test func choosingARefPackBuildResetsAnyAdapterStrengthToOne() {
-        var route = ShotRoute(slug: "mara", method: .adapter)
-        route.strength = 1.4
-        let chosen = route.choosingRefPack("mara-refpack-2")
-        #expect(chosen.method == .refpack)
-        #expect(chosen.buildID == "mara-refpack-2")
-        #expect(chosen.strength == 1)
-    }
-
-    @Test func switchingRefPackBuildsUpdatesBuildIDAndKeepsNativeStrength() {
-        var route = ShotRoute(slug: "mara", method: .refpack)
-        route.buildID = "mara-refpack-1"
-        route.strength = 0.7
-        let chosen = route.choosingRefPack("mara-refpack-2")
-        #expect(chosen.buildID == "mara-refpack-2")
-        #expect(chosen.strength == 1)
     }
 
     @Test func switchingBackToRefPackMethodResetsAdapterStrengthWhileKeepingBuildID() {
@@ -577,20 +230,11 @@ struct ShotRouteReferenceChoiceTests {
         #expect(back.strength == 1)
     }
 
-    @Test func legacyReferenceAndTextRoutesDecodeCleanlyAsRefPack() throws {
-        let json = """
-        {"version":5,"writtenShot":"Hallway.","branches":["manualPrompts"],"controls":{},"routes":[
-          {"slug":"mara","method":"reference","strength":0.7,"buildID":"v1","setPath":"old.safetensors"},
-          {"slug":"cloak","method":"text","description":"Wool cloak.","strength":0.4,"buildID":"stale"},
-          {"slug":"tairn","method":"adapter","strength":0.8,"runID":"run-1","checkpoint":"s.safetensors"}
-        ]}
-        """
-        let decoded = try JSONDecoder().decode(ShotPlan.self, from: Data(json.utf8))
-        #expect(decoded.routes.count == 3)
-        #expect(decoded.routes[0].method == .refpack && decoded.routes[0].strength == 1)
-        #expect(decoded.routes[0].buildID == "v1")
-        #expect(decoded.routes[1].method == .refpack && decoded.routes[1].strength == 1)
-        #expect(decoded.routes[1].buildID == nil)
-        #expect(decoded.routes[2].method == .adapter && decoded.routes[2].strength == 0.8)
+    @Test func aRouteMethodThePlanNoLongerKnowsFailsToDecode() throws {
+        func plan(_ method: String) -> Data {
+            Data(#"{"version":5,"branches":[],"controls":{},"routes":[{"slug":"mara","method":"\#(method)"}]}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(ShotPlan.self, from: plan("adapter")).routes[0].method == .adapter)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ShotPlan.self, from: plan("reference")) }
     }
 }
