@@ -39,7 +39,6 @@ struct Leg: Sendable {
 
 struct TrackSample {
     var position: Vec3
-    var travelHeading: Double?
     var distance: Double
     var speed: Double
     var leg: Int?
@@ -49,7 +48,6 @@ struct TrackSample {
 
     init(
         position: Vec3,
-        travelHeading: Double? = nil,
         distance: Double,
         speed: Double,
         leg: Int? = nil,
@@ -58,7 +56,6 @@ struct TrackSample {
         pathDistance: Double = 0
     ) {
         self.position = position
-        self.travelHeading = travelHeading
         self.distance = distance
         self.speed = speed
         self.leg = leg
@@ -123,7 +120,6 @@ struct TrackPlan: Sendable {
                 let next = easedProgress(min(1, u + du), easeOut: from.easeOut, easeIn: to.easeIn)
                 return TrackSample(
                     position: leg.path.point(at: d),
-                    travelHeading: leg.path.length > 0.001 ? leg.path.heading(at: d) : nil,
                     distance: leg.distanceBefore + d,
                     speed: ((next - progress) * leg.path.length) / (du * span),
                     leg: index,
@@ -140,11 +136,6 @@ struct TrackPlan: Sendable {
             atMark: last.to,
             legProgress: 1
         )
-    }
-
-    /// The end heading of the latest finished leg that moved.
-    func lastTravelHeading(at t: Double) -> Double? {
-        legs.last { t >= $0.arrive && $0.path.length > 0.001 }.map { $0.path.heading(at: $0.path.length) }
     }
 
     func motionPath(subject: MotionPath.Subject) -> MotionPath {
@@ -165,31 +156,25 @@ struct TrackPlan: Sendable {
 struct ActorPlan: Sendable {
     let track: TrackPlan
     let marks: [ActorMark]
-    let corrections: Corrections
     /// The facing on arriving at each mark, and on leaving it (after any turn the mark authors).
     private let arrival: [Double]
     private let departure: [Double]
 
-    init(marks unsorted: [ActorMark], placementHeading: Double = 0, corrections: Corrections = []) {
+    init(marks unsorted: [ActorMark], placementHeading: Double) {
         let plan = TrackPlan(waypoints: unsorted.map(Waypoint.init))
         let sorted = plan.sortedMarks(of: unsorted)
         track = plan
         marks = sorted
-        self.corrections = corrections
 
-        // Facings are only needed by the corrected heading; Blockout's reads them from the path as it goes.
         var arrive = [Double](repeating: placementHeading, count: sorted.count)
         var leave = arrive
-        let turns = corrections.contains(.authoredTurns), vertical = corrections.contains(.verticalHeading)
         for index in sorted.indices {
             if index > 0 {
                 let leg = plan.legs[index - 1], mark = sorted[index]
-                if turns, let heading = mark.arriveHeading {
+                if let heading = mark.arriveHeading {
                     arrive[index] = heading
                 } else if leg.path.length > 0.001 {
-                    arrive[index] = vertical
-                        ? leg.path.headingIfMoving(at: leg.path.length) ?? leave[index - 1]
-                        : leg.path.heading(at: leg.path.length)
+                    arrive[index] = leg.path.headingIfMoving(at: leg.path.length) ?? leave[index - 1]
                 } else {
                     arrive[index] = leave[index - 1]
                 }
@@ -206,9 +191,7 @@ struct ActorPlan: Sendable {
 
     func pose(at time: Double, fallbackHeading: Double) -> EntityPose {
         let r = track.sample(at: time)
-        let heading = corrections.isDisjoint(with: [.authoredTurns, .verticalHeading])
-            ? blockoutHeading(r, at: time, fallback: fallbackHeading)
-            : facing(r, at: time, fallback: fallbackHeading)
+        let heading = facing(r, fallback: fallbackHeading)
         var gait = r.atMark.map { marks[$0].gait } ?? .stand
         var joints: [Joint: Double] = r.atMark.map { marks[$0].joints } ?? [:]
         if let legIndex = r.leg {
@@ -233,17 +216,7 @@ struct ActorPlan: Sendable {
         )
     }
 
-    /// Blockout's rule: the travel heading, else the heading authored at the mark, else the last travel heading, else
-    /// the placement. An authored turn therefore snaps on at the end of a leg, and a vertical leg faces −Z.
-    private func blockoutHeading(_ r: TrackSample, at time: Double, fallback: Double) -> Double {
-        r.travelHeading
-            ?? r.atMark.flatMap { marks[$0].arriveHeading }
-            ?? track.lastTravelHeading(at: time)
-            ?? fallback
-    }
-
-    private func facing(_ r: TrackSample, at time: Double, fallback: Double) -> Double {
-        let turns = corrections.contains(.authoredTurns), vertical = corrections.contains(.verticalHeading)
+    private func facing(_ r: TrackSample, fallback: Double) -> Double {
         if let index = r.leg {
             let leg = track.legs[index]
             let from = marks[leg.from], to = marks[leg.to]
@@ -251,17 +224,14 @@ struct ActorPlan: Sendable {
             // An authored facing is reached on arrival: the turn blends over the leg that arrives at the mark, from the
             // facing the actor has at departure, with the leg's easing. A leg between marks on one spot is an in-place
             // turn, and a travelling leg turns while it travels.
-            if turns, let heading = to.arriveHeading {
+            if let heading = to.arriveHeading {
                 return lerpAngle(start, heading, easedProgress(r.legProgress, easeOut: from.easeOut, easeIn: to.easeIn))
             }
-            if let travel = r.travelHeading {
-                return vertical ? leg.path.headingIfMoving(at: r.pathDistance) ?? start : travel
-            }
-            // A leg that goes nowhere: Blockout falls back to the placement; the corrected turn keeps the facing.
-            return turns ? start : blockoutHeading(r, at: time, fallback: fallback)
+            // A leg that goes nowhere, or only up or down, keeps the facing.
+            guard leg.path.length > 0.001 else { return start }
+            return leg.path.headingIfMoving(at: r.pathDistance) ?? start
         }
         guard let mark = r.atMark else { return fallback }
-        guard turns else { return blockoutHeading(r, at: time, fallback: fallback) }
         // Standing at a mark, whatever its hold: the facing it was reached with, as in Blockout.
         return marks[mark].arriveHeading ?? arrival[mark]
     }
@@ -294,22 +264,5 @@ struct Offset: Sendable {
     func apply(toParent position: Vec3, heading: Double) -> Vec3 {
         let c = cos(heading), s = sin(heading)
         return Vec3(position.x + x * c + z * s, position.y + y, position.z - x * s + z * c)
-    }
-}
-
-/// A rider's boardings: the marks that board, and the offset captured at each from the vehicle's pose then.
-struct Boarding: Sendable {
-    var entityID: EntityID
-    var marks: [ActorMark]
-    var offsets: [MarkID: Offset]
-
-    static func offset(of mark: ActorMark, from vehicle: Vec3, heading: Double) -> Offset {
-        let local = MountFrame(position: vehicle, heading: heading).local(mark.position)
-        return Offset(
-            x: local.x,
-            y: local.y,
-            z: local.z,
-            rotY: mark.arriveHeading.map { $0 - heading } ?? 0
-        )
     }
 }

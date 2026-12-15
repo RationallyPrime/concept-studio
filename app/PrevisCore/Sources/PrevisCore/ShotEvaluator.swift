@@ -1,47 +1,22 @@
 // Translated from Blockout (https://github.com/wassermanproductions/blockout) src/engine/evaluate.ts at 3f2d0564,
 // Apache-2.0, by Sam Wasserman (wassermanproductions.com). Changes: contract types, immutable plans built once in
-// the initialiser, boarding offsets precomputed instead of cached. See Resources/NOTICE.
+// the initialiser, attachments and boardings resolved as one graph, authored turns that finish on arrival, vertical
+// moves that keep their heading, one easing for the camera's position and orientation. See Resources/NOTICE.
 
 import Foundation
 
-// CONTRACTS section 5.4. Legs, paths, easing, holds and joint blending; boarding and attachments as Blockout's
-// four passes (A5 replaces them with one dependency-ordered graph); the camera with lens, aim lock, mount and rig
-// noise. Bodies, keypoints and validation arrive in A3 and A5.
-
-/// Where this evaluator departs from Blockout's. Blockout's behaviour is kept reachable, as `[]`, so the parity
-/// tests can prove the port against its oracle; the public initialiser uses `.all`.
-struct Corrections: OptionSet, Sendable {
-    let rawValue: Int
-
-    /// An authored turn (`arriveHeading`) finishes on arrival: it blends over the leg that arrives at the mark, from
-    /// the
-    /// departure facing, and the mark's hold keeps the arrived facing, instead of snapping when the leg ends (defect
-    /// 1).
-    static let authoredTurns = Corrections(rawValue: 1)
-    /// A leg with no horizontal motion keeps its heading instead of facing −Z (defect 2).
-    static let verticalHeading = Corrections(rawValue: 2)
-    /// One easing for position and orientation: the camera's pan, tilt, roll and lens no longer apply a smoothstep on
-    /// top of the position easing (defect 6).
-    static let singleEasing = Corrections(rawValue: 4)
-    /// Attachments and boardings are one graph, resolved parents first with full transforms, a boarded vehicle's own
-    /// attachment included; Blockout runs four fixed passes in a fixed order (defects 3 and 4).
-    static let attachmentGraph = Corrections(rawValue: 8)
-
-    static let all: Corrections = [.authoredTurns, .verticalHeading, .singleEasing, .attachmentGraph]
-}
+// CONTRACTS section 5.4. Legs, paths, easing, holds and joint blending; boarding and attachments as one
+// dependency-ordered graph; the camera with lens, aim lock, mount and rig noise.
 
 public struct ShotEvaluator: Sendable {
-    let corrections: Corrections
     let sceneID: SceneID
     let shot: Shot
     let rehearsalDuration: Double
-    let aspect: Double
     let plate: LocationPlate?
     let surfaces: SetSurfaces
     let entities: [Resolved]
     let tracks: [EntityID: ActorPlan]
-    private let boardings: [Boarding]
-    private let graph: AttachmentGraph?
+    private let graph: AttachmentGraph
     let camera: TrackPlan
 
     struct Resolved: Sendable {
@@ -53,19 +28,6 @@ public struct ShotEvaluator: Sendable {
     }
 
     public init(scene: PrevisScene, shotID: ShotID, catalog: ContentCatalog) throws {
-        try self.init(scene: scene, shotID: shotID, catalog: catalog, aspect: nil, corrections: .all)
-    }
-
-    /// `aspect` replaces the canvas aspect for the field of view: parity tests construct with Blockout's exact
-    /// aspect, because the importer maps aspects onto 32-multiple canvases. `corrections` selects which of this
-    /// evaluator's departures from Blockout apply; the parity tests pass `[]`.
-    init(
-        scene: PrevisScene,
-        shotID: ShotID,
-        catalog: ContentCatalog,
-        aspect: Double?,
-        corrections: Corrections = .all
-    ) throws {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else {
             throw ShotsError.invalid([
                 ShotsProblem(
@@ -76,30 +38,26 @@ public struct ShotEvaluator: Sendable {
                 ),
             ])
         }
-        let resolved = try Self.resolve(scene, shot: shot, catalog: catalog, corrections: corrections)
-        let plans = Self.plans(scene, shot: shot, resolved: resolved, corrections: corrections)
+        let resolved = try Self.resolve(scene, shot: shot, catalog: catalog)
+        let plans = Self.plans(scene, shot: shot, resolved: resolved)
 
-        self.corrections = corrections
-        graph = corrections.contains(.attachmentGraph) ? Self.graph(resolved, plans) : nil
+        graph = Self.graph(resolved, plans)
         sceneID = scene.id
         self.shot = shot
         rehearsalDuration = scene.shots.lazy.filter { $0.blockingTakeID == shot.blockingTakeID }
             .map(\.duration).max() ?? shot.duration
-        self.aspect = aspect ?? shot.canvas.aspect
         plate = shot.plateID.flatMap { id in scene.plates.first { $0.id == id } }
         surfaces = SetSurfaces(entities: scene.entities)
         entities = resolved
         tracks = plans
         camera = TrackPlan(waypoints: shot.camera.marks.map(Waypoint.init))
-        boardings = Self.boardings(resolved, plans)
     }
 
     /// Every entity with its asset, or an error naming each unknown asset and each attachment cycle.
     private static func resolve(
         _ scene: PrevisScene,
         shot: Shot,
-        catalog: ContentCatalog,
-        corrections: Corrections
+        catalog: ContentCatalog
     ) throws -> [Resolved] {
         var problems = scene.formationProblems(catalog: catalog)
         var resolved: [Resolved] = []
@@ -120,21 +78,19 @@ public struct ShotEvaluator: Sendable {
             }
         }
         if !problems.isEmpty { throw ShotsError.invalid(problems) }
-        if corrections.contains(.attachmentGraph) {
-            let cycles = AttachmentCycles.find(in: scene.entities)
-            if !cycles.isEmpty {
-                throw ShotsError.invalid(cycles.map { cycle in
-                    let names = cycle.map { id in "\"\(scene.entities.first { $0.id == id }?.name ?? id)\"" }
-                    return ShotsProblem(
-                        severity: .error,
-                        message: "\(names.joined(separator: " and ")) are attached to each other in a cycle; "
-                            + "detach one of them.",
-                        sceneID: scene.id,
-                        shotID: shot.id,
-                        entityID: cycle[0]
-                    )
-                })
-            }
+        let cycles = AttachmentCycles.find(in: scene.entities)
+        if !cycles.isEmpty {
+            throw ShotsError.invalid(cycles.map { cycle in
+                let names = cycle.map { id in "\"\(scene.entities.first { $0.id == id }?.name ?? id)\"" }
+                return ShotsProblem(
+                    severity: .error,
+                    message: "\(names.joined(separator: " and ")) are attached to each other in a cycle; "
+                        + "detach one of them.",
+                    sceneID: scene.id,
+                    shotID: shot.id,
+                    entityID: cycle[0]
+                )
+            })
         }
         return resolved
     }
@@ -142,8 +98,7 @@ public struct ShotEvaluator: Sendable {
     private static func plans(
         _ scene: PrevisScene,
         shot: Shot,
-        resolved: [Resolved],
-        corrections: Corrections
+        resolved: [Resolved]
     ) -> [EntityID: ActorPlan] {
         let take = scene.blocking.first { $0.id == shot.blockingTakeID } ?? scene.blocking.first
         var plans: [EntityID: ActorPlan] = [:]
@@ -151,8 +106,7 @@ public struct ShotEvaluator: Sendable {
             guard let entity = resolved.first(where: { $0.entity.id == track.entityID })?.entity else { continue }
             plans[track.entityID] = ActorPlan(
                 marks: track.marks,
-                placementHeading: entity.placement.heading,
-                corrections: corrections
+                placementHeading: entity.placement.heading
             )
         }
         return plans
@@ -168,25 +122,6 @@ public struct ShotEvaluator: Sendable {
             }
         }
         return graph
-    }
-
-    /// Blockout's boardings, each with the offset captured from the vehicle's own track pose at the boarding mark.
-    private static func boardings(_ resolved: [Resolved], _ plans: [EntityID: ActorPlan]) -> [Boarding] {
-        resolved.compactMap { item -> Boarding? in
-            guard let plan = plans[item.entity.id] else { return nil }
-            let marks = plan.marks.filter { $0.boardID != nil }
-            guard !marks.isEmpty else { return nil }
-            let offsets = marks.compactMap { mark -> (MarkID, Offset)? in
-                guard let target = mark.boardID else { return nil }
-                let (position, heading) = Self.pose(of: target, at: mark.time, entities: resolved, tracks: plans)
-                return (mark.id, Boarding.offset(of: mark, from: position, heading: heading))
-            }
-            return Boarding(
-                entityID: item.entity.id,
-                marks: marks,
-                offsets: Dictionary(offsets, uniquingKeysWith: { first, _ in first })
-            )
-        }
     }
 
     public var frameCount: Int {
@@ -233,12 +168,7 @@ public struct ShotEvaluator: Sendable {
                 poses[index].position.y = max(position.y, surfaces.floor(x: position.x, z: position.z))
             }
         }
-        if let graph {
-            graph.resolve(&poses, at: time)
-        } else {
-            resolveBoardings(&poses, at: time)
-            resolveAttachments(&poses, at: time)
-        }
+        graph.resolve(&poses, at: time)
         for index in poses.indices {
             poses[index].time = time
         }
@@ -277,71 +207,6 @@ public struct ShotEvaluator: Sendable {
         return plan.pose(at: time, fallbackHeading: placement.heading)
     }
 
-    /// Where a target stands and faces at `time`, ignoring boarding and attachment.
-    private static func pose(
-        of id: EntityID,
-        at time: Double,
-        entities: [Resolved],
-        tracks: [EntityID: ActorPlan]
-    ) -> (Vec3, Double) {
-        guard let resolved = entities.first(where: { $0.entity.id == id }) else { return (.zero, 0) }
-        let placement = resolved.entity.placement
-        guard let plan = tracks[id] else { return (placement.position, placement.heading) }
-        let pose = plan.pose(at: time, fallbackHeading: placement.heading)
-        return (pose.position, pose.heading)
-    }
-
-    // MARK: Blockout's boarding and attachment passes (used when `.attachmentGraph` is off)
-
-    private func resolveBoardings(_ poses: inout [EntityPose], at time: Double) {
-        for boarding in boardings {
-            guard let active = boarding.marks.last(where: { time >= $0.time }),
-                  let targetID = active.boardID,
-                  let rider = entities.firstIndex(where: { $0.entity.id == boarding.entityID }),
-                  let target = entities.firstIndex(where: { $0.entity.id == targetID }),
-                  let offset = boarding.offsets[active.id]
-            else { continue }
-            let vehicle = poses[target]
-            poses[rider].position = offset.apply(toParent: vehicle.position, heading: vehicle.heading)
-            poses[rider].heading = vehicle.heading + offset.rotY
-            poses[rider].gait = .stand
-            poses[rider].speed = vehicle.speed
-            poses[rider].distanceTravelled = vehicle.distanceTravelled
-            if !active.joints.isEmpty { poses[rider].joints = active.joints }
-        }
-    }
-
-    private func resolveAttachments(_ poses: inout [EntityPose], at time: Double) {
-        for _ in 0 ..< 4 {
-            var changed = false
-            for (child, resolved) in entities.enumerated() {
-                guard let attachment = resolved.entity.attachment,
-                      let parent = entities.firstIndex(where: { $0.entity.id == attachment.parentID })
-                else { continue }
-                if let first = tracks[resolved.entity.id]?.firstTime, time >= first { continue }
-                let local = Offset(
-                    x: attachment.offset.x,
-                    y: attachment.offset.y,
-                    z: attachment.offset.z,
-                    rotY: 2 * atan2(attachment.rotation.y, attachment.rotation.w)
-                )
-                let p = poses[parent]
-                let position = local.apply(toParent: p.position, heading: p.heading)
-                let heading = p.heading + local.rotY
-                let c = poses[child]
-                if abs(c.position.x - position.x) > 1e-9 || abs(c.position.y - position.y) > 1e-9
-                    || abs(c.position.z - position.z) > 1e-9 || abs(c.heading - heading) > 1e-9 {
-                    changed = true
-                }
-                poses[child].position = position
-                poses[child].heading = heading
-                poses[child].speed = p.speed
-                poses[child].distanceTravelled = p.distanceTravelled
-            }
-            if !changed { break }
-        }
-    }
-
     // MARK: Camera
 
     private func cameraFrame(at time: Double, poses: [EntityPose]) -> CameraFrame {
@@ -368,9 +233,8 @@ public struct ShotEvaluator: Sendable {
             if let legIndex = s.leg {
                 let leg = camera.legs[legIndex]
                 let from = sorted[leg.from], to = sorted[leg.to]
-                let eased = easedProgress(s.legProgress, easeOut: from.easeOut, easeIn: to.easeIn)
-                // Blockout eases orientation and lens twice, once as position and again with a smoothstep.
-                let u = corrections.contains(.singleEasing) ? eased : smoothstep(eased)
+                // One easing for position, orientation and lens; Blockout eases the last two again with a smoothstep.
+                let u = easedProgress(s.legProgress, easeOut: from.easeOut, easeIn: to.easeIn)
                 pan = lerpAngle(from.pan, to.pan, u)
                 tilt = lerpAngle(from.tilt, to.tilt, u)
                 roll = lerpAngle(from.roll, to.roll, u)
@@ -414,7 +278,7 @@ public struct ShotEvaluator: Sendable {
             roll: roll + noise.roll,
             focalLength: focal,
             sensor: setup.sensor,
-            aspect: aspect
+            aspect: shot.canvas.aspect
         ).focused(at: focus)
     }
 }

@@ -10,7 +10,6 @@ struct GlossaryEntry: Decodable, Sendable {
     let relatedTerms: [String]
     let sourceIds: [String]
     let definitionScope: String
-    let displayOrder: Int
 }
 
 struct GlossarySection: Decodable, Identifiable, Sendable {

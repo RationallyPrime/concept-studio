@@ -1284,7 +1284,7 @@ the app never falls back to `<project>/Shots` on its own. Plates stay in the pro
 
 | File | Source |
 |---|---|
-| `motions.v1.json`, `assets.v1.json`, `camera-moves.catalog.v1.json`, `action-presets.catalog.v1.json` | `scripts/blockout/extract.ts`, copied unchanged (the extractor also writes golden vectors, which are not resources) |
+| `motions.v1.json`, `assets.v1.json`, `camera-moves.catalog.v1.json`, `action-presets.catalog.v1.json` | `scripts/blockout/extract.ts`, copied unchanged |
 | `parts.v1.json` | authored by Lane A from Blockout's builders: `{"schema":1,"source":{…},"assets":{"<asset id>":[PartSpec…]}}` |
 | `starter.v1.json` | the `StarterSet` (README lists the first set) |
 | `LICENSE`, `NOTICE` | Apache-2.0 text and Blockout's NOTICE; bundled, so the app ships the attribution |
@@ -1479,10 +1479,6 @@ and no real names in fixtures.
 | IT4 | D6 | ConceptStudioTests/Shots | Scripted viewport input on `twoPersonWalk(small: true)`: place a person, drop marks, drag with preview, commit, undo, redo → expected document. The look-through image for frame 11 equals the exported `middle-f0011-clean.png`, compared as decoded RGB. |
 
 Each lane document lists its handful of behaviour tests.
-
-**Parity against Blockout** is porting scaffolding. It runs only when `PREVIS_GOLDENS` or `PREVIS_VECTORS`
-points at the output of `scripts/blockout/`, and uses `@testable import PrevisCore` to reach internal
-Blockout-shaped entry points.
 
 **Tests that render** are gated with
 `.enabled(if: ShotFrameRenderer.isAvailable && ProcessInfo.processInfo.environment["SHOTS_SKIP_RENDER"] == nil)`.

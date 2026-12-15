@@ -174,26 +174,4 @@ public struct RunSummary: Sendable {
         }
         return counts
     }
-
-    /// JSON report with {"counts", "elapsed_s", "sink", "samples": [{"id", "status", "notes"}]}.
-    /// Counts are keyed in first-seen order; `elapsed_s` is rounded to one decimal.
-    public var report: JSONValue {
-        var counts = JSONObject()
-        for outcome in outcomes {
-            counts[outcome.status.rawValue] = .int((counts[outcome.status.rawValue]?.intValue ?? 0) + 1)
-        }
-        let samples = outcomes.map { outcome in
-            JSONValue.object([
-                "id": .string(outcome.sampleID),
-                "status": .string(outcome.status.rawValue),
-                "notes": .array(outcome.notes.map(JSONValue.string)),
-            ])
-        }
-        return .object([
-            "counts": .object(counts),
-            "elapsed_s": .double((elapsed * 10).rounded(.toNearestOrEven) / 10),
-            "sink": .object(sink),
-            "samples": .array(samples),
-        ])
-    }
 }

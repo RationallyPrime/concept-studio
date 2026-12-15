@@ -1,4 +1,4 @@
-The files in seed/ are translations of Blockout's engine, and extract.ts writes data derived from it.
+parts.ts is translated from Blockout, and extract.ts writes data derived from it.
 
 Blockout — a previs tool for AI-native filmmaking
 Copyright 2026 Sam Wasserman

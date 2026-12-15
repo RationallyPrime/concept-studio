@@ -33,8 +33,8 @@ struct AttachmentGraphTests {
         }
     }
 
-    private func evaluator(_ scene: PrevisScene, _ corrections: Corrections = .all) throws -> ShotEvaluator {
-        try ShotEvaluator(scene: scene, shotID: shotID, catalog: catalog, aspect: nil, corrections: corrections)
+    private func evaluator(_ scene: PrevisScene) throws -> ShotEvaluator {
+        try ShotEvaluator(scene: scene, shotID: shotID, catalog: catalog)
     }
 
     private func pose(_ id: String, _ frame: SceneFrame) throws -> EntityFrame {
@@ -208,15 +208,6 @@ struct AttachmentGraphTests {
         }
         let travelled = try pose("man", evaluator.frame(at: 3.9)).position.x - pose("man", boarded).position.x
         #expect(travelled > 10, "the rider has been carried \(travelled) m")
-    }
-
-    @Test func blockoutsFixedOrderLeavesTheRiderBehindTheMovingCart() throws {
-        let legacy = try evaluator(cartOnABus(), [])
-        let boarded = legacy.frame(at: 1.0)
-        let offset = try pose("man", boarded).position - pose("cart", boarded).position
-        let later = legacy.frame(at: 3.0)
-        let drift = try (pose("man", later).position - pose("cart", later).position - offset).length
-        #expect(drift > 0.5, "with Blockout's passes the rider lags the cart by \(drift) m")
     }
 
     @Test func boardingAnEntityThatIsItselfAttachedUsesItsResolvedPose() throws {
