@@ -6,7 +6,7 @@ pipeline; the APIs, wire formats, validation rules, job files, skill directories
 response records below define its contract.
 
 The original Python reference package (`src/concept_captioner/`) was retired after commit
-`dfb78bd7` per [ADR-0008](../../docs/ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery).
+`0a39d662` per [ADR-0008](../../docs/ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery).
 Historical design sources are `docs/v0.2-plan.md` and `README.md`. Implementers edit only their
 assigned files and follow the signatures here. Propose signature changes in this document
 before implementing them.

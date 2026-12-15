@@ -1,12 +1,12 @@
 # concept-captioner CLI (retired)
 
-> **Retired after commit `dfb78bd7` (2026-12-14, [ADR-0008](ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery)).**
+> **Retired after commit `0a39d662` (2026-12-14, [ADR-0008](ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery)).**
 > The Python `concept-captioner` package has been removed in place so Swift `ConceptCore` is the
 > single captioning implementation. The terminal commands below (`concept-captioner run`,
 > `concept-captioner hf pull|push-job|fetch-job`, `concept-captioner show-prompt`,
 > `concept-captioner validate`) and Hub caption write-back are unavailable until a future native
 > Swift CLI or app workflow surfaces them (`HubFolderSink` remains in `ConceptCore`, defaulted to
-> private). The historical Python package remains in Git history at commit `dfb78bd7`.
+> private). The historical Python package remains in Git history at commit `0a39d662`.
 
 The sections below are preserved as historical documentation for the retired CLI and the contract
 files now owned by `ConceptCore`.

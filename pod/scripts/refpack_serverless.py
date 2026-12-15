@@ -18,6 +18,7 @@ Stdlib-only at import time, so the tests run without torch or the runpod SDK.
 
 from __future__ import annotations
 
+import argparse
 import base64
 import binascii
 import hashlib
@@ -224,7 +225,23 @@ def check() -> int:
     return 0
 
 
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="refpack_serverless.py",
+        description="Runpod serverless worker: build one RefPack from media sent inline with the job.",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the build script, recipe, and runpod SDK without a GPU",
+    )
+    return parser
+
+
 def main(argv: list[str]) -> int:
+    if any(arg in ("-h", "--help") for arg in argv):
+        build_parser().print_help()
+        return 0
     if argv == ["--check"]:
         return check()
     import runpod  # ty: ignore  # runpod is only in the worker image

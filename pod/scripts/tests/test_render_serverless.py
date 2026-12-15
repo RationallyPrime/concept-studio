@@ -5,10 +5,12 @@ import hashlib
 import importlib.util
 import io
 import json
+import subprocess
+import sys
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -661,3 +663,37 @@ def test_retained_source_rejects_bad_paths_and_other_takes(graph, tmp_path):
         receipt.write_bytes(original)
     with pytest.raises(ValueError, match="scratch"):
         worker.inputs_for(refinement(graph, "../take.h3latent"))
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_isolated_help_runs_without_runpod(flag: str):
+    assert importlib.util.find_spec("runpod") is None
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), flag],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "render_serverless.py" in result.stdout
+    assert "--check" in result.stdout
+
+
+def test_main_preserves_check_and_serverless_start(monkeypatch, capsys):
+    started = []
+    fake_runpod = ModuleType("runpod")
+    fake_runpod.__version__ = "0.0-test"
+    fake_runpod.serverless = SimpleNamespace(start=started.append)
+    monkeypatch.setitem(sys.modules, "runpod", fake_runpod)
+    monkeypatch.setattr(worker, "GRAPH", GRAPH)
+
+    assert worker.main(["--check"]) == 0
+    assert "Render worker ready 0.0-test" in capsys.readouterr().out
+    assert started == []
+
+    assert worker.main([]) == 0
+    assert worker.main(["--rp_serve_api"]) == 0
+    assert len(started) == 2
+    assert all(
+        callable(item["handler"]) and item["return_aggregate_stream"] is False for item in started
+    )

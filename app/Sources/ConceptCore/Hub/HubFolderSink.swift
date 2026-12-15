@@ -1,5 +1,5 @@
 // Buffer captions and records, then write metadata.jsonl (and new images for a folder origin)
-// in one commit at finalize. Python counterpart: sources/hf.py::HFDatasetSink (semantics).
+// in one commit at finalize.
 
 import Foundation
 

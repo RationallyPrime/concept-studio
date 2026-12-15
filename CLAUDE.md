@@ -2,7 +2,7 @@
 
 Public repo. Swift `ConceptCore` (`app/Sources/ConceptCore/`) is the single implementation of
 the captioning pipeline; the original root Python captioner (`src/concept_captioner/`) was retired
-after commit `dfb78bd7` (see [docs/ADR-LOG.md](docs/ADR-LOG.md) ADR-0008).
+after commit `0a39d662` (see [docs/ADR-LOG.md](docs/ADR-LOG.md) ADR-0008).
 
 ## What this is, in the owner's words
 
@@ -45,7 +45,7 @@ record any owner-approved supersession explicitly.
   file (`app/Examples/job.example.yaml`), skill directory (`SKILL.md`, named references,
   `references/profiles/*.md`) and response record are its contract. Terminal captioning (`run`,
   `hf`, `show-prompt`, `validate`) and Hub caption write-back were retired with the Python CLI at
-  `dfb78bd7` and wait on a future native CLI or UI surface.
+  `0a39d662` and wait on a future native CLI or UI surface.
 - **Local inference is a vLLM server**, addressed as `vllm:<model>` with a `base_url`. There
   is no in-process transformers path.
 - **Instructions follow the Agent Skills spec** and are loaded **eagerly** into the model's

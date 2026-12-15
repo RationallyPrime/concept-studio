@@ -1,6 +1,6 @@
 # Shared Ruff configuration for Python trees without their own pyproject.toml
 # (pod/scripts and pod/render). The original root Python captioner package was
-# retired after commit dfb78bd7; pod/agent, pod/podctl and pod/trace keep their
+# retired after commit 0a39d662; pod/agent, pod/podctl and pod/trace keep their
 # own pyproject.toml and uv.lock files.
 
 [tool.ruff]

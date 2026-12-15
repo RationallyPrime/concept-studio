@@ -57,7 +57,7 @@ See [project storage](../app/Sources/ConceptStudio/StudioProject.swift) and
 
 This does not establish complete interoperability for every media source. The Python CLI
 resolves a relative skill from its working directory, so run it from the project folder.
-Its Hub loader (`src/concept_captioner/sources/hf.py`, archived at `dfb78bd7`) still cannot load the app's mixed
+Its Hub loader (`src/concept_captioner/sources/hf.py`, archived at `0a39d662`) still cannot load the app's mixed
 image/clip datasets correctly; that repair remains required by the
 [overnight review decisions](process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon).
 
@@ -342,7 +342,7 @@ The Logfire project: after the trade-off was put to him once more, the owner wro
 
 ### Implementation snapshot
 
-The last commit on `main` containing the Python captioner package is `dfb78bd7`. Removing `src/`,
+The last commit on `main` containing the Python captioner package is `0a39d662`. Removing `src/`,
 root `uv.lock`, root `tests/*.py`, `tests/fixtures/category-video-parity.json`, the root Python CI
 job, `Dockerfile.base`'s installation of `concept-captioner[hf]`, Swift parity-only code
 (`Skill.pythonRealpath`, `JSONValue.pythonFloatRepr`, prompt SHA-256 hash pins, skill-sync parity

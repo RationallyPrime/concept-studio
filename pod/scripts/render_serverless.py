@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import io
@@ -668,10 +669,26 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
         }
 
 
-if __name__ == "__main__":
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="render_serverless.py",
+        description=__doc__,
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the fixed graph template and runpod SDK without a GPU",
+    )
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    if any(arg in ("-h", "--help") for arg in argv):
+        build_parser().print_help()
+        return 0
     import runpod  # ty: ignore  # Installed in the dedicated worker venv.
 
-    if sys.argv[1:] == ["--check"]:
+    if argv == ["--check"]:
         template = json.loads(GRAPH.read_text())
         assert template["base"]["71"]["class_type"] == "MMH3GenerateTakes"
         assert template["repair"]["graph"]["71"]["class_type"] == "StudioSaveRepair"
@@ -684,3 +701,8 @@ if __name__ == "__main__":
                 yield from handler(job, cache=Path(cache_dir))
 
             runpod.serverless.start({"handler": serve, "return_aggregate_stream": False})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

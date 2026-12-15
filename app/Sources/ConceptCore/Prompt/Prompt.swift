@@ -1,13 +1,9 @@
 // Assemble the instructions for one sample: skill + profile + job view + task text.
-// Python counterpart: prompt.py. The task texts are copied verbatim.
 //
 // The task texts are the pipeline's own. They describe the output schemas; the model client
 // supplies the schema itself in whichever output mode is active, so no schema is dumped here.
 //
-// Byte parity with Python matters: the instructions are what the model sees, so the same job,
-// skill and profile must produce the same text in both implementations. `prompt.py` strips each
-// section with `str.strip()` and joins with blank lines; `trimmingCharacters(in:
-// .whitespacesAndNewlines)` covers the same Unicode whitespace for every text these files hold.
+// Each section is stripped of leading and trailing Unicode whitespace and joined with blank lines.
 
 import Foundation
 
@@ -103,7 +99,7 @@ public enum Prompt {
         "Review this proposed caption against the attached training target:\n\n" + caption
     }
 
-    // MARK: - Assembly (prompt.py::_assemble)
+    // MARK: - Assembly
 
     /// The sections every stage shares, in order: the skill's instructions (body plus inlined
     /// references), the profile text, one override section per `policy_overrides` entry in job
