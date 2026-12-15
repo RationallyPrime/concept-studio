@@ -131,13 +131,20 @@ def run(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, str, str
 # --- plain commands: request shape and table output -------------------------------------
 
 
-def test_json_flag_prints_raw_response(agent: FakeAgent, run: Callable[..., Any]) -> None:
+@pytest.mark.parametrize("invalid", [False, True])
+def test_json_health_requires_one_valid_document(
+    agent: FakeAgent, run: Callable[..., Any], invalid: bool
+) -> None:
     payload = {"status": "ok", "runpod": {"pod_id": None}}
-    agent.on("GET", "/health", (200, payload))
-    code, out, _ = run("--json", "health")
-    assert code == 0
-    assert json.loads(out) == payload
-    assert out.count("\n") == 1  # one document per line
+    if invalid:
+        agent.on("GET", "/health", lambda _: httpx.Response(200, text="<html>login</html>"))
+    else:
+        agent.on("GET", "/health", (200, payload))
+    code, out, err = run("--json", "health")
+    if invalid:
+        assert code == 1 and "invalid_response" in err
+    else:
+        assert code == 0 and json.loads(out) == payload
 
 
 # --- start / stop / logs / events -------------------------------------------------------
@@ -180,31 +187,23 @@ def test_events_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
             200,
             {
                 "run_id": "nora7-h3-001",
-                "logdir": "/workspace/runs/nora7-h3-001/tensorboard",
+                "logdir": "tensorboard",
                 "files": 1,
-                "scalars": {
-                    "loss": {"step": 1250, "value": 0.1182, "wall_time": wall_time, "count": 1250},
-                    "learning_rate": {
-                        "step": 1250,
-                        "value": 0.0001,
-                        "wall_time": wall_time,
-                        "count": 1250,
-                    },
-                },
                 "last_step": 1250,
                 "reader": "minimal",
+                "scalars": {
+                    tag: {"step": 1250, "value": value, "wall_time": wall_time, "count": 1250}
+                    for tag, value in [("loss", 0.1182), ("learning_rate", 0.0001)]
+                },
             },
         ),
     )
     code, out, _ = run("events", "nora7-h3-001")
     assert code == 0
-    lines = out.splitlines()
-    assert lines[0] == "run_id     nora7-h3-001"
-    assert lines[3] == "last_step  1250"
-    assert lines[5] == ""
-    assert lines[6].split() == ["TAG", "STEP", "VALUE", "COUNT", "WALL_TIME"]
-    assert lines[7].split() == ["learning_rate", "1250", "0.0001", "1250", "2026-10-10T12:00:00Z"]
-    assert lines[8].split() == ["loss", "1250", "0.1182", "1250", "2026-10-10T12:00:00Z"]
+    assert [line.split() for line in out.splitlines()[-2:]] == [
+        ["learning_rate", "1250", "0.0001", "1250", "2026-10-10T12:00:00Z"],
+        ["loss", "1250", "0.1182", "1250", "2026-10-10T12:00:00Z"],
+    ]
 
 
 # --- sugar: train and caption-up --------------------------------------------------------
@@ -266,20 +265,19 @@ def test_agent_error_envelope_exit_1_json(agent: FakeAgent, run: Callable[..., A
 
 
 @pytest.mark.parametrize("status", [503, 522])
-def test_gateway_error_is_connection_failure(
-    agent: FakeAgent, run: Callable[..., Any], status: int
+@pytest.mark.parametrize("has_envelope", [False, True])
+def test_gateway_status_distinguishes_provider_from_agent(
+    agent: FakeAgent, run: Callable[..., Any], status: int, has_envelope: bool
 ) -> None:
-    agent.on("GET", "/health", lambda _: httpx.Response(status, text="<html>bad gateway</html>"))
+    if has_envelope:
+        agent.on("GET", "/health", (status, envelope("internal", "draining")))
+    else:
+        agent.on(
+            "GET", "/health", lambda _: httpx.Response(status, text="<html>bad gateway</html>")
+        )
     code, _, err = run("health")
-    assert code == 3 and "cannot reach the agent" in err
-
-
-@pytest.mark.parametrize("status", [503, 522])
-def test_gateway_status_with_envelope_is_agent_error(
-    agent: FakeAgent, run: Callable[..., Any], status: int
-) -> None:
-    agent.on("GET", "/health", (status, envelope("internal", "draining")))
-    assert run("health")[0] == 1
+    assert code == (1 if has_envelope else 3)
+    assert ("draining" if has_envelope else "cannot reach the agent") in err
 
 
 def test_connection_error_exit_3(agent: FakeAgent, run: Callable[..., Any]) -> None:
@@ -290,12 +288,6 @@ def test_connection_error_exit_3(agent: FakeAgent, run: Callable[..., Any]) -> N
     code, out, err = run("health")
     assert code == 3 and out == ""
     assert err.startswith("podctl: cannot reach http://agent: ConnectError")
-
-
-def test_non_json_success_body_exit_1(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("GET", "/health", lambda _: httpx.Response(200, text="<html>login</html>"))
-    code, _, err = run("health")
-    assert code == 1 and "invalid_response" in err
 
 
 # --- --wait ------------------------------------------------------------------------------

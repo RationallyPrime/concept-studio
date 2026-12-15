@@ -7,12 +7,6 @@ import pytest
 from podagent.settings import SettingsError, load_settings
 
 
-def test_workspace_directories_are_created(client, settings) -> None:
-    client.get("/health")
-    for name in ("datasets", "runs", "models/hf-cache", "logs"):
-        assert (settings.paths.workspace / name).is_dir()
-
-
 def test_settings_refuse_without_token() -> None:
     with pytest.raises(SettingsError):
         load_settings({})

@@ -62,6 +62,8 @@ def test_parse_unavailable_uuid_becomes_none() -> None:
         "0, NVIDIA A100 80GB PCIe, 81920, 61440",  # 4 fields
         "0, NVIDIA A100 80GB PCIe, 81920, 61440, GPU-x, extra",  # 6 fields
         "garbage",  # 1 field
+        "0, NVIDIA A100 MIG, Instance 3, 9728, 0, MIG-abc",
+        '0, "NVIDIA A100, MIG 1g.10gb", 9728, 0, MIG-abc',
         "x, NVIDIA A100 80GB PCIe, 81920, 61440, GPU-x",  # index not an integer
         "0, NVIDIA A100 80GB PCIe, 81920 MiB, 61440, GPU-x",  # units slipped in
         "0, NVIDIA A100 80GB PCIe, 81920, [N/A], GPU-x",  # memory.used unavailable
@@ -72,16 +74,6 @@ def test_parse_malformed_line_raises_naming_it(bad_line: str) -> None:
     with pytest.raises(ValueError, match="nvidia-smi line 2") as info:
         parse_nvidia_smi(ONE_GPU + bad_line + "\n")
     assert bad_line.strip() in str(info.value)
-
-
-def test_parse_names_with_commas_are_not_supported() -> None:
-    # nvidia-smi does not quote CSV fields; a comma inside a name (MIG-style instance names)
-    # breaks the field count. Quoting does not rescue it either: treated as malformed.
-    unquoted = "0, NVIDIA A100 80GB PCIe MIG 1g.10gb, Instance 3, 9728, 0, MIG-abc\n"
-    quoted = '0, "NVIDIA A100 80GB PCIe, MIG 1g.10gb", 9728, 0, MIG-abc\n'
-    for text in (unquoted, quoted):
-        with pytest.raises(ValueError, match="expected 5 fields"):
-            parse_nvidia_smi(text)
 
 
 def test_backend_reads_each_time_and_distinguishes_empty_inventory(monkeypatch):
