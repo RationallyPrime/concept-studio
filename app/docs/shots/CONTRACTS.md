@@ -1346,7 +1346,6 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case stagingData = "staging-data"
         case refpack, refmap
         case scratchAudio = "scratch-audio"
-        case composition, legend, plate     // read-only legacy plate roles
     }
     public enum Position: String, Codable, Sendable { case first, middle, last }
     public enum Variant: String, Codable, Sendable {

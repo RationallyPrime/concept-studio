@@ -124,7 +124,11 @@ final class ComputeStore {
                 .contains(where: { preferences.object(forKey: $0) != nil }) {
                 // A rental kept in the old preference keys is no longer read. It must not read as "no rental":
                 // block starts and leave the keys untouched.
-                throw StudioError.message("A rental is recorded in an older place that this version does not read.")
+                throw StudioError.message(
+                    "An earlier version of the app recorded a rental that this version does not read. "
+                        + "Check RunPod for running pods and stop any that are not needed. "
+                        + "New rentals stay blocked while that older record remains."
+                )
             }
         } catch { failure = "Compute could not read or save the rental record. " + error.localizedDescription }
     }
