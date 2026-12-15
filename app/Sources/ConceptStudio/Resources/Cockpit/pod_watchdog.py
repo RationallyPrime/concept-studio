@@ -249,7 +249,6 @@ def install_take_chunk(headers, chunk, comfy):
     """Append an authenticated, bounded chunk; publish only after checking all the frozen bytes."""
     roles = {
         "adapter": ("models/loras", ".safetensors"),
-        "refmod": ("models/refmods", ".safetensors"),
         "refpack": ("models/refpacks/references", ".references.safetensors"),
     }
     role = headers.get("X-Input-Role")

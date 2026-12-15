@@ -148,7 +148,7 @@ struct ReferenceAssetPackageTests {
         }
     }
 
-    @Test @MainActor func exporterOmitsADeletedRefPackAndStillValidates() async throws {
+    @Test @MainActor func exporterOmitsDeletedRefPack() async throws {
         let project = try ReferenceAssetFixtures.makeScratchFolder()
         let out = try ReferenceAssetFixtures.makeScratchFolder()
         defer {
@@ -158,9 +158,8 @@ struct ReferenceAssetPackageTests {
         let refFolder = ReferenceAssetCatalog.folder(inProject: project)
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualEntries: [.image], visualTokensRefPack: 289
         )
-        // Delete the RefPack file on disk; the package leaves it out and still validates.
         let deletedRefPack = violet.buildDirectory.appendingPathComponent("refpack/violet.safetensors")
         try FileManager.default.removeItem(at: deletedRefPack)
 
@@ -172,13 +171,13 @@ struct ReferenceAssetPackageTests {
             to: FolderDestination(parent: out), progress: { _ in }
         )
         #expect(await PackageValidator.problems(at: exported.url) == [])
-        let ref = try #require(exported.manifest.referenceAssets.first)
-        #expect(ref.refpackFile == nil && ref.tags.isEmpty)
+        #expect(exported.manifest.referenceAssets.isEmpty)
         let savedMap = try JSONDecoder().decode(
             ShotReferenceMap.self,
             from: Data(contentsOf: exported.url.appendingPathComponent("references/reference-map.json"))
         )
-        #expect(savedMap.groups.isEmpty && savedMap.assets.first?.refpackVisualPath == nil)
+        #expect(savedMap.groups.isEmpty && savedMap.assets.isEmpty)
+        #expect(savedMap.missingSlugs.contains("violet"))
     }
 
     @Test func validatorFlagsMissingRefMapAndUnlistedReferenceArtifact() async throws {
@@ -214,13 +213,13 @@ struct ReferenceAssetPackageTests {
         let refFolder = ReferenceAssetCatalog.folder(inProject: project)
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
-            visualEntries: [.image, .image], visualTokensRefPack: 578, visualTokensRefMod: 2048,
-            includeAudio: true, audioTokens: 320, includeRefMod: true
+            visualEntries: [.image, .image], visualTokensRefPack: 578,
+            includeAudio: true, audioTokens: 320
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "parapet", name: "Parapet", role: .location,
             description: "Rain-slicked narrow stone bridge", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualTokensRefPack: 289
         )
 
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -300,7 +299,7 @@ struct ReferenceAssetPackageTests {
         _ = try ReferenceAssetFixtures.makeAsset(
             in: ReferenceAssetCatalog.folder(inProject: project), slug: "violet", name: "Violet",
             role: .character, description: "Silver-tipped dark hair", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualTokensRefPack: 289
         )
         var document = ShotsSamples.twoPersonWalk(small: true)
         document.scenes[0].entities[0].referenceAssetSlug = "violet"
@@ -354,16 +353,16 @@ struct ReferenceAssetPackageTests {
         // (b) Slug `foo` (with companion audio) + visual slug `foo-audio` + visual slug `foo.audio` never collide.
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo", name: "Foo", role: .character, description: "Hero",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0,
+            visualEntries: [.image], visualTokensRefPack: 289,
             includeAudio: true, audioTokens: 320
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo-audio", name: "Foo Audio", role: .location, description: "Room",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo.audio", name: "Foo Dot Audio", role: .item, description: "Relic",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].referenceAssetSlug = "foo"

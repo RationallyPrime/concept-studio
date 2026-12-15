@@ -673,7 +673,7 @@ class UpscaleMediaParams(ServiceParams):
 
 
 class ReferenceAssetParams(ServiceParams):
-    """Build MiniMax H3 RefPack and v5 RefMod assets from staged media (build_reference_asset.py)."""
+    """Build MiniMax H3 RefPack assets from staged media (build_reference_asset.py)."""
 
     run_id: str = Field(pattern=RUN_ID_PATTERN)
     upload: str = Field(pattern=NAME_PATTERN)

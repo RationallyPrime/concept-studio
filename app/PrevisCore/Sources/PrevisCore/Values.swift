@@ -332,6 +332,24 @@ public enum FrameGrid {
     static let base = 5
     static let step = 17
 
+    // Each H3 cycle decodes 1, 4, 4, 4 and 4 frames. Complete video lengths end after tick two.
+    private static let offsets = [0, 1, 5, 9, 13]
+    public static let latentCadence = offsets.count
+    public static let framesPerLatent = Double(step) / Double(latentCadence)
+
+    public static func videoLatents(for frames: Int) -> Int {
+        (frames - base) / step * latentCadence + 2
+    }
+
+    public static func decodedFrame(_ latent: Int) -> Int {
+        latent / latentCadence * step + offsets[latent % latentCadence]
+    }
+
+    /// A moving window can begin anywhere in the cycle, including just after the short tick.
+    public static func maximumFrames(forLatents count: Int) -> Int {
+        count / latentCadence * step + count % latentCadence * 4
+    }
+
     public static func isValid(_ frameCount: Int) -> Bool {
         frameCount >= base && (frameCount - base) % step == 0
     }

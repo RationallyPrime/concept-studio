@@ -261,9 +261,6 @@ private extension ShotControls {
         for hidden in [
             "More generation settings",
             "Reference settings",
-            "RefMod copies",
-            "RefMod retention",
-            "RefMods per beat",
             "Diffusion model",
             "Shared CRF",
             "Memory profile",

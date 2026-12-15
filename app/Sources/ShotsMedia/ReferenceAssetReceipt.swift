@@ -6,7 +6,6 @@ public struct ReferenceAssetArtifact: Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable {
         case refpackVisual = "refpack_visual"
         case refpackAudio = "refpack_audio"
-        case refmod
     }
 
     public var kind: Kind
@@ -99,11 +98,9 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
     public var description: String
     public var modelFamily: String?
     public var visualTokensRefPack: Int
-    public var visualTokensRefMod: Int
     public var audioTokens: Int
     public var previewPath: String?
     public var artifacts: [ReferenceAssetArtifact]
-    public var warnings: [String]
     public var createdAt: String?
     public var hubSources: [HubArtifactOrigin]?
 
@@ -117,11 +114,9 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         description: String = "",
         modelFamily: String? = "minimax-h3",
         visualTokensRefPack: Int = 0,
-        visualTokensRefMod: Int = 0,
         audioTokens: Int = 0,
         previewPath: String? = nil,
         artifacts: [ReferenceAssetArtifact] = [],
-        warnings: [String] = [],
         createdAt: String? = nil,
         hubSources: [HubArtifactOrigin]? = nil
     ) {
@@ -134,23 +129,20 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         self.description = description
         self.modelFamily = modelFamily
         self.visualTokensRefPack = visualTokensRefPack
-        self.visualTokensRefMod = visualTokensRefMod
         self.audioTokens = audioTokens
         self.previewPath = previewPath
         self.artifacts = artifacts
-        self.warnings = warnings
         self.createdAt = createdAt
         self.hubSources = hubSources
     }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
-        case slug, name, trigger, role, description, artifacts, warnings
+        case slug, name, trigger, role, description, artifacts
         case conceptType = "concept_type"
         case modelFamily = "model_family"
         case previewPath = "preview_path"
         case visualTokensRefPack = "visual_tokens_refpack"
-        case visualTokensRefMod = "visual_tokens_refmod"
         case audioTokens = "audio_tokens"
         case createdAt = "created_at"
         case hubSources = "hub_sources"
@@ -167,11 +159,9 @@ public struct ReferenceAssetReceipt: Codable, Sendable, Equatable {
         description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
         modelFamily = try c.decodeIfPresent(String.self, forKey: .modelFamily)
         visualTokensRefPack = try c.decodeIfPresent(Int.self, forKey: .visualTokensRefPack) ?? 0
-        visualTokensRefMod = try c.decodeIfPresent(Int.self, forKey: .visualTokensRefMod) ?? 0
         audioTokens = try c.decodeIfPresent(Int.self, forKey: .audioTokens) ?? 0
         previewPath = try c.decodeIfPresent(String.self, forKey: .previewPath)
         artifacts = try c.decodeIfPresent([ReferenceAssetArtifact].self, forKey: .artifacts) ?? []
-        warnings = try c.decodeIfPresent([String].self, forKey: .warnings) ?? []
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
         hubSources = try c.decodeIfPresent([HubArtifactOrigin].self, forKey: .hubSources)
     }

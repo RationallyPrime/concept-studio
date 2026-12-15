@@ -30,16 +30,6 @@ def run_loader(kind, **values):
     return getattr(cls(), cls.FUNCTION)(**values)[0]
 
 
-def preferred(spec, *hints):
-    """The first choice containing a hint, as the default."""
-    options = spec[0] if spec and isinstance(spec[0], list) else []
-    for hint in hints:
-        for option in options:
-            if hint in str(option).lower():
-                return option
-    return options[0] if options else None
-
-
 def owned(options, name, value):
     """A setting from the options wire when the node that owns it put it there, else this node's own input."""
     return options[name] if options.get(name) is not None else value
@@ -60,12 +50,9 @@ class MMH3Models:
 
     @classmethod
     def INPUT_TYPES(cls):
-        def spec(kind, name, *hints, tooltip=""):
+        def spec(kind, name, tooltip=""):
             found = choices(kind, name)
             extra = dict(found[1]) if len(found) > 1 and isinstance(found[1], dict) else {}
-            default = preferred(found, *hints)
-            if default is not None:
-                extra["default"] = default
             if tooltip:
                 extra["tooltip"] = tooltip
             return (found[0], extra)
@@ -75,25 +62,18 @@ class MMH3Models:
                 "unet_name": spec(
                     "unet",
                     "unet_name",
-                    "minimax",
-                    "h3",
                     tooltip="The H3 video model (diffusion_models).",
                 ),
                 "weight_dtype": spec("unet", "weight_dtype"),
                 "clip_name": spec(
                     "clip",
                     "clip_name",
-                    "gemma",
-                    "h3",
                     tooltip="The H3 text encoder (text_encoders).",
                 ),
-                "clip_type": spec("clip", "type", "minimax", "h3"),
-                # Older ComfyUI has no device choice; 'default' keeps a saved graph valid there.
-                "clip_device": spec("clip", "device")
-                if choices("clip", "device")[0]
-                else (["default"], {}),
-                "video_vae": spec("vae", "vae_name", "video", tooltip="The H3 video VAE."),
-                "audio_vae": spec("vae", "vae_name", "audio", tooltip="The H3 audio VAE."),
+                "clip_type": spec("clip", "type"),
+                "clip_device": spec("clip", "device"),
+                "video_vae": spec("vae", "vae_name", tooltip="The H3 video VAE."),
+                "audio_vae": spec("vae", "vae_name", tooltip="The H3 audio VAE."),
             }
         }
 
@@ -110,10 +90,7 @@ class MMH3Models:
         self, unet_name, weight_dtype, clip_name, clip_type, clip_device, video_vae, audio_vae
     ):
         model = run_loader("unet", unet_name=unet_name, weight_dtype=weight_dtype)
-        device = (
-            {"device": clip_device} if clip_device in (choices("clip", "device")[0] or []) else {}
-        )
-        text_encoder = run_loader("clip", clip_name=clip_name, type=clip_type, **device)
+        text_encoder = run_loader("clip", clip_name=clip_name, type=clip_type, device=clip_device)
         return (
             model,
             {

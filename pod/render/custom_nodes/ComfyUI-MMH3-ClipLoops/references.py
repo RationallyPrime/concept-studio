@@ -10,43 +10,25 @@ import nodes
 
 NONE = "(none)"
 PACK_PREFIX = "refpack: "
-MOD_PREFIX = "refmod: "
-REFERENCES_SUFFIX = ".references.safetensors"
 ITEM_SLOTS = 6
 PICTURE_SLOTS = 8
 
 
-def node_class(name, pack):
-    cls = nodes.NODE_CLASS_MAPPINGS.get(name)
-    if cls is None:
-        raise RuntimeError(
-            f"MMH3 • References needs {pack} ({name} is not loaded). Install it and restart ComfyUI."
-        )
-    return cls
-
-
-def list_choices(pack_files=None, mod_names=None):
-    """Saved RefPack sets, then saved RefMods, as the packs' own loaders list them."""
-    if pack_files is None:
-        pack_files = refpacks_module().refpack_set.list_sets()
-    if mod_names is None:
-        loader = nodes.NODE_CLASS_MAPPINGS.get("MiniMaxH3RefModsLoader")
-        try:
-            mod_names = list(loader.INPUT_TYPES()["required"]["mod_1"][0]) if loader else []
-        except Exception:
-            mod_names = []
-    packs = sorted(f for f in pack_files if f.endswith(REFERENCES_SUFFIX))
-    mods = sorted(m for m in mod_names if m and m != NONE)
-    return [NONE] + [PACK_PREFIX + f for f in packs] + [MOD_PREFIX + m for m in mods]
+def list_choices():
+    return [NONE, *(PACK_PREFIX + name for name in refpacks_module().refpack_set.list_sets())]
 
 
 def parse_choice(choice):
     if not choice or choice == NONE:
-        return None, ""
-    for kind, prefix in (("refpack", PACK_PREFIX), ("refmod", MOD_PREFIX)):
-        if choice.startswith(prefix):
-            return kind, choice[len(prefix) :]
+        return None
+    if choice.startswith(PACK_PREFIX) and len(choice) > len(PACK_PREFIX):
+        return choice.removeprefix(PACK_PREFIX)
     raise ValueError(f"Unknown reference {choice!r}.")
+
+
+def picked_sets(inputs):
+    names = (parse_choice(inputs.get(f"item_{n}")) for n in range(1, ITEM_SLOTS + 1))
+    return list(dict.fromkeys(name for name in names if name))
 
 
 def load_sets(files, *, bundles=None):
@@ -57,15 +39,6 @@ def load_sets(files, *, bundles=None):
     if bundles is None:
         bundles = [native.load_set(native.set_path(name)) for name in files]
     return bundles[0] if len(bundles) == 1 else native.merge_sets(bundles)
-
-
-def asset_path(kind, name):
-    if kind == "refmod":
-        loader = node_class("MiniMaxH3RefModsLoader", "ComfyUI-MiniMaxH3Mod")
-        find_mod = sys.modules[loader.__module__]._find_mod_path
-        return Path(f"{find_mod(name.removesuffix('.safetensors'))}.safetensors")
-
-    return refpacks_module().refpack_set.set_path(name)
 
 
 def sidecar_path(asset):
@@ -94,70 +67,6 @@ def save_text(asset, data):
             temporary.unlink(missing_ok=True)
 
 
-MOD_ROLES = {
-    "identity": "character",
-    "clothing": "outfit",
-    "background": "location",
-    "style": "style",
-}
-
-
-def refmod_group(asset):
-    """Inspect the same standalone and v5 member headers that the RefMod loader reads."""
-    from safetensors import safe_open
-
-    with safe_open(str(asset), framework="pt", device="cpu") as file:
-        info = json.loads(file.metadata()["refmod_meta"])
-    bundled = info.get("kind") == "bundle" and info.get("_format_version") == 5
-    members = info["members"] if bundled else [info]
-    if not members or any(
-        m.get("mode") not in ("encode", "full") or m.get("kind") not in ("image", "video")
-        for m in members
-    ):
-        raise ValueError(
-            f"{asset.name}: choose a full-encode image or video RefMod for text addressing."
-        )
-    kinds = {m["kind"] for m in members}
-    if len(kinds) != 1:
-        raise ValueError(f"{asset.name}: choose a RefMod with all stills or all video members.")
-    name = asset.stem
-    role = (
-        "video"
-        if kinds == {"video"}
-        else MOD_ROLES.get(members[0].get("concept_type"), "reference")
-    )
-    return {
-        "name": name,
-        "alias": name,
-        "role": role,
-        "description": " ".join(
-            dict.fromkeys(m["description"] for m in members if m.get("description"))
-        ),
-        "entries": [
-            {"kind": m["kind"], "tensor": f"ref_{i}" if bundled else "latent"}
-            for i, m in enumerate(members)
-        ],
-    }
-
-
-def append_refmod(references, asset, group, vae):
-    from safetensors import safe_open
-
-    native = refpacks_module().refpack_set
-    entries = []
-    with safe_open(str(asset), framework="pt", device="cpu") as file:
-        for entry in group["entries"]:
-            kind = entry["kind"]
-            latent = file.get_tensor(entry["tensor"]).clone()
-            pixels = vae.decode(latent)
-            if pixels.ndim == 5:
-                pixels = pixels.reshape(-1, *pixels.shape[-3:])
-            entries.append(
-                native.visual_entry(kind, latent, pixels[:1] if kind == "image" else pixels)
-            )
-    return native.append_group(references, group, entries)
-
-
 def picture_groups(pictures):
     return [
         {
@@ -171,11 +80,9 @@ def picture_groups(pictures):
 
 
 def prepare_set(bundle, vae):
-    """Append converted RefMods and encoded plain pictures in the table's order."""
+    """Append encoded plain pictures in the table's order."""
     references = bundle["set"]
     pack_group_count = len(references["groups"]) if references else 0
-    for name, group in zip(bundle["mods"], bundle["mod_groups"], strict=True):
-        references = append_refmod(references, asset_path("refmod", name), group, vae)
     if bundle["pictures"]:
         native = refpacks_module().refpack_set
         for image, group in zip(
@@ -193,19 +100,6 @@ def picture_revision(pictures):
         hashlib.sha256(image.detach().cpu().contiguous().numpy().tobytes()).hexdigest()
         for image in pictures
     ]
-
-
-def plain_references(pictures):
-    return {
-        "set": None,
-        "set_files": [],
-        "mods": [],
-        "mod_groups": [],
-        "pictures": pictures,
-        "table": reference_table(picture_groups(pictures)),
-        "revision": picture_revision(pictures),
-        "preview": f"{len(pictures)} plain picture input(s).",
-    }
 
 
 def reference_table(groups):
@@ -242,7 +136,7 @@ def apply_labels(text, table, sources):
             if path not in assets:
                 assets[path] = read_text(path)
             data = assets[path]
-            saved = data.get("groups", {}).get(str(group), {}) if group is not None else data
+            saved = data.get("groups", {}).get(str(group), {})
             for key in ("description", "default_retention"):
                 row[key] = saved.get(key) or row[key]
     for line in text.splitlines():
@@ -257,21 +151,13 @@ def apply_labels(text, table, sources):
                 if key in {row["alias"].casefold(), row["name"].casefold()}
                 or (sources[i] is None and key in [tag[1:-1].casefold() for tag in row["labels"]])
             ]
-            if not candidates:
-                candidates = [
-                    i
-                    for i, row in enumerate(table)
-                    if sources[i] and sources[i][1] is None and key in row["name"].casefold()
-                ]
             if len(candidates) == 1:
                 i = candidates[0]
                 row, source = table[i], sources[i]
                 if source:
                     path, group = source
                     data = assets[path]
-                    saved = (
-                        data.get("groups", {}).get(str(group), {}) if group is not None else data
-                    )
+                    saved = data.get("groups", {}).get(str(group), {})
                     if saved.get("description") or saved.get("default_retention"):
                         reports.append(f"{row['name']}: using saved text.")
                         continue
@@ -283,10 +169,7 @@ def apply_labels(text, table, sources):
                 if source:
                     path, group = source
                     data = assets[path]
-                    if group is None:
-                        data.update(fields)
-                    else:
-                        data.setdefault("groups", {})[str(group)] = fields
+                    data.setdefault("groups", {})[str(group)] = fields
                     save_text(path, data)
                     saved_text = " | ".join(value for value in fields.values() if value)
                     reports.append(
@@ -312,10 +195,7 @@ def refpacks_module():
         raise RuntimeError(
             "RefPack references need ComfyUI-H3Forge (H3 Forge — RefPack Pipe Timeline Prompt)."
         )
-    import sys
-
-    refpacks = sys.modules[forge.__module__.rsplit(".", 1)[0] + ".refpacks"]
-    return refpacks
+    return sys.modules[forge.__module__.rsplit(".", 1)[0] + ".refpacks"]
 
 
 def take_refpack_windows(references, prompts, seconds, width, height, plan, declared=None):
@@ -375,7 +255,7 @@ def refpack_condition(
     text_encoder,
     references,
     prompts,
-    seconds,
+    weights,
     width,
     height,
     frames,
@@ -392,7 +272,7 @@ def refpack_condition(
         width,
         height,
         frames,
-        segment_durations=",".join(str(s) for s in seconds) if len(prompts) > 1 else "",
+        segment_durations=",".join(map(str, weights)) if len(prompts) > 1 else "",
         delimiter="|",
         global_prompt=sections,
         auto_outfit=False,
@@ -404,7 +284,7 @@ def refpack_condition(
 
 
 class MMH3References:
-    """The scene's cast: RefPack sets, RefMods and plain pictures, picked from what was built, on one node."""
+    """The scene's cast: RefPack sets and plain pictures, picked from what was built, on one node."""
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -445,12 +325,6 @@ class MMH3References:
                     )
                     for n in range(1, PICTURE_SLOTS + 1)
                 },
-                # Socket only, kept so graphs that set them (the app's) still load. RefMods now load as text-addressed
-                # references, so the bridge settings no longer apply.
-                "refmod_strength": ("FLOAT", {"forceInput": True}),
-                "refmod_copies": ("INT", {"forceInput": True}),
-                "refmod_retention": ("FLOAT", {"forceInput": True}),
-                "refmods_per_beat": ("STRING", {"forceInput": True}),
             },
         }
 
@@ -459,18 +333,13 @@ class MMH3References:
     FUNCTION = "collect"
     CATEGORY = "MMH3/Cockpit"
     DESCRIPTION = (
-        "Collect text-addressed RefPack groups, RefMods and plain pictures for the writer and Generate. "
+        "Collect text-addressed RefPack groups and plain pictures for the writer and Generate. "
         "The model socket passes its input through."
     )
 
     @classmethod
     def IS_CHANGED(cls, **inputs):
-        assets = [
-            asset_path(kind, name)
-            for n in range(1, ITEM_SLOTS + 1)
-            for kind, name in [parse_choice(inputs.get(f"item_{n}"))]
-            if kind
-        ]
+        assets = [refpacks_module().refpack_set.set_path(name) for name in picked_sets(inputs)]
         return tuple((asset_stamp(path), asset_stamp(sidecar_path(path))) for path in assets)
 
     @classmethod
@@ -484,35 +353,22 @@ class MMH3References:
         return True
 
     def collect(self, model, labels="", start_frame=None, end_frame=None, **inputs):
-        picked = [parse_choice(inputs.get(f"item_{n}")) for n in range(1, ITEM_SLOTS + 1)]
-        set_files = list(dict.fromkeys(name for kind, name in picked if kind == "refpack"))
-        mod_names = list(dict.fromkeys(name for kind, name in picked if kind == "refmod"))
+        set_files = picked_sets(inputs)
         slots = [inputs.get(f"picture_{n}") for n in range(1, PICTURE_SLOTS + 1)]
         pictures = [image for image in slots if image is not None]
         if any(image is None for image in slots[: len(pictures)]):
             raise ValueError("Connect pictures from picture_1 on without gaps.")
 
-        assets = [asset_path("refpack", name) for name in set_files]
-        mods = [asset_path("refmod", name) for name in mod_names]
+        assets = [refpacks_module().refpack_set.set_path(name) for name in set_files]
         bundles = [refpacks_module().refpack_set.load_set(path) for path in assets]
         references = load_sets(set_files, bundles=bundles)
-        mod_groups = [
-            {**refmod_group(path), "alias": name.removesuffix(".safetensors")}
-            for path, name in zip(mods, mod_names, strict=True)
-        ]
         plain = picture_groups(pictures)
-        table = reference_table(
-            [*(references["groups"] if references else []), *mod_groups, *plain]
-        )
-        sources = (
-            [
-                (path, gi)
-                for path, bundle in zip(assets, bundles, strict=True)
-                for gi in range(len(bundle["groups"]))
-            ]
-            + [(path, None) for path in mods]
-            + [None] * len(plain)
-        )
+        table = reference_table([*(references["groups"] if references else []), *plain])
+        sources = [
+            (path, gi)
+            for path, bundle in zip(assets, bundles, strict=True)
+            for gi in range(len(bundle["groups"]))
+        ] + [None] * len(plain)
         reports = apply_labels(labels, table, sources)
         lines = [
             f"{row['alias'] or row['name']} ({row['role']}): {', '.join(row['labels'])}"
@@ -525,30 +381,13 @@ class MMH3References:
         ]
         if frames:
             lines.append(f"Scene {' and '.join(frames)} set here.")
-        ignored = [
-            name
-            for name, default in (
-                ("refmod_strength", 1),
-                ("refmod_copies", 1),
-                ("refmod_retention", 1),
-                ("refmods_per_beat", ""),
-            )
-            if inputs.get(name) not in (None, default)
-            and str(inputs.get(name)).strip() != str(default)
-        ]
-        if ignored:
-            lines.append(
-                f"Ignored {', '.join(ignored)}: RefMods load as text-addressed references now."
-            )
         preview = "\n".join(lines) or "No references picked."
         bundle = {
             "set": references,
             "set_files": set_files,
             "pictures": pictures,
-            "mods": mod_names,
-            "mod_groups": mod_groups,
             "table": table,
-            "revision": [[str(path), list(asset_stamp(path) or ())] for path in [*assets, *mods]]
+            "revision": [[str(path), list(asset_stamp(path) or ())] for path in assets]
             + picture_revision(pictures)
             + [table],
             "start_frame": start_frame,

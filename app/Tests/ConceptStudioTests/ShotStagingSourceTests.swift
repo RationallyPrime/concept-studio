@@ -34,13 +34,13 @@ struct ShotStagingSourceTests {
         #expect(request.blockoutMarks.isEmpty)
         #expect(request.controls[address.fieldID] == .string("key.png"))
         #expect(request.graph[other == .first ? "88" : "90"] == nil)
-        // Complete requests captured on d31ba56 before the Staging change, less the retired recipeVersion key.
-        // Only the unordered branch set is sorted.
+        // Requests from d31ba56 without the retired sockets, labels and recipeVersion key. Only the unordered
+        // branch set is sorted.
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         object["branches"] = request.branches.map(\.rawValue).sorted()
         let expected = endpoint == .first
-            ? "c06ab8cb67de80f587dc84216f3e703c03db3d47eac9a3d7027874c5e4f0b8fc"
-            : "ae3f32aacef559c02ac18a726bfd6fc1f03898dab2fa2da36a107603a9e3c7e8"
+            ? "19a0650d16e2feccfdc178f07fae8a5cacc105ff296c1c686fd1e36f217221ea"
+            : "8687c0c112965c80920b89863a6a493b513f5f40ca79c97b0fc50e31d54210f3"
         #expect(try sha256(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) == expected)
         try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
