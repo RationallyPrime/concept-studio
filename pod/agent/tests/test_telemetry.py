@@ -46,6 +46,9 @@ def test_requests_are_traced_without_their_values_and_polling_is_not(
         assert started.status_code == 201
         client.post("/services/vllm/stop", json={})
     spans = capfire.exporter.exported_spans_as_dict()
+    assert any(
+        span["attributes"].get("logfire.msg", "").startswith("started vllm") for span in spans
+    )
     routes = {span["attributes"].get("http.route") for span in spans}
     assert "/services/{name}/start" in routes
     assert "/services" not in routes
@@ -122,20 +125,6 @@ def test_request_exceptions_propagate_without_exporting_their_content(
     spans = capfire.exporter.exported_spans_as_dict()
     assert "NORA7-private" not in json.dumps(spans, default=str)
     assert any(span["attributes"].get("http.status_code") == 500 for span in spans)
-
-
-@pytest.mark.usefixtures("simulated_services")
-def test_service_lifecycle_lines_reach_logfire(settings: Settings, capfire: CaptureLogfire) -> None:
-    app = create_app(settings, FakeBackend(2))
-    telemetry.instrument(app)
-    with TestClient(app, headers=AUTH) as client:
-        client.post("/services/vllm/start", json={"gpus": [0], "params": {"model": "org/m"}})
-        client.post("/services/vllm/stop", json={})
-    messages = [
-        span["attributes"].get("logfire.msg", "")
-        for span in capfire.exporter.exported_spans_as_dict()
-    ]
-    assert any(message.startswith("started vllm") for message in messages)
 
 
 def test_requests_emit_nothing_without_opt_in(settings: Settings, capfire: CaptureLogfire) -> None:

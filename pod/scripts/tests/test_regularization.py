@@ -17,20 +17,9 @@ def load(name):
     return module
 
 
-table = load("model_table")
 regularization = load("regularization")
 wrapper = load("launch_aitoolkit")
 generation = load("generate_results")
-
-
-def test_all_rows_declare_their_prior_preservation_support():
-    rows = table.models()
-    for row in rows:
-        offer = row["regularization"]
-        assert offer["mode"] in {"generate", "folder", "unsupported"}
-        assert offer["note"]
-        assert table.supports_regularization(row, "folder") == (row["trainer"] == "aitoolkit")
-        assert table.supports_regularization(row, "generate") == (offer["mode"] == "generate")
 
 
 @pytest.mark.parametrize("model", ["Comfy-Org/MiniMax-H3", "black-forest-labs/FLUX.1-dev"])

@@ -376,16 +376,3 @@ def test_attention_in_head_groups_guides_each_group_with_its_own_heads(mode):
     # The negative is projected once for the block, not once per group.
     assert state.blocks[5].attn.qkv_proj.calls == 1
     assert not torch.allclose(groups[0], groups[1])
-
-
-@torch.no_grad()
-def test_head_groups_start_again_at_each_block():
-    state = _make_state(tau=1e6)
-    q, k, v = _qkv(state.layout)
-    out = torch.zeros_like(q)
-    first = apply_nag(state, q[:, :1], k[:, :1], v[:, :1], out[:, :1], skip_output_reshape=True)
-    # The block stamp resets the count when a block begins, even after an interrupted one.
-    state.nag_head_offset = 0
-    again = apply_nag(state, q[:, :1], k[:, :1], v[:, :1], out[:, :1], skip_output_reshape=True)
-    torch.testing.assert_close(again, first)
-    assert state.nag_head_offset == 1

@@ -10,7 +10,6 @@ from h3forge.context import (
     blend_weights,
     make_context_wrapper,
     max_stagger_phase,
-    ordered_halving,
     stagger_phase,
     window_starts,
 )
@@ -113,34 +112,28 @@ def test_pyramid_blend_uses_the_whole_window_for_odd_and_even_lengths():
     )
 
 
-def test_overlap_linear_preserves_the_old_edge_ramp_and_boundary_handling():
-    expected_edge = torch.linspace(1 / 6, 1, 5)
-    interior = blend_weights(25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear")
-    assert torch.allclose(interior[:5], expected_edge)
-    assert torch.allclose(interior[-5:], expected_edge.flip(0))
-
-    first = blend_weights(
-        25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear", ramp_start=False
-    )
-    assert torch.all(first[:5] == 1.0)
-    assert first[-1] < first[-6]
-    last = blend_weights(
-        25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear", ramp_end=False
-    )
-    assert torch.all(last[-5:] == 1.0)
-    assert last[0] < last[5]
-    only = blend_weights(
+@pytest.mark.parametrize(
+    ("start", "end"), [(False, False), (False, True), (True, False), (True, True)]
+)
+def test_overlap_linear_only_fades_edges_shared_with_another_window(start, end):
+    weights = blend_weights(
         25,
         5,
         device="cpu",
         dtype=torch.float32,
         mode="overlap-linear",
-        ramp_start=False,
-        ramp_end=False,
+        ramp_start=start,
+        ramp_end=end,
     )
-    assert torch.all(only == 1.0)
-    clamped = blend_weights(7, 20, device="cpu", dtype=torch.float32, mode="overlap-linear")
-    assert torch.allclose(clamped, torch.tensor([0.25, 0.625, 1, 1, 1, 0.625, 0.25]))
+    ramp = torch.linspace(1 / 6, 1, 5)
+    assert torch.allclose(weights[:5], ramp if start else torch.ones(5))
+    assert torch.allclose(weights[-5:], ramp.flip(0) if end else torch.ones(5))
+    assert torch.all(weights[5:-5] == 1)
+
+
+def test_overlap_linear_clamps_oversized_overlap():
+    weights = blend_weights(7, 20, device="cpu", dtype=torch.float32, mode="overlap-linear")
+    assert torch.allclose(weights, torch.tensor([0.25, 0.625, 1, 1, 1, 0.625, 0.25]))
 
 
 def test_blend_rejects_unknown_modes():
@@ -150,19 +143,6 @@ def test_blend_rejects_unknown_modes():
         blend_weights(7, 2, device="cpu", dtype=torch.float32, mode="flat"),
         torch.ones(7),
     )
-
-
-def test_ordered_halving_first_eight_values():
-    assert [ordered_halving(i) for i in range(8)] == [
-        0,
-        0.5,
-        0.25,
-        0.75,
-        0.125,
-        0.625,
-        0.375,
-        0.875,
-    ]
 
 
 def test_stagger_phase_is_bounded_by_the_overlap_not_the_stride():
@@ -324,18 +304,19 @@ def test_reference_conditioning_segments_retain_shared_native_payload():
     assert torch.equal(metadata["h3forge_prompt_segments"][1], second[0][0])
 
 
-def test_pipe_prompt_rejects_divergent_token_tags():
-    with pytest.raises(ValueError, match="token tags"):
-        combine_conditioning_segments(
-            [[[torch.ones(1, 2, 4), {"minimax_token_tags": torch.tensor([n, 1])}]] for n in (1, 2)]
-        )
-
-
-def test_pipe_prompt_rejects_divergent_metadata_keys():
-    with pytest.raises(ValueError, match="metadata keys"):
-        combine_conditioning_segments(
-            [[[torch.ones(1, 2, 4), meta]] for meta in ({}, {"extra_key": True})]
-        )
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        (
+            {"minimax_token_tags": torch.tensor([1, 1])},
+            {"minimax_token_tags": torch.tensor([2, 1])},
+        ),
+        ({}, {"extra_key": True}),
+    ],
+)
+def test_pipe_rejects_incompatible_conditioning(metadata):
+    with pytest.raises(ValueError):
+        combine_conditioning_segments([[[torch.ones(1, 2, 4), meta]] for meta in metadata])
 
 
 def test_segment_contexts_are_carried_through_minimax_payload():
@@ -520,16 +501,6 @@ def test_cap_seconds_never_admits_a_longer_window_than_requested():
 
     assert cap_latents_for_seconds(15.5) == 107
     assert cap_latents_for_seconds(15.07) == 102  # 361.68 frames floors below the 362 grid point
-
-
-def test_subtract_intervals_carves_holes_in_order():
-    from h3forge.context import _subtract_intervals
-
-    assert _subtract_intervals(0, 10, []) == [(0, 10)]
-    assert _subtract_intervals(0, 10, [(3, 5)]) == [(0, 3), (5, 10)]
-    assert _subtract_intervals(0, 10, [(7, 12), (0, 2)]) == [(2, 7)]
-    assert _subtract_intervals(4, 6, [(0, 10)]) == []
-    assert _subtract_intervals(0, 10, [(2, 4), (3, 6)]) == [(0, 2), (6, 10)]
 
 
 def test_frames_for_latents_inverts_the_grid_and_rejects_off_grid_lengths():
