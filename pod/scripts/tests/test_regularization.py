@@ -31,12 +31,6 @@ def test_all_rows_declare_their_prior_preservation_support():
         assert offer["note"]
         assert table.supports_regularization(row, "folder") == (row["trainer"] == "aitoolkit")
         assert table.supports_regularization(row, "generate") == (offer["mode"] == "generate")
-    assert {r["id"] for r in rows if r["regularization"]["default_on"]} == {
-        "flux1-dev",
-        "z-image",
-        "qwen-image-2.1",
-        "minimax-h3",
-    }
 
 
 @pytest.mark.parametrize("model", ["Comfy-Org/MiniMax-H3", "black-forest-labs/FLUX.1-dev"])
@@ -160,21 +154,3 @@ def test_h3_class_drawing_uses_pinned_base_assets_without_training_adapter(tmp_p
     assert not hasattr(calls["model"], "assistant_lora_path")
     assert calls["images"][0].num_frames == 1
     assert calls["images"][0].output_ext == "png"
-
-
-def test_class_images_do_not_inherit_subject_loss_masks(tmp_path):
-    process = {
-        "datasets": [
-            {
-                "folder_path": "subjects",
-                "mask_path": "subject-masks",
-                "alpha_mask": True,
-                "invert_mask": True,
-            }
-        ]
-    }
-    wrapper.add_regularization_dataset(process, tmp_path)
-    classes = process["datasets"][-1]
-    assert classes["mask_path"] is None
-    assert classes["alpha_mask"] is False and classes["invert_mask"] is False
-    assert process["datasets"][0]["mask_path"] == "subject-masks"

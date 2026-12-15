@@ -133,6 +133,8 @@ def test_class_set_drops_subject_transform_and_mask_inheritance(tmp_path):
                 "augmentations": [{"method": "RandomRotate90"}],
                 "augments": ["legacy"],
                 "mask_path": "subject-masks",
+                "alpha_mask": True,
+                "invert_mask": True,
                 "mask_min_value": 0,
             }
         ],
@@ -142,3 +144,8 @@ def test_class_set_drops_subject_transform_and_mask_inheritance(tmp_path):
     reg = process["datasets"][-1]
     assert not reg["flip_x"] and not reg["flip_y"]
     assert not reg["augmentations"] and not reg["augments"] and reg["mask_path"] is None
+    assert reg["alpha_mask"] is False and reg["invert_mask"] is False
+    subject = process["datasets"][0]
+    assert (
+        subject["mask_path"] == "subject-masks" and subject["alpha_mask"] and subject["invert_mask"]
+    )
