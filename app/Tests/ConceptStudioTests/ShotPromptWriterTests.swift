@@ -2,6 +2,7 @@ import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
+import ShotsMedia
 import Testing
 
 actor ShotPromptModelStub: ModelClient {
@@ -129,7 +130,12 @@ extension CockpitComfyClientTests {
                 try f.admit(take)
                 try await f.renderer(wire).submit(take, rental: nil, approve: {})
             } catch {
-                #expect(error.localizedDescription == ShotPromptWriter.longTakeFailure)
+                #expect(error.localizedDescription.contains(ShotPromptWriter.longTakeFailure))
+                if prompts == nil {
+                    #expect(error.localizedDescription != ShotPromptWriter.longTakeFailure)
+                } else {
+                    #expect(error.localizedDescription.contains("Return one nonempty prompt per window"))
+                }
                 throw error
             }
         }
@@ -194,12 +200,80 @@ struct ShotPromptModelSettingsTests {
         let input = ShotPromptWriter.Input(scene: "A silent hallway.", beatFrames: [120], windowSeconds: 5)
         let now = ContinuousClock.now
         let model = ShotPromptModelStub(nil, wait: .seconds(120))
-        await #expect(throws: ShotPromptWriter.Failure.self) {
+        await #expect(throws: ShotPromptWriter.Failure.timedOut) {
             try await ShotPromptWriter.write(input, using: { .init(client: model) }, waitForDeadline: { deadline in
                 #expect(now.duration(to: deadline) >= .seconds(60))
                 #expect(ContinuousClock.now.duration(to: deadline) <= .seconds(60))
             })
         }
+    }
+
+    @Test func freezeStageCarriesK1CameraSpansLensShiftsAndRigToShotPromptWriter() async throws {
+        func k1Mark(_ time: Double, z: Double, focalLength: Double = 35) -> CameraMark {
+            CameraMark(
+                id: "m_\(time)", time: time, hold: 0, easeIn: 0, easeOut: 0,
+                position: Vec3(0, 1.6, z), pan: 0, tilt: 0, roll: 0, focalLength: focalLength
+            )
+        }
+        func freezeAndCapture(marks: [CameraMark], rig: Rig = .sticks, intensity: Double = 0) async throws
+            -> PromptFacts {
+            let root = temporaryTestDirectory("k1-stage-b2")
+            defer { try? FileManager.default.removeItem(at: root) }
+            var project = try ProductionProject.create(at: root)
+            var scene = try project.createScene(named: "K1")
+            scene.shots[0].frameCount = 73
+            scene.shots[0].camera.rig = rig
+            scene.shots[0].camera.rigIntensity = intensity
+            scene.shots[0].camera.marks = marks
+            try ShotsDocumentFile.save(
+                ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
+                to: project.shotsURL(for: scene.id)
+            )
+            let plan = ShotPlan(writtenShot: "The camera moves through the hall.")
+            var captured: ShotPromptWriter.Input?
+            _ = try await project.freezeTake(
+                scene: scene, shot: scene.shots[0], plan: plan, catalog: .bundled(),
+                writePrompts: { input in
+                    captured = input
+                    return ["integrated_multimodal_description: The camera moves through the hall."]
+                },
+                adapterFolder: { _ in throw CancellationError() }
+            )
+            let input = try #require(captured)
+            let marker = try #require(input.message.range(of: "Shot facts (JSON):\n")?.upperBound)
+            let end = try #require(input.message.range(of: "\n\nScene:\n")?.lowerBound)
+            return try JSONDecoder().decode(PromptFacts.self, from: Data(input.message[marker ..< end].utf8))
+        }
+
+        // K1 Example 2: early push (12..36) vs late push (36..60) preserved in Stage b2 JSON.
+        let early = try await freezeAndCapture(marks: [
+            k1Mark(0, z: 6), k1Mark(0.5, z: 6), k1Mark(1.5, z: 5), k1Mark(3, z: 5),
+        ])
+        let late = try await freezeAndCapture(marks: [
+            k1Mark(0, z: 6), k1Mark(1.5, z: 6), k1Mark(2.5, z: 5), k1Mark(3, z: 5),
+        ])
+        #expect(early.cameraLegs.map { [$0.fromFrame, $0.toFrame] } == [[0, 12], [12, 36], [36, 72]])
+        #expect(late.cameraLegs.map { [$0.fromFrame, $0.toFrame] } == [[0, 36], [36, 60], [60, 72]])
+
+        // K1 Example 6: 5% vs 15% lens change preserved in Stage b2 JSON.
+        let subtleLens = try await freezeAndCapture(marks: [
+            k1Mark(0, z: 6, focalLength: 35), k1Mark(3, z: 6, focalLength: 36.75),
+        ])
+        let zoomLens = try await freezeAndCapture(marks: [
+            k1Mark(0, z: 6, focalLength: 35), k1Mark(3, z: 6, focalLength: 40.25),
+        ])
+        #expect(subtleLens.cameraLegs.first?.focalLength == [35, 36.75])
+        #expect(zoomLens.cameraLegs.first?.focalLength == [35, 40.25])
+
+        // K1 Example 9: rig type and shake preserved in Stage b2 JSON.
+        let handheld = try await freezeAndCapture(
+            marks: [k1Mark(0, z: 6), k1Mark(3, z: 4)], rig: .handheld, intensity: 1
+        )
+        let crane = try await freezeAndCapture(
+            marks: [k1Mark(0, z: 6), k1Mark(3, z: 4)], rig: .crane, intensity: 0.5
+        )
+        #expect(handheld.cameraRig == .handheld && handheld.shake == .strong)
+        #expect(crane.cameraRig == .crane && crane.shake == nil)
     }
 }
 

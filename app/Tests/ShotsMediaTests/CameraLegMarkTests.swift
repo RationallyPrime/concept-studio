@@ -254,7 +254,6 @@ struct CameraLegMarkTests {
             )
             if cameraRise == 0 {
                 #expect(!facts.cameraLegs.contains { [.craneUp, .craneDown].contains($0.move) }, "\(facts.cameraLegs)")
-                #expect(!ShotPromptCompiler.template(facts).text.contains("pedestals"))
                 let expected: CameraMove = speed > 0 ? .track
                     : subjectRise == 0 ? .static : subjectRise > 0 ? .tiltUp : .tiltDown
                 #expect(facts.cameraLegs.map(\.move) == [expected], "\(facts.cameraLegs)")

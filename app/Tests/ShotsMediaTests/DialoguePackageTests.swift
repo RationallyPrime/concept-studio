@@ -6,7 +6,34 @@ import Testing
 
 @MainActor
 struct DialoguePackageTests {
-    @Test func packageWritesTimedLinesWithoutASavedPrompt() async throws {
+    @Test func dialogueOnlyPackageWithoutSavedPromptOmitsPromptFilesAndPreservesDialogue() async throws {
+        let directory = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        let first = "  Wait—don’t move.  "
+        let last = "Understood.\nI’ll stay."
+        scene.shots[0].prompt = nil
+        scene.shots[0].dialogue = [
+            DialogueLine(id: "last", startFrame: 6, text: last),
+            DialogueLine(id: "first", startFrame: 1, text: first),
+            DialogueLine(id: "tied", startFrame: 1, text: "Now."),
+        ]
+        let package = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
+            scene: scene, shotID: scene.shots[0].id, options: .init(passes: [], audioDirectory: directory),
+            to: FolderDestination(parent: directory), progress: { _ in }
+        )
+        #expect(!FileManager.default.fileExists(atPath: package.url.appendingPathComponent("prompt.txt").path))
+        #expect(!FileManager.default.fileExists(atPath: package.url.appendingPathComponent("prompt.json").path))
+        #expect(!package.manifest.files.contains { $0.role == .prompt || $0.role == .promptSections })
+        #expect(!package.manifest.files.contains { $0.role == .scratchAudio })
+        let shotData = try Data(contentsOf: package.url.appendingPathComponent("shot.json"))
+        let exported = try JSONDecoder().decode(ExportedShotScene.self, from: shotData)
+        let exportedShot = try #require(exported.scene.shots.first { $0.id == scene.shots[0].id })
+        #expect(exportedShot.dialogue.map(\.text) == [last, first, "Now."])
+        #expect(await PackageValidator.problems(at: package.url) == [])
+    }
+
+    @Test func packageWithSavedPromptWritesPromptFilesWithVerbatimDialogueFacts() async throws {
         let directory = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: directory) }
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -17,6 +44,14 @@ struct DialoguePackageTests {
             DialogueLine(id: "first", startFrame: 1, text: first),
             DialogueLine(id: "tied", startFrame: 1, text: "Now."),
         ]
+        let facts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled()
+        )
+        scene.shots[0].prompt = ShotPromptCompiler.assemble(
+            facts,
+            sections: ["[Shot 1] The man walks toward the woman.", "Footsteps.", "N/A"],
+            writtenBy: "test-model"
+        )
         let package = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
             scene: scene, shotID: scene.shots[0].id, options: .init(passes: [], audioDirectory: directory),
             to: FolderDestination(parent: directory), progress: { _ in }
@@ -32,7 +67,6 @@ struct DialoguePackageTests {
         At 00:00.042, an off-screen voice says: “Now.”
         At 00:00.250, an off-screen voice says: “\(last)”
         """) == true)
-        #expect(!package.manifest.files.contains { $0.role == .scratchAudio })
         #expect(await PackageValidator.problems(at: package.url) == [])
     }
 
@@ -101,7 +135,7 @@ struct DialoguePackageTests {
     }
 
     @Test(arguments: [false, true])
-    func modelAndTemplateAttributeAuthoredLinesInBothPromptFormats(useReferences: Bool) async throws {
+    func modelPromptAttributesAuthoredLinesInBothPromptFormats(useReferences: Bool) async throws {
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         let actor = try #require(scene.entities.first { $0.assetID == "person.man" })
         let words = "Never paraphrase this."
@@ -121,16 +155,18 @@ struct DialoguePackageTests {
             facts, endpoint: ResolvedEndpoint(client: DialogueSections(refs: useReferences, words: words))
         )
         let sectionKey = useReferences ? "overall_soundscape" : "integrated_multimodal_description"
-        for prompt in [written, ShotPromptCompiler.template(facts)] {
-            let section = try #require(prompt.sections.first { $0.key == sectionKey })
-            let speaker = useReferences ? "<Subject 1>" : "a man"
-            #expect(section.text.contains("At 00:00.500, \(speaker) says: “\(words)”"))
-            #expect(prompt.text.components(separatedBy: words).count == 2)
-            #expect(prompt.sections.last?.text == "N/A")
-            #expect(ShotPromptCompiler.requiresRawPrompt(prompt, facts: facts) == useReferences)
-            #expect(ShotPromptCompiler.referenceTagProblems(prompt, referenceMap: map).isEmpty)
-        }
+        let section = try #require(written.sections.first { $0.key == sectionKey })
+        let speaker = useReferences ? "<Subject 1>" : "a man"
+        #expect(section.text.contains("At 00:00.500, \(speaker) says: “\(words)”"))
+        #expect(written.text.components(separatedBy: words).count == 2)
+        #expect(written.sections.last?.text == "N/A")
+        #expect(ShotPromptCompiler.requiresRawPrompt(written, facts: facts) == useReferences)
+        #expect(ShotPromptCompiler.referenceTagProblems(written, referenceMap: map).isEmpty)
     }
+}
+
+private struct ExportedShotScene: Decodable {
+    let scene: PrevisScene
 }
 
 private struct DialogueSections: ModelClient {

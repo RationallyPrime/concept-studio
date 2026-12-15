@@ -234,7 +234,14 @@ struct ReferenceAssetPackageTests {
         let facts = try ShotPromptCompiler.facts(
             scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled(), referenceMap: map
         )
-        scene.shots[0].prompt = ShotPromptCompiler.template(facts)
+        scene.shots[0].prompt = ShotPromptCompiler.assembleReference(facts, sections: [
+            ReferencePromptTemplate.subjectDefinitions(facts.references),
+            "[reference generation] <Subject 1> crosses <Picture 3>.",
+            ReferencePromptTemplate.retentionAnalysis(facts.references),
+            "<Subject 1> steps carefully along the wet stone bridge shown in <Picture 3>.",
+            "\"Don't look down,\" she whispers over wind matching <Audio 1>.",
+            "Tense low strings.",
+        ], writtenBy: "test-model")
 
         let options = ExportOptions(passes: [.layout], referenceAssetFolder: refFolder)
         let exported = try await ShotExporter(catalog: ContentCatalog.bundled()).export(
