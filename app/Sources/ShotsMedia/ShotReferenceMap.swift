@@ -386,7 +386,6 @@ enum ReferencePackageWriter {
             }
             try copy(summary.refpackVisualPath, kind: .refpackVisual, role: .refpack, name: "RefPack")
             try copy(summary.refpackAudioPath, kind: .refpackAudio, role: .refpack, name: "audio RefPack")
-            try copy(summary.refmodPath, kind: .refmod, role: .refmod, name: "RefMod")
             let slugGroups = map.groups.filter { $0.slug == summary.slug }
             let primaryGroup = slugGroups.first { $0.role == summary.role } ?? slugGroups.first
             manifestRefs.append(ReferenceAssetRef(
@@ -400,9 +399,7 @@ enum ReferencePackageWriter {
                 entityIDs: summary.entityIDs,
                 refpackFile: summary.refpackVisualPath,
                 refpackAudioFile: summary.refpackAudioPath,
-                refmodFile: summary.refmodPath,
                 visualTokensRefPack: summary.visualTokensRefPack,
-                visualTokensRefMod: summary.visualTokensRefMod,
                 audioTokens: summary.audioTokens
             ))
         }
