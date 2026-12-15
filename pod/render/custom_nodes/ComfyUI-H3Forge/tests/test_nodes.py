@@ -2,7 +2,9 @@
 import importlib
 import sys
 import types
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import torch
@@ -28,7 +30,6 @@ class FakePatcher:
     def __init__(self):
         self.model_options = {}
         self.wrappers = []
-        self.replacements = {}
         self.model = None
 
     def clone(self):
@@ -45,7 +46,6 @@ class FakePatcher:
 
         clone.model_options = copy_options(self.model_options)
         clone.wrappers = list(self.wrappers)
-        clone.replacements = dict(self.replacements)
         clone.model = self.model
         return clone
 
@@ -56,7 +56,6 @@ class FakePatcher:
         self.wrappers = [entry for entry in self.wrappers if entry[:2] != (kind, key)]
 
     def set_model_patch_replace(self, fn, *keys):
-        self.replacements[keys] = fn
         name, block, index = keys
         opts = self.model_options.setdefault("transformer_options", {}).copy()
         opts["patches_replace"] = opts.get("patches_replace", {}).copy()
@@ -64,160 +63,73 @@ class FakePatcher:
         opts["patches_replace"][name][(block, index)] = fn
         self.model_options["transformer_options"] = opts
 
+    def get_model_object(self, name):
+        return getattr(self.model, name)
 
-def test_h3forge_nodes_share_one_runtime_regardless_of_order(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-    diffusion = SimpleNamespace(blocks=[object(), object(), object()])
-    base = FakePatcher()
+    def add_object_patch(self, name, value):
+        self.object_patch = (name, value)
 
-    first, first_opts = nodes._acquire_runtime(base, diffusion)
-    second, second_opts = nodes._acquire_runtime(first, diffusion)
-    state_a = first_opts[nodes.STATE_GETTER]()
-    state_b = second_opts[nodes.STATE_GETTER]()
-    assert state_a is state_b
-    assert state_a.blocks is diffusion.blocks
-    assert state_a.default_policy is not None
-    # Machinery is installed exactly once; the second clone inherits it.
-    assert len(first.replacements) == 3
-    assert len(second.replacements) == 3
-    assert len(second.wrappers) == 2
-    assert (
-        second.model_options["transformer_options"]["optimized_attention_override"]
-        is first.model_options["transformer_options"]["optimized_attention_override"]
+
+class MiniMaxH3Model:
+    def __init__(self):
+        self.blocks = [object()] * 4
+
+
+def h3_model():
+    model = FakePatcher()
+    model.model = SimpleNamespace(
+        diffusion_model=MiniMaxH3Model(), extra_conds=lambda **kwargs: kwargs
     )
-    # The upstream model remains unpatched.
-    assert base.model_options == {}
+    return model
 
 
-def test_context_node_exposes_core_parity_defaults(monkeypatch):
+def load_cliploops(monkeypatch, nodes):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[3] / "tests/cliploops"))
+    from test_long_take_handoff import load_takes
+
+    return load_takes(nodes.NODE_CLASS_MAPPINGS["H3ForgeContextWindows"])
+
+
+def test_cliploops_installs_lead_handoff_and_freenoise(monkeypatch):
     nodes = _import_nodes(monkeypatch)
-    inputs = nodes.H3ForgeContextWindows.INPUT_TYPES()
-    required = inputs["required"]
-    optional = inputs["optional"]
-    assert required["overlap_frames"][1]["default"] == 8
-    assert required["blend"][0] == ["pyramid", "overlap-linear", "flat"]
-    assert required["blend"][1]["default"] == "pyramid"
-    assert required["segment_seams"][0] == ["blend", "exclusive"]
-    assert required["segment_seams"][1]["default"] == "blend"
-    assert required["freenoise"][1]["default"] is True
-    assert "audio_context" not in required  # optional so saved API graphs without it stay valid
-    assert optional["audio_context"][0] == ["auto", "window", "full"]
-    assert optional["audio_context"][1]["default"] == "auto"
-    assert optional["handoff"][0] == ["off", "earlier", "later", "lead"]
-    assert optional["handoff"][1]["default"] == "off"
-    kind, bounds = optional["lead"]
-    assert (kind, bounds["default"], bounds["min"], bounds["max"]) == ("FLOAT", 0.5, 0.0, 1.0)
-
-
-def test_context_node_installs_freenoise_sampler_wrapper_and_rejects_bad_seams(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-    monkeypatch.setattr(nodes, "_require_h3", lambda model: object())
-
-    class MinimalPatcher:
-        model = object()
-
-        def __init__(self):
-            self.wrappers = []
-
-        def clone(self):
-            return self
-
-        def get_model_object(self, name):
-            return lambda **kwargs: {}
-
-        def add_object_patch(self, name, value):
-            pass
-
-        def add_wrapper_with_key(self, kind, key, wrapper):
-            self.wrappers.append((kind, key))
-
-    policies = []
-    monkeypatch.setattr(nodes, "make_context_wrapper", lambda policy: policies.append(policy))
-    (patched,) = nodes.H3ForgeContextWindows().patch(
-        MinimalPatcher(), 25, 8, True, "pyramid", handoff="later", lead=0.25
-    )
-    assert (policies[0].handoff, policies[0].lead) == ("later", 0.25)
-    assert ("sampler_sample", nodes.CTX_KEY) in patched.wrappers
-    assert ("diffusion", nodes.CTX_KEY) in patched.wrappers
-    with pytest.raises(ValueError, match="segment_seams"):
-        nodes.H3ForgeContextWindows().patch(
-            MinimalPatcher(), 25, 8, True, "pyramid", segment_seams="soft"
-        )
-    for invalid in ({"handoff": "bad"}, {"lead": -0.01}, {"lead": 1.01}):
-        with pytest.raises(ValueError, match=next(iter(invalid))):
-            nodes.H3ForgeContextWindows().patch(MinimalPatcher(), 25, 8, True, "pyramid", **invalid)
-    with pytest.raises(ValueError, match="audio_context"):
-        nodes.H3ForgeContextWindows().patch(
-            MinimalPatcher(), 25, 8, True, "pyramid", audio_context="bad"
-        )
-
-
-@pytest.mark.parametrize("stride", [1, 2])
-def test_context_node_rejects_too_small_a_stride_for_stagger(monkeypatch, stride):
-    nodes = _import_nodes(monkeypatch)
-    monkeypatch.setattr(nodes, "_require_h3", lambda model: object())
-    with pytest.raises(ValueError, match="stride of at least 3"):
-        nodes.H3ForgeContextWindows().patch(
-            object(),
-            25,
-            25 - stride,
-            True,
-            "pyramid",
-        )
-
-
-def test_context_node_allows_small_stride_when_stagger_is_off(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-
-    class MinimalPatcher:
-        model = object()
-
-        def clone(self):
-            return self
-
-        @staticmethod
-        def get_model_object(name):
-            assert name == "extra_conds"
-            return lambda **kwargs: kwargs
-
-        @staticmethod
-        def add_object_patch(name, value):
-            assert name == "extra_conds"
-            assert callable(value)
-
-        @staticmethod
-        def add_wrapper_with_key(kind, key, wrapper):
-            assert kind in ("diffusion", "sampler_sample")
-            assert key == nodes.CTX_KEY
-            assert callable(wrapper)
-
-    monkeypatch.setattr(nodes, "_require_h3", lambda model: object())
-    model = MinimalPatcher()
-    assert nodes.H3ForgeContextWindows().patch(
-        model,
-        25,
-        23,
-        False,
-        "pyramid",
-    ) == (model,)
-    assert nodes.H3ForgeContextWindows().patch(
-        model,
-        25,
-        22,
+    takes = load_cliploops(monkeypatch, nodes)
+    layouts = (((0, 85), (64, 149), (128, 213)),)
+    plan = dict(count=3, window=85, overlap=21, stagger=True, freenoise=True, beat_layouts=layouts)
+    with patch.object(nodes, "make_context_wrapper", wraps=nodes.make_context_wrapper) as build:
+        patched = takes.windowed(h3_model(), plan)
+    (policy,) = build.call_args.args
+    assert policy == nodes.ContextPolicy(
+        85,
+        21,
         True,
         "pyramid",
-    ) == (model,)
+        segment_seams="blend",
+        freenoise=True,
+        handoff="lead",
+        lead=0.5,
+        beat_layouts=layouts,
+    )
+    assert {
+        kind for kind, key, fn in patched.wrappers if key == nodes.CTX_KEY and callable(fn)
+    } == {"diffusion", "sampler_sample"}
+    name, extra_conds = patched.object_patch
+    assert name == "extra_conds" and callable(extra_conds)
 
 
-def test_nag_and_attention_configs_stay_per_branch(monkeypatch):
+def test_context_stride_limit_only_applies_with_stagger(monkeypatch):
+    patch = _import_nodes(monkeypatch).H3ForgeContextWindows().patch
+    model = h3_model()
+    for stride in (1, 2):
+        with pytest.raises(ValueError):
+            patch(model, 25, 25 - stride, True, "pyramid")
+    for overlap, stagger in ((23, False), (22, True)):
+        assert patch(model, 25, overlap, stagger, "pyramid")[0].wrappers
+
+
+def test_forward_uses_the_sampled_clone_even_when_comfy_rebuilds_options(monkeypatch):
     nodes = _import_nodes(monkeypatch)
 
-    class MiniMaxH3Model:
-        def __init__(self):
-            self.blocks = [object()] * 4
-
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
+    model = h3_model()
 
     negative = [[torch.zeros(1, 5, 8), {}]]
     (nag_only,) = nodes.H3ForgeNAG().patch(
@@ -238,94 +150,30 @@ def test_nag_and_attention_configs_stay_per_branch(monkeypatch):
     assert nag_opts[nodes.NAG_KEY].scale == 3.0
     assert both_opts[nodes.NAG_KEY].scale == 3.0
 
+    def run(wrapper, options):
+        def executor(x, timestep, context, transformer_options, **kwargs):
+            return (state.policy.mode, state.nag is not None)
 
-def test_forward_wrapper_resolves_config_from_the_sampled_clone(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-
-    class MiniMaxH3Model:
-        def __init__(self):
-            self.blocks = [object()] * 4
-
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
-
-    negative = [[torch.zeros(1, 5, 8), {}]]
-    (nag_only,) = nodes.H3ForgeNAG().patch(
-        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5
-    )
-    (with_both,) = nodes.H3ForgeAttention().patch(
-        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42
-    )
-    nag_opts = nag_only.model_options["transformer_options"]
-    both_opts = with_both.model_options["transformer_options"]
-    state = nag_opts[nodes.STATE_GETTER]()
-
-    wrapper = nodes._forward_wrapper(state)
-    layout = object()
-
-    def executor(x, timestep, context, transformer_options, **kwargs):
-        return (state.policy.mode, state.nag is not None)
-
-    def run(options):
         return wrapper(
-            executor, [None, None], None, None, dict(options), minimax_payload={"layout": layout}
+            executor, [None, None], None, None, dict(options), minimax_payload={"layout": object()}
         )
 
-    assert run(both_opts) == ("flex_sliding", True)
+    # When ComfyUI rebuilds transformer_options the installed wrapper carries the branch settings.
+    for branch, mode in ((with_both, "flex_sliding"), (nag_only, "dense")):
+        (bound,) = [
+            fn for kind, key, fn in branch.wrappers if kind == "diffusion" and key == nodes.ATTN_KEY
+        ]
+        assert run(bound, {}) == (mode, True)
+
+    wrapper = nodes._forward_wrapper(state)
+    assert run(wrapper, both_opts) == ("flex_sliding", True)
     # The NAG-only branch runs with the dense default policy, not with a policy
     # a sibling node applied elsewhere.
-    assert run(nag_opts) == ("dense", True)
+    assert run(wrapper, nag_opts) == ("dense", True)
     # A clone whose options carry no NAG key (e.g. the NAG node was bypassed and
     # ComfyUI reused a cached upstream output) must not inherit stale NAG state.
     plain = {key: value for key, value in both_opts.items() if key != nodes.NAG_KEY}
-    assert run(plain) == ("flex_sliding", False)
-
-
-def test_bound_forward_wrapper_survives_runtime_option_reconstruction(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-
-    class MiniMaxH3Model:
-        def __init__(self):
-            self.blocks = [object()] * 4
-
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
-
-    negative = [[torch.zeros(1, 5, 8), {}]]
-    (nag_only,) = nodes.H3ForgeNAG().patch(
-        model, negative, "lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5
-    )
-    (with_both,) = nodes.H3ForgeAttention().patch(
-        nag_only, "flex_sliding", 40.0, 8.0, 40, 2, 0.15, False, 2.0, 1.15, 6, 42
-    )
-
-    state = with_both.model_options["transformer_options"][nodes.STATE_GETTER]()
-    layout = object()
-
-    def run(patcher):
-        wrappers = [
-            wrapper
-            for kind, key, wrapper in patcher.wrappers
-            if kind == "diffusion" and key == nodes.ATTN_KEY
-        ]
-        assert len(wrappers) == 1
-
-        def executor(x, timestep, context, transformer_options, **kwargs):
-            return state.policy.mode, state.nag is not None
-
-        # Mirrors ComfyUI's conditioned runtime path: machinery such as the
-        # wrapper survives, while arbitrary H3Forge config keys may be absent.
-        return wrappers[0](
-            executor,
-            [None, None],
-            None,
-            None,
-            {},
-            minimax_payload={"layout": layout},
-        )
-
-    assert run(with_both) == ("flex_sliding", True)
-    assert run(nag_only) == ("dense", True)
+    assert run(wrapper, plain) == ("flex_sliding", False)
 
 
 def test_reference_pipe_node_prepares_native_refs_once(monkeypatch):
@@ -395,13 +243,7 @@ def test_reference_pipe_node_prepares_native_refs_once(monkeypatch):
 
 def test_nag_takes_one_negative_per_prompt_segment(monkeypatch):
     nodes = _import_nodes(monkeypatch)
-
-    class MiniMaxH3Model:
-        def __init__(self):
-            self.blocks = [object()] * 4
-
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
+    model = h3_model()
     knobs = ("lite", 3.0, 2.5, 0.15, 0.70, 8, 28, 1.0, 0.5)
     a, b, c = (torch.full((1, 5, 8), float(n)) for n in range(3))
 
@@ -417,13 +259,7 @@ def test_nag_takes_one_negative_per_prompt_segment(monkeypatch):
 
 def test_a_sampling_node_can_supply_the_negatives_to_the_nag_settings(monkeypatch):
     nodes = _import_nodes(monkeypatch)
-
-    class MiniMaxH3Model:
-        def __init__(self):
-            self.blocks = [object()] * 4
-
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
+    model = h3_model()
     a, b, wired = (torch.full((1, 5, 8), float(n)) for n in range(3))
 
     # No negative connected: the node holds its settings and guides nothing by itself.

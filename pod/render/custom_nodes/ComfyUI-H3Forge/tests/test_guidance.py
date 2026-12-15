@@ -9,18 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-from test_nodes import FakePatcher, _import_nodes
-
-
-class MiniMaxH3Model:
-    def __init__(self):
-        self.blocks = [object()] * 4
-
-
-def h3_model():
-    model = FakePatcher()
-    model.model = SimpleNamespace(diffusion_model=MiniMaxH3Model())
-    return model
+from test_nodes import _import_nodes, h3_model, load_cliploops
 
 
 class FakeSol:
@@ -107,10 +96,7 @@ def test_cliploops_per_beat_negatives_use_registered_context_module(monkeypatch)
     model, _ = apply_guidance(forge, h3_model(), sparse_attention="off", nag=True, feta=True)[
         "result"
     ]
-    monkeypatch.syspath_prepend(str(Path(__file__).parents[3] / "tests/cliploops"))
-    from test_long_take_handoff import load_takes
-
-    takes = load_takes(forge.NODE_CLASS_MAPPINGS["H3ForgeContextWindows"])
+    takes = load_cliploops(monkeypatch, forge)
     encoded = torch.ones(1, 3, 16)
     encoder = SimpleNamespace(
         tokenize=lambda text: text, encode_from_tokens_scheduled=lambda text: [[encoded, {}]]

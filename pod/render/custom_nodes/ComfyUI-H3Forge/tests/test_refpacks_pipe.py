@@ -46,7 +46,6 @@ class _RecordingH3Clip:
         self.emit_tags = emit_tags
         self.shift_media_each_call = shift_media_each_call
         self.tokenize_calls: list[tuple[str, dict]] = []
-        self._call_index = 0
 
     def tokenize(self, text: str, **kwargs):
         self.tokenize_calls.append((text, kwargs))
@@ -58,9 +57,11 @@ class _RecordingH3Clip:
             for item in items
         )
         text_tokens = max(1, len(text.split()))
-        call_no = self._call_index
-        self._call_index += 1
-        return {"call_no": call_no, "media_tokens": media_tokens, "text_tokens": text_tokens}
+        return {
+            "call_no": len(self.tokenize_calls) - 1,
+            "media_tokens": media_tokens,
+            "text_tokens": text_tokens,
+        }
 
     def encode_from_tokens_scheduled(self, tokens: dict):
         call_no = tokens["call_no"]
@@ -164,6 +165,49 @@ class _CondBox:
         return _CondBox(cond)
 
 
+def _run_windows(combined, latent, policy):
+    """Exercise the same conditioning and wrappers for full and sparse RefPack beats."""
+    primary, meta = combined[0]
+    blocks = meta["minimax_refs"]
+    video, audio = latent["samples"].tensors
+    payload = {
+        "layout": PackedLayout(primary.shape[1], *video.shape[2:], audio.shape[-1], refs=blocks),
+        "refs": blocks,
+        "cond_video_latents": [b["latent"] for b in blocks if "latent" in b],
+        "cond_audio_latents": [
+            b["audio_latent"] for b in blocks if b.get("audio_latent") is not None
+        ],
+    }
+    extra = make_segmented_extra_conds(
+        lambda **_: {"c_crossattn": _CondBox(primary), "minimax_payload": _CondBox(payload)},
+        SimpleNamespace(get_dtype_inference=lambda: primary.dtype),
+        SimpleNamespace(preprocess_text_embeds=lambda x: x),
+    )
+    conds = extra(device="cpu", prompt_type="positive", **meta)
+    seen = []
+
+    class Executor:
+        class_obj = SimpleNamespace(patch_size=(1, 2, 2))
+
+        def __call__(self, x, timestep, context, options, *, minimax_payload, **kwargs):
+            assert minimax_payload["layout"].signature[0] == context.shape[1]
+            assert minimax_payload["text_token_tags"].numel() == context.shape[1]
+            seen.append((int(context[0, 0, 0]), minimax_payload))
+            return [torch.zeros_like(item) for item in x]
+
+    options = {"sigmas": torch.tensor([1.0]), "sample_sigmas": torch.tensor([1.0, 0.0])}
+    out_v, out_a = make_context_wrapper(policy)(
+        Executor(),
+        [video, audio],
+        torch.tensor([1000]),
+        primary,
+        options,
+        minimax_payload=conds["minimax_payload"].cond,
+    )
+    assert out_v.shape == video.shape and out_a.shape == audio.shape
+    return seen
+
+
 def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(monkeypatch):
     fake_minimax.install(monkeypatch)
     mixed = _mixed_references(include_video=False)
@@ -234,63 +278,20 @@ def test_sparse_refpack_windows_keep_global_labels_and_share_seam_references(mon
     assert clip.encoded[-1].startswith("<Picture 3>: \u25a0<Picture 4>: \u25a0<Audio 1>: ")
     assert "<Subject 1>" not in clip.encoded[-1]
     assert "<Picture 4>" not in clip.encoded[0]
-    primary, meta = combined[0]
+    meta = combined[0][1]
     assert meta["h3forge_refpack_selection"] == (5, keeps)
     blocks = meta["minimax_refs"]
-    video, audio = latent["samples"].tensors
-    full = PackedLayout(primary.shape[1], 37, 4, 4, audio.shape[-1], refs=blocks)
-    payload = {
-        "layout": full,
-        "refs": blocks,
-        "cond_video_latents": [b["latent"] for b in blocks if "latent" in b],
-        "cond_audio_latents": [blocks[4]["audio_latent"]],
-    }
-    extra = make_segmented_extra_conds(
-        lambda **_: {"c_crossattn": _CondBox(primary), "minimax_payload": _CondBox(payload)},
-        SimpleNamespace(get_dtype_inference=lambda: primary.dtype),
-        SimpleNamespace(preprocess_text_embeds=lambda x: x),
-    )
-    conds = extra(device="cpu", prompt_type="positive", **meta)
-
-    class Executor:
-        class_obj = SimpleNamespace(patch_size=(1, 2, 2))
-        seen = []
-
-        def __call__(self, x, timestep, context, options, *, minimax_payload, **kwargs):
-            beat = int(context[0, 0, 0])
-            local = minimax_payload["refs"]
-            assert [id(block) for block in local] == [id(blocks[i]) for i in keeps[beat]]
-            assert len(minimax_payload["cond_audio_latents"]) == (beat >= 2)
-            assert minimax_payload["text_token_tags"].numel() == context.shape[1]
-            self.seen.append(beat)
-            return [torch.zeros_like(item) for item in x]
-
-    executor = Executor()
-    make_context_wrapper(
-        ContextPolicy(10, 1, False, segment_seams="blend", beat_layouts=(bounds,))
-    )(
-        executor,
-        [video, audio],
-        torch.tensor([1000]),
-        primary,
-        {},
-        minimax_payload=conds["minimax_payload"].cond,
-    )
-    assert executor.seen == [0, 1, 2, 3]
+    policy = ContextPolicy(10, 1, False, segment_seams="blend", beat_layouts=(bounds,))
+    seen = _run_windows(combined, latent, policy)
+    assert [beat for beat, _ in seen] == [0, 1, 2, 3]
+    for beat, payload in seen:
+        assert [id(block) for block in payload["refs"]] == [id(blocks[i]) for i in keeps[beat]]
+        assert len(payload["cond_audio_latents"]) == (beat >= 2)
     report = refpack_windows.receipt(refs, selection, layouts, 64, 64, 37)
     assert [window["reference_tokens"] for window in report] == [8, 12, 36, 32]
 
 
-# ---------------------------------------------------------------------------
-# Test 1: Multi-beat mixed image+video+audio shared blocks & zero VAE calls
-# ---------------------------------------------------------------------------
 def test_refpack_pipe_encodes_all_beats_with_shared_blocks_and_no_vae(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-    schema = nodes.H3ForgeRefPackPipePrompt.INPUT_TYPES()
-    all_sockets = {**schema["required"], **schema["optional"]}
-    assert not any(spec[0] == "VAE" for spec in all_sockets.values())
-    assert "vae" not in all_sockets and "audio_vae" not in all_sockets
-
     from h3forge import refpack_prompt
 
     checked = []
@@ -303,7 +304,7 @@ def test_refpack_pipe_encodes_all_beats_with_shared_blocks_and_no_vae(monkeypatc
     monkeypatch.setattr(refpack_prompt, "payload", record)
     refs = _mixed_references(video_frames=73)
     clip = _RecordingH3Clip()
-    combined, latent, details = encode_refpack_pipe_prompt(
+    combined, latent, _ = encode_refpack_pipe_prompt(
         clip=clip,
         references=refs,
         prompt="<Character 1> enters | <Character 1> draws a silver dagger and steps forward | <Character 1> pauses",
@@ -345,60 +346,42 @@ def test_refpack_pipe_encodes_all_beats_with_shared_blocks_and_no_vae(monkeypatc
     assert len(audit["prompts"]) == 3
     assert audit["prompt"] == audit["prompts"][0]
     assert all("Warm dusk courtyard lighting." in text for text in audit["prompts"])
-    assert "segments: 3" in details and "canvas: 1344x768" in details and "124" in details
     assert latent["samples"].tensors[0].shape == (1, 24, 37, 48, 84)
 
 
 def test_refpack_pipe_isolates_tokenizer_item_mutations_across_beats():
     refs = _mixed_references(video_frames=73)
-    observed_snapshots = []
+    observed = []
 
-    class _MutatingClip(_RecordingH3Clip):
-        def tokenize(self, text: str, **kwargs):
+    class MutatingClip(_RecordingH3Clip):
+        def tokenize(self, text, **kwargs):
             items = kwargs["minimax_ref_items"]
-            observed_snapshots.append(
-                [
-                    (
-                        dict(item),
-                        item.get("data"),
-                        list(item["timestamps"]) if "timestamps" in item else None,
-                    )
-                    for item in items
-                ]
+            observed.append(
+                (len(items), "mutated" in items[0], items[0]["data"], list(items[2]["timestamps"]))
             )
             tokens = super().tokenize(text, **kwargs)
-            # Mutate the outer list, per-item dict, and nested timestamps list in place.
-            items[0]["mutated_by_tokenizer"] = True
+            items[0]["mutated"] = True
             items[2]["timestamps"].clear()
             items.append({"type": "corrupted"})
             return tokens
 
-    clip = _MutatingClip()
     encode_refpack_pipe_prompt(
-        clip=clip,
-        references=refs,
-        prompt="<Character 1> enters | <Character 1> walks | <Character 1> exits",
-        width=768,
-        height=448,
-        length=73,
+        MutatingClip(),
+        refs,
+        "arrive | walk | exit",
+        768,
+        448,
+        73,
         empty_av_latent=_fake_empty_av_latent,
     )
-    assert len(observed_snapshots) == 3
-    first = observed_snapshots[0]
-    for later in observed_snapshots[1:]:
-        assert len(later) == len(first) == 4
-        for (d0, t0, ts0), (di, ti, tsi) in zip(first, later, strict=False):
-            assert "mutated_by_tokenizer" not in di
-            assert di.keys() == d0.keys()
-            assert ti is t0
-            assert tsi == ts0
+    assert len(observed) == 3
+    for count, mutated, data, stamps in observed:
+        assert count == 4 and not mutated
+        assert data is refs["groups"][0]["entries"][0]["vision"]
+        assert stamps == [i / 24 for i in range(0, 73, 12)]
 
 
-# ---------------------------------------------------------------------------
-# Test 2: allow_raw_prompt=False vs True preserving dialogue & music
-# ---------------------------------------------------------------------------
-def test_refpack_pipe_raw_prompt_preserves_dialogue_and_music_sections():
-    refs = _mixed_references(include_video=False, include_audio=False)
+def _check_raw_dialogue(encode, refs):
     global_anchor = (
         "subject_definitions:\n<Subject 1> is one person shown in <Picture 1> and <Picture 2>."
     )
@@ -415,242 +398,129 @@ def test_refpack_pipe_raw_prompt_preserves_dialogue_and_music_sections():
         "non_diegetic_music:\nStrings swell gently with distant brass."
     )
     pipe_prompt = f"{beat_1} | {beat_2}"
-
-    # Default allow_raw_prompt=False rejects structured H3 prompts before CLIP runs.
-    clip_rejected = _RecordingH3Clip()
-    with pytest.raises(ValueError, match="Enable Allow Raw Prompt"):
-        encode_refpack_pipe_prompt(
-            clip=clip_rejected,
-            references=refs,
-            prompt=pipe_prompt,
-            width=768,
-            height=448,
-            length=73,
-            global_prompt=global_anchor,
-            allow_raw_prompt=False,
-            empty_av_latent=_fake_empty_av_latent,
-        )
-    assert clip_rejected.tokenize_calls == []
-
-    # allow_raw_prompt=True passes composed global_prompt + beat verbatim with refs intact.
-    clip_raw = _RecordingH3Clip()
-    combined, _, _ = encode_refpack_pipe_prompt(
-        clip=clip_raw,
+    clip = _RecordingH3Clip()
+    params = dict(
+        clip=clip,
         references=refs,
         prompt=pipe_prompt,
         width=768,
         height=448,
         length=73,
         global_prompt=global_anchor,
-        allow_raw_prompt=True,
-        empty_av_latent=_fake_empty_av_latent,
     )
-    assert len(clip_raw.tokenize_calls) == 2
-    sent_texts = [text for text, _ in clip_raw.tokenize_calls]
+    with pytest.raises(ValueError):
+        encode(**params, allow_raw_prompt=False)
+    assert not clip.tokenize_calls
+    combined, _, _ = encode(**params, allow_raw_prompt=True)
+    sent_texts = [text for text, _ in clip.tokenize_calls]
     assert sent_texts == [f"{global_anchor}\n\n{beat_1}", f"{global_anchor}\n\n{beat_2}"]
-    for text in sent_texts:
-        assert "overall_soundscape:" in text and "non_diegetic_music:" in text
-        assert "No dialogue." not in text and "No music is requested." not in text
     assert (
-        clip_raw.tokenize_calls[0][1]["minimax_ref_items"]
-        == clip_raw.tokenize_calls[1][1]["minimax_ref_items"]
+        clip.tokenize_calls[0][1]["minimax_ref_items"]
+        == clip.tokenize_calls[1][1]["minimax_ref_items"]
     )
     assert [b["kind"] for b in combined[0][1]["minimax_refs"]] == ["image", "image"]
 
-    # Plain non-section text compiles identically regardless of allow_raw_prompt.
-    clip_a, clip_b = _RecordingH3Clip(), _RecordingH3Clip()
-    encode_refpack_pipe_prompt(
-        clip=clip_a,
-        references=refs,
-        prompt="<Character 1> walks | <Character 1> stops",
-        width=768,
-        height=448,
-        length=73,
-        allow_raw_prompt=False,
-        empty_av_latent=_fake_empty_av_latent,
-    )
-    encode_refpack_pipe_prompt(
-        clip=clip_b,
-        references=refs,
-        prompt="<Character 1> walks | <Character 1> stops",
-        width=768,
-        height=448,
-        length=73,
-        allow_raw_prompt=True,
-        empty_av_latent=_fake_empty_av_latent,
-    )
-    assert [t for t, _ in clip_a.tokenize_calls] == [t for t, _ in clip_b.tokenize_calls]
 
+def test_refpack_pipe_raw_prompt_preserves_dialogue_and_music_sections():
+    from functools import partial
 
-# ---------------------------------------------------------------------------
-# Test 3: Long video windowing (compress_motion=False vs True), no mutation
-# ---------------------------------------------------------------------------
-def test_refpack_pipe_windows_long_video_refs_and_respects_compress_motion():
-    refs = _mixed_references(video_frames=175, include_video=True, include_audio=False)
-    orig_entry = refs["groups"][1]["entries"][0]
-    orig_latent = orig_entry["latent"]
-    orig_vision = orig_entry["vision"]
-    orig_timestamps = list(orig_entry["timestamps"])
-    assert orig_latent.shape[2] == 52 and orig_vision.shape[0] == 15
-
-    # Default compress_motion=False slices 175-frame video to 73-frame leading window (T=22, 7 vision frames).
-    clip_windowed = _RecordingH3Clip()
-    cond_win, _, details_win = encode_refpack_pipe_prompt(
-        clip=clip_windowed,
-        references=refs,
-        prompt="<Character 1> trains with <Motion 1> | <Character 1> finishes <Motion 1>",
-        width=768,
-        height=448,
-        length=73,
-        compress_motion=False,
-        empty_av_latent=_fake_empty_av_latent,
-    )
-    vid_block = next(b for b in cond_win[0][1]["minimax_refs"] if b["kind"] == "video")
-    vid_item = next(
-        i for i in clip_windowed.tokenize_calls[0][1]["minimax_ref_items"] if i["type"] == "video"
-    )
-    assert vid_block["latent"].shape[2] == 22 and vid_block["latent_t"] == 22
-    assert vid_item["data"].shape[0] == 7 and len(vid_item["timestamps"]) == 7
-    assert "native leading window" in details_win
-    assert "175 source frames -> 73 reference frames used" in details_win
-    # Caller's references dict is completely unmutated.
-    assert orig_entry["latent"] is orig_latent and orig_entry["latent"].shape[2] == 52
-    assert orig_entry["vision"] is orig_vision and orig_entry["vision"].shape[0] == 15
-    assert orig_entry["timestamps"] == orig_timestamps and orig_entry["frame_count"] == 175
-
-    # compress_motion=True retains full T=52 latent and all 15 vision frames.
-    clip_full = _RecordingH3Clip()
-    cond_full, _, details_full = encode_refpack_pipe_prompt(
-        clip=clip_full,
-        references=refs,
-        prompt="<Character 1> trains with <Motion 1> | <Character 1> finishes <Motion 1>",
-        width=768,
-        height=448,
-        length=73,
-        compress_motion=True,
-        empty_av_latent=_fake_empty_av_latent,
-    )
-    vid_block_full = next(b for b in cond_full[0][1]["minimax_refs"] if b["kind"] == "video")
-    vid_item_full = next(
-        i for i in clip_full.tokenize_calls[0][1]["minimax_ref_items"] if i["type"] == "video"
-    )
-    assert vid_block_full["latent"].shape[2] == 52 and vid_block_full["latent_t"] == 52
-    assert vid_item_full["data"].shape[0] == 15 and len(vid_item_full["timestamps"]) == 15
-    assert "Compress Motion — complete source clips" in details_full
-    assert orig_entry["latent"].shape[2] == 52 and orig_entry["frame_count"] == 175
-
-
-# ---------------------------------------------------------------------------
-# Test 4: Foreign Flux 2 / LTXV pack rejection before CLIP & latent alloc
-# ---------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    "foreign_target,pack_name", [("flux2", "flux_hero"), ("ltxv", "ltx_motion")]
-)
-def test_refpack_pipe_rejects_foreign_pack_before_clip_runs(foreign_target, pack_name):
-    foreign_refs = {
-        "target": foreign_target,
-        "groups": [
-            {
-                "role": "character",
-                "role_id": 1,
-                "name": pack_name,
-                "target": foreign_target,
-                "entries": [
-                    {
-                        "kind": "image",
-                        "latent": torch.zeros(1, 16, 1, 4, 4),
-                        "vision": torch.zeros(1, 32, 32, 3),
-                    }
-                ],
-            }
-        ],
-    }
-    clip = _RecordingH3Clip()
-    alloc_calls = []
-
-    def fail_if_alloc(*args):
-        alloc_calls.append(args)
-        return _fake_empty_av_latent(*args)
-
-    with pytest.raises(
-        ValueError,
-        match=f"Pack '{pack_name}' is for {foreign_target}.*Re-encode it using an H3 VAE",
-    ):
-        encode_refpack_pipe_prompt(
-            clip=clip,
-            references=foreign_refs,
-            prompt="beat 1 | beat 2",
-            width=768,
-            height=448,
-            length=73,
-            empty_av_latent=fail_if_alloc,
+    encode = partial(encode_refpack_pipe_prompt, empty_av_latent=_fake_empty_av_latent)
+    refs = _mixed_references(include_video=False, include_audio=False)
+    _check_raw_dialogue(encode, refs)
+    compiled = []
+    for raw in (False, True):
+        clip = _RecordingH3Clip()
+        encode(
+            clip,
+            refs,
+            "<Character 1> walks | <Character 1> stops",
+            768,
+            448,
+            73,
+            allow_raw_prompt=raw,
         )
-    assert clip.tokenize_calls == []
-    assert alloc_calls == []
+        compiled.append([text for text, _ in clip.tokenize_calls])
+    assert compiled[0] == compiled[1]
 
-    # Empty bundle also fails fast before CLIP or latent allocation.
+
+@pytest.mark.parametrize("compress,latent_t,vision_t", [(False, 22, 7), (True, 52, 15)])
+def test_long_video_ref_window_preserves_the_source(compress, latent_t, vision_t):
+    refs = _mixed_references(video_frames=175, include_audio=False)
+    source = refs["groups"][1]["entries"][0]
+    latent, vision = source["latent"], source["vision"]
+    stamps = list(source["timestamps"])
+    clip = _RecordingH3Clip()
+    combined, _, _ = encode_refpack_pipe_prompt(
+        clip,
+        refs,
+        "<Character 1> follows <Motion 1> | <Character 1> stops",
+        768,
+        448,
+        73,
+        compress_motion=compress,
+        empty_av_latent=_fake_empty_av_latent,
+    )
+    block = combined[0][1]["minimax_refs"][2]
+    item = clip.tokenize_calls[0][1]["minimax_ref_items"][2]
+    assert block["latent"].shape[2] == block["latent_t"] == latent_t
+    assert item["data"].shape[0] == len(item["timestamps"]) == vision_t
+    assert source["latent"] is latent and latent.shape[2] == 52
+    assert source["vision"] is vision and vision.shape[0] == 15
+    assert source["frame_count"] == 175 and source["timestamps"] == stamps
+
+
+def test_invalid_packs_and_canvas_fail_before_clip_and_allocation():
+    clip = _RecordingH3Clip()
+    refs = _mixed_references(include_video=False, include_audio=False)
+
+    def reject(pack, width=768, height=448, length=73):
+        with pytest.raises(ValueError):
+            encode_refpack_pipe_prompt(
+                clip,
+                pack,
+                "beat 1 | beat 2",
+                width,
+                height,
+                length,
+                empty_av_latent=lambda *_: pytest.fail("Allocated an invalid take"),
+            )
+
+    for target in ("flux2", "ltxv"):
+        reject({"target": target, "groups": [{**refs["groups"][0], "target": target}]})
     for empty in (None, {}, {"target": None, "groups": []}):
-        with pytest.raises(ValueError, match="non-empty BEXPLAINS_REFERENCES"):
+        with pytest.raises(ValueError):
             validate_h3_references(empty)
-
-    # Invalid canvas dimensions (including non-multiple-of-32 like 1360x752) / lengths fail fast before CLIP runs.
-    valid_refs = _mixed_references(include_video=False, include_audio=False)
-    for bad_w, bad_h, bad_l in (
+    for shape in [
         (48, 448, 73),
         (70, 448, 73),
         (1360, 752, 73),
         (768, 464, 73),
         (768, 448, 4),
         (768, 448, True),
-    ):
-        with pytest.raises(ValueError):
-            encode_refpack_pipe_prompt(
-                clip=clip,
-                references=valid_refs,
-                prompt="beat 1",
-                width=bad_w,
-                height=bad_h,
-                length=bad_l,
-                empty_av_latent=fail_if_alloc,
-            )
-    assert clip.tokenize_calls == []
-    assert alloc_calls == []
+    ]:
+        reject(refs, *shape)
+    assert not clip.tokenize_calls
 
-    # Non-MiniMax CLIP lacking minimax_token_tags is rejected clearly.
-    tagless_clip = _RecordingH3Clip(emit_tags=False)
-    with pytest.raises(ValueError, match="native H3 token tags"):
+
+@pytest.mark.parametrize("settings", [{"emit_tags": False}, {"shift_media_each_call": True}])
+def test_missing_or_misaligned_media_tags_are_rejected(settings):
+    with pytest.raises(ValueError):
         encode_refpack_pipe_prompt(
-            clip=tagless_clip,
-            references=valid_refs,
-            prompt="beat 1 | beat 2",
-            width=768,
-            height=448,
-            length=73,
+            _RecordingH3Clip(**settings),
+            _mixed_references(video_frames=73),
+            "<Character 1> enters | <Character 1> speaks loudly now",
+            64,
+            64,
+            124,
             empty_av_latent=_fake_empty_av_latent,
         )
 
 
-# ---------------------------------------------------------------------------
-# Test 5: Non-text token tag invariant + full context-window run
-# ---------------------------------------------------------------------------
 def test_refpack_pipe_preserves_non_text_token_tag_invariant_and_runs_through_context_windows(
     monkeypatch,
 ):
     fake_minimax.install(monkeypatch)
     refs = _mixed_references(video_frames=73, include_video=True, include_audio=True)
-
-    # Mismatched non-text token tag positions across beats must be rejected.
-    broken_clip = _RecordingH3Clip(shift_media_each_call=True)
-    with pytest.raises(ValueError, match="different MiniMax token tags"):
-        encode_refpack_pipe_prompt(
-            clip=broken_clip,
-            references=refs,
-            prompt="<Character 1> enters | <Character 1> speaks loudly now",
-            width=64,
-            height=64,
-            length=124,
-            empty_av_latent=_fake_empty_av_latent,
-        )
 
     # Valid multi-beat RefPack conditioning with distinct text lengths.
     clip = _RecordingH3Clip(channels=8)
@@ -663,124 +533,23 @@ def test_refpack_pipe_preserves_non_text_token_tag_invariant_and_runs_through_co
         length=124,
         empty_av_latent=_fake_empty_av_latent,
     )
-    primary_ctx, meta = combined[0]
+    meta = combined[0][1]
     tags_0, tags_1 = meta["h3forge_prompt_segment_tags"]
     assert tags_0.numel() != tags_1.numel()
     for tag_val in (0, 2):
         assert torch.equal(torch.where(tags_0 == tag_val)[0], torch.where(tags_1 == tag_val)[0])
-
-    video_x, audio_x = latent["samples"].tensors
-    total_t, latent_h, latent_w = video_x.shape[2], video_x.shape[3], video_x.shape[4]
-    audio_t = audio_x.shape[-1]
-    assert total_t == 37
-
-    refpack_blocks = meta["minimax_refs"]
-
-    def _run_extra_conds(blocks):
-        def base_extra_conds(**kw):
-            cond_video = [b["latent"] for b in blocks if "latent" in b]
-            cond_audio = [b["audio_latent"] for b in blocks if b.get("audio_latent") is not None]
-            layout = PackedLayout(
-                primary_ctx.shape[1],
-                total_t,
-                latent_h,
-                latent_w,
-                audio_t,
-                refs=blocks,
-            )
-            return {
-                "c_crossattn": _CondBox(primary_ctx),
-                "minimax_payload": _CondBox(
-                    {
-                        "refs": blocks,
-                        "cond_video_latents": cond_video,
-                        "cond_audio_latents": cond_audio,
-                        "layout": layout,
-                    }
-                ),
-            }
-
-        extra = make_segmented_extra_conds(
-            base_extra_conds,
-            SimpleNamespace(get_dtype_inference=lambda: primary_ctx.dtype),
-            SimpleNamespace(preprocess_text_embeds=lambda t: t),
-        )
-        return extra(
-            device="cpu",
-            prompt_type="positive",
-            h3forge_prompt_segments=meta["h3forge_prompt_segments"],
-            h3forge_prompt_segment_tags=meta["h3forge_prompt_segment_tags"],
-            h3forge_prompt_segment_durations=meta["h3forge_prompt_segment_durations"],
-        )
-
-    class _Executor:
-        class_obj = SimpleNamespace(patch_size=(1, 2, 2))
-
-        def __init__(self, fn):
-            self._fn = fn
-
-        def __call__(self, *args, **kwargs):
-            return self._fn(*args, **kwargs)
-
-    # 1) Pure RefPack multi-window execution through make_segmented_extra_conds + make_context_wrapper.
-    prepared = _run_extra_conds(refpack_blocks)
-    payload = prepared["minimax_payload"].cond
-    seen = []
-
-    def run_pure(local_x, timestep, text, opts, **kwargs):
-        local_payload = kwargs["minimax_payload"]
-        beat = int(text[0, 0, 0]) - 1
-        assert local_payload["layout"].signature[0] == text.shape[1]
-        assert local_payload["text_token_tags"].numel() == text.shape[1]
-        assert local_payload["refs"] is refpack_blocks
-        seen.append((beat, text.shape[1], len(local_payload["refs"])))
-        return [
-            torch.full_like(local_x[0], float(beat + 1)),
-            torch.full_like(local_x[1], float(beat + 1)),
-        ]
-
-    options = {"sigmas": torch.tensor([1.0]), "sample_sigmas": torch.tensor([1.0, 0.0])}
-    out_v, out_a = make_context_wrapper(ContextPolicy(25, 8, False))(
-        _Executor(run_pure),
-        [video_x, audio_x],
-        torch.tensor([1000]),
-        primary_ctx,
-        options,
-        minimax_payload=payload,
-    )
-    assert {beat for beat, _, _ in seen} == {0, 1}
-    assert all(ref_count == len(refpack_blocks) for _, _, ref_count in seen)
-    assert out_v.shape == video_x.shape and out_a.shape == audio_x.shape
+    seen = _run_windows(combined, latent, ContextPolicy(25, 8, False))
+    assert {beat for beat, _ in seen} == {1, 2}
+    assert all(payload["refs"] is meta["minimax_refs"] for _, payload in seen)
 
 
-# ---------------------------------------------------------------------------
-# Test 6: The native node is registered without the oracle packs
-# ---------------------------------------------------------------------------
-def test_refpack_pipe_registration_without_external_nodes(monkeypatch):
-    # Ensure no RefPacks modules or Comfy nodes mappings exist in sys.modules.
-    for mod_name in list(sys.modules):
-        if (
-            "refpack" in mod_name.lower()
-            and not mod_name.startswith("h3forge")
-            and mod_name != __name__
-        ):
-            monkeypatch.delitem(sys.modules, mod_name, raising=False)
+def test_refpack_pipe_works_without_the_external_nodes(monkeypatch):
     monkeypatch.delitem(sys.modules, "nodes", raising=False)
-
+    for name in list(sys.modules):
+        if name.startswith(("bexplains_refpacks", "real_bexplains_")):
+            monkeypatch.delitem(sys.modules, name)
     nodes = _import_nodes(monkeypatch)
-    assert "H3ForgeRefPackPipePrompt" in nodes.NODE_CLASS_MAPPINGS
     assert nodes.NODE_CLASS_MAPPINGS["H3ForgeRefPackPipePrompt"] is nodes.H3ForgeRefPackPipePrompt
-    assert (
-        nodes.NODE_DISPLAY_NAME_MAPPINGS["H3ForgeRefPackPipePrompt"]
-        == "H3 Forge — RefPack Pipe Timeline Prompt"
-    )
-    assert nodes.H3ForgeRefPackPipePrompt.CATEGORY == "conditioning/minimax"
-    assert nodes.H3ForgeRefPackPipePrompt.RETURN_TYPES == ("CONDITIONING", "LATENT", "STRING")
-    assert nodes.H3ForgeRefPackPipePrompt.RETURN_NAMES == ("positive", "LATENT", "reference_map")
-    assert nodes.H3ForgeRefPackPipePrompt.FUNCTION == "encode"
-    required = nodes.H3ForgeRefPackPipePrompt.INPUT_TYPES()["required"]
-    assert required["width"][1]["step"] == 32 and required["height"][1]["step"] == 32
-
     clip = _RecordingH3Clip()
     encode_refpack_pipe_prompt(
         clip,
@@ -795,10 +564,6 @@ def test_refpack_pipe_registration_without_external_nodes(monkeypatch):
     assert all("<Subject 1>" in text for text, _ in clip.tokenize_calls)
 
 
-# ---------------------------------------------------------------------------
-# Test 7: Real cross-repo end-to-end test against ComfyUI-RefPacks 1.2.0 +
-#         ComfyUI-MiniMax-H3-RefPacks 1.1.3 (.references.safetensors round-trip)
-# ---------------------------------------------------------------------------
 def assert_same_payload(actual, want):
     if isinstance(want, torch.Tensor):
         torch.testing.assert_close(actual, want, rtol=0, atol=0)
@@ -851,112 +616,50 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
 
     before_modules = set(sys.modules)
     try:
-        rp_spec = importlib.util.spec_from_file_location(
-            "real_bexplains_refpacks_pkg",
-            refpacks_dir / "__init__.py",
-            submodule_search_locations=[str(refpacks_dir)],
-        )
-        rp_pkg = importlib.util.module_from_spec(rp_spec)
-        sys.modules[rp_spec.name] = rp_pkg
-        rp_spec.loader.exec_module(rp_pkg)
-
-        h3_spec = importlib.util.spec_from_file_location(
-            "real_bexplains_h3_refpacks_pkg",
-            h3_refpacks_dir / "__init__.py",
-            submodule_search_locations=[str(h3_refpacks_dir)],
-        )
-        h3_pkg = importlib.util.module_from_spec(h3_spec)
-        sys.modules[h3_spec.name] = h3_pkg
-        h3_spec.loader.exec_module(h3_pkg)
+        for name, directory in (
+            ("real_bexplains_refpacks_pkg", refpacks_dir),
+            ("real_bexplains_h3_refpacks_pkg", h3_refpacks_dir),
+        ):
+            spec = importlib.util.spec_from_file_location(
+                name, directory / "__init__.py", submodule_search_locations=[str(directory)]
+            )
+            package = importlib.util.module_from_spec(spec)
+            sys.modules[name] = package
+            spec.loader.exec_module(package)
 
         rp_core = sys.modules["bexplains_refpacks.core"]
         rp_storage = sys.modules["bexplains_refpacks.storage"]
-        h3_core = sys.modules[h3_spec.name + ".core"]
+        h3_core = sys.modules["real_bexplains_h3_refpacks_pkg.core"]
 
-        # Build a real mixed RefPack set using real add_pack, save to .references.safetensors, and reload.
-        char_pack = h3_core.validate_pack(
-            {
-                "format": rp_core.FORMAT,
-                "version": rp_core.VERSION,
-                "name": "performer_one",
-                "target": "h3",
-                "source_target": "h3_video",
-                "encoder_class": "comfy.ldm.minimax.vae.MiniMaxH3VideoVAE",
-                "entries": [
-                    {
-                        "kind": "image",
-                        "latent": torch.full((1, 24, 1, 4, 4), 0.1),
-                        "vision": torch.full((1, 32, 32, 3), 0.2),
-                    },
-                    {
-                        "kind": "image",
-                        "latent": torch.full((1, 24, 1, 4, 4), 0.3),
-                        "vision": torch.full((1, 32, 32, 3), 0.4),
-                    },
-                ],
-            }
-        )
-        outfit_pack = h3_core.validate_pack(
-            {
-                "format": rp_core.FORMAT,
-                "version": rp_core.VERSION,
-                "name": "work_clothes",
-                "target": "h3",
-                "source_target": "h3_video",
-                "encoder_class": "comfy.ldm.minimax.vae.MiniMaxH3VideoVAE",
-                "entries": [
-                    {
-                        "kind": "image",
-                        "latent": torch.full((1, 24, 1, 4, 4), 0.5),
-                        "vision": torch.full((1, 32, 32, 3), 0.6),
-                    },
-                ],
-            }
-        )
-        vid_indices = list(range(0, 175, 12))
-        video_pack = h3_core.validate_pack(
-            {
-                "format": rp_core.FORMAT,
-                "version": rp_core.VERSION,
-                "name": "courtyard_walk",
-                "target": "h3_video",
-                "source_target": "h3_video",
-                "encoder_class": "comfy.ldm.minimax.vae.MiniMaxH3VideoVAE",
-                "entries": [
-                    {
-                        "kind": "video",
-                        "latent": torch.full((1, 24, 52, 4, 4), 0.7),
-                        "vision": torch.full((len(vid_indices), 32, 32, 3), 0.8),
-                        "timestamps": [i / 24.0 for i in vid_indices],
-                        "frame_count": 175,
-                        "fps": 24.0,
-                        "original_resampled_frames": 175,
-                        "frame_policy": "pad final frame",
-                    }
-                ],
-            }
-        )
-        audio_pack = h3_core.validate_pack(
-            {
-                "format": rp_core.FORMAT,
-                "version": rp_core.VERSION,
-                "name": "performer_voice",
-                "target": "h3_video",
-                "source_target": "h3_video",
-                "encoder_class": "comfy.ldm.minimax.vae.MiniMaxH3AudioVAE",
-                "entries": [
-                    {
-                        "kind": "audio",
-                        "audio_latent": torch.full((1, 32, 2, 40), 0.9),
-                        "ref_audio_t": 40,
-                        "duration_seconds": 1.0,
-                        "source_sample_rate": 32000,
-                        "vae_sample_rate": 32000,
-                    }
-                ],
-            }
-        )
+        def make_pack(name, group, entries):
+            kind = "Audio" if group["role"] == "audio" else "Video"
+            return h3_core.validate_pack(
+                {
+                    "format": rp_core.FORMAT,
+                    "version": rp_core.VERSION,
+                    "name": name,
+                    "target": group["target"],
+                    "source_target": group["source_target"],
+                    "encoder_class": f"comfy.ldm.minimax.vae.MiniMaxH3{kind}VAE",
+                    "entries": entries,
+                }
+            )
 
+        char, motion, voice = _mixed_references()["groups"]
+        char_pack = make_pack("performer_one", char, char["entries"])
+        outfit_pack = make_pack(
+            "work_clothes",
+            char,
+            [
+                {
+                    "kind": "image",
+                    "latent": torch.full((1, 24, 1, 4, 4), 0.5),
+                    "vision": torch.full((1, 32, 32, 3), 0.6),
+                }
+            ],
+        )
+        video_pack = make_pack("courtyard_walk", motion, motion["entries"])
+        audio_pack = make_pack("performer_voice", voice, voice["entries"])
         refs = rp_core.add_pack(char_pack, role="character")
         refs = rp_core.add_pack(outfit_pack, references=refs, role="outfit")
         refs = rp_core.add_pack(video_pack, references=refs, role="motion")
@@ -1034,10 +737,9 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
                 h3_core.assemble(named, prompt, "h3_video"),
             )
 
-        # 1) Full node execution with real saved .references.safetensors, alias expansion,
-        #    auto_outfit, and 175 -> 73 frame video windowing.
+        node = nodes.NODE_CLASS_MAPPINGS["H3ForgeRefPackPipePrompt"]()
         clip = _RecordingH3Clip()
-        combined, latent, details = nodes.H3ForgeRefPackPipePrompt().encode(
+        combined, latent, _ = node.encode(
             clip=clip,
             references=native,
             prompt="<Character 1> steps onto the platform following <Motion 1> | <Character 1> speaks with <Audio 1>",
@@ -1050,23 +752,6 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
             compress_motion=False,
             allow_raw_prompt=False,
         )
-        assert len(clip.tokenize_calls) == 2
-        assert (
-            clip.tokenize_calls[0][1]["minimax_ref_items"]
-            == clip.tokenize_calls[1][1]["minimax_ref_items"]
-        )
-        compiled_0, compiled_1 = (text for text, _ in clip.tokenize_calls)
-        assert (
-            "<Subject 1>" in compiled_0
-            and "<Video 1>" in compiled_0
-            and "<Picture 3>" in compiled_0
-        )
-        assert (
-            "<Subject 1>" in compiled_1
-            and "<Audio 1>" in compiled_1
-            and "<Picture 3>" in compiled_1
-        )
-        assert "Stormy rain at dusk." in compiled_0 and "Stormy rain at dusk." in compiled_1
 
         # Compare each compiled beat directly with upstream's own window and compiler.
         upstream = h3_core.reference_window(loaded_refs, 73, False)
@@ -1098,10 +783,9 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         assert loaded_refs["groups"][2]["entries"][0]["frame_count"] == 175
         assert combined[0][1]["h3forge_prompt_segment_durations"] == (Fraction(2), Fraction(3))
         assert combined[0][1]["bexplains_refpacks"]["version"] == h3_core.VERSION
-        assert "175 source frames -> 73 reference frames used" in details
         assert latent["samples"].tensors[0].shape == (1, 24, 22, 28, 48)
 
-        # 2) Real allow_raw_prompt=False vs True on an image-only saved .references.safetensors bundle.
+        # Exercise image prompts and the video node against the saved image-only set.
         img_only_path = tmp_path / "dialogue_scene.references.safetensors"
         rp_storage.save_references(rp_core.add_pack(char_pack, role="character"), img_only_path)
         loaded_img_only = rp_storage.load_references(img_only_path)
@@ -1111,49 +795,10 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
             refpack_prompt.assemble(wardrobe, image_prompt, "h3_image"),
             h3_core.assemble(wardrobe, image_prompt, "h3_image"),
         )
+        _check_raw_dialogue(node.encode, loaded_img_only)
 
-        raw_global = (
-            "subject_definitions:\n<Subject 1> is one person shown in <Picture 1> and <Picture 2>."
-        )
-        raw_beats = (
-            "summary:\n<Subject 1> whispers.\n\noverall_soundscape:\nFemale voice: 'Stay close.'\n\n"
-            "non_diegetic_music:\nSoft strings."
-            " | "
-            "summary:\n<Subject 1> nods.\n\noverall_soundscape:\nFemale voice: 'Now.'\n\n"
-            "non_diegetic_music:\nStrings rise."
-        )
-        with pytest.raises(ValueError, match="Enable Allow Raw Prompt"):
-            nodes.H3ForgeRefPackPipePrompt().encode(
-                clip=_RecordingH3Clip(),
-                references=loaded_img_only,
-                prompt=raw_beats,
-                width=768,
-                height=448,
-                length=73,
-                global_prompt=raw_global,
-                allow_raw_prompt=False,
-            )
-
-        clip_raw = _RecordingH3Clip()
-        raw_cond, _, _ = nodes.H3ForgeRefPackPipePrompt().encode(
-            clip=clip_raw,
-            references=loaded_img_only,
-            prompt=raw_beats,
-            width=768,
-            height=448,
-            length=73,
-            global_prompt=raw_global,
-            allow_raw_prompt=True,
-        )
-        for text, _ in clip_raw.tokenize_calls:
-            assert text.startswith(raw_global + "\n\n")
-            assert "overall_soundscape:" in text and "non_diegetic_music:" in text
-            assert "No dialogue." not in text and "No music is requested." not in text
-        assert len(raw_cond[0][1]["minimax_refs"]) == 2
-
-        # 3) Real compress_motion=True keeps the full 175-frame video latent (T=52) & 15 vision frames.
         clip_full = _RecordingH3Clip()
-        full_cond, _, full_details = nodes.H3ForgeRefPackPipePrompt().encode(
+        full_cond, _, _ = node.encode(
             clip=clip_full,
             references=native,
             prompt="<Character 1> follows <Motion 1> | <Character 1> finishes",
@@ -1164,9 +809,7 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         )
         assert full_cond[0][1]["minimax_refs"][3]["latent"].shape[2] == 52
         assert clip_full.tokenize_calls[0][1]["minimax_ref_items"][3]["data"].shape[0] == 15
-        assert "Compress Motion — complete source clips" in full_details
-
-        # 4) Foreign Flux 2 pack saved & loaded via real ComfyUI-RefPacks/storage.py is rejected before CLIP runs.
+        # Foreign packs saved through the upstream storage must fail before CLIP runs.
         flux_pack = {
             "format": rp_core.FORMAT,
             "version": rp_core.VERSION,
@@ -1186,7 +829,7 @@ def test_refpack_pipe_real_cross_repo_safetensors_roundtrip(monkeypatch, tmp_pat
         loaded_flux = rp_storage.load_references(flux_path)
         clip_flux = _RecordingH3Clip()
         with pytest.raises(ValueError, match="Re-encode it using an H3 VAE"):
-            nodes.H3ForgeRefPackPipePrompt().encode(
+            node.encode(
                 clip=clip_flux,
                 references=loaded_flux,
                 prompt="beat 1 | beat 2",

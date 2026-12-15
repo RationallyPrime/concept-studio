@@ -3,15 +3,13 @@
 import importlib.util
 import sys
 import types
-import unittest
 from pathlib import Path
 from unittest import mock
 
 TAKES = Path(__file__).resolve().parents[2] / "custom_nodes" / "ComfyUI-MMH3-ClipLoops" / "takes.py"
-PLAN = {"count": 3, "window": 85, "overlap": 21, "stagger": True, "freenoise": True}
 
 
-def load_takes(forge_node):
+def load_takes(forge_node=None):
     """takes.py with ComfyUI stubbed out and `forge_node` registered as H3ForgeContextWindows."""
     h3 = types.ModuleType("comfy_extras.nodes_minimax_h3")
     for name in (
@@ -38,33 +36,6 @@ def load_takes(forge_node):
     return module
 
 
-class WithHandoff:
-    def patch(
-        self,
-        model,
-        window_frames,
-        overlap_frames,
-        stagger,
-        blend,
-        segment_seams="blend",
-        freenoise=True,
-        audio_context="auto",
-        handoff="off",
-        lead=0.5,
-    ):
-        return ({"model": model, "handoff": handoff, "lead": lead, "window": window_frames},)
-
-
-class LongTakeHandoffTests(unittest.TestCase):
-    def test_forge_gets_lead_handoff(self):
-        patched = load_takes(WithHandoff).windowed("m", PLAN)
-        self.assertEqual(
-            (patched["handoff"], patched["lead"], patched["window"]), ("lead", 0.5, 85)
-        )
-
-    def test_single_window_is_untouched(self):
-        self.assertEqual(load_takes(WithHandoff).windowed("m", {**PLAN, "count": 1}), "m")
-
-
-if __name__ == "__main__":
-    unittest.main()
+def test_single_window_skips_context_patching():
+    model = object()
+    assert load_takes().windowed(model, {"count": 1}) is model

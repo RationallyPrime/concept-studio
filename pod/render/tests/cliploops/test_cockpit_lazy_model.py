@@ -3,9 +3,10 @@
 import importlib
 import sys
 import types
-import unittest
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 PACK = Path(__file__).resolve().parents[2] / "custom_nodes" / "ComfyUI-MMH3-ClipLoops"
 
@@ -42,37 +43,16 @@ def load_cockpit():
         return importlib.import_module("clip_loops.cockpit")
 
 
-class LazyModelTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.cockpit = load_cockpit()
-        # ComfyUI passes a dynamic combo to check_lazy_status under the input's own name.
-        cls.nodes = (
-            (cls.cockpit.MMH3SpeedPreset, "preset"),
-            (cls.cockpit.MMH3VRAMProfile, "profile"),
-        )
-
-    def test_real_run_requests_the_model(self):
-        for node, combo in self.nodes:
-            with self.subTest(node=node.__name__):
-                self.assertEqual(
-                    node.check_lazy_status(model=None, options={}, **{combo: {"x": 1}}), ["model"]
-                )
-
-    def test_loaded_model_is_not_requested_again(self):
-        for node, combo in self.nodes:
-            with self.subTest(node=node.__name__):
-                self.assertEqual(
-                    node.check_lazy_status(model=object(), options={}, **{combo: {"x": 1}}), []
-                )
-
-    def test_validate_only_never_loads_the_model(self):
-        for node, combo in self.nodes:
-            with self.subTest(node=node.__name__):
-                options = {"validate_only": True}
-                self.assertEqual(
-                    node.check_lazy_status(model=None, options=options, **{combo: {"x": 1}}), []
-                )
+@pytest.mark.parametrize(
+    "node, combo", [("MMH3SpeedPreset", "preset"), ("MMH3VRAMProfile", "profile")]
+)
+def test_lazy_model_requested_only_for_a_real_run_without_a_model(node, combo):
+    # ComfyUI supplies each dynamic combo under its own input name.
+    check = getattr(load_cockpit(), node).check_lazy_status
+    inputs = {combo: {"x": 1}}
+    assert check(model=None, options={}, **inputs) == ["model"]
+    assert check(model=object(), options={}, **inputs) == []
+    assert check(model=None, options={"validate_only": True}, **inputs) == []
 
 
 def test_every_shipped_preset_drives_generation_and_refinement(monkeypatch):
@@ -102,7 +82,3 @@ def test_every_shipped_preset_drives_generation_and_refinement(monkeypatch):
                 fields[field] if refine == "same as generation" else refine
             )
         assert result["refine_denoise"] == fields["refine_denoise"]
-
-
-if __name__ == "__main__":
-    unittest.main()

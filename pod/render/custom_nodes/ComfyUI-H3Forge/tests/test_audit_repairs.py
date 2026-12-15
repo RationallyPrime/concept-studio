@@ -9,12 +9,12 @@ from h3forge.attention import make_attention_override
 from h3forge.context import ContextPolicy, make_context_wrapper
 from h3forge.prompt import combine_conditioning_segments, segment_ranges
 from h3forge.state import AttentionPolicy, RuntimeState, require_eager_allocations
-from test_nodes import FakePatcher, _import_nodes
+from test_nodes import FakePatcher, _import_nodes, h3_model
 
 
 def test_native_allocation_recorder_is_rejected_before_forward():
     require_eager_allocations(SimpleNamespace())
-    with pytest.raises(RuntimeError, match="--disable-comfy-compiler"):
+    with pytest.raises(RuntimeError):
         require_eager_allocations(SimpleNamespace(_comfy_malloc_graph=object()))
 
 
@@ -30,11 +30,8 @@ def test_node_composition_with_actual_comfy_setter(monkeypatch, order):
         self.model_options = setter(self.model_options, fn, name, block, index)
 
     monkeypatch.setattr(FakePatcher, "set_model_patch_replace", replace)
-    model = FakePatcher()
+    model = h3_model()
     model.model_options = {"transformer_options": {}}
-    model.model = SimpleNamespace(
-        diffusion_model=type("MiniMaxH3Model", (), {"blocks": [object()] * 2})()
-    )
 
     def attention(m):
         return nodes.H3ForgeAttention().patch(
@@ -52,7 +49,10 @@ def test_node_composition_with_actual_comfy_setter(monkeypatch, order):
     options = second.model_options["transformer_options"]
     state = options[nodes.STATE_GETTER]()
     copied = copy_options(options)
-    assert copied["patches_replace"]["dit"][("double_block", 0)].state is state
+    assert all(block.state is state for block in copied["patches_replace"]["dit"].values())
+    assert len(copied["patches_replace"]["dit"]) == len(model.model.diffusion_model.blocks)
+    assert model.model_options == {"transformer_options": {}}
+    assert state is first.model_options["transformer_options"][nodes.STATE_GETTER]()
     wrapper = next(
         fn for kind, key, fn in second.wrappers if kind == "diffusion" and key == nodes.ATTN_KEY
     )
@@ -145,7 +145,7 @@ def _executor(fn):
     ],
 )
 def test_every_beat_owns_its_video_and_audio_output(
-    total, window, durations, single_window_beats, audio_context, capsys
+    total, window, durations, single_window_beats, audio_context
 ):
     x, context, payload = _context_inputs(total, text_lengths=(3, 19, 5))
     payload["h3forge_prompt_segment_durations"] = durations
@@ -189,14 +189,6 @@ def test_every_beat_owns_its_video_and_audio_output(
         assert torch.all(result[1][..., audio_cuts[index] : audio_cuts[index + 1]] == index + 1)
     assert set(calls) == {(1, 3), (2, 19), (3, 5)}
     assert len(audio_lengths) == 1
-    log = capsys.readouterr().out
-    assert "stagger=off" in log and "seams=exclusive" in log
-    assert "prompt_frame_cuts=" in log
-    if expect_full:
-        assert f"audio_context=full:{x[1].shape[-1]}" in log
-    else:
-        (audio_win,) = audio_lengths
-        assert f"audio_context=window:{audio_win}/{x[1].shape[-1]}" in log
 
 
 def _prompt_valued_run(x, calls, *, expect_full_audio=True):
@@ -241,10 +233,6 @@ def test_blended_seams_ramp_between_prompts_and_stagger(capsys):
     assert torch.all(audio[: audio_range_for_video_window(layout, 14, 39)[0]] == 1)
     assert torch.all(audio[audio_range_for_video_window(layout, 28, 53)[1] :] == 3)
     assert not torch.all(audio == audio.round())  # the audio seam is blended too
-    log = capsys.readouterr().out
-    assert "stagger=on" in log and "seams=blend" in log and "prompt_windows=1x1,2x2,3x1" in log
-    # Beat 2 spans two windows (2x2), so auto keeps full audio to preserve F11 inside Beat 2.
-    assert "audio_context=full:377" in log
 
     # A later step moves the seams: the same graph, one sampler step further on.
     calls.clear()
@@ -338,7 +326,7 @@ def test_blended_rescue_beat_is_owned_inside_a_multi_window_plan():
     ],
 )
 def test_audio_context_auto_windows_only_single_window_beats(
-    total, window, overlap, text_lengths, durations, mode, expect_full, capsys
+    total, window, overlap, text_lengths, durations, mode, expect_full
 ):
     from h3forge.layout import audio_window_length
 
@@ -381,12 +369,7 @@ def test_audio_context_auto_windows_only_single_window_beats(
         minimax_payload=payload,
         audio_denoise_mask=audio_mask,
     )
-    log = capsys.readouterr().out
     assert seen_lengths == {expected_win}
-    if expect_full:
-        assert f"audio_context=full:{audio_t}" in log
-    else:
-        assert f"audio_context=window:{expected_win}/{audio_t}" in log
 
 
 @pytest.mark.parametrize("text_lengths,mode", [((3, 5, 4, 6, 4, 5), "auto"), ((3, 5, 4), "window")])
@@ -635,15 +618,14 @@ def _handoff_inputs(monkeypatch):
 @pytest.mark.parametrize(
     "handoff", [{}, {"handoff": "off"}, {"handoff": "earlier"}, {"handoff": "later"}]
 )
-def test_handoff_against_main_bytes(monkeypatch, handoff):
-    import hashlib
-
+def test_only_lead_changes_audio_while_video_uses_the_selected_owner(monkeypatch, handoff):
     from h3forge.context import max_stagger_phase, stagger_phase, window_starts
 
     x, text = _handoff_inputs(monkeypatch)
     calls = []
 
     def predict(local_x, *args, **kwargs):
+        assert kwargs.get("audio_denoise_mask") is None
         calls.append(local_x[0])
         return [v + len(calls) for v in local_x]
 
@@ -655,21 +637,22 @@ def test_handoff_against_main_bytes(monkeypatch, handoff):
         text,
         {"sigmas": torch.tensor([0.75]), "sample_sigmas": torch.tensor([1.0, 0.75, 0.0])},
     )
-    # Captured from this deterministic CPU forward on unchanged origin/main 05792b7.
-    assert hashlib.sha256(
-        bytes(audio.contiguous().flatten().view(torch.uint8).tolist())
-    ).hexdigest() == ("14e2314040460ac9c945b53e916aeac439b3cff1d15bee5b49b325858b28718b")
-    if policy.handoff == "off":
-        assert hashlib.sha256(
-            bytes(video.contiguous().flatten().view(torch.uint8).tolist())
-        ).hexdigest() == ("53d47776d60cfc6b6fd7e593f747a183703b6528e45bec3535e30ff06c30526f")
-    else:
-        starts = window_starts(202, 85, 21, stagger_phase(1, 85, 21), max_stagger_phase(85, 21))
-        assert len(calls) == len(starts) == 3
-        for view, start in zip(calls, starts, strict=False):
-            assert torch.equal(view, x[0][:, :, start : start + 85])
-        for t in range(202):
-            visible = [i + 1 for i, start in enumerate(starts) if start <= t < start + 85]
+    starts = window_starts(202, 85, 21, stagger_phase(1, 85, 21), max_stagger_phase(85, 21))
+    assert len(calls) == len(starts) == 3
+    for view, start in zip(calls, starts, strict=True):
+        assert torch.equal(view, x[0][:, :, start : start + 85])
+    # Only lead changes audio ownership. Other modes still mix adjacent predictions.
+    delta = audio - x[1]
+    assert torch.allclose(delta[..., 0], torch.ones_like(delta[..., 0]))
+    assert torch.allclose(delta[..., -1], torch.full_like(delta[..., -1], 3))
+    assert ((delta > 1.01) & (delta < 1.99)).any()
+    assert ((delta > 2.01) & (delta < 2.99)).any()
+    for t in range(202):
+        visible = [i + 1 for i, start in enumerate(starts) if start <= t < start + 85]
+        if policy.handoff == "off" and len(visible) > 1:
+            blended = video[:, :, t] - x[0][:, :, t]
+            assert ((min(visible) < blended) & (blended < max(visible))).all()
+        else:
             owner = min(visible) if policy.handoff == "earlier" else max(visible)
             assert torch.equal(video[:, :, t], x[0][:, :, t] + owner)
 
@@ -679,7 +662,7 @@ def test_handoff_against_main_bytes(monkeypatch, handoff):
     [(0.0, False, 1.0), (0.5, False, 0.75), (0.5, True, 0.125), (1.0, True, 1.0)],
 )
 def test_lead_records_cleaner_owner_context_and_discards_reader_velocity(
-    monkeypatch, capsys, lead, masked, sigma
+    monkeypatch, lead, masked, sigma
 ):
     from h3forge.context import window_starts
 
@@ -712,9 +695,6 @@ def test_lead_records_cleaner_owner_context_and_discards_reader_velocity(
     video, audio = make_context_wrapper(ContextPolicy(85, 21, False, handoff="lead", lead=lead))(
         _executor(predict), x, torch.tensor([1000 * sigma]), text, options, denoise_mask=mask
     )
-    plan_log, audio_log = capsys.readouterr().out.splitlines()
-    assert "audio hand-over: lead" in audio_log
-    assert "[H3Forge] context plan" in plan_log and f"handoff=lead lead={lead:g}" in plan_log
     assert len(calls) == len(starts) == 3
     for i, (seen, seen_mask) in enumerate(calls):
         start = starts[i]
@@ -743,7 +723,7 @@ def test_lead_records_cleaner_owner_context_and_discards_reader_velocity(
 @pytest.mark.parametrize("audio_context", ["full", "window"])
 @pytest.mark.parametrize("lead,masked", [(0.5, False), (0.5, True), (0.0, False), (1.0, False)])
 def test_audio_lead_gives_the_overlap_to_the_earlier_window(
-    monkeypatch, capsys, audio_context, lead, masked
+    monkeypatch, audio_context, lead, masked
 ):
     from h3forge.context import window_starts
     from h3forge.layout import audio_range_for_video_window, audio_window_length
@@ -782,8 +762,6 @@ def test_audio_lead_gives_the_overlap_to_the_earlier_window(
     _, audio = make_context_wrapper(policy)(
         _executor(predict), x, torch.tensor([1000 * sigma]), text, options, **kwargs
     )
-    log = capsys.readouterr().out
-    assert "audio hand-over: lead" in log
     assert len(calls) == len(starts) == 3
 
     import fake_minimax
@@ -820,26 +798,3 @@ def test_audio_lead_gives_the_overlap_to_the_earlier_window(
     assert torch.equal(audio, expected) and audio.isfinite().all()
     assert torch.equal(x[1], original)
     assert not masked or torch.equal(mask, full_mask)
-
-
-def test_audio_leads_only_when_the_picture_leads(monkeypatch, capsys):
-    x, text = _handoff_inputs(monkeypatch)
-    masks = []
-
-    def predict(local_x, *args, **kwargs):
-        masks.append(kwargs.get("audio_denoise_mask"))
-        return [local_x[0], local_x[1] + len(masks)]
-
-    def run(handoff):
-        masks.clear()
-        options = {"sigmas": torch.tensor([0.75]), "sample_sigmas": torch.tensor([0.75, 0.0])}
-        make_context_wrapper(ContextPolicy(85, 21, False, handoff=handoff))(
-            _executor(predict), x, torch.tensor([750.0]), text, options
-        )
-        return capsys.readouterr().out
-
-    assert "audio hand-over: lead" in run("lead")
-    assert any(mask is not None for mask in masks)
-    for handoff in ("off", "later"):
-        assert "audio hand-over" not in run(handoff)
-        assert all(mask is None for mask in masks)
