@@ -7,8 +7,11 @@ import base64
 import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 import zlib
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -161,6 +164,40 @@ def test_cached_vaes_are_found_by_h3_recipe_filenames(tmp_path: Path) -> None:
         "vae/minimax_h3_audio_vae_fp32.safetensors",
     }
     assert {call["repo_id"] for call in looked_up} == {worker.VAE_REPO}
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_isolated_help_runs_without_runpod(flag: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(SCRIPT), flag],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "refpack_serverless.py" in result.stdout
+    assert "--check" in result.stdout
+
+
+def test_main_preserves_check_and_serverless_start(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[dict] = []
+    fake_runpod = ModuleType("runpod")
+    fake_runpod.__version__ = "0.0-test"  # type: ignore[attr-defined]
+    fake_runpod.serverless = SimpleNamespace(start=started.append)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "runpod", fake_runpod)
+
+    assert worker.main(["--check"]) == 0
+    assert "ready: runpod 0.0-test" in capsys.readouterr().out
+    assert started == []
+
+    assert worker.main([]) == 0
+    assert worker.main(["--rp_serve_api"]) == 0
+    assert started == [
+        {"handler": worker.handler, "return_aggregate_stream": False},
+        {"handler": worker.handler, "return_aggregate_stream": False},
+    ]
 
 
 def test_worker_identifies_billed_device_before_a_refusal(monkeypatch) -> None:

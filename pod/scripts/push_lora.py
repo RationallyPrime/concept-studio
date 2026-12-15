@@ -19,7 +19,7 @@ What goes up, in one commit, at its path relative to DIR unless said otherwise:
   They are small and are read into memory first: the launcher's own push still appends to
   ``trainer.log``, and an upload must not read a file that changes under it;
 - ``README.md``: a model card generated from ``run.json`` (base model, triggers, steps, rank,
-  profile, dataset name, the installed concept-captioner version). It overwrites
+  profile, dataset name, the installed podagent version). It overwrites
   ``DIR/README.md`` and, on the Hub, the repo's README. When the base model's row in the model
   table has ``license.show_notice``, the card also carries the licence in its front matter and a
   closing ``## Licence`` section.
@@ -236,9 +236,9 @@ def upload_plan(
 # --- model card ---------------------------------------------------------------------------------
 
 
-def concept_captioner_version() -> str:
+def podagent_version() -> str:
     try:
-        return metadata.version("concept-captioner")
+        return metadata.version("podagent")
     except metadata.PackageNotFoundError:
         return "unknown"
 
@@ -377,13 +377,13 @@ def model_card(
         ("Caption profile", _fmt(profile)),
         ("Dataset", dataset_cell),
         ("Images", images_cell),
-        ("concept-captioner", version),
+        ("Pod agent", version),
     ]
     body = [
         f"# {run_id}",
         "",
-        "LoRA trained on a dataset captioned with "
-        f"[concept-captioner](https://github.com/rationallyprime/concept-captioner) {version}.",
+        "LoRA trained with "
+        f"[ConceptStudio](https://github.com/RationallyPrime/concept-studio) (podagent {version}).",
         "",
         "| | |",
         "| --- | --- |",
@@ -545,7 +545,7 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
 
     samples = [] if args.no_samples else sample_files(run_dir)
     weight_names = [relative(run_dir, w) for w in weights] or [path for path, _ in pending]
-    version = concept_captioner_version()
+    version = podagent_version()
     with tempfile.TemporaryDirectory(prefix="push-lora-logs-") as snapshots:
         if hub is None:
             hub = Hub(token_from_env())
@@ -596,7 +596,7 @@ def main(argv: list[str] | None = None, hub: Hub | None = None) -> int:
         "commit": commit,
         "run_id": run_id,
         "files": files,
-        "concept_captioner_version": version,
+        "podagent_version": version,
         "pushed_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
     }
     (run_dir / RECEIPT_NAME).write_text(

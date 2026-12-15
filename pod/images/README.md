@@ -480,7 +480,7 @@ are distinguished in [POD-STATUS](../docs/POD-STATUS.md).
 
 | file | purpose |
 | --- | --- |
-| `Dockerfile.base` | CUDA 12.8 runtime + CPython 3.12 + uv; `/opt/venvs/agent` (podagent[pod], concept-captioner[hf], tensorboard, huggingface_hub, datasets, Pillow); `/opt/pod/scripts/*.py` plus `model-table.json` (the model table), `ltx_rules.py` and `musubi_rules.py`; entrypoint. No vLLM |
+| `Dockerfile.base` | CUDA 12.8 runtime + CPython 3.12 + uv; `/opt/venvs/agent` (podagent[pod]: tensorboard, huggingface_hub, datasets, Pillow, safetensors); `/opt/pod/scripts/*.py` plus `model-table.json` (the model table), `ltx_rules.py` and `musubi_rules.py`; entrypoint. No vLLM |
 | `Dockerfile.captioning` | a finished trainer image + `/opt/venvs/vllm` (vLLM and its torch, built once in a stage on the base and copied with `COPY --link`), tagged `<tag>-captioning`. The build fails if a flag in the agent's vLLM allowlist is absent from the installed vLLM (`check_vllm_flags.py`) |
 | `Dockerfile.aitoolkit` | base + `ostris/ai-toolkit` at a pinned commit in `/opt/ai-toolkit` with the local patch series applied on top (`git am`; `patches/ai-toolkit/`), venv `/opt/venvs/aitoolkit` with upstream's own torch/flash-attn/NATTEN stack. The build fails if a patch does not apply |
 | `Dockerfile.ltx` | base + `Lightricks/LTX-2` at a pinned commit in `/opt/ltx-2` (uv workspace), venv `/opt/venvs/ltx` plus TensorBoard 2.21.0 (pinned, with an event write/read check) |
@@ -490,7 +490,7 @@ are distinguished in [POD-STATUS](../docs/POD-STATUS.md).
 
 ```
 /opt/python/cpython-3.12.14-…/      one managed interpreter, shared by every venv
-/opt/venvs/agent/                   podagent + concept-captioner; no torch       (freeze.txt = what landed)
+/opt/venvs/agent/                   podagent[pod]; no torch                      (freeze.txt = what landed)
 /opt/venvs/seedvr2/                 SeedVR2's small dependencies; symlinks share the trainer's PyTorch/CUDA
 /opt/seedvr2/                       numz/ComfyUI-SeedVR2_VideoUpscaler v2.5.23 checkout (its inference_cli.py)
 /opt/venvs/vllm/                    vllm 0.31.0+cu129, torch 2.13.0+cu129       (-captioning tags only; freeze.txt)
@@ -499,7 +499,7 @@ are distinguished in [POD-STATUS](../docs/POD-STATUS.md).
 /opt/venvs/musubi/                  musubi-tuner v0.3.4, torch 2.13.0+cu130     (musubi image; freeze.txt)
 /opt/ai-toolkit/  /opt/ltx-2/  /opt/musubi-tuner/  the trainers' checkouts (ltx-2 also holds the uv.lock the build resolved; ai-toolkit's git log lists the patch series on top of the pin)
 /opt/ai-toolkit-patches/            the patch series the aitoolkit image applied (record only)
-/opt/src/{concept-captioner,podagent}  the sources the agent venv was installed from (record only)
+/opt/src/podagent                   the sources the agent venv was installed from (record only)
 /opt/pod/scripts/*.py               pull_dataset.py, push_lora.py, launch_aitoolkit.py, launch_ltx.py, launch_musubi.py, generate_results.py, model_table.py
 /opt/pod/scripts/model-table.json    the model table (copied from app/Sources/ConceptStudio/Resources/Training/)
 /opt/pod/entrypoint.sh
@@ -509,7 +509,7 @@ are distinguished in [POD-STATUS](../docs/POD-STATUS.md).
 Separate venvs per workload so vLLM's and each trainer's torch never collide (POD-SPEC §6.1). The
 agent runs services by absolute path (`/opt/venvs/<name>/bin/…`), so no venv is on `PATH`. The
 build context is the repository root (`-f pod/images/Dockerfile.base .`) because the base image
-installs `concept-captioner` from `src/` and `podagent` from `pod/agent/`; the trainer images copy
+installs `podagent` from `pod/agent/` and copies `model-table.json` from `app/`; the trainer images copy
 nothing from the context except the aitoolkit image's patch series (`pod/images/patches/ai-toolkit/*.patch`).
 
 SeedVR2 reuses each trainer's PyTorch 2.13, torchvision, Triton and CUDA libraries through

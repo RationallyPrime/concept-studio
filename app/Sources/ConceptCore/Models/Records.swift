@@ -1,5 +1,4 @@
-// The response record, per-sample outcomes and the run summary. Python counterpart: the record
-// dict built by runner.py::_base_record, Outcome and RunSummary.
+// The response record, per-sample outcomes and the run summary.
 
 import Foundation
 
@@ -176,8 +175,8 @@ public struct RunSummary: Sendable {
         return counts
     }
 
-    /// {"counts", "elapsed_s", "sink", "samples": [{"id", "status", "notes"}]} as cli.py writes it.
-    /// Counts are keyed in first-seen order, like the Python dict; `elapsed_s` is rounded to one decimal.
+    /// JSON report with {"counts", "elapsed_s", "sink", "samples": [{"id", "status", "notes"}]}.
+    /// Counts are keyed in first-seen order; `elapsed_s` is rounded to one decimal.
     public var report: JSONValue {
         var counts = JSONObject()
         for outcome in outcomes {

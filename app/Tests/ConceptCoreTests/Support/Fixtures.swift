@@ -123,14 +123,20 @@ public enum Fixtures {
         ResolvedEndpoint(client: client, outputMode: outputMode, requested: requested, concurrency: concurrency)
     }
 
-    /// Path to the repository's examples/job.example.yaml, relative to this package.
+    /// Path to app/Examples/job.example.yaml, relative to this package.
     public static var exampleJobURL: URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Support
             .deletingLastPathComponent() // ConceptCoreTests
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // app
-            .deletingLastPathComponent() // repo
-            .appendingPathComponent("examples/job.example.yaml")
+            .appendingPathComponent("Examples/job.example.yaml")
+    }
+
+    /// Path to app/Examples/skill-example, relative to this package.
+    public static var exampleSkillURL: URL {
+        exampleJobURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("skill-example", isDirectory: true)
     }
 }

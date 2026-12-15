@@ -57,13 +57,17 @@ flowchart LR
 
 ## Development and verification
 
-- **Every change goes through CI:** the Swift build and tests with strict SwiftLint and
-  SwiftFormat; the Python reference package on Python 3.11 to 3.13, with Ruff and `ty` type
-  checks; and separate suites for the agent, its command-line client and the trainer
-  launchers. Tool versions are pinned with [mise](https://mise.jdx.dev), and Python
-  dependencies are locked with [uv](https://docs.astral.sh/uv/).
-- **The GPU side has a fake mode.** The agent runs locally with simulated GPUs, so the whole
-  control flow can be tested with no rental and no Docker.
+- **Every change goes through CI:** the `swift (app/)` job runs strict SwiftLint and SwiftFormat
+  ahead of the Swift build and tests (plus `PrevisCore` and release-script checks); the `pod`
+  matrix tests and lints `agent`, `podctl`, `trace` and `scripts` with Ruff, `ty` and pytest;
+  and the `render` workflow exercises the CPU render nodes, reference-asset media tests and
+  graph contract. Path filters route each pull request to the suites its changes can break,
+  while pushes to `main` run every job. Tool versions are pinned with
+  [mise](https://mise.jdx.dev), and each Python package (`pod/agent`, `pod/podctl`, `pod/trace`)
+  locks its dependencies with [uv](https://docs.astral.sh/uv/).
+- **The GPU side is tested offline without a rental.** Agent tests inject fake GPU inventories
+  and run local subprocesses from `pod/agent/tests/`, while `podctl` tests use an HTTP mock
+  transport, so the control flow can be checked with no live pod and no Docker.
 - **Screens can be rendered in tests.** An offscreen pass draws the screens in light and dark
   mode at their minimum and default window sizes. It is opt-in: CI and ordinary `swift test` skip
   it, and [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) runs it and
@@ -75,4 +79,3 @@ flowchart LR
   parallel from written briefs. Each change went through independent review and the CI gates
   before merging, and product decisions stayed with the owner. The briefs, reviews and
   walkthroughs are in [`docs/process`](../docs/process/).
-

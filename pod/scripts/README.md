@@ -55,12 +55,11 @@ file list:
   whose path contains it; otherwise all are used. Two images landing on the same name, or the
   same stem (`a.png` + `a.jpg`), is an error, as is a listed file that is missing or not an image.
 - **datasets** — anything else (parquet, arrow, a loading script): `datasets.load_dataset(repo,
-  split, revision)`. The sample id follows `concept_captioner.sources.hf._sample_id`
-  (`--id-column`, else `file_name`/`filename`/`image_id`/`id`/`name`, else the row index; the rule
-  is copied, not imported). Bytes are written untouched with their original suffix — from the
+  split, revision)`. The sample id uses `--id-column`, else `file_name`/`filename`/`image_id`/`id`/`name`,
+  else the row index. Bytes are written untouched with their original suffix — from the
   stored path, else sniffed from the bytes, else `.png`. The caption is `--caption-column` when the
   column exists and the value is non-empty; a `<caption-column>_response` column (what
-  `HFDatasetSink` writes) is saved as the `<stem>.json` response record.
+  `HubFolderSink` writes) is saved as the `<stem>.json` response record.
 
 Always written in DIR:
 
@@ -110,12 +109,12 @@ creation), then one commit (`create_commit`) of these files:
   (the first trigger) in the front matter, a table with base model, triggers, steps, rank/alpha,
   learning rate, resolution, caption profile (from `run.json`, else `profile:` in the dataset's
   `job.yaml`), dataset name (plus `repo_id @ sha` and counts from the dataset's `manifest.json`
-  when readable), the installed `concept-captioner` version, the weight paths, sample prompts.
+  when readable), the installed `podagent` version, the weight paths, sample prompts.
   It overwrites `<run>/README.md` and the repo's README on every push.
 
 Files other than the logs keep their run-relative paths in the repo
 (`output/<name>/<name>.safetensors`); the card lists them. On success the repo URL is printed last and `<run>/push.json` records `repo_id`,
-`url`, `commit`, `run_id`, `files`, `pushed_at`. Token from `HF_TOKEN`.
+`url`, `commit`, `run_id`, `files`, `podagent_version`, `pushed_at`. Token from `HF_TOKEN`.
 
 ## Incremental LoRA checkpoints
 

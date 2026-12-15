@@ -1,7 +1,7 @@
 // Captions for regularization images: ordinary pictures of the subject's class, drawn by the base model and
 // written in the project's caption format with no trigger anywhere. The captioner is given the skill, the
 // project's profile, the skill's regularization guidance and the class nouns; the job's concepts, triggers and
-// mappings never reach it. The Python package has no counterpart: only the app captions these images.
+// mappings never reach it.
 
 import Foundation
 

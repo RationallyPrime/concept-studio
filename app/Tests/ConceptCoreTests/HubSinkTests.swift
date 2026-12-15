@@ -9,9 +9,14 @@ import Testing
 
 @Suite("hub sink")
 struct HubFolderSinkTests {
-    @Test("hub origin: existing rows seed exists/record; finalize commits one metadata.jsonl")
+    @Test("hub origin: existing rows seed exists/record; finalize verifies privacy by default")
     func hubOriginFinalize() async throws {
-        let transport = Hub.commitTransport()
+        let transport = Hub.commitTransport { request in
+            switch Hub.route(request) {
+            case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
+            default: nil
+            }
+        }
         let sink = try HubFolderSink(client: Hub.client(transport), origin: .hub(Hub.origin(transport)))
         #expect(sink.repo.id == "ns/name", "the target defaults to the origin repo")
         #expect(try await sink.exists("a.png"))
@@ -31,7 +36,7 @@ struct HubFolderSinkTests {
         let summary = try await sink.finalize()
         #expect(summary == ["repo_id": .string("ns/name"), "rows": .int(2), "captions": .int(2), "pushed": .bool(true)])
         let requests = await transport.requests
-        #expect(requests.map(Hub.route) == [Hub.preuploadRoute, Hub.commitRoute])
+        #expect(requests.map(Hub.route) == ["GET /api/datasets/ns/name", Hub.preuploadRoute, Hub.commitRoute])
 
         let lines = try Hub.commitLines(#require(requests.last))
         #expect(lines.map(\.key) == ["header", "file"])
@@ -151,13 +156,39 @@ struct HubFolderSinkTests {
         #expect(await transport.requests.map(Hub.route) == ["POST /api/repos/create", "GET /api/datasets/ns/name"])
     }
 
-    @Test("private captions stay local when the existing origin is public")
-    func refusesPublicOrigin() async throws {
+    @Test("folder uploads default to private repositories and verify privacy when private is omitted")
+    func folderOriginDefaultsToPrivate() async throws {
+        let folder = try LocalFolderSource(directory: Fixtures.imagesFolder())
+        let transport = Hub.commitTransport { request in
+            switch Hub.route(request) {
+            case "POST /api/repos/create": HTTPResponse(status: 200)
+            case "GET /api/datasets/ns/name": try StubTransport.json(["private": true])
+            case Hub.treeRoute: try StubTransport.json([Hub.file(".gitattributes", size: 10, lfs: false)])
+            default: nil
+            }
+        }
+        let sink = try HubFolderSink(
+            client: Hub.client(transport), repo: RepoID(Hub.repo), origin: .folder(folder)
+        )
+        #expect(sink.isPrivate == nil)
+        let summary = try await sink.finalize()
+        #expect(summary["pushed"] == .bool(true))
+        let requests = await transport.requests
+        #expect(requests.map(Hub.route).prefix(3) == [
+            "POST /api/repos/create", "GET /api/datasets/ns/name", Hub.treeRoute,
+        ])
+        #expect(try StubTransport.body(of: requests[0])["private"] as? Bool == true)
+    }
+
+    @Test("private captions stay local when origin is public (explicit or default)", arguments: [nil, true])
+    func refusesPublicOrigin(isPrivate: Bool?) async throws {
         let transport = Hub.commitTransport { request in
             #expect(Hub.route(request) == "GET /api/datasets/ns/name")
             return try StubTransport.json(["private": false])
         }
-        let sink = try HubFolderSink(client: Hub.client(transport), origin: .hub(Hub.origin(transport)), private: true)
+        let sink = try HubFolderSink(
+            client: Hub.client(transport), origin: .hub(Hub.origin(transport)), private: isPrivate
+        )
         await #expect(throws: ConfigurationError.self) { try await sink.finalize() }
         #expect(await transport.requests.map(Hub.route) == ["GET /api/datasets/ns/name"])
     }

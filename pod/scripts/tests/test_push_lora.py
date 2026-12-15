@@ -202,7 +202,7 @@ def test_model_card_content(tmp_path: Path):
         weights=["output/nora7-h3-001/nora7-h3-001.safetensors"],
         samples=2,
         dataset=push.dataset_info(run),
-        version="0.2.0",
+        version="0.1.0",
     )
     head, _, body = card.partition("\n---\n")
     assert head.startswith("---\n")
@@ -212,6 +212,7 @@ def test_model_card_content(tmp_path: Path):
     assert 'datasets:\n  - "someone/faces"' in head
     assert body.startswith("\n# nora7-h3-001\n")
     for needle in (
+        "LoRA trained with [ConceptStudio](https://github.com/RationallyPrime/concept-studio) (podagent 0.1.0).",
         "| Base model | black-forest-labs/FLUX.1-dev |",
         "| Triggers | `NORA7`, `IVAN9` |",
         "| Steps | 2000 |",
@@ -221,7 +222,7 @@ def test_model_card_content(tmp_path: Path):
         "| Caption profile | h3-still |",
         "| Dataset | faces (someone/faces @ abc123def456) |",
         "| Images | 120 (118 captioned) |",
-        "| concept-captioner | 0.2.0 |",
+        "| Pod agent | 0.1.0 |",
         "- `output/nora7-h3-001/nora7-h3-001.safetensors` — LoRA weights",
         "- `samples/` — 2 sample images",
         "- NORA7 woman, studio portrait, soft key light",
@@ -262,10 +263,24 @@ def test_dataset_info_falls_back_to_job_yaml_profile(tmp_path: Path):
     assert push.dataset_info({}) == {"name": None, "manifest": None, "profile": None}
 
 
-def test_concept_captioner_version_never_raises(monkeypatch):
-    assert isinstance(push.concept_captioner_version(), str)
-    monkeypatch.setattr(push.metadata, "version", lambda name: "9.9.9")
-    assert push.concept_captioner_version() == "9.9.9"
+def test_podagent_version_resolves_without_retired_captioner_package(monkeypatch):
+    real_version = push.metadata.version
+    assert push.podagent_version() != "unknown"
+
+    def only_podagent(name: str) -> str:
+        if name == "podagent":
+            return "9.9.9"
+        raise push.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(push.metadata, "version", only_podagent)
+    assert push.podagent_version() == "9.9.9"
+
+    def missing(name: str) -> str:
+        raise push.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(push.metadata, "version", missing)
+    assert push.podagent_version() == "unknown"
+    monkeypatch.setattr(push.metadata, "version", real_version)
 
 
 # --- main() over the fake Hub --------------------------------------------------------------------
@@ -298,11 +313,14 @@ def test_main_pushes_newest_weight_card_and_samples(tmp_path: Path, capsys):
     assert message == "Upload LoRA nora7-h3-001 (push_lora.py)"
     card = (run_dir / "README.md").read_text(encoding="utf-8")
     assert "`NORA7`" in card and "black-forest-labs/FLUX.1-dev" in card
+    assert f"| Pod agent | {push.podagent_version()} |" in card
     assert "- `logs/` — the trainer log and TensorBoard event files" in card
     receipt = json.loads((run_dir / "push.json").read_text(encoding="utf-8"))
     assert receipt["commit"] == "deadbeef"
     assert receipt["url"] == "https://huggingface.co/someone/nora7-h3-lora"
     assert receipt["files"] == files
+    assert receipt["podagent_version"] == push.podagent_version()
+    assert receipt["podagent_version"] != "unknown"
     out = capsys.readouterr().out
     assert out.strip().endswith("https://huggingface.co/someone/nora7-h3-lora")
     assert "9 files" in out

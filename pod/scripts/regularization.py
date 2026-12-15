@@ -35,9 +35,9 @@ Generated sets
     4. the result must contain no trigger as an exact token, else the caption is skipped with one
        log line. A caption with no trigger is already class-only and is used unchanged.
 
-    Exact-token matching is ``concept_captioner.stages.exact_trigger_spans`` (NFC, case-sensitive,
-    no letter, mark, digit or ``_`` on either side), re-implemented here because the scripts run
-    under ``python -I`` without that package.
+    Exact-token matching follows ConceptCore's ``Triggers`` rules (NFC, case-sensitive,
+    no letter, mark, digit or ``_`` on either side), implemented directly here so the script
+    stays standalone under ``python -I``.
 
     With P distinct prompts and N images, prompt j gets floor(N/P) images and the first N mod P
     prompts one more; when N < P, N prompts evenly spaced through the list get one each. Image k

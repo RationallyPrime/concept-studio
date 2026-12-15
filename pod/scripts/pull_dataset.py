@@ -15,8 +15,8 @@ Two Hub conventions are recognised from the repo's file list (``HfApi.list_repo_
    sidecar in the repo when there is one). Name or stem collisions are an error. With several
    metadata files in different folders, ``--split`` picks the folder(s) whose path contains it.
 2. anything else (parquet, arrow, a loading script): ``datasets.load_dataset``. The sample id
-   follows concept-captioner's rules (``--id-column``, else ``file_name``/``filename``/
-   ``image_id``/``id``/``name``, else the row index); image bytes are written with their original
+   uses ``--id-column``, else ``file_name``/``filename``/
+   ``image_id``/``id``/``name``, else the row index; image bytes are written with their original
    suffix (sniffed from the bytes when the path has none; PNG when unknown); the caption is
    ``--caption-column`` when present and non-empty; a ``<caption-column>_response`` column is
    written as the ``<stem>.json`` response record.
@@ -105,7 +105,7 @@ def detect_convention(files: Iterable[str]) -> str:
 
 
 def _sample_id(row: dict[str, Any], index: int, id_column: str | None) -> str:
-    """Copied from ``concept_captioner.sources.hf._sample_id``; keep the two in step."""
+    """Resolve a row's sample ID from ``--id-column``, standard ID keys, or the row index."""
     if id_column and row.get(id_column) is not None:
         return str(row[id_column])
     for key in ID_KEYS:
