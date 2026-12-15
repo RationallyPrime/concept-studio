@@ -37,7 +37,7 @@ struct PromptTests {
         #expect(full.cameraLegs.first?.speed == .slow && small.cameraLegs.first?.speed == .fast)
     }
 
-    @Test func aShotWithoutNotesStillHasAllThreeSections() throws {
+    @Test func aShotWithoutNotesProducesStructuredFactsAndAssemblesThreeSections() async throws {
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.shots[0].notes = ShotNotes(description: "", sound: "", music: "")
         let facts = try ShotPromptCompiler.facts(
@@ -45,18 +45,25 @@ struct PromptTests {
             shotID: scene.shots[0].id,
             catalog: ContentCatalog.bundled()
         )
-        let prompt = ShotPromptCompiler.template(facts)
+        #expect(facts.renderModel == .h3)
+        #expect(facts.setting.isEmpty && facts.sound.isEmpty && facts.music.isEmpty)
+        #expect(facts.subjects.map(\.noun) == ["a man", "a woman"])
+        #expect(facts.subjects.first?.marks.map(\.gait) == [.walk, .walk, .stand])
+        let reply = """
+        {"integrated_multimodal_description": "[Shot 1] The man walks toward the woman and stops.",
+         "overall_soundscape": "Footsteps on the floor over quiet room tone.", "non_diegetic_music": "N/A"}
+        """
+        let prompt = try await ShotPromptCompiler.write(
+            facts,
+            endpoint: ResolvedEndpoint(client: FixedSections(reply: reply))
+        )
         #expect(prompt.sections.map(\.key) == [
             "integrated_multimodal_description",
             "overall_soundscape",
             "non_diegetic_music",
         ])
         #expect(prompt.sections.allSatisfy { !$0.text.isEmpty }, "\(prompt.sections)")
-        // H3 writes N/A when there is no music only the audience hears.
         #expect(prompt.sections.last?.text == "N/A")
-        // Catalog nouns arrive with their article ("a man"), and the template names each subject once.
-        #expect(prompt.sections[0].text.contains("The man walks, then stands."), "\(prompt.sections[0].text)")
-        #expect(!prompt.text.contains("The a ") && !prompt.text.contains(" an a "))
         #expect(prompt.text.hasPrefix("How the reference pictures align with the target video — Picture 1"))
     }
 
@@ -65,8 +72,7 @@ struct PromptTests {
         scene.lighting = .night
         let facts = try facts(scene), words = ShotPromptCompiler.words(for: .night)
         #expect(facts.lighting == words)
-        let sentence = words.prefix(1).uppercased() + words.dropFirst()
-        #expect(PromptTemplate.description(facts).contains("Picture 1. \(sentence). "))
+        #expect(try facts.modelFactsJSON().contains(words))
     }
 
     /// Blockout's notable subjects: whatever moves or carries a label, and every person, vehicle and animal.
@@ -79,31 +85,42 @@ struct PromptTests {
         ]
         let facts = try facts(scene)
         #expect(facts.subjects.map(\.noun).contains("a sedan car") && facts.props == ["a chair", "a wall"])
-        #expect(PromptTemplate.description(facts).contains("The scene also holds a chair and a wall."))
+        let json = try facts.modelFactsJSON()
+        #expect(json.contains("a sedan car") && json.contains("a chair") && json.contains("a wall"))
     }
 
-    @Test func subjectsThatShareANounAreToldApartByOrder() throws {
+    @Test func subjectsThatShareANounAreDisambiguatedInDialogueAndFacts() throws {
         var scene = try sampleScene()
         let index = try #require(scene.entities.firstIndex { $0.assetID == "person.woman" })
         scene.entities[index].assetID = "person.man"
-        let prose = try PromptTemplate.description(facts(scene))
-        #expect(prose.contains("The first man walks") && prose.contains("The second man walks"), "\(prose)")
+        scene.shots[0].dialogue = [
+            DialogueLine(id: "d1", speakerID: scene.entities[0].id, startFrame: 1, text: "First."),
+            DialogueLine(id: "d2", speakerID: scene.entities[index].id, startFrame: 6, text: "Second."),
+        ]
+        let facts = try facts(scene)
+        #expect(facts.subjects.filter { $0.noun == "a man" }.count == 2)
+        #expect(facts.dialogue?.map(\.speaker) == ["a man number 1", "a man number 2"])
     }
 
-    /// Entity names and labels are editor text: neither reaches the prompt or the facts the model reads.
-    @Test func namesAndLabelsStayOutOfThePrompt() throws {
+    /// Entity names and labels are editor text: neither reaches the facts the model reads.
+    @Test func namesAndLabelsStayOutOfThePromptFacts() throws {
         var scene = try sampleScene()
         scene.entities[0].name = "Ilvex"
         scene.entities[0].label = EntityLabel(text: "Hero", color: RGB(r: 1, g: 0, b: 0))
         let facts = try facts(scene)
-        let json = try #require(try String(bytes: JSONEncoder().encode(facts), encoding: .utf8))
-        let written = json + ShotPromptCompiler.template(facts).text
-        #expect(!written.contains("Ilvex") && !written.contains("Hero"))
+        let encoded = try #require(try String(bytes: JSONEncoder().encode(facts), encoding: .utf8))
+        let modelJSON = try facts.modelFactsJSON()
+        #expect(!encoded.contains("Ilvex") && !encoded.contains("Hero"))
+        #expect(!modelJSON.contains("Ilvex") && !modelJSON.contains("Hero"))
     }
 
     @Test func aStalePromptAndAnOverlongOneAreFlagged() throws {
         var scene = try sampleScene()
-        let prompt = try ShotPromptCompiler.template(facts(scene))
+        let prompt = try ShotPromptCompiler.assemble(
+            facts(scene),
+            sections: ["[Shot 1] The man walks toward the woman.", "Footsteps.", "N/A"],
+            writtenBy: "test-model"
+        )
         #expect(ShotPromptCompiler.problems(prompt, scene: scene) == [])
         scene.revision += 1
         #expect(ShotPromptCompiler.problems(prompt, scene: scene).map { $0.contains("revision 0") } == [true])
@@ -115,39 +132,31 @@ struct PromptTests {
 }
 
 extension PromptTests {
-    /// Aimed at a park bench, which Blockout would list as a prop, the camera's move is about the bench by name.
-    @Test func anAimedPropIsNamed() throws {
+    /// Aimed at a park bench, which Blockout would list as a prop, the bench becomes a camera subject in the facts.
+    @Test func anAimedPropBecomesACameraSubjectInFacts() throws {
         var scene = try sampleScene()
         scene.entities.append(PrevisEntity(
             id: "ent_bench", assetID: "prop.bench", name: "Bench",
             placement: Placement(position: Vec3(0, 0, -1), heading: 0, scale: 1)
         ))
         scene.shots[0].camera.trackIDs = ["ent_bench"]
-        var facts = try facts(scene)
+        let facts = try facts(scene)
         #expect(facts.subjects.map(\.entityID).contains("ent_bench") && !facts.props.contains("a park bench"))
-        facts.cameraLegs = [PromptFacts.CameraLeg(
-            fromFrame: 0, toFrame: 21, move: .orbitLeft, speed: .medium, amplitude: .medium, focalLength: [20, 20]
-        )]
-        let prose = PromptTemplate.description(facts)
-        #expect(prose.contains("arcs counter-clockwise around the park bench"), "\(prose)")
+        #expect(facts.cameraSubjects == ["ent_bench"])
+        #expect(try facts.modelFactsJSON().contains("a park bench"))
     }
 
-    /// The camera's moves are told about the subjects it aims at, by name, not about every subject in the scene.
-    @Test func theCameraIsAboutTheSubjectItAimsAt() throws {
+    /// The camera's tracked subjects and appearance details are serialized in the facts sent to the model.
+    @Test func theCameraTargetAndAppearanceAreCarriedInFacts() throws {
         var scene = try sampleScene()
         let man = scene.entities[0].id
         scene.shots[0].camera.trackIDs = [man]
-        var facts = try facts(scene)
+        scene.shots[0].notes.characters = [CharacterNote(entityID: man, appearance: "in a grey coat")]
+        let facts = try facts(scene)
         #expect(facts.cameraSubjects == [man])
-        facts.cameraLegs = [PromptFacts.CameraLeg(
-            fromFrame: 0, toFrame: 21, move: .orbitLeft, speed: .medium, amplitude: .medium, also: [.track],
-            focalLength: [20, 20]
-        )]
-        let prose = PromptTemplate.description(facts)
-        #expect(prose.contains("arcs counter-clockwise around the man while following it"), "\(prose)")
-        // Named as the subject sentences name him, appearance and all.
-        facts.subjects[0].appearance = "in a grey coat"
-        #expect(PromptTemplate.description(facts).contains("around the man (in a grey coat) while following it"))
+        #expect(facts.subjects.first { $0.entityID == man }?.appearance == "in a grey coat")
+        let json = try facts.modelFactsJSON()
+        #expect(json.contains("in a grey coat") && json.contains(man))
     }
 }
 

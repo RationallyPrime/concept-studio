@@ -239,7 +239,14 @@ struct ReferenceAssetCatalogTests {
         let facts = try ShotPromptCompiler.facts(
             scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled(), referenceMap: map
         )
-        let prompt = ShotPromptCompiler.template(facts)
+        let prompt = ShotPromptCompiler.assembleReference(facts, sections: [
+            ReferencePromptTemplate.subjectDefinitions(facts.references),
+            "[reference generation] <Subject 1> and <Subject 2> meet on <Picture 4>.",
+            ReferencePromptTemplate.retentionAnalysis(facts.references),
+            "<Subject 1> and <Subject 2> hold steady on the bridge shown in <Picture 4>.",
+            "Violet shouts, \"Hold steady!\" over howling wind and rain.",
+            "Low brass and pulsing strings swell beneath the storm.",
+        ], writtenBy: "test-model")
         #expect(prompt.sections.map(\.key) == [
             "subject_definitions", "summary", "retention_analysis",
             "detailed_description", "overall_soundscape", "non_diegetic_music",
@@ -279,7 +286,11 @@ struct ReferenceAssetCatalogTests {
         let plainFacts = try ShotPromptCompiler.facts(
             scene: plainScene, shotID: plainScene.shots[0].id, catalog: ContentCatalog.bundled()
         )
-        let plainPrompt = ShotPromptCompiler.template(plainFacts)
+        let plainPrompt = ShotPromptCompiler.assemble(
+            plainFacts,
+            sections: ["[Shot 1] The man walks toward the woman.", "Footsteps.", "N/A"],
+            writtenBy: "test-model"
+        )
         #expect(!ShotPromptCompiler.requiresRawPrompt(plainPrompt, facts: plainFacts))
         #expect(ShotPromptCompiler.problems(plainPrompt, scene: plainScene, referenceMap: nil) == [])
     }

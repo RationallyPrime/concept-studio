@@ -137,24 +137,10 @@ struct WrittenReferenceSections: Decodable, Sendable {
     }
 }
 
-/// Compiles structured 6-section H3 RefPack prompts (`allowRawPrompt = true`) offline or via an LLM endpoint.
+/// Deterministic RefPack schema bindings and LLM writer for 6-section H3 RefPack prompts (`allowRawPrompt = true`).
 enum ReferencePromptTemplate {
-    static func compile(_ facts: PromptFacts) -> ShotPrompt {
-        ShotPromptCompiler.assembleReference(
-            facts,
-            sections: [
-                subjectDefinitions(facts.references),
-                summary(facts),
-                retentionAnalysis(facts.references),
-                detailedDescription(facts),
-                soundscape(facts),
-                PromptTemplate.music(facts),
-            ],
-            writtenBy: "template"
-        )
-    }
-
     static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
+        let skill = try H3PromptSkill.instructions(hasReferences: true, isLongTake: false)
         let factsJSON = try facts.modelFactsJSON()
         let validTags = validNativeTags(in: facts.references)
         let stage = StructuredStage<WrittenReferenceSections>(
@@ -165,11 +151,17 @@ enum ReferencePromptTemplate {
         )
         let overhead = ShotPromptCompiler.referenceSectionKeys.map { $0.count + 4 }.reduce(0, +)
         let budget = max(1, ShotPromptCompiler.maximumCharacters - overhead - facts.dialogueText.count)
-        let instructions = """
-        Write a structured 6-section MiniMax H3 raw reference prompt (`subject_definitions`, `summary`, \
-        `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`).
+        let task = """
+        The task: write a structured 6-section MiniMax H3 raw reference prompt (`subject_definitions`, `summary`, \
+        `retention_analysis`, `detailed_description`, `overall_soundscape`, `non_diegetic_music`) from the shot's \
+        structured JSON facts (`cameraLegs` with `fromFrame`/`toFrame` spans and `focalLength` start/end mm, \
+        `cameraSubjects`, `sensor`, `cameraRig`, `shake`, `subjects` with `marks`/gaits/appearance, \
+        `props`, `lighting`, `setting`, `sound`, `music`, and `references`).
+        Use `fromFrame`/`toFrame` against `frameCount` to pace holds and moves naturally across the shot without \
+        writing raw frame numbers. \
         Bind every native tag in `facts.references` (`<Subject n>`, `<Picture n>`, `<Video n>`, `<Audio n>`) \
-        to its asset description in `subject_definitions`. Never invent tags outside `facts.references`. \
+        to its asset description in `subject_definitions`. Never invent tags outside `facts.references` and never \
+        emit role aliases (`<Character n>`, `<Outfit n>`, `<Location n>`, `<Item n>`, `<Motion n>`, `<Style n>`). \
         Let the references establish appearance. Keep explicit directions and changes from the shot facts. \
         Never invent visual details from an asset name or repeat the definitions in the action. \
         For `character` roles preserve face/hair/body; for `subject` roles (creatures/non-human) preserve \
@@ -177,7 +169,7 @@ enum ReferencePromptTemplate {
         Preserve dialogue and sound in `overall_soundscape` and soundtrack in `non_diegetic_music` (or `N/A`).
         """
         let run = try await stage.run(
-            instructions: instructions,
+            instructions: skill + "\n\n" + task,
             messages: [.user(
                 "Write the six sections for this shot, under \(budget) characters together. "
                     + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
@@ -202,7 +194,7 @@ enum ReferencePromptTemplate {
             let tags = joinTags(ref.tags)
             let supplies = ref.tags.count == 1 ? "supplies" : "supply"
             let defines = ref.tags.count == 1 ? "defines" : "define"
-            let detail = PromptTemplate.sentence(ref.description)
+            let detail = sentence(ref.description)
             let subjectTag = ref.subjectTag ?? "<Subject \(ref.roleID)>"
             switch ref.role {
             case .character:
@@ -277,74 +269,13 @@ enum ReferencePromptTemplate {
     }
 
     private static func summary(for references: [PromptFacts.Reference], setting: String) -> String {
-        if let line = PromptTemplate.sentence(setting) { return line }
+        if let line = sentence(setting) { return line }
         let subjects = references.compactMap(\.subjectTag)
         let locations = references.filter { $0.role == .location }.flatMap(\.tags)
-        let cast = subjects.isEmpty ? "" : " of \(PromptTemplate.list(subjects))"
+        let cast = subjects.isEmpty ? "" : " of \(list(subjects))"
         let place = locations.isEmpty ? "" : " in the location shown in \(joinTags(locations))"
         let fallback = cast.isEmpty && place.isEmpty ? " matching the attached references" : ""
         return "[reference generation] One continuous shot\(cast)\(place)\(fallback)."
-    }
-
-    private static func summary(_ facts: PromptFacts) -> String {
-        let scene = summary(for: facts.references, setting: facts.setting)
-        return scene + " " + PromptTemplate.camera(facts.cameraLegs, around: cameraTarget(facts))
-    }
-
-    private static func detailedDescription(_ facts: PromptFacts) -> String {
-        let subjectTagsByEntity = entitySubjectTags(in: facts.references)
-        let fallbackNames = PromptTemplate.references(facts.subjects)
-        var sentences: [String] = []
-        if let light = PromptTemplate.sentence(facts.lighting) {
-            sentences.append(light.prefix(1).uppercased() + light.dropFirst())
-        }
-        if let setting = PromptTemplate.sentence(facts.setting) {
-            sentences.append(setting)
-        }
-        for ref in facts.references where ref.role == .location {
-            sentences.append("The action takes place in the location shown in \(joinTags(ref.tags)).")
-        }
-        for ref in facts.references where ref.role == .outfit {
-            sentences.append(ShotPromptCompiler.outfitReference(tags: ref.tags))
-        }
-        for ref in facts.references where ref.role == .style {
-            sentences.append("Visual rendering matches the style of \(joinTags(ref.tags)).")
-        }
-        for ref in facts.references where ref.role == .motion || ref.role == .video {
-            sentences.append("Movement follows \(joinTags(ref.tags)).")
-        }
-        var mentionedSubjects: Set<String> = []
-        for (subject, fallback) in zip(facts.subjects, fallbackNames) {
-            let who = subjectTagsByEntity[subject.entityID] ?? fallback
-            if let tag = subjectTagsByEntity[subject.entityID] { mentionedSubjects.insert(tag) }
-            sentences.append("\(who) \(PromptTemplate.actions(subject.marks)).")
-        }
-        for ref in facts.references {
-            if let tag = ref.subjectTag, !mentionedSubjects.contains(tag) {
-                sentences.append("\(tag) is present in the frame.")
-            }
-        }
-        if !facts.props.isEmpty {
-            sentences
-                .append("The scene also holds \(PromptTemplate.list(facts.props.map { PromptTemplate.article($0) })).")
-        }
-        sentences.append(PromptTemplate.camera(facts.cameraLegs, around: cameraTarget(facts)))
-        if let shake = facts.shake {
-            sentences.append("The camera shakes \(shake == .strong ? "strongly" : "slightly").")
-        }
-        return sentences.joined(separator: " ")
-    }
-
-    private static func soundscape(_ facts: PromptFacts) -> String {
-        let audioTags = facts.references.filter { $0.role == .audio }.flatMap(\.tags)
-        if let sound = PromptTemplate.sentence(facts.sound) {
-            guard !audioTags.isEmpty, !audioTags.contains(where: { sound.contains($0) }) else { return sound }
-            return "\(sound) Match the audio reference in \(joinTags(audioTags))."
-        }
-        if !audioTags.isEmpty {
-            return "Follow the audio reference in \(joinTags(audioTags)) over quiet room tone."
-        }
-        return PromptTemplate.soundscape(facts)
     }
 
     static func entitySubjectTags(in references: [PromptFacts.Reference]) -> [EntityID: String] {
@@ -358,18 +289,7 @@ enum ReferencePromptTemplate {
         return result
     }
 
-    private static func cameraTarget(_ facts: PromptFacts) -> (name: String, plural: Bool) {
-        let tagsByEntity = entitySubjectTags(in: facts.references)
-        let fallback = zip(facts.subjects, PromptTemplate.references(facts.subjects).map { "the" + $0.dropFirst(3) })
-        let aimed = facts.cameraSubjects.compactMap { id -> String? in
-            if let tag = tagsByEntity[id] { return tag }
-            return fallback.first { $0.0.entityID == id }?.1
-        }
-        if !aimed.isEmpty { return (PromptTemplate.list(aimed), aimed.count > 1) }
-        return PromptTemplate.target(facts)
-    }
-
-    private static func validNativeTags(in references: [PromptFacts.Reference]) -> Set<String> {
+    static func validNativeTags(in references: [PromptFacts.Reference]) -> Set<String> {
         var tags: Set<String> = []
         for ref in references {
             if let subjectTag = ref.subjectTag { tags.insert(subjectTag) }
@@ -380,6 +300,21 @@ enum ReferencePromptTemplate {
 
     private static func joinTags(_ tags: [String]) -> String {
         tags.joined(separator: " and ")
+    }
+
+    private static func sentence(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return [".", "!", "?"].contains(where: trimmed.hasSuffix) ? trimmed : trimmed + "."
+    }
+
+    private static func list(_ items: [String]) -> String {
+        switch items.count {
+        case 0: ""
+        case 1: items[0]
+        case 2: "\(items[0]) and \(items[1])"
+        default: items.dropLast().joined(separator: ", ") + " and " + (items.last ?? "")
+        }
     }
 }
 
