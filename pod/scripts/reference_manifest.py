@@ -19,6 +19,9 @@ table = runpy.run_path(str(Path(__file__).with_name("model_table.py")))
 image_table = Path(__file__).with_name("model-table.json")
 H3 = table["row_by_id"](MODEL_FAMILY, table["load"](image_table if image_table.is_file() else None))
 BUDGET = H3["reference_assets"]
+MAX_NAME = BUDGET["max_name_characters"]
+MAX_TRIGGER = BUDGET["max_trigger_characters"]
+MAX_DESCRIPTION = BUDGET["max_description_characters"]
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
@@ -102,8 +105,8 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         raise ValueError("slug must not end with '.references'")
 
     name = raw.get("name")
-    if not isinstance(name, str) or not name.strip() or "\x00" in name or len(name) > 200:
-        raise ValueError("name must be a non-blank string up to 200 characters")
+    if not isinstance(name, str) or not name.strip() or "\x00" in name or len(name) > MAX_NAME:
+        raise ValueError(f"name must be a non-blank string up to {MAX_NAME} characters")
     name = name.strip()
 
     trigger = raw.get("trigger")
@@ -112,9 +115,11 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
             not isinstance(trigger, str)
             or not trigger.strip()
             or "\x00" in trigger
-            or len(trigger.strip()) > 128
+            or len(trigger.strip()) > MAX_TRIGGER
         ):
-            raise ValueError("trigger must be null or a non-blank string up to 128 characters")
+            raise ValueError(
+                f"trigger must be null or a non-blank string up to {MAX_TRIGGER} characters"
+            )
         trigger = trigger.strip()
 
     role = raw.get("role")
@@ -126,8 +131,12 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         raise ValueError(f"concept_type must be one of {', '.join(sorted(CONCEPT_TYPES))}")
 
     description = raw.get("description", "")
-    if not isinstance(description, str) or "\x00" in description or len(description) > 4000:
-        raise ValueError("description must be a string up to 4000 characters")
+    if (
+        not isinstance(description, str)
+        or "\x00" in description
+        or len(description) > MAX_DESCRIPTION
+    ):
+        raise ValueError(f"description must be a string up to {MAX_DESCRIPTION} characters")
 
     reference_megapixels = raw.get("reference_megapixels", BUDGET["reference_megapixels"])
     if not _is_number(reference_megapixels) or not 0.01 <= float(reference_megapixels) <= 8.0:

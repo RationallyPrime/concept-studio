@@ -185,7 +185,10 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
         ({"slug": "../escape"}, "slug"),
         ({"role": "unknown"}, "role"),
         ({"concept_type": "bogus"}, "concept_type"),
-        ({"description": "x" * 4001}, "description"),
+        ({"description": "e\u0301" * 2000 + "x"}, "description"),
+        ({"description": "embedded\x00null"}, "description"),
+        ({"name": "x" * 201}, "name"),
+        ({"trigger": "x" * 129}, "trigger"),
         ({"reference_megapixels": 0.001}, "reference_megapixels"),
         ({"video_frame_policy": "stretch"}, "video_frame_policy"),
         (
@@ -209,6 +212,14 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
 def test_validate_manifest_rejects_invalid_inputs(override: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         manifest_rules.validate_manifest(_base_manifest(**override))
+
+
+def test_reference_text_at_the_limits_keeps_every_code_point() -> None:
+    description = "e\u0301" * 2000
+    manifest = _base_manifest(name="x" * 200, trigger=" " + "y" * 128, description=description)
+    validated = manifest_rules.validate_manifest(manifest)
+    assert validated["description"] == description
+    assert validated["trigger"] == "y" * 128
 
 
 def test_cli_returns_exit_2_on_bad_manifest(tmp_path: Path) -> None:
