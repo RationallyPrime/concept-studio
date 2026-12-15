@@ -7,11 +7,11 @@ import Foundation
 /// with one template `PATCH`. The endpoint itself is created over GraphQL (`saveEndpoint`), the only API
 /// that attaches a cached Hugging Face model; REST v2 has no `modelReferences`.
 struct RunPodServerless {
-    /// The worker image the app was released with (measured 2026-12-11, app/docs/SERVERLESS-PLAN.md). A
+    /// The worker image the app was released with (app/docs/SERVERLESS-RENDER.md). A
     /// development build can name another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
     static let releasedWorkerImage: String? =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261211-fb561dd"
-            + "@sha256:cdd5c33e7dda7cbccfb40c0da30202b630d2b719f8b24ea832b92b6a33869a33"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261215-b39840a2f7"
+            + "@sha256:a59774692e5fceb6346583b7a2a46ad18e1c5463ddb8b11408005564a0b6fce7"
     static let name = "concept-studio-refpack"
     /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
