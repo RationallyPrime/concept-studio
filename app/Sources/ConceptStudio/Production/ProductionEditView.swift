@@ -296,7 +296,7 @@ private struct SceneEditView: View {
     }
 
     private func add(_ shot: ShotID) {
-        save { selection = $0.append(shotID: shot) }
+        save { selection = project.place(shot, in: scene, edit: &$0) }
     }
 
     private func repeatPlacement(_ id: UUID) {

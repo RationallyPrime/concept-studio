@@ -10,6 +10,20 @@ extension SceneEdit {
         return placement.placementID
     }
 
+    /// A shot's first placement takes its Blockout order and edit length. After that Edit owns both, so a shot that
+    /// is already placed goes in again at the end, at full length. `media` is the chosen take, if there is one.
+    mutating func place(_ shotID: ShotID, in scene: PrevisScene, media: TakeMedia?) -> UUID {
+        guard !placements.contains(where: { $0.shotID == shotID }),
+              let position = scene.shots.firstIndex(where: { $0.id == shotID }) else { return append(shotID: shotID) }
+        let earlier = Set(scene.shots[..<position].map(\.id))
+        let index = placements.lastIndex { earlier.contains($0.shotID) }.map { $0 + 1 } ?? 0
+        let placement = Placement(
+            placementID: UUID(), shotID: shotID, outFrameExclusive: scene.shots[position].editOutFrame(in: media)
+        )
+        placements.insert(placement, at: index)
+        return placement.placementID
+    }
+
     mutating func repeatPlacement(_ id: UUID) -> UUID? {
         guard let index = placements.firstIndex(where: { $0.placementID == id }) else { return nil }
         let source = placements[index]
@@ -36,6 +50,19 @@ extension SceneEdit {
         }
         placements[index].inFrame = first == 0 ? nil : first
         placements[index].outFrameExclusive = last + 1 == frameCount ? nil : last + 1
+    }
+}
+
+private extension Shot {
+    /// Where the Blockout edit length falls in the take's own frames, or in the plan's without a take. Nil when
+    /// nothing is cut. A take can have another frame rate or be shorter than the plan.
+    func editOutFrame(in media: TakeMedia?) -> Int? {
+        guard let length = editFrameCount, length > 0, length < frameCount else { return nil }
+        guard let media, let start = media.presentationTimes.first else { return length }
+        // Half a millisecond allows for times rounded by the movie file.
+        let end = start + Double(length) / Double(FrameGrid.fps) - 0.0005
+        let kept = max(1, media.presentationTimes.count { $0 < end })
+        return kept < media.frameCount ? kept : nil
     }
 }
 

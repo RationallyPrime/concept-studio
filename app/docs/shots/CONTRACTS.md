@@ -1190,7 +1190,8 @@ In scenes with two or more shots, **Play scene** starts at the first shot, switc
 and plays the edit once at 24 fps. At each cut the shot-local playhead starts at zero. At the end it
 stays on the last included frame. Playback and export use the same `PrevisCore.PrevisCutList`.
 Production's `ShotsMedia.SceneCut` resolves a different input, the in/out points and source media
-of rendered takes.
+of rendered takes. A shot's first placement in Edit takes its Blockout order and `editFrames`; from then on
+Edit owns both, and later Blockout changes leave the placement alone.
 
 `AnimaticExporter(catalog:).export(scene:burnIn:to:audioDirectory:progress:)` publishes `animatic.mp4` and
 `cut-list.json` together in a new folder. The JSON records `frameRate` and an ordered `cuts` array.
