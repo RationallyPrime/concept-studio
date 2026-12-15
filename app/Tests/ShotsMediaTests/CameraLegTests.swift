@@ -445,9 +445,7 @@ struct CameraLegTests {
             frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(0, 1.6, 3), focalLength: 20)]
         ))
         #expect(facts.cameraLegs.map(\.move) == [.push] && facts.cameraLegs.first?.also == [.zoomOut])
-        let prose = PromptTemplate.description(facts)
-        #expect(prose.contains("On a 35 mm lens, the camera pushes in"), "\(prose)")
-        #expect(prose.contains("while zooming out to a 20 mm lens"), "\(prose)")
+        #expect(facts.cameraLegs.first?.focalLength == [35, 20])
     }
 
     /// The moves come from the steady camera; the rig's noise shows only as shake.
@@ -459,13 +457,11 @@ struct CameraLegTests {
         scene.shots[0].camera.rigIntensity = 1
         let shaken = try facts(scene)
         #expect(shaken.shake == .strong && shaken.cameraLegs.map(\.move) == [.push])
-        #expect(PromptTemplate.description(shaken).contains("The camera shakes strongly."))
     }
 
     @Test func withoutCameraMarksTheShotHoldsOnA35mmLens() throws {
         let facts = try facts(shotScene(frames: 73, marks: []))
         #expect(facts.cameraLegs.map(\.move) == [.static] && facts.cameraLegs.first?.focalLength == [35, 35])
-        #expect(PromptTemplate.description(facts).contains("On a 35 mm lens, the camera holds a static shot."))
     }
 }
 

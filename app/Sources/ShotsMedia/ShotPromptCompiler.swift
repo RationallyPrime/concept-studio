@@ -100,6 +100,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var pictureTimes: [Double] // Picture 1 and Picture 2, in seconds
     public var middleGuides: [Int]
     public var sensor: Sensor
+    public var cameraRig: Rig?
     public var cameraLegs: [CameraLeg]
     public var cameraSubjects: [EntityID] // what the camera aims at or rides with; empty for a free camera
     public var shake: CameraShake?
@@ -111,6 +112,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var music: String
     public var references: [Reference]
     public var dialogue: [Dialogue]?
+    public var renderModel: ShotRenderModel
 
     public init(
         sceneRevision: Int,
@@ -120,6 +122,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         pictureTimes: [Double],
         middleGuides: [Int] = [],
         sensor: Sensor,
+        cameraRig: Rig? = nil,
         cameraLegs: [CameraLeg] = [],
         cameraSubjects: [EntityID] = [],
         shake: CameraShake? = nil,
@@ -130,7 +133,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         sound: String = "",
         music: String = "",
         references: [Reference] = [],
-        dialogue: [Dialogue] = []
+        dialogue: [Dialogue] = [],
+        renderModel: ShotRenderModel = .h3
     ) {
         self.sceneRevision = sceneRevision
         self.frameCount = frameCount
@@ -139,6 +143,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.pictureTimes = pictureTimes
         self.middleGuides = middleGuides
         self.sensor = sensor
+        self.cameraRig = cameraRig
         self.cameraLegs = cameraLegs
         self.cameraSubjects = cameraSubjects
         self.shake = shake
@@ -150,11 +155,13 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.music = music
         self.references = references
         self.dialogue = dialogue.isEmpty ? nil : dialogue
+        self.renderModel = renderModel
     }
 
     private enum CodingKeys: String, CodingKey {
-        case sceneRevision, frameCount, canvas, duration, pictureTimes, middleGuides, sensor
-        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music, references, dialogue
+        case sceneRevision, frameCount, canvas, duration, pictureTimes, middleGuides, sensor, cameraRig
+        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music
+        case references, dialogue, renderModel
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +173,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         pictureTimes = try c.decode([Double].self, forKey: .pictureTimes)
         middleGuides = try c.decodeIfPresent([Int].self, forKey: .middleGuides) ?? []
         sensor = try c.decode(Sensor.self, forKey: .sensor)
+        cameraRig = try c.decodeIfPresent(Rig.self, forKey: .cameraRig)
         cameraLegs = try c.decodeIfPresent([CameraLeg].self, forKey: .cameraLegs) ?? []
         cameraSubjects = try c.decodeIfPresent([EntityID].self, forKey: .cameraSubjects) ?? []
         shake = try c.decodeIfPresent(CameraShake.self, forKey: .shake)
@@ -177,6 +185,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
         dialogue = try c.decodeIfPresent([Dialogue].self, forKey: .dialogue)
         references = try c.decodeIfPresent([Reference].self, forKey: .references) ?? []
+        renderModel = try c.decodeIfPresent(ShotRenderModel.self, forKey: .renderModel) ?? .h3
     }
 }
 
@@ -242,19 +251,20 @@ public enum ShotPromptCompiler {
                 }
             ))
         }
-        let references = (referenceMap?.orderedForPrompt ?? []).map { group in
-            PromptFacts.Reference(
-                slug: group.slug,
-                name: group.name,
-                role: group.role,
-                roleID: group.roleID,
-                subjectID: group.subjectID,
-                subjectTag: group.subjectTag,
-                tags: group.tags,
-                description: group.description,
-                entityIDs: group.entityIDs
-            )
-        }
+        let references: [PromptFacts.Reference] = shot.model == .ltx25 ? [] : (referenceMap?.orderedForPrompt ?? [])
+            .map { group in
+                PromptFacts.Reference(
+                    slug: group.slug,
+                    name: group.name,
+                    role: group.role,
+                    roleID: group.roleID,
+                    subjectID: group.subjectID,
+                    subjectTag: group.subjectTag,
+                    tags: group.tags,
+                    description: group.description,
+                    entityIDs: group.entityIDs
+                )
+            }
         return PromptFacts(
             sceneRevision: scene.revision,
             frameCount: shot.frameCount,
@@ -263,6 +273,7 @@ public enum ShotPromptCompiler {
             pictureTimes: [0, shot.duration],
             middleGuides: shot.guideFrames,
             sensor: shot.camera.sensor,
+            cameraRig: shot.camera.rig,
             cameraLegs: camera.legs,
             cameraSubjects: camera.subjects,
             shake: camera.shake,
@@ -273,7 +284,8 @@ public enum ShotPromptCompiler {
             sound: shot.notes.sound,
             music: shot.notes.music,
             references: references,
-            dialogue: PromptFacts.Dialogue.lines(in: shot, subjects: subjects, references: references)
+            dialogue: PromptFacts.Dialogue.lines(in: shot, subjects: subjects, references: references),
+            renderModel: shot.model
         )
     }
 
@@ -363,25 +375,21 @@ public enum ShotPromptCompiler {
         return problems
     }
 
-    /// Deterministic and offline: writes 3-section FL2VA prompt, or 6-section structured H3 prompt when
-    /// RefPack references are attached.
-    public static func template(_ facts: PromptFacts) -> ShotPrompt {
-        guard facts.references.isEmpty else {
-            return ReferencePromptTemplate.compile(facts)
-        }
-        return assemble(facts, sections: [
-            PromptTemplate.description(facts), PromptTemplate.soundscape(facts), PromptTemplate.music(facts),
-        ], writtenBy: "template")
-    }
-
-    /// Asks the endpoint for the sections under the bundled `h3-shot-prompt` skill (or 6-section RefPack schema).
+    /// Asks the endpoint to write the prompt under model-specific instructions:
+    /// - MiniMax H3: Cockpit `h3-prompt-writing` skill + 3-section FL2VA or 6-section RefPack schema.
+    /// - LTX-2.5: continuous audiovisual prose with no H3 markers, field labels or reference tags.
     public static func write(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
+        if facts.renderModel == .ltx25 {
+            return try await writeLTX(facts, endpoint: endpoint)
+        }
         guard facts.references.isEmpty else {
             return try await ReferencePromptTemplate.write(facts, endpoint: endpoint)
         }
         guard let directory = Bundle.module.url(
             forResource: "h3-shot-prompt", withExtension: nil, subdirectory: "Resources/Skills"
         ) else { throw ShotsMediaError("The bundled h3-shot-prompt skill is missing from this build.") }
+        let skill = try H3PromptSkill.instructions(hasReferences: false, isLongTake: false)
+        let task = try Skills.load(directory).instructions()
         let factsJSON = try facts.modelFactsJSON()
         let stage = StructuredStage<WrittenSections>(
             name: "shot prompt", endpoint: endpoint, schemaName: WrittenSections.schemaName,
@@ -391,7 +399,7 @@ public enum ShotPromptCompiler {
         let budget = maximumCharacters - header(facts).count - sectionKeys.map { $0.count + 4 }.reduce(0, +)
         let dialogue = facts.dialogueText
         let run = try await stage.run(
-            instructions: Skills.load(directory).instructions(),
+            instructions: skill + "\n\n" + task,
             messages: [.user(
                 "Write the three sections for this shot, under \(max(1, budget - dialogue.count)) characters together. "
                     + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
@@ -400,6 +408,57 @@ public enum ShotPromptCompiler {
         )
         return assemble(facts, sections: run.output.texts, writtenBy: endpoint.requested)
     }
+
+    private static func writeLTX(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
+        let factsJSON = try facts.modelFactsJSON()
+        let stage = StructuredStage<WrittenLTXPrompt>(
+            name: "LTX-2.5 shot prompt",
+            endpoint: endpoint,
+            schemaName: WrittenLTXPrompt.schemaName,
+            schema: WrittenLTXPrompt.jsonSchema
+        )
+        let dialogue = facts.dialogueText
+        let budget = max(1, maximumCharacters - dialogue.count)
+        let run = try await stage.run(
+            instructions: ltxInstructions,
+            messages: [.user(
+                "Write one continuous LTX-2.5 audiovisual description for this shot, under \(budget) characters. "
+                    + facts.dialogueInstruction + "Its facts:\n\n" + factsJSON
+            )],
+            validate: { $0.problems }
+        )
+        let body = run.output.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ShotPrompt(
+            sections: [],
+            text: body + dialogue,
+            sceneRevision: facts.sceneRevision,
+            writtenBy: endpoint.requested
+        )
+    }
+
+    static let ltxInstructions = """
+    Write a single continuous audiovisual prompt for the LTX-2.5 video model from the shot's structured JSON facts.
+
+    Describe what is seen and heard in natural, concrete English prose in chronological order:
+    - Setting, lighting, and props from `setting`, `lighting`, and `props`.
+    - Subjects from `subjects` using their catalog noun and optional `appearance` (never invent editor names). \
+    Describe their continuous actions and transitions from `marks` (frame and gait).
+    - Natural camera movement and pacing from `cameraLegs` (`fromFrame`/`toFrame`, `move`, `speed`, `amplitude`, \
+    `also`, `focalLength` start/end mm including subtle lens shifts), `cameraSubjects`, `sensor`, `cameraRig`, \
+    and `shake`. Use `fromFrame`/`toFrame` against `frameCount` to pace early/mid/late moves and holds naturally \
+    without printing raw frame numbers.
+    - Ambient sound, action sounds from `sound`, and background music from `music` when specified.
+
+    Formatting rules for LTX-2.5:
+    - Return JSON with a single string field `"prompt"` containing one continuous paragraph.
+    - Do NOT write H3 shot markers such as `[Shot 1]` or `[Shot 2]`.
+    - Do NOT write H3 field labels such as `integrated_multimodal_description:`, `overall_soundscape:`, \
+    `non_diegetic_music:`, `subject_definitions:`, `summary:`, `retention_analysis:`, or `detailed_description:`.
+    - Do NOT write H3 keyframe alignment headers ("How the reference pictures align...").
+    - Do NOT write H3 reference tags (`<Subject n>`, `<Picture n>`, `<Video n>`, `<Audio n>`) or role aliases \
+    (`<Character n>`, `<Outfit n>`, `<Location n>`, `<Item n>`, `<Motion n>`, `<Style n>`, `<Picture N>`).
+    - Do not invent spoken dialogue; if the shot carries authored lines, the app appends them verbatim after your text.
+    """
 
     /// FL2VA's picture-alignment line, with Picture 2 at the last frame's time to two decimals.
     static func header(_ facts: PromptFacts) -> String {
@@ -425,171 +484,50 @@ public enum ShotPromptCompiler {
     }
 }
 
-/// The offline template's prose.
-enum PromptTemplate {
-    static func description(_ facts: PromptFacts) -> String {
-        var sentences = ["[Shot 1] The shot opens on the composition, subjects and places established by Picture 1."]
-        if let light = sentence(facts.lighting) { sentences.append(light.prefix(1).uppercased() + light.dropFirst()) }
-        if let setting = sentence(facts.setting) { sentences.append(setting) }
-        for (subject, who) in zip(facts.subjects, references(facts.subjects)) {
-            sentences.append("\(who) \(actions(subject.marks)).")
+/// The model's reply for single-paragraph LTX-2.5 prompts.
+struct WrittenLTXPrompt: Decodable, Sendable {
+    static let schemaName = "LTXShotPrompt"
+    static let jsonSchema: JSONValue = .object([
+        "type": .string("object"),
+        "title": .string(schemaName),
+        "properties": .object([
+            "prompt": .object([
+                "type": .string("string"),
+                "description": .string(
+                    "One continuous LTX-2.5 audiovisual description with no H3 markers, field labels or reference tags."
+                ),
+            ]),
+        ]),
+        "required": .array([.string("prompt")]),
+        "additionalProperties": .bool(false),
+    ])
+
+    var prompt: String
+
+    var problems: [String] {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return ["prompt is empty."] }
+        var issues: [String] = []
+        if trimmed.range(
+            of: #"<(Subject|Picture|Video|Audio)\s+\d+>"#,
+            options: [.regularExpression, .caseInsensitive]
+        ) != nil {
+            issues.append("Remove H3 reference tags (<Subject n>, <Picture n>, <Video n>, <Audio n>) for LTX-2.5.")
         }
-        if !facts.props.isEmpty {
-            sentences.append("The scene also holds \(list(facts.props.map { article($0) })).")
+        for alias in ShotPromptCompiler.aliasTags(in: trimmed) {
+            issues.append("Remove H3 reference alias \(alias); LTX-2.5 uses plain descriptions instead of tags.")
         }
-        sentences.append(camera(facts.cameraLegs, around: target(facts)))
-        if let shake = facts.shake {
-            sentences.append("The camera shakes \(shake == .strong ? "strongly" : "slightly").")
+        if trimmed.range(of: #"\[Shot\s+\d+\]"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            issues.append("Remove H3 [Shot N] markers; write one continuous LTX-2.5 description.")
         }
-        sentences.append("The shot ends settling into the poses, spacing and composition established by Picture 2.")
-        return sentences.joined(separator: " ")
-    }
-
-    static func soundscape(_ facts: PromptFacts) -> String {
-        if let sound = sentence(facts.sound) { return sound }
-        let moving: Set<Gait> = [.walk, .jog, .run]
-        let footsteps = facts.subjects.contains { $0.marks.contains { moving.contains($0.gait) } }
-        return footsteps ? "Footsteps on the floor over quiet room tone." : "Quiet room tone."
-    }
-
-    /// H3 writes `N/A` when there is no music only the audience hears.
-    static func music(_ facts: PromptFacts) -> String {
-        sentence(facts.music) ?? "N/A"
-    }
-
-    /// "The man (in a grey coat)" for each subject.
-    static func references(_ subjects: [PromptFacts.Subject]) -> [String] {
-        zip(subjects, names(subjects)).map { subject, name in
-            "The" + name.dropFirst(3)
-                + (subject.appearance.flatMap { sentence($0, ending: "") }.map { " (\($0))" } ?? "")
+        let h3Fields = #"(?m)^\s*(integrated_multimodal_description|overall_soundscape|non_diegetic_music|"#
+            + #"subject_definitions|summary|retention_analysis|detailed_description)\s*:"#
+        if trimmed.range(of: h3Fields, options: .regularExpression) != nil {
+            issues.append("Remove H3 field labels; write one continuous LTX-2.5 description.")
         }
-    }
-
-    /// "the man" for each subject. Where Blockout lists each noun once, the template narrates every subject, so
-    /// subjects that share both noun and appearance are told apart by order instead: "the first man".
-    private static func names(_ subjects: [PromptFacts.Subject]) -> [String] {
-        let keys = subjects.map { subject in
-            "\(bare(subject.noun).lowercased())\u{0}\(subject.appearance.flatMap { sentence($0, ending: "") } ?? "")"
+        if trimmed.hasPrefix("How the reference pictures align") {
+            issues.append("Remove the H3 picture alignment header for LTX-2.5.")
         }
-        var seen: [String: Int] = [:]
-        return zip(subjects, keys).map { subject, key in
-            seen[key, default: 0] += 1
-            let order = keys.filter { $0 == key }.count > 1 ? ordinal(seen[key, default: 1]) + " " : ""
-            return "the \(order)\(bare(subject.noun))"
-        }
-    }
-
-    /// Whom the camera's moves are about: the subjects it aims at or rides with, as the subject sentences name them,
-    /// or else all of them.
-    static func target(_ facts: PromptFacts) -> (name: String, plural: Bool) {
-        let named = zip(facts.subjects, references(facts.subjects).map { "the" + $0.dropFirst(3) })
-        let aimed = facts.cameraSubjects.compactMap { id in named.first { $0.0.entityID == id }?.1 }
-        if !aimed.isEmpty { return (list(aimed), aimed.count > 1) }
-        let count = facts.subjects.count
-        return (count == 0 ? "the scene" : count == 1 ? "the subject" : "the subjects", count > 1)
-    }
-
-    private static func ordinal(_ number: Int) -> String {
-        let words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"]
-        return number <= words.count ? words[number - 1] : "next"
-    }
-
-    static func actions(_ marks: [PromptFacts.Mark]) -> String {
-        let gaits = marks.sorted { $0.frame < $1.frame }.map(\.gait)
-            .reduce(into: [Gait]()) { result, gait in if result.last != gait { result.append(gait) } }
-        guard !gaits.isEmpty else { return "stays in place" }
-        let verbs: [Gait: String] = [
-            .stand: "stands", .walk: "walks", .jog: "jogs", .run: "runs", .sit: "sits", .lie: "lies down",
-            .crouch: "crouches", .gesture: "gestures", .fall: "falls",
-        ]
-        return gaits.compactMap { verbs[$0] }.joined(separator: ", then ")
-    }
-
-    /// One sentence in H3's camera vocabulary: motion type, then amplitude and speed when they aren't medium.
-    static func camera(_ legs: [PromptFacts.CameraLeg], around target: (name: String, plural: Bool)) -> String {
-        guard let first = legs.first else { return "The camera holds a static shot." }
-        let phrases = legs.map { leg -> String in
-            guard leg.move != .static else { return "holds a static shot" }
-            var phrase = verb(leg.move, around: target.name)
-            if leg.amplitude != .medium { phrase += " with \(leg.amplitude.rawValue) amplitude" }
-            if leg.speed != .medium { phrase += " at \(leg.speed.rawValue) speed" }
-            if [.zoomIn, .zoomOut].contains(leg.move), let end = leg.focalLength.last {
-                phrase += " to a \(millimetres(end)) lens"
-            }
-            let riding = leg.also.map { Self.riding($0, on: leg, around: target) }
-            return riding.isEmpty ? phrase : phrase + " while " + riding.joined(separator: " and ")
-        }
-        let opening = first.focalLength.first.map { "On a \(millimetres($0)) lens, the camera " } ?? "The camera "
-        return opening + phrases.joined(separator: ", then ") + "."
-    }
-
-    /// What happens during a move: following a travelling subject, a zoom to the leg's end lens, or a roll.
-    private static func riding(
-        _ extra: CameraMove,
-        on leg: PromptFacts.CameraLeg,
-        around target: (name: String, plural: Bool)
-    ) -> String {
-        switch extra {
-        // An orbit has already named whom it goes round.
-        case .track where [.orbitLeft, .orbitRight].contains(leg.move):
-            target.plural ? "following them" : "following it"
-        case .track: "following \(target.name)"
-        case .zoomIn, .zoomOut:
-            "zooming \(extra == .zoomIn ? "in" : "out")"
-                + (leg.focalLength.last.map { " to a \(millimetres($0)) lens" } ?? "")
-        case .rollClockwise: "rolling clockwise"
-        default: "rolling counter-clockwise"
-        }
-    }
-
-    private static func verb(_ move: CameraMove, around target: String) -> String {
-        switch move {
-        // Blockout's own words for its orbits: "a quarter circle counter-clockwise around the subject".
-        case .orbitLeft: "arcs counter-clockwise around \(target)"
-        case .orbitRight: "arcs clockwise around \(target)"
-        case .track: "follows \(target) in a tracking shot"
-        default: verbs[move] ?? "holds a static shot"
-        }
-    }
-
-    private static let verbs: [CameraMove: String] = [
-        .push: "pushes in", .pull: "pulls out", .truckLeft: "trucks left", .truckRight: "trucks right",
-        .craneUp: "pedestals up", .craneDown: "pedestals down", .panLeft: "pans left", .panRight: "pans right",
-        .tiltUp: "tilts up", .tiltDown: "tilts down", .zoomIn: "zooms in", .zoomOut: "zooms out",
-        .rollClockwise: "rolls clockwise", .rollCounterclockwise: "rolls counter-clockwise",
-    ]
-
-    private static func millimetres(_ value: Double) -> String {
-        "\(Int(value.rounded())) mm"
-    }
-
-    /// The user's text as one sentence, or nil when it is blank.
-    static func sentence(_ text: String, ending: String = ".") -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if ending.isEmpty { return trimmed.trimmingCharacters(in: CharacterSet(charactersIn: ".!?")) }
-        return [".", "!", "?"].contains(where: trimmed.hasSuffix) ? trimmed : trimmed + ending
-    }
-
-    /// Catalog nouns may already carry an article ("a man"); it is kept, never doubled.
-    static func article(_ noun: String) -> String {
-        guard bare(noun) == noun, let first = noun.lowercased().first else { return noun }
-        return ("aeiou".contains(first) ? "an " : "a ") + noun
-    }
-
-    private static func bare(_ noun: String) -> String {
-        for article in ["a ", "an ", "the "] where noun.lowercased().hasPrefix(article) {
-            return String(noun.dropFirst(article.count))
-        }
-        return noun
-    }
-
-    static func list(_ items: [String]) -> String {
-        switch items.count {
-        case 0: ""
-        case 1: items[0]
-        case 2: "\(items[0]) and \(items[1])"
-        default: items.dropLast().joined(separator: ", ") + " and " + (items.last ?? "")
-        }
+        return issues
     }
 }

@@ -87,6 +87,26 @@ struct PodImageAndTensorBoardTests {
         #expect(await downloader.requests.count == 1)
     }
 
+    @MainActor @Test
+    func serviceTransportKeepsItsPodCheckAfterRefusingRedirects() async throws {
+        let (preferences, suite) = try temporaryPreferences()
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let transport = UnreachableAgentTransport(agentAvailable: true)
+        let workspace = makeWorkspace(transport, preferences)
+        let pod = RentedPod(
+            id: "test", status: "RUNNING", cost: 2.69, gpu: .init(count: 1),
+            image: "docker.io/someone/pytorch:latest"
+        )
+        workspace.pod = pod
+        workspace.connectAgent(pod)
+        #expect(workspace.podImageRefused)
+
+        let refusing = workspace.serviceTransport(transport).refusingRedirects()
+        let request = try URLRequest(url: #require(URL(string: "https://pod.example/services")))
+        await #expect(throws: StudioError.self) { try await refusing.send(request) }
+        #expect(await transport.agentRequests.isEmpty)
+    }
+
     @Test
     func anUnreportedImageIsNotRefused() {
         #expect(!GPUWorkspace.refusesPodImage(nil))

@@ -19,15 +19,20 @@ extension CockpitComfyClientTests {
         plan.controls["35.soundscape"] = .string("Footsteps echo.")
         plan.controls["35.music"] = .string("Low strings.")
         plan.controls["15.notes"] = .string("Internal note")
-        let catalog = #"{"data":[{"id":"claude-haiku-5-5"}]}"#
         let reply = #"{"content":[{"type":"text","text":"{\"name\":\"Hallway Crossing\"}"}],"stop_reason":"end_turn"}"#
         let transport = RunNameTestTransport([
-            RunNameTestTransport.reply(catalog),
             RunNameTestTransport.reply(reply, status: outcome == "failed" ? 503 : 200),
         ], stallPOST: outcome == "timeout")
         defer { Task { await transport.releasePOST() } }
-        let keys = StaticKeyStore(outcome == "unavailable" ? [:] : [.anthropic: "key", .openai: "fallback-key"])
-        let namer = try transport.namer(keys: keys)
+        let defaults = IsolatedDefaults()
+        defer { defaults.remove() }
+        let secrets = MemorySecretStore(outcome == "unavailable" ? [:] : [
+            "anthropic": "key", "openai": "fallback-key", "openrouter": "router-key",
+        ])
+        let session = makeTestSession(preferences: defaults.defaults, secrets: secrets)
+        session.shotPromptProvider = "anthropic"
+        session.shotPromptModel = "prompt-claude"
+        let namer = transport.namer(session: session)
         let take = try await f.project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(), runNamer: namer
         ) { _ in throw CancellationError() }
@@ -48,9 +53,10 @@ extension CockpitComfyClientTests {
         if outcome == "typed" || outcome == "unavailable" {
             #expect(requests.isEmpty)
         } else {
-            // A failed call hands over to the next access: here the OpenAI key's model list is checked next.
-            #expect(requests.map(\.httpMethod) == (outcome == "failed" ? ["GET", "POST", "GET"] : ["GET", "POST"]))
-            let post = try JSONValue(parsing: #require(requests.first { $0.httpMethod == "POST" }?.httpBody))
+            // Single attempt on the selected Prompt provider: zero retries and zero shopping to other keys.
+            #expect(requests.map(\.httpMethod) == ["POST"])
+            #expect(requests.first?.url?.host() == "api.anthropic.com")
+            let post = try JSONValue(parsing: #require(requests.first?.httpBody))
             let messages = try #require(post.objectValue?["messages"]?.arrayValue)
             #expect(messages.count == 1)
             #expect(messages.first?.objectValue?["content"]?.arrayValue == [

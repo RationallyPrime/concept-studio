@@ -73,7 +73,7 @@ extension PreviewRenderTests {
     func captureFollowupScreens(
         session: StudioSession, output: URL, filter: Set<String>, captures: inout [[String: String]]
     ) async throws {
-        let workspace = GPUWorkspace(demoMode: true, preferences: session.preferences)
+        let workspace = makeIsolatedWorkspace(demoMode: true, preferences: session.preferences)
         workspace.chooseTrainingModel("black-forest-labs/FLUX.1-dev")
         let unsupported = try #require(ModelTable.shared.models.first { !$0.trainingTransforms.lossMask })
         if let image = session.project?.images.first(where: { $0.id == "studio.jpg" }) {

@@ -145,8 +145,7 @@ struct RunPodServerless {
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : H3VideoVariant.timeout) *
-                    1000)),
+            "executionTimeoutMs": .int(Int(executionLimit * 1000)),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
@@ -211,16 +210,25 @@ struct RunPodServerless {
 
     // MARK: Jobs
 
+    /// RunPod counts queueing AND execution against TTL. Include a minute for delivery.
+    var executionLimit: TimeInterval {
+        render == nil ? Self.executionTimeout : H3VideoVariant.timeout
+    }
+
+    var lifetime: TimeInterval {
+        15 * 60 + executionLimit + 60
+    }
+
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if render != nil {
-            if let graph = input["graph"]?.objectValue { try H3CockpitGraph.checkStockSampling(in: graph) }
-            body["policy"] = .object([
-                "executionTimeout": .int(Int(H3VideoVariant.timeout * 1000)), "ttl": .int(1_200_000),
-            ])
-            guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
-                throw StudioError.message("This take exceeds the queue request limit. Reduce the guide media.")
-            }
+        if render != nil, let graph = input["graph"]?.objectValue {
+            try H3CockpitGraph.checkStockSampling(in: graph)
+        }
+        body["policy"] = .object([
+            "executionTimeout": .int(Int(executionLimit * 1000)), "ttl": .int(Int(lifetime * 1000)),
+        ])
+        guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
+            throw StudioError.message("This job exceeds the queue request limit. Reduce the reference or guide media.")
         }
         return body
     }
@@ -229,14 +237,24 @@ struct RunPodServerless {
         let reply = try await call(
             invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: submission(input)
         )
-        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
-            throw StudioError.message("Runpod accepted the job but returned no ID.")
+        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue, !id.isEmpty else {
+            throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
         }
         return id
     }
 
-    func status(of job: String, on endpoint: Endpoint) async throws -> Job {
-        let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
+    func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {
+        let reply = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"),
+            accepting: expiry.map { $0 <= Date() } == true ? [404] : []
+        )
+        if reply.status == 404 {
+            return Job(
+                state: .failed,
+                output: nil,
+                error: "The job expired and RunPod no longer has it. Charges may apply."
+            )
+        }
         let root = try JSONValue(parsing: reply.body).objectValue
         let state = try JobState(response: root)
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
@@ -257,12 +275,12 @@ struct RunPodServerless {
         return (state, items)
     }
 
-    func cancel(_ job: String, on endpoint: Endpoint) async throws {
-        _ = try await call(
+    /// A missing job is not confirmation. Consult its status against the original submission expiry.
+    @discardableResult func cancel(_ job: String, on endpoint: Endpoint) async throws -> Bool {
+        try await call(
             invoke.appendingPathComponent("\(endpoint.endpointID)/cancel/\(job)"),
-            method: "POST",
-            accepting: [404]
-        )
+            method: "POST", accepting: [404]
+        ).status != 404
     }
 
     // MARK: Transport

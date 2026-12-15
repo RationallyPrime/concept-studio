@@ -56,10 +56,10 @@ struct StudioSessionTests {
         let preferences = try #require(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
         if let saved { preferences.set(saved, forKey: "podImage") }
-        let session = StudioSession(preferences: preferences)
+        let session = makeTestSession(preferences: preferences)
         let transport = ImageChoiceTransport()
         session.gpu = GPUWorkspace(
-            demoMode: false, transport: transport, preferences: preferences, saveAgentToken: { _, _ in }
+            demoMode: false, transport: transport, preferences: preferences, secrets: MemorySecretStore()
         )
         try session.gpu.configure(runpodKey: "fake", hubToken: "fake", imageName: saved ?? "")
         session.gpu.trainer = trainer
@@ -78,10 +78,10 @@ struct StudioSessionTests {
         let suite = "StudioSessionTests." + UUID().uuidString
         let preferences = try #require(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences)
+        let session = makeTestSession(preferences: preferences)
         let transport = ImageChoiceTransport()
         session.gpu = GPUWorkspace(
-            demoMode: false, transport: transport, preferences: preferences, saveAgentToken: { _, _ in }
+            demoMode: false, transport: transport, preferences: preferences, secrets: MemorySecretStore()
         )
         try session.gpu.configure(runpodKey: "fake", hubToken: "fake", imageName: "")
         session.gpu.trainer = "musubi"
@@ -120,7 +120,7 @@ struct StudioSessionTests {
     @Test func startupDiscoversTrainingGPUWithoutSavedMetadata() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs, secrets: MemorySecretStore(["runpod": "key"]))
+        let session = makeTestSession(preferences: prefs, secrets: MemorySecretStore(["runpod": "key"]))
         let transport = UnreachableAgentTransport(agentAvailable: true)
         await transport
             .list([#"{"id":"test","name":"ConceptStudio-training","status":"RUNNING","cost":1,"gpu":{"count":1}}"#])
@@ -263,11 +263,12 @@ struct StudioSessionTests {
         let demoDirectory = temporaryTestDirectory("crossed-demo-workspace")
         defer { try? FileManager.default.removeItem(at: demoDirectory) }
         let session = StudioSession(
-            preferences: preferences, secrets: MemorySecretStore(), demoDirectory: demoDirectory
+            preferences: preferences, secrets: MemorySecretStore(), demoDirectory: demoDirectory,
+            computeURL: temporaryTestDirectory().appendingPathComponent("compute.json")
         )
         let transport = ImageChoiceTransport()
         let realWorkspace = GPUWorkspace(
-            demoMode: false, transport: transport, preferences: preferences, saveAgentToken: { _, _ in }
+            demoMode: false, transport: transport, preferences: preferences, secrets: MemorySecretStore()
         )
         defer { Task { await realWorkspace.stopEverything() } }
         session.gpu = realWorkspace

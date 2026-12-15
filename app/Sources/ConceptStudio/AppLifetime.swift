@@ -8,16 +8,18 @@ struct StudioPrompt: Identifiable {
         let hasRunningPod: Bool
         let hourlyRate: Double?
         let spent: Double
-        let offerKeepRunning: Bool
+        var offerKeepRunning: Bool
         let purpose: StudioClosePurpose
         var podWatchdogProtects = false
         var keepsRunningWhenIdle = false
         var spendIncludesReserve = false
         var retainedStorage: String?
+        var serverlessNotice: String?
     }
 
     enum Kind {
         case discardCaptionDrafts(warning: String)
+        case checkRefPackStop(String)
         case stopWork(RunningWork)
         case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?, protection: String)
         /// Stop everything while a trained result has been neither pushed nor saved.
@@ -32,9 +34,10 @@ struct StudioPrompt: Identifiable {
 
     var title: String {
         switch kind {
+        case .checkRefPackStop: "Have you checked the RefPack job in RunPod?"
         case .discardCaptionDrafts: "Discard unsaved caption edits?"
         case let .stopWork(work):
-            work.hasRunningPod
+            work.serverlessNotice != nil ? "Stop serverless work before \(work.purpose.verb)?" : work.hasRunningPod
                 ? "Stop the cloud GPU before \(work.purpose.verb)?"
                 : "Cancel the current work before \(work.purpose.verb)?"
         case let .stopCockpitPod(purpose, _, _): "Stop H3 Lab before \(purpose.verb)?"
@@ -45,7 +48,7 @@ struct StudioPrompt: Identifiable {
 
     var message: String {
         switch kind {
-        case let .discardCaptionDrafts(warning): return warning
+        case let .checkRefPackStop(warning), let .discardCaptionDrafts(warning): return warning
         case let .stopWork(work): return Self.stopMessage(work)
         case let .stopCockpitPod(_, rate, protection):
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
@@ -65,6 +68,7 @@ struct StudioPrompt: Identifiable {
 
     var confirmTitle: String {
         switch kind {
+        case .checkRefPackStop: "I checked RunPod"
         case .discardCaptionDrafts: "Discard edits"
         case let .stopWork(work):
             work.hasRunningPod ? "Stop and \(work.purpose.shortVerb)" : "Cancel work and \(work.purpose.shortVerb)"
@@ -85,13 +89,14 @@ struct StudioPrompt: Identifiable {
     var confirmIsDefault: Bool {
         switch kind {
         case .stopWork, .stopCockpitPod, .stopWithPendingResult: true
-        case .discardCaptionDrafts, .raiseBudget: false
+        case .checkRefPackStop, .discardCaptionDrafts, .raiseBudget: false
         }
     }
 
     var alternateTitle: String? {
         switch kind {
-        case let .stopWork(work) where work.offerKeepRunning: "Keep the cloud GPU running"
+        case let .stopWork(work) where work.offerKeepRunning:
+            work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave and check RunPod"
         case .stopCockpitPod: "Keep H3 Lab running"
         case .stopWithPendingResult: "Stop anyway"
         default: nil
@@ -101,11 +106,12 @@ struct StudioPrompt: Identifiable {
     var cancelTitle: String {
         switch kind {
         case .discardCaptionDrafts: "Keep editing"
-        case .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
+        case .checkRefPackStop, .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
         }
     }
 
     private static func stopMessage(_ work: RunningWork) -> String {
+        if let notice = work.serverlessNotice, !work.hasRunningPod { return notice }
         guard work.hasRunningPod else {
             return "Completed captions are saved. Work still in progress will be cancelled first."
         }
@@ -134,6 +140,7 @@ struct StudioPrompt: Identifiable {
             }
         }
         if let storage = work.retainedStorage { text += "\n\n" + storage }
+        if let notice = work.serverlessNotice { text += "\n\n" + notice }
         return text
     }
 
@@ -181,6 +188,7 @@ struct H3CloseIdentity: Equatable {
 struct StudioWindowQuitApproval {
     let keptH3: H3CloseIdentity?
     var keptTrainingPodID: String?
+    var keptRenders: [UUID: String?] = [:]
     var automatic = false
 }
 
@@ -222,7 +230,7 @@ extension StudioSession {
     }
 
     func runningWork(for purpose: StudioClosePurpose) -> StudioPrompt.RunningWork {
-        StudioPrompt.RunningWork(
+        var work = StudioPrompt.RunningWork(
             hasRunningPod: gpu.hasRunningPod || compute.hasRecoveryWork,
             hourlyRate: compute.recoveryHourlyRate ?? gpu.pod.map(\.cost).flatMap { $0 > 0 ? $0 : nil },
             spent: gpu.elapsedCost,
@@ -233,6 +241,23 @@ extension StudioSession {
             keepsRunningWhenIdle: gpu.keepsRunningWhenIdle,
             spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
         )
+        if !demoMode, compute.hasServerlessWork {
+            let saved = compute.savedRendersForClose
+            work.offerKeepRunning = saved?.isEmpty == false && purpose != .closeProject && !work.hasRunningPod
+            if compute.buildingServerless {
+                work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
+                    + "This build cannot be collected after closing. RunPod may charge for processing."
+            } else if saved?.values.contains(nil) == true {
+                work.serverlessNotice = "No job ID. RunPod may still bill you. Check the queue before retrying. "
+                    + "Leaving keeps the submission record but cannot recover an unidentified result."
+            } else if saved != nil {
+                work.serverlessNotice = "RunPod may keep billing until the job stops. If you leave it rendering, "
+                    + "reopen Compute and check the job promptly. Results expire 30 minutes after completion."
+            } else {
+                work.serverlessNotice = "RunPod may still be billing. Check the job in the original account."
+            }
+        }
+        return work
     }
 
     /// Asks what to do with unsaved edits and running work. `nil` means keep the project open.
@@ -242,10 +267,15 @@ extension StudioSession {
         if let warning = captionDiscardWarning {
             guard await ask(.discardCaptionDrafts(warning: warning)) == .confirm else { return nil }
         }
+        if !demoMode, let warning = compute.unconfirmedBuildStop {
+            guard await ask(.checkRefPackStop(warning)) == .confirm, compute.unconfirmedBuildStop == warning
+            else { return nil }
+            compute.unconfirmedBuildStop = nil
+        }
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
         if gpu.hasRunningPod || compute
             .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT
-            .isBusy || openRouter.isBusy || gpu.isBusy {
+            .isBusy || openRouter.isBusy || gpu.isBusy || (!demoMode && compute.hasServerlessWork) {
             switch await ask(.stopWork(runningWork(for: purpose))) {
             case .confirm: break
             case .alternate: decision = .keepRunning
@@ -262,8 +292,7 @@ extension StudioSession {
             }
         }
         guard await confirmCockpitClose(purpose, onKeepingH3: onKeepingH3) else { return nil }
-        // Drafts are left alone: `closeProject()` clears them through `releaseProject()` only once the
-        // project really closes, so a stop that cannot be confirmed keeps them.
+        // Only releaseProject clears drafts, so an unconfirmed stop keeps them.
         return decision
     }
 
@@ -306,7 +335,9 @@ extension StudioSession {
     func consumeAutomaticWindowQuit() -> Bool {
         let approval = windowQuitApproval
         windowQuitApproval = nil
-        guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic else { return false }
+        guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic,
+              let current = compute.savedRendersForClose,
+              current.allSatisfy({ approval.keptRenders[$0.key] == $0.value }) else { return false }
         return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
             && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
     }
@@ -320,6 +351,10 @@ extension StudioSession {
             guard !compute.isStarting else {
                 errorMessage = "Wait for the rental request to finish, then stop it in Compute."
                 return false
+            }
+            if !demoMode, compute.hasServerlessWork {
+                await stopServerlessWork()
+                if compute.hasServerlessWork { return false }
             }
             await compute.stopRecoveryPods()
             guard !compute.hasRecoveryWork else {
@@ -336,6 +371,8 @@ extension StudioSession {
             await closeProject()
             return !gpu.hasRunningPod && !hasOpenFolder
         case .keepRunning:
+            compute.leaveServerlessRendering = true
+            defer { compute.leaveServerlessRendering = false }
             await leaveComputerRunning()
             return true
         }
@@ -542,8 +579,11 @@ struct WindowCloseGuard: NSViewRepresentable {
                 guard let decision = await session.decideClose(.closeWindow, onKeepingH3: { keptH3 = $0 })
                 else { return }
                 let keptTrainingPodID = decision == .keepRunning ? session.gpu.pod?.id : nil
-                guard await session.carryOut(decision) else { return }
-                closeApproval = StudioWindowQuitApproval(keptH3: keptH3, keptTrainingPodID: keptTrainingPodID)
+                let kept = decision == .keepRunning ? session.compute.savedRendersForClose : [:]
+                guard let kept, await session.carryOut(decision) else { return }
+                closeApproval = StudioWindowQuitApproval(
+                    keptH3: keptH3, keptTrainingPodID: keptTrainingPodID, keptRenders: kept
+                )
                 allowed = true
                 sender.performClose(nil)
             }

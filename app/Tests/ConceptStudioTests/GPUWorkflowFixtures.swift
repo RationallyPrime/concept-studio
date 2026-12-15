@@ -391,6 +391,30 @@ final class SleepCounter {
 /// rented for or trained without one.
 let ungatedModel = "Alpha-VLLM/Lumina-Image-2.0"
 
+/// A secret store that forwards to per-test closures; an empty save is a delete, as in the real stores.
+final class ClosureSecretStore: SecretStore, @unchecked Sendable {
+    let readHandler: (String) throws -> String?
+    let saveHandler: (String, String) throws -> Void
+    let deleteHandler: (String) throws -> Void
+
+    init(
+        read: @escaping (String) throws -> String?, save: @escaping (String, String) throws -> Void,
+        delete: @escaping (String) throws -> Void
+    ) {
+        readHandler = read
+        saveHandler = save
+        deleteHandler = delete
+    }
+
+    func read(_ account: String) throws -> String? {
+        try readHandler(account)
+    }
+
+    func save(_ value: String, account: String) throws {
+        if value.isEmpty { try deleteHandler(account) } else { try saveHandler(value, account) }
+    }
+}
+
 @MainActor
 func makeWorkspace(
     _ transport: any HTTPTransport, _ preferences: UserDefaults,
@@ -400,9 +424,9 @@ func makeWorkspace(
     deleteAgentToken: @escaping (String) throws -> Void = { _ in },
     billingDate: @escaping () -> Date = Date.init
 ) -> GPUWorkspace {
+    let secrets = ClosureSecretStore(read: readAgentToken, save: saveAgentToken, delete: deleteAgentToken)
     let workspace = GPUWorkspace(
-        demoMode: false, transport: transport, preferences: preferences, readAgentToken: readAgentToken,
-        saveAgentToken: saveAgentToken, deleteAgentToken: deleteAgentToken, downloader: downloader,
+        demoMode: false, transport: transport, preferences: preferences, secrets: secrets, downloader: downloader,
         uploader: RecordingUploader(), keepAwake: sleep.assertion, billingDate: billingDate
     )
     // These service fixtures test training lifecycle without a project captioner/class-image generation.
@@ -415,10 +439,16 @@ func temporaryPreferences() throws -> (UserDefaults, String) {
     return try (#require(UserDefaults(suiteName: suite)), suite)
 }
 
+/// Polls `condition` up to 300 times, 10 ms apart; a condition that never holds fails the calling test.
+/// The bound is a number of turns, not a wall-clock deadline: on a loaded machine the main actor can be
+/// held longer than any fixed time before the awaited work has had a single turn.
 @MainActor
-func waitUntil(_ condition: () -> Bool) async throws {
+func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
     for _ in 0 ..< 300 where !condition() {
         try await Task.sleep(for: .milliseconds(10))
+    }
+    if !condition() {
+        Issue.record("The condition did not become true in 300 polls.", sourceLocation: sourceLocation)
     }
 }
 

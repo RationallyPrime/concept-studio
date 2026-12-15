@@ -10,7 +10,9 @@ extension PreviewRenderTests {
         let session = StudioSession(
             preferences: prefs,
             secrets: MemorySecretStore(),
-            adapterLibrary: AdapterLibrary(fileURL: libraryURL)
+            adapterLibrary: AdapterLibrary(fileURL: libraryURL),
+            computeURL: libraryURL.deletingLastPathComponent()
+                .appendingPathComponent("compute-\(UUID().uuidString).json")
         )
         let gpu = Self.previewGPU(session)
         session.workspace = .compute

@@ -9,7 +9,7 @@ struct WalkthroughNavigationTests {
     @Test func finishedMessagesStayOnTheirProducingStep() {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.message = "Dataset advice ready."
         session.goForward()
         #expect(session.step == .concepts)
@@ -28,7 +28,7 @@ struct WalkthroughNavigationTests {
     @Test func activeProgressSurvivesNavigationButItsLateCompletionDoesNot() async throws {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         var release: CheckedContinuation<Void, Never>?
         session.perform("Requesting dataset advice…") {
             await withCheckedContinuation { release = $0 }
@@ -58,7 +58,7 @@ struct WalkthroughNavigationTests {
     @Test func settlingOneGateKeepsTheOtherOperationVisible() async throws {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         var releaseRun: CheckedContinuation<Void, Never>?
         var releaseEdit: CheckedContinuation<Void, Never>?
         session.perform("Writing captions…") {

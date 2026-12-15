@@ -9,7 +9,7 @@ struct ComputePresentationTests {
         let (defaults, suite) = try temporaryPreferences()
         defer { defaults.removePersistentDomain(forName: suite) }
         let now = Date(timeIntervalSince1970: 1000)
-        let session = StudioSession(preferences: defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults)
         session.gpu = makeWorkspace(GPUTransport(), defaults, billingDate: { now })
         let gpu = session.gpu
         let pod = RentedPod(id: "fixture", status: "RUNNING", cost: 2, gpu: .init(count: 1))
@@ -33,7 +33,7 @@ struct ComputePresentationTests {
     @Test func monitorForAnotherAdapterHasNoLiveCurveOrModel() throws {
         let (defaults, suite) = try temporaryPreferences()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults)
         let gpu = makeWorkspace(GPUTransport(), defaults)
         session.gpu = gpu
         let origin = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

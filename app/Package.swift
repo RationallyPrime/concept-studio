@@ -29,7 +29,8 @@ let package = Package(
             name: "ShotsMedia",
             dependencies: [.product(name: "PrevisCore", package: "PrevisCore"), "ConceptCore"],
             resources: [.copy("Resources"), .copy("../ConceptStudio/Resources/Training/model-table.json")],
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [.swiftLanguageMode(.v6)],
+            plugins: ["BundleH3PromptSkill"]
         ),
         .executableTarget(
             name: "ShotsExportTool",
@@ -55,6 +56,7 @@ let package = Package(
             plugins: ["BundleBetaDocuments"]
         ),
         .plugin(name: "BundleBetaDocuments", capability: .buildTool()),
+        .plugin(name: "BundleH3PromptSkill", capability: .buildTool()),
         .testTarget(
             name: "ConceptCoreTests",
             dependencies: ["ConceptCore"],

@@ -36,7 +36,7 @@ struct PublishingPolicyTests {
     @MainActor @Test func adultSwitchPersistsAndLocksPrivatePublishing() async throws {
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
-        let session = try StudioSession(preferences: temporaryPreferences().0, secrets: MemorySecretStore())
+        let session = try makeTestSession(preferences: temporaryPreferences().0)
         session.project = project
         session.privateDataset = false
         session.trainingOutputPrivate = false
@@ -103,7 +103,7 @@ struct PublishingPolicyTests {
     }
 
     @MainActor @Test func failedWorkClearsProgressAndReleasesGPUActivity() async throws {
-        let session = try StudioSession(preferences: temporaryPreferences().0, secrets: MemorySecretStore())
+        let session = try makeTestSession(preferences: temporaryPreferences().0)
         session.perform("Downloading dataset images and clips…") { throw StudioError.message("Connection dropped") }
         await session.task?.value
         #expect(session.message.isEmpty)

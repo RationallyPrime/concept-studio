@@ -1,4 +1,5 @@
 import AppKit
+@testable import ConceptStudio
 import CoreGraphics
 import Foundation
 import PrevisCore

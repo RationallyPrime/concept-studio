@@ -1488,9 +1488,8 @@ Blockout-shaped entry points.
 
 **Tests that render** are gated with
 `.enabled(if: ShotFrameRenderer.isAvailable && ProcessInfo.processInfo.environment["SHOTS_SKIP_RENDER"] == nil)`.
-- B1's PR must show in the CI log that render tests ran on the macOS runner. If RealityKit cannot render
-  there, Lane B sets `SHOTS_SKIP_RENDER: 1` on the swift job in `ci.yml` and records why. The tests still
-  run locally.
+- `SHOTS_SKIP_RENDER` is read by the render tests but `ci.yml` does not set it: the tests run
+  wherever a Metal device exists, and skip where none does or the variable is set.
 - CI kills `swift test` after 300 s, and the existing suite already uses about 150 s. So every render and
   export test uses `twoPersonWalk(small: true)` or another 22-frame, 320 × 576 shot, except IT1, which
   exports the full sample once.

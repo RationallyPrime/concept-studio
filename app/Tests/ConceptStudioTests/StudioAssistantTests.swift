@@ -53,7 +53,7 @@ struct StudioAssistantTests {
     @MainActor
     @Test func demoDraftBoundaryPrefillsEditorFields() async throws {
         let preferences = try #require(UserDefaults(suiteName: "StudioAssistantTests.\(UUID())"))
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.demoMode = true
         var fields = ConceptEditorFields(existing: nil, newTrigger: "NORA7")
         fields.intent = "Learn this person's face"

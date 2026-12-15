@@ -57,7 +57,7 @@ import PrevisCore
                 frames: (0 ..< evaluator.frameCount).map { evaluator.frame($0) },
                 folder: staging,
                 renderer: renderer,
-                promptFacts: shot.prompt != nil || !shot.dialogue.isEmpty ? ShotPromptCompiler.facts(
+                promptFacts: shot.prompt != nil ? ShotPromptCompiler.facts(
                     scene: scene, shotID: shotID, catalog: catalog, referenceMap: referenceMap
                 ) : nil,
                 audioDirectory: options.audioDirectory,

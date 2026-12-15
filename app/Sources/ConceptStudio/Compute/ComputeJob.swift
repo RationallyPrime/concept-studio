@@ -51,6 +51,16 @@ struct ComputeJob: Identifiable, Codable, Equatable {
     var startedAt: Date?
     var finishedAt: Date?
     var stopRequested: Bool?
+    var serverlessExpiry: Date?
+
+    var isServerlessRender: Bool {
+        kind == .render && request?.productionScene != nil && externalEndpoint?.host == "api.runpod.ai"
+    }
+
+    var canRequestHubStop: Bool {
+        isServerlessRender && state.occupiesGPU && remoteID?.isEmpty == false && stopRequested != true
+    }
+
     var operationTitle: String?
     var upstreamFinishID: UUID?
     var detail = ""
@@ -344,6 +354,15 @@ final class ComputeJobList {
             records = updated
         } else { try store(job) }
         if job.finishedAt != nil { ready() }
+    }
+
+    func beginServerlessSubmission(_ id: UUID, lifetime: TimeInterval) throws {
+        guard var job = records.first(where: { $0.id == id }), job.isServerlessRender, job.state == .preparing
+        else { throw CancellationError() }
+        job.state = .unknown
+        job.serverlessExpiry = Date().addingTimeInterval(lifetime)
+        job.detail = "Waiting for RunPod to acknowledge the take."
+        try store(job)
     }
 
     func confirmStopRequest(_ id: UUID) throws {
