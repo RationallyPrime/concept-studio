@@ -62,16 +62,13 @@ struct RefPackHubRow: View {
     }
 
     private func upload(_ approved: RefPackPublishing.Review) {
-        review = nil
-        publishing = true
-        Task {
+        // Session work, so closing the app asks first and cancels the upload before leaving.
+        publishing = session.perform("Uploading \(asset.name) to your private Hub repo…") {
             defer { publishing = false }
-            do {
-                publishedRepo = try await session.publishRefPacks([(asset, approved.files)], approved: approved)
-                    .last?.repo
-            } catch {
-                session.errorMessage = StudioSession.describe(error)
-            }
+            publishedRepo = try await session.publishRefPacks([(asset, approved.files)], approved: approved)
+                .last?.repo
+            session.message = "\(asset.name) is on the Hub."
         }
+        if publishing { review = nil }
     }
 }
