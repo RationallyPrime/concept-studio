@@ -25,6 +25,7 @@ LABEL org.opencontainers.image.title="concept-studio-refpack-serverless" \
 ARG RUNPOD_SDK_VERSION=2.4.1
 # This branch's scripts, so a worker built on a published trainer image runs the same build code.
 COPY pod/scripts/*.py /opt/pod/scripts/
+COPY app/Sources/ConceptStudio/Resources/Training/model-table.json /opt/pod/scripts/model-table.json
 RUN uv pip install --python /opt/venvs/aitoolkit/bin/python "runpod==${RUNPOD_SDK_VERSION}" \
  && /opt/venvs/aitoolkit/bin/python -c "import runpod, huggingface_hub; print('runpod', runpod.__version__, 'huggingface_hub', huggingface_hub.__version__)" \
  && /opt/venvs/aitoolkit/bin/python /opt/pod/scripts/refpack_serverless.py --check
