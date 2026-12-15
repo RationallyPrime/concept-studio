@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fakes import FakeBackend
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from podagent.app import create_app
 from podagent.catalog import CATALOG, parse_params
 from podagent.errors import InvalidParams, WatchdogTriggered
-from podagent.gpus import FakeBackend
 from podagent.settings import Paths, Settings
 from podagent.uploads import INSTALLING
 from podagent.watchdog import WatchdogConfigRequest, WatchdogOptions
@@ -284,6 +284,7 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     assert "hf_ephemeral_token" not in log_text
 
 
+@pytest.mark.usefixtures("simulated_services")
 def test_watchdog_triggered_rejects_start_with_409(settings: Settings) -> None:
     now = 100.0
     app = create_app(
@@ -309,6 +310,7 @@ def test_watchdog_triggered_rejects_start_with_409(settings: Settings) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("simulated_services")
 async def test_watchdog_cap_during_prepare_restores_reference_asset_stage(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

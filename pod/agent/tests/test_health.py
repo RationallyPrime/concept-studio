@@ -43,15 +43,6 @@ def test_settings_refuse_without_token() -> None:
         load_settings({"PODAGENT_TOKEN": "short"})
 
 
-def test_settings_fake_gpus() -> None:
-    settings = load_settings({"PODAGENT_TOKEN": "x" * 16, "PODAGENT_FAKE_GPUS": "3"})
-    assert settings.fake_gpus == 3 and settings.fake
-    settings = load_settings({"PODAGENT_TOKEN": "x" * 16})
-    assert settings.fake_gpus is None and not settings.fake
-    with pytest.raises(SettingsError):
-        load_settings({"PODAGENT_TOKEN": "x" * 16, "PODAGENT_FAKE_GPUS": "-1"})
-
-
 def test_settings_captures_runpod_api_key_without_repr_leak() -> None:
     secret = "rpa_startup_secret_12345"
     settings = load_settings({"PODAGENT_TOKEN": "x" * 16, "RUNPOD_API_KEY": secret})

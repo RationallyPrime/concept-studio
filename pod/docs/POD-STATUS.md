@@ -26,7 +26,7 @@ native app's completed workflows.
     immediately, wipes only the client key, and never leaks `pod_env`. Keys are never copied across
     awaits and are scrubbed from repr, logs, HTTP responses, telemetry, validation/stop errors,
     disk and child env.
-  - **Production `pod_id` binding & URL pinning:** Outside `PODAGENT_FAKE_GPUS`, key-bearing ops
+  - **Production `pod_id` binding & URL pinning:** Key-bearing ops
     bind strictly to `os.environ["RUNPOD_POD_ID"]` (`400 pod_id_mismatch` before mutating state),
     and production stop calls pin to RunPod REST v2
     `POST https://api.runpod.io/v2/pods/{pod_id}/action` (`{"action":"stop"}`, preserving disk,

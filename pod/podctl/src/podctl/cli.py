@@ -258,9 +258,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="clear any in-memory RunPod API key on the agent",
     )
     watchdog_arm.add_argument(
-        "--runpod-stop-url", default=None, help="override RunPod stop URL (fake mode or pinned URL)"
-    )
-    watchdog_arm.add_argument(
         "--reset-idle", action="store_true", help="reset accrued idle time on live update"
     )
     watchdog_sub.add_parser("disarm", help="DELETE /watchdog")
@@ -713,7 +710,6 @@ def _verify_secure_runpod_destination(
     url: str,
     *,
     pod_id: str | None,
-    stop_url: str | None,
     api_key: str,
 ) -> str:
     parsed = urlsplit(url)
@@ -739,11 +735,6 @@ def _verify_secure_runpod_destination(
     url_pod_id = match.group("pod_id")
     if pod_id is not None and pod_id != url_pod_id:
         raise UsageError(f"--pod-id {pod_id!r} does not match destination pod URL ({url_pod_id!r})")
-    expected_stop_url = f"{RUNPOD_API_BASE_URL}/pods/{url_pod_id}/action"
-    if stop_url is not None and stop_url != expected_stop_url:
-        raise UsageError(
-            "refusing to send RunPod API key with a non-official or mismatched --runpod-stop-url"
-        )
     with make_runpod_client(api_key) as runpod:
         response = runpod.get(f"/pods/{url_pod_id}")
     if response.status_code != 200:
@@ -820,15 +811,12 @@ def cmd_watchdog(client: AgentClient, args: argparse.Namespace) -> int:
         verified_pod_id = _verify_secure_runpod_destination(
             args.url,
             pod_id=args.pod_id,
-            stop_url=args.runpod_stop_url,
             api_key=key,
         )
         payload["pod_id"] = verified_pod_id
         payload["runpod_api_key"] = key
     elif args.clear_runpod_api_key:
         payload["runpod_api_key"] = None
-    if args.runpod_stop_url is not None:
-        payload["runpod_stop_url"] = args.runpod_stop_url
     emit(client.arm_watchdog(payload), raw=args.json)
     return EXIT_OK
 

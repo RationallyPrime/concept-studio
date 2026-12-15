@@ -1,6 +1,6 @@
-"""The HTTP API end to end (POD-SPEC §2) with ``TestClient`` in fake mode.
+"""The HTTP API end to end (POD-SPEC §2) with ``TestClient`` and test children.
 
-Every route and every error code of §2.2 through HTTP, over real ``podagent.fakeservice``
+Every route and every error code of §2.2 through HTTP, over real ``fakeservice``
 children: the bearer on every route (whatever the path, method or body), the one error
 envelope, service start/stop/logs, ``/gpus`` bookkeeping, the topology rule driven through
 ``/plan`` and the start calls it prescribes, secret redaction in every echo, the lifespan
@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 import pytest
 from conftest import AUTH, TOKEN, ClientFactory
+from fakes import FakeBackend
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -32,10 +33,10 @@ from podagent.__main__ import main as podagent_main
 from podagent.app import MAX_BODY_BYTES, MAX_STOP_TIMEOUT_S, create_app
 from podagent.catalog import CATALOG, SERVICE_NAMES
 from podagent.checkpoint_spool import checkpoint_queue
-from podagent.gpus import FakeBackend, InventoryUnavailable
+from podagent.gpus import InventoryUnavailable
 from podagent.settings import Settings
 
-pytestmark = pytest.mark.usefixtures("tensorboard_port")
+pytestmark = pytest.mark.usefixtures("tensorboard_port", "simulated_services")
 
 WAIT_S = 10.0
 POLL_S = 0.02
@@ -173,19 +174,6 @@ def expect_error(response: httpx.Response, status: int, code: str) -> dict[str, 
 
 # --- §2.1 authentication -----------------------------------------------------------------------
 
-# (method, path, json body): one request per route, with a body the route would accept.
-ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
-    ("GET", "/health", None),
-    ("GET", "/gpus", None),
-    ("POST", "/plan", {"caption": True, "train": True}),
-    ("GET", "/services", None),
-    ("GET", "/services/vllm", None),
-    ("POST", "/services/vllm/start", {"gpus": [0], "params": {"model": "org/fake-vl-model"}}),
-    ("POST", "/services/vllm/stop", {"timeout_s": 5}),
-    ("GET", "/services/vllm/logs", None),
-    ("GET", "/runs/nora7-h3-001/events", None),
-]
-
 BAD_HEADERS: dict[str, dict[str, str]] = {
     "missing": {},
     "wrong-token": {"Authorization": "Bearer wrong-token-000000"},
@@ -197,19 +185,20 @@ BAD_HEADERS: dict[str, dict[str, str]] = {
 }
 
 
-@pytest.mark.parametrize(("method", "path", "body"), ROUTES, ids=[r[1] for r in ROUTES])
 @pytest.mark.parametrize("headers", list(BAD_HEADERS.values()), ids=list(BAD_HEADERS))
-def test_every_route_requires_the_bearer(
-    anon_client: TestClient,
-    method: str,
-    path: str,
-    body: dict[str, Any] | None,
-    headers: dict[str, str],
-) -> None:
-    response = anon_client.request(method, path, json=body, headers=headers)
-    error = expect_error(response, 401, "unauthorized")
-    assert error["detail"] is None
-    assert TOKEN not in response.text
+def test_every_route_requires_the_bearer(anon_client: TestClient, headers: dict[str, str]) -> None:
+    # No public routes. TensorBoard alone accepts a session, covered by the handshake tests.
+    routes = anon_client.app.routes
+    assert routes
+    for route in routes:
+        path = route.url_path_for(route.name, **dict.fromkeys(route.param_convertors, "example"))
+        for method in route.methods:
+            response = anon_client.request(method, path, headers=headers)
+            assert response.status_code == 401, (method, path)
+            if method != "HEAD":
+                error = expect_error(response, 401, "unauthorized")
+                assert error["detail"] is None
+                assert TOKEN not in response.text
 
 
 def test_unauthenticated_start_changes_nothing(anon_client: TestClient) -> None:
@@ -769,8 +758,9 @@ def test_trainer_start_prepares_the_run_and_reports_run_id(
 
 
 def test_checkpoint_credential_refresh_is_run_bound_and_ephemeral(
-    client: TestClient, settings: Settings
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    monkeypatch.setattr("podagent.supervisor.CHECKPOINT_RUNTIME", tmp_path)
     name = "trainer-aitoolkit"
     route = f"/services/{name}/checkpoint-token"
     run_id = "nora7-h3-001"
@@ -977,7 +967,7 @@ def test_tensorboard_session_handshake(client: TestClient) -> None:
     for attribute in ("HttpOnly", "Path=/tensorboard", "SameSite=strict"):
         assert attribute in cookie
     assert f"Max-Age={TENSORBOARD_SESSION_TTL_S}" in cookie
-    assert "Secure" not in cookie  # fake mode over plain http
+    assert "Secure" in cookie and body["secure"] is True
 
     client.headers.pop("authorization")
     client.cookies.clear()
@@ -1274,8 +1264,9 @@ def test_stop_accepts_no_body_or_an_empty_one(client: TestClient) -> None:
         assert response.json()["state"] == "stopped" and response.json()["exit_code"] == 0
 
 
+@pytest.mark.usefixtures("stubborn_vllm")
 def test_stop_timeout_escalates_to_sigkill(client: TestClient) -> None:
-    state = start(client, "vllm", [0], vllm_params(extra_args=["--ignore-sigterm"]))
+    state = start(client, "vllm", [0], vllm_params())
     wait_for_log(state["log_path"], "sleeping until SIGTERM")
     t0 = time.monotonic()
     response = client.post("/services/vllm/stop", json={"timeout_s": 1})
@@ -1481,9 +1472,8 @@ def _clean_env() -> dict[str, str]:
         ({}, "PODAGENT_TOKEN"),
         ({"PODAGENT_TOKEN": ""}, "PODAGENT_TOKEN"),
         ({"PODAGENT_TOKEN": "short"}, "16 characters"),
-        ({"PODAGENT_TOKEN": TOKEN, "PODAGENT_FAKE_GPUS": "two"}, "PODAGENT_FAKE_GPUS"),
     ],
-    ids=["unset", "blank", "short", "bad-fake-gpus"],
+    ids=["unset", "blank", "short"],
 )
 def test_main_exits_2_without_a_usable_token(
     tmp_path: Path, env: dict[str, str], needle: str
@@ -1529,7 +1519,8 @@ def test_main_serves_the_configured_app(monkeypatch: pytest.MonkeyPatch, tmp_pat
     ((app, kwargs),) = calls
     assert isinstance(app, FastAPI)
     assert app.state.settings.token == TOKEN
-    assert app.state.backend.kind == "fake" and len(app.state.backend.list_gpus()) == 1
+    assert app.state.backend.kind == "nvidia-smi"
+    monkeypatch.setattr(app.state.backend, "list_gpus", FakeBackend(1).list_gpus)
     assert app.state.settings.paths.workspace == tmp_path / "ws"
     assert kwargs["host"] == "127.0.0.1" and kwargs["port"] == 18800
     assert (tmp_path / "ws" / "logs").is_dir()  # the workspace layout exists before serving

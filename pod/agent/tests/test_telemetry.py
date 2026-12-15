@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import AUTH, TOKEN
+from fakes import FakeBackend
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from logfire.testing import CaptureLogfire
@@ -14,7 +15,6 @@ from logfire.testing import CaptureLogfire
 from podagent import telemetry
 from podagent.app import create_app
 from podagent.catalog import CATALOG, parse_params
-from podagent.gpus import FakeBackend
 from podagent.settings import Settings, load_settings
 from podagent.supervisor import child_env
 from podagent.telemetry import Telemetry, load_telemetry
@@ -57,6 +57,7 @@ def test_only_vllm_gets_the_otlp_header_and_no_child_inherits_the_token(
     assert board.telemetry_args(traced.telemetry) == []
 
 
+@pytest.mark.usefixtures("simulated_services")
 def test_requests_are_traced_without_their_values_and_polling_is_not(
     settings: Settings, capfire: CaptureLogfire
 ) -> None:
@@ -148,6 +149,7 @@ def test_request_exceptions_propagate_without_exporting_their_content(
     assert any(span["attributes"].get("http.status_code") == 500 for span in spans)
 
 
+@pytest.mark.usefixtures("simulated_services")
 def test_service_lifecycle_lines_reach_logfire(settings: Settings, capfire: CaptureLogfire) -> None:
     app = create_app(settings, FakeBackend(2))
     telemetry.instrument(app)

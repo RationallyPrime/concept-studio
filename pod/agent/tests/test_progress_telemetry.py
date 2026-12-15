@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from podagent.gpus import FakeBackend, InventoryUnavailable
+from fakes import FakeBackend
+
+from podagent.gpus import InventoryUnavailable
 from podagent.progress_telemetry import ProgressReporter, read_progress
 from podagent.supervisor import ServiceState, Supervisor
 

@@ -6,7 +6,6 @@ Pure: no subprocess, no network. Fixture triggers are NORA7 / IVAN9.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +15,6 @@ from pydantic import ValidationError
 from podagent.catalog import (
     ANY,
     CATALOG,
-    FAKE_EXTRA_FLAGS,
     SERVICE_NAMES,
     TRAINER_SETTINGS,
     VLLM_EXTRA_FLAGS,
@@ -33,7 +31,6 @@ from podagent.catalog import (
     TensorboardParams,
     UpscaleMediaParams,
     VllmParams,
-    fake_argv,
     parse_params,
     validate,
 )
@@ -51,7 +48,7 @@ def paths(tmp_path: Path) -> Paths:
 
 @pytest.fixture
 def agent_settings(paths: Paths) -> Settings:
-    return Settings(token=TOKEN, paths=paths, fake_gpus=2)
+    return Settings(token=TOKEN, paths=paths)
 
 
 def run_config(paths: Paths, **overrides: Any) -> dict[str, Any]:
@@ -248,7 +245,7 @@ def test_vllm_secret_never_in_argv_and_redacted(paths: Paths) -> None:
         {"extra_args": ["--disable-mm-preprocessor-cache"]},
         {"extra_args": ["--max-seq-len-to-capture=8192"]},
         {"extra_args": ["--swap-space=4"]},
-        # fake-mode switches are unknown flags outside fake mode
+        # Test-only child behavior is never accepted as a vLLM flag.
         {"extra_args": ["--fail"]},
         {"extra_args": ["--ignore-sigterm"]},
         {"extra_args": ["--orphan"]},
@@ -318,23 +315,6 @@ def test_vllm_allowlist_never_overlaps_the_fixed_argv(paths: Paths) -> None:
     assert emitted.isdisjoint(VLLM_EXTRA_FLAGS)
     for flag in ("--api-key", "--trust-remote-code", "--allowed-local-media-path", "--host"):
         assert flag not in VLLM_EXTRA_FLAGS
-    assert FAKE_EXTRA_FLAGS.isdisjoint(VLLM_EXTRA_FLAGS)
-
-
-@pytest.mark.parametrize("switch", sorted(FAKE_EXTRA_FLAGS))
-def test_vllm_fake_switches_only_in_fake_mode(paths: Paths, switch: str) -> None:
-    raw = {"model": "org/model", "extra_args": [switch]}
-    params = parse_params("vllm", raw, paths, fake=True)
-    assert isinstance(params, VllmParams) and params.extra_args == [switch]
-    with pytest.raises(ValidationError) as exc:
-        parse_params("vllm", raw, paths)
-    assert errors_of(exc) == [("extra_args", 0)]
-    with pytest.raises(ValidationError):  # a value never passes, even in fake mode
-        parse_params(
-            "vllm", {"model": "org/model", "extra_args": [f"{switch}=1"]}, paths, fake=True
-        )
-    with pytest.raises(ValidationError):  # fake mode unlocks nothing else
-        parse_params("vllm", {"model": "org/model", "extra_args": ["--host=x"]}, paths, fake=True)
 
 
 @pytest.mark.parametrize("model", ["gpt2", "Qwen/Qwen3-VL-32B-Instruct", "org/model.v1-2_b"])
@@ -482,7 +462,7 @@ def test_fresh_hf_token_overrides_stale_environment_without_public_exposure(
     assert child_env(spec, [0], params, agent_settings)["HF_TOKEN"] == HF_SECRET
     assert params.public()["hf_token"] == "***"
     assert HF_SECRET not in json.dumps(params.public())
-    assert HF_SECRET not in " ".join(fake_argv(name, params))
+    assert HF_SECRET not in " ".join(spec.argv(params, [0], agent_settings.paths))
 
 
 def test_draw_config_excludes_transient_hf_token(paths: Paths) -> None:
@@ -964,33 +944,6 @@ def test_trainer_settings_are_refused_where_they_cannot_apply(paths: Paths) -> N
         parse_params("trainer-aitoolkit", {**qwen, "lr_scheduler": "cosine"}, paths)
     with pytest.raises(ValidationError, match="lr_warmup_steps: needs lr_scheduler"):
         parse_params("trainer-aitoolkit", run_config(paths, lr_warmup_steps=100), paths)
-
-
-# --- fake mode, parse_params, argv hygiene -------------------------------------------------------
-
-
-def test_fake_argv_strips_secrets(paths: Paths) -> None:
-    cfg = RunConfig.model_validate(run_config(paths, hf_token=HF_SECRET))
-    argv = fake_argv("trainer-ltx", cfg)
-    assert argv[:4] == [sys.executable, "-m", "podagent.fakeservice", "trainer-ltx"]
-    payload = json.loads(argv[4])
-    assert "hf_token" not in payload and payload["run_id"] == "nora7-h3-001"
-    vllm = fake_argv("vllm", VllmParams(model="org/model", api_key="custom-key-1234", port=8000))
-    assert json.loads(vllm[4]) == {
-        "model": "org/model",
-        "port": 8000,
-        "max_model_len": 16384,
-        "gpu_memory_utilization": 0.9,
-        "dtype": "auto",
-        "max_num_seqs": 16,
-        "served_model_name": None,
-        "extra_args": [],
-    }
-    # TensorBoard has no port param; the fake binds the catalog's port like the real one.
-    assert json.loads(fake_argv("tensorboard", TensorboardParams())[4]) == {
-        "logdir": None,
-        "port": 6006,
-    }
 
 
 def test_parse_params_runs_both_steps(paths: Paths) -> None:

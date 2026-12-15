@@ -1448,7 +1448,7 @@ def test_watchdog_arm_verifies_secure_cloud_and_sends_key(
             "https://pod-123-8800.proxy.runpod.net",
             ["--runpod-stop-url", "https://evil.example/stop"],
             httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
-            "mismatched --runpod-stop-url",
+            "unrecognized arguments: --runpod-stop-url",
         ),
     ],
 )

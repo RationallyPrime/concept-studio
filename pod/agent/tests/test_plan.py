@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import itertools
-from dataclasses import replace
 from typing import Any
 
 import pytest
+from fakes import FakeBackend
 from fastapi.testclient import TestClient
 
 from podagent.app import create_app
 from podagent.errors import BadRequest
-from podagent.gpus import FakeBackend
 from podagent.plan import CAPTION_SERVICE, MAX_GPUS, TRAIN_SERVICE, PlanRequest, plan
 from podagent.settings import Settings
 
@@ -52,7 +51,6 @@ def expected_json(count: int, caption: bool, train: bool) -> dict[str, Any]:
 
 def client_with_gpus(settings: Settings, count: int) -> TestClient:
     """An authenticated client over an app whose fake inventory has ``count`` GPUs."""
-    settings = replace(settings, fake_gpus=count)
     app = create_app(settings, FakeBackend(count))
     return TestClient(app, headers={"Authorization": f"Bearer {settings.token}"})
 
