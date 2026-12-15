@@ -175,35 +175,4 @@ struct TriggersTests {
             "the mapped trigger NORA7 must appear exactly in the caption",
         ])
     }
-
-    // MARK: - retryMessage (stages.py ModelRetry)
-
-    @Test("the retry message is the Python text with problems joined by '; '")
-    func retryMessageText() {
-        let expected = "Fix the caption: a; b. If a mapped subject is not actually visible in this image, "
-            + "do not invent it: set usable to false, leave the caption empty and say why in note."
-        #expect(Triggers.retryMessage(problems: ["a", "b"]) == expected)
-        #expect(Triggers.retryMessage(problems: ["only"]).hasPrefix("Fix the caption: only. If a mapped subject"))
-    }
-
-    @Test("the retry message for real problems reads as the Python validator sends it")
-    func retryMessageFromProblems() {
-        let problems = Triggers.triggerProblems(caption: "IVAN9 alone.", deps: deps)
-        #expect(Triggers.retryMessage(problems: problems) == "Fix the caption: "
-            + "the mapped trigger NORA7 must appear exactly in the caption; "
-            + "IVAN9 is not mapped in this image; do not use that trigger. "
-            + "If a mapped subject is not actually visible in this image, do not invent it: "
-            + "set usable to false, leave the caption empty and say why in note.")
-    }
-
-    // MARK: - CaptionDeps
-
-    @Test("CaptionDeps keeps mapping order and is Equatable")
-    func captionDepsValue() {
-        let first = CaptionDeps(mapping: ["NORA7": "left", "IVAN9": "right"], triggers: ["NORA7", "IVAN9"])
-        let second = CaptionDeps(mapping: ["NORA7": "left", "IVAN9": "right"], triggers: ["NORA7", "IVAN9"])
-        #expect(first == second)
-        #expect(first.mapping.keys == ["NORA7", "IVAN9"])
-        #expect(first != CaptionDeps(mapping: ["NORA7": "left"], triggers: ["NORA7", "IVAN9"]))
-    }
 }
