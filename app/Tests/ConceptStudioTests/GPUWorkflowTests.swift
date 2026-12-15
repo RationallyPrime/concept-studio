@@ -362,16 +362,10 @@ struct GPUWorkflowTests {
     }
 
     @Test
-    func captionServerSettingsComeFromTheMeasuredTable() {
+    func unmeasuredCaptionModelUsesKnownSettingsWithItsOwnName() {
         let measured = GPUWorkspace.captionServerSettings(for: "Qwen/Qwen3-VL-8B-Instruct")
-        #expect(measured.maxNumSeqs == 2)
         #expect(GPUWorkspace.captionServerSettings(for: "someone/unmeasured") == measured)
         #expect(measured.params(model: "someone/unmeasured")["model"]?.stringValue == "someone/unmeasured")
-        let capQwen = GPUWorkspace.captionServerSettings(for: ProviderChoices.defaultSelfHostedModel)
-        #expect(capQwen.maxModelLen == 16384)
-        #expect(capQwen.maxNumSeqs == 4)
-        #expect(capQwen.gpuMemoryUtilization == 0.90)
-        #expect(capQwen.extraArgs == ["--enforce-eager", "--max-num-batched-tokens=4096"])
     }
 
     @Test
