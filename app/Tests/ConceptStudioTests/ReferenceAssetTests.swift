@@ -231,17 +231,17 @@ struct ReferenceAssetTests {
         let escapedAsset = BuiltReferenceAsset(
             buildID: "b1", slug: "violet", trigger: "VIOLET",
             relativeDirectory: ".conceptstudio/reference-assets/violet/b1",
-            receipt: ConceptStudio.ReferenceAssetReceipt(
+            receipt: ReferenceAssetReceipt(
                 slug: "violet", name: "Violet", role: .character, conceptType: "identity",
                 artifacts: [
-                    ReferenceAssetArtifact(kind: "refpack_visual", path: "refpack/violet.safetensors"),
-                    ReferenceAssetArtifact(kind: "refpack_audio", path: "../../../../outside/secret.safetensors"),
+                    ReferenceAssetArtifact(kind: .refpackVisual, path: "refpack/violet.safetensors"),
+                    ReferenceAssetArtifact(kind: .refpackAudio, path: "../../../../outside/secret.safetensors"),
                 ]
             ),
             createdAt: Date()
         )
-        #expect(escapedAsset.artifactURL(kind: "refpack_visual", in: projectDir) == nil)
-        #expect(escapedAsset.artifactURL(kind: "refpack_audio", in: projectDir) == nil)
+        #expect(escapedAsset.artifactURL(kind: .refpackVisual, in: projectDir) == nil)
+        #expect(escapedAsset.artifactURL(kind: .refpackAudio, in: projectDir) == nil)
         #expect(!escapedAsset.hasAvailableRefPack(in: projectDir))
         let badReq = ReferenceAssetBuildRequest(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", config: ConceptReferenceConfig(role: .audio),
@@ -301,7 +301,7 @@ extension ReferenceAssetTests {
            "tokens":320,"size_bytes":98765,
            "sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
         """.utf8)
-        let receipt = try JSONDecoder().decode(ConceptStudio.ReferenceAssetReceipt.self, from: receiptJSON)
+        let receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: receiptJSON)
         #expect(receipt.slug == "violet-sorrengail" && receipt.artifacts.count == 2)
         #expect(receipt.artifacts[0].sizeBytes == 123_456 && receipt.artifacts[1].entryKinds == [.audio])
     }
@@ -489,11 +489,11 @@ extension ReferenceAssetTests {
         let image = try #require(project.images.first)
         let audioURL = project.directory.appendingPathComponent("voice.wav")
         try Data("wav".utf8).write(to: audioURL)
-        let receipt = ConceptStudio.ReferenceAssetReceipt(
+        let receipt = ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289, audioTokens: 160,
+            visualTokensRefPack: 289, audioTokens: 160,
             artifacts: [ReferenceAssetArtifact(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
+                kind: ReferenceAssetArtifact.Kind.refpackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],
                 tokens: 289, sizeBytes: 7, sha256: sha256(Data("refpack".utf8))
             )],

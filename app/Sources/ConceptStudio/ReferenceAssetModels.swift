@@ -78,14 +78,7 @@ extension ReferenceAssetRole {
     }
 }
 
-enum RefPackVideoFramePolicy: String, Codable, CaseIterable, Identifiable, Sendable {
-    case padFinalFrame = "pad final frame"
-    case trimTail = "trim tail"
-
-    var id: String {
-        rawValue
-    }
-
+extension RefPackVideoFramePolicy {
     var title: String {
         switch self {
         case .padFinalFrame: "Pad final frame to 17k+5"
@@ -242,7 +235,7 @@ struct BuiltReferenceAsset: Codable, Equatable, Identifiable, Sendable {
         ReferenceAssetPaths.confinedURL(relativePath: relativeDirectory, in: projectDirectory)
     }
 
-    func artifactURL(kind: String, in projectDirectory: URL) -> URL? {
+    func artifactURL(kind: ReferenceAssetArtifact.Kind, in projectDirectory: URL) -> URL? {
         guard let directory = directoryURL(in: projectDirectory),
               let artifact = receipt.artifacts.first(where: { $0.kind == kind }) else { return nil }
         return ReferenceAssetPaths.confinedURL(relativePath: artifact.path, in: directory)
@@ -254,8 +247,8 @@ struct BuiltReferenceAsset: Codable, Equatable, Identifiable, Sendable {
     }
 
     func hasAvailableRefPack(in projectDirectory: URL) -> Bool {
-        artifactURL(kind: ReferenceAssetArtifact.kindRefPackVisual, in: projectDirectory) != nil
-            || artifactURL(kind: ReferenceAssetArtifact.kindRefPackAudio, in: projectDirectory) != nil
+        artifactURL(kind: ReferenceAssetArtifact.Kind.refpackVisual, in: projectDirectory) != nil
+            || artifactURL(kind: ReferenceAssetArtifact.Kind.refpackAudio, in: projectDirectory) != nil
     }
 }
 

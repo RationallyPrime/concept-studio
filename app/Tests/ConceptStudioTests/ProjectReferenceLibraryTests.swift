@@ -273,7 +273,7 @@ struct ProjectReferenceLibraryTests {
                 .init(filename: "clip.mp4", kind: .video),
             ],
             artifacts: [
-                .init(kind: "refpack_visual", path: "pack.safetensors", entryKinds: [.video]),
+                .init(kind: .refpackVisual, path: "pack.safetensors", entryKinds: [.video]),
             ]
         )
         let receiptURL = build.buildDirectory.appendingPathComponent("receipt.json")
@@ -288,7 +288,10 @@ struct ProjectReferenceLibraryTests {
         var portable = lowLevel
         portable.videoFramePolicy = .padFinalFrame
         try JSONEncoder().encode(portable).write(to: receiptURL)
-        let recovered = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
+        let refreshed = try #require(ProjectReferenceLibrary.records(in: directory).first)
+        let recovered = ReferenceSourceRestoration(
+            entry: ReferenceLibraryEntry(asset: refreshed, in: directory), owner: nil, conceptConfig: nil
+        )
         #expect(recovered.config.videoFramePolicy == .padFinalFrame)
         #expect(recovered.missingSettings.isEmpty)
     }
@@ -416,9 +419,9 @@ private extension ProjectReferenceLibraryTests {
     ) throws -> BuiltReferenceAsset {
         let initial = try writeBuild(in: directory, id: "concept-build", date: "2026-01-01T00:00:00Z")
         let artifact = Data("fixture".utf8)
-        let artifacts: [ConceptStudio.ReferenceAssetArtifact] = [
+        let artifacts: [ReferenceAssetArtifact] = [
             .init(
-                kind: "refpack_visual", path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
+                kind: .refpackVisual, path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
                 sha256: sha256(artifact)
             ),
         ]
@@ -472,7 +475,7 @@ private extension ProjectReferenceLibraryTests {
         let artifact = Data("fixture".utf8)
         try artifact.write(to: directory.appendingPathComponent("pack.safetensors"))
         let receipt = ShotsMedia.ReferenceAssetReceipt(
-            slug: "violet", name: "Violet", role: .character, artifacts: [
+            slug: "violet", name: "Violet", role: .character, vaeSourceRevision: "pod-pin", artifacts: [
                 .init(
                     kind: .refpackVisual,
                     path: "pack.safetensors",
@@ -482,10 +485,7 @@ private extension ProjectReferenceLibraryTests {
             ],
             createdAt: date
         )
-        let data = try JSONEncoder().encode(receipt)
-        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        fields["vae_source_revision"] = "pod-pin"
-        try JSONSerialization.data(withJSONObject: fields).write(to: directory.appendingPathComponent("receipt.json"))
+        try JSONEncoder().encode(receipt).write(to: directory.appendingPathComponent("receipt.json"))
         return ReferenceAssetRecord(receipt: receipt, buildDirectory: directory)
     }
 }

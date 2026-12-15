@@ -1,5 +1,6 @@
 @testable import ConceptStudio
 import Foundation
+import ShotsMedia
 import Testing
 
 /// A reference build is published with one rename before its Compute job is marked done. If the app quits, or
@@ -10,11 +11,11 @@ import Testing
 
     private func agent() throws -> FakeReferenceAssetAgent {
         let artifact = Data("refpack".utf8)
-        let receipt = ConceptStudio.ReferenceAssetReceipt(
+        let receipt = ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289, audioTokens: 0,
+            visualTokensRefPack: 289, audioTokens: 0,
             artifacts: [ReferenceAssetArtifact(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
+                kind: ReferenceAssetArtifact.Kind.refpackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],
                 tokens: 289, sizeBytes: artifact.count, sha256: sha256(artifact)
             )],

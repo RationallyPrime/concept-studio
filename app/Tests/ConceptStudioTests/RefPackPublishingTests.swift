@@ -117,6 +117,26 @@ struct RefPackPublishingTests {
         try await publish(records.map { ($0, RefPackPublishing.pending($0)) })
     }
 
+    @Test func publicationPreservesTheSourceSettingsNeededForAnIncrementalBuild() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var build = try writeTestRefPackBuild(in: root, slug: "artist", name: "Artist", role: .character)
+        build.receipt.referenceMegapixels = 0.65
+        build.receipt.videoFramePolicy = .trimTail
+        build.receipt.vaeSourceRevision = "encoder-revision"
+        build.receipt.serverlessWorkerImage = "worker"
+        build.receipt.sources = [
+            .init(filename: "image.png", kind: .image, sha256: "original", refpackWidth: 448, tokensRefpack: 49),
+        ]
+        let file = build.buildDirectory.appendingPathComponent("receipt.json")
+        try AtomicFile.write(JSONEncoder().encode(build.receipt), to: file)
+        let origins = try await publishFull([build])
+        let restored = try #require(ProjectReferenceLibrary.records(in: root).first)
+        var expected = build.receipt
+        expected.hubSources = origins
+        #expect(!origins.isEmpty && restored.receipt == expected)
+    }
+
     @Test func aReceiptUnderstatingTheUploadSizeCannotPublish() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
