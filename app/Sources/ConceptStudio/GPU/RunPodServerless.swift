@@ -53,6 +53,13 @@ struct RunPodServerless {
         let output: JSONValue?
         let error: String?
         var executionMilliseconds: Int?
+
+        func executionCost(hourlyRate: Double?) -> Double? {
+            guard [.completed, .failed, .timedOut, .cancelled].contains(state),
+                  let milliseconds = executionMilliseconds, milliseconds >= 0,
+                  let hourlyRate, hourlyRate > 0 else { return nil }
+            return hourlyRate * Double(milliseconds) / 3_600_000
+        }
     }
 
     let key: String
@@ -183,7 +190,7 @@ struct RunPodServerless {
         }
     }
 
-    func renderRate() async throws -> Double {
+    private func serverlessGPUs() async throws -> [JSONObject] {
         var url = control.appendingPathComponent("catalog/gpus")
         url.append(queryItems: [
             URLQueryItem(name: "include", value: "AVAILABILITY"),
@@ -192,7 +199,17 @@ struct RunPodServerless {
         ])
         let reply = try await call(url)
         let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
-        let prices = rows.compactMap(\.objectValue).filter {
+        return rows.compactMap(\.objectValue)
+    }
+
+    /// RefPack workers can use several differently priced pools. Never guess the one that ran.
+    func buildRate(device: String) async throws -> Double? {
+        try await serverlessGPUs().first { $0["id"]?.stringValue == device }?["price"]?.objectValue?["serverless"]?
+            .doubleValue
+    }
+
+    func renderRate() async throws -> Double {
+        let prices = try await serverlessGPUs().filter {
             $0["pool"]?.stringValue == H3VideoVariant.pool
         }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
         guard let price = prices.max(), price > 0, price <= H3VideoVariant.maximumRate else {

@@ -24,10 +24,8 @@ extension GPUWorkspace {
 
 private extension TakeCost {
     mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
-        guard let status, [.completed, .failed, .timedOut, .cancelled].contains(status.state),
-              let milliseconds = status.executionMilliseconds, milliseconds >= 0,
-              let rate = approvedHourlyRate else { return }
-        gpuCost = rate * Double(milliseconds) / 3_600_000
+        guard let cost = status?.executionCost(hourlyRate: approvedHourlyRate) else { return }
+        gpuCost = cost
         basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
     }
 }
