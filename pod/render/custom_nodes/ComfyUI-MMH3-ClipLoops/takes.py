@@ -71,6 +71,14 @@ def take_timing(overrides, frames_per_shot, draft=False):
     return align_frame_count(max(5, round(sum(seconds) * FPS))), seconds
 
 
+def segment_weights(seconds, frames):
+    """H3Forge uses ratios. Recover the app's integer frames so decimal seconds cannot break a tie."""
+    counts = [round(value * FPS) for value in seconds]
+    if sum(counts) == frames and [count / FPS for count in counts] == list(seconds):
+        return counts
+    return seconds
+
+
 def beat_window_settings(layouts):
     return {
         "window": max(hi - lo for layout in layouts for lo, hi in layout),
@@ -88,11 +96,11 @@ def plan_take(frames, seconds, settings):
     window. `seconds` are the beats' lengths; only their proportions matter to the prompt cuts."""
     context, prompt = forge_module("context"), forge_module("prompt")
     latent_t, count = video_latent_t(frames), len(seconds)
+    ranges, cuts = prompt.segment_ranges(latent_t, count, segment_weights(seconds, frames))
     if settings.get("window_per_beat"):
         timeline = forge_module("timeline")
         cap = min(settings["max_window_seconds"], timeline.TRAINED_MAX_SECONDS)
         cap_frames = timeline.frames_for_latents(timeline.cap_latents_for_seconds(cap))
-        ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
         beat_layouts = context.plan_beat_windows(
             [0, *(hi for _, hi in ranges)],
             minimum_overlap_frames(settings),
@@ -115,7 +123,6 @@ def plan_take(frames, seconds, settings):
             f"Each of the {count} windows would run {latent_seconds(window):.1f} s, past the "
             f"{settings['max_window_seconds']:g} s maximum. Add a beat or shorten the beats."
         )
-    ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
     plan = {
         "frames": frames,
         "latent_t": latent_t,
@@ -313,7 +320,7 @@ def reference_window_layouts(plan, seconds):
         ], True
     context, prompt = forge_module("context"), forge_module("prompt")
     total, window, overlap = (plan[key] for key in ("latent_t", "window", "overlap"))
-    ranges, _ = prompt.segment_ranges(total, len(seconds), [str(s) for s in seconds])
+    ranges, _ = prompt.segment_ranges(total, len(seconds), segment_weights(seconds, plan["frames"]))
     max_phase = context.max_stagger_phase(window, overlap) if plan["stagger"] else 0
     layouts = [
         [
@@ -352,6 +359,7 @@ def take_condition(
     sections, the beats are Ref2VA texts: the sections lead each one and the images are prepared once for all.
     With a RefPack set (from MMH3 • References), the prompts are already compiled against it and its cached
     references are used as they are, with no VAE calls. A relay shot is a one-beat take."""
+    weights = segment_weights(seconds, frames)
     if refpack is not None:
         from .references import refpack_condition
 
@@ -359,7 +367,7 @@ def take_condition(
             text_encoder,
             refpack,
             prompts,
-            seconds,
+            weights,
             width,
             height,
             frames,
@@ -396,7 +404,7 @@ def take_condition(
                 ref_image_size="match",
                 vae=vae,
                 global_prompt=sections,
-                segment_durations=",".join(str(s) for s in seconds),
+                segment_durations=",".join(map(str, weights)),
                 delimiter="|",
                 **images,
             )
@@ -414,7 +422,7 @@ def take_condition(
                     text_encoder.encode_from_tokens_scheduled(text_encoder.tokenize(text))
                     for text in prompts
                 ],
-                [str(s) for s in seconds],
+                weights,
             )
         latent, frame_count = _empty_av_latent(width, height, frames)
         if frame_count != frames:
