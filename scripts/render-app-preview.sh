@@ -101,10 +101,13 @@ for source in source_files:
     target.write_bytes(data)
     hashes[str(relative)] = hashlib.sha256(data).hexdigest()
 
-# Files the BundleBetaDocuments plugin copies from the repository root.
+# Files the BundleBetaDocuments and BundleH3PromptSkill plugins copy from the repository root.
+skill = "pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/h3-prompt-writing"
 for name in (
     "TERMS.md", "PRIVACY.md", "LICENSE", "THIRD-PARTY-LICENSES.md",
     "pod/images/render/weights.txt", "pod/images/render/fetch-weights.sh",
+    f"{skill}/SKILL.md", f"{skill}/references/base-en.txt",
+    f"{skill}/references/ref-en.txt", f"{skill}/references/pipe-timeline-en.txt",
 ):
     target = snapshot.parent / name
     target.parent.mkdir(parents=True, exist_ok=True)
