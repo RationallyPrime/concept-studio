@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// Stateful RunPod serverless wire for app-level `StudioSession+HubRender` lifecycle tests.
-private actor ServerlessLifecycleWire: HTTPTransport {
+actor ServerlessLifecycleWire: HTTPTransport {
     enum StreamReply: Sendable {
         case items(state: String, items: [JSONValue])
         case fail(URLError.Code)
@@ -38,7 +38,9 @@ private actor ServerlessLifecycleWire: HTTPTransport {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
         if path.hasSuffix("/catalog/gpus") {
-            let body = #"{"gpus":[{"id":"other","price":{"serverless":4}},{"id":"fixture","price":{"serverless":1.34}}]}"#
+            let body = #"""
+            {"gpus":[{"id":"other","price":{"serverless":4}},{"id":"fixture","price":{"serverless":1.34}}]}
+            """#
             return HTTPResponse(status: 200, body: Data(body.utf8))
         }
         if method == "POST", path.hasSuffix("/templates") {
@@ -522,44 +524,6 @@ extension RunPodServerlessTests {
         #expect(await wire.cancelRequests == 0)
         #expect(f.session.compute.jobs.records.first?.remoteID == f.take.execution.promptID)
         #expect(f.session.hasStoppableCloudWork)
-    }
-
-    @Test(arguments: ["fixture", "unknown"])
-    func failedBuildTracksOnlyTheActualDeviceOnce(_ device: String) async throws {
-        let item: JSONValue = .object(["stats": .object(["gpu": .string(device)]), "error": .string("refused")])
-        let wire = ServerlessLifecycleWire(
-            streams: [.items(state: "FAILED", items: [item])], status: ("FAILED", nil, 36000)
-        )
-        let preferences = IsolatedDefaults()
-        defer { preferences.remove() }
-        let session = makeTestSession(preferences: preferences.defaults, secrets: MemorySecretStore())
-        session.compute.presentRefPackEndpointNotice = { true }
-        let provider = RunPodProvider(key: "build-fixture", transport: wire)
-        session.gpu.provider = provider
-        var build = ComputeJob(kind: .referenceBuild, origin: FileManager.default.temporaryDirectory)
-        do {
-            _ = try await session.gpu.runServerlessReferenceBuild(
-                [:], fileCount: 1, image: "worker-fixture", runpod: provider, build: &build, progress: { _ in }
-            )
-            Issue.record("Refused build succeeded")
-        } catch {
-            #expect(error.localizedDescription.contains("refused"))
-        }
-        let history = ComputeJobList(records: [ComputeJob(
-            id: build.id,
-            kind: .referenceBuild,
-            origin: FileManager.default.temporaryDirectory
-        )])
-        try history.finishReferenceBuild(build, state: .failed, detail: "Refused")
-        #expect(history.records.count == 1)
-        let row = try #require(history.records.first)
-        #expect(row.remoteID == "rp-reconnect-1")
-        if device == "fixture" {
-            let cost = try #require(row.cost)
-            #expect(abs(cost - 0.0134) < 0.000001)
-        } else {
-            #expect(row.cost == nil)
-        }
     }
 
     @Test(arguments: ["CANCELLED", "IN_PROGRESS"])

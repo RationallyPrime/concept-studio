@@ -173,13 +173,13 @@ struct ReferenceAssetPackageTests {
             to: FolderDestination(parent: out), progress: { _ in }
         )
         #expect(await PackageValidator.problems(at: exported.url) == [])
-        let ref = try #require(exported.manifest.referenceAssets.first)
-        #expect(ref.refpackFile == nil && ref.tags.isEmpty)
+        #expect(exported.manifest.referenceAssets.isEmpty)
         let savedMap = try JSONDecoder().decode(
             ShotReferenceMap.self,
             from: Data(contentsOf: exported.url.appendingPathComponent("references/reference-map.json"))
         )
-        #expect(savedMap.groups.isEmpty && savedMap.assets.first?.refpackVisualPath == nil)
+        #expect(savedMap.groups.isEmpty && savedMap.assets.isEmpty)
+        #expect(savedMap.missingSlugs.contains("violet"))
     }
 
     @Test func validatorFlagsMissingRefMapAndUnlistedReferenceArtifact() async throws {

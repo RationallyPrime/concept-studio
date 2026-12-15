@@ -90,7 +90,7 @@ struct H3CockpitGraphTests {
         let writer: [JSONValue] = [
             .string("A dragon lands."), .int(3), .int(10), .string("relay"), .bool(true), .string("Qwen-VL/local"),
             .string("none (bf16)"), .int(4096), .double(0.5), .int(7), .bool(false), .string(""), .bool(true),
-            .string(""), .string(""), .string(""), .string("local"), .string("x-ai/model"), .string("video shots"),
+            .string(""), .string(""), .string("local"), .string("x-ai/model"), .string("video shots"),
         ]
         func saved(_ id: Int, _ type: String, _ values: JSONValue) -> JSONValue {
             .object(["id": .int(id), "type": .string(type), "mode": .int(4), "widgets_values": values])
