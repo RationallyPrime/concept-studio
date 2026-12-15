@@ -182,9 +182,7 @@ extension CockpitPodRental {
         request.setValue(input.digest, forHTTPHeaderField: "X-Input-Digest")
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         request.setValue(String(size), forHTTPHeaderField: "X-Input-Bytes")
-        let wire: any HTTPTransport = if let session = transport as? URLSessionTransport {
-            NoRedirectHTTPTransport(session: session.session, timeout: 600)
-        } else { transport }
+        let wire = transport.refusingRedirects(timeout: 600)
         return try await stageChunks(input, file: file, size: size, request: request, wire: wire, verify: verify)
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Charts
+import ConceptCore
 import SwiftUI
 
 enum MonitorTab: String, CaseIterable, Identifiable {
@@ -360,7 +361,7 @@ struct GPUJourneyView: View {
         } else if let url = workspace.tensorBoardURL {
             TensorBoardView(
                 url: url, token: workspace.agentToken,
-                transport: workspace.serviceTransport(NoRedirectHTTPTransport(timeout: 30))
+                transport: workspace.serviceTransport(URLSessionTransport(timeout: 30))
             )
         }
     }
