@@ -313,7 +313,7 @@ extension RunPodServerlessTests {
         take.execution.state = .unknown
         try f.project.saveTake(take, sceneID: f.sceneID)
         for expired in [false, true] {
-            row.serverlessExpiry = Date().addingTimeInterval(expired ? -60 : 60)
+            row.serverlessExpiry = expired ? .distantPast : .distantFuture
             jobs.restore([row])
             if !expired {
                 let work = f.session.runningWork(for: .quit)
