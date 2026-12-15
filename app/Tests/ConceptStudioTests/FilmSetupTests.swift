@@ -128,7 +128,7 @@ struct FilmSetupTests {
         }
         await wire.grant()
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-        try await view.requireText("Accounts ready")
+        try await waitUntil { view.containsText("Accounts ready") }
         #expect(session.checkedRenderToken(for: .fl2va) == "hf_reader")
         #expect(session.compute.jobs.records.isEmpty)
     }
