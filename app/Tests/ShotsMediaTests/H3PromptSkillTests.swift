@@ -229,6 +229,80 @@ struct H3PromptSkillTests {
         }
     }
 
+    @Test func ltx25EnforcesExactQuotedDialogueCountsIncludingShortLinesAndQuoteStyles() async throws {
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.shots[0].setRenderModel(.ltx25)
+        let man = try #require(scene.entities.first { $0.assetID == "person.man" })
+        let woman = try #require(scene.entities.first { $0.assetID == "person.woman" })
+        scene.shots[0].dialogue = [
+            DialogueLine(id: "d1", speakerID: man.id, startFrame: 12, text: "Yes."),
+            DialogueLine(id: "d2", speakerID: woman.id, startFrame: 36, text: "Yes."),
+        ]
+        let facts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled()
+        )
+        let required = try #require(facts.dialogue)
+        let once = #"In soft daylight, the man nods and says, "Yes.""#
+        let twice = #"In soft daylight, the man says, "Yes." The woman answers, "Yes.""#
+        let thrice = #"The man says, "Yes." The woman answers, "Yes." Then he echoes, "Yes.""#
+
+        #expect(!ShotPromptCompiler.ltxProblems(in: once, requiredDialogue: required).isEmpty)
+        #expect(ShotPromptCompiler.ltxProblems(in: twice, requiredDialogue: required).isEmpty)
+        #expect(!ShotPromptCompiler.ltxProblems(in: thrice, requiredDialogue: required).isEmpty)
+
+        // Short line "No" must not match "No" inside "Nora"; accepts straight, curly, and Icelandic quotes.
+        let shortLine = [PromptFacts.Dialogue(startFrame: 12, speaker: "Nora", text: "No")]
+        #expect(ShotPromptCompiler.ltxProblems(in: #"Nora whispers "No"."#, requiredDialogue: shortLine).isEmpty)
+        #expect(ShotPromptCompiler.ltxProblems(in: "Nora whispers \u{201C}No\u{201D}", requiredDialogue: shortLine)
+            .isEmpty)
+        #expect(ShotPromptCompiler.ltxProblems(in: "Nora whispers \u{201E}No\u{201C}", requiredDialogue: shortLine)
+            .isEmpty)
+        #expect(!ShotPromptCompiler.ltxProblems(in: "Nora whispers silently.", requiredDialogue: shortLine).isEmpty)
+        #expect(!ShotPromptCompiler.ltxProblems(
+            in: "Nora whispers \u{201C}No\u{201D} and again \u{201C}No\u{201D}.",
+            requiredDialogue: shortLine
+        ).isEmpty)
+
+        // Single line duplicated twice is rejected.
+        let single = [PromptFacts.Dialogue(startFrame: 12, speaker: "Elena", text: "Stay right there.")]
+        let duplicatedSingle = #"Elena says, "Stay right there." Then repeats, "Stay right there.""#
+        #expect(!ShotPromptCompiler.ltxProblems(in: duplicatedSingle, requiredDialogue: single).isEmpty)
+
+        // End-to-end writer rejects dropped repeat and accepts exact count.
+        let onceReply = try String(bytes: JSONEncoder().encode(["prompt": once]), encoding: .utf8) ?? "{}"
+        let twiceReply = try String(bytes: JSONEncoder().encode(["prompt": twice]), encoding: .utf8) ?? "{}"
+        let capture = CapturingPromptClient(replies: [onceReply, twiceReply])
+        let written = try await ShotPromptCompiler.write(facts, endpoint: ResolvedEndpoint(client: capture))
+        #expect(written.text == twice)
+        #expect(await capture.messages.count == 2)
+    }
+
+    @Test func ltx25CarriesProductionDirectionAndDecodesLegacyPromptFactsWithoutStyle() throws {
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.shots[0].notes.sound = "Soft footsteps."
+        scene.shots[0].notes.music = "Low cello."
+        let h3Facts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled(),
+            referenceMap: nil, style: "Photorealistic", sound: "Rain on glass.", music: "Strings."
+        )
+        #expect(h3Facts.style == nil)
+        #expect(h3Facts.sound == "Soft footsteps.")
+        #expect(h3Facts.music == "Low cello.")
+
+        scene.shots[0].setRenderModel(.ltx25)
+        let ltxFacts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled(),
+            referenceMap: nil, style: "Photorealistic", sound: "Rain on glass.", music: "Low cello."
+        )
+        #expect(ltxFacts.style == "Photorealistic")
+        #expect(ltxFacts.sound == "Soft footsteps.\nRain on glass.")
+        #expect(ltxFacts.music == "Low cello.")
+
+        let legacyData = try JSONEncoder().encode(h3Facts)
+        let decoded = try JSONDecoder().decode(PromptFacts.self, from: legacyData)
+        #expect(decoded.style == nil && decoded == h3Facts)
+    }
+
     // MARK: - K1 Camera Loss Regression Examples (Examples 2, 6, 8, 9)
 
     @Test func k1Example2DistinctMoveTimingsReachModelInStructuredFacts() async throws {

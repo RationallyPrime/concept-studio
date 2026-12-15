@@ -29,8 +29,8 @@ Read every populated field in the JSON facts and weave it into chronological, co
   - Link `cast[].entityIDs` to `subjects[].entityID` to connect named participants with their blocking `marks` (`frame` and `gait`) and optional `appearance`.
   - For any subject not covered by `cast`, refer to it by its catalog `noun` and optional `appearance` without inventing editor names.
   - State each participant's look and wardrobe once; never repeat a description or append a separate cast list.
-- **Setting, lighting, and props (`setting`, `lighting`, `props`):**
-  - Ground the space, atmosphere, and action in `setting` and `lighting`, and include `props` where they participate in the shot.
+- **Setting, style, lighting, and props (`setting`, `style`, `lighting`, `props`):**
+  - Ground the space, atmosphere, visual treatment (when `style` is present), and action in `setting`, `style`, and `lighting`, and include `props` where they participate in the shot.
 - **Camera (`sensor`, `cameraRig`, `cameraLegs`, `cameraSubjects`, `shake`):**
   - Translate `cameraLegs` (`move`, `speed`, `amplitude`, `also`, `focalLength` start/end mm including subtle lens shifts), `cameraSubjects`, `cameraRig`, and `shake` into natural cinematography bound to the action (for example, holding steady before pushing in slowly as she turns, or tracking alongside them on a handheld rig with slight shake).
   - Keep the camera steady unless `shake` is present.

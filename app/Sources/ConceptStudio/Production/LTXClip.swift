@@ -107,6 +107,26 @@ extension ShotPlan {
 }
 
 extension ProductionProject {
+    /// Looks up non-empty trigger words for adapters actively routed in `plan`, deduplicating shared adapter IDs.
+    @MainActor
+    func adapterTriggers(
+        for plan: ShotPlan,
+        library: AdapterLibrary
+    ) -> [UUID: [String]] {
+        let adapterSlugs = Set(
+            plan.routes
+                .filter { $0.method == .adapter && $0.importedAdapterID == nil }
+                .map(\.slug)
+        )
+        var triggers: [UUID: [String]] = [:]
+        for asset in assets where adapterSlugs.contains(asset.slug) {
+            guard let id = asset.adapterID, triggers[id] == nil,
+                  let words = try? library.triggers(for: id), !words.isEmpty else { continue }
+            triggers[id] = words
+        }
+        return triggers
+    }
+
     /// Structured scene, cast-relationship, keyframe, camera, timing, and dialogue facts for LTX-2.5 prompt writing.
     func ltxPromptFacts(
         scene: PrevisScene,
@@ -167,13 +187,19 @@ extension ProductionProject {
                 entityIDs: entityIDs
             ))
         }
+        let style = plan.controls[ShotPlan.style.fieldID]?.stringValue
+        let sound = plan.controls[H3CockpitFieldAddress(node: "35", input: "soundscape").fieldID]?.stringValue
+        let music = plan.controls[H3CockpitFieldAddress(node: "35", input: "music").fieldID]?.stringValue
         return try ShotPromptCompiler.facts(
             scene: scene,
             shotID: shot.id,
             catalog: catalog,
             referenceMap: nil,
             cast: cast,
-            keys: plan.ltxKeyframeMode
+            keys: plan.ltxKeyframeMode,
+            style: style,
+            sound: sound,
+            music: music
         )
     }
 }

@@ -167,14 +167,7 @@ struct ShotsShotInspector: View {
         if target.model == .ltx25 {
             if store === session.sceneShots, let project = session.production {
                 let plan = try project.plan(sceneID: scene.id, shot: target, scene: scene)
-                let triggers = Dictionary(
-                    uniqueKeysWithValues: project.assets.compactMap(\.adapterID).compactMap { id -> (UUID, [String])? in
-                        guard let words = try? session.adapterLibrary.triggers(for: id), !words.isEmpty else {
-                            return nil
-                        }
-                        return (id, words)
-                    }
-                )
+                let triggers = project.adapterTriggers(for: plan, library: session.adapterLibrary)
                 return try project.ltxPromptFacts(
                     scene: scene, shot: target, plan: plan, catalog: catalog, adapterTriggers: triggers
                 )

@@ -14,6 +14,7 @@ struct ShotSetupStep: View {
     @State private var triggers: [String] = []
     @State private var proposedName = ""
     @State private var ltxPromptTask: Task<Void, Never>?
+    @State private var ltxPromptRequestID: UUID?
     @FocusState private var editingName: Bool
 
     private var bound: [ProductionAsset] {
@@ -67,8 +68,8 @@ struct ShotSetupStep: View {
                 (try? session.adapterLibrary.triggers(for: $0)) ?? []
             }
         }
-        .onDisappear { ltxPromptTask?.cancel() }
-        .onChange(of: shot.id) { _, _ in ltxPromptTask?.cancel() }
+        .onDisappear { cancelLTXPromptWrite() }
+        .onChange(of: shot.id) { _, _ in cancelLTXPromptWrite() }
     }
 
     private var runFields: some View {
@@ -119,14 +120,17 @@ struct ShotSetupStep: View {
                 Spacer()
                 ltxWritePromptButton
                 if !store.isReadOnly, plan.writtenShot != nil, let draft = shot.prompt, !draft.text.isEmpty {
-                    Button("Use Blockout draft") { plan.writtenShot = nil }
+                    Button("Use Blockout draft") { cancelLTXPromptWrite(); plan.writtenShot = nil }
                         .buttonStyle(.link).font(.caption)
                 }
             }
             ltxWriteProgressRow
             ShotWritingEditor(
                 title: "Shot",
-                text: Binding(get: { plan.shotText(for: shot) }, set: { plan.writtenShot = $0 }),
+                text: Binding(
+                    get: { plan.shotText(for: shot) },
+                    set: { cancelLTXPromptWrite(); plan.writtenShot = $0 }
+                ),
                 readOnly: store.isReadOnly, names: bound.map(\.name), triggers: triggers + importedTriggers
             )
             .field(height: 174)
@@ -475,37 +479,51 @@ extension ShotSetupStep {
         if ltxPromptTask != nil {
             HStack(spacing: 8) {
                 ProgressView("Writing prompt…").controlSize(.small)
-                Button("Cancel") { ltxPromptTask?.cancel() }
+                Button("Cancel") { cancelLTXPromptWrite() }
                     .buttonStyle(.link).font(.caption)
                     .accessibilityLabel("Cancel writing the LTX prompt")
             }
         }
     }
 
+    private func cancelLTXPromptWrite() {
+        ltxPromptRequestID = nil
+        ltxPromptTask?.cancel()
+        ltxPromptTask = nil
+    }
+
     private func writeLTXPrompt() {
         guard ltxPromptTask == nil, shot.model == .ltx25 else { return }
-        let adapterTriggers = Dictionary(
-            uniqueKeysWithValues: selectedAdapters.compactMap(\.adapterID).compactMap { id -> (UUID, [String])? in
-                guard let words = try? session.adapterLibrary.triggers(for: id), !words.isEmpty else { return nil }
-                return (id, words)
-            }
-        )
+        let requestID = UUID()
+        let targetShotID = shot.id
+        let capturedWrittenShot = plan.writtenShot
+        let adapterTriggers = project.adapterTriggers(for: plan, library: session.adapterLibrary)
         let currentPlan = plan
+        ltxPromptRequestID = requestID
         ltxPromptTask = Task { @MainActor in
-            defer { ltxPromptTask = nil }
+            defer {
+                if ltxPromptRequestID == requestID {
+                    ltxPromptRequestID = nil
+                    ltxPromptTask = nil
+                }
+            }
             var draft = currentPlan
-            if await Self.writeLTXPrompt(
+            let written = await Self.writeLTXPrompt(
                 project: project,
                 scene: scene,
                 shot: shot,
                 plan: &draft,
                 catalog: store.catalog,
                 session: session,
-                adapterTriggers: adapterTriggers
-            ) {
-                plan.writtenShot = draft.writtenShot
-                AccessibilityNotification.Announcement("LTX-2.5 prompt written.").post()
-            }
+                adapterTriggers: adapterTriggers,
+                currentShotID: { ltxPromptRequestID == requestID ? store.currentShot?.id : nil },
+                currentWrittenShot: { plan.writtenShot }
+            )
+            guard written, ltxPromptRequestID == requestID,
+                  store.currentShot?.id == targetShotID,
+                  plan.writtenShot == capturedWrittenShot else { return }
+            plan.writtenShot = draft.writtenShot
+            AccessibilityNotification.Announcement("LTX-2.5 prompt written.").post()
         }
     }
 
@@ -523,6 +541,8 @@ extension ShotSetupStep {
         waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
             try await Task.sleep(until: deadline, clock: .continuous)
         },
+        currentShotID: (@MainActor () -> ShotID?)? = nil,
+        currentWrittenShot: (@MainActor () -> String?)? = nil,
         persist: ((ShotPlan) throws -> Void)? = nil
     ) async -> Bool {
         guard shot.model == .ltx25 else { return false }
@@ -537,6 +557,8 @@ extension ShotSetupStep {
                 waitForDeadline: waitForDeadline
             )
             try Task.checkCancellation()
+            if let currentShotID, currentShotID() != shot.id { return false }
+            if let currentWrittenShot, currentWrittenShot() != prior { return false }
             var updated = plan
             updated.writtenShot = prompt.text
             try persist?(updated)
@@ -548,6 +570,8 @@ extension ShotSetupStep {
         } catch {
             plan.writtenShot = prior
             if Task.isCancelled { return false }
+            if let currentShotID, currentShotID() != shot.id { return false }
+            if let currentWrittenShot, currentWrittenShot() != prior { return false }
             session.errorMessage = StudioSession.describePromptError(error)
             return false
         }

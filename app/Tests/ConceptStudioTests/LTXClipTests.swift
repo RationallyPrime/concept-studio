@@ -291,8 +291,8 @@ extension LTXClipTests {
         ]
         plan.assignOutfit("red-coat", to: "elena", assets: project.assets)
         plan.controls["35.style"] = .string("Photorealistic live-action, cinematic")
-        plan.controls["35.soundscape"] = .string("Should never be concatenated for LTX.")
-        plan.controls["35.music"] = .string("Should never be concatenated for LTX.")
+        plan.controls["35.soundscape"] = .string("Distant rain tapping the windowpanes.")
+        plan.controls["35.music"] = .string("Faint strings swell at the close.")
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         return PairedKeyTwoPersonFixture(
             project: project, scene: scene, shot: shot, womanID: womanID, manID: manID, spokenLine: spokenLine
@@ -383,8 +383,12 @@ extension LTXClipTests {
         #expect(facts.cast?.first(where: { $0.slug == "marcus" })?.entityIDs == [f.manID])
         #expect(facts.cast?.first(where: { $0.slug == "red-coat" })?.wornBy == "Elena")
         #expect(facts.dialogue == [.init(startFrame: 24, speaker: "Elena", text: f.spokenLine)])
-        #expect(facts.sound == "Soft footsteps on flagstones and a distant wall clock.")
-        #expect(facts.music == "Low solitary cello.")
+        #expect(facts.style == "Photorealistic live-action, cinematic")
+        #expect(
+            facts.sound == "Soft footsteps on flagstones and a distant wall clock.\n"
+                + "Distant rain tapping the windowpanes."
+        )
+        #expect(facts.music == "Low solitary cello.\nFaint strings swell at the close.")
 
         // 3. Reopen, freeze with paired Blockout keys, save, reopen, and replay byte-for-byte.
         try await verifyPairedKeyFreezeReopenReplay(at: root, fixture: f, expectedPrompt: recordedProse)
@@ -413,7 +417,8 @@ extension LTXClipTests {
         #expect(frozen.inputs.contains { $0.role == "endFrame" })
         #expect(ShotPromptCompiler.nativeTags(in: frozen.request.reviewedPrompt).isEmpty)
         #expect(ShotPromptCompiler.aliasTags(in: frozen.request.reviewedPrompt).isEmpty)
-        #expect(!frozen.request.reviewedPrompt.contains("Should never be concatenated"))
+        #expect(!frozen.request.reviewedPrompt.contains("Distant rain tapping"))
+        #expect(!frozen.request.reviewedPrompt.contains("Faint strings swell"))
         #expect(!frozen.request.reviewedPrompt.contains("Photorealistic live-action"))
 
         try reopenedBeforeFreeze.saveTake(frozen, sceneID: f.scene.id)

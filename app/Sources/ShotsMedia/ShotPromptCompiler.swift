@@ -144,6 +144,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
     public var subjects: [Subject]
     public var props: [String]
     public var lighting: String // Blockout's words for the scene's lighting preset
+    public var style: String?
     public var setting: String
     public var sound: String
     public var music: String
@@ -168,6 +169,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         subjects: [Subject] = [],
         props: [String] = [],
         lighting: String,
+        style: String? = nil,
         setting: String = "",
         sound: String = "",
         music: String = "",
@@ -191,6 +193,8 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         self.subjects = subjects
         self.props = props
         self.lighting = lighting
+        let trimmedStyle = style?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.style = trimmedStyle.isEmpty ? nil : trimmedStyle
         self.setting = setting
         self.sound = sound
         self.music = music
@@ -202,7 +206,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case sceneRevision, frameCount, canvas, duration, pictureTimes, keys, middleGuides, sensor, cameraRig
-        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, setting, sound, music
+        case cameraLegs, cameraSubjects, shake, subjects, props, lighting, style, setting, sound, music
         case references, cast, dialogue, renderModel
     }
 
@@ -223,6 +227,7 @@ public struct PromptFacts: Codable, Sendable, Equatable {
         subjects = try c.decodeIfPresent([Subject].self, forKey: .subjects) ?? []
         props = try c.decodeIfPresent([String].self, forKey: .props) ?? []
         lighting = try c.decode(String.self, forKey: .lighting)
+        style = try c.decodeIfPresent(String.self, forKey: .style)
         setting = try c.decodeIfPresent(String.self, forKey: .setting) ?? ""
         sound = try c.decodeIfPresent(String.self, forKey: .sound) ?? ""
         music = try c.decodeIfPresent(String.self, forKey: .music) ?? ""
@@ -264,7 +269,10 @@ public enum ShotPromptCompiler {
         catalog: ContentCatalog,
         referenceMap: ShotReferenceMap?,
         cast: [PromptFacts.CastReference] = [],
-        keys: PromptFacts.KeyframeMode? = nil
+        keys: PromptFacts.KeyframeMode? = nil,
+        style: String? = nil,
+        sound: String? = nil,
+        music: String? = nil
     ) throws -> PromptFacts {
         guard let shot = scene.shots.first(where: { $0.id == shotID }) else {
             throw ShotsMediaError("Scene \"\(scene.name)\" has no shot \(shotID).")
@@ -297,20 +305,7 @@ public enum ShotPromptCompiler {
                 }
             ))
         }
-        let references: [PromptFacts.Reference] = shot.model == .ltx25 ? [] : (referenceMap?.orderedForPrompt ?? [])
-            .map { group in
-                PromptFacts.Reference(
-                    slug: group.slug,
-                    name: group.name,
-                    role: group.role,
-                    roleID: group.roleID,
-                    subjectID: group.subjectID,
-                    subjectTag: group.subjectTag,
-                    tags: group.tags,
-                    description: group.description,
-                    entityIDs: group.entityIDs
-                )
-            }
+        let references = promptReferences(for: shot.model, referenceMap: referenceMap)
         let resolvedCast = ltxCast(for: shot.model, referenceMap: referenceMap, cast: cast)
         let resolvedKeys: PromptFacts.KeyframeMode? = shot.model == .ltx25 ? keys : nil
         let pictureTimes: [Double] = switch resolvedKeys {
@@ -334,9 +329,10 @@ public enum ShotPromptCompiler {
             subjects: subjects,
             props: props,
             lighting: words(for: scene.lighting),
+            style: shot.model == .ltx25 ? style : nil,
             setting: shot.notes.description,
-            sound: shot.notes.sound,
-            music: shot.notes.music,
+            sound: shot.model == .ltx25 ? mergeDirection(shot.notes.sound, sound) : shot.notes.sound,
+            music: shot.model == .ltx25 ? mergeDirection(shot.notes.music, music) : shot.notes.music,
             references: references,
             cast: resolvedCast,
             dialogue: PromptFacts.Dialogue.lines(
@@ -344,6 +340,26 @@ public enum ShotPromptCompiler {
             ),
             renderModel: shot.model
         )
+    }
+
+    private static func promptReferences(
+        for model: ShotRenderModel,
+        referenceMap: ShotReferenceMap?
+    ) -> [PromptFacts.Reference] {
+        guard model != .ltx25 else { return [] }
+        return (referenceMap?.orderedForPrompt ?? []).map { group in
+            PromptFacts.Reference(
+                slug: group.slug,
+                name: group.name,
+                role: group.role,
+                roleID: group.roleID,
+                subjectID: group.subjectID,
+                subjectTag: group.subjectTag,
+                tags: group.tags,
+                description: group.description,
+                entityIDs: group.entityIDs
+            )
+        }
     }
 
     private static func ltxCast(
@@ -482,43 +498,6 @@ public enum ShotPromptCompiler {
             validate: { $0.problems }
         )
         return assemble(facts, sections: run.output.texts, writtenBy: endpoint.requested)
-    }
-
-    /// Shared validation for LTX-2.5 prompts used by both model generation and freeze.
-    public static func ltxProblems(
-        in text: String,
-        requiredDialogue: [PromptFacts.Dialogue] = []
-    ) -> [String] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return ["prompt is empty."] }
-        var issues: [String] = []
-        if trimmed.range(
-            of: #"<(Subject|Picture|Video|Audio)\s+\d+>"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil {
-            issues.append("Remove H3 reference tags (<Subject n>, <Picture n>, <Video n>, <Audio n>) for LTX-2.5.")
-        }
-        for alias in aliasTags(in: trimmed) {
-            issues.append("Remove H3 reference alias \(alias); LTX-2.5 uses plain descriptions instead of tags.")
-        }
-        if trimmed.range(of: #"\[Shot\s+\d+\]"#, options: [.regularExpression, .caseInsensitive]) != nil {
-            issues.append("Remove H3 [Shot N] markers; write one continuous LTX-2.5 description.")
-        }
-        let h3Fields = #"(?m)^\s*(integrated_multimodal_description|overall_soundscape|non_diegetic_music|"#
-            + #"subject_definitions|summary|retention_analysis|detailed_description)\s*:"#
-        if trimmed.range(of: h3Fields, options: .regularExpression) != nil {
-            issues.append("Remove H3 field labels; write one continuous LTX-2.5 description.")
-        }
-        if trimmed.hasPrefix("How the reference pictures align") {
-            issues.append("Remove the H3 picture alignment header for LTX-2.5.")
-        }
-        if trimmed.range(of: #"</?d>"#, options: [.regularExpression, .caseInsensitive]) != nil {
-            issues.append("Remove H3 <d> dialogue tags; write spoken lines in plain quotes for LTX-2.5.")
-        }
-        for line in requiredDialogue where !trimmed.contains(line.text) {
-            issues.append("Keep the requested spoken line verbatim: “\(line.text)”.")
-        }
-        return issues
     }
 
     private static func writeLTX(_ facts: PromptFacts, endpoint: ResolvedEndpoint) async throws -> ShotPrompt {
