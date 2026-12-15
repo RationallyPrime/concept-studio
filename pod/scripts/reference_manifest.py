@@ -19,6 +19,9 @@ table = runpy.run_path(str(Path(__file__).with_name("model_table.py")))
 image_table = Path(__file__).with_name("model-table.json")
 H3 = table["row_by_id"](MODEL_FAMILY, table["load"](image_table if image_table.is_file() else None))
 BUDGET = H3["reference_assets"]
+MAX_NAME = BUDGET["max_name_characters"]
+MAX_TRIGGER = BUDGET["max_trigger_characters"]
+MAX_DESCRIPTION = BUDGET["max_description_characters"]
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
@@ -37,9 +40,7 @@ CONCEPT_TYPES = AUDIO_CONCEPT_TYPES | {
     "background",
     "style",
 }
-ALLOWED_FORMATS = frozenset({"refpack", "refmod"})
 VIDEO_FRAME_POLICIES = frozenset({"pad final frame", "trim tail"})
-BUDGET_POLICIES = frozenset({"error", "truncate"})
 SUFFIXES_BY_KIND = {"image": IMAGE_SUFFIXES, "video": VIDEO_SUFFIXES, "audio": AUDIO_SUFFIXES}
 
 MANIFEST_KEYS = frozenset(
@@ -51,17 +52,12 @@ MANIFEST_KEYS = frozenset(
         "role",
         "concept_type",
         "description",
-        "formats",
         "reference_megapixels",
-        "refmod_resolution",
-        "refmod_max_tokens",
-        "refmod_budget_policy",
-        "refmod_background_retention",
         "video_frame_policy",
         "sources",
     }
 )
-SOURCE_KEYS = frozenset({"filename", "kind", "mask_filename", "original_name"})
+SOURCE_KEYS = frozenset({"filename", "kind", "original_name"})
 
 
 def _is_int(value: Any) -> bool:
@@ -109,8 +105,8 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         raise ValueError("slug must not end with '.references'")
 
     name = raw.get("name")
-    if not isinstance(name, str) or not name.strip() or "\x00" in name or len(name) > 200:
-        raise ValueError("name must be a non-blank string up to 200 characters")
+    if not isinstance(name, str) or not name.strip() or "\x00" in name or len(name) > MAX_NAME:
+        raise ValueError(f"name must be a non-blank string up to {MAX_NAME} characters")
     name = name.strip()
 
     trigger = raw.get("trigger")
@@ -119,9 +115,11 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
             not isinstance(trigger, str)
             or not trigger.strip()
             or "\x00" in trigger
-            or len(trigger.strip()) > 128
+            or len(trigger.strip()) > MAX_TRIGGER
         ):
-            raise ValueError("trigger must be null or a non-blank string up to 128 characters")
+            raise ValueError(
+                f"trigger must be null or a non-blank string up to {MAX_TRIGGER} characters"
+            )
         trigger = trigger.strip()
 
     role = raw.get("role")
@@ -133,43 +131,17 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         raise ValueError(f"concept_type must be one of {', '.join(sorted(CONCEPT_TYPES))}")
 
     description = raw.get("description", "")
-    if not isinstance(description, str) or "\x00" in description or len(description) > 4000:
-        raise ValueError("description must be a string up to 4000 characters")
-
-    formats_raw = raw.get("formats", ["refpack", "refmod"])
     if (
-        not isinstance(formats_raw, list)
-        or not formats_raw
-        or any(not isinstance(item, str) or item not in ALLOWED_FORMATS for item in formats_raw)
-        or len(set(formats_raw)) != len(formats_raw)
+        not isinstance(description, str)
+        or "\x00" in description
+        or len(description) > MAX_DESCRIPTION
     ):
-        raise ValueError("formats must be a non-empty list of unique values from refpack, refmod")
-    formats = list(formats_raw)
+        raise ValueError(f"description must be a string up to {MAX_DESCRIPTION} characters")
 
     reference_megapixels = raw.get("reference_megapixels", BUDGET["reference_megapixels"])
     if not _is_number(reference_megapixels) or not 0.01 <= float(reference_megapixels) <= 8.0:
         raise ValueError("reference_megapixels must be between 0.01 and 8.0")
     reference_megapixels = float(reference_megapixels)
-
-    refmod_resolution = raw.get("refmod_resolution", BUDGET["refmod_resolution"])
-    if (
-        not _is_int(refmod_resolution)
-        or not BUDGET["minimum_vae_edge"] <= refmod_resolution <= 2048
-    ):
-        raise ValueError("refmod_resolution must be an integer between 320 and 2048")
-
-    refmod_max_tokens = raw.get("refmod_max_tokens", BUDGET["refmod_max_tokens"])
-    if not _is_int(refmod_max_tokens) or refmod_max_tokens < 0:
-        raise ValueError("refmod_max_tokens must be a non-negative integer")
-
-    refmod_budget_policy = raw.get("refmod_budget_policy", "error")
-    if not isinstance(refmod_budget_policy, str) or refmod_budget_policy not in BUDGET_POLICIES:
-        raise ValueError("refmod_budget_policy must be 'error' or 'truncate'")
-
-    refmod_bg = raw.get("refmod_background_retention", 0.0)
-    if not _is_number(refmod_bg) or not 0.0 <= float(refmod_bg) <= 1.0:
-        raise ValueError("refmod_background_retention must be between 0.0 and 1.0")
-    refmod_bg = float(refmod_bg)
 
     video_frame_policy = raw.get("video_frame_policy", "pad final frame")
     if not isinstance(video_frame_policy, str) or video_frame_policy not in VIDEO_FRAME_POLICIES:
@@ -193,13 +165,6 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         filename = _check_basename(
             item.get("filename"), f"sources[{index}].filename", SUFFIXES_BY_KIND[kind]
         )
-        mask_filename = item.get("mask_filename")
-        if mask_filename is not None:
-            if kind == "audio":
-                raise ValueError(f"sources[{index}].mask_filename is not supported for audio")
-            mask_filename = _check_basename(
-                mask_filename, f"sources[{index}].mask_filename", IMAGE_SUFFIXES
-            )
         original_name = item.get("original_name")
         if original_name is not None:
             if (
@@ -213,7 +178,6 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
             {
                 "filename": filename,
                 "kind": kind,
-                "mask_filename": mask_filename,
                 "original_name": original_name or filename,
             }
         )
@@ -246,14 +210,9 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
             if entry.name.endswith(".part"):
                 raise ValueError("wait for every upload to finish")
         for index, src in enumerate(sources):
-            for field, label in (("filename", "file"), ("mask_filename", "mask")):
-                name_on_disk = src[field]
-                if name_on_disk is not None:
-                    path = input_dir / name_on_disk
-                    if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-                        raise ValueError(
-                            f"sources[{index}] missing staged {label} {name_on_disk!r}"
-                        )
+            path = input_dir / src["filename"]
+            if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+                raise ValueError(f"sources[{index}] missing staged file {path.name!r}")
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -263,12 +222,7 @@ def validate_manifest(raw: Any, input_dir: Path | None = None) -> dict[str, Any]
         "role": role,
         "concept_type": concept_type,
         "description": description,
-        "formats": formats,
         "reference_megapixels": reference_megapixels,
-        "refmod_resolution": refmod_resolution,
-        "refmod_max_tokens": refmod_max_tokens,
-        "refmod_budget_policy": refmod_budget_policy,
-        "refmod_background_retention": refmod_bg,
         "video_frame_policy": video_frame_policy,
         "sources": sources,
     }

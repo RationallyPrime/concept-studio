@@ -1,5 +1,4 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-from dataclasses import replace
 from types import MethodType, SimpleNamespace
 
 import h3forge.nag as nag
@@ -345,33 +344,6 @@ def test_a_segmented_negative_needs_matching_context_windows(options):
             skip_output_reshape=True,
             transformer_options=options,
         )
-
-
-@torch.no_grad()
-def test_a_caller_can_start_part_way_into_the_segments():
-    segments = (
-        torch.randn(1, 4, CHANNELS),
-        torch.randn(1, 6, CHANNELS),
-        torch.randn(1, 5, CHANNELS),
-    )
-    state = _make_state(negative_context=segments[0], segments=segments)
-    q, k, v = _qkv(state.layout)
-    out = torch.zeros_like(q)
-
-    def run(first, window):
-        state.nag = replace(state.nag, first_segment=first)
-        options = {} if window is None else {nag.PROMPT_WINDOW_KEY: window}
-        return apply_nag(state, q, k, v, out, skip_output_reshape=True, transformer_options=options)
-
-    by_segment = [
-        apply_nag(_make_state(negative_context=s), q, k, v, out, skip_output_reshape=True)
-        for s in segments
-    ]
-    # Window 1 of a take that starts at segment 2 carries segment 3; a single sampling has no window.
-    assert torch.equal(run(1, (1, 2)), by_segment[2])
-    assert torch.equal(run(1, None), by_segment[1])
-    with pytest.raises(ValueError, match="starts at segment 3"):
-        run(2, (0, 2))
 
 
 @torch.no_grad()

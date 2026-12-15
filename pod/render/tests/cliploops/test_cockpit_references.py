@@ -21,17 +21,10 @@ SECTIONS = (
 
 @pytest.fixture
 def refs(monkeypatch, tmp_path):
-    refmod_loader = types.ModuleType("refmod_loader")
-    refmod_loader._find_mod_path = lambda name: str(tmp_path / "refmods" / name)
-    refmod_loader.Loader = type("Loader", (), {"__module__": refmod_loader.__name__})
-    monkeypatch.setitem(sys.modules, refmod_loader.__name__, refmod_loader)
-    nodes = types.SimpleNamespace(
-        NODE_CLASS_MAPPINGS={"MiniMaxH3RefModsLoader": refmod_loader.Loader}
-    )
+    nodes = types.SimpleNamespace(NODE_CLASS_MAPPINGS={})
     monkeypatch.setitem(sys.modules, "nodes", nodes)
     monkeypatch.setitem(sys.modules, "folder_paths", types.SimpleNamespace(models_dir=tmp_path))
-    for subfolder in ("refpacks/references", "refmods"):
-        (tmp_path / subfolder).mkdir(parents=True)
+    (tmp_path / "refpacks/references").mkdir(parents=True)
 
     def load_module(name, path):
         spec = importlib.util.spec_from_file_location(name, path)
@@ -63,14 +56,19 @@ def refs(monkeypatch, tmp_path):
     return module
 
 
-def test_lists_picks_in_display_order(refs):
-    assert refs.list_choices(
-        ["b.references.safetensors", "a.references.safetensors"], ["hall"]
-    ) == [
+def test_lists_picks_in_display_order(refs, monkeypatch):
+    def files(*args, **kwargs):
+        return [
+            "b.references.safetensors",
+            "a.references.text.json",
+            "a.references.safetensors",
+        ], {}
+
+    monkeypatch.setattr(sys.modules["folder_paths"], "recursive_search", files, raising=False)
+    assert refs.list_choices() == [
         "(none)",
         "refpack: a.references.safetensors",
         "refpack: b.references.safetensors",
-        "refmod: hall",
     ]
     with pytest.raises(ValueError, match="Unknown reference"):
         refs.parse_choice("hall")
@@ -100,52 +98,35 @@ def test_seed_sidecar_once_and_read_it_back(refs, tmp_path):
     assert asset.read_bytes() == original
 
 
-def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
-    refmod_path = tmp_path / "refmods/oak-bank.safetensors"
+def test_pictures_follow_saved_sets_without_reencoding_them(refs, monkeypatch):
     latent = torch.zeros(1, 24, 1, 2, 2)
-    file = mock.MagicMock()
-    file.__enter__.return_value = file
-    file.metadata.return_value = {
-        "refmod_meta": json.dumps(
-            {
-                "_format_version": 5,
-                "kind": "bundle",
-                "members": [{"kind": "image", "mode": "encode", "concept_type": "background"}] * 2,
-            }
-        )
-    }
-    file.get_tensor.return_value = latent
-    monkeypatch.setitem(
-        sys.modules, "safetensors", types.SimpleNamespace(safe_open=mock.Mock(return_value=file))
-    )
     picture = torch.zeros(1, 32, 32, 3)
     monkeypatch.setattr(refs, "picture_revision", lambda pictures: ["plain"])
-    model, bundle, report = refs.MMH3References().collect(
+    model, bundle, _ = refs.MMH3References().collect(
         "model",
-        item_1="refmod: oak-bank",
+        item_1="refpack: leathers.references.safetensors",
         item_2="refpack: leathers.references.safetensors",
         picture_1=picture,
-        labels="oak-bank: Roots over shale. | Retain the river edge.\nPicture 5: Lantern.",
+        labels="Picture 3: Lantern.",
         start_frame="start",
     )["result"]
     assert model == "model"
     assert bundle["start_frame"] == "start"
     assert [row["labels"] for row in bundle["table"]] == [
         ["<Picture 1>", "<Picture 2>"],
-        ["<Picture 3>", "<Picture 4>"],
-        ["<Picture 5>"],
+        ["<Picture 3>"],
     ]
-    assert [row["role"] for row in bundle["table"]] == ["outfit", "location", "reference"]
-    assert bundle["table"][2]["description"] == "Lantern."
-    assert "Saved text for oak-bank" in report
-    assert refs.read_text(refmod_path) == {
-        "description": "Roots over shale.",
-        "default_retention": "Retain the river edge.",
-    }
+    assert [row["role"] for row in bundle["table"]] == ["outfit", "reference"]
+    assert bundle["table"][1]["description"] == "Lantern."
+    writer = load_writer()
+    monkeypatch.setattr(writer, "to_picture", lambda image, _: image)
+    pictures, text = writer.attach_pictures(1, None, None, [picture], ["Lantern"], bundle)
+    assert pictures == [("<Picture 3>:", picture)]
+    assert '<Picture 3> shows "Lantern"' in text
+    assert "<Picture 1>" not in text
     vae = mock.Mock()
     vae.first_stage_model = type("MiniMaxH3VideoVAE", (), {})()
     vae.not_video = False
-    vae.decode.return_value = picture
     vae.encode.return_value = latent
     monkeypatch.setitem(
         sys.modules,
@@ -156,8 +137,9 @@ def test_mixed_table_matches_the_converted_chain(refs, monkeypatch, tmp_path):
     assert [row["labels"] for row in refs.reference_table(chain["groups"])] == [
         row["labels"] for row in bundle["table"]
     ]
-    assert file.get_tensor.call_args_list == [mock.call("ref_0"), mock.call("ref_1")]
-    assert vae.decode.call_count == 2
+    vae.decode.assert_not_called()
+    vae.encode.assert_called_once()
+    assert chain["groups"][-1]["shared_in_take"] is True
 
 
 def test_references_without_picks_and_picture_gaps(refs):
@@ -323,12 +305,17 @@ def test_scene_writer_draft_is_reused_only_until_text_or_cast_changes(monkeypatc
         1,
         False,
         references=cast,
-        prompt={"192": {"class_type": "MMH3References", "inputs": {"item_1": "refmod: oak-bank"}}},
+        prompt={
+            "192": {
+                "class_type": "MMH3References",
+                "inputs": {"item_1": "refpack: leathers.references.safetensors"},
+            }
+        },
     )
     draft = result[-1]
     assert result[0].startswith("Night exterior.") and result[1].startswith("Night exterior.")
     assert "Dark flight leathers." in run.call_args.args[1]
-    assert writer.REFMODS not in run.call_args.args[0]
+    assert writer.REFERENCE_RULES in run.call_args.args[0]
     assert result[11] == ""
     assert draft["reference_blocks"]["sections"] == [SECTIONS]
     shots = cockpit.MMH3ShotPrompts().compose(1, "", "", "", "[]", draft=draft)["result"][0]

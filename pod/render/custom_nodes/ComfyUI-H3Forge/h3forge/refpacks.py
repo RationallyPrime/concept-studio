@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import torch
 
 from . import refpack_prompt, refpack_set, refpack_windows
@@ -133,7 +131,6 @@ def encode_refpack_pipe_prompt(
     auto_outfit: bool = True,
     compress_motion: bool = False,
     allow_raw_prompt: bool = False,
-    h3_core: Any = None,
     empty_av_latent=None,
     window_selection=None,
 ):
@@ -146,43 +143,30 @@ def encode_refpack_pipe_prompt(
         raise ValueError("H3 video length must be an integer >= 5 frames.")
 
     validate_h3_references(references)
-    core = refpack_prompt if h3_core is None else h3_core
 
     texts = split_pipe_prompt(prompt, delimiter)
     durations = parse_segment_durations(segment_durations, len(texts))
-    # Compose global_prompt before core.assemble so allow_raw_prompt=True sees
+    # Compose global_prompt before compilation so allow_raw_prompt=True sees
     # global_prompt + beat as one structured H3 prompt and preserves soundscape/music.
     texts = compose_segment_prompts(texts, global_prompt)
 
     if empty_av_latent is None:
         from comfy_extras.nodes_minimax_h3 import _empty_av_latent as empty_av_latent
     latent, actual_length = empty_av_latent(width, height, length)
-    windowed = core.reference_window(references, actual_length, compress_motion)
+    windowed = refpack_prompt.reference_window(references, actual_length, compress_motion)
     if window_selection is not None and len(window_selection) != len(texts):
         raise ValueError("RefPack window selection must have one entry per prompt.")
-    labels = (
-        [label for _, _, _, label in refpack_set.reference_layout(windowed)]
-        if window_selection
-        else []
-    )
-
-    compiled_texts: list[str] = []
-    shared_blocks = None
-    shared_items = None
+    layout = list(refpack_set.reference_layout(windowed))
+    labels = [label for _, _, _, label in layout]
+    media = refpack_set.labels_by_entry(layout)
+    shared_blocks, shared_items = refpack_prompt.prepare_media(layout)
+    compiled_texts = []
     mapping = ""
     for text in texts:
-        compiled, blocks, items, report = core.assemble(
-            windowed,
-            text,
-            "h3_video",
-            auto_outfit=auto_outfit,
-            allow_raw_prompt=allow_raw_prompt,
+        compiled, mapping = refpack_prompt.compile_text(
+            windowed["groups"], media, text, auto_outfit, allow_raw_prompt, "h3_video"
         )
         compiled_texts.append(compiled)
-        if shared_blocks is None:
-            shared_blocks = list(blocks)
-            shared_items = items
-            mapping = report
 
     conditionings = []
     packed_selection = None
@@ -191,8 +175,6 @@ def encode_refpack_pipe_prompt(
     ):
         packed_selection = (len(labels), tuple(keep for keep, _ in window_selection))
     for index, compiled in enumerate(compiled_texts):
-        # Each compiled entry came from an assembled beat above.
-        assert shared_items is not None and shared_blocks is not None
         # Copy the outer list, per-item dicts, and timestamp lists per beat so an in-place
         # tokenizer cannot corrupt shared_items for later beats while keeping tensor identity.
         beat_items = [
@@ -214,7 +196,7 @@ def encode_refpack_pipe_prompt(
     )
     # Attach BExplains audit payload on the combined primary entry after segment verification.
     combined[0][1]["bexplains_refpacks"] = {
-        "version": core.VERSION,
+        "version": refpack_prompt.VERSION,
         "reference_map": mapping,
         "prompt": compiled_texts[0],
         "prompts": tuple(compiled_texts),

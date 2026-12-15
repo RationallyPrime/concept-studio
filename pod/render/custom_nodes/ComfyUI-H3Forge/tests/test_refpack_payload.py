@@ -1,5 +1,5 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-"""Per-beat RefMod selection: spec parsing, payload filtering, window layouts."""
+"""Sparse RefPack selection, native payload filtering and window layouts."""
 
 from types import SimpleNamespace
 
@@ -8,31 +8,18 @@ import pytest
 import torch
 from core_source import definitions, native_h3
 from fake_minimax import PackedLayout
-from h3forge.beat_refs import (
-    BEAT_REFS_KEY,
-    BeatRefs,
-    beat_ref_keeps,
-    filter_payload,
-    parse_beat_refs,
-)
 from h3forge.context import ContextPolicy, make_context_wrapper
 from h3forge.prompt import make_segmented_extra_conds
-from test_nodes import FakePatcher, _import_nodes
+from h3forge.refpack_windows import filter_payload
 
 
-def _mod(name, path="", kind="image", h=4, w=4):
-    return SimpleNamespace(name=name, path=path, kind=kind, latent_h=h, latent_w=w)
-
-
-def _image_ref(value, refmod=True, h=4, w=4):
+def _image_ref(value, h=4, w=4):
     block = {
         "kind": "image",
         "latent_h": h,
         "latent_w": w,
         "latent": torch.full((1, 2, 1, h, w), float(value)),
     }
-    if refmod:
-        block["refmod"] = True
     return block
 
 
@@ -45,7 +32,6 @@ def _video_ref(value, latent_t=2, audio_t=3, h=4, w=4):
         "ref_audio_t": audio_t,
         "latent": torch.full((1, 2, latent_t, h, w), float(value)),
         "audio_latent": torch.full((1, 2, 2, audio_t), float(value)) if audio_t else None,
-        "refmod": True,
     }
 
 
@@ -54,83 +40,7 @@ def _audio_ref(value, audio_t=5):
         "kind": "audio",
         "ref_audio_t": audio_t,
         "audio_latent": torch.full((1, 2, 2, audio_t), float(value)),
-        "refmod": True,
     }
-
-
-LOADED = [
-    (_mod("actor_v2"), 1.0),
-    (_mod("partner_v2"), 1.0),
-    (_mod("plate 1", "/mods/studio_lake_video_v1"), 1.0),
-    (_mod("plate 2", "/mods/studio_lake_video_v1"), 1.0),
-    (_mod("atrium_hall"), 0.8),
-]
-
-
-def test_spec_matches_names_files_and_parts_per_beat():
-    spec = parse_beat_refs("actor, PARTNER_v2, lake | actor, partner\natrium_hall, *|none", LOADED)
-    assert spec.names == ("actor_v2", "partner_v2", "plate 1", "plate 2", "atrium_hall")
-    # A bundle's members share its file name, so one word selects every plate.
-    assert spec.beats == ((0, 1, 2, 3), (0, 1), (0, 1, 2, 3, 4), ())
-    assert spec.describe().startswith(
-        "beat 1 = actor_v2, partner_v2, plate 1, plate 2; beat 2 = actor_v2, partner_v2;"
-    )
-    assert spec.describe().endswith("beat 4 = none")
-
-
-def test_an_exact_name_wins_over_a_partial_match():
-    mods = [(_mod("lake"), 1.0), (_mod("lake_night"), 1.0)]
-    assert parse_beat_refs("lake | lake_night | lak", mods).beats == ((0,), (1,), (0, 1))
-
-
-def test_empty_spec_means_every_beat_sees_every_mod():
-    assert parse_beat_refs("", LOADED) is None
-    assert parse_beat_refs("  \n ", LOADED) is None
-
-
-@pytest.mark.parametrize(
-    "text,message",
-    [
-        ("actor | empty_cave", "no loaded RefMod matches 'empty_cave'"),
-        ("actor | ", "beat 2 names no RefMod"),
-        ("actor || lake", "beat 2 names no RefMod"),
-    ],
-)
-def test_spec_errors_name_the_beat_and_the_loaded_mods(text, message):
-    with pytest.raises(ValueError, match=message):
-        parse_beat_refs(text, LOADED)
-    with pytest.raises(ValueError, match="connect the RefMod loader"):
-        parse_beat_refs("actor", [])
-
-
-def test_keeps_drop_only_marked_refmods_and_leave_native_references():
-    native = _image_ref(9, refmod=False)
-    refs = [native, _image_ref(1), _image_ref(2), _image_ref(3)]
-    spec = parse_beat_refs("a, b | a, c | *", [(_mod("a"), 1), (_mod("b"), 1), (_mod("c"), 1)])
-    assert beat_ref_keeps(refs, spec, 3) == [(0, 1, 2), (0, 1, 3), None]
-    # Nothing to select from on a negative pass: no refs at all, or none the bridge injected.
-    assert beat_ref_keeps(None, spec, 3, positive=False) is None
-    assert beat_ref_keeps([native], spec, 3, positive=False) is None
-    assert beat_ref_keeps(refs, None, 3) is None
-    assert (
-        beat_ref_keeps(refs, parse_beat_refs("* | * | a, b, c", [(_mod(n), 1) for n in "abc"]), 3)
-        is None
-    )
-
-
-def test_keeps_fail_closed_when_the_sampler_and_the_spec_disagree():
-    refs = [_image_ref(1), _image_ref(2)]
-    spec = parse_beat_refs("a | b", [(_mod("a"), 1), (_mod("b"), 1)])
-    with pytest.raises(ValueError, match="name 2 beat\\(s\\) but the take has 3"):
-        beat_ref_keeps(refs, spec, 3)
-    with pytest.raises(
-        ValueError, match="set up for 2 reference\\(s\\) but the sampler received 1"
-    ):
-        beat_ref_keeps(refs[:1], spec, 2)
-    # A scrambled bridge reorders blocks; differently shaped mods expose it.
-    shuffled = parse_beat_refs("a | b", [(_mod("a", h=8), 1), (_mod("b"), 1)])
-    with pytest.raises(ValueError, match="scramble_seed at -1"):
-        beat_ref_keeps(refs, shuffled, 2)
 
 
 def test_filter_payload_keeps_condition_latents_in_step_with_references():
@@ -312,7 +222,7 @@ def _take(monkeypatch, beats=2, total=40, with_layout=True):
     audio_t = round(frames * 5 / 3)
     x = [torch.zeros(1, 1, total, 2, 2), torch.zeros(1, 1, 2, audio_t)]
     prompts = tuple(torch.full((1, 3 + i, 8), float(i + 1)) for i in range(beats))
-    native = _image_ref(9, refmod=False, h=2, w=2)
+    native = _image_ref(9, h=2, w=2)
     refs = [native, _image_ref(1, h=2, w=2), _image_ref(2, h=2, w=2), _image_ref(3, h=2, w=2)]
     payload = {
         "refs": refs,
@@ -328,23 +238,14 @@ def _take(monkeypatch, beats=2, total=40, with_layout=True):
     return x, prompts[0], payload
 
 
-def _options(spec=None):
+def _options():
     options = {"sigmas": torch.tensor([1.0]), "sample_sigmas": torch.tensor([1.0, 0.0])}
-    if spec is not None:
-        options[BEAT_REFS_KEY] = spec
     return options
 
 
-MODS = [
-    (_mod("actors", h=2, w=2), 1.0),
-    (_mod("lake", h=2, w=2), 1.0),
-    (_mod("hall", h=2, w=2), 1.0),
-]
-
-
-def test_each_window_gets_its_beats_references(monkeypatch, capsys):
+def test_each_window_gets_its_beats_references(monkeypatch):
     x, context, payload = _take(monkeypatch)
-    spec = parse_beat_refs("actors, lake | actors, hall", MODS)
+    payload["h3forge_refpack_selection"] = (4, ((0, 1, 2), (0, 1, 3)))
     seen = []
 
     def run(local_x, timestep, text, opts, **kwargs):
@@ -358,19 +259,16 @@ def test_each_window_gets_its_beats_references(monkeypatch, capsys):
         return [torch.ones_like(local_x[0]), torch.ones_like(local_x[1])]
 
     video, audio = make_context_wrapper(ContextPolicy(25, 8, False, handoff="lead"))(
-        _executor(run), x, torch.tensor([1000]), context, _options(spec), minimax_payload=payload
+        _executor(run), x, torch.tensor([1000]), context, _options(), minimax_payload=payload
     )
     assert {beat for beat, _ in seen} == {0, 1}
     for beat, values in seen:
         assert values == ([9.0, 1.0, 2.0] if beat == 0 else [9.0, 1.0, 3.0])
     assert torch.equal(video, torch.ones_like(video)) and torch.equal(audio, torch.ones_like(audio))
     assert len(payload["refs"]) == 4 and len(payload["cond_video_latents"]) == 4
-    assert (
-        "per-beat RefMods: beat 1 = actors, lake; beat 2 = actors, hall" in capsys.readouterr().out
-    )
 
 
-def test_without_a_spec_every_window_keeps_the_payload_it_always_had(monkeypatch):
+def test_without_selection_every_window_keeps_the_payload_it_always_had(monkeypatch):
     x, context, payload = _take(monkeypatch)
 
     def run(local_x, timestep, text, opts, **kwargs):
@@ -380,14 +278,14 @@ def test_without_a_spec_every_window_keeps_the_payload_it_always_had(monkeypatch
         assert len([s for s in local["layout"].segments if s[2] == "ref_img"]) == 4
         return [torch.ones_like(local_x[0]), torch.ones_like(local_x[1])]
 
-    for options in (_options(), _options(parse_beat_refs("* | actors, lake, hall", MODS))):
-        make_context_wrapper(ContextPolicy(25, 8, False))(
-            _executor(run), x, torch.tensor([1000]), context, options, minimax_payload=payload
-        )
+    make_context_wrapper(ContextPolicy(25, 8, False))(
+        _executor(run), x, torch.tensor([1000]), context, _options(), minimax_payload=payload
+    )
 
 
 def test_a_single_window_take_filters_its_one_beat(monkeypatch):
     x, context, payload = _take(monkeypatch, beats=1, total=10)
+    payload["h3forge_refpack_selection"] = (4, ((0, 3),))
     seen = []
 
     def run(local_x, timestep, text, opts, **kwargs):
@@ -401,80 +299,26 @@ def test_a_single_window_take_filters_its_one_beat(monkeypatch):
         x,
         torch.tensor([1000]),
         context,
-        _options(parse_beat_refs("hall", MODS)),
+        _options(),
         minimax_payload=payload,
     )
     assert seen == [[9.0, 3.0]]
 
 
-def test_a_spec_with_the_wrong_number_of_beats_stops_before_any_window_runs(monkeypatch):
+def test_selection_with_the_wrong_number_of_beats_stops_before_any_window_runs(monkeypatch):
     x, context, payload = _take(monkeypatch)
+    payload["h3forge_refpack_selection"] = (4, ((0,), (1,), (2,)))
 
     def run(*args, **kwargs):
         raise AssertionError("no window may run")
 
-    with pytest.raises(ValueError, match="name 3 beat\\(s\\) but the take has 2"):
+    with pytest.raises(ValueError, match="does not match the conditioning"):
         make_context_wrapper(ContextPolicy(25, 8, False))(
             _executor(run),
             x,
             torch.tensor([1000]),
             context,
-            _options(parse_beat_refs("actors | lake | hall", MODS)),
-            minimax_payload=payload,
-        )
-
-
-def test_node_stores_the_spec_on_a_clone_and_clears_it_when_empty(monkeypatch):
-    nodes = _import_nodes(monkeypatch)
-    base = FakePatcher()
-    (patched,) = nodes.H3ForgeBeatRefMods().patch(base, MODS, "actors, lake | actors, hall")
-    spec = patched.model_options["transformer_options"][BEAT_REFS_KEY]
-    assert isinstance(spec, BeatRefs) and spec.beats == ((0, 1), (0, 2))
-    assert base.model_options == {}
-    # Later clones (the context node's, the sampler's) carry it along.
-    assert patched.clone().model_options["transformer_options"][BEAT_REFS_KEY] is spec
-    (cleared,) = nodes.H3ForgeBeatRefMods().patch(patched, MODS, "")
-    assert BEAT_REFS_KEY not in cleared.model_options["transformer_options"]
-    assert (
-        "H3ForgeBeatRefMods" in nodes.NODE_CLASS_MAPPINGS
-        and "H3ForgeBeatRefMods" in nodes.NODE_DISPLAY_NAME_MAPPINGS
-    )
-
-
-@pytest.mark.parametrize("arrived", [2, 1, 0])
-@pytest.mark.parametrize("positive", [True, False])
-def test_reference_arrivals_on_positive_and_negative_passes(arrived, positive):
-    spec = parse_beat_refs("a | b", [(_mod("a"), 1), (_mod("b"), 1)])
-    refs = [_image_ref(1), _image_ref(2)][:arrived] or None
-    if arrived == 2:
-        assert beat_ref_keeps(refs, spec, 2, positive=positive) == [(0,), (1,)]
-    elif arrived == 1:
-        with pytest.raises(
-            ValueError, match="set up for 2 reference\\(s\\) but the sampler received 1"
-        ):
-            beat_ref_keeps(refs, spec, 2, positive=positive)
-    elif positive:
-        with pytest.raises(ValueError, match=r"received 0.*reference-free baseline"):
-            beat_ref_keeps(refs, spec, 2, positive=positive)
-    else:
-        assert beat_ref_keeps(refs, spec, 2, positive=positive) is None
-
-
-def test_a_positive_window_pass_without_references_stops_before_any_window_runs(monkeypatch):
-    x, context, payload = _take(monkeypatch)
-    payload = {**payload, "refs": None}
-    spec = parse_beat_refs("actors | lake", MODS)
-
-    def run(*args, **kwargs):
-        raise AssertionError("no window may run")
-
-    with pytest.raises(ValueError, match="received 0"):
-        make_context_wrapper(ContextPolicy(25, 8, False))(
-            _executor(run),
-            x,
-            torch.tensor([1000]),
-            context,
-            _options(spec),
+            _options(),
             minimax_payload=payload,
         )
 
@@ -494,7 +338,7 @@ def test_missing_refs_follow_the_encoded_prompt_role(
     monkeypatch, beats, group, conditioning, slots, negative
 ):
     x, context, payload = _take(monkeypatch, beats=beats, with_layout=False)
-    prompts = payload.get("h3forge_prompt_segments")
+    prompts = payload.get("h3forge_prompt_segments", (context,))
     constants = definitions("comfy/conds.py", ["CONDRegular", "CONDConstant"])["CONDConstant"]
     encode = definitions("comfy/samplers.py", ["encode_model_conds"])["encode_model_conds"]
 
@@ -506,12 +350,11 @@ def test_missing_refs_follow_the_encoded_prompt_role(
         SimpleNamespace(get_dtype_inference=lambda: context.dtype),
         SimpleNamespace(preprocess_text_embeds=lambda text: text),
     )
-    row = {"model_conds": {}, **conditioning}
+    row = {"model_conds": {}, **conditioning, "h3forge_refpack_selection": (1, ((0,),) * beats)}
     if prompts:
         row.update(h3forge_prompt_segments=prompts, h3forge_prompt_segment_tags=(None,) * beats)
     prepared = encode(prepare, [row], x[0], "cpu", group)[0]["model_conds"]["minimax_payload"].cond
-    spec = parse_beat_refs(" | ".join(["actors"] * beats), MODS)
-    options = {**_options(spec), "cond_or_uncond": slots}
+    options = {**_options(), "cond_or_uncond": slots}
     calls = []
 
     def run(local_x, *args, **kw):
@@ -523,7 +366,7 @@ def test_missing_refs_follow_the_encoded_prompt_role(
         forward(_executor(run), x, torch.tensor([1000]), context, options, minimax_payload=prepared)
         assert calls
     else:
-        with pytest.raises(ValueError, match="received 0"):
+        with pytest.raises(ValueError, match="does not match the conditioning"):
             forward(
                 _executor(run), x, torch.tensor([1000]), context, options, minimax_payload=prepared
             )

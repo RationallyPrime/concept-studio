@@ -25,7 +25,7 @@ from PIL import Image
 from server import PromptServer
 
 from . import openrouter, telemetry, vllm_server
-from .cockpit import compose_prompt, format_prompt_file
+from .cockpit import compose_prompt, fixed_graph, format_prompt_file
 
 MAX_SHOTS = 8
 AUTO = "auto"
@@ -258,7 +258,7 @@ and no fades, titles or endings the user did not ask for.
 - Is in English, except spoken words, lyrics and visible text, which stay in their own language.
 - Has about the number of words the settings give.
 
-{references}{refmods}Then write, once for the whole scene, the sound every shot shares. Every shot gets these two texts unchanged, so describe \
+{references}Then write, once for the whole scene, the sound every shot shares. Every shot gets these two texts unchanged, so describe \
 a steady bed with nothing tied to a moment in the story: no swells, entrances, endings or changes at particular points.
 - soundscape: one to three sentences about the ambient sound, action sounds and breathing. No speech.
 - music: one or two sentences about background music only the audience hears (instruments, tempo, texture), or N/A for \
@@ -314,31 +314,6 @@ parts, sexual acts, injuries and bodily sounds with direct words, never with eup
 black. Where the scene names an act without detail, show it fully on screen. This adds detail, not events: nothing \
 happens that the scene does not ask for. The soundscape names bodily sounds just as plainly."""
 
-# RefMods (ComfyUI-MiniMaxH3Mod): stored references the model line carries into every sampling call. H3's text encoder
-# never sees them, so labels do nothing; what we know about writing for them is in the media-lab notes of 2026-11-17
-# (one physically possible frame, nothing named that is out of frame), 2026-11-22 (describe what the RefMod shows,
-# briefly, in agreement with it, in the same words in every beat) and 2026-11-30 (positions stated positively).
-REFMODS = """RefMods are loaded for this run. A RefMod is a stored reference (a place, a person, a creature or an \
-object) that the video model sees in every shot. The text does not reach it by name or label: for a RefMod never write \
-<Picture N>, <Subject N> or a file name, and give it no line in reference_sections. The user's message lists the \
-RefMods and what each shows. For each one:
-- In every shot where it is on screen, describe it briefly, in the same words every time, and in agreement with what \
-the user says it shows. For a place that means one clause of its look in the opening, beside the people. The RefMod supplies the look. Text that contradicts it (another hair colour, another kind of \
-hall) fights it, and the picture loses.
-- Two or three plain clauses of its fixed look are enough. Spend the words on what the RefMod cannot know: the action, \
-where each person is in the frame, props, weather, changes of light, the camera and the sound.
-- For a place, describe one view that can exist in a single frame and name nothing that is out of that frame: whatever \
-the text names gets put in the picture.
-- Say where things are, never what they do not do: "she stays at the foot of the steps", not "she does not climb".
-- Where the user has not said what a RefMod shows, invent nothing about its look: no colours, materials or \
-architecture beyond what the scene itself says. A plain noun from the scene ("the audience hall") is enough, and the \
-RefMod fills in the rest.
-
-"""
-
-REFMOD_LINES = """RefMods loaded for this run (the video model sees them; the text has no label for them):
-{lines}"""
-
 SETTINGS = """Settings for this run:
 - Shots: {shots}{duration} ({continuity}).
 - Words: about {words} in each shot.
@@ -351,23 +326,21 @@ Write {shots} shots ({continuity}). Check each one before you finish: it repeats
 before, it does not repeat the opening, and every spoken line has its (S1) or (S2)."""
 
 
-def system_prompt(continuity, ref2va, refmods=False, reference_table=False):
+def system_prompt(continuity, ref2va):
     """Everything the model is told that does not change between runs of one kind."""
     return (
         skill_text(continuity, ref2va)
         + "\n\n"
         + INSTRUCTIONS.format(
             continuity=CONTINUITY[continuity].format(handoff=HANDOFF),
-            references=REFERENCE_RULES if reference_table else REF2VA if ref2va else "",
-            refmods=REFMODS if refmods else "",
-            reference_reply=reference_reply(continuity, reference_table) if ref2va else "",
+            references=REFERENCE_RULES if ref2va else "",
+            reference_reply=reference_reply(continuity) if ref2va else "",
         )
     )
 
 
-# The Long take's overlap_seconds default (cockpit.MMH3LongTake). Under handoff=lead the earlier window owns the sound for
-# this long at the start of each later beat (H3Forge context.py, _audio_lead_spans).
-DEFAULT_OVERLAP = 2.0
+def take_defaults():
+    return fixed_graph()["choices"]["27"]["continuity"]["one take"]
 
 
 def run_message(
@@ -378,12 +351,10 @@ def run_message(
     write_dialogue,
     explicit,
     picture_lines,
-    refmods="",
-    overlap: float | list[float] = DEFAULT_OVERLAP,
+    overlap: float | list[float],
     beat_seconds=(),
 ):
-    """What changes with every run: the settings, what each picture and RefMod is, and the scene."""
-    picture_lines = "\n\n".join(part for part in (picture_lines, refmods) if part)
+    """What changes with every run: the settings, what each picture shows, and the scene."""
     hand_over = ""
     if continuity == "one take":
         if not isinstance(overlap, list):
@@ -411,9 +382,6 @@ def run_message(
 
 
 LONG_TAKE = "MMH3LongTake"
-REFMOD_LOADER = "MiniMaxH3RefModsLoader"
-REFMOD_BRIDGE = "MiniMaxH3RefModContinuumBridge"
-NO_REFMOD = "(none)"  # MiniMaxH3RefModsLoader.NONE
 
 
 def nodes_of(prompt, class_type):
@@ -424,73 +392,16 @@ def nodes_of(prompt, class_type):
     ]
 
 
-def refmods_in_graph(prompt):
-    """The names of the RefMods this graph loads, in loader order. None when every bridge is switched off. A bypassed
-    node is not in the prompt at all."""
-    bridges = nodes_of(prompt, REFMOD_BRIDGE)
-    if bridges and not any(bridge.get("enable", True) is not False for bridge in bridges):
-        return []
-    names = []
-    for inputs in nodes_of(prompt, REFMOD_LOADER):
-        for key in sorted(
-            (key for key in inputs if key.startswith("mod_")), key=lambda key: int(key[4:])
-        ):
-            name, strength = inputs[key], inputs.get(f"strength_{key[4:]}", 1.0)
-            if (
-                isinstance(name, str)
-                and name
-                and name != NO_REFMOD
-                and strength != 0
-                and name not in names
-            ):
-                names.append(name)
-    return names
-
-
-def refmod_lines(names, notes):
-    """The user-message lines: the user's notes on what the loaded RefMods show. File names stay out: given one, the
-    model wrote it into a shot ("The owner's workshop v1 shows", test of 2026-12-02)."""
-    if notes:
-        lines = [f"- {note}" for note in notes]
-    elif names:
-        lines = [
-            f"- {len(names)} loaded, and nobody has said what {'it shows' if len(names) == 1 else 'they show'}."
-        ]
-    else:
-        return ""
-    return REFMOD_LINES.format(lines="\n".join(lines))
-
-
 def graph_view(graph_context, prompt, continuity=AUTO):
-    """What the writer needs to know about the rest of the graph: {'continuity', 'take_references', 'refmods'}.
-
-    The cockpit's frontend fills graph_context at every queue (mmh3_cockpit.js, writerContext), which makes the Long
-    take's mode and the loaded RefMods real inputs of this node: ComfyUI's cache key follows a node's inputs, and its
-    IS_CHANGED pass gets no graph (PR 95 review), so reading the hidden prompt alone could reuse a stale result. A graph
-    queued through the API carries no graph_context; then the hidden prompt is read, and such a graph should set
-    continuity itself."""
+    """Use the app's explicit continuity and timing inputs so Comfy caches the right draft."""
     try:
         view = json.loads(graph_context) if graph_context else None
     except ValueError:
         view = None
-    if isinstance(view, dict) and view.get("ambiguous"):
-        # Several Long take nodes that disagree: an explicit continuity decides, and the writer's own sockets decide Ref2VA.
-        if continuity == AUTO:
-            raise ValueError(
-                "This graph has Long take nodes that disagree (one take and relay, or with and without "
-                "references). Set continuity on the writer."
-            )
-        return {
-            "continuity": continuity,
-            "take_references": None,
-            "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
-        }
     if isinstance(view, dict) and view.get("continuity") in CONTINUITY:
         overlap = seconds_or_none(view.get("overlap"))
         return {
             "continuity": view["continuity"],
-            "take_references": view.get("take_references"),
-            "refmods": [name for name in view.get("refmods") or [] if isinstance(name, str)],
             **({"overlap": overlap} if overlap is not None else {}),
             **(
                 {"beat_timing": view["beat_timing"]}
@@ -502,8 +413,6 @@ def graph_view(graph_context, prompt, continuity=AUTO):
     # advice is to set it on the writer.
     return {
         "continuity": continuity_in_graph(prompt) if continuity == AUTO else continuity,
-        "take_references": long_take_has_references(prompt),
-        "refmods": refmods_in_graph(prompt),
     }
 
 
@@ -512,7 +421,7 @@ def seconds_or_none(value):
 
 
 def run_overlap(options, view, prompt):
-    """The overlap the take will use: the Long take's resolved setting on the options wire, then the frontend's graph
+    """The overlap the take will use: the Long take's resolved setting on the options wire, then the app's graph
     context (which also keys ComfyUI's cache), then the hidden prompt, then the node default."""
     take = (options or {}).get("take")
     resolved = seconds_or_none(take.get("overlap_seconds")) if isinstance(take, dict) else None
@@ -520,9 +429,6 @@ def run_overlap(options, view, prompt):
         return resolved
     from_view = seconds_or_none((view or {}).get("overlap"))
     return from_view if from_view is not None else overlap_in_graph(prompt)
-
-
-TAKE_DEFAULTS = {"max_window_seconds": 33.0, "stagger": True, "freenoise": True}
 
 
 def latent_frame(latent):
@@ -545,7 +451,7 @@ def hand_over_seconds(shots, seconds, take):
     """The writer's no-line zone at the start of every later beat: the take's planned hand-over, rounded up to a
     tenth of a second and never under the overlap setting. Falls back to the setting when the take can't be planned
     here (no H3 Forge, or windows past the maximum), which Generate then refuses anyway."""
-    overlap = seconds_or_none(take.get("overlap_seconds")) or DEFAULT_OVERLAP
+    overlap = seconds_or_none(take.get("overlap_seconds")) or take_defaults()["overlap_seconds"]
     if shots < 2:
         return overlap
     try:
@@ -554,7 +460,7 @@ def hand_over_seconds(shots, seconds, take):
         frames = max(5, round(shots * seconds * 24))
         while frames % 17 != 5:
             frames += 1
-        settings = {**TAKE_DEFAULTS, **take, "overlap_seconds": overlap}
+        settings = {**take_defaults(), **take, "overlap_seconds": overlap}
         plan = takes.plan_take(frames, [seconds] * shots, settings)
         phase = (
             takes.forge_module("context").max_stagger_phase(plan["window"], plan["overlap"])
@@ -588,16 +494,17 @@ def writer_timing(shots, seconds, continuity, options, view, prompt):
     from .cockpit import MMH3ShotPrompts, seconds_to_frames
     from .runs import folder_name, read_manifest, run_base, run_path, take_start
 
+    defaults = take_defaults()
     dynamic = api_take.get("continuity")
     api_settings = (
         dynamic
         if isinstance(dynamic, dict)
-        else {key: api_take.get(f"continuity.{key}") for key in TAKE_DEFAULTS}
+        else {key: api_take.get(f"continuity.{key}") for key in defaults}
     )
     selected = take if take is not None else graph or api_settings
     settings = {
-        **TAKE_DEFAULTS,
-        **{key: selected[key] for key in TAKE_DEFAULTS if selected.get(key) is not None},
+        **defaults,
+        **{key: selected[key] for key in defaults if selected.get(key) is not None},
         "window_per_beat": True,
         "overlap_seconds": overlap,
     }
@@ -679,19 +586,7 @@ def overlap_in_graph(prompt):
         )
         if isinstance(seconds, int | float) and not isinstance(seconds, bool):
             found.append(float(seconds))
-    return max(found, default=DEFAULT_OVERLAP)
-
-
-def long_take_has_references(prompt):
-    """Whether the graph's Long take node hands reference images to H3. None when the graph has no Long take."""
-    takes = nodes_of(prompt, LONG_TAKE)
-    if not takes:
-        return None
-    return any(
-        key.startswith("reference_") and value is not None
-        for inputs in takes
-        for key, value in inputs.items()
-    )
+    return max(found, default=take_defaults()["overlap_seconds"])
 
 
 def continuity_in_graph(prompt):
@@ -727,26 +622,12 @@ light and composition as they are in the picture."""
 END_FRAME = """- The end frame is the last frame of shot {shots}. Steer shot {shots} so it ends on exactly that frame: the \
 same people in the same places, with the same clothing, light, composition and camera direction."""
 
-# Relay: H3 gets no reference images, so the pictures only shape the prose.
+# The writer gets pictures directly. The shared reference table supplies native H3 labels.
 REFERENCE = """- <Picture {n}> is a reference for "{label}". Wherever "{label}" is on screen, describe what the picture shows \
 (for a person: face, hair, build and clothing; for a creature or object: size, shape, colour and surface; for a place: \
 architecture, materials, props and light): in the opening when it is on screen in every shot, otherwise in the same \
 words in each shot where it is. Take only the look from it, not its pose \
 or framing. Never write <Picture {n}> or any other label in a shot."""
-
-# One take: the Long take node sends the same images to H3 as <Picture 1>-<Picture 4>, so the beats are Ref2VA texts.
-REF2VA = """The user attaches reference pictures named <Picture 1> and so on and says what each shows. H3 receives \
-the same pictures as numbered reference images with the same numbers, so the shots are Ref2VA texts written as the \
-skill's full-reference guide (ref-en.txt) says.
-- Write reference_sections once for the whole take: exactly three fields, each starting on its own line with its name and \
-a colon: subject_definitions, summary and retention_analysis. subject_definitions gives every referenced person, \
-creature, object or place its own <Subject N> line, saying which <Picture N> it comes from and the features to follow. \
-Name every <Picture N> the user lists there. The start and end frames are not reference images: give them no label.
-- Every shot is one detailed_description, read with reference_sections in front of it. At the first appearance of each \
-referenced subject in a shot, write its <Subject N> label beside its description, and describe it as its picture shows \
-it.
-
-"""
 
 REFERENCE_FIELDS = ("subject_definitions", "summary", "retention_analysis")
 BEAT_FIELDS = ("detailed_description", "overall_soundscape", "non_diegetic_music")
@@ -798,8 +679,8 @@ def check_reference_sections(text, table):
     return text
 
 
-def reference_reply(continuity, table):
-    marker = "reference_sections 1" if table and continuity == "relay" else "reference_sections"
+def reference_reply(continuity):
+    marker = "reference_sections 1" if continuity == "relay" else "reference_sections"
     fields = "\n".join(f"{field}:\n..." for field in REFERENCE_FIELDS)
     more = "\nRepeat this block for each shot with its number.\n" if marker.endswith(" 1") else ""
     return f"=== {marker} ===\n{fields}\n{more}"
@@ -873,8 +754,7 @@ def make_draft(
     return draft
 
 
-REF2VA_LINE = '- <Picture {n}> shows "{label}".'
-MAX_REFERENCES = 4  # cockpit.REFERENCE_SLOTS: writer reference_N is the Long take's reference_N, <Picture N> to H3
+MAX_REFERENCES = 4
 PICTURE_SIDE = (
     1280  # longest side sent; a 1280x720 frame is about 900 tokens to Qwen 3.8's vision tower
 )
@@ -883,24 +763,18 @@ PICTURE_SIDE = (
 def to_picture(image, socket):
     """A one-image ComfyUI IMAGE → a PIL picture scaled down to PICTURE_SIDE on its longest side."""
     if image.shape[0] != 1:
-        raise ValueError(
-            f"{socket} carries {image.shape[0]} images; connect one, the same one the Long take gets."
-        )
+        raise ValueError(f"{socket} carries {image.shape[0]} images; connect one image.")
     picture = Image.fromarray((image[0].cpu().numpy() * 255).clip(0, 255).astype(np.uint8))
     if max(picture.size) > PICTURE_SIDE:
         picture.thumbnail((PICTURE_SIDE, PICTURE_SIDE), Image.Resampling.LANCZOS)
     return picture
 
 
-def attach_pictures(shots, start_frame, end_frame, references, labels, ref2va):
-    """Every linked picture as (the name it is sent after, picture), and the user-message text that says what each is.
-    reference_N keeps its socket number, so the writer's <Picture N> is the one H3 gets on the Long take."""
-    linked = [reference is not None for reference in references]
-    if ref2va and any(not ok for ok in linked[: linked.count(True)]):
-        raise ValueError(
-            "Connect references from reference_1 on without gaps, as on the Long take: they are "
-            "<Picture 1>, <Picture 2> and so on in that order."
-        )
+def attach_pictures(shots, start_frame, end_frame, references, labels, cast):
+    """Swift connects each writer picture to the same numbered socket on References.
+    There it follows any saved groups, so use its final label in the writer's input too."""
+    count = len(cast.get("pictures", ()))
+    rows = cast["table"][-count:] if count else []
     pictures, lines, named = [], [], []
     if start_frame is not None:
         pictures.append(("The start frame:", to_picture(start_frame[:1], "start_frame")))
@@ -917,8 +791,13 @@ def attach_pictures(shots, start_frame, end_frame, references, labels, ref2va):
                 f"reference_{n} is linked but line {n} of reference_labels is empty. Name what it shows "
                 'there, for example "Midnight, the black horse".'
             )
-        pictures.append((f"<Picture {n}>:", to_picture(reference, f"reference_{n}")))
-        named.append((REF2VA_LINE if ref2va else REFERENCE).format(n=n, label=label))
+        if n <= len(rows):
+            tag = rows[n - 1]["labels"][0]
+            named.append(f'- {tag} shows "{label}".')
+        else:
+            tag = f"<Picture {n}>"
+            named.append(REFERENCE.format(n=n, label=label))
+        pictures.append((f"{tag}:", to_picture(reference, f"reference_{n}")))
     return pictures, PICTURES.format(lines="\n".join(lines + named)) if pictures else ""
 
 
@@ -965,30 +844,6 @@ def has_all_weights(folder):
         shards = set(json.loads(index.read_text())["weight_map"].values())
         return all((folder / shard).exists() for shard in shards)
     return any(folder.glob("*.safetensors"))
-
-
-def model_status():
-    """What the node says about each listed model."""
-    status = {}
-    for name in model_choices():
-        size, note = CATALOGUE.get(name.removeprefix("Qwen-VL/"), (None, ""))
-        folder = local_folder(name)
-        on_vllm = False
-        if folder and has_all_weights(folder):
-            place, on_vllm = "On this machine.", vllm_server.needs_vllm(folder)
-        elif size:
-            place, on_vllm = (
-                f"Downloads on first run, about {size} GB. On a kit pod the sync then keeps it in the kit.",
-                True,
-            )
-        else:
-            place = "Some of its weight files are missing."
-        if on_vllm:
-            place += " Runs on vLLM." + (
-                "" if vllm_server.installed() else " First use installs it, a few minutes."
-            )
-        status[name] = f"{place} {note}".strip()
-    return status
 
 
 def fetch(repo):
@@ -1133,7 +988,7 @@ def generate(loaded, system, user, pictures, max_tokens, temperature, seed):
     return reply.split("</think>")[-1].strip()
 
 
-def parse(reply, shots, ref2va=False, opening=False):
+def parse(reply, shots, opening=False):
     """The reply's sections. With `opening`, each shot is the opening followed by the shot's own text: the model writes
     the text every window shares once, and pasting it makes the windows open with exactly the same tokens."""
     marks = list(SECTION.finditer(reply))
@@ -1144,11 +999,6 @@ def parse(reply, shots, ref2va=False, opening=False):
         ).strip()
         sections[re.sub(r"\s+", " ", mark[1].lower())] = body
     missing = [str(n) for n in range(1, shots + 1) if not sections.get(f"shot {n}")]
-    if ref2va and not sections.get("reference_sections"):
-        raise ValueError(
-            "The model's reply has no reference_sections; try another text_seed or more max_tokens. "
-            f"Reply:\n{reply[:4000]}"
-        )
     if missing:
         raise ValueError(
             f"The model's reply has no shot {', '.join(missing)}; try another text_seed or more max_tokens. "
@@ -1509,10 +1359,7 @@ class MMH3ShotPromptWriter:
                         "IMAGE",
                         {
                             "tooltip": (
-                                f"<Picture {n}>: a person, creature, object or set plate, named on line {n} of reference_labels. In a "
-                                f"one take, connect the same image to the Long take's reference_{n} and link the draft to "
-                                "Shot prompts: the shots then name the reference. In a relay it only "
-                                "shapes the descriptions."
+                                f"<Picture {n}> is named on line {n} of reference_labels. Connect the same picture to References to condition generation."
                             )
                         },
                     )
@@ -1529,27 +1376,6 @@ class MMH3ShotPromptWriter:
                         ),
                     },
                 ),
-                # Last again, for the same reason as explicit.
-                "refmods": (
-                    "STRING",
-                    {
-                        "multiline": True,
-                        "default": "",
-                        "placeholder": (
-                            "RefMods: the writer sees which ones this graph loads, but not what is in them. One line each on "
-                            "what it shows, in the words the shots should use. For example:\n"
-                            "the workshop: red bricks, broad windows, wooden benches\n"
-                            "Morgan: a mechanic with short brown hair and green coveralls"
-                        ),
-                        "tooltip": (
-                            "What each loaded RefMod shows. The loader's prompt_hint output can be linked here. The writer "
-                            "then describes them the same way in every shot and writes no labels for them. To let it look, "
-                            "link a still of the RefMod to a reference socket and leave the Long take's reference unlinked."
-                        ),
-                    },
-                ),
-                # Filled by the frontend at every queue and hidden there: the Long take's mode and the loaded RefMods, so a
-                # change to either is a change to this node's inputs (graph_view).
                 "graph_context": (
                     "STRING",
                     {
@@ -1590,7 +1416,7 @@ class MMH3ShotPromptWriter:
                             "MiniMax-H3-Image with its h3-image-prompt-writing skill. shots is then how many different prompts "
                             "(1 to 3), each in a shot_N output with its aspect ratio in aspect_ratio (the first) and text (all). "
                             "Linked reference_N pictures become <Picture N>, and the job an edit. seconds, continuity, dialogue, "
-                            "start_frame, end_frame and RefMods do not apply."
+                            "start_frame and end_frame do not apply."
                         ),
                     },
                 ),
@@ -1651,7 +1477,6 @@ class MMH3ShotPromptWriter:
         start_frame=None,
         end_frame=None,
         reference_labels="",
-        refmods="",
         graph_context="",
         backend=HOSTED,
         openrouter_model=openrouter.DEFAULT_MODEL,
@@ -1682,7 +1507,6 @@ class MMH3ShotPromptWriter:
                 raise ValueError(
                     f"H3 Image mode writes 1 to {MAX_IMAGE_PROMPTS} prompts; shots is {shots}."
                 )
-            ref2va, refmod_text = False, ""
             if not any(slot is not None for slot in slots) and references.get("pictures"):
                 # Pictures connected through MMH3 • References, labelled from its table, unless the writer's own
                 # reference sockets are linked.
@@ -1703,16 +1527,8 @@ class MMH3ShotPromptWriter:
             )
             if beat_seconds:
                 shots = len(beat_seconds)
-            ref2va = bool(table) or (
-                continuity == "one take"
-                and any(slot is not None for slot in slots)
-                and view["take_references"] is not False
-            )
-            refmod_text = refmod_lines(
-                view["refmods"], [line.strip() for line in refmods.splitlines() if line.strip()]
-            )
             pictures, picture_lines = attach_pictures(
-                shots, start_frame, end_frame, slots, labels, ref2va and not table
+                shots, start_frame, end_frame, slots, labels, references
             )
             if table:
                 picture_lines = "\n\n".join(filter(None, [picture_lines, reference_message(table)]))
@@ -1720,7 +1536,7 @@ class MMH3ShotPromptWriter:
         def check(reply):
             if image:
                 return parse_image(reply, shots)
-            sections = parse(reply, shots, ref2va and not table, opening=True)
+            sections = parse(reply, shots, opening=True)
             if table:
                 missing = [key for key in ("soundscape", "music") if not sections.get(key)]
                 if missing:
@@ -1763,9 +1579,7 @@ class MMH3ShotPromptWriter:
                 f"Writing {shots} H3 Image prompt{'' if shots == 1 else 's'}{' (edit)' if pictures else ''}."
             )
         else:
-            system = system_prompt(
-                continuity, ref2va, bool(refmod_text), reference_table=bool(table)
-            )
+            system = system_prompt(continuity, bool(table))
             user = run_message(
                 scene,
                 shots,
@@ -1774,13 +1588,10 @@ class MMH3ShotPromptWriter:
                 write_dialogue,
                 explicit,
                 picture_lines,
-                refmod_text,
                 hand_over,
                 beat_seconds,
             )
-            report(
-                f"Writing {shots} shots ({continuity}{', Ref2VA' if ref2va else ''}{', RefMods' if refmod_text else ''})."
-            )
+            report(f"Writing {shots} shots ({continuity}{', Ref2VA' if table else ''}).")
         key = reply_key(
             backend,
             openrouter_model if backend == HOSTED else "",

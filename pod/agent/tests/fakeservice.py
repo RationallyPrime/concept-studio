@@ -145,7 +145,6 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         json.loads(manifest_path.read_text(encoding="utf-8")), input_dir=manifest_path.parent
     )
     slug = str(manifest["slug"])
-    formats = set(manifest.get("formats") or ["refpack", "refmod"])
     sources = list(manifest.get("sources") or [])
     output_dir = run_dir / "output"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -154,25 +153,16 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     vision_bytes = struct.pack("<f", 0.5) * (32 * 32 * 3)
     img_latent_f32 = b"\x00" * (24 * 1 * 2 * 2 * 4)
     vid_latent_f32 = b"\x00" * (24 * 2 * 2 * 2 * 4)
-    img_latent_f16 = b"\x00" * (24 * 1 * 2 * 2 * 2)
-    vid_latent_f16 = b"\x00" * (24 * 2 * 2 * 2 * 2)
     aud_latent_f32 = b"\x00" * (32 * 2 * 40 * 4)
 
     rp_visual_tensors: list[tuple[str, str, list[int], bytes]] = []
     rp_visual_entries: list[dict[str, Any]] = []
     rp_audio_tensors: list[tuple[str, str, list[int], bytes]] = []
     rp_audio_entries: list[dict[str, Any]] = []
-    rm_tensors: list[tuple[str, str, list[int], bytes]] = []
-    rm_members: list[dict[str, Any]] = []
     receipt_sources: list[dict[str, Any]] = []
 
-    visual_idx = 0
-    audio_idx = 0
-    any_masked = False
     has_video = False
     has_audio = False
-    audio_types = {"voice", "singing", "music_style", "sound_fx", "ambience"}
-    bg_retention = float(manifest.get("refmod_background_retention", 0.0))
     frame_policy = str(manifest.get("video_frame_policy", "pad final frame"))
 
     for i, src in enumerate(sources, start=1):
@@ -182,126 +172,61 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         digest = (
             hashlib.sha256(src_path.read_bytes()).hexdigest() if src_path.is_file() else "0" * 64
         )
-        masked = bool("refmod" in formats and src.get("mask_filename") is not None)
-        if masked:
-            any_masked = True
-        rec = containers.source_record(src, digest, masked)
+        rec = containers.source_record(src, digest)
         if kind in ("image", "video"):
             has_video = True
-            visual_idx += 1
             t_lat = 1 if kind == "image" else 2
-            if "refpack" in formats:
-                e_idx = len(rp_visual_entries)
-                lat_key = f"references.{e_idx}.latent"
-                vis_key = f"references.{e_idx}.vision"
-                rp_visual_tensors.append(
-                    (
-                        lat_key,
-                        "F32",
-                        [1, 24, t_lat, 2, 2],
-                        img_latent_f32 if kind == "image" else vid_latent_f32,
-                    )
+            e_idx = len(rp_visual_entries)
+            lat_key = f"references.{e_idx}.latent"
+            vis_key = f"references.{e_idx}.vision"
+            rp_visual_tensors.append(
+                (
+                    lat_key,
+                    "F32",
+                    [1, 24, t_lat, 2, 2],
+                    img_latent_f32 if kind == "image" else vid_latent_f32,
                 )
-                rp_visual_tensors.append((vis_key, "F32", [1, 32, 32, 3], vision_bytes))
-                entry: dict[str, Any] = {"kind": kind, "latent_key": lat_key, "vision_key": vis_key}
-                if kind == "video":
-                    entry.update(
-                        timestamps=[0.0],
-                        frame_count=5,
-                        fps=24.0,
-                        original_resampled_frames=5,
-                        frame_policy=frame_policy,
-                    )
-                rp_visual_entries.append(entry)
-                rec["refpack_width"] = 32
-                rec["refpack_height"] = 32
-                rec["refpack_frames"] = 1 if kind == "image" else 5
-                rec["refpack_latent_shape"] = [1, 24, t_lat, 2, 2]
-                rec["tokens_refpack"] = t_lat
-            if "refmod" in formats:
-                m_idx = len(rm_members)
-                rm_tensors.append(
-                    (
-                        f"ref_{m_idx}",
-                        "F16",
-                        [1, 24, t_lat, 2, 2],
-                        img_latent_f16 if kind == "image" else vid_latent_f16,
-                    )
+            )
+            rp_visual_tensors.append((vis_key, "F32", [1, 32, 32, 3], vision_bytes))
+            entry: dict[str, Any] = {"kind": kind, "latent_key": lat_key, "vision_key": vis_key}
+            if kind == "video":
+                entry.update(
+                    timestamps=[0.0],
+                    frame_count=5,
+                    fps=24.0,
+                    original_resampled_frames=5,
+                    frame_policy=frame_policy,
                 )
-                rm_members.append(
-                    {
-                        "_format_version": 4,
-                        "name": f"{slug}_{visual_idx:02d}",
-                        "kind": kind,
-                        "latent_h": 2,
-                        "latent_w": 2,
-                        "latent_t": t_lat,
-                        "mode": "encode",
-                        "source": kind,
-                        "source_shape": f"{t_lat}x2x2",
-                        "pool": "fake",
-                        "optimize_steps": 0,
-                        "tags": [f"masked (bg_retention={bg_retention})"] if masked else ["fake"],
-                        "description": manifest.get("description", ""),
-                        "concept_type": manifest["concept_type"],
-                        "sample_rate": 32000,
-                    }
-                )
-                rec["refmod_latent_shape"] = [1, 24, t_lat, 2, 2]
-                rec["tokens_refmod"] = t_lat
+            rp_visual_entries.append(entry)
+            rec["refpack_width"] = 32
+            rec["refpack_height"] = 32
+            rec["refpack_frames"] = 1 if kind == "image" else 5
+            rec["refpack_latent_shape"] = [1, 24, t_lat, 2, 2]
+            rec["tokens_refpack"] = t_lat
         else:
             has_audio = True
-            audio_idx += 1
             rec["duration_seconds"] = 1.0
             rec["sample_rate"] = 32000
-            if "refpack" in formats:
-                e_idx = len(rp_audio_entries)
-                aud_key = f"references.{e_idx}.audio_latent"
-                rp_audio_tensors.append((aud_key, "F32", [1, 32, 2, 40], aud_latent_f32))
-                rp_audio_entries.append(
-                    {
-                        "kind": "audio",
-                        "audio_latent_key": aud_key,
-                        "ref_audio_t": 40,
-                        "duration_seconds": 1.0,
-                        "source_sample_rate": 32000,
-                        "vae_sample_rate": 32000,
-                    }
-                )
-                rec["refpack_latent_shape"] = [1, 32, 2, 40]
-                rec["tokens_refpack"] = 80
-            if "refmod" in formats:
-                m_idx = len(rm_members)
-                rm_tensors.append((f"ref_{m_idx}", "F32", [1, 32, 2, 40], aud_latent_f32))
-                rm_members.append(
-                    {
-                        "_format_version": 4,
-                        "name": f"{slug}_audio_{audio_idx:02d}",
-                        "kind": "audio",
-                        "latent_h": 0,
-                        "latent_w": 0,
-                        "latent_t": 40,
-                        "mode": "encode",
-                        "source": "audio",
-                        "source_shape": "32x2x40",
-                        "pool": "audio 32kHz",
-                        "optimize_steps": 0,
-                        "tags": ["fake"],
-                        "description": manifest.get("description", ""),
-                        "concept_type": manifest["concept_type"]
-                        if manifest["concept_type"] in audio_types
-                        else "voice",
-                        "sample_rate": 32000,
-                    }
-                )
-                rec["refmod_latent_shape"] = [1, 32, 2, 40]
-                rec["tokens_refmod"] = 80
+            e_idx = len(rp_audio_entries)
+            aud_key = f"references.{e_idx}.audio_latent"
+            rp_audio_tensors.append((aud_key, "F32", [1, 32, 2, 40], aud_latent_f32))
+            rp_audio_entries.append(
+                {
+                    "kind": "audio",
+                    "audio_latent_key": aud_key,
+                    "ref_audio_t": 40,
+                    "duration_seconds": 1.0,
+                    "source_sample_rate": 32000,
+                    "vae_sample_rate": 32000,
+                }
+            )
+            rec["refpack_latent_shape"] = [1, 32, 2, 40]
+            rec["tokens_refpack"] = 80
         receipt_sources.append(rec)
         print(f"[refasset] encoded {i}/{len(sources)} {filename} ({kind})", flush=True)
 
     artifacts: list[dict[str, Any]] = []
     visual_tokens_rp = 0
-    visual_tokens_rm = 0
     audio_tokens_total = 0
 
     for kind, asset_name, entries, tensors, encoder in (
@@ -321,19 +246,6 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
             tokens = audio_tokens_total = 80 * len(entries)
         artifacts.append(containers.artifact(kind, rel, meta, tokens, size, digest))
 
-    if rm_members:
-        rel = f"refmod/{slug}.safetensors"
-        meta = containers.refmod(slug, rm_members)
-        size, digest = _write_fake_safetensors(
-            output_dir / rel, rm_tensors, {containers.REFMOD_META_KEY: json.dumps(meta)}
-        )
-        visual_tokens_rm = sum(m["latent_t"] for m in rm_members if m["kind"] != "audio")
-        aud_rm = sum(2 * m["latent_t"] for m in rm_members if m["kind"] == "audio")
-        audio_tokens_total = max(audio_tokens_total, aud_rm)
-        artifacts.append(
-            containers.artifact("refmod", rel, meta, visual_tokens_rm + aud_rm, size, digest)
-        )
-
     _write_fake_png(output_dir / "preview.png")
     receipt = {
         "schema_version": 1,
@@ -349,18 +261,12 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         "video_vae_file": "vae/minimax_h3_video_vae_fp16.safetensors" if has_video else None,
         "audio_vae_file": "vae/minimax_h3_audio_vae_fp32.safetensors" if has_audio else None,
         "reference_megapixels": float(manifest.get("reference_megapixels", 0.3)),
-        "refmod_resolution": int(manifest.get("refmod_resolution", 1024)),
-        "refmod_max_tokens": manifest["refmod_max_tokens"],
         "video_frame_policy": frame_policy,
-        "refmod_masked": any_masked,
-        "refmod_background_retention": bg_retention,
         "visual_tokens_refpack": visual_tokens_rp,
-        "visual_tokens_refmod": visual_tokens_rm,
         "audio_tokens": audio_tokens_total,
         "preview_path": "preview.png",
         "sources": receipt_sources,
         "artifacts": artifacts,
-        "warnings": [],
         "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     receipt_tmp = output_dir / "receipt.json.tmp"
@@ -368,7 +274,7 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     os.replace(receipt_tmp, output_dir / "receipt.json")
     print(
         f"[refasset] complete {slug} (visual_refpack={visual_tokens_rp}, "
-        f"visual_refmod={visual_tokens_rm}, audio={audio_tokens_total})",
+        f"audio={audio_tokens_total})",
         flush=True,
     )
 

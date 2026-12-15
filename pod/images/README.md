@@ -82,7 +82,6 @@ The two in-repo packs are documented in the
 | ComfyUI-KJNodes | `3775437d`, the kit's explicit upgrade from its older baked copy. Provides the preview override, Sage patch, feed-forward and low-VRAM attention nodes. | GPL-3.0 |
 | ComfyUI-VideoHelperSuite | `775ae691` from user-nodes, for the optional control-video loader. | GPL-3.0 |
 | ComfyUI-Licon-H3-INT8-Backend | `a3f03b75`, boot pin for the Native/Legacy selector. Its installer verifies and unpacks the private-to-the-pack Kitchen 0.2.35 extension from its public wheel manifest. Core retains its own Kitchen version. | Apache-2.0 |
-| ComfyUI-MiniMaxH3Mod | `54f93eb6`, boot pin. The References node calls its RefMods loader and Continuum bridge when an operator selects a RefMod. | MIT |
 | MiniMax H3 latent upscaler | `1ddcc33e`, the main-branch tree whose files and archive time match the kit's 0.2.2 directory. The tag differs in two README files. The existing Enhance path calls `MinimaxH3LatentUpscaler3D`. | No licence file or licence field at this revision (its parent, LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, is MIT). Not baked into the image: `start-comfy.sh` fetches this pinned commit on the pod at startup (`render/runtime-packs.txt`), so the published image does not redistribute it. |
 | ComfyUI Nvidia VFX Nodes | `38d790de`, version 0.2.1. Its shipped files match the final overlay. Existing Enhance calls the RTX VSR, frame generation and HDR nodes at execution time. | Apache-2.0 (node code), NVIDIA SDK licence (bindings/runtime) |
 
@@ -101,7 +100,7 @@ The [weight inventory](render/weights.txt) names every fixed-graph checkpoint, i
 ComfyUI destination, public Hub revision, file and SHA-256. All 18 sources returned the
 recorded SHA-256 as their public Hugging Face LFS object ID. Boot verifies the downloaded
 bytes before making them visible to ComfyUI. The manifest also covers the four older
-interpolators the kit made selectable. User-picked checkpoints, LoRAs, RefMods, RefPacks,
+interpolators the kit made selectable. User-picked checkpoints, LoRAs, RefPacks,
 pictures, video and audio belong to the project owner.
 
 | Weight group | Files and use |

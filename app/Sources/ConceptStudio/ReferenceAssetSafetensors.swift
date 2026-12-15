@@ -325,6 +325,7 @@ private extension ReferenceAssetSafetensors {
         file: SafetensorsFile?,
         input: SceneBundleEntryInput
     ) throws -> LoadedPack {
+        try ConceptReferenceConfig.validateDescription(input.description)
         let fileName = input.fileURL.lastPathComponent
         guard let rawManifest = metadata[refPackMetaKey],
               let manifest = try JSONValue(parsing: rawManifest).objectValue,

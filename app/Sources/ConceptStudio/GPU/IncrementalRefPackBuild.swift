@@ -75,7 +75,7 @@ enum IncrementalRefPackBuild {
             // Image and motion roles require visual media on the worker, even when only voice changed.
             if partial.sources.allSatisfy({ $0.kind == .audio }) {
                 partial.role = .audio
-                partial.conceptType = RefPackRole.audio.refModConceptType
+                partial.conceptType = partial.role.conceptType
             }
             let built = try await encode(missing.map { prepared.files[$0] }, partial)
             let encoded = try readReceipt(built)
@@ -195,12 +195,6 @@ enum IncrementalRefPackBuild {
         }
         receipt.visualTokensRefpack = visual.reduce(0) { $0 + $1.source.tokensRefpack }
         receipt.audioTokens = audio.reduce(0) { $0 + $1.source.tokensRefpack }
-        let tokens = receipt.visualTokensRefpack + receipt.audioTokens
-        // RefPack-only builds have one worker warning, based on the combined pack size.
-        let warning = H3ReferenceBudget.shared.refpackHeavyTokenWarning
-        receipt.warnings = tokens > warning ? [
-            "RefPack total (\(tokens) tokens) exceeds \(warning); watch DiT attention VRAM.",
-        ] : []
         let tiles = visual.prefix(4).compactMap { entry -> (image: CGImage, label: String)? in
             guard let tensor = entry.tensors["vision"], let image = firstFrame(tensor) else { return nil }
             return (image, entry.source.originalName ?? entry.source.filename)

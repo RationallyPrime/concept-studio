@@ -235,11 +235,6 @@ def _inspect_prompt_graph(wf_prompt):
                 info["loras"].append(
                     (f"{_stem(lora)} [speed]", float(preset.get("strength", 1.0)), None)
                 )
-        elif ctype in ("MMH3SamplingOptions", "MMH3GenerationOptions"):
-            info["steps"] = inp.get("generation_steps", info["steps"])
-            info["sampler"] = inp.get("generation_sampler", info["sampler"])
-            info["scheduler"] = inp.get("generation_scheduler", info["scheduler"])
-            info["sigmas"] = None
         elif ctype == "MMH3VRAMProfile":
             prof = inp.get("profile")
             if isinstance(prof, dict):
@@ -295,8 +290,11 @@ def _inspect_prompt_graph(wf_prompt):
             info["attention"] = str(inp.get("attention", "pytorch attention"))
         elif ctype in ("TorchCompileModelAdvanced", "TorchCompileModel"):
             info["compile"] = f"{inp.get('backend', 'inductor')} ({inp.get('mode', 'default')})"
-        elif ctype == "H3ForgeNAG":
-            info["guidance"] = f"NAG scale={inp.get('nag_scale', '')}"
+        elif ctype == "H3ForgeGuidance":
+            if inp.get("sparse_attention") == "sol-attn":
+                info["attention"] = "Sol sparse"
+            if inp.get("nag"):
+                info["guidance"] = f"NAG scale={inp.get('nag_scale', '')}"
         elif ctype == "MiniMaxH3FunControlNetApply":
             _, patch_node = _follow(wf_prompt, inp.get("model_patch"))
             patch_name = _stem((patch_node or {}).get("inputs", {}).get("name", "FunControlNet"))

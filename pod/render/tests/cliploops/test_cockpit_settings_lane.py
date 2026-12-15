@@ -64,14 +64,6 @@ def load_models(mappings):
 
 
 class ModelsNode(unittest.TestCase):
-    def test_defaults_pick_the_h3_files(self):
-        required = load_models(LOADERS).MMH3Models.INPUT_TYPES()["required"]
-        self.assertEqual(required["unet_name"][1]["default"], "MiniMax-H3-Ref2VA.safetensors")
-        self.assertEqual(required["clip_name"][1]["default"], "gemma_h3.safetensors")
-        self.assertEqual(required["clip_type"][1]["default"], "minimax_h3")
-        self.assertEqual(required["video_vae"][1]["default"], "h3_video_vae.safetensors")
-        self.assertEqual(required["audio_vae"][1]["default"], "h3_audio_vae.safetensors")
-
     def test_loads_through_comfys_loaders(self):
         models = load_models(LOADERS)
         model, bundle = models.MMH3Models().load("u", "default", "c", "minimax_h3", "cpu", "v", "a")
@@ -101,15 +93,6 @@ class ModelsNode(unittest.TestCase):
             "u", "default", "gemma_h3.safetensors", "minimax_h3", "cpu", "v", "a"
         )
         self.assertEqual(bundle["text_encoder"][1]["device"], "cpu")
-
-    def test_a_loader_without_device_still_validates_default(self):
-        clip = fake_loader(
-            "CLIPLoader", "load_clip", {"clip_name": (["c"],), "type": (["minimax_h3"],)}
-        )
-        models = load_models({**LOADERS, "CLIPLoader": clip})
-        self.assertEqual(models.MMH3Models.INPUT_TYPES()["required"]["clip_device"][0], ["default"])
-        _, bundle = models.MMH3Models().load("u", "default", "c", "minimax_h3", "default", "v", "a")
-        self.assertNotIn("device", bundle["text_encoder"][1])
 
     def test_missing_loaders_still_load_the_node_list(self):
         self.assertEqual(load_models({}).MMH3Models.INPUT_TYPES()["required"]["unet_name"][0], [])

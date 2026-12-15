@@ -4,23 +4,18 @@ The pack under `custom_nodes/ComfyUI-H3Forge` comes from
 `RationallyPrime/ComfyUI-H3Forge` at
 `3179e04db82924b527e4e2cbc836c63825a3f0c7`, exported with
 `git archive`. The kit boot script installs this revision over the
-image snapshot's older `23035a4`. The copied pack retains the original
-module layout, ComfyUI registration names, version file, Apache-2.0 license
-and the upstream README's design credits. The 13 registered classes
-include the window and hand-over implementation, `H3ForgeRenoiseWindow`
-and `H3ForgeRenoiseStitch`. [Upstream tree](https://github.com/RationallyPrime/ComfyUI-H3Forge/tree/3179e04db82924b527e4e2cbc836c63825a3f0c7)
+image snapshot's older `23035a4`. The current pack keeps the original
+module layout, version file, Apache-2.0 license and design credits. The app uses
+the combined Guidance node for FETA and NAG, the Chained A/V Context Windows
+node for long takes, and the native RefPack compiler. The renderer no longer
+registers standalone guidance, timeline planning or separate asset routing nodes.
+[Upstream tree](https://github.com/RationallyPrime/ComfyUI-H3Forge/tree/3179e04db82924b527e4e2cbc836c63825a3f0c7)
 
 ## Public import
 
-- Kept every runtime Python module, both test helpers, all node and behavior
-  tests, and the small masked-interval API workflow exercised by the renoise
-  test. The example identifies models and input media by filename.
-- Replaced project character, costume, location and motion names with neutral
-  examples in the beat reference tooltip, its docstring, and the tests for
-  beat references, RefX and RefPacks. This includes input strings and their
-  expected outputs. A comparison of `INPUT_TYPES()` for all 13 registered
-  classes found identical input groups, names, types, defaults, choices
-  and bounds. One tooltip uses the new example names.
+- Retained the CPU behavior tests, shared helpers and masked-interval API workflow
+  exercised by the renoise test. The example identifies models and input media by filename.
+- Replaced project-specific character and location names with neutral examples.
 - Left out the upstream release and merge automation (including its own
   announcement test), package lock and CI, generated file list, project
   examples, UI workflow, render reports, quality measurements and operational
@@ -36,10 +31,6 @@ and `H3ForgeRenoiseStitch`. [Upstream tree](https://github.com/RationallyPrime/C
   imports supplied at runtime. The pack entry point has a line-specific
   exception for the relative import that ComfyUI resolves after naming the
   package from its on-disk directory.
-
-A redacted Gitleaks scan flagged `BEAT_REFS_KEY` in `h3forge/beat_refs.py`.
-The value is the dictionary field name `h3forge_beat_refmods` used to pass
-conditioning between nodes. The source and the import use the same field name.
 
 ## CPU test scope
 

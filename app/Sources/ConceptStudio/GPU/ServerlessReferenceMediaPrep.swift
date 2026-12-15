@@ -209,7 +209,6 @@ enum ServerlessReferenceMediaPrep {
             preparedSources.append(ReferenceAssetManifestSource(
                 filename: prepared.stagedName,
                 kind: source.kind,
-                maskFilename: source.maskFilename,
                 originalName: source.originalName
             ))
         }
@@ -240,7 +239,6 @@ enum ServerlessReferenceMediaPrep {
                 compactedSources.append(ReferenceAssetManifestSource(
                     filename: compact.stagedName,
                     kind: source.kind,
-                    maskFilename: source.maskFilename,
                     originalName: source.originalName
                 ))
             } else {

@@ -4,7 +4,6 @@ nothing crosses them as a decoded frame. A one-beat take is a single unwindowed 
 plates, say) every window sees them, through H3Forge's Reference Pipe."""
 
 import importlib
-import inspect
 import itertools
 import math
 import re
@@ -349,7 +348,6 @@ def take_condition(
     frames,
     guides,
     options,
-    references=(),
     sections="",
     refpack=None,
     window_selection=None,
@@ -379,9 +377,8 @@ def take_condition(
             raise RuntimeError(
                 f"The take was planned for {frames} frames but H3 allocated {frame_count} latents."
             )
-    elif references or sections:
+    elif sections:
         texts = reference_prompts(prompts)
-        images = {f"ref_image_{n}": image for n, image in enumerate(references, 1)}
         if len(texts) == 1:
             positive, latent = MiniMaxH3ReferenceToVideo.execute(
                 text_encoder,
@@ -391,7 +388,7 @@ def take_condition(
                 frames,
                 ref_image_size="match",
                 vae=vae,
-                ref_images=images,
+                ref_images={},
             )
         else:
             forge = nodes.NODE_CLASS_MAPPINGS["H3ForgeReferencePipePrompt"]()
@@ -406,7 +403,6 @@ def take_condition(
                 global_prompt=sections,
                 segment_durations=",".join(map(str, weights)),
                 delimiter="|",
-                **images,
             )
         frame_count = latent["samples"].tensors[0].shape[2]
         if frame_count != video_latent_t(frames):
@@ -491,17 +487,9 @@ def windowed(model, plan):
         segment_seams="blend",
         freenoise=plan["freenoise"],
         **({"beat_layouts": plan["beat_layouts"]} if "beat_layouts" in plan else {}),
-        **handoff(forge),
+        handoff="lead",
+        lead=0.5,
     )[0]
-
-
-def handoff(forge):
-    """One-way handoff for the overlaps, when the installed H3Forge has it: the earlier window alone writes
-    each shared latent and the next window reads that estimate at half noise, so the two never average into
-    a soft, shimmering dissolve. An older H3Forge blends as before."""
-    if "handoff" not in inspect.signature(forge.patch).parameters:
-        return {}
-    return {"handoff": "lead", "lead": 0.5}
 
 
 def guidance(model, negatives, options, needed=True):
@@ -512,19 +500,9 @@ def guidance(model, negatives, options, needed=True):
     off, the run goes ahead and the log says the negatives were not used. Encodes nothing, so it is cheap to call before any file is moved."""
     if not any((text or "").strip() for text in negatives):
         return None
-    forge = sys.modules.get(
-        getattr(nodes.NODE_CLASS_MAPPINGS.get("H3ForgeNAG"), "__module__", None)
-    )
-    supply = getattr(forge, "nag_with_negatives", None)
-    if forge is None or supply is None:
-        if not needed:
-            return None
-        raise ValueError(
-            "A shot has a negative prompt, which needs a ComfyUI-H3Forge with per-shot negatives "
-            "(2026-11-30 or later). Update it or clear the negatives."
-        )
     if model is None or options.get("validate_only"):
         return None
+    forge = forge_module("nodes")
     if forge.nag_settings(model) is None:
         # NAG switched off (on H3 Forge Guidance, say) is a choice, not a mistake: the run goes ahead and says so.
         if needed:
@@ -533,7 +511,7 @@ def guidance(model, negatives, options, needed=True):
                 "negative has no effect on this run. Turn NAG on in H3 Forge Guidance to use it."
             )
         return None
-    return supply
+    return forge.nag_with_negatives
 
 
 def guided(model, text_encoder, negatives, options, needed=True):

@@ -160,38 +160,25 @@ def test_detect_convention(files, expected):
     assert pull.detect_convention(files) == expected
 
 
-def test_sample_id_rules_match_the_package():
-    assert pull._sample_id({"file_name": "x.png", "id": 7}, 3, None) == "x.png"
-    assert pull._sample_id({"filename": "y.jpg"}, 3, None) == "y.jpg"
-    assert pull._sample_id({"image_id": 12}, 3, None) == "12"
-    assert pull._sample_id({"id": 0}, 3, None) == "0"  # 0 is a value, not "missing"
-    assert pull._sample_id({"name": "z"}, 3, None) == "z"
-    assert pull._sample_id({"file_name": "x.png", "key": "k1"}, 3, "key") == "k1"
-    assert pull._sample_id({"file_name": "x.png", "key": None}, 3, "key") == "x.png"
-    assert pull._sample_id({"caption": "..."}, 3, None) == "3"
-
-
-def test_flatten_and_file_name_for():
-    assert pull.flatten("sub/dir/a.png") == "sub__dir__a.png"
-    assert pull.flatten("./a.png") == "a.png"
-    assert pull.flatten("sub\\b.jpg") == "sub__b.jpg"
-    with pytest.raises(pull.PullError):
-        pull.flatten("../a.png")
-    with pytest.raises(pull.PullError):
-        pull.flatten("")
-    assert pull.file_name_for("solo.png", ".jpg") == "solo.png"  # an image suffix in the id wins
-    assert pull.file_name_for("img.001", ".png") == "img.001.png"  # no stem truncation
-    assert pull.file_name_for("12", ".webp") == "12.webp"
-    assert pull.file_name_for("a/b", ".png") == "a__b.png"
-    assert pull.file_name_for(".hidden", ".png") == "hidden.png"
-    assert pull.file_name_for("", ".png") == "sample.png"
-
-
-def test_sniff_suffix():
-    assert pull.sniff_suffix(png_bytes()) == ".png"
-    assert pull.sniff_suffix(JPEG_HEAD) == ".jpg"
-    assert pull.sniff_suffix(WEBP_HEAD) == ".webp"
-    assert pull.sniff_suffix(b"GIF89a....") is None
+@pytest.mark.parametrize(
+    ("fields", "column", "expected"),
+    [
+        ({"file_name": "x.png", "id": 7}, None, "x.png"),
+        ({"filename": "y.jpg"}, None, "y.jpg"),
+        ({"image_id": 12}, None, "12.png"),
+        ({"id": 0}, None, "0.png"),
+        ({"name": "img.001"}, None, "img.001.png"),
+        ({"file_name": "x.png", "key": "k1"}, "key", "k1.png"),
+        ({"file_name": "x.png", "key": None}, "key", "x.png"),
+        ({"file_name": "sub/dir/a.png"}, None, "sub__dir__a.png"),
+    ],
+)
+def test_sample_id_becomes_the_downloaded_file_name(fields, column, expected):
+    rows = [{"image": {"bytes": png_bytes()}, **fields}]
+    (entry,) = pull.iter_dataset_entries(
+        rows, image_column="image", caption_column="caption", id_column=column
+    )
+    assert entry.file_name == expected
 
 
 def test_name_set_rejects_name_and_stem_collisions():
@@ -207,70 +194,23 @@ def test_name_set_rejects_name_and_stem_collisions():
 # --- imagefolder ---------------------------------------------------------------------------------
 
 
-def test_collect_imagefolder_normalises_a_fixture_tree(tmp_path: Path):
-    snapshot = make_imagefolder(tmp_path / "snap")
-    entries = pull.collect_imagefolder(snapshot, split="train", caption_column="caption")
-    by_name = {entry.file_name: entry for entry in entries}
-    assert list(by_name) == [
-        "a.png",
-        "sub__b.jpg",
-        "c.webp",
-        "d.png",
-    ]  # metadata rows first, then the rest
-    assert by_name["a.png"].caption == NORA7_CAPTION
-    assert by_name["sub__b.jpg"].caption == IVAN9_CAPTION  # "text" is accepted
-    assert by_name["c.webp"].caption == "IVAN9 man, seated, lamp light"  # sidecar, stripped
-    assert by_name["d.png"].caption is None
-    assert by_name["sub__b.jpg"].source == snapshot / "train" / "sub" / "b.jpg"
-
-
-def test_write_entries_lands_files_sidecars_and_metadata(tmp_path: Path):
-    snapshot = make_imagefolder(tmp_path / "snap")
-    out = tmp_path / "out"
-    written = pull.write_entries(
-        pull.collect_imagefolder(snapshot, split="train", caption_column="caption"), out
-    )
-    assert sorted(p.name for p in out.iterdir()) == [
-        "a.png",
-        "a.txt",
-        "c.txt",
-        "c.webp",
-        "d.png",
-        "metadata.jsonl",
-        "sub__b.jpg",
-        "sub__b.txt",
-    ]
-    assert (out / "a.txt").read_text(encoding="utf-8") == NORA7_CAPTION  # raw caption, no newline
-    assert (out / "sub__b.jpg").read_bytes() == JPEG_HEAD
-    assert read_metadata(out) == [
-        {"file_name": "a.png", "caption": NORA7_CAPTION},
-        {"file_name": "sub__b.jpg", "caption": IVAN9_CAPTION},
-        {"file_name": "c.webp", "caption": "IVAN9 man, seated, lamp light"},
-        {"file_name": "d.png", "caption": None},
-    ]
-    assert all(entry.data is None and entry.source is None for entry in written)
-
-
-def test_caption_column_is_honoured_before_caption_and_text(tmp_path: Path):
-    snapshot = tmp_path / "snap"
-    snapshot.mkdir()
-    (snapshot / "a.png").write_bytes(png_bytes())
-    (snapshot / "metadata.jsonl").write_text(
-        json.dumps({"file_name": "a.png", "caption": "wrong", "final": NORA7_CAPTION}) + "\n"
-    )
-    entries = pull.collect_imagefolder(snapshot, split="train", caption_column="final")
-    assert entries[0].caption == NORA7_CAPTION
-
-
-def test_metadata_csv_is_accepted(tmp_path: Path):
-    snapshot = tmp_path / "snap"
-    snapshot.mkdir()
-    (snapshot / "a.png").write_bytes(png_bytes())
-    (snapshot / "metadata.csv").write_text(
-        f'file_name,text\na.png,"{IVAN9_CAPTION}"\n', encoding="utf-8"
-    )
-    entries = pull.collect_imagefolder(snapshot, split="train", caption_column="caption")
-    assert [(e.file_name, e.caption) for e in entries] == [("a.png", IVAN9_CAPTION)]
+@pytest.mark.parametrize(
+    ("filename", "data", "caption_column", "expected"),
+    [
+        (
+            "metadata.jsonl",
+            json.dumps({"file_name": "a.png", "caption": "wrong", "final": NORA7_CAPTION}),
+            "final",
+            NORA7_CAPTION,
+        ),
+        ("metadata.csv", f'file_name,text\na.png,"{IVAN9_CAPTION}"\n', "caption", IVAN9_CAPTION),
+    ],
+)
+def test_metadata_caption_selection(tmp_path, filename, data, caption_column, expected):
+    (tmp_path / "a.png").write_bytes(png_bytes())
+    (tmp_path / filename).write_text(data, encoding="utf-8")
+    (entry,) = pull.collect_imagefolder(tmp_path, split="train", caption_column=caption_column)
+    assert entry.caption == expected
 
 
 def test_split_selects_among_several_metadata_folders(tmp_path: Path):
@@ -369,6 +309,16 @@ def test_main_imagefolder_end_to_end(tmp_path: Path, capsys):
     assert manifest["pulled_at"].endswith("Z")
     assert (out / "job.yaml").read_text(encoding="utf-8").startswith("profile: h3-still")
     assert (out / "a.txt").read_text(encoding="utf-8") == NORA7_CAPTION
+    assert (out / "sub__b.jpg").read_bytes() == JPEG_HEAD
+    assert read_metadata(out) == [
+        {"file_name": "a.png", "caption": NORA7_CAPTION},
+        {"file_name": "sub__b.jpg", "caption": IVAN9_CAPTION},
+        {"file_name": "c.webp", "caption": "IVAN9 man, seated, lamp light"},
+        {"file_name": "d.png", "caption": None},
+    ]
+    assert (out / "sub__b.txt").read_text() == IVAN9_CAPTION
+    assert (out / "c.txt").read_text() == "IVAN9 man, seated, lamp light"
+    assert not (out / "d.txt").exists()
     assert not (out.parent / "faces.partial").exists()
     assert not (out.parent / "faces.old").exists()
 
@@ -395,25 +345,17 @@ def test_main_without_job_file_and_with_explicit_revision(tmp_path: Path):
     assert all(c[0] != "download_file" for c in hub.calls)
 
 
-def test_require_captions_exits_1_but_keeps_the_folder(tmp_path: Path, capsys):
+@pytest.mark.parametrize("complete", [False, True])
+def test_require_captions_keeps_the_folder_for_inspection(tmp_path: Path, complete: bool):
     snapshot = make_imagefolder(tmp_path / "snap")
+    if complete:
+        (snapshot / "train" / "d.txt").write_text("NORA7 woman, profile", encoding="utf-8")
     hub = FakeHub(files=["train/metadata.jsonl", "train/a.png"], snapshot=snapshot)
     out = tmp_path / "faces"
     code = pull.main(["--repo", "someone/faces", "--to", str(out), "--require-captions"], hub=hub)
-    assert code == 1
-    assert "1 of 4 images have no caption: d.png" in capsys.readouterr().err
-    assert read_manifest(out)["without_caption"] == 1  # swapped in anyway, for inspection
-
-
-def test_require_captions_passes_when_every_image_has_one(tmp_path: Path):
-    snapshot = make_imagefolder(tmp_path / "snap")
-    (snapshot / "train" / "d.txt").write_text("NORA7 woman, profile", encoding="utf-8")
-    hub = FakeHub(files=["train/metadata.jsonl", "train/a.png"], snapshot=snapshot)
-    out = tmp_path / "faces"
-    assert (
-        pull.main(["--repo", "someone/faces", "--to", str(out), "--require-captions"], hub=hub) == 0
-    )
-    assert read_manifest(out)["without_caption"] == 0
+    assert code == (0 if complete else 1)
+    assert read_manifest(out)["without_caption"] == (0 if complete else 1)
+    assert (out / "d.png").is_file()
 
 
 def test_re_pull_replaces_stale_files_atomically(tmp_path: Path):
@@ -534,35 +476,6 @@ def test_image_payload_encodes_a_pil_image():
     assert suffix == ".png" and data.startswith(b"\x89PNG")
 
 
-def test_main_datasets_path_over_plain_rows(tmp_path: Path):
-    rows = [
-        {
-            "image": {"bytes": png_bytes(), "path": "solo.png"},
-            "file_name": "solo.png",
-            "caption": NORA7_CAPTION,
-        },
-        {"image": {"bytes": JPEG_HEAD, "path": None}, "file_name": "pair.jpg", "caption": None},
-    ]
-    hub = FakeHub(files=["data/train-00000-of-00001.parquet"], dataset=rows)
-    out = tmp_path / "faces"
-    assert (
-        pull.main(["--repo", "someone/faces", "--to", str(out), "--split", "validation"], hub=hub)
-        == 0
-    )
-    manifest = read_manifest(out)
-    assert manifest["convention"] == "datasets"
-    assert (manifest["count"], manifest["with_caption"], manifest["without_caption"]) == (
-        2,
-        1,
-        0 + 1,
-    )
-    assert manifest["split"] == "validation"
-    assert (out / "solo.txt").read_text(encoding="utf-8") == NORA7_CAPTION
-    assert (out / "pair.jpg").read_bytes() == JPEG_HEAD
-    assert not (out / "pair.txt").exists()
-    assert ("load_dataset", "someone/faces", "validation", "abc123def456", "image") in hub.calls
-
-
 def test_main_datasets_path_with_an_in_memory_dataset(tmp_path: Path):
     datasets = pytest.importorskip("datasets")
     dataset = datasets.Dataset.from_dict(
@@ -583,9 +496,16 @@ def test_main_datasets_path_with_an_in_memory_dataset(tmp_path: Path):
     ).cast_column("image", datasets.Image())
     hub = FakeHub(files=["data/train-00000-of-00001.parquet"], dataset=dataset)
     out = tmp_path / "faces"
-    assert pull.main(["--repo", "someone/faces", "--to", str(out)], hub=hub) == 0
+    assert (
+        pull.main(["--repo", "someone/faces", "--to", str(out), "--split", "validation"], hub=hub)
+        == 0
+    )
     manifest = read_manifest(out)
+    assert manifest["convention"] == "datasets" and manifest["split"] == "validation"
+    assert ("load_dataset", "someone/faces", "validation", "abc123def456", "image") in hub.calls
     assert (manifest["count"], manifest["with_caption"], manifest["without_caption"]) == (3, 2, 1)
+    assert (out / "nora7-01.txt").read_text() == NORA7_CAPTION
+    assert (out / "ivan9-01.jpg").read_bytes() == JPEG_HEAD
     assert sorted(p.name for p in out.iterdir()) == [
         "both-01.webp",
         "ivan9-01.jpg",

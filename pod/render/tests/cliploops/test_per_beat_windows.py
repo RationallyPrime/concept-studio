@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 import torch
-from test_long_take_handoff import TAKES, WithHandoff, load_takes
+from test_long_take_handoff import TAKES, load_takes
 from test_writer_skill import PACK, load_writer
 
 
@@ -18,7 +18,7 @@ def takes(monkeypatch):
     fake_minimax = importlib.import_module("fake_minimax")
     fake_minimax.install(monkeypatch)
     timeline = importlib.import_module("h3forge.timeline")
-    pack = load_takes(WithHandoff)
+    pack = load_takes()
     pack.align_frame_count = timeline.align_frame_count
     pack.video_latent_t = timeline.video_latent_t
     pack.forge_module = lambda name: importlib.import_module(f"h3forge.{name}")

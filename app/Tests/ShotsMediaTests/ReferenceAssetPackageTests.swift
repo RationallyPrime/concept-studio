@@ -25,15 +25,13 @@ struct ReferenceAssetPackageTests {
             frameRate: 24, frameCount: 22, canvas: ShotCanvas(width: 64, height: 64),
             files: [
                 PackageFile(role: .refpack, path: "references/refpack/violet.safetensors"),
-                PackageFile(role: .refmod, path: "references/refmod/violet.safetensors"),
                 PackageFile(role: .refmap, path: "references/reference-map.json"),
             ],
             referenceAssets: [
                 ReferenceAssetRef(
                     slug: "violet", name: "Violet", role: .character, roleID: 1, subjectID: 1,
                     tags: ["<Picture 1>"], refpackFile: "references/refpack/violet.safetensors",
-                    refmodFile: "references/refmod/violet.safetensors",
-                    visualTokensRefPack: 289, visualTokensRefMod: 1024
+                    visualTokensRefPack: 289
                 ),
             ]
         )
@@ -46,15 +44,12 @@ struct ReferenceAssetPackageTests {
         defer { try? FileManager.default.removeItem(at: package) }
 
         let refpackPath = "references/refpack/violet.safetensors"
-        let refmodPath = "references/refmod/violet.safetensors"
         let refmapPath = "references/reference-map.json"
         let refpackURL = package.appendingPathComponent(refpackPath)
-        let refmodURL = package.appendingPathComponent(refmodPath)
         let refmapURL = package.appendingPathComponent(refmapPath)
 
         try Data("{}".utf8).write(to: package.appendingPathComponent("shot.json"))
         try ReferenceAssetFixtures.writeValidSafetensors(to: refpackURL)
-        try ReferenceAssetFixtures.writeValidSafetensors(to: refmodURL)
         try JSONEncoder().encode(ShotReferenceMap()).write(to: refmapURL)
 
         let manifest = PackageManifest(
@@ -64,13 +59,12 @@ struct ReferenceAssetPackageTests {
             files: [
                 PackageFile(role: .description, path: "shot.json"),
                 PackageFile(role: .refpack, path: refpackPath),
-                PackageFile(role: .refmod, path: refmodPath),
                 PackageFile(role: .refmap, path: refmapPath),
             ],
             referenceAssets: [
                 ReferenceAssetRef(
                     slug: "violet", name: "Violet", role: .character, roleID: 1, subjectID: 1,
-                    tags: ["<Picture 1>"], refpackFile: refpackPath, refmodFile: refmodPath
+                    tags: ["<Picture 1>"], refpackFile: refpackPath
                 ),
             ]
         )
@@ -156,7 +150,7 @@ struct ReferenceAssetPackageTests {
         }
     }
 
-    @Test @MainActor func exporterOmitsDeletedRefPackWhileKeepingValidRefMod() async throws {
+    @Test @MainActor func exporterOmitsDeletedRefPack() async throws {
         let project = try ReferenceAssetFixtures.makeScratchFolder()
         let out = try ReferenceAssetFixtures.makeScratchFolder()
         defer {
@@ -166,9 +160,8 @@ struct ReferenceAssetPackageTests {
         let refFolder = ReferenceAssetCatalog.folder(inProject: project)
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualEntries: [.image], visualTokensRefPack: 289
         )
-        // Delete only the RefPack file on disk; RefMod remains valid (Blocker #5).
         let deletedRefPack = violet.buildDirectory.appendingPathComponent("refpack/violet.safetensors")
         try FileManager.default.removeItem(at: deletedRefPack)
 
@@ -180,13 +173,13 @@ struct ReferenceAssetPackageTests {
             to: FolderDestination(parent: out), progress: { _ in }
         )
         #expect(await PackageValidator.problems(at: exported.url) == [])
-        let ref = try #require(exported.manifest.referenceAssets.first)
-        #expect(ref.refpackFile == nil && ref.refmodFile == "references/refmod/violet.safetensors" && ref.tags.isEmpty)
+        #expect(exported.manifest.referenceAssets.isEmpty)
         let savedMap = try JSONDecoder().decode(
             ShotReferenceMap.self,
             from: Data(contentsOf: exported.url.appendingPathComponent("references/reference-map.json"))
         )
-        #expect(savedMap.groups.isEmpty && savedMap.assets.first?.refpackVisualPath == nil)
+        #expect(savedMap.groups.isEmpty && savedMap.assets.isEmpty)
+        #expect(savedMap.missingSlugs.contains("violet"))
     }
 
     @Test func validatorFlagsMissingRefMapAndUnlistedReferenceArtifact() async throws {
@@ -222,13 +215,13 @@ struct ReferenceAssetPackageTests {
         let refFolder = ReferenceAssetCatalog.folder(inProject: project)
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
-            visualEntries: [.image, .image], visualTokensRefPack: 578, visualTokensRefMod: 2048,
-            includeAudio: true, audioTokens: 320, includeRefMod: true
+            visualEntries: [.image, .image], visualTokensRefPack: 578,
+            includeAudio: true, audioTokens: 320
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "parapet", name: "Parapet", role: .location,
             description: "Rain-slicked narrow stone bridge", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualTokensRefPack: 289
         )
 
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -259,13 +252,11 @@ struct ReferenceAssetPackageTests {
         #expect(await PackageValidator.problems(at: exported.url) == [])
         #expect(exported.manifest.formatVersion == 3)
         #expect(exported.manifest.referenceAssets.map(\.slug) == ["violet", "parapet"])
-        let refFiles = exported.manifest.files.filter { [.refpack, .refmod, .refmap].contains($0.role) }
+        let refFiles = exported.manifest.files.filter { [.refpack, .refmap].contains($0.role) }
         #expect(Set(refFiles.map(\.path)) == [
             "references/refpack/violet.safetensors",
             "references/refpack/violet.audio.safetensors",
-            "references/refmod/violet.safetensors",
             "references/refpack/parapet.safetensors",
-            "references/refmod/parapet.safetensors",
             "references/reference-map.json",
         ])
 
@@ -310,7 +301,7 @@ struct ReferenceAssetPackageTests {
         _ = try ReferenceAssetFixtures.makeAsset(
             in: ReferenceAssetCatalog.folder(inProject: project), slug: "violet", name: "Violet",
             role: .character, description: "Silver-tipped dark hair", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualTokensRefPack: 289
         )
         var document = ShotsSamples.twoPersonWalk(small: true)
         document.scenes[0].entities[0].referenceAssetSlug = "violet"
@@ -364,16 +355,16 @@ struct ReferenceAssetPackageTests {
         // (b) Slug `foo` (with companion audio) + visual slug `foo-audio` + visual slug `foo.audio` never collide.
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo", name: "Foo", role: .character, description: "Hero",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0,
+            visualEntries: [.image], visualTokensRefPack: 289,
             includeAudio: true, audioTokens: 320
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo-audio", name: "Foo Audio", role: .location, description: "Room",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         _ = try ReferenceAssetFixtures.makeAsset(
             in: refFolder, slug: "foo.audio", name: "Foo Dot Audio", role: .item, description: "Relic",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].referenceAssetSlug = "foo"
