@@ -33,6 +33,7 @@ record repairs without erasing that snapshot or changing the accepted decision t
 | [ADR-0005](#adr-0005--sandbox-compatibility-and-callback-lifetime) | Sandbox-compatible architecture and bounded sign-in listeners | Accepted |
 | [ADR-0006](#adr-0006--production-platform-projects-scenes-cast--world-and-one-compute) | Production projects, reusable assets and shared Compute | Accepted |
 | [ADR-0007](#adr-0007--sharing-the-app-licences-the-spending-guard-and-telemetry) | H3 licence handled by a second render model and the terms; the spending guard is a convenience; anonymous telemetry to Logfire | Accepted |
+| [ADR-0008](#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery) | Retire the Python captioner and hex-filename reference recovery; default `HubFolderSink` to private | Accepted |
 
 ## ADR-0001 — Project files and custom skills
 
@@ -56,7 +57,7 @@ See [project storage](../app/Sources/ConceptStudio/StudioProject.swift) and
 
 This does not establish complete interoperability for every media source. The Python CLI
 resolves a relative skill from its working directory, so run it from the project folder.
-Its [Hub loader](../src/concept_captioner/sources/hf.py) still cannot load the app's mixed
+Its Hub loader (`src/concept_captioner/sources/hf.py`, archived at `0a39d662`) still cannot load the app's mixed
 image/clip datasets correctly; that repair remains required by the
 [overnight review decisions](process/overnight-review-2026-10-11.md#owner-decisions-on-the-items-above-2026-10-11-afternoon).
 
@@ -320,3 +321,41 @@ The plan is [BETA-PLAN](../app/docs/BETA-PLAN.md).
 This record does not change ADR-0003's requirements; it sets the bar for accepting them and requires the app and its terms to describe the guard as a convenience. ADR-0005 is unchanged and carries the Sparkle clarification of 2026-12-09.
 
 The Logfire project: after the trade-off was put to him once more, the owner wrote "And you may create the logfire token" (2026-12-09). He authorised a token and not a new project, and had pointed at his existing `concept-studio` project twice, so the write token was created there. App records are told apart from his pod traces by `service.name = concept-studio-app`. Moving to a project of its own later needs only a new token in a later build.
+
+## ADR-0008 — Retiring the Python captioner and hex-filename reference recovery
+
+**Status: Accepted. Decision date: 2026-12-14.**
+
+### Decision (summary)
+
+- **Retire the original Python captioner (`src/concept_captioner/`) in place** (audit F-08 / D-1):
+  Swift `ConceptCore` is the single implementation of the captioning pipeline, and the job file,
+  skill directory, profile files and response record are its contract. Keep `podctl`, the pod
+  worker scripts, `shots-export`, shared input digests (`tests/fixtures/local-input-digest.json`),
+  Hub wire names (`concept-captioner/job.yaml`, `concept-captioner/`), and root Ruff tool settings
+  needed by `pod/scripts` and `pod/render`.
+- **Retire hex-filename reference recovery on project open** (audit D-5): opening a project leaves
+  existing or unreadable files under `references/` untouched on disk without moving or renaming
+  them.
+- **Default `HubFolderSink` to private** (audit F-15): keep `HubFolderSink` in `ConceptCore`
+  recorded as not yet surfaced in the app UI, defaulting omitted repository privacy to private.
+
+### Implementation snapshot
+
+The last commit on `main` containing the Python captioner package is `0a39d662`. Removing `src/`,
+root `uv.lock`, root `tests/*.py`, `tests/fixtures/category-video-parity.json`, the root Python CI
+job, `Dockerfile.base`'s installation of `concept-captioner[hf]`, Swift parity-only code
+(`Skill.pythonRealpath`, `JSONValue.pythonFloatRepr`, prompt SHA-256 hash pins, skill-sync parity
+test) and `StudioProjectReferences.swift` leaves `ConceptCore` (`app/Sources/ConceptCore/`) and its
+bundled skill (`app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/`), together
+with `app/Examples/job.example.yaml` and `app/Examples/skill-example/`, as the sole captioning
+implementation and contract.
+
+**Retired capabilities until a native CLI or UI path is built:**
+
+- Terminal commands: `concept-captioner run`, `concept-captioner hf pull`, `concept-captioner hf
+  push-job`, `concept-captioner hf fetch-job`, `concept-captioner show-prompt`, and
+  `concept-captioner validate`.
+- Hub caption write-back: `HubFolderSink` remains in `ConceptCore` (now defaulting omitted
+  `private:` to `true` and verifying privacy before upload), but has no app screen or CLI caller
+  yet.

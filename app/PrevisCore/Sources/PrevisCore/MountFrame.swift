@@ -4,9 +4,14 @@ import Foundation
 /// to it (position rotated by the mount's heading and added to its position; `pan` plus its heading), so generators
 /// that
 /// work in world space convert their marks with this before returning them.
-struct MountFrame {
-    var position: Vec3
-    var heading: Double
+public struct MountFrame: Sendable {
+    public var position: Vec3
+    public var heading: Double
+
+    public init(position: Vec3, heading: Double) {
+        self.position = position
+        self.heading = heading
+    }
 
     /// The mount of `shot`'s camera in `frame`, if the shot's camera is mounted on an entity that is in the scene.
     init?(shot: Shot, frame: SceneFrame) {
@@ -19,7 +24,7 @@ struct MountFrame {
     }
 
     /// World space → the mount's frame.
-    func local(_ world: Vec3) -> Vec3 {
+    public func local(_ world: Vec3) -> Vec3 {
         let dx = world.x - position.x, dz = world.z - position.z
         let c = cos(heading), s = sin(heading)
         return Vec3(dx * c - dz * s, world.y - position.y, dx * s + dz * c)

@@ -42,12 +42,22 @@ private final class ChatGPTFixture {
 @Suite("ChatGPT account lifecycle")
 @MainActor
 struct ChatGPTAuthTests {
+    @Test func longTakeLoadsTheSavedPromptAccountBeforeOpeningSettings() async throws {
+        let fixture = try ChatGPTFixture(saved: ChatGPTFixture.saved())
+        defer { fixture.cleanup() }
+        let session = makeTestSession(preferences: fixture.preferences, chatGPT: fixture.manager)
+        session.shotPromptProvider = "chatgpt"
+        #expect(!session.chatGPTReady)
+        await session.loadFilmConnections(.take(publish: false, long: true))
+        #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt).isEmpty)
+    }
+
     @Test(arguments: ["ready", "cancelled", "invalidated"])
     func welcomeConnectionTestPreparesModelsInsideItsRunGate(context: String) async throws {
         let f = try ChatGPTFixture(saved: ChatGPTFixture.saved())
         defer { f.cleanup() }
         await f.manager.load()
-        let session = StudioSession(preferences: f.preferences, chatGPT: f.manager, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
         session.endpointKind = "openai"
         session.openAIUsesChatGPT = true
         session.modelName = "gpt-fixture"
@@ -79,7 +89,7 @@ struct ChatGPTAuthTests {
     func openAIReviewerUsesChatGPTSignInBeforeAnAPIKey(signedIn: Bool) async throws {
         let f = try ChatGPTFixture(saved: signedIn ? ChatGPTFixture.saved() : nil)
         defer { f.cleanup() }
-        let session = StudioSession(preferences: f.preferences, chatGPT: f.manager, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
         session.endpointKind = "google"
         session.useCritic = true
         session.criticKind = "openai"
@@ -340,7 +350,7 @@ struct ChatGPTAuthTests {
     func successfulAuthCannotStartModelDiscoveryAfterStudioContextChanges(change: String) async throws {
         let f = try ChatGPTFixture()
         defer { f.cleanup() }
-        let studio = StudioSession(preferences: f.preferences, chatGPT: f.manager)
+        let studio = makeTestSession(preferences: f.preferences, chatGPT: f.manager)
         await f.transport.configure(holdJWKS: true)
         let connection = Task { await studio.connectChatGPT() }
         for _ in 0 ..< 100 {

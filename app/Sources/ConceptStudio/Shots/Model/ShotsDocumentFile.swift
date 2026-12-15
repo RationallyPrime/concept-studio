@@ -42,17 +42,11 @@ enum ShotsDocumentFile {
             )
         } catch {
             guard recoverUnreadable else { throw error }
-            let timestamp = Int64(Date().timeIntervalSince1970 * 1000)
-            let backup = url.deletingLastPathComponent()
-                .appendingPathComponent("shots.json.unreadable-\(timestamp)")
-            // moveItem refuses to replace an existing backup. If preservation fails, load fails too;
-            // no empty writable store is returned while an unpreserved original remains at the save URL.
-            try FileManager.default.moveItem(at: url, to: backup)
+            // The original stays where it is: the document opens read-only, so nothing is ever written over it.
             return Loaded(
                 document: emptyDocument(),
-                readOnly: false,
-                notice: "The Shots file could not be read. It has been kept as \(backup.lastPathComponent). "
-                    + "You can start new blocking or recover that file."
+                readOnly: true,
+                notice: "The Shots file could not be read, so it is open read-only and has been left as it is."
             )
         }
     }

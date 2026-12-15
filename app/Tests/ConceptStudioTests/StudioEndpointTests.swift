@@ -28,7 +28,7 @@ struct StudioEndpointTests {
         let name = "ConceptStudio.tests.\(UUID().uuidString)"
         let preferences = try #require(UserDefaults(suiteName: name))
         defer { preferences.removePersistentDomain(forName: name) }
-        let session = StudioSession(preferences: preferences)
+        let session = makeTestSession(preferences: preferences)
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         session.project = project
@@ -41,7 +41,7 @@ struct StudioEndpointTests {
         #expect(job.endpoints?.captioner.baseURL == nil)
         #expect(job.endpoints?.captioner.settings.isEmpty == true)
         session.rememberChoices()
-        let reopened = StudioSession(preferences: preferences)
+        let reopened = makeTestSession(preferences: preferences)
         reopened.applyJobChoices(job)
         #expect(reopened.openAIUsesChatGPT)
         #expect(reopened.endpointKind == "openai")

@@ -9,7 +9,7 @@ struct TrainingLengthTests {
     /// AI Toolkit trains each image once per chosen bucket in a pass, so epochs over two buckets take twice the steps,
     /// and Repeat turns the saved steps back into the same epochs.
     @Test func epochsCountEveryResolutionBucket() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel("Qwen/Qwen-Image-2.1")
         workspace.regularizationOn = false
         workspace.steps = 4
@@ -32,7 +32,7 @@ struct TrainingLengthTests {
     /// Each bucket's last batch is filled on its own: 3 images at two sizes in batches of 2 is 4 batches a pass, not
     /// `ceil(6 / 2)`; with accumulation 2 that is 2 optimizer steps per pass.
     @Test func eachBucketRoundsUpItsOwnLastBatch() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel("Qwen/Qwen-Image-2.1")
         workspace.regularizationOn = false
         workspace.trainingResolutions = [768, 1024]

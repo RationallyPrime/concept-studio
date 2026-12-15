@@ -92,7 +92,7 @@ struct ComputeStopButton: View {
 
     var body: some View {
         if session.hasStoppableCloudWork, !session.demoMode || session.gpu.demoMode {
-            let compute = session.workspace == .compute && !session.gpu.demoMode
+            let compute = session.workspace == .compute && !session.gpu.demoMode && !session.compute.hasServerlessWork
             Button(session.isStoppingCloudWork ? "Stopping…" : compute ? "Stop pod now" : "Stop everything") {
                 beforeStop()
                 session.requestStopEverything()

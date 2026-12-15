@@ -18,11 +18,12 @@ struct ShotPage: View {
     @State private var selected: UUID?
     @State private var choosing: UUID?
     @State private var loadError: String?
+    @State private var loadErrorIsUnreadableTakes = false
     @State private var cockpitIssue: String?
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
-    @State private var serverlessPresentation: ServerlessRenderPresentation?
+    @State private var showingServerless = false
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
@@ -116,32 +117,32 @@ struct ShotPage: View {
                         .disabled(job.remoteID == nil)
                     } else {
                         Spacer()
-                        Button("Render on RunPod Serverless…") {
-                            serverlessPresentation = ServerlessRenderPresentation.open(session: session)
+                        if shot.model == .h3 {
+                            setupSummary
                         }
-                        .disabled(shot.model == .ltx25 || !canRender || session.busy)
-                        .help(
-                            shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
-                                renderBlockedReason
-                                ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
-                                + "and any RefPack upload before submitting."
-                        )
+                        Button("Render on RunPod Serverless…") { showingServerless = true }
+                            .disabled(shot.model == .ltx25 || !canRender || session.busy)
+                            .help(
+                                shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
+                                    renderBlockedReason
+                                    ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
+                                    + "and any RefPack upload before submitting."
+                            )
                     }
                 }.padding(8)
             }
             status
         }
-        .sheet(item: $serverlessPresentation) { presentation in
+        .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
                 session: session,
                 project: project,
                 draft: draft,
                 renderRepos: $renderRepos,
-                initialReadToken: presentation.initialToken,
-                initialAccount: presentation.account,
-                onCancel: { serverlessPresentation = nil },
+                longTake: draft?.recipe(for: shot) == .longTake,
+                onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
-                    serverlessPresentation = nil
+                    showingServerless = false
                     enqueue(serverlessToken: token, retainLatent: retainLatent, publication: publication)
                 }
             )
@@ -159,7 +160,10 @@ struct ShotPage: View {
         .onAppear {
             do {
                 draft = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-            } catch { loadError = StudioSession.describe(error) }
+            } catch {
+                loadError = StudioSession.describe(error)
+                loadErrorIsUnreadableTakes = false
+            }
         }
         .onChange(of: livePrompt, initial: true) { _, prompt in
             if let prompt {
@@ -175,6 +179,24 @@ struct ShotPage: View {
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
         .onChange(of: store.historyRestores) { _, _ in followHistory() }
+    }
+
+    @ViewBuilder private var setupSummary: some View {
+        let route = H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
+        let publish = FilmSetup.needsPublisher(
+            localPacks: route == .ref2va && !project.refPacksPendingPublication(for: draft?.routes ?? []).isEmpty,
+            repositories: renderRepos
+        )
+        let operation = FilmSetup.Operation.take(publish: publish, long: draft?.recipe(for: shot) == .longTake)
+        let remaining = session.filmSetup(for: route).outstanding(for: operation)
+        FilmSetupButton(
+            session: session, operation: operation, route: route,
+            label: remaining.isEmpty ? "Accounts ready" : "Finish setup (\(remaining.count))…"
+        )
+        .task(id: operation) { await session.loadFilmConnections(operation) }
+        .task(id: route.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+            await session.filmAccounts.refresh(session, route: route)
+        }
     }
 
     private func followHistory() {
@@ -331,7 +353,9 @@ struct ShotPage: View {
             run: enqueue
         )
     }
+}
 
+extension ShotPage {
     private func chooseTake(_ take: TakeRecord) {
         guard !store.isReadOnly else { return }
         if take.id.uuidString != chosen {
@@ -396,15 +420,30 @@ struct ShotPage: View {
                 self.previewTakeID = nil
             }
             edit = try project.edit(for: scene.id)
-        } catch { loadError = StudioSession.describe(error) }
+            // Every take reads again: drop only the unreadable-takes message, not an error from another cause.
+            if loadErrorIsUnreadableTakes {
+                loadError = nil
+                loadErrorIsUnreadableTakes = false
+            }
+        } catch {
+            // Show the readable siblings, but keep the issue: recovery stopped, so Render stays blocked.
+            let shown = try? project.readableTakes(sceneID: scene.id, shotID: shot.id)
+            if let shown, shown.unreadable > 0 {
+                takes = shown.takes
+                loadError = ProductionProject.unreadableTakesNotice(shown.unreadable)
+                    + " Rendering waits until they are fixed."
+                loadErrorIsUnreadableTakes = true
+            } else {
+                loadError = StudioSession.describe(error)
+                loadErrorIsUnreadableTakes = false
+            }
+        }
         do {
             try project.checkPendingCockpitTake()
             cockpitIssue = nil
         } catch { cockpitIssue = StudioSession.describe(error) }
     }
-}
 
-extension ShotPage {
     func reviewTake(_ id: UUID, openingRepair: Bool = false) {
         review(.init(
             project: project,
@@ -486,7 +525,7 @@ extension ShotPage {
                     shot: shot,
                     plan: draft,
                     catalog: store.catalog,
-                    runNamer: session.demoMode ? nil : TakeRunNamer(keys: session.keyStore, chatGPT: session.chatGPT),
+                    runNamer: session.takeRunNamer(),
                     writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
                     adapterFolder: session.adapterLibrary.resolve
                 )

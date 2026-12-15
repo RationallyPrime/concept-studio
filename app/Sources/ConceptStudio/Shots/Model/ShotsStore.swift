@@ -11,7 +11,8 @@ enum ShotsEditingError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .readOnly: "This Shots file needs a newer version of ConceptStudio. Update the app to edit it."
+        case .readOnly: "This Shots file is open read-only: it needs a newer version of ConceptStudio, "
+            + "or it could not be read. It has been left as it is."
         case .finishCurrentEdit: "Finish or cancel the current edit before adding an entity or mark."
         case let .missing(name): "The \(name) is no longer in this project. Select it again and retry."
         case let .duplicate(id): "The identifier \(id) is already in this project. Create a new item instead."
@@ -158,7 +159,6 @@ final class ShotsStore {
         guard candidate != before || restorePlan != nil else { preview = []; return }
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
-        try beforeCommit()
         let hasSceneMutation = commands.contains { command in
             switch command {
             case .setPrompt, .setReference: false
@@ -185,11 +185,15 @@ final class ShotsStore {
                 }
             }
         }
+        try beforeCommit()
+        if restorePlan != nil { try saveAssignment(candidate) }
         let now = ContinuousClock.now
         let joinsPrevious = coalescing && key != nil && lastEdit?.key == key
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
-            undoDocuments.append(HistoryEntry(document: before, restorePlan: restorePlan))
+            undoDocuments.append(HistoryEntry(
+                document: before, restorePlan: restorePlan
+            ))
             if undoDocuments.count > 200 { undoDocuments.removeFirst() }
         }
         lastEdit = key.map { ($0, now) }
@@ -197,7 +201,16 @@ final class ShotsStore {
         document = candidate
         preview = []
         reconcileSelection()
-        scheduleSave()
+        if restorePlan == nil { scheduleSave() }
+    }
+
+    /// Commit the shot before advancing history or changing the displayed document.
+    private func saveAssignment(_ candidate: ShotsDocument) throws {
+        guard let saveURL, candidate != document else { return }
+        try ShotsDocumentFile.save(candidate, to: saveURL)
+        saveTask?.cancel()
+        saveTask = nil
+        dirty = false
     }
 
     private func apply(_ commands: [ShotsCommand], to candidate: inout ShotsDocument) throws {
@@ -236,9 +249,14 @@ final class ShotsStore {
     private func restoreHistory(undo: Bool) {
         guard !isReadOnly, let entry = undo ? undoDocuments.last : redoDocuments.last else { return }
         // Leave both documents and the history position intact if the companion edit cannot be saved.
-        do { try entry.restorePlan?(document, undo) } catch {
-            onError?(error.localizedDescription)
-            return
+        if let restore = entry.restorePlan {
+            do {
+                try restore(document, undo)
+                try saveAssignment(entry.document)
+            } catch {
+                onError?(error.localizedDescription)
+                return
+            }
         }
         let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan)
         if undo {
@@ -249,8 +267,11 @@ final class ShotsStore {
             undoDocuments.append(reverse)
         }
         document = entry.document
+        preview = []
+        lastEdit = nil
+        reconcileSelection()
+        if entry.restorePlan == nil { scheduleSave() }
         historyRestores += 1
-        historyDidChange()
     }
 
     func newID(_ prefix: String) -> String {
@@ -263,13 +284,6 @@ final class ShotsStore {
         guard dirty, !isReadOnly, let saveURL else { return }
         try ShotsDocumentFile.save(document, to: saveURL)
         dirty = false
-    }
-
-    private func historyDidChange() {
-        preview = []
-        lastEdit = nil
-        reconcileSelection()
-        scheduleSave()
     }
 
     private func scheduleSave() {

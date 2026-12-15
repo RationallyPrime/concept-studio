@@ -6,23 +6,6 @@ struct ReferenceVisualEstimate: Equatable, Sendable {
     let refPackTokens: Int
 }
 
-struct ReferenceBudgetSummary: Equatable, Sendable {
-    static let h3Ceiling = H3ReferenceBudget.shared.h3AttentionTokenCeiling
-
-    let refPackVisualTokens: Int
-    /// Audio tokens in the RefPack, which encodes the whole clip.
-    let audioTokens: Int
-    let h3Ceiling: Int
-
-    var refPackTotalTokens: Int {
-        refPackVisualTokens + audioTokens
-    }
-
-    var exceedsH3Ceiling: Bool {
-        refPackTotalTokens > h3Ceiling
-    }
-}
-
 enum ReferenceTokenCalculator {
     private static let settings = H3ReferenceBudget.shared
     private static let video = ModelTable.shared.nativeRecipeRow(.minimaxH3)!.video!
@@ -115,24 +98,10 @@ enum ReferenceTokenCalculator {
         return ReferenceVisualEstimate(refPackWidth: pack.width, refPackTokens: tokens)
     }
 
-    static func estimateAudioTokens(durationSeconds: Double, maxSeconds: Double? = nil) -> Int {
+    static func estimateAudioTokens(durationSeconds: Double) -> Int {
         guard durationSeconds > 0, durationSeconds.isFinite else { return 0 }
-        let clamped = maxSeconds.map { min(durationSeconds, $0) } ?? durationSeconds
-        let ticks = max(1, Int(ceil(clamped * Double(settings.audioSampleRate) / Double(settings.audioHopLength))))
+        let samples = durationSeconds * Double(settings.audioSampleRate)
+        let ticks = max(1, Int(ceil(samples / Double(settings.audioHopLength))))
         return ticks * settings.audioTokensPerTick
-    }
-
-    static func budgetSummary(
-        estimates: [ReferenceVisualEstimate],
-        audioDurationSeconds: Double?,
-        h3Ceiling: Int = ReferenceBudgetSummary.h3Ceiling
-    ) -> ReferenceBudgetSummary {
-        let rpVisual = estimates.reduce(0) { $0 + $1.refPackTokens }
-        let audio = audioDurationSeconds.map { estimateAudioTokens(durationSeconds: $0) } ?? 0
-        return ReferenceBudgetSummary(
-            refPackVisualTokens: rpVisual,
-            audioTokens: audio,
-            h3Ceiling: h3Ceiling
-        )
     }
 }

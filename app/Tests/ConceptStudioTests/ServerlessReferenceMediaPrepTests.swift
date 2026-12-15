@@ -37,8 +37,8 @@ struct ServerlessReferenceMediaPrepTests {
             role: .character,
             megapixels: 0.7,
             sources: [
-                .init(filename: "s0001.heic", kind: .image, maskFilename: nil, originalName: "IMG_0001.heic"),
-                .init(filename: "s0002.png", kind: .image, maskFilename: nil, originalName: "violet-cut.png"),
+                .init(filename: "s0001.heic", kind: .image, originalName: "IMG_0001.heic"),
+                .init(filename: "s0002.png", kind: .image, originalName: "violet-cut.png"),
             ]
         )
 
@@ -114,9 +114,9 @@ struct ServerlessReferenceMediaPrepTests {
         let setSources = (1 ... 6).map { index in
             ReferenceAssetManifestSource(
                 filename: String(format: "s%04d.png", index), kind: .image,
-                maskFilename: nil, originalName: "cut_\(index).png"
+                originalName: "cut_\(index).png"
             )
-        } + [.init(filename: "a0001.wav", kind: .audio, maskFilename: nil, originalName: "voice-10s.wav")]
+        } + [.init(filename: "a0001.wav", kind: .audio, originalName: "voice-10s.wav")]
         let setManifest = makeManifest(role: .character, megapixels: 0.7, sources: setSources)
         #expect(try ServerlessReferenceMediaPrep.estimatedRequestBytes(
             files: setFiles, manifest: setManifest
@@ -149,7 +149,7 @@ struct ServerlessReferenceMediaPrepTests {
 
         let trimManifest = makeManifest(
             role: .video, megapixels: 0.7, framePolicy: .trimTail,
-            sources: [.init(filename: "s0001.mov", kind: .video, maskFilename: nil, originalName: "phone.mov")]
+            sources: [.init(filename: "s0001.mov", kind: .video, originalName: "phone.mov")]
         )
         let trimmed = try await ServerlessReferenceMediaPrep.prepare(files: [rawFile], manifest: trimManifest)
         defer { trimmed.cleanup() }
@@ -162,7 +162,7 @@ struct ServerlessReferenceMediaPrepTests {
 
         let padManifest = makeManifest(
             role: .video, megapixels: 0.7, framePolicy: .padFinalFrame,
-            sources: [.init(filename: "s0001.mov", kind: .video, maskFilename: nil, originalName: "phone.mov")]
+            sources: [.init(filename: "s0001.mov", kind: .video, originalName: "phone.mov")]
         )
         let padded = try await ServerlessReferenceMediaPrep.prepare(files: [rawFile], manifest: padManifest)
         defer { padded.cleanup() }
@@ -221,7 +221,7 @@ struct ServerlessReferenceMediaPrepTests {
         try writeStereoWAV(to: mediumWAV, sampleRate: 96000, seconds: 3.0)
         let mediumManifest = makeManifest(
             role: .audio, megapixels: 0.7,
-            sources: [.init(filename: "a0001.wav", kind: .audio, maskFilename: nil, originalName: "voice-short.wav")]
+            sources: [.init(filename: "a0001.wav", kind: .audio, originalName: "voice-short.wav")]
         )
         let preparedShort = try await ServerlessReferenceMediaPrep.prepare(
             files: [.init(source: mediumWAV, stagedName: "a0001.wav", sampleID: "voice-short.wav", isAudio: true)],
@@ -237,7 +237,7 @@ struct ServerlessReferenceMediaPrepTests {
         try writeStereoWAV(to: longWAV, sampleRate: 96000, seconds: 12.0)
         let longManifest = makeManifest(
             role: .audio, megapixels: 0.7,
-            sources: [.init(filename: "a0001.wav", kind: .audio, maskFilename: nil, originalName: "voice-long.wav")]
+            sources: [.init(filename: "a0001.wav", kind: .audio, originalName: "voice-long.wav")]
         )
         let preparedLong = try await ServerlessReferenceMediaPrep.prepare(
             files: [.init(source: longWAV, stagedName: "a0001.wav", sampleID: "voice-long.wav", isAudio: true)],
@@ -269,8 +269,8 @@ struct ServerlessReferenceMediaPrepTests {
         let manifest = makeManifest(
             role: .reference, megapixels: 0.7,
             sources: [
-                .init(filename: "s0001.jpg", kind: .image, maskFilename: nil, originalName: "portrait.jpg"),
-                .init(filename: "s0002.mp4", kind: .video, maskFilename: nil, originalName: "hallway_4k.mp4"),
+                .init(filename: "s0001.jpg", kind: .image, originalName: "portrait.jpg"),
+                .init(filename: "s0002.mp4", kind: .video, originalName: "hallway_4k.mp4"),
             ]
         )
 
@@ -297,9 +297,8 @@ extension ServerlessReferenceMediaPrepTests {
             name: "Violet",
             trigger: nil,
             role: role,
-            conceptType: role.refModConceptType,
+            conceptType: role.conceptType,
             description: "Test reference",
-            formats: ["refpack"],
             referenceMegapixels: megapixels,
             videoFramePolicy: framePolicy,
             sources: sources
@@ -437,6 +436,7 @@ extension ServerlessReferenceMediaPrepTests {
         writer.startSession(atSourceTime: .zero)
         for index in 0 ..< frameCount {
             while !input.isReadyForMoreMediaData {
+                if writer.status == .failed { throw writer.error ?? StudioError.message("Synthetic encoder failed") }
                 try await Task.sleep(for: .milliseconds(5))
             }
             var buffer: CVPixelBuffer?

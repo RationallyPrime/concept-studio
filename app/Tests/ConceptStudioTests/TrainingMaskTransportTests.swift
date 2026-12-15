@@ -31,9 +31,6 @@ struct TrainingMaskTransportTests {
             .parse(Data(contentsOf: snapshot.folder.appendingPathComponent("metadata.jsonl")))
         #expect(stagedRows.first { $0.fileName == image.id }?.extra[TrainingMasks.metadataColumn]?
             .stringValue == stagedMask.name)
-        if let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_MASK_TRANSPORT_FIXTURE"] {
-            try FileManager.default.copyItem(at: snapshot.folder, to: URL(fileURLWithPath: path))
-        }
         try AtomicFile.write(MediaEditor.png(MediaFixtures.image(width: 256, height: 256)), to: image.url)
         #expect(try TrainingMasks.source(for: image, project: project) == nil)
         let republish = try await ProjectPublisher.operations(for: project, previousRows: rows, remotePaths: [maskPath])
@@ -44,7 +41,7 @@ struct TrainingMaskTransportTests {
     }
 
     @Test func augmentationDefaultsOffAndUsesOnlySupportedProjectChoices() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         #expect(workspace.trainingAugmentation == .none)
         workspace.trainingAugmentation = .square
         workspace.squareAugmentationAllowed = false

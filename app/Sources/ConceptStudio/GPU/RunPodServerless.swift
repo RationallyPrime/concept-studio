@@ -7,11 +7,11 @@ import Foundation
 /// with one template `PATCH`. The endpoint itself is created over GraphQL (`saveEndpoint`), the only API
 /// that attaches a cached Hugging Face model; REST v2 has no `modelReferences`.
 struct RunPodServerless {
-    /// The worker image the app was released with (measured 2026-12-11, app/docs/SERVERLESS-PLAN.md). A
+    /// The worker image the app was released with (app/docs/SERVERLESS-RENDER.md). A
     /// development build can name another with `CONCEPT_STUDIO_REFPACK_WORKER_IMAGE`.
     static let releasedWorkerImage: String? =
-        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261211-fb561dd"
-            + "@sha256:cdd5c33e7dda7cbccfb40c0da30202b630d2b719f8b24ea832b92b6a33869a33"
+        "ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:refpack-serverless-20261215-b39840a2f7"
+            + "@sha256:a59774692e5fceb6346583b7a2a46ad18e1c5463ddb8b11408005564a0b6fce7"
     static let name = "concept-studio-refpack"
     /// The two H3 VAE files, alone in a public repo, so Runpod can cache them for the endpoint.
     static let vaeRepo = "RationallyPrime/MiniMax-H3-VAE"
@@ -37,6 +37,15 @@ struct RunPodServerless {
     enum JobState: String {
         case queued = "IN_QUEUE", running = "IN_PROGRESS", completed = "COMPLETED"
         case failed = "FAILED", cancelled = "CANCELLED", timedOut = "TIMED_OUT"
+        case unknown
+
+        /// Reading a stream consumes its items, even if the provider just added a new status.
+        init(response: JSONObject?) throws {
+            guard let raw = response?["status"]?.stringValue, !raw.isEmpty else {
+                throw StudioError.message("RunPod omitted the job status.")
+            }
+            self = JobState(rawValue: raw) ?? .unknown
+        }
     }
 
     struct Job: Equatable {
@@ -44,6 +53,17 @@ struct RunPodServerless {
         let output: JSONValue?
         let error: String?
         var executionMilliseconds: Int?
+
+        var isTerminal: Bool {
+            [.completed, .failed, .timedOut, .cancelled].contains(state)
+        }
+
+        func executionCost(hourlyRate: Double?) -> Double? {
+            guard isTerminal,
+                  let milliseconds = executionMilliseconds, milliseconds >= 0,
+                  let hourlyRate, hourlyRate > 0 else { return nil }
+            return hourlyRate * Double(milliseconds) / 3_600_000
+        }
     }
 
     let key: String
@@ -136,8 +156,7 @@ struct RunPodServerless {
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : H3VideoVariant.timeout) *
-                    1000)),
+            "executionTimeoutMs": .int(Int(executionLimit * 1000)),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),
@@ -175,7 +194,7 @@ struct RunPodServerless {
         }
     }
 
-    func renderRate() async throws -> Double {
+    private func serverlessGPUs() async throws -> [JSONObject] {
         var url = control.appendingPathComponent("catalog/gpus")
         url.append(queryItems: [
             URLQueryItem(name: "include", value: "AVAILABILITY"),
@@ -184,7 +203,17 @@ struct RunPodServerless {
         ])
         let reply = try await call(url)
         let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
-        let prices = rows.compactMap(\.objectValue).filter {
+        return rows.compactMap(\.objectValue)
+    }
+
+    /// RefPack workers can use several differently priced pools. Never guess the one that ran.
+    func buildRate(device: String) async throws -> Double? {
+        try await serverlessGPUs().first { $0["id"]?.stringValue == device }?["price"]?.objectValue?["serverless"]?
+            .doubleValue
+    }
+
+    func renderRate() async throws -> Double {
+        let prices = try await serverlessGPUs().filter {
             $0["pool"]?.stringValue == H3VideoVariant.pool
         }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
         guard let price = prices.max(), price > 0, price <= H3VideoVariant.maximumRate else {
@@ -196,42 +225,61 @@ struct RunPodServerless {
     struct SubmissionRejected: LocalizedError {
         let detail: String
         var errorDescription: String? {
-            "RunPod rejected the render request. " + detail
+            "RunPod rejected the job request. " + detail
         }
     }
 
     // MARK: Jobs
 
+    /// RunPod counts queueing AND execution against TTL. Include a minute for delivery.
+    var executionLimit: TimeInterval {
+        render == nil ? Self.executionTimeout : H3VideoVariant.timeout
+    }
+
+    var lifetime: TimeInterval {
+        15 * 60 + executionLimit + 60
+    }
+
     func submission(_ input: JSONObject) throws -> JSONObject {
         var body: JSONObject = ["input": .object(input)]
-        if render != nil {
-            if let graph = input["graph"]?.objectValue { try H3CockpitGraph.checkStockSampling(in: graph) }
-            body["policy"] = .object([
-                "executionTimeout": .int(Int(H3VideoVariant.timeout * 1000)), "ttl": .int(1_200_000),
-            ])
-            guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
-                throw StudioError.message("This take exceeds the queue request limit. Reduce the guide media.")
-            }
+        if render != nil, let graph = input["graph"]?.objectValue {
+            try H3CockpitGraph.checkStockSampling(in: graph)
+        }
+        body["policy"] = .object([
+            "executionTimeout": .int(Int(executionLimit * 1000)), "ttl": .int(Int(lifetime * 1000)),
+        ])
+        guard JSONValue.object(body).pythonDumpsData().count <= Self.maxRequestBytes else {
+            throw StudioError.message("This job exceeds the queue request limit. Reduce the reference or guide media.")
         }
         return body
     }
 
     func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
+        let body: JSONObject
+        do { body = try submission(input) } catch { throw SubmissionRejected(detail: error.localizedDescription) }
         let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: submission(input)
+            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: body
         )
-        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue else {
-            throw StudioError.message("Runpod accepted the job but returned no ID.")
+        guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue, !id.isEmpty else {
+            throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
         }
         return id
     }
 
-    func status(of job: String, on endpoint: Endpoint) async throws -> Job {
-        let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
-        let root = try JSONValue(parsing: reply.body).objectValue
-        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for job \(job).")
+    func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {
+        let reply = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"),
+            accepting: expiry.map { $0 <= Date() } == true ? [404] : []
+        )
+        if reply.status == 404 {
+            return Job(
+                state: .failed,
+                output: nil,
+                error: "The job expired and RunPod no longer has it. Charges may apply."
+            )
         }
+        let root = try JSONValue(parsing: reply.body).objectValue
+        let state = try JobState(response: root)
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
         return Job(
             state: state,
@@ -245,19 +293,17 @@ struct RunPodServerless {
     func stream(of job: String, on endpoint: Endpoint) async throws -> (state: JobState, items: [JSONValue]) {
         let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/stream/\(job)"))
         let root = try JSONValue(parsing: reply.body).objectValue
-        guard let raw = root?["status"]?.stringValue, let state = JobState(rawValue: raw) else {
-            throw StudioError.message("Runpod reported an unknown state for job \(job).")
-        }
+        let state = try JobState(response: root)
         let items = root?["stream"]?.arrayValue?.compactMap { $0.objectValue?["output"] } ?? []
         return (state, items)
     }
 
-    func cancel(_ job: String, on endpoint: Endpoint) async throws {
-        _ = try await call(
+    /// A missing job is not confirmation. Consult its status against the original submission expiry.
+    @discardableResult func cancel(_ job: String, on endpoint: Endpoint) async throws -> Bool {
+        try await call(
             invoke.appendingPathComponent("\(endpoint.endpointID)/cancel/\(job)"),
-            method: "POST",
-            accepting: [404]
-        )
+            method: "POST", accepting: [404]
+        ).status != 404
     }
 
     // MARK: Transport
@@ -272,12 +318,12 @@ struct RunPodServerless {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
-        let response = try await transport.send(request)
+        let response = try await transport.refusingRedirects().send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             let problem = try? JSONValue(parsing: response.body).objectValue
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
                 ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
-            if render != nil, url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
+            if url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
                response.status != 408 {
                 throw SubmissionRejected(detail: detail)
             }

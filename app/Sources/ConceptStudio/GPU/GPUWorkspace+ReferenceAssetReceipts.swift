@@ -1,4 +1,5 @@
 import Foundation
+import ShotsMedia
 
 extension GPUWorkspace {
     func publishedReferenceBuild(

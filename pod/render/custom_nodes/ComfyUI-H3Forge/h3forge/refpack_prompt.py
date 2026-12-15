@@ -261,17 +261,23 @@ def compile_text(
     return "\n\n".join(f"{key}:\n{value}" for key, value in sections.items()), "\n".join(report)
 
 
+def prepare_media(layout):
+    """Validate and package each latent once, regardless of the number of beats."""
+    blocks, items = [], []
+    for _, _, entry, _ in layout:
+        block, item = payload(entry)
+        blocks.append(block)
+        items.append(item)
+    return blocks, items
+
+
 def assemble(references: dict, prompt: str, task: str, auto_outfit=True, allow_raw_prompt=False):
     if task not in ("h3_video", "h3_image"):
         raise ValueError("Select H3 Image or H3 Ref2VA for this RefPack.")
     if task == "h3_image":
         check_image_groups(references)
     layout = list(reference_layout(references))
-    blocks, items = [], []
-    for _, _, entry, _ in layout:
-        block, item = payload(entry)
-        blocks.append(block)
-        items.append(item)
+    blocks, items = prepare_media(layout)
     text, report = compile_text(
         references["groups"], labels_by_entry(layout), prompt, auto_outfit, allow_raw_prompt, task
     )

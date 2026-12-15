@@ -304,12 +304,11 @@ struct Boarding: Sendable {
     var offsets: [MarkID: Offset]
 
     static func offset(of mark: ActorMark, from vehicle: Vec3, heading: Double) -> Offset {
-        let dx = mark.position.x - vehicle.x, dz = mark.position.z - vehicle.z
-        let c = cos(heading), s = sin(heading)
+        let local = MountFrame(position: vehicle, heading: heading).local(mark.position)
         return Offset(
-            x: dx * c - dz * s,
-            y: mark.position.y - vehicle.y,
-            z: dx * s + dz * c,
+            x: local.x,
+            y: local.y,
+            z: local.z,
             rotY: mark.arriveHeading.map { $0 - heading } ?? 0
         )
     }

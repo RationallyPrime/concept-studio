@@ -180,6 +180,9 @@ struct RunnerTests {
         #expect(criticRequests.allSatisfy { $0.output.name == Critique.schemaName })
         #expect(captionerRequests.allSatisfy { $0.messages.first?.content.first == .text(Prompt.userTurn) })
         #expect(criticRequests.allSatisfy { $0.lastText.hasPrefix("Review this proposed caption") })
+        for request in criticRequests {
+            #expect(try request.lastText.contains(Fixtures.goodCaption(for: request.instructions)))
+        }
 
         #expect(try space.text("solo.txt").contains("NORA7"))
         let record = try space.record("pair.json")
@@ -490,18 +493,6 @@ struct RunnerTests {
         #expect(outcome.status == .failed)
         #expect(outcome.notes.first?.isEmpty == false)
         #expect(await captioner.requests.isEmpty)
-    }
-
-    @Test func reportMirrorsTheCLISummary() async throws {
-        let space = try Workspace()
-        let runner = try runner(captioner: Fixtures.captionerOK())
-        let summary = try await runner.run(source: space.source, sink: space.sink)
-        let report = try #require(summary.report.objectValue)
-        #expect(report.keys == ["counts", "elapsed_s", "sink", "samples"])
-        let counts = try #require(report["counts"]?.objectValue)
-        #expect(counts["written"] == .int(2))
-        #expect(counts["needs_mapping"] == .int(1))
-        #expect(report["samples"]?.arrayValue?.count == 3)
     }
 }
 

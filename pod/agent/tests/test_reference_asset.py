@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fakes import FakeBackend
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from podagent.app import create_app
 from podagent.catalog import CATALOG, parse_params
 from podagent.errors import InvalidParams, WatchdogTriggered
-from podagent.gpus import FakeBackend
 from podagent.settings import Paths, Settings
 from podagent.uploads import INSTALLING
 from podagent.watchdog import WatchdogConfigRequest, WatchdogOptions
@@ -41,14 +41,10 @@ def sample_manifest(**overrides: Any) -> dict[str, Any]:
         "role": "character",
         "concept_type": "identity",
         "description": "Studio portrait of NORA7.",
-        "formats": ["refpack", "refmod"],
         "reference_megapixels": 0.3,
-        "refmod_resolution": 1024,
-        "refmod_max_tokens": 5120,
-        "refmod_background_retention": 0.0,
         "video_frame_policy": "pad final frame",
         "sources": [
-            {"filename": "s0001.png", "kind": "image", "mask_filename": "m0001.png"},
+            {"filename": "s0001.png", "kind": "image"},
             {"filename": "voice.wav", "kind": "audio"},
         ],
     }
@@ -67,11 +63,7 @@ def stage_reference_upload(
     folder.mkdir(parents=True)
     payload = sample_manifest() if manifest is None else manifest
     (folder / "manifest.json").write_text(json.dumps(payload), encoding="utf-8")
-    media = (
-        {"s0001.png": b"png-data", "m0001.png": b"mask-data", "voice.wav": b"wav-data"}
-        if files is None
-        else files
-    )
+    media = {"s0001.png": b"png-data", "voice.wav": b"wav-data"} if files is None else files
     for filename, data in media.items():
         (folder / filename).write_bytes(data)
     return folder
@@ -94,7 +86,6 @@ def test_prepare_moves_upload_and_strips_hf_token(paths: Paths) -> None:
 
     run = paths.run_dir("refasset-001")
     assert sorted(p.name for p in (run / "inputs").iterdir()) == [
-        "m0001.png",
         "manifest.json",
         "s0001.png",
         "voice.wav",
@@ -188,7 +179,6 @@ def test_refuses_invalid_reference_asset_requests(
         manifest = sample_manifest(**(manifest_override or {}))
         files = {
             "s0001.png": b"png",
-            "m0001.png": b"mask",
             "voice.wav": b"wav",
             "clip.mp4": b"mp4",
             "m.png": b"m",
@@ -207,11 +197,10 @@ def test_refuses_invalid_reference_asset_requests(
 def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     client: TestClient, settings: Settings
 ) -> None:
-    manifest = sample_manifest(refmod_max_tokens=8192, video_frame_policy="trim tail")
+    manifest = sample_manifest(video_frame_policy="trim tail")
     uploads = {
         "manifest.json": json.dumps(manifest).encode("utf-8"),
         "s0001.png": b"synthetic-image-bytes",
-        "m0001.png": b"synthetic-mask-bytes",
         "voice.wav": b"synthetic-audio-bytes",
     }
     for file_name, content in uploads.items():
@@ -253,7 +242,6 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     expected_paths = {
         "preview.png",
         "receipt.json",
-        "refmod/nora-portrait.safetensors",
         "refpack/nora-portrait-audio.safetensors",
         "refpack/nora-portrait.safetensors",
     }
@@ -265,14 +253,11 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     assert receipt["schema_version"] == 1
     assert receipt["slug"] == "nora-portrait"
     assert receipt["model_family"] == "minimax-h3"
-    assert receipt["refmod_masked"] is True
-    assert receipt["refmod_max_tokens"] == 8192
     assert receipt["video_frame_policy"] == "trim tail"
     assert receipt["preview_path"] == "preview.png"
     assert {a["kind"] for a in receipt["artifacts"]} == {
         "refpack_visual",
         "refpack_audio",
-        "refmod",
     }
 
     for artifact in receipt["artifacts"]:
@@ -283,15 +268,9 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
         assert hashlib.sha256(blob.content).hexdigest() == artifact["sha256"]
         header = read_safetensors_header(blob.content)
         meta = header["__metadata__"]
-        if artifact["kind"].startswith("refpack_"):
-            parsed_meta = json.loads(meta["bexplains_refpack"])
-            assert parsed_meta["format"] == "bexplains.refpack"
-            assert parsed_meta["version"] == 1
-        else:
-            parsed_meta = json.loads(meta["refmod_meta"])
-            assert parsed_meta["_format_version"] == 5
-            assert parsed_meta["kind"] == "bundle"
-            assert len(parsed_meta["members"]) == 2
+        parsed_meta = json.loads(meta["bexplains_refpack"])
+        assert parsed_meta["format"] == "bexplains.refpack"
+        assert parsed_meta["version"] == 1
 
     preview = client.get("/runs/ref-e2e-run/files/preview.png")
     assert preview.status_code == 200
@@ -305,6 +284,7 @@ def test_end_to_end_upload_start_poll_and_fetch_artifacts(
     assert "hf_ephemeral_token" not in log_text
 
 
+@pytest.mark.usefixtures("simulated_services")
 def test_watchdog_triggered_rejects_start_with_409(settings: Settings) -> None:
     now = 100.0
     app = create_app(
@@ -330,6 +310,7 @@ def test_watchdog_triggered_rejects_start_with_409(settings: Settings) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("simulated_services")
 async def test_watchdog_cap_during_prepare_restores_reference_asset_stage(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

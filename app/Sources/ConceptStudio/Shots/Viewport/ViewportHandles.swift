@@ -156,7 +156,7 @@ struct ViewportHandleDragSession: Sendable, Equatable {
 /// - Handle drags write `store.preview` during movement and commit it on release as one undo step via `store.run`
 ///   rather than mutating the document in place: one typed command (`setPlacement`, `updateActorMark`,
 ///   `updateCameraMark`), or, for an entity with marks, `setPlacement` plus an `updateActorMark` per mark, built by
-///   the arrow-key nudge's `ViewportKeyboard.entityNudgeCommands`.
+///   `ShotsEntityMove.commands`, as the arrow-key nudge does.
 enum ViewportHandles {
     static let rootEntityName = "viewport.handles"
     static let maxTiltRadians: Double = .pi / 2.0 - 0.01

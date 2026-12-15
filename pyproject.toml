@@ -1,58 +1,7 @@
-[build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
-
-[project]
-name = "concept-captioner"
-version = "0.2.0"
-description = "Concept-boundary captioning for diffusion LoRA training: any pydantic-ai model, Agent Skills instructions, Hugging Face datasets in and out."
-readme = "README.md"
-license = "MIT"
-requires-python = ">=3.11"
-authors = [{ name = "Hákon Freyr Gunnarsson" }]
-keywords = ["captioning", "lora", "diffusion", "dataset", "huggingface", "pydantic-ai", "minimax-h3", "flux", "ltx"]
-classifiers = [
-  "Development Status :: 3 - Alpha",
-  "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
-  "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.11",
-  "Programming Language :: Python :: 3.12",
-  "Programming Language :: Python :: 3.13",
-  "Topic :: Scientific/Engineering :: Artificial Intelligence",
-]
-dependencies = [
-  "pydantic>=2.7,<3",
-  "pydantic-ai-slim[openai,google,anthropic,openrouter]>=2.55,<3",
-  "PyYAML>=6.0,<7",
-  "Pillow>=10.4,<13",
-  "httpx2>=2.12,<3",
-  # models.py passes an httpx2 client to the OpenAI SDK and strips the vLLM placeholder key in an
-  # httpx2 request hook; openai 3 is the line that sends through httpx2.
-  "openai>=3.26,<4",
-]
-
-[project.optional-dependencies]
-hf = ["datasets>=4.8.5,<5", "huggingface_hub>=0.25,<2"]
-
-[dependency-groups]
-# ruff and ty come from mise.toml.
-dev = ["pytest>=8.4,<10", "pytest-asyncio>=0.24,<2"]
-
-[project.scripts]
-concept-captioner = "concept_captioner.cli:main"
-
-[project.urls]
-Homepage = "https://github.com/RationallyPrime/concept-captioner"
-Issues = "https://github.com/RationallyPrime/concept-captioner/issues"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/concept_captioner"]
-
-[tool.pytest.ini_options]
-addopts = "-q"
-testpaths = ["tests"]
-asyncio_mode = "auto"
+# Shared Ruff configuration for Python trees without their own pyproject.toml
+# (pod/scripts and pod/render). The original root Python captioner package was
+# retired after commit 0a39d662; pod/agent, pod/podctl and pod/trace keep their
+# own pyproject.toml and uv.lock files.
 
 [tool.ruff]
 line-length = 100
@@ -66,7 +15,3 @@ exclude = ["*.md"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501", "RUF001", "RUF012"]
-
-[tool.ty.src]
-# Tests are not type-checked.
-include = ["src"]

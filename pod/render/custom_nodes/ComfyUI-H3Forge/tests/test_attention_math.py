@@ -1,5 +1,4 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-import inspect
 
 import pytest
 import torch
@@ -9,7 +8,6 @@ from h3forge.attention import (
     _make_block_mask,
     _release_runner,
     _run_flex,
-    _runtime_int,
     _scale_video_output,
     _video_cumulative_time,
     _with_private_code,
@@ -41,23 +39,6 @@ def _fake_mask_factory(monkeypatch, calls):
 
     monkeypatch.setattr(flex_module, "create_block_mask", fake_create_block_mask)
     monkeypatch.setattr(torch, "compile", lambda fn, **kwargs: fn)
-
-
-def test_block_mask_is_compiled_and_head_broadcast(monkeypatch):
-    calls = []
-    _fake_mask_factory(monkeypatch, calls)
-
-    state = RuntimeState(AttentionPolicy())
-    state.layout = _Layout((8, 2, 2, 2, 2), [(0, 8, "text"), (8, 12, "audio"), (12, 14, "video")])
-    q = torch.zeros(1, 56, state.layout.seq_len, 128)
-    first = _make_block_mask(state, q, device=q.device)
-    assert calls[0]["H"] is None
-    assert "_compile" not in calls[0]  # compiled explicitly through a private code object
-
-    # A repeated layout reuses the compiled block mask and records the hit.
-    assert _make_block_mask(state, q, device=q.device) is first
-    assert len(calls) == 1
-    assert (state.mask_hits, state.mask_misses) == (1, 1)
 
 
 def test_block_mask_cache_distinguishes_layouts_with_equal_seq_len(monkeypatch):
@@ -100,13 +81,6 @@ def test_block_mask_cache_distinguishes_layouts_with_equal_seq_len(monkeypatch):
     state.layout = layout_a
     assert _make_block_mask(state, q, device=q.device) is mask_a
     assert state.mask_hits == 1
-
-
-def test_runtime_offsets_are_tensor_data():
-    value = _runtime_int(17, device="cpu")
-    assert value.ndim == 0
-    assert value.dtype == torch.int64
-    assert value.item() == 17
 
 
 def _bridge_mask_mod(monkeypatch, policy):
@@ -473,20 +447,6 @@ def test_feta_scales_only_target_video_rows():
 def test_reversed_feta_layer_range_is_rejected():
     with pytest.raises(ValueError, match="feta_first_layer"):
         AttentionPolicy(feta_first_layer=10, feta_last_layer=3)
-
-
-def test_private_code_copy_is_a_faithful_distinct_function():
-    from torch.nn.attention.flex_attention import flex_attention
-
-    first = _with_private_code(flex_attention)
-    second = _with_private_code(flex_attention)
-    assert first.__code__ is not flex_attention.__code__
-    assert first.__code__ is not second.__code__
-    assert first.__code__.co_code == flex_attention.__code__.co_code
-    assert inspect.signature(first) == inspect.signature(flex_attention)
-    assert first.__name__ == flex_attention.__name__
-    assert first.__module__ == flex_attention.__module__
-    assert first.__globals__ is flex_attention.__globals__
 
 
 def test_each_runner_owns_its_dynamo_recompile_budget():

@@ -558,7 +558,7 @@ extension ViewportKeyboardTests {
     }
 
     private func makeHostedWorkspace(store: ShotsStore) -> (NSWindow, NSHostingView<some View>) {
-        let studioSession = StudioSession()
+        let studioSession = makeTestSession()
         studioSession.shots = store
         let windowSize = CGSize(width: 960, height: 640)
         let host = NSHostingView(

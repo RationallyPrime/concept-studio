@@ -1,12 +1,13 @@
-# ConceptCore: Swift design with parity to `concept_captioner` (Python)
+# ConceptCore: canonical Swift captioning contract
 
 ConceptCore captions and reviews training media in native Swift, following each concept's
-boundaries. It shares jobs, skills, profiles and response records with `concept_captioner`
-in Python. The APIs, wire formats, validation rules and parity requirements below define
-that shared contract.
+boundaries. Swift `ConceptCore` is the single canonical implementation of the captioning
+pipeline; the APIs, wire formats, validation rules, job files, skill directories, profiles and
+response records below define its contract.
 
-The Python reference implementation is `src/concept_captioner/`; the design sources are
-`docs/v0.2-plan.md` (including "Beyond v0.2") and `README.md`. Implementers edit only their
+The original Python reference package (`src/concept_captioner/`) was retired after commit
+`0a39d662` per [ADR-0008](../../docs/ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery).
+Historical design sources are `docs/v0.2-plan.md` and `README.md`. Implementers edit only their
 assigned files and follow the signatures here. Propose signature changes in this document
 before implementing them.
 
@@ -93,7 +94,7 @@ app/
     Hub/ImageFolderMetadata.swift    MetadataRow, ImageFolderMetadata (metadata.jsonl read/write)
     Hub/HubFolderSource.swift
     Hub/HubFolderSink.swift
-    Resources/Skills/diffusion-training-captioner/   copied verbatim from src/concept_captioner/skills/
+    Resources/Skills/diffusion-training-captioner/   canonical bundled default skill (app-owned)
   Sources/ConceptStudio/             the macOS app (APP-BRIEF.md); consumes ConceptCore, outside this spec
   Tests/ConceptCoreTests/
     Support/FakeModelClient.swift    scripted ModelClient that records requests
@@ -604,8 +605,8 @@ public struct RunSummary: Sendable {
 
 ### Tests `ModelsTests.swift` must pass
 
-1. `Job.load(contentsOf:)` on `examples/job.example.yaml` (path relative to the package:
-   `../examples/job.example.yaml`): two concepts, three samples, `unmapped("unmapped.png")`
+1. `Job.load(contentsOf:)` on `app/Examples/job.example.yaml` (path relative to the package:
+   `Examples/job.example.yaml`): two concepts, three samples, `unmapped("unmapped.png")`
    held, `endpoints.critic?.baseURL == "http://localhost:8000/v1"`, `captionerThinking == .low`.
 2. Round trip: `Job.load(yaml: job.dump())` equals `job`, including a `nil` sample.
 3. Validation: duplicate triggers, empty mapping, unknown trigger, blank locator,

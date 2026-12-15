@@ -1,3 +1,4 @@
+import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import Synchronization
@@ -50,23 +51,54 @@ struct IsolatedDefaults {
     }
 }
 
-/// A session with in-memory secrets and its own demo directory. Tests that inspect or seed
-/// preferences pass an `IsolatedDefaults`; the rest never write preferences (demo mode).
+/// Suites made by `isolatedPreferences()`, removed when the test process exits.
+private let isolatedSuiteNames = Mutex<[String]>([])
+private let removeIsolatedSuitesAtExit: Int32 = atexit {
+    for name in isolatedSuiteNames.withLock({ $0 }) {
+        UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+    }
+}
+
+/// A fresh preferences suite for one test, so nothing reaches the real defaults domain. Its persistent
+/// domain is removed when the test process exits.
+func isolatedPreferences() -> UserDefaults {
+    _ = removeIsolatedSuitesAtExit
+    let name = "ConceptStudioTests.\(UUID().uuidString)"
+    isolatedSuiteNames.withLock { $0.append(name) }
+    return UserDefaults(suiteName: name)!
+}
+
+/// A session with in-memory secrets, its own preferences suite and temporary demo, adapter and compute
+/// locations. Tests that inspect or seed preferences pass an `IsolatedDefaults`.
 @MainActor
 func makeTestSession(
-    preferences: UserDefaults = .standard,
-    secrets: MemorySecretStore = MemorySecretStore(),
-    chatGPT: ChatGPTAccounts? = nil
+    preferences: UserDefaults = isolatedPreferences(),
+    openRouter: OpenRouterConnection? = nil,
+    secrets: any SecretStore = MemorySecretStore(),
+    chatGPT: ChatGPTAccounts? = nil,
+    demoDirectory: URL? = nil,
+    computeURL: URL? = nil,
+    telemetry: StudioTelemetry = .shared
 ) -> StudioSession {
     StudioSession(
         preferences: preferences,
         chatGPT: chatGPT,
+        openRouter: openRouter,
         secrets: secrets,
-        demoDirectory: temporaryTestDirectory("ConceptStudio-demo"),
+        demoDirectory: demoDirectory ?? temporaryTestDirectory("ConceptStudio-demo"),
         adapterLibrary: AdapterLibrary(fileURL: temporaryTestDirectory().appendingPathComponent("adapters.json")),
-        computeURL: preferences === UserDefaults.standard ? temporaryTestDirectory()
-            .appendingPathComponent("compute.json") : nil
+        computeURL: computeURL ?? temporaryTestDirectory().appendingPathComponent("compute.json"),
+        telemetry: telemetry
     )
+}
+
+/// A workspace with in-memory secrets and its own preferences suite.
+@MainActor
+func makeIsolatedWorkspace(
+    demoMode: Bool = true, transport: any HTTPTransport = URLSessionTransport(timeout: 45),
+    preferences: UserDefaults = isolatedPreferences(), secrets: any SecretStore = MemorySecretStore()
+) -> GPUWorkspace {
+    GPUWorkspace(demoMode: demoMode, transport: transport, preferences: preferences, secrets: secrets)
 }
 
 /// A minimal valid Agent Skill directory named `name`, with one profile.

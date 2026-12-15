@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import struct
 import subprocess
 import sys
@@ -18,10 +19,6 @@ from typing import Any
 import pytest
 
 SCRIPT_PATH = Path(__file__).parents[1] / "build_reference_asset.py"
-UPSTREAM_ROOT = Path(
-    "/Users/hakonfreyrgunnarsson/.gemini/antigravity-cli/brain/"
-    "b1c82399-eb8b-4245-ae63-29e169089644/scratch/upstream"
-)
 
 
 def _load_script(name: str):
@@ -50,17 +47,6 @@ requires_torch = pytest.mark.skipif(
 )
 
 
-def _upstream_accessible() -> bool:
-    try:
-        return (
-            (UPSTREAM_ROOT / "ComfyUI-RefPacks/storage.py").is_file()
-            and (UPSTREAM_ROOT / "ComfyUI-MiniMax-H3-RefPacks/core.py").is_file()
-            and (UPSTREAM_ROOT / "ComfyUI-MiniMaxH3Mod/bundle.py").is_file()
-        )
-    except OSError:
-        return False
-
-
 def _make_png(
     path: Path, width: int, height: int, rgb: tuple[int, int, int] = (120, 180, 220)
 ) -> None:
@@ -72,19 +58,6 @@ def _make_png(
     for y in range(min(height, 64)):
         for x in range(min(width, 64)):
             px[x, y] = ((rgb[0] + x * 3) % 256, (rgb[1] + y * 5) % 256, (rgb[2] + x + y) % 256)
-    img.save(path, format="PNG")
-
-
-def _make_mask_png(path: Path, width: int, height: int, *, left_keep: bool = True) -> None:
-    from PIL import Image
-
-    img = Image.new("L", (width, height), 0)
-    px = img.load()
-    half = width // 2
-    for y in range(height):
-        for x in range(width):
-            keep = x < half if left_keep else x >= half
-            px[x, y] = 255 if keep else 0
     img.save(path, format="PNG")
 
 
@@ -125,7 +98,7 @@ class FakeVideoVAE:
                 "fp16_round": fp16_round,
             }
         )
-        assert sample is False, "RefPack/RefMod must use deterministic sample=False"
+        assert sample is False, "RefPack must use deterministic sample=False"
         assert fp16_round is False
         assert float(pixels.min()) >= -1.001 and float(pixels.max()) <= 1.001
         b, c, t, h, w = pixels.shape
@@ -133,7 +106,7 @@ class FakeVideoVAE:
         assert h % 16 == 0 and w % 16 == 0
         t_lat = 1 if t == 1 else 2 + ((t - 5) // 17) * 5
         h_lat, w_lat = h // 16, w // 16
-        # Spatially varying deterministic projection of the input pixels so masking math is testable.
+        # Spatially varying deterministic projection of the input pixels.
         pooled = F.adaptive_avg_pool3d(pixels.float(), (t_lat, h_lat, w_lat))
         channels = [pooled[:, ch % 3 : ch % 3 + 1] * (1.0 + 0.05 * ch) for ch in range(24)]
         z = torch.cat(channels, dim=1)
@@ -172,11 +145,7 @@ def _base_manifest(**overrides: Any) -> dict[str, Any]:
         "role": "character",
         "concept_type": "identity",
         "description": "Portrait identity of NORA7.",
-        "formats": ["refpack", "refmod"],
         "reference_megapixels": 0.3,
-        "refmod_resolution": 512,
-        "refmod_max_tokens": 5120,
-        "refmod_background_retention": 0.0,
         "video_frame_policy": "pad final frame",
         "sources": [{"filename": "img01.png", "kind": "image"}],
     }
@@ -207,9 +176,6 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
     assert builder.ensure_min_size_dims(tw, th, 320) == (1536, 320)
     # Tiny 200x200 lifted cleanly to 320x320.
     assert builder.ensure_min_size_dims(200, 200, 320) == (320, 320)
-    # RefMod short-edge downscale only, /32.
-    assert builder.resize_ref_dims(2048, 1024, 1024) == (2048, 1024)
-    assert builder.resize_ref_dims(1600, 1200, 512) == (672, 512)
 
 
 @pytest.mark.parametrize(
@@ -219,10 +185,11 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
         ({"slug": "../escape"}, "slug"),
         ({"role": "unknown"}, "role"),
         ({"concept_type": "bogus"}, "concept_type"),
-        ({"formats": []}, "formats"),
+        ({"description": "e\u0301" * 2000 + "x"}, "description"),
+        ({"description": "embedded\x00null"}, "description"),
+        ({"name": "x" * 201}, "name"),
+        ({"trigger": "x" * 129}, "trigger"),
         ({"reference_megapixels": 0.001}, "reference_megapixels"),
-        ({"refmod_resolution": 128}, "refmod_resolution"),
-        ({"refmod_background_retention": 1.5}, "refmod_background_retention"),
         ({"video_frame_policy": "stretch"}, "video_frame_policy"),
         (
             {"role": "character", "sources": [{"filename": "clip.mp4", "kind": "video"}]},
@@ -238,13 +205,21 @@ def test_geometry_ensure_min_size_and_resize_rules() -> None:
                 "role": "audio",
                 "sources": [{"filename": "v.wav", "kind": "audio", "mask_filename": "m.png"}],
             },
-            "not supported for audio",
+            "unsupported fields",
         ),
     ],
 )
 def test_validate_manifest_rejects_invalid_inputs(override: dict[str, Any], match: str) -> None:
     with pytest.raises(ValueError, match=match):
         manifest_rules.validate_manifest(_base_manifest(**override))
+
+
+def test_reference_text_at_the_limits_keeps_every_code_point() -> None:
+    description = "e\u0301" * 2000
+    manifest = _base_manifest(name="x" * 200, trigger=" " + "y" * 128, description=description)
+    validated = manifest_rules.validate_manifest(manifest)
+    assert validated["description"] == description
+    assert validated["trigger"] == "y" * 128
 
 
 def test_cli_returns_exit_2_on_bad_manifest(tmp_path: Path) -> None:
@@ -258,7 +233,7 @@ def test_cli_returns_exit_2_on_bad_manifest(tmp_path: Path) -> None:
 
 
 @requires_torch
-def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_path: Path) -> None:
+def test_image_refpack_and_vision_clamp(tmp_path: Path) -> None:
     import torch
     from safetensors import safe_open
 
@@ -267,17 +242,13 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
     inputs.mkdir(parents=True)
     _make_png(inputs / "portrait.png", 1024, 768)
     _make_png(inputs / "tiny.png", 200, 180)
-    _make_mask_png(inputs / "portrait_mask.png", 1024, 768, left_keep=True)
 
     manifest = _base_manifest(
-        slug="nora-masked",
+        slug="nora",
         reference_megapixels=0.3,
-        refmod_resolution=512,
-        refmod_max_tokens=8192,
         video_frame_policy="trim tail",
-        refmod_background_retention=0.0,
         sources=[
-            {"filename": "portrait.png", "kind": "image", "mask_filename": "portrait_mask.png"},
+            {"filename": "portrait.png", "kind": "image"},
             {"filename": "tiny.png", "kind": "image"},
         ],
     )
@@ -292,8 +263,8 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
     )
 
     assert receipt["schema_version"] == 1
-    assert receipt["refmod_masked"] is True
-    assert receipt["refmod_max_tokens"] == 8192
+    assert len(video_vae.calls) == 2
+    assert receipt["visual_tokens_refpack"] == sum(s["tokens_refpack"] for s in receipt["sources"])
     assert receipt["video_frame_policy"] == "trim tail"
     assert receipt["video_vae_file"] == "vae/minimax_h3_video_vae_fp16.safetensors"
     assert receipt["audio_vae_file"] is None
@@ -304,8 +275,8 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
     assert all(call["sample"] is False and call["fp16_round"] is False for call in video_vae.calls)
     assert all(call["shape"][-2] >= 320 and call["shape"][-1] >= 320 for call in video_vae.calls)
 
-    # Verify RefPack container: unmasked latents, float32 vision strictly in [0, 1], target="h3".
-    rp_path = run_dir / "output/refpack/nora-masked.safetensors"
+    # Verify RefPack container: latents, float32 vision strictly in [0, 1], target="h3".
+    rp_path = run_dir / "output/refpack/nora.safetensors"
     with safe_open(str(rp_path), framework="pt", device="cpu") as f:
         rp_meta = json.loads(f.metadata()["bexplains_refpack"])
         assert rp_meta["format"] == "bexplains.refpack"
@@ -322,67 +293,12 @@ def test_image_dual_export_mask_polarity_unmasked_refpack_and_vision_clamp(tmp_p
             assert float(v.min()) >= 0.0 and float(v.max()) <= 1.0
             assert v.shape[1] >= 320 and v.shape[2] >= 320
 
-    # Verify RefMod v5 bundle: float16 visual, even H/W, separate T==1 image members, exact mask math.
-    rm_path = run_dir / "output/refmod/nora-masked.safetensors"
-    with safe_open(str(rm_path), framework="pt", device="cpu") as f:
-        rm_meta = json.loads(f.metadata()["refmod_meta"])
-        assert rm_meta["_format_version"] == 5
-        assert rm_meta["kind"] == "bundle"
-        assert len(rm_meta["members"]) == 2
-        z0 = f.get_tensor("ref_0")
-        z1 = f.get_tensor("ref_1")
-        assert z0.dtype == torch.float16 and z1.dtype == torch.float16
-        assert z0.shape[2] == 1 and z1.shape[2] == 1
-        assert z0.shape[-2] % 2 == 0 and z0.shape[-1] % 2 == 0
-        # Heterogeneous aspect ratios preserved across members without cropping.
-        assert z0.shape[-2:] != z1.shape[-2:]
-
-        # Recompute unmasked z for portrait at RefMod resolution and verify mask polarity (1=keep, 0=suppress).
-        raw_img = media.load_image_tensor(inputs / "portrait.png")
-        rm_pixels = builder._lanczos_resize_bhwc(
-            raw_img, *builder.refmod_dims(raw_img.shape[2], raw_img.shape[1], 512)
-        )
-        unmasked_z = builder.encode_visual(FakeVideoVAE(), rm_pixels, "cpu")
-        blurred_z = builder.blur_latent(unmasked_z, factor=8)
-        half_w = z0.shape[-1] // 2
-        # Left half had mask=255 (1.0 = keep) -> matches unmasked_z.
-        assert torch.allclose(
-            z0[..., : half_w - 1].float(), unmasked_z[..., : half_w - 1], atol=2e-2
-        )
-        # Right half had mask=0 (0.0 = suppress, bg_retention=0.0) -> matches blurred_z, NOT unmasked_z!
-        assert torch.allclose(
-            z0[..., half_w + 1 :].float(), blurred_z[..., half_w + 1 :], atol=2e-2
-        )
-        assert not torch.allclose(
-            z0[..., half_w + 1 :].float(), unmasked_z[..., half_w + 1 :], atol=1e-1
-        )
-
-
-@requires_torch
-def test_mask_latent_background_retention_blend_exact() -> None:
-    import torch
-
-    torch.manual_seed(0)
-    z = torch.randn(1, 24, 1, 32, 32, dtype=torch.float32)
-    mask = torch.zeros(1, 512, 512, dtype=torch.float32)
-    mask[:, :, :256] = 1.0  # left half keep=1.0, right half suppress=0.0
-    blurred = builder.blur_latent(z, factor=8)
-
-    masked_zero = builder.mask_latent(z, mask, background_retention=0.0)
-    assert torch.allclose(masked_zero[..., :16], z[..., :16], atol=1e-5)
-    assert torch.allclose(masked_zero[..., 16:], blurred[..., 16:], atol=1e-5)
-
-    masked_bg = builder.mask_latent(z, mask, background_retention=0.35)
-    expected_right = 0.35 * z[..., 16:] + 0.65 * blurred[..., 16:]
-    assert torch.allclose(masked_bg[..., :16], z[..., :16], atol=1e-5)
-    assert torch.allclose(masked_bg[..., 16:], expected_right, atol=1e-5)
-
 
 @requires_torch
 @pytest.mark.parametrize(
     "policy,expected_frames,expected_t", [("pad final frame", 22, 7), ("trim tail", 5, 2)]
 )
-def test_video_refpack_and_refmod_alignment(
+def test_video_refpack_alignment(
     tmp_path: Path, policy: str, expected_frames: int, expected_t: int
 ) -> None:
     import torch
@@ -478,66 +394,14 @@ def test_audio_mono_upmix_resample_chunking_and_separate_refpack(tmp_path: Path)
         assert entry["source_sample_rate"] == 44100
         assert entry["vae_sample_rate"] == 32000
 
-    rm_path = run_dir / "output/refmod/nora-voice.safetensors"
-    with safe_open(str(rm_path), framework="pt", device="cpu") as f:
-        meta = json.loads(f.metadata()["refmod_meta"])
-        assert [m["kind"] for m in meta["members"]] == ["image", "audio"]
-        assert meta["members"][1]["concept_type"] == "voice"
-        z_aud = f.get_tensor("ref_1")
-        assert tuple(z_aud.shape) == (1, 32, 2, 480)
-
     assert receipt["audio_tokens"] == 960
     assert {a["kind"] for a in receipt["artifacts"]} == {
         "refpack_visual",
         "refpack_audio",
-        "refmod",
     }
     for artifact in receipt["artifacts"]:
         artifact_file = run_dir / "output" / artifact["path"]
         assert hashlib.sha256(artifact_file.read_bytes()).hexdigest() == artifact["sha256"]
-
-
-@requires_torch
-def test_refmod_token_budget_error_and_truncate_policies(tmp_path: Path) -> None:
-    run_dir = tmp_path / "workspace/runs/run-budget"
-    inputs = run_dir / "inputs"
-    inputs.mkdir(parents=True)
-    _make_png(inputs / "a.png", 512, 512)
-    _make_png(inputs / "b.png", 512, 512)
-
-    # Each 512x512 image -> latent 32x32 -> (16*16)=256 tokens; 2 images = 512 tokens.
-    manifest = _base_manifest(
-        slug="budget-test",
-        formats=["refmod"],
-        refmod_resolution=512,
-        refmod_max_tokens=300,
-        refmod_budget_policy="error",
-        sources=[
-            {"filename": "a.png", "kind": "image"},
-            {"filename": "b.png", "kind": "image"},
-        ],
-    )
-    (inputs / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    with pytest.raises(ValueError, match="exceeding refmod_max_tokens=300"):
-        builder.build_reference_asset(
-            run_dir,
-            workspace=tmp_path / "workspace",
-            vae_factory=lambda *_, **__: (FakeVideoVAE(), None),
-            device="cpu",
-        )
-    assert not (run_dir / "output/refmod/budget-test.safetensors").exists()
-
-    manifest["refmod_budget_policy"] = "truncate"
-    (inputs / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    receipt = builder.build_reference_asset(
-        run_dir,
-        workspace=tmp_path / "workspace",
-        vae_factory=lambda *_, **__: (FakeVideoVAE(), None),
-        device="cpu",
-    )
-    assert receipt["visual_tokens_refmod"] == 256
-    assert receipt["artifacts"][0]["entry_count"] == 1
-    assert any("truncated" in w.lower() for w in receipt["warnings"])
 
 
 @requires_torch
@@ -571,48 +435,24 @@ def test_audio_only_build_skips_video_vae_and_writes_waveform_preview(tmp_path: 
     assert requested == {"video": False, "audio": True}
     assert receipt["video_vae_file"] is None
     assert receipt["audio_vae_file"] == "vae/minimax_h3_audio_vae_fp32.safetensors"
-    assert {a["kind"] for a in receipt["artifacts"]} == {"refpack_audio", "refmod"}
+    assert {a["kind"] for a in receipt["artifacts"]} == {"refpack_audio"}
     preview = run_dir / "output/preview.png"
     assert preview.is_file() and preview.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 
 @requires_torch
-def test_matching_resolutions_reuse_single_video_vae_pass(tmp_path: Path) -> None:
-    run_dir = tmp_path / "workspace/runs/run-reuse"
-    inputs = run_dir / "inputs"
-    inputs.mkdir(parents=True)
-    _make_png(inputs / "img.png", 512, 512)
-    manifest = _base_manifest(
-        slug="reuse-test",
-        reference_megapixels=0.3,  # 512x512 -> 512x512 (no upscale)
-        refmod_resolution=512,  # 512x512 -> 512x512
-        sources=[{"filename": "img.png", "kind": "image"}],
-    )
-    (inputs / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    video_vae = FakeVideoVAE()
-    builder.build_reference_asset(
-        run_dir,
-        workspace=tmp_path / "workspace",
-        vae_factory=lambda *_, **__: (video_vae, None),
-        device="cpu",
-    )
-    assert len(video_vae.calls) == 1
-
-
-@requires_torch
-@pytest.mark.skipif(not _upstream_accessible(), reason="cloned upstream repos unavailable")
-def test_real_upstream_round_trip_refpacks_and_refmod(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.skipif(
+    not os.environ.get("REFPACK_PARITY_SOURCE"), reason="cloned upstream repos unavailable"
+)
+def test_real_upstream_round_trip_refpacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Load our emitted .safetensors directly through real upstream ComfyUI loaders."""
     import types
 
     import torch
 
     # Install ComfyUI-RefPacks under canonical alias bexplains_refpacks (matching __init__.py).
-    refpacks_dir = UPSTREAM_ROOT / "ComfyUI-RefPacks"
-    h3_refpacks_dir = UPSTREAM_ROOT / "ComfyUI-MiniMax-H3-RefPacks"
-    refmod_dir = UPSTREAM_ROOT / "ComfyUI-MiniMaxH3Mod"
+    root = Path(os.environ["REFPACK_PARITY_SOURCE"])
+    refpacks_dir, h3_refpacks_dir = root / "base", root / "h3"
 
     def load_pkg(pkg_name: str, pkg_dir: Path, submodules: tuple[str, ...]) -> dict[str, Any]:
         pkg = types.ModuleType(pkg_name)
@@ -632,14 +472,12 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
 
     rp_pkg = load_pkg("bexplains_refpacks", refpacks_dir, ("core", "storage"))
     h3_pkg = load_pkg("_upstream_h3_refpacks", h3_refpacks_dir, ("core",))
-    rm_pkg = load_pkg("_upstream_refmod", refmod_dir, ("core", "bundle"))
 
-    # Build character (2 masked images + audio) and motion (video) assets through our real builder.
+    # Build character (2 images + audio) and motion (video) assets through our real builder.
     char_run = tmp_path / "workspace/runs/rt-char"
     (char_run / "inputs").mkdir(parents=True)
     _make_png(char_run / "inputs/s1.png", 960, 720)
     _make_png(char_run / "inputs/s2.png", 640, 800)
-    _make_mask_png(char_run / "inputs/m1.png", 960, 720, left_keep=True)
     _make_wav(char_run / "inputs/voice.wav", sample_rate=32000, channels=2, duration_s=1.0)
     (char_run / "inputs/manifest.json").write_text(
         json.dumps(
@@ -647,9 +485,8 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
                 slug="nora-rt",
                 role="character",
                 concept_type="identity",
-                refmod_resolution=512,
                 sources=[
-                    {"filename": "s1.png", "kind": "image", "mask_filename": "m1.png"},
+                    {"filename": "s1.png", "kind": "image"},
                     {"filename": "s2.png", "kind": "image"},
                     {"filename": "voice.wav", "kind": "audio"},
                 ],
@@ -674,7 +511,6 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
                 slug="nora-dance",
                 role="motion",
                 concept_type="pose_motion",
-                refmod_resolution=512,
                 sources=[{"filename": "move.mp4", "kind": "video"}],
             )
         ),
@@ -723,53 +559,6 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
     )
     assert passthrough == raw_prompt
     assert len(raw_blocks) == 4 and len(raw_items) == 4
-
-    # 3. Real ComfyUI-MiniMaxH3Mod bundle.load_bundle (All / Visual / Audio)
-    bundle_base = str(char_run / "output/refmod/nora-rt")
-    all_mods = rm_pkg["bundle"].load_bundle(bundle_base, selection="All")
-    vis_mods = rm_pkg["bundle"].load_bundle(bundle_base, selection="Visual")
-    aud_mods = rm_pkg["bundle"].load_bundle(bundle_base, selection="Audio")
-    assert [m.kind for m, _ in all_mods] == ["image", "image", "audio"]
-    assert [m.kind for m, _ in vis_mods] == ["image", "image"]
-    assert [m.kind for m, _ in aud_mods] == ["audio"]
-    assert all(m.ref_block(1.0) is not None for m, _ in all_mods)
-    vid_mods = rm_pkg["bundle"].load_bundle(
-        str(vid_run / "output/refmod/nora-dance"), selection="All"
-    )
-    assert len(vid_mods) == 1 and vid_mods[0][0].kind == "video"
-
-    # 4. Also verify podagent.fakeservice emitted containers pass real upstream loaders.
-    fake_spec = importlib.util.spec_from_file_location(
-        "_fake_service_check", Path(__file__).parents[2] / "agent/src/podagent/fakeservice.py"
-    )
-    assert fake_spec is not None and fake_spec.loader is not None
-    fake_mod = importlib.util.module_from_spec(fake_spec)
-    fake_spec.loader.exec_module(fake_mod)
-    fake_run = tmp_path / "workspace/runs/rt-fake"
-    (fake_run / "inputs").mkdir(parents=True)
-    (fake_run / "inputs/s1.png").write_bytes(b"png")
-    (fake_run / "inputs/voice.wav").write_bytes(b"wav")
-    (fake_run / "inputs/manifest.json").write_text(
-        json.dumps(
-            _base_manifest(
-                slug="nora-fake",
-                role="character",
-                concept_type="identity",
-                sources=[
-                    {"filename": "s1.png", "kind": "image"},
-                    {"filename": "voice.wav", "kind": "audio"},
-                ],
-            )
-        ),
-        encoding="utf-8",
-    )
-    fake_mod._emit_fake_reference_asset(fake_run)
-    fake_img = rp_pkg["storage"].load_pack(fake_run / "output/refpack/nora-fake.safetensors")
-    fake_aud = rp_pkg["storage"].load_pack(fake_run / "output/refpack/nora-fake-audio.safetensors")
-    h3_pkg["core"].validate_pack(fake_img, require_vision=True)
-    h3_pkg["core"].validate_pack(fake_aud, require_vision=True)
-    fake_bundle = rm_pkg["bundle"].load_bundle(str(fake_run / "output/refmod/nora-fake"))
-    assert [m.kind for m, _ in fake_bundle] == ["image", "audio"]
 
 
 def test_parse_rate_and_stream_rotation_helpers() -> None:
@@ -865,12 +654,9 @@ def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
     probe_json = json.dumps(
         {"streams": [{"width": 3840, "height": 2160, "avg_frame_rate": "24/1"}]}
     )
-    targets = [
-        builder.refmod_dims(3840, 2160, 1024),
-        builder.refpack_dims(3840, 2160, 0.3, short_edge=None),
-    ]
-    out_w, out_h = builder.video_decode_size(3840, 2160, targets)
-    assert all(tw <= out_w and th <= out_h for tw, th in targets)
+    target = builder.refpack_dims(3840, 2160, 0.3, short_edge=None)
+    out_w, out_h = builder.video_decode_size(3840, 2160, target)
+    assert target[0] <= out_w < 800 and target[1] <= out_h < 450
     commands: list[list[str]] = []
     monkeypatch.setattr(
         media.subprocess, "run", lambda argv, **_: SimpleNamespace(stdout=probe_json)
@@ -879,13 +665,13 @@ def test_video_decodes_at_the_reference_size_and_keeps_exact_targets(
         media.subprocess, "Popen", _fake_ffmpeg(bytes(2 * out_w * out_h * 3), commands)
     )
     frames, _ = media.load_video_tensor(
-        clip, decode_size=lambda w, h: builder.video_decode_size(w, h, targets)
+        clip, decode_size=lambda w, h: builder.video_decode_size(w, h, target)
     )
     assert tuple(frames.shape) == (2, out_h, out_w, 3)
     assert f"scale={out_w}:{out_h}:flags=lanczos" in commands[0]
     # The final sizes come from the source dimensions, not the reduced working frames.
-    rm = builder._lanczos_resize_bhwc(frames, *builder.refmod_dims(3840, 2160, 1024))
-    assert (int(rm.shape[2]), int(rm.shape[1])) == targets[0]
+    pixels = builder._lanczos_resize_bhwc(frames, *target)
+    assert (int(pixels.shape[2]), int(pixels.shape[1])) == target
 
 
 @requires_torch
@@ -1172,26 +958,22 @@ def test_serverless_shrunk_media_matches_pod_originals_refpack(tmp_path: Path) -
             "role": "reference",
             "concept_type": "generic",
             "description": "Equivalence check",
-            "formats": ["refpack"],
             "reference_megapixels": 0.7,
             "video_frame_policy": "trim tail",
             "sources": [
                 {
                     "filename": img_name,
                     "kind": "image",
-                    "mask_filename": None,
                     "original_name": "still.png",
                 },
                 {
                     "filename": "s0002.mp4",
                     "kind": "video",
-                    "mask_filename": None,
                     "original_name": "clip.mp4",
                 },
                 {
                     "filename": "a0001.wav",
                     "kind": "audio",
-                    "mask_filename": None,
                     "original_name": "voice.wav",
                 },
             ],

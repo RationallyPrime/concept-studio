@@ -168,14 +168,6 @@ struct ShotsShotReferenceSection: View {
                 Text(Self.tokenSummary(map))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if map.totalTokensRefPack > ReferenceAssetCatalog.h3AttentionTokenCeiling {
-                    Label(
-                        "RefPack total (\(map.totalTokensRefPack)) exceeds the "
-                            + "\(ReferenceAssetCatalog.h3AttentionTokenCeiling)-token H3 attention ceiling.",
-                        systemImage: "exclamationmark.triangle"
-                    )
-                    .shotsAttention()
-                }
             }
             if !map.groups.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {

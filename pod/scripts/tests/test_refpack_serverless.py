@@ -7,8 +7,11 @@ import base64
 import hashlib
 import importlib.util
 import json
+import subprocess
+import sys
 import zlib
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -122,13 +125,13 @@ def test_a_pack_of_float_pixels_streams_back_a_fraction_of_its_size() -> None:
     ],
 )
 def test_a_job_is_refused_when_its_files_and_manifest_disagree(files, names, message) -> None:
-    assert message in run(job(files, names), build=fake_build({}), vae_files={})[0]["error"]
+    assert message in run(job(files, names), build=fake_build({}), vae_files={})[-1]["error"]
 
 
 def test_bad_base64_is_refused() -> None:
     bad = job({"s0001.png": b"x"})
     bad["input"]["files"]["s0001.png"] = "not base64!"
-    assert "not valid base64" in run(bad, build=fake_build({}), vae_files={})[0]["error"]
+    assert "not valid base64" in run(bad, build=fake_build({}), vae_files={})[-1]["error"]
 
 
 def test_a_warm_worker_loads_each_vae_once(tmp_path: Path) -> None:
@@ -161,3 +164,44 @@ def test_cached_vaes_are_found_by_h3_recipe_filenames(tmp_path: Path) -> None:
         "vae/minimax_h3_audio_vae_fp32.safetensors",
     }
     assert {call["repo_id"] for call in looked_up} == {worker.VAE_REPO}
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_isolated_help_runs_without_runpod(flag: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(SCRIPT), flag],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "refpack_serverless.py" in result.stdout
+    assert "--check" in result.stdout
+
+
+def test_main_preserves_check_and_serverless_start(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    started: list[dict] = []
+    fake_runpod = ModuleType("runpod")
+    fake_runpod.__version__ = "0.0-test"  # type: ignore[attr-defined]
+    fake_runpod.serverless = SimpleNamespace(start=started.append)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "runpod", fake_runpod)
+
+    assert worker.main(["--check"]) == 0
+    assert "ready: runpod 0.0-test" in capsys.readouterr().out
+    assert started == []
+
+    assert worker.main([]) == 0
+    assert worker.main(["--rp_serve_api"]) == 0
+    assert started == [
+        {"handler": worker.handler, "return_aggregate_stream": False},
+        {"handler": worker.handler, "return_aggregate_stream": False},
+    ]
+
+
+def test_worker_identifies_billed_device_before_a_refusal(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "gpu_stats", lambda: {"gpu": "fixture"})
+    items = run(job({}), build=fake_build({}), vae_files={})
+    assert items[0] == {"stats": {"gpu": "fixture"}}
+    assert "error" in items[-1]

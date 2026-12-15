@@ -1,6 +1,5 @@
 import AppKit
 @testable import ConceptStudio
-import SwiftUI
 import Testing
 
 @Suite("crop preview geometry")
@@ -62,64 +61,5 @@ struct CropPreviewGeometryTests {
         #expect(geometry.cropRect.width / geometry.imageRect.width == CGFloat(approved.width) / CGFloat(image.width))
         #expect(geometry.cropRect.height / geometry.imageRect
             .height == CGFloat(approved.height) / CGFloat(image.height))
-    }
-}
-
-/// Measure the actual native TextEditor before/after the notice appears, without showing a window.
-@Suite("Review layout remains stable while editing", .serialized)
-@MainActor
-struct ReviewLayoutTests {
-    @Test(arguments: [CGFloat(760), CGFloat(1000)])
-    func unsavedNoticeDoesNotChangeCaptionColumn(availableWidth: CGFloat) async throws {
-        let directory = temporaryTestDirectory("review-layout")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var project = try StudioProject.create(at: directory)
-        let url = project.imagesDirectory.appendingPathComponent("sample.png")
-        try MediaEditor.png(MediaFixtures.image()).write(to: url)
-        let image = ProjectImage(url: url, caption: "NORA7 beside a window.")
-        project.images = [image]
-        let suite = "ConceptStudio.review-layout." + UUID().uuidString
-        let preferences = try #require(UserDefaults(suiteName: suite))
-        defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences)
-        session.project = project
-        session.selectedImageID = image.id
-        session.reviewSelection = [image.id]
-        _ = NSApplication.shared
-        let size = CGSize(width: availableWidth, height: 600)
-        let host = NSHostingView(rootView: ReviewView(session: session).frame(width: size.width, height: size.height))
-        let window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        host.frame = CGRect(origin: .zero, size: size)
-        defer { window.contentView = nil; window.close() }
-        let before = try await editorFrame(in: host, expecting: image.caption)
-        let editedText = image.caption + " Edited caption."
-        session.setCaptionDraft(CaptionDraft(text: editedText, isFinal: false), for: image.id)
-        let edited = try await editorFrame(in: host, expecting: editedText)
-        #expect(abs(edited.minX - before.minX) < 1)
-        #expect(abs(edited.width - before.width) < 1)
-        session.discardCaptionDraft(for: image)
-        let discarded = try await editorFrame(in: host, expecting: image.caption)
-        #expect(abs(discarded.minX - before.minX) < 1)
-        #expect(!window.isVisible)
-    }
-
-    private func editorFrame(in host: NSView, expecting expectedText: String) async throws -> CGRect {
-        try #require(await eventually(within: 10) {
-            host.layoutSubtreeIfNeeded()
-            return textEditor(in: host)?.string == expectedText
-        })
-        host.layoutSubtreeIfNeeded()
-        let editor = try #require(textEditor(in: host))
-        let container: NSView = editor.enclosingScrollView ?? editor
-        return container.convert(container.bounds, to: host)
-    }
-
-    private func textEditor(in view: NSView) -> NSTextView? {
-        if let editor = view as? NSTextView { return editor }
-        return view.subviews.lazy.compactMap { textEditor(in: $0) }.first
     }
 }

@@ -11,7 +11,6 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      python: ${{ steps.areas.outputs.python }}
       swift: ${{ steps.areas.outputs.swift }}
       pod: ${{ steps.areas.outputs.pod }}
     steps:
@@ -22,25 +21,6 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: .github/scripts/changed-areas.sh "$BASE" >> "$GITHUB_OUTPUT"
-
-  test:
-    needs: changes
-    if: needs.changes.outputs.python == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v5
-        with:
-          version: ${{ env.MISE_VERSION }}
-          install_args: uv ruff pipx:ty
-      - run: uv sync --locked --all-extras --python ${{ matrix.python-version }}
-      - run: ruff check src tests
-      - run: ruff format --check src tests
-      - run: ty check
-      - run: uv run --no-sync pytest -q
 
   swift:
     name: swift (app/)
@@ -61,19 +41,24 @@ jobs:
           version: ${{ env.MISE_VERSION }}
           install_args: swiftlint swiftformat
       - run: swift --version
+      # Lint needs no build: a style failure reports in seconds, before the build and test minutes.
+      - run: swiftlint lint --strict --quiet
+      - run: swiftformat Sources Tests PrevisCore/Sources PrevisCore/Tests --lint
       # Tests are built here, outside the watchdog: compiling them takes two to five minutes on this runner, and
       # the watchdog's five minutes are for a hung test run, not a slow compile.
       - run: swift build --build-tests
-      - name: swift test (sampled and killed if it hangs for 5 minutes)
-        run: ../.github/scripts/swift-test-watchdog.sh
+      # AVFoundation expires a held movie request while other suites occupy the main actor.
+      # Run both playback cases once in their own process, with the same watchdog.
+      - name: Early Play with a suspended reel
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --filter earlyPlayWaitsForBothReelsUnlessScrubbed
+      - name: Remaining app tests
+        run: ../.github/scripts/swift-test-watchdog.sh --skip-build --skip earlyPlayWaitsForBothReelsUnlessScrubbed
       # The build above fetched Sparkle's tools; the release script signs a fixture with a throwaway key,
       # and the symbolication check verifies OTLP crash stacks resolve against a real dSYM.
       - run: python3 -m unittest discover -s ../scripts/tests -p 'test_*.py' -v
       - run: swift build --build-tests --package-path PrevisCore
       - name: swift test PrevisCore (standalone package, same watchdog)
         run: ../.github/scripts/swift-test-watchdog.sh --package-path PrevisCore
-      - run: swiftlint lint --strict --quiet
-      - run: swiftformat Sources Tests PrevisCore/Sources PrevisCore/Tests --lint
 
   pod:
     name: pod (${{ matrix.tree }})
@@ -104,7 +89,8 @@ jobs:
         working-directory: pod/${{ matrix.tree }}
         run: |
           if [ "${{ matrix.tree }}" = scripts ]; then py=../agent/.venv/bin; else py=.venv/bin; fi
-          $py/python -m pytest tests -q
+          # -rs prints each skipped test with its reason.
+          $py/python -m pytest tests -q -rs
           ruff check .
           ruff format --check .
           ty check

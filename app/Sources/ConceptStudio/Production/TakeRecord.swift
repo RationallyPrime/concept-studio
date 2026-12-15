@@ -309,8 +309,31 @@ extension ProductionProject {
         return names.compactMap(UUID.init(uuidString:))
     }
 
+    /// Every take, or a throw if any take.json cannot be read. Anything that guards a submission or recovery
+    /// uses this: the unreadable take may still be running and billing.
     func takes(sceneID: String, shotID: String) throws -> [TakeRecord] {
         try takeIDs(sceneID: sceneID, shotID: shotID).map { try take(sceneID: sceneID, shotID: shotID, id: $0) }
-            .sorted { ($0.execution.queuedAt, $0.id.uuidString) < ($1.execution.queuedAt, $1.id.uuidString) }
+            .sorted(by: Self.queueOrder)
+    }
+
+    /// For display only: the readable takes and how many were skipped. The unreadable files are left untouched.
+    func readableTakes(sceneID: String, shotID: String) throws -> (takes: [TakeRecord], unreadable: Int) {
+        var found: [TakeRecord] = []
+        var unreadable = 0
+        for id in try takeIDs(sceneID: sceneID, shotID: shotID) {
+            do { try found.append(take(sceneID: sceneID, shotID: shotID, id: id)) } catch { unreadable += 1 }
+        }
+        return (found.sorted(by: Self.queueOrder), unreadable)
+    }
+
+    /// One sentence for the existing notice surfaces.
+    static func unreadableTakesNotice(_ count: Int) -> String {
+        count == 1
+            ? "1 take could not be read and is not shown."
+            : "\(count) takes could not be read and are not shown."
+    }
+
+    private static func queueOrder(_ lhs: TakeRecord, _ rhs: TakeRecord) -> Bool {
+        (lhs.execution.queuedAt, lhs.id.uuidString) < (rhs.execution.queuedAt, rhs.id.uuidString)
     }
 }

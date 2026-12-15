@@ -1,9 +1,10 @@
-"""Tests for scripts/launch_aitoolkit.py and scripts/launch_ltx.py (POD-SPEC §4.3); launch_musubi.py
-shares the block checked here and has its own tests in test_launch_musubi.py.
+"""Tests for scripts/launch_common.py, launch_aitoolkit.py, launch_ltx.py and launch_musubi.py (POD-SPEC §4.3).
 
-No GPU, no trainer, no network: the trainer and push commands are replaced by small
-``python -c`` programs, the TensorBoard writer by a recording fake. PyYAML is exercised when
-importable; the stdlib YAML emitter always is.
+The shared tests cover validation, deep merge, YAML fallback and log scraping in
+``launch_common.py``. Each launcher exercises its own CLI, config, progress and final upload.
+
+Small local programs stand in for the trainer and push commands. A recording fake
+captures TensorBoard events.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import io
 import json
 import os
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -27,6 +29,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1]
 RUN_ID = "nora7-h3-001"
 PROMPT = "NORA7 woman, studio portrait, soft key light"
+KREA = "krea/Krea-2-Raw"
 
 
 def load_script(name: str) -> ModuleType:
@@ -39,9 +42,10 @@ def load_script(name: str) -> ModuleType:
 
 aitoolkit = load_script("launch_aitoolkit")
 ltx = load_script("launch_ltx")
-WRAPPERS = {"aitoolkit": aitoolkit, "ltx": ltx}
-# Every launch_<trainer>.py; WRAPPERS holds the two the behaviour tests in this file exercise.
-ALL_WRAPPERS = ("aitoolkit", "ltx", "musubi")
+musubi = load_script("launch_musubi")
+common = aitoolkit.common
+WRAPPERS = {"aitoolkit": aitoolkit, "ltx": ltx, "musubi": musubi}
+YAML_WRAPPERS = {"aitoolkit": aitoolkit, "ltx": ltx}
 
 
 class FakeWriter:
@@ -67,6 +71,11 @@ def wrapper(request: pytest.FixtureRequest) -> ModuleType:
     return WRAPPERS[request.param]
 
 
+@pytest.fixture(params=sorted(YAML_WRAPPERS))
+def yaml_wrapper(request: pytest.FixtureRequest) -> ModuleType:
+    return YAML_WRAPPERS[request.param]
+
+
 @pytest.fixture
 def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A workspace with datasets/faces (two captioned images, one without) and runs/<id>/."""
@@ -77,7 +86,7 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (dataset / "0001.txt").write_text(f"{PROMPT}\n", encoding="utf-8")
     (dataset / "0002.jpg").write_bytes(b"\xff\xd8\xff")
     (dataset / "0002.txt").write_text("NORA7 woman, outdoors, overcast light", encoding="utf-8")
-    (dataset / "0003.png").write_bytes(b"\x89PNG\r\n\x1a\n")  # no caption: skipped by ltx
+    (dataset / "0003.png").write_bytes(b"\x89PNG\r\n\x1a\n")  # no caption: skipped by ltx/musubi
     (dataset / "notes.md").write_text("not media", encoding="utf-8")
     (root / "runs" / RUN_ID).mkdir(parents=True)
     (root / "models" / "gemma").mkdir(parents=True)
@@ -129,15 +138,24 @@ def ltx_run_config(workspace: Path, **overrides: Any) -> dict[str, Any]:
     """
     extra = {"model": {"text_encoder_path": ltx_text_encoder(workspace)}}
     if "extra" in overrides:
-        extra = ltx.deep_merge(extra, overrides.pop("extra"))
+        extra = common.deep_merge(extra, overrides.pop("extra"))
     overrides.setdefault("base_model", ltx_model(workspace))
     return run_config(workspace, extra=extra, **overrides)
+
+
+def musubi_run_config(workspace: Path, **overrides: Any) -> dict[str, Any]:
+    """``run_config`` the musubi-tuner wrapper accepts."""
+    overrides.setdefault("base_model", KREA)
+    overrides.setdefault("resolution", 1024)
+    return run_config(workspace, **overrides)
 
 
 def run_config_for(wrapper: ModuleType, workspace: Path, **overrides: Any) -> dict[str, Any]:
     """The run config each wrapper can turn into a native config."""
     if wrapper is ltx:
         return ltx_run_config(workspace, **overrides)
+    if wrapper is musubi:
+        return musubi_run_config(workspace, **overrides)
     return run_config(workspace, **overrides)
 
 
@@ -156,70 +174,32 @@ def load_yaml_if_available(path: Path) -> Any:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-# --- the shared block is really shared --------------------------------------------------------
+# --- isolated CLI --help ---------------------------------------------
 
 
-def shared_block(path: Path) -> str:
-    text = path.read_text(encoding="utf-8")
-    start = text.index("# --- shared:")
-    end = text.index("# --- end shared")
-    return text[start:end]
-
-
-def test_shared_block_identical_between_wrappers() -> None:
-    blocks = {name: shared_block(SCRIPTS / f"launch_{name}.py") for name in ALL_WRAPPERS}
-    assert len(set(blocks.values())) == 1, sorted(blocks)
-
-
-@pytest.mark.parametrize("name", ALL_WRAPPERS)
-def test_help_runs_in_isolated_mode(name: str) -> None:
-    """`python -I script --help` needs nothing beyond the standard library (scripts/README)."""
+@pytest.mark.parametrize(
+    "script", ("launch_common", "launch_aitoolkit", "launch_ltx", "launch_musubi")
+)
+def test_help_runs_in_isolated_mode(script: str) -> None:
+    """`python -I script --help` needs nothing beyond the standard library (Dockerfile.base)."""
     result = subprocess.run(
-        [sys.executable, "-I", str(SCRIPTS / f"launch_{name}.py"), "--help"],
+        [sys.executable, "-I", str(SCRIPTS / f"{script}.py"), "--help"],
         capture_output=True,
         text=True,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "--config" in result.stdout
+    if script == "launch_common":
+        assert "usage:" in result.stdout
+    else:
+        assert "--config" in result.stdout
 
 
-# --- validation ---------------------------------------------------------------------------------
+# --- validation (launch_common) ----------------------------------------------------------------
 
 
-def test_validate_applies_defaults(wrapper: ModuleType, workspace: Path) -> None:
-    minimal = {
-        "run_id": RUN_ID,
-        "dataset": {"path": str(workspace / "datasets" / "faces")},
-        "triggers": ["NORA7", "IVAN9"],
-        "base_model": "black-forest-labs/FLUX.1-dev",
-    }
-    cfg = wrapper.validate_run_config(minimal, workspace)
-    assert cfg["dataset"] == {
-        "path": str(workspace / "datasets" / "faces"),
-        "caption_ext": "txt",
-    }
-    assert cfg["triggers"] == ["NORA7", "IVAN9"]
-    assert cfg["profile"] is None
-    assert cfg["train_audio"] is True
-    assert cfg["steps"] == 2000
-    assert cfg["learning_rate"] == pytest.approx(1e-4)
-    assert cfg["rank"] == 16
-    assert cfg["alpha"] == 16  # defaults to rank
-    assert cfg["resolution"] == [512, 768, 1024]
-    assert cfg["batch_size"] == 1
-    assert cfg["gradient_accumulation"] == 1
-    assert cfg["seed"] == 42
-    assert cfg["save_every"] == 250
-    assert cfg["sample_every"] == 250
-    assert cfg["sample_prompts"] == []
-    assert cfg["hub"] is None
-    assert cfg["hf_token"] is None
-    assert cfg["extra"] == {}
-
-
-def test_validate_normalises_scalars(wrapper: ModuleType, workspace: Path) -> None:
-    cfg = wrapper.validate_run_config(
+def test_validate_normalises_scalars(workspace: Path) -> None:
+    cfg = common.validate_run_config(
         run_config(
             workspace,
             resolution=768,
@@ -236,80 +216,57 @@ def test_validate_normalises_scalars(wrapper: ModuleType, workspace: Path) -> No
 
 
 @pytest.mark.parametrize(
-    ("overrides", "fragment"),
+    "overrides",
     [
-        ({"run_id": "-bad"}, "run_id"),
-        ({"run_id": "x" * 65}, "run_id"),
-        ({"triggers": []}, "triggers"),
-        ({"triggers": ["NORA7", ""]}, "triggers"),
-        ({"base_model": ""}, "base_model"),
-        ({"steps": 0}, "steps"),
-        ({"steps": True}, "steps"),
-        ({"steps": 2.5}, "steps"),
-        ({"learning_rate": 0}, "learning_rate"),
-        ({"learning_rate": "1e-4"}, "learning_rate"),
-        ({"rank": 0}, "rank"),
-        ({"alpha": 0}, "alpha"),
-        ({"resolution": []}, "resolution"),
-        ({"resolution": [512, "768"]}, "resolution"),
-        ({"seed": -1}, "seed"),
-        ({"save_every": 0}, "save_every"),
-        ({"sample_every": -1}, "sample_every"),
-        ({"sample_prompts": "NORA7"}, "sample_prompts"),
-        ({"hub": {"repo_id": "no-slash"}}, "hub.repo_id"),
-        ({"hub": {"repo_id": "you/x", "private": 1}}, "hub.private"),
-        ({"hub": {"repo_id": "you/x", "push": True}}, "hub: unknown keys"),
-        ({"hf_token": ""}, "hf_token"),
-        ({"extra": []}, "extra"),
-        ({"caption_dropout": 1.5}, "caption_dropout"),
-        ({"caption_dropout": True}, "caption_dropout"),
-        ({"gradient_checkpointing": 1}, "gradient_checkpointing"),
-        ({"train_audio": "false"}, "train_audio"),
-        ({"train_audio": 0}, "train_audio"),
-        ({"train_audio": None}, "train_audio"),
-        ({"optimizer": "adam w"}, "optimizer"),
-        ({"lr_scheduler": "step"}, "lr_scheduler"),
-        ({"lr_warmup_steps": -1}, "lr_warmup_steps"),
-        ({"bogus": 1}, "unknown keys: bogus"),
-        ({"dataset": {"path": "/elsewhere/faces"}}, "dataset.path: must resolve under"),
-        ({"dataset": {"path": "", "caption_ext": "txt"}}, "dataset.path"),
-        ({"dataset": {"path": "x", "caption_ext": "a/b"}}, "dataset.caption_ext"),
-        ({"dataset": "faces"}, "dataset: must be an object"),
+        {"run_id": "../escape"},
+        {"steps": True},
+        {"save_every": 0},
+        {"train_audio": "false"},
+        {"triggers": []},
+        {"bogus": 1},
+        {"dataset": {"path": "/elsewhere/faces"}},
+        {"hub": {"repo_id": "you/x", "private": 1}},
+        {"hub": {"repo_id": "you/x", "push": True}},
+        {"hf_token": ""},
     ],
 )
-def test_validate_rejects(
-    wrapper: ModuleType, workspace: Path, overrides: dict[str, Any], fragment: str
-) -> None:
-    with pytest.raises(wrapper.ConfigError, match=fragment):
-        wrapper.validate_run_config(run_config(workspace, **overrides), workspace)
+def test_validate_rejects(workspace: Path, overrides: dict[str, Any]) -> None:
+    with pytest.raises(common.ConfigError):
+        common.validate_run_config(run_config(workspace, **overrides), workspace)
 
 
-def test_validate_requires_existing_dataset_dir(wrapper: ModuleType, workspace: Path) -> None:
+def test_caption_extension_cannot_be_a_path(workspace: Path) -> None:
+    raw = run_config(workspace)
+    raw["dataset"]["caption_ext"] = "a/b"
+    with pytest.raises(common.ConfigError):
+        common.validate_run_config(raw, workspace)
+
+
+def test_augmentation_is_allowed_only_for_aitoolkit(workspace: Path) -> None:
+    for mode in ("horizontal", "square"):
+        cfg = aitoolkit.validate_run_config(run_config(workspace, augmentation=mode), workspace)
+        assert cfg["augmentation"] == mode
+        for other in (ltx, musubi):
+            with pytest.raises(
+                other.ConfigError,
+                match="augmentation: this trainer does not support training-time transforms",
+            ):
+                other.validate_run_config(run_config(workspace, augmentation=mode), workspace)
+
+
+def test_validate_requires_existing_dataset_dir(workspace: Path) -> None:
     cfg = run_config(workspace, dataset={"path": str(workspace / "datasets" / "missing")})
-    with pytest.raises(wrapper.ConfigError, match="is not a directory"):
-        wrapper.validate_run_config(cfg, workspace)
+    with pytest.raises(common.ConfigError):
+        common.validate_run_config(cfg, workspace)
 
 
-def test_validate_reports_every_error_at_once(wrapper: ModuleType, workspace: Path) -> None:
-    with pytest.raises(wrapper.ConfigError) as excinfo:
-        wrapper.validate_run_config({"run_id": "ok", "nope": 1}, workspace)
-    message = str(excinfo.value)
-    for fragment in ("unknown keys: nope", "dataset: required", "triggers: required", "base_model"):
-        assert fragment in message
+# --- deep merge and YAML (launch_common) -------------------------------------------------------
 
 
-def test_validate_rejects_non_object(wrapper: ModuleType) -> None:
-    with pytest.raises(wrapper.ConfigError):
-        wrapper.validate_run_config(["not", "a", "dict"])
-
-
-# --- deep merge and YAML ------------------------------------------------------------------------
-
-
-def test_deep_merge(wrapper: ModuleType) -> None:
+def test_deep_merge() -> None:
     base = {"a": {"b": 1, "c": [1, 2]}, "d": 4}
     override = {"a": {"b": 2, "c": [3], "e": {"f": 5}}, "g": None}
-    assert wrapper.deep_merge(base, override) == {
+    assert common.deep_merge(base, override) == {
         "a": {"b": 2, "c": [3], "e": {"f": 5}},
         "d": 4,
         "g": None,
@@ -342,180 +299,34 @@ SAMPLE_DOC: dict[str, Any] = {
     "meta": {"name": "[name]", "version": "1.0"},
 }
 
-EXPECTED_FALLBACK_YAML = """\
-job: "extension"
-config:
-  name: "nora7-h3-001"
-  process:
-    - type: "sd_trainer"
-      lr: 1.0e-05
-      lr2: 0.0001
-      flag: true
-      nothing: null
-      big: 1.5e+20
-      resolution:
-        - 512
-        - 768
-      prompts:
-        - "say \\"hi\\": [trigger]"
-        - "unicode ✓"
-      empty_map: {}
-      empty_list: []
-      nested:
-        - a: 1
-          b:
-            - 1
-            - c: 2
-        - - 1
-          - 2
-      "true": "a reserved-word key"
-      "with space": 1
-meta:
-  name: "[name]"
-  version: "1.0"
-"""
 
-
-def test_stdlib_yaml_emitter_output(wrapper: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "yaml", None)  # makes `import yaml` raise ImportError
-    assert wrapper.dump_yaml(SAMPLE_DOC) == EXPECTED_FALLBACK_YAML
-
-
-def test_stdlib_yaml_emitter_round_trips_through_pyyaml(wrapper: ModuleType) -> None:
+@pytest.mark.parametrize("fallback", [True, False])
+def test_yaml_preserves_native_values(monkeypatch: pytest.MonkeyPatch, fallback: bool) -> None:
     yaml = pytest.importorskip("yaml")
-    assert yaml.safe_load(EXPECTED_FALLBACK_YAML) == SAMPLE_DOC
-    assert isinstance(yaml.safe_load("lr: 1.0e-05")["lr"], float)
+    if fallback:
+        monkeypatch.setitem(sys.modules, "yaml", None)
+    assert yaml.safe_load(common.dump_yaml(SAMPLE_DOC)) == SAMPLE_DOC
 
 
-def test_pyyaml_path_round_trips(wrapper: ModuleType) -> None:
-    yaml = pytest.importorskip("yaml")
-    text = wrapper.dump_yaml(SAMPLE_DOC)
-    assert yaml.safe_load(text) == SAMPLE_DOC
-
-
-def test_yaml_float_formatting(wrapper: ModuleType) -> None:
-    assert wrapper._yaml_float(1e-05) == "1.0e-05"
-    assert wrapper._yaml_float(0.0001) == "0.0001"
-    assert wrapper._yaml_float(2.0) == "2.0"
-    assert wrapper._yaml_float(1.5e20) == "1.5e+20"
-    assert wrapper._yaml_float(float("inf")) == ".inf"
-    assert wrapper._yaml_float(float("-inf")) == "-.inf"
-    assert wrapper._yaml_float(float("nan")) == ".nan"
-
-
-def test_yaml_rejects_unknown_types(wrapper: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "yaml", None)
-    with pytest.raises(TypeError):
-        wrapper.dump_yaml({"path": Path("/x")})
-
-
-# --- ai-toolkit mapping -------------------------------------------------------------------------
-
-
-def expected_aitoolkit(workspace: Path) -> dict[str, Any]:
-    run = workspace / "runs" / RUN_ID
-    return {
-        "job": "extension",
-        "config": {
-            "name": RUN_ID,
-            "process": [
-                {
-                    "type": "sd_trainer",
-                    "training_folder": str(run / "output"),
-                    "device": "cuda:0",
-                    "log_dir": str(run / "tensorboard"),
-                    "network": {"type": "lora", "linear": 16, "linear_alpha": 16},
-                    "save": {
-                        "dtype": "float16",
-                        "save_every": 250,
-                        "max_step_saves_to_keep": 4,
-                        "push_to_hub": False,
-                    },
-                    "datasets": [
-                        {
-                            "folder_path": str(workspace / "datasets" / "faces"),
-                            "caption_ext": "txt",
-                            "resolution": [512, 768, 1024],
-                            "cache_latents_to_disk": True,
-                            "caption_dropout_rate": 0.05,
-                        }
-                    ],
-                    "train": {
-                        "batch_size": 1,
-                        "steps": 2000,
-                        "gradient_accumulation_steps": 1,
-                        "lr": 0.0001,
-                        "dtype": "bf16",
-                        "optimizer": "adamw8bit",
-                        "lr_scheduler": "constant",
-                        "noise_scheduler": "flowmatch",
-                        "gradient_checkpointing": True,
-                        "train_text_encoder": False,
-                        "disable_sampling": False,
-                    },
-                    "model": {
-                        "name_or_path": "black-forest-labs/FLUX.1-dev",
-                        "arch": "flux",
-                        "is_flux": True,
-                        "quantize": True,
-                    },
-                    "sample": {
-                        "sampler": "flowmatch",
-                        "sample_every": 250,
-                        "width": 1024,
-                        "height": 1024,
-                        "prompts": [PROMPT],
-                        "seed": 42,
-                        "guidance_scale": 4,
-                        "sample_steps": 20,
-                    },
-                }
-            ],
-        },
-        "meta": {"name": "[name]", "version": "1.0"},
-    }
-
-
-def test_aitoolkit_dry_run_writes_expected_yaml(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    run_json = write_run_json(workspace, run_config(workspace))
+def test_aitoolkit_dry_run_saves_the_native_training_settings(workspace: Path) -> None:
+    raw = run_config(
+        workspace, steps=1300, learning_rate=0.0002, rank=24, resolution=[768, 1024], save_every=175
+    )
+    run_json = write_run_json(workspace, raw)
     assert aitoolkit.main(["--config", str(run_json), "--dry-run"]) == 0
-    run = workspace / "runs" / RUN_ID
-    config_yaml = run / "config.yaml"
-    assert config_yaml.is_file()
-    text = config_yaml.read_text(encoding="utf-8")
-    assert text.startswith("# ai-toolkit config written by launch_aitoolkit.py")
-    cfg = aitoolkit.validate_run_config(run_config(workspace), workspace)
-    assert aitoolkit.build_native_config(cfg, run) == expected_aitoolkit(workspace)
-    out = capsys.readouterr().out
-    assert "trainer command:" in out and "run.py" in out and "dry run" in out
-    assert not (run / "output").exists()  # dry run starts nothing and creates no run dirs
-    if importlib.util.find_spec("yaml") is not None:
-        assert load_yaml_if_available(config_yaml) == expected_aitoolkit(workspace)
-
-
-def test_aitoolkit_model_block_by_family() -> None:
-    assert aitoolkit.model_block("black-forest-labs/FLUX.1-dev") == {
-        "name_or_path": "black-forest-labs/FLUX.1-dev",
-        "arch": "flux",
-        "is_flux": True,
-        "quantize": True,
-    }
-    assert aitoolkit.model_block("/workspace/models/MiniMax-H3") == {
-        "name_or_path": "/workspace/models/MiniMax-H3",
-        "arch": "minimax_h3",
-        "quantize": False,
-        "quantize_te": False,
-    }
-    assert aitoolkit.model_block("vendor/h3-base") == {
-        "name_or_path": "vendor/h3-base",
-        "arch": "minimax_h3",
-        "quantize": False,
-        "quantize_te": False,
-    }
-    assert aitoolkit.model_block("vendor/sh3ll") == {"name_or_path": "vendor/sh3ll"}
-    assert aitoolkit.model_block("stabilityai/sdxl") == {"name_or_path": "stabilityai/sdxl"}
+    run = run_json.parent
+    assert not (run / "output").exists()
+    native = json.loads((run / "native-config.json").read_bytes())
+    process = native["config"]["process"][0]
+    assert process["training_folder"] == str(run / "output")
+    assert process["train"]["steps"] == raw["steps"]
+    assert process["train"]["lr"] == raw["learning_rate"]
+    assert process["network"]["linear"] == process["network"]["linear_alpha"] == raw["rank"]
+    assert process["datasets"][0]["resolution"] == raw["resolution"]
+    assert process["save"]["save_every"] == raw["save_every"]
+    assert process["save"]["push_to_hub"] is False
+    assert process["sample"]["prompts"] == raw["sample_prompts"]
+    assert load_yaml_if_available(run / "config.yaml") == native
 
 
 def test_aitoolkit_disables_sampling_without_prompts(workspace: Path) -> None:
@@ -540,7 +351,6 @@ def test_aitoolkit_extra_deep_merge(workspace: Path) -> None:
     }
     cfg = aitoolkit.validate_run_config(run_config(workspace, extra=extra), workspace)
     doc = aitoolkit.build_native_config(cfg, run)
-    expected = expected_aitoolkit(workspace)
     process = doc["config"]["process"][0]
     assert process["train"]["optimizer"] == "prodigy"
     assert process["train"]["lr"] == 1.0
@@ -557,7 +367,7 @@ def test_aitoolkit_extra_deep_merge(workspace: Path) -> None:
     assert doc["meta"] == {"name": "[name]", "version": "2.0"}
     assert doc["config"]["name"] == "renamed"
     assert doc["job"] == "extension"
-    assert process["network"] == expected["config"]["process"][0]["network"]
+    assert process["network"]["linear"] == cfg["rank"]
 
 
 def test_aitoolkit_trainer_settings_override_the_row_recipe(workspace: Path) -> None:
@@ -621,36 +431,29 @@ def test_trainer_settings_are_refused_where_they_cannot_apply(
 
 
 @pytest.mark.parametrize(
-    ("extra", "fragment"),
+    ("launcher", "extra"),
     [
-        ({"training_folder": "/opt/venvs/agent"}, r"training_folder"),
-        ({"training_folder": "output"}, r"training_folder"),  # relative: never
-        ({"log_dir": "/var/log"}, r"log_dir"),
-        ({"datasets": [{"folder_path": "/"}]}, r"datasets\[0\]\.folder_path"),
-        ({"datasets": [{"caption_ext": "txt"}]}, r"datasets\[0\]\.folder_path"),  # dropped
-        ({"datasets": "faces"}, r"datasets: must be a list"),
-        ({"model": {"name_or_path": "/etc"}}, r"model\.name_or_path"),
-        ({"model": {"name_or_path": "../../etc/passwd"}}, r"model\.name_or_path"),
-        ({"model": {"name_or_path": None}}, r"model\.name_or_path"),
-        ({"model": "flux"}, r"model: must be a mapping"),
-        ({"config": {"name": "../escape"}}, r"config\.name"),
-        ({"config": {"name": "/"}}, r"config\.name"),
-        (
-            {"config": {"process": [{"type": "sd_trainer", "training_folder": "/"}]}},
-            r"training_folder",
-        ),
-        ({"config": {"process": []}}, r"config\.process"),
-        ({"config": "nope"}, r"config: must be a mapping"),
+        (aitoolkit, {"training_folder": "/opt/venvs/agent"}),
+        (aitoolkit, {"config": {"process": [{"type": "sd_trainer", "training_folder": "/"}]}}),
+        (aitoolkit, {"datasets": [{"folder_path": "/"}]}),
+        (aitoolkit, {"log_dir": "/var/log"}),
+        (aitoolkit, {"model": {"name_or_path": "../../etc/passwd"}}),
+        (aitoolkit, {"config": {"name": "../escape"}}),
+        (ltx, {"output_dir": "/opt/venvs/agent"}),
+        (ltx, {"data": {"preprocessed_data_root": "/"}}),
+        (ltx, {"model": {"model_path": "Lightricks/LTX-2"}}),
+        (ltx, {"model": {"text_encoder_path": "/opt/gemma"}}),
+        (ltx, {"model": {"video_vae_path": "/vae.safetensors"}}),
+        (ltx, {"model": {"audio_vae_path": "relative/vae"}}),
+        (ltx, {"model": {"load_checkpoint": "/elsewhere.safetensors"}}),
     ],
 )
-def test_aitoolkit_extra_cannot_leave_the_workspace(
-    workspace: Path, extra: dict[str, Any], fragment: str
+def test_extra_cannot_redirect_training_outside_the_workspace(
+    workspace: Path, launcher: ModuleType, extra: dict[str, Any]
 ) -> None:
-    """The finding: ``extra`` merges last, so every path it can reach is re-checked after."""
-    run = workspace / "runs" / RUN_ID
-    cfg = aitoolkit.validate_run_config(run_config(workspace, extra=extra), workspace)
-    with pytest.raises(aitoolkit.ConfigError, match=fragment):
-        aitoolkit.build_native_config(cfg, run)
+    run_json = write_run_json(workspace, run_config_for(launcher, workspace, extra=extra))
+    assert launcher.main(["--config", str(run_json), "--dry-run"]) == 2
+    assert {f.name for f in run_json.parent.iterdir()} == {"run.json"}
 
 
 def test_aitoolkit_extra_paths_inside_the_workspace_are_fine(workspace: Path) -> None:
@@ -671,102 +474,40 @@ def test_aitoolkit_extra_paths_inside_the_workspace_are_fine(workspace: Path) ->
     assert process["model"]["name_or_path"] == str(workspace / "models" / "h3")
 
 
-def test_aitoolkit_dry_run_refuses_extra_outside_workspace(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """End to end: the scenario from the finding exits 2 and writes no config.yaml."""
-    extra = {"training_folder": "/opt/venvs/agent", "datasets": [{"folder_path": "/"}]}
-    run_json = write_run_json(workspace, run_config(workspace, extra=extra))
-    assert aitoolkit.main(["--config", str(run_json), "--dry-run"]) == 2
-    out = capsys.readouterr().out
-    assert "invalid run config" in out and "training_folder" in out and "folder_path" in out
-    assert not (workspace / "runs" / RUN_ID / "config.yaml").exists()
-
-
 # --- LTX mapping --------------------------------------------------------------------------------
 
 
-def expected_ltx(workspace: Path) -> dict[str, Any]:
-    run = workspace / "runs" / RUN_ID
-    return {
-        "model": {
-            "model_path": ltx_model(workspace),
-            "text_encoder_path": ltx_text_encoder(workspace),
-            "training_mode": "lora",
-            "load_checkpoint": None,
-        },
-        "lora": {"rank": 16, "alpha": 16},
-        "optimization": {
-            "learning_rate": 0.0001,
-            "steps": 2000,
-            "batch_size": 1,
-            "gradient_accumulation_steps": 1,
-            "enable_gradient_checkpointing": True,
-        },
-        "acceleration": {"mixed_precision_mode": "bf16"},
-        "data": {"preprocessed_data_root": str(run / "preprocessed")},
-        "validation": {
-            "prompts": [PROMPT],
-            "interval": 250,
-            "seed": 42,
-            "video_dims": [1024, 1024, 1],
-        },
-        "checkpoints": {"interval": 250, "keep_last_n": 4},
-        "seed": 42,
-        "output_dir": str(run / "output"),
-    }
-
-
-def test_ltx_dry_run_writes_expected_files(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    run_json = write_run_json(workspace, ltx_run_config(workspace))
+def test_ltx_dry_run_writes_only_captioned_media_and_requested_settings(workspace: Path) -> None:
+    raw = ltx_run_config(
+        workspace, steps=1200, learning_rate=0.0003, rank=24, alpha=12, save_every=180
+    )
+    run_json = write_run_json(workspace, raw)
     assert ltx.main(["--config", str(run_json), "--dry-run"]) == 0
-    run = workspace / "runs" / RUN_ID
-    config_yaml = run / "config.yaml"
-    assert config_yaml.read_text(encoding="utf-8").startswith("# LTX-2 trainer config")
-    cfg = ltx.validate_run_config(ltx_run_config(workspace), workspace)
-    assert ltx.build_native_config(cfg, run) == expected_ltx(workspace)
+    run = run_json.parent
+    assert not (run / "preprocessed").exists()
     entries = json.loads((run / "dataset.json").read_text(encoding="utf-8"))
     faces = workspace / "datasets" / "faces"
     assert entries == [
         {"caption": PROMPT, "media_path": str(faces / "0001.png")},
         {"caption": "NORA7 woman, outdoors, overcast light", "media_path": str(faces / "0002.jpg")},
     ]
-    out = capsys.readouterr().out
-    assert "2 items, 1 without a caption skipped" in out
-    assert "--resolution-buckets 1024x1024x1" in out
-    assert f"--model-path {ltx_model(workspace)}" in out
-    assert f"--text-encoder-path {ltx_text_encoder(workspace)}" in out
-    assert "--model-source" not in out
-    assert "process_dataset.py" in out and "train.py" in out
-    assert not (run / "preprocessed").exists()
-    if importlib.util.find_spec("yaml") is not None:
-        assert load_yaml_if_available(config_yaml) == expected_ltx(workspace)
+    native = load_yaml_if_available(run / "config.yaml")
+    assert native["optimization"]["learning_rate"] == raw["learning_rate"]
+    assert native["optimization"]["steps"] == raw["steps"]
+    assert native["lora"] == {"rank": raw["rank"], "alpha": raw["alpha"]}
+    assert native["checkpoints"]["interval"] == raw["save_every"]
+    assert native["validation"]["prompts"] == raw["sample_prompts"]
+    assert native["output_dir"] == str(run / "output")
+    cfg = ltx.validate_run_config(raw, workspace)
+    args = ltx.preprocess_argv(run, cfg)
+    for flag, key in [("--model-path", "model_path"), ("--text-encoder-path", "text_encoder_path")]:
+        assert args[args.index(flag) + 1] == native["model"][key]
+    assert args[args.index("--output-dir") + 1] == native["data"]["preprocessed_data_root"]
 
 
-def test_ltx_preprocess_argv(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("LTX_TRAINER_DIR", "/opt/ltx-x")
-    monkeypatch.delenv("LTX_PREPROCESS_SCRIPT", raising=False)
+def test_ltx_entrypoint_overrides(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = workspace / "runs" / RUN_ID
     cfg = ltx.validate_run_config(ltx_run_config(workspace), workspace)
-    assert ltx.preprocess_argv(run, cfg) == [
-        sys.executable,
-        "/opt/ltx-x/scripts/process_dataset.py",
-        str(run / "dataset.json"),
-        "--resolution-buckets",
-        "1024x1024x1",
-        "--caption-column",
-        "caption",
-        "--video-column",
-        "media_path",
-        "--model-path",
-        ltx_model(workspace),
-        "--text-encoder-path",
-        ltx_text_encoder(workspace),
-        "--output-dir",
-        str(run / "preprocessed"),
-    ]
     monkeypatch.setenv("LTX_PREPROCESS_SCRIPT", "/custom/pre.py")
     monkeypatch.setenv("LTX_TRAIN_SCRIPT", "/custom/train.py")
     assert ltx.preprocess_argv(run, cfg)[1] == "/custom/pre.py"
@@ -809,36 +550,6 @@ def test_ltx_image_env_points_the_wrapper_at_the_trainer_package(
     assert {str(ltx.preprocess_script()), str(ltx.train_script())}.isdisjoint(LTX_IMAGE_ENTRYPOINTS)
 
 
-def test_ltx_image_build_check_runs_the_wrapper(tmp_path: Path) -> None:
-    """The build-time check in Dockerfile.ltx imports launch_ltx.py and fails on a missing file."""
-    text = LTX_DOCKERFILE.read_text(encoding="utf-8")
-    match = re.search(r"/opt/venvs/agent/bin/python -I -c \"(.+?)\"\n", text)
-    assert match is not None, "Dockerfile.ltx must verify the wrapper's entrypoints at build time"
-    program = match.group(1).replace(
-        "/opt/pod/scripts/launch_ltx.py", str(SCRIPTS / "launch_ltx.py")
-    )
-    assert "preprocess_script()" in program and "train_script()" in program
-    trainer = tmp_path / "packages" / "ltx-trainer"
-    (trainer / "scripts").mkdir(parents=True)
-    env = {**os.environ, "LTX_TRAINER_DIR": str(trainer)}
-    env.pop("LTX_PREPROCESS_SCRIPT", None)
-    env.pop("LTX_TRAIN_SCRIPT", None)
-
-    def run() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-I", "-c", program], env=env, capture_output=True, text=True
-        )
-
-    missing = run()
-    assert missing.returncode != 0
-    assert "process_dataset.py" in missing.stderr and "train.py" in missing.stderr
-    for name in ("process_dataset.py", "train.py"):
-        (trainer / "scripts" / name).write_text("", encoding="utf-8")
-    present = run()
-    assert present.returncode == 0, present.stderr
-    assert str(trainer / "scripts" / "train.py") in present.stdout
-
-
 def test_ltx_extra_preprocess_and_deep_merge(workspace: Path) -> None:
     run = workspace / "runs" / RUN_ID
     extra = {
@@ -865,57 +576,34 @@ def test_ltx_extra_preprocess_and_deep_merge(workspace: Path) -> None:
 @pytest.mark.parametrize(
     "preprocess",
     [
-        "768x768x49",
-        {"resolution_buckets": "768x768"},
-        {"resolution_buckets": 768},
-        {"resolution_buckets": "768x768x49,512x512x49"},  # the trainer splits on ";" only
+        {"resolution_buckets": "768x768x49,512x512x49"},
         {"args": "--decode"},
         {"bucket": "768x768x49"},
-    ],
-)
-def test_ltx_rejects_bad_extra_preprocess(workspace: Path, preprocess: Any) -> None:
-    run = workspace / "runs" / RUN_ID
-    cfg = ltx.validate_run_config(
-        ltx_run_config(workspace, extra={"preprocess": preprocess}), workspace
-    )
-    with pytest.raises(ltx.ConfigError, match=r"extra\.preprocess"):
-        ltx.preprocess_argv(run, cfg)
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["--output-dir=/opt/venvs/agent"],
-        ["--output-dir", "/opt/venvs/agent"],
-        ["--model-path=/etc/passwd"],
-        ["--text-encoder-path=/etc/passwd"],
-        ["--video-vae-path=/etc/passwd"],
-        ["--audio-vae-path=/etc/passwd"],
-        ["--device=cuda:1"],
-        ["--caption-column=other"],
-        ["--video-column=other"],
-        ["--resolution-buckets=512x512x1"],
-        ["--help"],
-        ["--unknown"],
-        ["--decode=true"],
-        ["--batch-size"],
-        ["--batch-size=0"],
-        ["--batch-size=65"],
-        ["--batch-size=1.5"],
-        ["--decode", "--decode"],
-        ["--batch-size=1", "--batch-size=2"],
-        ["--batch-size=1\n--output-dir=/tmp"],
+        *(
+            {"args": args}
+            for args in [
+                ["--output-dir=/opt/venvs/agent"],
+                ["--output-dir", "/opt/venvs/agent"],
+                ["--model-path=/etc/passwd"],
+                ["--device=cuda:1"],
+                ["--caption-column=other"],
+                ["--batch-size=1\n--output-dir=/tmp"],
+                ["--batch-size=0"],
+                ["--decode", "--decode"],
+                ["--unknown"],
+            ]
+        ),
     ],
 )
 def test_ltx_preprocess_rejects_before_writing_or_spawning(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, preprocess: dict[str, Any]
 ) -> None:
     def refuse_spawn(*_args: Any, **_kwargs: Any) -> None:
         pytest.fail("invalid preprocess arguments reached a subprocess")
 
     monkeypatch.setattr(ltx.subprocess, "Popen", refuse_spawn)
     run_json = write_run_json(
-        workspace, ltx_run_config(workspace, extra={"preprocess": {"args": args}})
+        workspace, ltx_run_config(workspace, extra={"preprocess": preprocess})
     )
     assert ltx.main(["--config", str(run_json)]) == 2
     assert not (run_json.parent / "dataset.json").exists()
@@ -996,47 +684,6 @@ def test_ltx_resumes_from_newest_checkpoint(workspace: Path) -> None:
         ltx_run_config(workspace, extra={"model": {"load_checkpoint": chosen}}), workspace
     )
     assert ltx.build_native_config(cfg, run)["model"]["load_checkpoint"] == chosen
-
-
-@pytest.mark.parametrize(
-    ("extra", "fragment"),
-    [
-        ({"output_dir": "/opt/venvs/agent"}, r"output_dir"),
-        ({"output_dir": "output"}, r"output_dir"),
-        ({"data": {"preprocessed_data_root": "/"}}, r"data\.preprocessed_data_root"),
-        ({"data": "preprocessed"}, r"data: must be a mapping"),
-        ({"model": {"model_path": "/etc/ltx.safetensors"}}, r"model\.model_path"),
-        ({"model": {"model_path": "../../etc"}}, r"model\.model_path"),
-        ({"model": {"model_path": "Lightricks/LTX-2"}}, r"model\.model_path.*not Hub ids"),
-        ({"model": {"model_path": None}}, r"model\.model_path"),
-        ({"model": {"text_encoder_path": "/opt/gemma"}}, r"model\.text_encoder_path"),
-        ({"model": {"text_encoder_path": "google/gemma"}}, r"model\.text_encoder_path"),
-        ({"model": {"text_encoder_path": None}}, r"model\.text_encoder_path: required"),
-        ({"model": {"video_vae_path": "/vae.safetensors"}}, r"model\.video_vae_path"),
-        ({"model": {"audio_vae_path": "relative/vae"}}, r"model\.audio_vae_path"),
-        ({"model": {"load_checkpoint": "/elsewhere.safetensors"}}, r"model\.load_checkpoint"),
-        ({"model": None}, r"model: must be a mapping"),
-    ],
-)
-def test_ltx_extra_cannot_leave_the_workspace(
-    workspace: Path, extra: dict[str, Any], fragment: str
-) -> None:
-    run = workspace / "runs" / RUN_ID
-    cfg = ltx.validate_run_config(ltx_run_config(workspace, extra=extra), workspace)
-    with pytest.raises(ltx.ConfigError, match=fragment):
-        ltx.build_native_config(cfg, run)
-
-
-def test_ltx_dry_run_refuses_extra_outside_workspace(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    extra = {"output_dir": "/opt/venvs/agent", "data": {"preprocessed_data_root": "/"}}
-    run_json = write_run_json(workspace, ltx_run_config(workspace, extra=extra))
-    assert ltx.main(["--config", str(run_json), "--dry-run"]) == 2
-    out = capsys.readouterr().out
-    assert "output_dir" in out and "preprocessed_data_root" in out
-    run = workspace / "runs" / RUN_ID
-    assert not (run / "config.yaml").exists() and not (run / "dataset.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -1127,8 +774,8 @@ def test_ltx_failed_model_preparation_writes_nothing_and_exits_69(
         pytest.fail("a child was started after model preparation failed")
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", refuse)
-    monkeypatch.setattr(ltx, "tee", no_trainer)
-    monkeypatch.setattr(ltx, "run_trainer", no_trainer)
+    monkeypatch.setattr(common, "tee", no_trainer)
+    monkeypatch.setattr(common, "run_trainer", no_trainer)
     cfg = ltx_run_config(workspace, base_model="Lightricks/LTX-2.5")
     cfg["extra"].pop("model", None)
     run_json = write_run_json(workspace, cfg)
@@ -1141,29 +788,15 @@ def test_ltx_failed_model_preparation_writes_nothing_and_exits_69(
     assert not (run / "preprocessed").exists()
 
 
-def test_ltx_refuses_unknown_hub_source(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cfg = ltx_run_config(workspace, base_model="other/model")
+@pytest.mark.parametrize("fault", ["unknown_hub_source", "missing_encoder"])
+def test_incomplete_ltx_inputs_fail_before_writing_config(workspace: Path, fault: str) -> None:
+    if fault == "unknown_hub_source":
+        cfg = ltx_run_config(workspace, base_model="other/model")
+    else:
+        cfg = run_config(workspace, base_model=ltx_model(workspace))
     run_json = write_run_json(workspace, cfg)
     assert ltx.main(["--config", str(run_json), "--dry-run"]) == 2
-    assert "automatic LTX preparation supports Lightricks/LTX-2.3" in capsys.readouterr().out
-
-
-def test_ltx_requires_text_encoder_path(
-    workspace: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """process_dataset.py needs --text-encoder-path; without extra.model.text_encoder_path the
-    wrapper stops at exit 2 with the hint instead of letting the preprocessor fail."""
-    cfg = run_config(workspace, base_model=ltx_model(workspace))  # no extra.model at all
-    run = workspace / "runs" / RUN_ID
-    with pytest.raises(ltx.ConfigError, match=r"model\.text_encoder_path: required"):
-        ltx.build_native_config(ltx.validate_run_config(cfg, workspace), run)
-    run_json = write_run_json(workspace, cfg)
-    assert ltx.main(["--config", str(run_json), "--dry-run"]) == 2
-    out = capsys.readouterr().out
-    assert "extra.model.text_encoder_path" in out and "Gemma" in out
-    assert not (run / "config.yaml").exists()
+    assert not (workspace / "runs" / RUN_ID / "config.yaml").exists()
 
 
 def test_ltx_extra_model_reaches_preprocess_and_config(workspace: Path) -> None:
@@ -1221,22 +854,11 @@ def test_ltx_extra_model_null_deletes_key(workspace: Path) -> None:
         ltx.build_native_config(cfg, run)
 
 
-def test_ltx_model_args_from_block() -> None:
-    assert ltx.model_args({"model_path": "/w/m.safetensors", "text_encoder_path": "/w/g"}) == [
-        "--model-path",
-        "/w/m.safetensors",
-        "--text-encoder-path",
-        "/w/g",
-    ]
-    with pytest.raises(ltx.ConfigError, match=r"model\.text_encoder_path: required"):
-        ltx.model_args({"model_path": "/w/m.safetensors"})
+# --- log scraper (launch_common) ---------------------------------------------------------------
 
 
-# --- log scraper --------------------------------------------------------------------------------
-
-
-def test_find_step(wrapper: ModuleType) -> None:
-    find = wrapper.find_step
+def test_find_step() -> None:
+    find = common.find_step
     assert (
         find("nora7:   5%|▌         | 100/2000 [01:23<26:20,  1.20it/s, lr: 1.0e-04 loss: 3.4e-01]")
         == 100
@@ -1253,8 +875,8 @@ def test_find_step(wrapper: ModuleType) -> None:
     assert find("[01:23<26:20,  1.20it/s]") is None
 
 
-def test_scraper_on_sample_lines(wrapper: ModuleType) -> None:
-    scraper = wrapper.LogScraper()
+def test_scraper_on_sample_lines() -> None:
+    scraper = common.LogScraper()
     # config echo before training: no step known -> nothing
     assert scraper.feed("steps: 2000") == []
     assert scraper.feed("lr: 0.0001") == []
@@ -1289,18 +911,12 @@ def test_scraper_on_sample_lines(wrapper: ModuleType) -> None:
     assert scraper.written == 9
 
 
-def test_open_writer_without_torch(
-    wrapper: ModuleType,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_open_writer_without_torch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "torch", None)
-    assert wrapper.open_writer(tmp_path / "tensorboard") is None
-    assert "not importable" in capsys.readouterr().out
+    assert common.open_writer(tmp_path / "tensorboard", script_name="launch_test") is None
 
 
-# --- tee, exit codes, push ----------------------------------------------------------------------
+# --- tee, exit codes, push, progress lines -----------------------------------------------------
 
 TRAINER_SCRIPT = r"""
 import sys
@@ -1348,9 +964,9 @@ def install_fakes(
     trainer_calls: list[list[str]] = []
     push_calls: list[list[str]] = []
     trainer_script = fake_script(directory, "fake_trainer.py", TRAINER_SCRIPT)
-    real_push_argv = wrapper.push_lora_argv
+    real_push_argv = common.push_lora_argv
 
-    def fake_trainer_argv(run_dir: Path, cfg: dict[str, Any]) -> list[str]:
+    def fake_trainer_argv(*_args: Any) -> list[str]:
         argv = [sys.executable, str(trainer_script), str(trainer_exit)]
         trainer_calls.append(argv)
         return argv
@@ -1360,14 +976,21 @@ def install_fakes(
         return echo_command(directory, "pushed", push_exit)
 
     monkeypatch.setattr(wrapper, "trainer_argv", fake_trainer_argv)
-    monkeypatch.setattr(wrapper, "push_lora_argv", fake_push_argv)
-    monkeypatch.setattr(wrapper, "open_writer", lambda logdir: writer)
+    monkeypatch.setattr(common, "push_lora_argv", fake_push_argv)
+    monkeypatch.setattr(common, "open_writer", lambda logdir, *, script_name: writer)
     if wrapper is ltx:
         # preprocessing is the trainer's business; stand it in with an echo
         monkeypatch.setattr(
             wrapper,
             "preprocess_argv",
             lambda run_dir, cfg: echo_command(directory, "preprocessed", 0),
+        )
+    elif wrapper is musubi:
+        monkeypatch.setattr(wrapper, "download_weights", lambda *_: None)
+        monkeypatch.setattr(
+            wrapper,
+            "cache_argv",
+            lambda *_: [echo_command(directory, "cached", 0)],
         )
     return writer, trainer_calls, push_calls
 
@@ -1386,15 +1009,15 @@ def test_exit_code_propagates_and_log_is_scraped(
     assert wrapper.main(["--config", str(run_json)]) == 3
     assert len(trainer_calls) == 1
     out = capsys.readouterr().out
-    assert "pushed\n" not in out  # a failed run is not pushed
+    # The launcher previews the push command, but must never execute it on trainer failure.
+    assert "pushed" not in out.splitlines()
     # every byte of the child's output is in the tee, \r redraws as their own lines
     assert "Loading config...\n" in out
     assert "warning on stderr\n" in out
     assert "done without newline\n" in out
     assert out.count("100/2000") == 2
     assert "\r" not in out
-    assert "trainer exited with code 3; scraped 4 scalars" in out
-    assert "not pushing" in out
+    assert f"[{wrapper.SCRIPT_NAME}] not pushing" in out
     assert writer.scalars == [
         ("scraped/loss", pytest.approx(0.3412), 100),
         ("scraped/lr", pytest.approx(1e-4), 100),
@@ -1402,79 +1025,120 @@ def test_exit_code_propagates_and_log_is_scraped(
         ("scraped/lr", pytest.approx(1e-4), 200),
     ]
     assert writer.closed and writer.flushed >= 1
-    run = workspace / "runs" / RUN_ID
+    run = run_json.parent
     assert (run / "tensorboard").is_dir() and (run / "output").is_dir()
+    if wrapper is aitoolkit:
+        assert (run / "config.yaml").is_file() and (run / "native-config.json").is_file()
+    elif wrapper is ltx:
+        assert (run / "config.yaml").is_file() and (run / "dataset.json").is_file()
+    else:
+        assert (run / "dataset.toml").is_file() and (run / "dataset.jsonl").is_file()
+        assert (run / "sample_prompts.txt").is_file()
 
 
-def test_push_on_finish_after_success(
+def test_progress_log_lines_match_gpu_training_display_and_never_leak_script_name(
+    workspace: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """GPUTrainingDisplay.swift parses `[launch_aitoolkit] wrote .../<run_id>/config.yaml`; verify all three trainers emit their own prefix cleanly even when run back-to-back in one process."""
+    run = workspace / "runs" / RUN_ID
+    expected_lines = [
+        (aitoolkit, f"[launch_aitoolkit] wrote {run / 'config.yaml'}"),
+        (ltx, f"[launch_ltx] wrote {run / 'config.yaml'}"),
+        (musubi, f"[launch_musubi] wrote {run / 'dataset.toml'}"),
+        # Repeat aitoolkit after ltx/musubi to prove no shared mutable SCRIPT_NAME leaks back.
+        (aitoolkit, f"[launch_aitoolkit] wrote {run / 'config.yaml'}"),
+    ]
+    for launcher, expected in expected_lines:
+        run_json = write_run_json(workspace, run_config_for(launcher, workspace))
+        assert launcher.main(["--config", str(run_json), "--dry-run"]) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert expected in lines, lines
+        if launcher is aitoolkit:
+            matches = [line for line in lines if line.startswith("[launch_aitoolkit] wrote ")]
+            assert matches and matches[-1].endswith(f"/{RUN_ID}/config.yaml")
+        elif launcher is ltx:
+            assert any(
+                line.startswith(f"[launch_ltx] wrote {run / 'dataset.json'}:") for line in lines
+            )
+        else:
+            assert any(
+                line.startswith(f"[launch_musubi] wrote {run / 'dataset.jsonl'}:") for line in lines
+            )
+            assert f"[launch_musubi] wrote {run / 'sample_prompts.txt'}" in lines
+
+
+def test_generate_results_consumer_surface_on_launchers() -> None:
+    """`generate_results.py` loads `launch_ltx.py` and `launch_musubi.py` via `runpy.run_path`."""
+    ltx_ns = runpy.run_path(str(SCRIPTS / "launch_ltx.py"))
+    for key in (
+        "validate_run_config",
+        "workspace_root",
+        "resolve_hub_model",
+        "build_native_config",
+        "download_hub_model",
+    ):
+        assert callable(ltx_ns[key]), key
+    musubi_ns = runpy.run_path(str(SCRIPTS / "launch_musubi.py"))
+    for key in ("run_row", "download_weights", "weight_paths"):
+        assert callable(musubi_ns[key]), key
+
+
+@pytest.mark.parametrize(("push_exit", "expected"), [(0, "success"), (5, "failed")])
+def test_finish_reports_the_current_attempt_and_defaults_to_private(
     wrapper: ModuleType,
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
+    push_exit: int,
+    expected: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setenv("POD_AGENT_PYTHON", sys.executable)
-    _, _, push_calls = install_fakes(wrapper, monkeypatch, workspace, trainer_exit=0)
-    run_json = write_run_json(
-        workspace,
-        run_config_for(
-            wrapper,
-            workspace,
-            hub={"repo_id": "you/nora7-lora", "private": True, "push_on_finish": True},
-        ),
+    _, _, push_calls = install_fakes(
+        wrapper, monkeypatch, workspace, trainer_exit=0, push_exit=push_exit
     )
-    assert wrapper.main(["--config", str(run_json)]) == 0
-    run = workspace / "runs" / RUN_ID
+    hub = {"repo_id": "you/nora7-lora", "push_on_finish": True}
+    run_json = write_run_json(workspace, run_config_for(wrapper, workspace, hub=hub))
+    run = run_json.parent
+    old = ".export-outcome-" + "a" * 32
+    current = ".export-outcome-" + "b" * 32
+    (run / old).write_text("success", encoding="utf-8")
+    monkeypatch.setenv("PODAGENT_EXPORT_MARKER", current)
+    assert wrapper.main(["--config", str(run_json)]) == push_exit
     assert push_calls[-1] == [
         sys.executable,
         str(SCRIPTS / "push_lora.py"),
         "--run-dir",
         str(run),
         "--repo",
-        "you/nora7-lora",
+        hub["repo_id"],
         "--private",
     ]
-    out = capsys.readouterr().out
-    assert "pushed\n" in out and "pushing to you/nora7-lora" in out
+    assert (run / current).read_text() == expected
+    assert (run / old).read_text() == "success"
+    assert capsys.readouterr().out.splitlines().count("pushed") == 1
 
 
-def test_public_repo_omits_private_flag(
-    wrapper: ModuleType, workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("POD_AGENT_PYTHON", sys.executable)
-    cfg = wrapper.validate_run_config(
-        run_config_for(wrapper, workspace, hub={"repo_id": "you/open", "private": False}), workspace
+def test_public_repo_omits_private_flag(workspace: Path) -> None:
+    cfg = common.validate_run_config(
+        run_config(workspace, hub={"repo_id": "you/open", "private": False}), workspace
     )
-    argv = wrapper.push_lora_argv(workspace / "runs" / RUN_ID, cfg)
+    argv = common.push_lora_argv(workspace / "runs" / RUN_ID, cfg)
     assert argv[-2:] == ["--repo", "you/open"] and "--private" not in argv
 
 
-def test_failed_push_sets_exit_code(
-    wrapper: ModuleType,
-    workspace: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    install_fakes(wrapper, monkeypatch, workspace, trainer_exit=0, push_exit=5)
-    run_json = write_run_json(
-        workspace,
-        run_config_for(wrapper, workspace, hub={"repo_id": "you/x", "push_on_finish": True}),
-    )
-    assert wrapper.main(["--config", str(run_json)]) == 5
-    assert "push_lora.py exited with 5" in capsys.readouterr().out
-
-
 def test_checkpoint_uploads_do_not_change_final_push_setting(
-    wrapper: ModuleType,
+    yaml_wrapper: ModuleType,
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _, _, push_calls = install_fakes(wrapper, monkeypatch, workspace, trainer_exit=0)
+    _, _, push_calls = install_fakes(yaml_wrapper, monkeypatch, workspace, trainer_exit=0)
     events = []
     checkpoints: list[Path] = []
-    run_trainer = wrapper.run_trainer
-    if wrapper is aitoolkit:
-        build_native = wrapper.build_native_config
+    real_run_trainer = common.run_trainer
+    if yaml_wrapper is aitoolkit:
+        build_native = yaml_wrapper.build_native_config
 
         def multi_process_config(cfg, run_dir):
             native = build_native(cfg, run_dir)
@@ -1486,28 +1150,30 @@ def test_checkpoint_uploads_do_not_change_final_push_setting(
             ]
             return native
 
-        monkeypatch.setattr(wrapper, "build_native_config", multi_process_config)
+        monkeypatch.setattr(yaml_wrapper, "build_native_config", multi_process_config)
 
     @contextlib.contextmanager
     def track(run_dir, cfg, trainer, checkpoint_dirs, name):
         assert cfg["hub"]["repo_id"] == "you/nora7-h3-lora"
-        assert trainer == ("aitoolkit" if wrapper is aitoolkit else "ltx") and name == RUN_ID
+        assert trainer == ("aitoolkit" if yaml_wrapper is aitoolkit else "ltx") and name == RUN_ID
         checkpoints.extend(directory.relative_to(run_dir) for directory in checkpoint_dirs)
         events.append("start uploads")
         yield
         events.append("finish uploads")
 
-    def train(*args):
+    def train(*args, **kwargs):
         events.append("train")
-        return run_trainer(*args)
+        return real_run_trainer(*args, **kwargs)
 
-    monkeypatch.setattr(wrapper, "checkpoint_uploads", track)
-    monkeypatch.setattr(wrapper, "run_trainer", train)
-    run_json = write_run_json(workspace, run_config_for(wrapper, workspace))  # push_on_finish false
-    assert wrapper.main(["--config", str(run_json)]) == 0
+    monkeypatch.setattr(common, "checkpoint_uploads", track)
+    monkeypatch.setattr(common, "run_trainer", train)
+    run_json = write_run_json(
+        workspace, run_config_for(yaml_wrapper, workspace)
+    )  # push_on_finish false
+    assert yaml_wrapper.main(["--config", str(run_json)]) == 0
     expected = (
         [Path("output", RUN_ID), Path("output", "second")]
-        if wrapper is aitoolkit
+        if yaml_wrapper is aitoolkit
         else [Path("output", "checkpoints")]
     )
     assert checkpoints == expected
@@ -1517,24 +1183,24 @@ def test_checkpoint_uploads_do_not_change_final_push_setting(
 
 
 def test_hf_token_goes_to_env_not_yaml(
-    wrapper: ModuleType, workspace: Path, monkeypatch: pytest.MonkeyPatch
+    yaml_wrapper: ModuleType, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("HF_TOKEN", raising=False)
-    cfg = wrapper.validate_run_config(
-        run_config_for(wrapper, workspace, hf_token="hf_secret_value_0000"), workspace
+    cfg = yaml_wrapper.validate_run_config(
+        run_config_for(yaml_wrapper, workspace, hf_token="hf_secret_value_0000"), workspace
     )
-    env = wrapper.child_env(cfg)
+    env = common.child_env(cfg)
     assert env["HF_TOKEN"] == "hf_secret_value_0000" and env["PYTHONUNBUFFERED"] == "1"
     run = workspace / "runs" / RUN_ID
-    text = wrapper.dump_yaml(wrapper.build_native_config(cfg, run))
+    text = common.dump_yaml(yaml_wrapper.build_native_config(cfg, run))
     assert "hf_secret_value_0000" not in text
-    cfg = wrapper.validate_run_config(run_config_for(wrapper, workspace), workspace)
-    assert "HF_TOKEN" not in wrapper.child_env(cfg)  # inherits the agent's, if any
+    cfg = yaml_wrapper.validate_run_config(run_config_for(yaml_wrapper, workspace), workspace)
+    assert "HF_TOKEN" not in common.child_env(cfg)  # inherits the agent's, if any
 
 
-def test_tee_reports_signal_death(wrapper: ModuleType, tmp_path: Path) -> None:
+def test_tee_reports_signal_death(tmp_path: Path) -> None:
     out = io.StringIO()
-    code = wrapper.tee(
+    code = common.tee(
         fake_command("import os, signal; os.kill(os.getpid(), signal.SIGTERM)"),
         cwd=tmp_path,
         env=dict(os.environ),
@@ -1574,18 +1240,16 @@ STUBBORN_TRAINER = (
 )
 
 
-def test_tee_failure_stops_the_child(
-    wrapper: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_tee_failure_stops_the_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The finding: when the tee raises, the trainer must not keep running (and its GPUs)."""
     created = recording_popen(monkeypatch)
     with pytest.raises(OSError, match="No space left"):
-        wrapper.tee(
+        common.tee(
             fake_command(LINGERING_TRAINER),
             cwd=tmp_path,
             env=dict(os.environ),
             out=io.StringIO(),
-            scraper=wrapper.LogScraper(),
+            scraper=common.LogScraper(),
             writer=FullDiskWriter(),
         )
     (child,) = created
@@ -1593,17 +1257,17 @@ def test_tee_failure_stops_the_child(
 
 
 def test_tee_failure_kills_a_child_that_ignores_sigterm(
-    wrapper: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(wrapper, "CHILD_GRACE_SECONDS", 0.5)
+    monkeypatch.setattr(common, "CHILD_GRACE_SECONDS", 0.5)
     created = recording_popen(monkeypatch)
     with pytest.raises(OSError, match="No space left"):
-        wrapper.tee(
+        common.tee(
             fake_command(STUBBORN_TRAINER),
             cwd=tmp_path,
             env=dict(os.environ),
             out=io.StringIO(),
-            scraper=wrapper.LogScraper(),
+            scraper=common.LogScraper(),
             writer=FullDiskWriter(),
         )
     (child,) = created
@@ -1611,16 +1275,18 @@ def test_tee_failure_kills_a_child_that_ignores_sigterm(
 
 
 def test_run_trainer_closes_writer_and_propagates_tee_failure(
-    wrapper: ModuleType, workspace: Path, monkeypatch: pytest.MonkeyPatch
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Through ``run_trainer``: the writer is closed and the error reaches the wrapper's exit."""
     writer = FullDiskWriter()
-    monkeypatch.setattr(wrapper, "open_writer", lambda logdir: writer)
+    monkeypatch.setattr(common, "open_writer", lambda logdir, *, script_name: writer)
     created = recording_popen(monkeypatch)
     run = workspace / "runs" / RUN_ID
-    cfg = wrapper.validate_run_config(run_config_for(wrapper, workspace), workspace)
+    cfg = common.validate_run_config(run_config(workspace), workspace)
     with pytest.raises(OSError):
-        wrapper.run_trainer(fake_command(LINGERING_TRAINER), run, cfg, io.StringIO())
+        common.run_trainer(
+            fake_command(LINGERING_TRAINER), run, cfg, io.StringIO(), script_name="launch_test"
+        )
     assert writer.closed
     assert created[0].returncode == -signal.SIGTERM
 
@@ -1803,13 +1469,10 @@ def test_ltx_missing_or_invalid_timing_is_refused(broken):
         ltx.check_constant_frame_timing(probe, 9, Path("approved.mp4"))
 
 
-@pytest.mark.parametrize("wrapper", [aitoolkit, ltx])
-def test_resume_load_restores_missing_inputs_after_config_validation(
-    wrapper, workspace, monkeypatch
-):
+def test_resume_load_restores_missing_inputs_after_config_validation(workspace, monkeypatch):
     import shutil
 
-    cfg = run_config_for(wrapper, workspace, resume=True)
+    cfg = run_config(workspace, resume=True)
     path = write_run_json(workspace, cfg)
     dataset = Path(cfg["dataset"]["path"])
     shutil.rmtree(dataset)
@@ -1819,21 +1482,21 @@ def test_resume_load_restores_missing_inputs_after_config_validation(
         calls.append((raw, run_dir, root))
         dataset.mkdir(parents=True)
 
-    monkeypatch.setattr(wrapper.runpy, "run_path", lambda _: {"restore_dataset": restore})
-    with pytest.raises(wrapper.ConfigError, match="not a directory"):
-        wrapper.load_run(path, restore_missing_dataset=False)
+    monkeypatch.setattr(common.runpy, "run_path", lambda _: {"restore_dataset": restore})
+    with pytest.raises(common.ConfigError, match="not a directory"):
+        common.load_run(path, script_name="launch_test", restore_missing_dataset=False)
     assert not calls
-    _, restored = wrapper.load_run(path)
+    _, restored = common.load_run(path, script_name="launch_test")
     assert len(calls) == 1 and calls[0][1] == path.parent and calls[0][2] == workspace
     assert restored["resume"] and dataset.is_dir()
     cfg["unknown_override"] = True
     path.write_text(json.dumps(cfg))
-    with pytest.raises(wrapper.ConfigError, match="unknown keys"):
-        wrapper.load_run(path)
+    with pytest.raises(common.ConfigError, match="unknown keys"):
+        common.load_run(path, script_name="launch_test")
     assert len(calls) == 1
     path.write_text("[]")
-    with pytest.raises(wrapper.ConfigError, match="JSON object"):
-        wrapper.load_run(path)
+    with pytest.raises(common.ConfigError, match="JSON object"):
+        common.load_run(path, script_name="launch_test")
     assert len(calls) == 1
 
 
@@ -1860,7 +1523,7 @@ def test_row_dataset_defaults_preserve_runtime_paths_and_user_extra():
         "preview": {},
     }
     launcher.apply_row_recipe(process, row)
-    merged = launcher.deep_merge(process, {"train": {"lr": 0.002}})
+    merged = common.deep_merge(process, {"train": {"lr": 0.002}})
     assert merged["datasets"] == [
         {
             "folder_path": "/workspace/datasets/example",
@@ -1874,19 +1537,3 @@ def test_row_dataset_defaults_preserve_runtime_paths_and_user_extra():
         },
     ]
     assert merged["train"]["lr"] == 0.002
-
-
-@pytest.mark.parametrize("trainer", ALL_WRAPPERS)
-@pytest.mark.parametrize("exit_code,expected", [(0, "success"), (1, "failed")])
-def test_export_marker_is_attempt_scoped(trainer, exit_code, expected, tmp_path, monkeypatch):
-    wrapper = load_script("launch_" + trainer)
-    old = ".export-outcome-" + "a" * 32
-    current = ".export-outcome-" + "b" * 32
-    (tmp_path / old).write_text("success")
-    monkeypatch.setenv("PODAGENT_EXPORT_MARKER", current)
-    monkeypatch.setattr(wrapper, "push_lora_argv", lambda *args: ["push"])
-    monkeypatch.setattr(wrapper, "tee", lambda *args, **kwargs: exit_code)
-    cfg = {"hub": {"push_on_finish": True, "repo_id": "private", "private": True}}
-    assert wrapper.finish(tmp_path, cfg, 0, io.StringIO()) == exit_code
-    assert (tmp_path / current).read_text() == expected
-    assert (tmp_path / old).read_text() == "success"

@@ -32,6 +32,18 @@ enum ProviderChoices {
         all.map(\.kind)
     }
 
+    static func keyURL(for account: String) -> URL? {
+        switch account {
+        case "openrouter": URL(string: "https://openrouter.ai/settings/keys")
+        case "vercel": URL(string: "https://vercel.com/ai-gateway")
+        case "gateway": URL(string: "https://logfire.pydantic.dev")
+        case "google": URL(string: "https://aistudio.google.com/apikey")
+        case "anthropic": URL(string: "https://console.anthropic.com/settings/keys")
+        case "openai": URL(string: "https://platform.openai.com/api-keys")
+        default: nil
+        }
+    }
+
     static func title(_ kind: String) -> String {
         all.first { $0.kind == kind }?.title ?? kind
     }

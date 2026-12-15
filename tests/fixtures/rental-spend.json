@@ -1,0 +1,8 @@
+{
+  "maxIdleMinutes": 10080,
+  "cases": [
+    {"floor": 0, "elapsedSeconds": 3600, "hourlyRate": 2.5, "spent": 2.5},
+    {"floor": 1.25, "elapsedSeconds": 900, "hourlyRate": 3, "spent": 2},
+    {"floor": 4, "elapsedSeconds": -60, "hourlyRate": 6, "spent": 4}
+  ]
+}

@@ -16,6 +16,7 @@ struct HuggingFaceAuthError: LocalizedError {
 struct HuggingFaceAuthorization {
     static let clientID = "b2555a1a-fdaf-46dd-a4e3-7863407fb2f8"
     static let scopes = ["openid", "profile", "contribute-repos", "write-repos", "gated-repos"]
+    static let signUpURL = URL(string: "https://huggingface.co/join")!
     static let tokenURL = URL(string: "https://huggingface.co/oauth/token")!
     static let userInfoURL = URL(string: "https://huggingface.co/oauth/userinfo")!
     static let applicationsURL = URL(string: "https://huggingface.co/settings/connected-applications")!

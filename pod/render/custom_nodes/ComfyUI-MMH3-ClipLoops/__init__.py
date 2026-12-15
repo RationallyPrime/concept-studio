@@ -10,7 +10,6 @@ import comfy.utils
 import folder_paths
 import nodes
 import torch
-from aiohttp import web
 from comfy.nested_tensor import NestedTensor
 from comfy_api.latest import Types
 from comfy_extras.nodes_audio import VAEDecodeAudio
@@ -30,7 +29,6 @@ from comfy_extras.nodes_minimax_h3 import (
 )
 from comfy_extras.nodes_video import CreateVideo
 from safetensors.torch import load_file, save_file
-from server import PromptServer
 
 from .assemble import MMH3AssembleScene
 from .canvas import draft_canvas, exact_scale
@@ -42,10 +40,7 @@ from .cockpit import (
     MMH3ShotSettings,
     MMH3SpeedPreset,
     MMH3VRAMProfile,
-    delete_speed_preset,
     format_prompt_file,
-    save_speed_preset,
-    saved_presets,
     seconds_to_frames,
 )
 from .frames import (
@@ -67,14 +62,12 @@ from .production import (
 )
 from .references import (
     MMH3References,
-    asset_path,
     clip_refpack_receipt,
     describe_refpack_receipt,
     describe_refpack_windows,
     load_sets,
     prepare_set,
     refine_refpack_windows,
-    refmod_group,
     take_refpack_windows,
 )
 from .runs import (
@@ -95,7 +88,6 @@ from .runs import (
     run_base,
     run_directory,
     run_path,
-    run_status,
     save_frame,
     saved_indices,
     shot_stem,
@@ -124,12 +116,10 @@ from .takes import (
 )
 from .writer import (
     MMH3ShotPromptWriter,
-    model_status,
     reference_prompts_for,
     resolve_aliases,
 )
 
-WEB_DIRECTORY = "./web"
 IF_EXISTS = ["error", "skip", "replace"]
 COLOR_MATCH = ["off", "mkl", "hm", "reinhard", "mvgd", "hm-mvgd-hm", "hm-mkl-hm"]
 SUFFIX = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
@@ -322,7 +312,6 @@ def generate_one(
             frames,
             shot_guides(anchor, last_frame, frames),
             options,
-            (),
             sections,
             refs,
         )
@@ -529,7 +518,7 @@ def take_bodies(take):
     return [
         beat.get(
             "body",
-            beat["prompt"].removeprefix(f"{sections}\n\n") if "refmods" in take else beat["prompt"],
+            beat["prompt"].removeprefix(f"{sections}\n\n"),
         )
         for beat in take["beats"]
     ]
@@ -564,11 +553,8 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
         if beat.get("end_frame")
     ]
     sections = take["settings"].get("reference_sections", "")
-    modern = "refmods" in take
     saved = {"sets": take.get("refpack_sets", []), "pictures": take.get("references", [])}
-    if modern:
-        saved["mods"] = take["refmods"]
-    refpack, references = record_references(directory, saved, video_vae)
+    refpack = record_references(directory, saved, video_vae)
     prompts = take_bodies(take)
     seconds = [beat["seconds"] for beat in beats]
     width, height = shape[-1] * 16, shape[-2] * 16
@@ -585,7 +571,6 @@ def take_refinement(directory, record, model, text_encoder, video_vae, shape, an
         record["frames"],
         guides,
         options,
-        references,
         sections,
         refpack,
         selection,
@@ -657,11 +642,9 @@ def enhance_one(
                 )
             elif record.get("references"):
                 saved = record["references"]
-                refpack, pictures = record_references(directory, saved, video_vae)
+                refpack = record_references(directory, saved, video_vae)
                 sections = saved.get("sections", "")
-                body = record["prompt"]
-                if "mods" in saved:
-                    body = body.removeprefix(f"{sections}\n\n")
+                body = record["prompt"].removeprefix(f"{sections}\n\n")
                 positive = take_condition(
                     text_encoder,
                     video_vae,
@@ -672,7 +655,6 @@ def enhance_one(
                     record["frames"],
                     shot_guides(anchor, end, record["frames"]),
                     options,
-                    pictures,
                     sections,
                     refpack,
                 )[0]
@@ -970,11 +952,7 @@ def record_references(directory, saved, vae):
         "set": load_sets(saved.get("sets", [])),
         "pictures": [load_frame(directory / name) for name in saved.get("pictures", [])],
     }
-    if "mods" not in saved:
-        return bundle["set"], bundle["pictures"]
-    bundle["mods"] = saved["mods"]
-    bundle["mod_groups"] = [refmod_group(asset_path("refmod", name)) for name in saved["mods"]]
-    return prepare_set(bundle, vae), []
+    return prepare_set(bundle, vae)
 
 
 def save_references(directory, stem, refs):
@@ -986,7 +964,6 @@ def save_references(directory, stem, refs):
             pictures.append(name)
     return {
         "sets": refs["set_files"],
-        "mods": refs["mods"],
         "pictures": pictures,
         "revision": refs["revision"],
     }
@@ -1094,7 +1071,7 @@ class MMH3GenerateTakes:
                     {
                         "tooltip": (
                             "From MMH3 • References: RefPack sets (named by alias in the boxes) or plain pictures (<Picture N>) "
-                            "condition every shot, relay or one take. RefMods ride on the model line instead."
+                            "condition every shot, relay or one take."
                         )
                     },
                 ),
@@ -1185,7 +1162,7 @@ class MMH3GenerateTakes:
         if first_frame is None and references:
             first_frame = references.get("start_frame")
         scene_end = references.get("end_frame") if references else None
-        # The frontend adds one optional last_frame_N socket per shot, beside first_frame.
+        # Each shot can supply a last_frame_N alongside first_frame.
         shots = {
             **shots,
             "shots": [
@@ -1371,10 +1348,8 @@ class MMH3GenerateTakes:
                 )
             if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
-                if refs["set_files"] and (refs["mods"] or refs["pictures"]):
-                    lines.append(
-                        "Reference token counts need the connected pictures and RefMods encoded."
-                    )
+                if refs["set_files"] and refs["pictures"]:
+                    lines.append("Reference token counts need the connected pictures encoded.")
                 elif refs["set_files"]:
                     for p in pending:
                         receipt = clip_refpack_receipt(refs["set"], width, height, p["frames"])
@@ -1578,10 +1553,6 @@ class MMH3GenerateTakes:
             for frame, beat in zip(ends, beats, strict=False)
             if beat.get("end_frame") is not None
         ]
-        if not refs and options.get("take_references"):
-            from .references import plain_references
-
-            refs = plain_references(options["take_references"])
         sections = ""
         if not refs and shots.get("reference_sections"):
             # Sections supplied without reference assets (the app sends its own) still make Ref2VA beats, with any
@@ -1591,7 +1562,6 @@ class MMH3GenerateTakes:
                 {**beat, "prompt": beat.get("inline_prompt", beat["prompt"])} for beat in beats
             ]
         set_files = refs["set_files"] if refs else []
-        mod_files = refs["mods"] if refs else []
         source_prompts = [beat["inline_prompt"] if refs else beat["prompt"] for beat in beats]
         declared = [beat.get("refpack_labels") for beat in beats]
 
@@ -1630,7 +1600,6 @@ class MMH3GenerateTakes:
                     and saved["take"].get("settings", {}).get("reference_sections")
                     != shots["reference_sections"]
                 )
-                or saved["take"].get("refmods", []) != mod_files
                 or saved["take"].get("refpack_sets", []) != set_files
                 or (saved.get("width"), saved.get("height")) != (width, height)
                 or not (saved.get("rerolls") or saved.get("seed") == seed)
@@ -1670,7 +1639,7 @@ class MMH3GenerateTakes:
             ]
             if refs:
                 lines.append("References: " + refs["preview"].replace("\n", "\n  "))
-                if set_files and not (mod_files or refs["pictures"]):
+                if set_files and not refs["pictures"]:
                     texts = [
                         resolve_aliases(beat["inline_prompt"], refs["table"]) for beat in beats
                     ]
@@ -1685,9 +1654,7 @@ class MMH3GenerateTakes:
                     )
                     lines.extend(describe_refpack_windows(receipt))
                 elif set_files:
-                    lines.append(
-                        "Reference token counts need the connected pictures and RefMods encoded."
-                    )
+                    lines.append("Reference token counts need the connected pictures encoded.")
             if replace_from is not None:
                 lines.append(f"Would move shot {replace_from} and every later shot to _rejected.")
             return {
@@ -1757,7 +1724,6 @@ class MMH3GenerateTakes:
             frames,
             guides,
             options,
-            (),
             sections,
             refpack,
             selection,
@@ -1805,7 +1771,6 @@ class MMH3GenerateTakes:
                     "settings": {**options["take"], "reference_sections": sections},
                     "seams": list(seams),
                     "references": saved_refs["pictures"],
-                    "refmods": mod_files,
                     "reference_revision": refs["revision"] if refs else [],
                     "refpack_sets": set_files,
                     **({"refpack_windows": receipt} if receipt is not None else {}),
@@ -1960,7 +1925,7 @@ def enhance_takes(
             }
             refpack = receipt = None
             has_pack_windows = take.get("refpack_sets") and len(take["beats"]) > 1
-            needs_encode = options.get("upscale") or take.get("references") or take.get("refmods")
+            needs_encode = options.get("upscale") or take.get("references")
             if has_pack_windows and not needs_encode:
                 refpack = load_sets(take["refpack_sets"])
             refine, _, receipt = take_refinement_plan(
@@ -2163,42 +2128,6 @@ class MMH3EnhanceTakes:
             extra_pnginfo,
             **({"reference": True} if reference else {}),
         )
-
-
-@PromptServer.instance.routes.get("/mmh3/run")
-async def run_info(request):
-    try:
-        return web.json_response(run_status(request.query.get("name", "")))
-    except ValueError as error:
-        return web.json_response({"error": str(error)}, status=400)
-
-
-@PromptServer.instance.routes.get("/mmh3/llm_models")
-async def llm_models(request):
-    return web.json_response(model_status())
-
-
-@PromptServer.instance.routes.get("/mmh3/speed_presets")
-async def speed_presets(request):
-    return web.json_response(saved_presets())
-
-
-@PromptServer.instance.routes.post("/mmh3/speed_presets")
-async def save_preset(request):
-    try:
-        body = await request.json()
-        return web.json_response({"name": save_speed_preset(body["name"], body["values"])})
-    except (AttributeError, KeyError, TypeError, ValueError) as error:
-        return web.json_response({"error": str(error)}, status=400)
-
-
-@PromptServer.instance.routes.delete("/mmh3/speed_presets")
-async def delete_preset(request):
-    try:
-        delete_speed_preset(request.query.get("name", ""))
-        return web.json_response({})
-    except ValueError as error:
-        return web.json_response({"error": str(error)}, status=400)
 
 
 NODE_CLASS_MAPPINGS = {

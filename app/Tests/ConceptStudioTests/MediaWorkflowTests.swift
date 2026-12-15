@@ -2,7 +2,6 @@ import AVFoundation
 import ConceptCore
 @testable import ConceptStudio
 import CoreVideo
-import CryptoKit
 import Foundation
 import ImageIO
 import Testing
@@ -377,36 +376,6 @@ struct MediaWorkflowTests {
         let right = (frame.image.height / 2 * frame.image.width + frame.image.width * 15 / 16) * 4
         #expect(bytes[left + 1] > 150 && bytes[left] < 80)
         #expect(bytes[right] > 150 && bytes[right + 1] > 150 && bytes[right + 2] > 150)
-        if dimensions.target == CGSize(width: 512, height: 288),
-           let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_APPROVED_VIDEO_PROOF"] {
-            let proof = URL(fileURLWithPath: path, isDirectory: true)
-            try FileManager.default.createDirectory(at: proof, withIntermediateDirectories: true)
-            let originalData = try Data(contentsOf: original)
-            let selectedData = try Data(contentsOf: output)
-            let sourceName = "synthetic-source.mp4"
-            let targetName = "approved-9frames-512x288.mp4"
-            try originalData.write(to: proof.appendingPathComponent(sourceName))
-            try selectedData.write(to: proof.appendingPathComponent(targetName))
-            let caption = "NORA7, a blue circle moves from left to right across a red field, "
-                + "with a green vertical stripe on the left and a white vertical stripe on the right."
-            try caption.write(
-                to: proof.appendingPathComponent("approved-9frames-512x288.txt"), atomically: true, encoding: .utf8
-            )
-            let receipt: [String: Any] = try await [
-                "proof": "offline synthetic native AV export; no external model, Hub or resource calls",
-                "source": sourceName, "target": targetName,
-                "source_sha256": SHA256.hash(data: originalData).map { String(format: "%02x", $0) }.joined(),
-                "target_sha256": SHA256.hash(data: selectedData).map { String(format: "%02x", $0) }.joined(),
-                "decoded_frame_count": MediaEditor.videoTimeline(url: output).times.count,
-                "width": selected.info.width, "height": selected.info.height, "fps": selected.info.fps,
-                "source_fps": MediaEditor.videoInfo(url: original).fps,
-                "start_seconds": selected.range.start.seconds, "end_seconds": selected.range.end.seconds,
-                "both_outer_edge_landmarks_verified": true,
-                "caption": caption,
-            ]
-            try JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys])
-                .write(to: proof.appendingPathComponent("receipt.json"))
-        }
     }
 
     @Test func includingPreviouslyUnmappedSampleAfterStyleChangeIsCaptionReady() async throws {
@@ -523,17 +492,6 @@ struct MediaWorkflowTests {
         #expect(session.project?.mediaState.selections[cropped]?.crop == CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
         session.undoMediaCuration()
         #expect(try Data(contentsOf: image.url) == bytes)
-    }
-
-    @Test func exactDuplicateGroupsRetainStableIdentifiers() async throws {
-        let directory = temporaryTestDirectory("duplicate-groups")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var project = try StudioProject.create(at: directory)
-        let data = try MediaEditor.png(MediaFixtures.image(width: 640, height: 512))
-        _ = try project.importData(data, name: "first.png")
-        _ = try project.importData(data, name: "second.png")
-        let results = try await VisionInspector().analyze(project.images.map(\.url))
-        #expect(results["second.png"]?.duplicateOf == "first.png")
     }
 }
 

@@ -1,4 +1,4 @@
-// How the runner drives a run: streaming, settling on source errors and cancellation, and the
+// How the runner drives a run: callbacks, settling on source errors and cancellation, and the
 // `only` hint to the source. The flows themselves are in RunnerTests.swift, whose helpers this
 // file shares.
 
@@ -11,30 +11,6 @@ import Testing
 
 private func goodReply(_ request: FakeModelClient.Request) throws -> FakeModelClient.Reply {
     try FakeModelClient.Reply(encoding: Caption(caption: Fixtures.goodCaption(for: request.instructions)))
-}
-
-/// A fixed list of samples, with only the protocol's required `samples()`: exercises the
-/// default `samples(only:)`.
-private struct ListSource: ImageSource {
-    let name = "list"
-    let items: [Sample]
-
-    func samples() -> AsyncThrowingStream<Sample, any Error> {
-        AsyncThrowingStream { continuation in
-            for sample in items {
-                continuation.yield(sample)
-            }
-            continuation.finish()
-        }
-    }
-
-    func count() async throws -> Int {
-        items.count
-    }
-
-    func sampleIDs() async throws -> [String] {
-        items.map(\.sampleID)
-    }
 }
 
 /// Wraps a folder source, records every `only` hint it is given and, when `honoursHint` is
@@ -113,9 +89,9 @@ private struct CountingSink: CaptionSink {
 
 // MARK: - Driving
 
-@Suite("runner stream")
+@Suite("runner callbacks")
 struct RunnerStreamTests {
-    // MARK: Streaming and cancellation
+    // MARK: Delivery and cancellation
 
     @Test("run callbacks arrive before the run completes and preserve summary order")
     func runReportsOutcomesDuringTheRun() async throws {
@@ -175,20 +151,8 @@ struct RunnerStreamTests {
         #expect(space.exists("solo.txt") && space.exists("solo.json"))
     }
 
-    @Test func streamYieldsEveryOutcomeAndOnlyFilters() async throws {
-        let space = try Workspace()
-        let runner = try runner(captioner: Fixtures.captionerOK())
-        let stream = try runner.stream(source: space.source, sink: space.sink, only: ["solo.png", "unmapped.png"])
-        var seen: [String: SampleStatus] = [:]
-        for try await outcome in stream {
-            seen[outcome.sampleID] = outcome.status
-        }
-        #expect(seen == ["solo.png": .written, "unmapped.png": .needsMapping])
-        #expect(!space.exists("pair.json"))
-    }
-
-    @Test("a source error lets the in-flight samples settle, yields them, then finishes with the error")
-    func sourceErrorFinishesTheStreamWithThatError() async throws {
+    @Test("a source error settles the in-flight sample without finalizing")
+    func sourceErrorStillDrainsTheProvider() async throws {
         let space = try Workspace()
         // Slow enough that solo.png is still at the provider when the source fails right after it.
         let captioner = slowCaptioner(.milliseconds(50))
@@ -197,21 +161,10 @@ struct RunnerStreamTests {
         let source = FailingSource(before: [solo], error: ConfigurationError("disk gone"))
         let sink = try CountingSink(space.sink)
 
-        var outcomes: [Outcome] = []
-        await #expect(throws: ConfigurationError("disk gone")) {
-            for try await outcome in runner.stream(source: source, sink: sink) {
-                outcomes.append(outcome)
-            }
-        }
-        #expect(outcomes.map(\.sampleID) == ["solo.png"], "the in-flight sample is reported")
-        #expect(outcomes.first?.status == .written, "and it ran to completion, not cancelled")
-        #expect(try space.text("solo.txt").contains("NORA7"))
-        #expect(await captioner.requests.count == 1)
-
-        // run(): the same error, after the (now skipped) sample settles, and no finalize.
         await #expect(throws: ConfigurationError("disk gone")) {
             _ = try await runner.run(source: source, sink: sink)
         }
+        #expect(try space.text("solo.txt").contains("NORA7"))
         #expect(await sink.finalizeCalls == 0)
         #expect(await captioner.requests.count == 1)
     }
@@ -240,32 +193,6 @@ struct RunnerStreamTests {
         #expect(!space.exists("solo.json") && !space.exists("solo.txt"))
     }
 
-    @Test("cancelling a stream() consumer ends the stream early without an error")
-    func cancellingStreamEndsEarly() async throws {
-        let space = try Workspace()
-        let gate = Rendezvous(party: 2)
-        let captioner = FakeModelClient { request in
-            await gate.arrive()
-            try await Task.sleep(for: .seconds(30))
-            return try goodReply(request)
-        }
-        let runner = try runner(captioner: captioner)
-        let source = try space.source
-        let sink = try space.sink
-
-        let consumer = Task { () throws -> (outcomes: [Outcome], cancelled: Bool) in
-            var outcomes: [Outcome] = []
-            for try await outcome in runner.stream(source: source, sink: sink, only: ["solo.png"]) {
-                outcomes.append(outcome)
-            }
-            return (outcomes, Task.isCancelled)
-        }
-        await gate.arrive()
-        consumer.cancel()
-        let result = try await consumer.value
-        #expect(result.outcomes.isEmpty && result.cancelled, "the loop ends normally; the flag tells")
-    }
-
     // MARK: The `only` hint
 
     @Test("run passes `only` to the source, and still filters when the source ignores it")
@@ -286,14 +213,5 @@ struct RunnerStreamTests {
         let everything = try await runner.run(source: honouring, sink: space.sink)
         #expect(honouring.hintsSeen == [["solo.png"], nil])
         #expect(everything.counts() == [.skipped: 1, .written: 1, .needsMapping: 1])
-    }
-
-    @Test("the default samples(only:) is samples() unchanged")
-    func defaultOnlyHintIsIgnored() async throws {
-        let solo = Sample(sampleID: "solo.png", data: Data([1]), suffix: ".png")
-        let pair = Sample(sampleID: "pair.png", data: Data([2]), suffix: ".png")
-        let source = ListSource(items: [solo, pair])
-        let hinted = try await source.samples(only: ["solo.png"]).reduce(into: [Sample]()) { $0.append($1) }
-        #expect(hinted == [solo, pair])
     }
 }

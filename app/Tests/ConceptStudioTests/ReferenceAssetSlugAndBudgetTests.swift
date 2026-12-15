@@ -1,6 +1,7 @@
 @testable import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import ShotsMedia
 import Testing
 
 struct ReferenceAssetSlugAndBudgetTests {
@@ -20,22 +21,7 @@ struct ReferenceAssetSlugAndBudgetTests {
     }
 
     @Test func audioBudgetReflectsWholeClipForRefPack() {
-        let longVoice = ReferenceTokenCalculator.budgetSummary(estimates: [], audioDurationSeconds: 65)
-        #expect(longVoice.refPackTotalTokens == 5200 && !longVoice.exceedsH3Ceiling)
-    }
-
-    @Test func builtFormatsUseTheirOwnArtifactCounts() {
-        let receipt = ReferenceAssetReceipt(
-            slug: "voice", name: "Voice", role: .audio, conceptType: "voice", audioTokens: 5200,
-            artifacts: [
-                ReferenceAssetArtifact(kind: "refpack_audio", path: "voice.audio.safetensors", tokens: 5200),
-            ]
-        )
-        let built = BuiltReferenceAsset(
-            buildID: "build", slug: "voice", trigger: "Voice", relativeDirectory: "build", receipt: receipt,
-            createdAt: Date()
-        )
-        #expect(built.totalRefPackTokens == 5200)
+        #expect(ReferenceTokenCalculator.estimateAudioTokens(durationSeconds: 65) == 5200)
     }
 
     /// A missing or truncated artifact must never publish a build, even if its transfer checksum is correct.
@@ -48,9 +34,9 @@ struct ReferenceAssetSlugAndBudgetTests {
         let image = try #require(project.images.first)
         let receipt = ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289, visualTokensRefmod: 1024,
+            visualTokensRefPack: 289,
             artifacts: [ReferenceAssetArtifact(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
+                kind: ReferenceAssetArtifact.Kind.refpackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],
                 tokens: 289, sizeBytes: 7, sha256: sha256(Data("refpack".utf8))
             )],

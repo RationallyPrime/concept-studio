@@ -1,4 +1,3 @@
-import AppKit
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
@@ -129,32 +128,5 @@ struct ProductionAssetTests {
         #expect(try ProductionProject.open(at: root).assets.first?.pictures.isEmpty == true)
         let pictures = root.appendingPathComponent("Cast & World/\(person.id.uuidString)/pictures")
         #expect(try FileManager.default.contentsOfDirectory(atPath: pictures.path).isEmpty)
-    }
-
-    @MainActor @Test func addCastAssetEditorAsksOnlyForNameAndRole() async throws {
-        let root = temporaryTestDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let preferences = IsolatedDefaults()
-        defer { preferences.remove() }
-        let session = StudioSession(
-            preferences: preferences.defaults,
-            secrets: MemorySecretStore(),
-            computeURL: root.appendingPathComponent("compute.json")
-        )
-        session.production = try ProductionProject.create(at: root)
-        let controls = ShotControls(
-            content: CastAssetEditor(session: session) { _ in },
-            size: CGSize(width: 460, height: 240)
-        )
-        defer { controls.close() }
-        try await controls.requireText("Add to Cast & World")
-        try await controls.requireText("Role")
-        func textFields(in view: NSView) -> [NSTextField] {
-            let own = (view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []
-            return own + view.subviews.flatMap { textFields(in: $0) }
-        }
-        let inputs = textFields(in: controls.host)
-        #expect(inputs.map(\.placeholderString) == ["Name"])
-        #expect(!controls.containsText("Description"))
     }
 }

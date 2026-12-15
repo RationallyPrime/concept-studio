@@ -133,6 +133,7 @@ final class StudioSession {
     let adapterLibrary: AdapterLibrary
     var adapterID: UUID?
     var adapterToRelink: (entry: AdapterLibrary.Entry, comparingCheckpoints: Bool)?
+    let filmAccounts = FilmAccounts()
     var showingNewScene = false
     var adapterShots: ShotsStore?
     @ObservationIgnored var sceneStores: [String: ShotsStore] = [:]
@@ -282,14 +283,14 @@ final class StudioSession {
     let demoDirectory: URL
 
     init(
-        preferences: UserDefaults = .standard,
+        preferences: UserDefaults,
         chatGPT: ChatGPTAccounts? = nil,
         openRouter: OpenRouterConnection? = nil,
         huggingFace: HuggingFaceConnection? = nil,
-        secrets: any SecretStore = KeychainStore(),
+        secrets: any SecretStore,
         demoDirectory: URL = DemoProject.defaultDirectory,
         adapterLibrary: AdapterLibrary = AdapterLibrary(),
-        computeURL: URL? = nil,
+        computeURL: URL,
         telemetry: StudioTelemetry = .shared
     ) {
         self.telemetry = telemetry
@@ -307,10 +308,7 @@ final class StudioSession {
         let workspace = Self.makeGPUWorkspace(demoMode: false, preferences: preferences, secrets: secrets)
         workspace.telemetry = telemetry
         gpu = workspace
-        let store = ComputeStore(
-            preferences: preferences,
-            url: computeURL ?? ComputeStore.location(preferences: preferences)
-        )
+        let store = ComputeStore(preferences: preferences, url: computeURL)
         let rental = CockpitPodRental(
             preferences: preferences,
             credentials: { try secrets.read("runpod") ?? "" },
@@ -324,12 +322,7 @@ final class StudioSession {
     }
 
     static func makeGPUWorkspace(demoMode: Bool, preferences: UserDefaults, secrets: any SecretStore) -> GPUWorkspace {
-        GPUWorkspace(
-            demoMode: demoMode,
-            preferences: preferences,
-            readAgentToken: { try secrets.read($0) },
-            saveAgentToken: { token, account in try secrets.save(token, account: account) }
-        )
+        GPUWorkspace(demoMode: demoMode, preferences: preferences, secrets: secrets)
     }
 
     func makeGPUWorkspace(demoMode: Bool) -> GPUWorkspace {
@@ -389,6 +382,7 @@ final class StudioSession {
 
     var needsCloseConfirmation: Bool {
         unsavedCaptionCount > 0 || busy || editing || chatGPT.isBusy || openRouter.isBusy
+            || (!demoMode && compute.hasServerlessWork)
             || gpu.hasRunningPod || gpu.isBusy || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
             .mayBeBilling == true
     }

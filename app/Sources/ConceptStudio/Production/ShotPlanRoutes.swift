@@ -17,7 +17,7 @@ extension ShotPlan {
     @MainActor
     mutating func removeAssignment(
         _ slug: String, from shot: Shot, in store: ShotsStore, project: ProductionProject,
-        persist: (ShotPlan) throws -> Void
+        persist: @escaping (ShotPlan) throws -> Void
     ) throws {
         guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = store.currentScene, store.currentShot == shot,
@@ -25,13 +25,15 @@ extension ShotPlan {
             throw ShotsEditingError.missing("shot assignment")
         }
         let change = AssignmentRemoval(
-            folder: project.directory, sceneID: scene.id, shotID: shot.id, route: routes[index], index: index
+            folder: project.directory, sceneID: scene.id, shotID: shot.id, route: routes[index], index: index,
+            bound: shot.referenceAssetSlugs.contains(slug)
         )
         let updated = try change.apply(to: self, in: project, scene: scene, shot: shot, undo: false)
         let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
+        let prepared = change.prepared(before: self, after: updated, undo: false)
         try store.perform(
             .setShotReferenceAssets(shot.id, remaining),
-            beforeCommit: { try persist(updated) }, restorePlan: change.restore
+            beforeCommit: { try persist(prepared) }, restorePlan: change.restore
         )
         self = updated
     }
@@ -66,6 +68,17 @@ private struct AssignmentRemoval {
     let shotID: ShotID
     let route: ShotRoute
     let index: Int
+    let bound: Bool
+
+    /// Save the exact route in its original position before touching shots.json. Either value of
+    /// the shot's asset list now gives a complete plan, even if the second write never happens.
+    /// A plan-only assignment has no corresponding shot edit and needs just one write.
+    func prepared(before: ShotPlan, after: ShotPlan, undo: Bool) -> ShotPlan {
+        guard bound else { return after }
+        var result = undo ? after : before
+        result.routeIfAssigned = route.slug
+        return result
+    }
 
     func restore(_ document: ShotsDocument, undo: Bool) throws {
         guard let scene = document.scenes.first(where: { $0.id == sceneID }),
@@ -76,7 +89,7 @@ private struct AssignmentRemoval {
         try project.requireWritableScene(sceneID)
         let plan = try project.plan(sceneID: sceneID, shot: shot, scene: scene)
         let changed = try apply(to: plan, in: project, scene: scene, shot: shot, undo: undo)
-        try project.savePlan(changed, sceneID: sceneID, shotID: shotID)
+        try project.savePlan(prepared(before: plan, after: changed, undo: undo), sceneID: sceneID, shotID: shotID)
     }
 
     func apply(

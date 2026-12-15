@@ -22,6 +22,14 @@ extension GPUWorkspace {
     }
 }
 
+private extension TakeCost {
+    mutating func recordServerlessExecution(_ status: RunPodServerless.Job?) {
+        guard let cost = status?.executionCost(hourlyRate: approvedHourlyRate) else { return }
+        gpuCost = cost
+        basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
+    }
+}
+
 private struct StoppedRender: LocalizedError {
     let status: RunPodServerless.JobState
     var errorDescription: String? {
@@ -67,8 +75,8 @@ extension StudioSession {
         guard !trimmed.isEmpty else {
             throw StudioError.message("Paste a Hugging Face read token first.")
         }
-        let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        if hasPendingRefPacks, repos.isEmpty, try await huggingFace.loadPublishingProfile() == nil {
+        if FilmSetup.needsPublisher(localPacks: hasPendingRefPacks, repositories: repositories),
+           try await huggingFace.loadPublishingProfile() == nil {
             throw StudioError.message(
                 "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
                     + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."
@@ -111,10 +119,7 @@ extension StudioSession {
             try await hub.checkAccess(route)
         }
         let rate = try await runpod.renderRate()
-        let budget = rate * H3VideoVariant.timeout / 3600
-        guard gpu.runpodKeyFingerprint == account, compute.rental.spendingLimit >= budget else {
-            throw StudioError.message("Check the RunPod account and spending limit in Compute.")
-        }
+        try requireServerlessAccount(account)
         let payload = try await serverlessPayload(
             for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
             post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil), rate: rate
@@ -139,8 +144,8 @@ extension StudioSession {
         take.cost.approvedHourlyRate = rate
         take.cost.basis = "Serverless execution rate. Startup and idle time are charged separately."
         guard gpu.runpodKeyFingerprint == account, !gpu.hasRunningPod, !compute.rental.mayBeBilling,
-              compute.rental.spendingLimit >= budget, jobs.permitsDispatch(nil, endpoint.queueURL) else {
-            throw StudioError.message("The Compute account, rental or budget changed during preparation.")
+              jobs.permitsDispatch(nil, endpoint.queueURL) else {
+            throw StudioError.message("The Compute account, rental or queue changed during preparation.")
         }
         if let post {
             try post.verify(
@@ -148,13 +153,14 @@ extension StudioSession {
                 rate: rate, project: project, sceneID: sceneID
             )
         }
-        try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: budget)
+        try jobs.enqueueTakes([take], sceneID: sceneID, in: project, budget: nil)
         do {
             try jobs.dispatch(take.id, podID: nil, external: endpoint.queueURL, ceiling: nil, spend: nil)
             take.execution.state = .unknown
             take.execution.submittedAt = Date()
             try project.saveTake(take, sceneID: sceneID)
-            try jobs.update(take.id, state: .unknown, detail: "Waiting for RunPod to acknowledge the take.")
+            let transportWait = (provider.transport as? URLSessionTransport)?.timeout ?? 600
+            try jobs.beginServerlessSubmission(take.id, lifetime: transportWait + runpod.lifetime)
             // Once POST begins, receive and persist its ID even if the user closes the sheet.
             let job = try await Task { try await runpod.submit(payload, to: endpoint) }.value
             take.execution.promptID = job
@@ -215,9 +221,68 @@ extension StudioSession {
                   .first(where: { $0.queueURL == row.externalEndpoint }) else {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
-        try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(job, on: endpoint)
-        try compute.jobs.confirmStopRequest(id)
-        if !busy, let current = compute.jobs.records.first(where: { $0.id == id }) { checkComputeJob(current) }
+        let client = RunPodServerless(key: provider.key, transport: provider.transport)
+        if try await client.cancel(job, on: endpoint) {
+            try compute.jobs.confirmStopRequest(id)
+        }
+        if !busy, !compute.stoppingAll,
+           let current = compute.jobs.records.first(where: { $0.id == id }) { checkComputeJob(current) }
+    }
+
+    /// A running local task owns the POST until it has saved the result. On relaunch only the receipts remain.
+    func stopServerlessWork() async {
+        guard !demoMode, compute.hasServerlessWork else { return }
+        if let task {
+            task.cancel()
+            await task.value
+        }
+        if let warning = compute.unconfirmedBuildStop { errorMessage = warning }
+        for row in compute.jobs.records where row.isServerlessRender && row.state.occupiesGPU {
+            do { try await stopSavedServerlessRender(row) } catch { errorMessage = Self.describe(error) }
+        }
+    }
+
+    private func stopSavedServerlessRender(_ row: ComputeJob) async throws {
+        guard let bookmark = row.bookmark, let request = row.request, let sceneID = request.productionScene
+        else { throw StudioError.message("Open the original project to check the serverless job.") }
+        let origin = try compute.jobs.resolveBookmark(bookmark)
+        let scoped = origin.startAccessingSecurityScopedResource()
+        defer { if scoped { origin.stopAccessingSecurityScopedResource() } }
+        let project = try ProductionProject.open(at: origin)
+        var take = try request.productionAttempt(row.id, in: project)
+        if [.done, .failed, .retained].contains(take.execution.state) {
+            try compute.jobs.update(row.id, state: take.execution.state, executionCost: take.cost.gpuCost)
+            return
+        }
+        if take.execution.promptID == nil {
+            try await followHubRender(take, project: project, sceneID: sceneID)
+            return
+        }
+        let (endpoint, job) = try savedHubJob(take)
+        guard let provider = gpu.provider as? RunPodProvider,
+              try gpu.renderEndpoint(take.serverlessVariant)?.endpointID == endpoint.endpointID else {
+            throw StudioError.message("Check the serverless job on its original RunPod account.")
+        }
+        let client = RunPodServerless(key: provider.key, transport: provider.transport)
+        if row.stopRequested != true, try await client.cancel(job, on: endpoint) {
+            try compute.jobs.confirmStopRequest(row.id)
+        }
+        let status = try await client.status(of: job, on: endpoint, expiry: row.serverlessExpiry)
+        switch status.state {
+        case .completed:
+            take.execution.state = .retained
+            take.execution.failure = "Finished before the stop. Collect the result in Compute promptly."
+        case .cancelled, .failed, .timedOut:
+            take.execution.state = .failed
+            take.execution.failure = status.error ?? StoppedRender(status: status.state).localizedDescription
+        case .running, .queued, .unknown:
+            throw StudioError.message("Stop requested. Check Compute for confirmation. RunPod may still be billing.")
+        }
+        take.cost.recordServerlessExecution(status)
+        try project.saveTake(take, sceneID: sceneID)
+        try compute.jobs.update(
+            row.id, state: take.execution.state, detail: take.execution.failure ?? "", executionCost: take.cost.gpuCost
+        )
     }
 
     /// The take receipt is saved first. Recover its acknowledged ID if the app quit between saves.
@@ -234,9 +299,31 @@ extension StudioSession {
         return (endpoint, job)
     }
 
+    private func settleMissingID(_ original: TakeRecord, project: ProductionProject, sceneID: String) throws -> Bool {
+        var take = original
+        if take.execution.promptID == nil, let row = compute.jobs.records.first(where: { $0.id == take.id }),
+           row.isServerlessRender, row.remoteID == nil, row.externalEndpoint == take.execution.renderEndpoint?.queueURL,
+           row.externalEndpoint == take.execution.server {
+            // The row is armed after the take is saved and before POST. A crash before arming never submitted.
+            let unsubmitted = row.state == .preparing
+            guard unsubmitted || (row.state == .unknown && row.serverlessExpiry.map { $0 <= Date() } == true) else {
+                throw StudioError.message("No job ID received. Check RunPod before retrying. This take may be billing.")
+            }
+            let detail = unsubmitted ? "Interrupted before submitting the take."
+                : "The submission expired without a job ID. RunPod may have billed one run."
+            take.execution.state = .failed
+            take.execution.failure = detail
+            try project.saveTake(take, sceneID: sceneID)
+            try compute.jobs.update(take.id, state: .failed, detail: detail)
+            return true
+        }
+        return false
+    }
+
     func followHubRender(_ original: TakeRecord, project: ProductionProject, sceneID: String) async throws {
         var take = original
         let route = try take.serverlessVariant
+        if try settleMissingID(take, project: project, sceneID: sceneID) { return }
         let (endpoint, job) = try savedHubJob(take)
         let output = try project.attemptFolder(take, sceneID: sceneID).appendingPathComponent("outputs")
         var pages = try ServerlessMovie(output: output)
@@ -256,31 +343,13 @@ extension StudioSession {
         var delivered = false
         do {
             if let client {
-                pages = try await withTaskCancellationHandler {
-                    try await collectServerlessMovie(
-                        client,
-                        job: job,
-                        endpoint: endpoint,
-                        takeID: original.id,
-                        output: output
-                    )
-                } onCancel: {
-                    Task { @MainActor in
-                        guard self.compute.jobs.records.first(where: { $0.id == original.id })?
-                            .canRequestHubStop == true else { return }
-                        do { try await self.requestHubStop(original.id) } catch {
-                            self.errorMessage = StudioSession.describe(error)
-                        }
-                    }
-                }
+                pages = try await collectServerlessMovie(
+                    client, job: job, endpoint: endpoint, takeID: original.id, output: output
+                )
             }
             take.outputs = try await pages.collect(original, in: project, output: output)
-            if let rate = take.cost.approvedHourlyRate,
-               let status = try? await client?.status(of: job, on: endpoint),
-               let milliseconds = status.executionMilliseconds {
-                take.cost.gpuCost = rate * Double(milliseconds) / 3_600_000
-                take.cost.basis = "Estimated from RunPod execution time. Excludes startup and idle charges."
-            }
+            let status = try? await client?.status(of: job, on: endpoint)
+            take.cost.recordServerlessExecution(status)
             take.execution.failure = nil
             take.execution.state = .done
             take.execution.deliveredAt = Date()
@@ -292,9 +361,19 @@ extension StudioSession {
             try? FileManager.default.removeItem(at: output.appendingPathComponent(".stream"))
         } catch {
             if delivered { throw error }
+            if Task.isCancelled, !compute.leaveServerlessRendering,
+               compute.jobs.records.first(where: { $0.id == original.id })?.canRequestHubStop == true {
+                do {
+                    try await Task { @MainActor in try await self.requestHubStop(original.id) }.value
+                } catch { errorMessage = "RunPod did not confirm the stop. Check Compute. " + Self.describe(error) }
+            }
             take.outputs = []
             take.execution.deliveredAt = nil
-            let state = await Task { @MainActor in try? await client?.status(of: job, on: endpoint) }.value
+            let expiry = compute.jobs.records.first { $0.id == original.id }?.serverlessExpiry
+            let state = await Task { @MainActor in
+                try? await client?.status(of: job, on: endpoint, expiry: expiry)
+            }.value
+            take.cost.recordServerlessExecution(state)
             if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {
                 // Verification failures are final. A transport or disk interruption can still
                 // collect the same job, without reserving the GPU or paying for a replacement.
@@ -309,7 +388,10 @@ extension StudioSession {
                     .error ?? (terminal ? error.localizedDescription : "Check the job in Compute.")
             }
             try project.saveTake(take, sceneID: sceneID)
-            try compute.jobs.update(take.id, state: take.execution.state, detail: take.execution.failure ?? "")
+            try compute.jobs.update(
+                take.id, state: take.execution.state, detail: take.execution.failure ?? "",
+                executionCost: take.cost.gpuCost
+            )
             throw error
         }
     }
@@ -332,15 +414,22 @@ extension StudioSession {
                     return pages
                 }
                 completed = true
-            case .queued, .running:
-                if pages.collecting {
+            case .queued, .running, .unknown:
+                if read.state == .unknown {
+                    message = "Waiting for RunPod to confirm the job status…"
+                } else if pages.collecting {
                     message = "Receiving the movie…"
                 } else if read.state == .queued {
                     message = "Waiting for a 96 GB worker…"
                 } else {
                     message = pages.stage == "staging" ? "Verifying Hub inputs…" : "Rendering on RunPod…"
                 }
-                try compute.jobs.update(takeID, state: pages.collecting ? .collecting : .running, detail: message)
+                let state: ComputeJob.State = if read.state == .unknown {
+                    .unknown
+                } else {
+                    pages.collecting ? .collecting : .running
+                }
+                try compute.jobs.update(takeID, state: state, detail: message)
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             case .failed, .timedOut, .cancelled:
                 throw StoppedRender(status: read.state)

@@ -10,7 +10,7 @@ Read with: [README.md](README.md) (lanes, schedule), [../SHOTS-PLAN.md](../SHOTS
 **Blocking over the real location** (the brief of 2026-11-13) added sections 5.7 to 5.9, the plate
 commands in section 7, `Shots/Plates` in section 8.1, and the composition guides and staging files in
 section 8.3. New documents use version 2 and the reader accepts versions 1 and 2. The package writer
-uses format version 3 for reference assets. Its validator accepts versions 1 through 3.
+uses format version 3 for reference assets. Its validator accepts only version 3.
 
 ## 1. Ground rules
 
@@ -1311,7 +1311,6 @@ the app never falls back to `<project>/Shots` on its own. Plates stay in the pro
   audio/scratch.m4a                  only when a recording intersects the generated shot
   references/reference-map.json      when reference state is included
   references/refpack/*.safetensors
-  references/refmod/*.safetensors
 ```
 
 `<entity-slug>` is the entity name in lowercase ASCII with dashes. When two entities share a slug, they
@@ -1320,7 +1319,7 @@ get `-2`, `-3`, … in entity order.
 ```swift
 public struct PackageManifest: Codable, Sendable, Equatable {   // ShotsMedia
     public var format: String               // "conceptstudio.shot-package"
-    public var formatVersion: Int           // 3; version 1 and 2 packages are still valid
+    public var formatVersion: Int           // 3; the validator accepts no other version
     public var createdBy: String            // "ConceptStudio <version>"
     public var shot: ShotRef
     public var frameRate: Int               // 24
@@ -1345,9 +1344,8 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case guide, control, matte, reference, prompt, description, staging
         case promptSections = "prompt-sections"
         case stagingData = "staging-data"
-        case refpack, refmod, refmap
+        case refpack, refmap
         case scratchAudio = "scratch-audio"
-        case composition, legend, plate     // read-only legacy plate roles
     }
     public enum Position: String, Codable, Sendable { case first, middle, last }
     public enum Variant: String, Codable, Sendable {
@@ -1488,9 +1486,8 @@ Blockout-shaped entry points.
 
 **Tests that render** are gated with
 `.enabled(if: ShotFrameRenderer.isAvailable && ProcessInfo.processInfo.environment["SHOTS_SKIP_RENDER"] == nil)`.
-- B1's PR must show in the CI log that render tests ran on the macOS runner. If RealityKit cannot render
-  there, Lane B sets `SHOTS_SKIP_RENDER: 1` on the swift job in `ci.yml` and records why. The tests still
-  run locally.
+- `SHOTS_SKIP_RENDER` is read by the render tests but `ci.yml` does not set it: the tests run
+  wherever a Metal device exists, and skip where none does or the variable is set.
 - CI kills `swift test` after 300 s, and the existing suite already uses about 150 s. So every render and
   export test uses `twoPersonWalk(small: true)` or another 22-frame, 320 × 576 shot, except IT1, which
   exports the full sample once.

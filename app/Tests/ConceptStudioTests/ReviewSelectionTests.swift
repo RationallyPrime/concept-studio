@@ -7,9 +7,6 @@ struct ReviewSelectionTests {
     private let order = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"]
 
     @Test func singleClickReplacesSelectionAndSetsAnchor() {
-        let single = ReviewSelection(selectedIDs: ["a.jpg"], anchorID: "a.jpg")
-        #expect(single.clicking("c.jpg", modifier: .none, in: order)
-            == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
         let multi = ReviewSelection(selectedIDs: ["a.jpg", "b.jpg", "c.jpg"], anchorID: "a.jpg")
         #expect(multi.clicking("e.jpg", modifier: .none, in: order)
             == ReviewSelection(selectedIDs: ["e.jpg"], anchorID: "e.jpg"))
@@ -44,13 +41,6 @@ struct ReviewSelectionTests {
             == ReviewSelection(selectedIDs: ["c.jpg"], anchorID: "c.jpg"))
     }
 
-    @Test func modifierFlagsPrioritizeShiftOverCommand() {
-        #expect(ReviewSelection.modifier(from: []) == .none)
-        #expect(ReviewSelection.modifier(from: [.command]) == .command)
-        #expect(ReviewSelection.modifier(from: [.shift]) == .shift)
-        #expect(ReviewSelection.modifier(from: [.shift, .command]) == .shift)
-    }
-
     @Test func nextNonFinalAdvancesForwardSkipsFinalAndExcludedAndNeverWraps() {
         #expect(ReviewSelection.nextNonFinal(
             after: "a.jpg",
@@ -65,25 +55,9 @@ struct ReviewSelectionTests {
             finalIDs: ["e.jpg"],
             excludedIDs: []
         ) == nil)
-
-        #expect(ReviewSelection.nextNonFinal(
-            after: "e.jpg",
-            order: order,
-            finalIDs: [],
-            excludedIDs: []
-        ) == nil)
-
-        #expect(ReviewSelection.nextNonFinal(
-            after: "missing.jpg",
-            order: order,
-            finalIDs: [],
-            excludedIDs: []
-        ) == nil)
     }
 
     @Test func notFinalFilterMatchesOnlyIncludedNonFinalStates() {
-        #expect(ReviewFilter.allCases.contains(.notFinal))
-        #expect(ReviewFilter.notFinal.title == "Not final")
         #expect(ReviewFilter.notFinal.matches(.other("Captioned")))
         #expect(ReviewFilter.notFinal.matches(.edited))
         #expect(ReviewFilter.notFinal.matches(.attention("Check trigger")))

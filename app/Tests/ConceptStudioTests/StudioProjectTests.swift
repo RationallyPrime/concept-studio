@@ -5,12 +5,6 @@ import Testing
 
 @Suite("studio project")
 struct StudioProjectTests {
-    @Test func journeyHasNineScreens() {
-        #expect(StudioStep.allCases.count == 9)
-        #expect(StudioStep.allCases.first == .images)
-        #expect(StudioStep.allCases.last == .monitor)
-    }
-
     @Test func demoUsesSharedJobAndSidecars() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
@@ -270,7 +264,7 @@ struct ConceptCategoryTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = StudioSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences.defaults)
         session.project = project
         let style = try Concept(trigger: "INKSTYLE", targetConcept: .style)
         #expect(style.classNoun == "style")

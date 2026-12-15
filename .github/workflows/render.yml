@@ -20,7 +20,8 @@ on:
       - 'pod/images/*requirements.txt'
       - 'pod/images/patches/ai-toolkit/**'
       - 'pod/scripts/*.py'
-      - 'src/**'
+      - 'pod/scripts/tests/**'
+      - 'tests/fixtures/**'
       - 'app/Sources/ConceptStudio/Resources/Training/**'
       - 'pod/images/render/**'
       - 'app/Sources/ConceptStudio/Resources/Cockpit/**'
@@ -90,6 +91,10 @@ jobs:
           python="$PWD/pod/agent/.venv/bin/python"
           (cd pod/render/custom_nodes/ComfyUI-H3Forge && "$python" -m pytest tests -q -ra)
           "$python" -m pytest pod/render/tests/cliploops -q -ra
+      - name: Run CPU reference media tests and upstream RefPack round trip
+        env:
+          REFPACK_PARITY_SOURCE: ${{ github.workspace }}/.refpack-oracle
+        run: pod/agent/.venv/bin/python -m pytest pod/scripts/tests/test_build_reference_asset.py -v -ra
 
   render-image:
     name: render image and graph contract (CPU)

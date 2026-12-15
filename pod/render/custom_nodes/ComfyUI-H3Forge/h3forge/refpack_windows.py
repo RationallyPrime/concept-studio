@@ -117,3 +117,44 @@ def receipt(references, selected, layouts, width, height, take_latents, full_aud
         }
         for (keep, _), length in zip(selected, longest, strict=True)
     ]
+
+
+def filter_payload(payload: dict, keep) -> dict:
+    """The native payload with only ``keep`` references, minus its prebuilt layout.
+
+    ``cond_video_latents`` / ``cond_audio_latents`` are the keyframe latents
+    followed by one entry per reference that carries that stream, in reference
+    order (ComfyUI ``MiniMaxH3._cond_latents``). The rows are consumed
+    positionally against the packed layout, so they are filtered in step with
+    ``refs`` and anything that does not add up fails instead of misaligning.
+    """
+    refs = list(payload.get("refs") or ())
+    kept = set(keep)
+    out = {key: value for key, value in payload.items() if key != "layout"}
+    out["refs"] = [refs[i] for i in keep]
+    keyframes = payload.get("keyframes") or ()
+    streams = (
+        (
+            "cond_video_latents",
+            [i for i, block in enumerate(refs) if "latent" in block],
+            sum(1 for kf in keyframes if kf.get("latent") is not None),
+        ),
+        (
+            "cond_audio_latents",
+            [i for i, block in enumerate(refs) if block.get("audio_latent") is not None],
+            sum(1 for kf in keyframes if kf.get("audio_latent") is not None),
+        ),
+    )
+    for key, owners, lead in streams:
+        if key not in payload:
+            continue
+        latents = list(payload[key])
+        if len(latents) != lead + len(owners):
+            raise ValueError(
+                f"{key} holds {len(latents)} entries where {lead} keyframe + {len(owners)} reference "
+                "entries were expected; cannot select references per beat on this ComfyUI version"
+            )
+        out[key] = latents[:lead] + [
+            z for i, z in zip(owners, latents[lead:], strict=False) if i in kept
+        ]
+    return out

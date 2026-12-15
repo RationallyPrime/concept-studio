@@ -62,9 +62,7 @@ final class H3CockpitRun {
             try setGraph(H3CockpitGraph.bundled())
             if FileManager.default.fileExists(atPath: settingsURL.path),
                let stored = try JSONValue(parsing: Data(contentsOf: settingsURL)).objectValue {
-                edits = H3CockpitControlMigration.migrate(
-                    Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
-                )
+                edits = Dictionary(uniqueKeysWithValues: stored.pairs.map { ($0.key, $0.value) })
             }
             let source = edits["defaultSource"]?.stringValue
             let preset = source == "project" ? projectPresetURL : graphURL
@@ -103,7 +101,7 @@ final class H3CockpitRun {
 
     var outputs: [URL] {
         guard let receipt else { return [] }
-        let extensions = receipt.outputExtensions ?? receipt.movieExtension.map { [$0] } ?? []
+        let extensions = receipt.outputExtensions ?? []
         return extensions.enumerated().compactMap { index, ext in
             guard ["mp4", "mov", "png", "webp", "jpg", "jpeg"].contains(ext) else { return nil }
             return movieURL(id: receipt.takeID, ext: ext, index: index)
@@ -501,6 +499,11 @@ extension H3CockpitRun {
     }
 
     private func persistEdits() throws {
+        // A controls file this version could not read is never written over.
+        if FileManager.default.fileExists(atPath: settingsURL.path),
+           (try? JSONValue(parsing: Data(contentsOf: settingsURL)).objectValue) == nil {
+            throw StudioError.message("The saved Cockpit controls could not be read, so they were left as they are.")
+        }
         try AtomicFile.write(
             JSONValue.object(JSONObject(edits.map { ($0.key, $0.value) })).pythonDumpsData(),
             to: settingsURL

@@ -1,44 +1,9 @@
-// Job load/dump/validation, sampleView parity, JSONValue serialization, records. See docs/CORE-SPEC.md, module
-// `models`. Reference strings were produced with Python's json.dumps / repr on the same inputs.
+// Job load/dump/validation, sampleView, JSONValue serialization and records (docs/CORE-SPEC.md, module `models`).
 
 import ConceptCore
 import Foundation
 import Testing
 import Yams
-
-private let attributesJSON = #"["clothing and removable accessories", "state of dress or undress", "#
-    + #""hair presentation", "#
-    + #""expression and gaze", "pose", "setting", "lighting", "framing and visible image treatment"]"#
-
-private let noraJSON = #"{"trigger": "NORA7", "class_noun": "woman", "target_concept": "facial_identity", "#
-    + #""traits_to_learn": ["distinctive facial identity"], "attributes_to_describe": "# + attributesJSON
-    + #", "explicit_boundary_decisions": {}}"#
-
-private let ivanJSON = #"{"trigger": "IVAN9", "class_noun": "man", "target_concept": "facial_identity", "#
-    + #""traits_to_learn": ["distinctive facial identity"], "attributes_to_describe": "# + attributesJSON
-    + #", "explicit_boundary_decisions": {}}"#
-
-/// The reference `sample_view` text from docs/CORE-SPEC.md for the solo mapping, verbatim.
-private let soloView = #"{"training": {"profile": "h3-still", "trigger_handling": "literal"}, "#
-    + #""concepts": [{"trigger": "NORA7", "class_noun": "woman", "target_concept": "facial_identity", "#
-    + #""traits_to_learn": ["distinctive facial identity"], "#
-    + #""attributes_to_describe": ["clothing and removable accessories", "state of dress or undress", "#
-    + #""hair presentation", "#
-    + #""expression and gaze", "pose", "setting", "lighting", "framing and visible image treatment"], "#
-    + #""explicit_boundary_decisions": {}}], "#
-    + #""inputs": {"actual_trainer_conditioning": [], "audio_status": "not_applicable", "#
-    + #""subject_mapping": {"NORA7": "The only person in the crop."}, "evidence": "attached_target_image"}, "#
-    + #""single_subject_only": false, "adult_content": false, "#
-    + #""output": {"caption_language": "English", "delivery": "json_caption_field"}}"#
-
-/// The same for the pair mapping: both concepts in job order, the mapping in mapping order.
-private let pairView = #"{"training": {"profile": "h3-still", "trigger_handling": "literal"}, "#
-    + #""concepts": ["# + noraJSON + ", " + ivanJSON + #"], "#
-    + #""inputs": {"actual_trainer_conditioning": [], "audio_status": "not_applicable", "#
-    + #""subject_mapping": {"NORA7": "The woman on the left.", "IVAN9": "The man on the right."}, "#
-    + #""evidence": "attached_target_image"}, "#
-    + #""single_subject_only": false, "adult_content": false, "#
-    + #""output": {"caption_language": "English", "delivery": "json_caption_field"}}"#
 
 private func configurationMessage(_ body: () throws -> some Any) -> String? {
     do {
@@ -73,7 +38,7 @@ private func sampleRecord() -> ResponseRecord {
 
 @Suite("models: job")
 struct JobTests {
-    @Test("loads examples/job.example.yaml")
+    @Test("loads app/Examples/job.example.yaml")
     func loadsExampleJob() throws {
         let job = try Job.load(contentsOf: Fixtures.exampleJobURL)
         #expect(job.skill == nil)
@@ -268,18 +233,6 @@ struct JobTests {
         #expect(job.samples.keys == ["solo.png", "pair.png", "unmapped.png", "new.png"])
         #expect(job.unmapped(["unmapped.png"]).isEmpty)
     }
-
-    @Test("sampleView serializes exactly like Python for both fixture mappings")
-    func sampleViewParity() throws {
-        let job = try Fixtures.job()
-        #expect(job.sampleView(mapping: Fixtures.soloMapping).pythonDumps() == soloView)
-        #expect(job.sampleView(mapping: Fixtures.pairMapping).pythonDumps() == pairView)
-        let reversed: Job.Mapping = ["IVAN9": "The man on the right.", "NORA7": "The woman on the left."]
-        let view = job.sampleView(mapping: reversed).pythonDumps()
-        #expect(view
-            .contains(#""subject_mapping": {"IVAN9": "The man on the right.", "NORA7": "The woman on the left."}"#))
-        #expect(view.contains(#""concepts": [{"trigger": "NORA7""#))
-    }
 }
 
 @Suite("models: json")
@@ -295,41 +248,17 @@ struct JSONValueTests {
         #expect(JSONValue.string("\u{8}\u{c}\r/").pythonDumps() == #""\b\f\r/""#)
     }
 
-    @Test("pythonDumps indent reproduces json.dumps(indent=n)")
-    func indentLayout() throws {
-        let record: JSONValue = .object([
-            "sample_id": .string("x"),
-            "captioner": .object(["requested": .string("cap-1"), "served": .null]),
-            "critic": .null,
-            "notes": .array([.string("a"), .string("b")]),
-            "empty": .object([:]),
-            "list": .array([]),
-            "n": .int(2),
-        ])
-        let one = "{\n \"sample_id\": \"x\",\n \"captioner\": {\n  \"requested\": \"cap-1\",\n  \"served\": null\n },\n"
-            + " \"critic\": null,\n \"notes\": [\n  \"a\",\n  \"b\"\n ],\n \"empty\": {},\n \"list\": [],\n \"n\": 2\n}"
-        #expect(record.pythonDumps(indent: 1) == one)
-        let two = "{\n  \"sample_id\": \"x\",\n  \"captioner\": {\n    \"requested\": \"cap-1\",\n"
-            + "    \"served\": null\n  },\n  \"critic\": null,\n  \"notes\": [\n    \"a\",\n    \"b\"\n  ],\n"
-            + "  \"empty\": {},\n  \"list\": [],\n  \"n\": 2\n}"
-        #expect(record.pythonDumps(indent: 2) == two)
-        let flat = #"{"sample_id": "x", "captioner": {"requested": "cap-1", "served": null}, "critic": null, "#
-            + #""notes": ["a", "b"], "empty": {}, "list": [], "n": 2}"#
-        #expect(record.pythonDumps() == flat)
-        #expect(JSONValue.object([:]).pythonDumps(indent: 1) == "{}")
-        #expect(JSONValue.array([]).pythonDumps(indent: 1) == "[]")
-        #expect(try JSONValue(parsing: one) == record)
-    }
-
-    @Test("floats print like Python repr; ints without exponent")
-    func numbers() {
-        let doubles: [Double] = [
-            1.0, 1e16, 1e-5, 0.0001, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e308, -0.0, 0.1,
-            100_000.0, 1e15, 2.5, 1e22, 0.000123,
+    @Test("floats round-trip cleanly; ints without exponent; special floats keep JSON tokens")
+    func numbers() throws {
+        let ordinary: [Double] = [1.0, -0.0, 0.1, 0.0001, 2.5, 100_000.0]
+        #expect(JSONValue.array(ordinary.map(JSONValue.double)).pythonDumps()
+            == "[1.0, -0.0, 0.1, 0.0001, 2.5, 100000.0]")
+        let extreme: [Double] = [
+            1e16, 1e-5, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e308, 1e15, 1e22, 0.000123,
         ]
-        let expected = "[1.0, 1e+16, 1e-05, 0.0001, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e+308, "
-            + "-0.0, 0.1, 100000.0, 1000000000000000.0, 2.5, 1e+22, 0.000123]"
-        #expect(JSONValue.array(doubles.map(JSONValue.double)).pythonDumps() == expected)
+        let serialized = JSONValue.array(extreme.map(JSONValue.double)).pythonDumps()
+        let parsed = try JSONValue(parsing: serialized)
+        #expect(parsed == .array(extreme.map(JSONValue.double)))
         #expect(JSONValue.array([.int(0), .int(-7), .int(Int.max), .bool(true), .bool(false), .null]).pythonDumps()
             == "[0, -7, 9223372036854775807, true, false, null]")
         #expect(JSONValue.array([.double(.infinity), .double(-.infinity), .double(.nan)]).pythonDumps()
@@ -415,7 +344,7 @@ struct JSONValueTests {
 
 @Suite("models: schemas and records")
 struct RecordTests {
-    @Test("Caption and Critique default absent fields and dump in model_dump order")
+    @Test("Caption and Critique decode defaults and reject missing required fields")
     func schemas() throws {
         let caption = try JSONValue(parsing: #"{"caption": "x"}"#).decode(Caption.self)
         #expect(caption == Caption(caption: "x"))
@@ -426,17 +355,12 @@ struct RecordTests {
         #expect(unusable == Caption(caption: "", usable: false, note: "face too small"))
         #expect(try JSONValue(parsing: #"{"caption": "y", "note": null}"#).decode(Caption.self).note == nil)
         #expect(throws: (any Error).self) { try JSONValue(parsing: #"{"usable": true}"#).decode(Caption.self) }
-        #expect(Caption(caption: "c").jsonValue.pythonDumps() == #"{"caption": "c", "usable": true, "note": null}"#)
-        #expect(Caption(caption: "", usable: false, note: "n").jsonValue.pythonDumps()
-            == #"{"caption": "", "usable": false, "note": "n"}"#)
 
         let critique = try JSONValue(parsing: #"{"approved": true}"#).decode(Critique.self)
         #expect(critique == Critique(approved: true))
         #expect(critique.notes.isEmpty)
         #expect(try JSONValue(parsing: #"{"approved": false, "notes": null}"#).decode(Critique.self).notes.isEmpty)
         #expect(throws: (any Error).self) { try JSONValue(parsing: #"{"notes": []}"#).decode(Critique.self) }
-        #expect(Critique(approved: false, notes: ["a"]).jsonValue
-            .pythonDumps() == #"{"approved": false, "notes": ["a"]}"#)
 
         let encoded = try JSONEncoder().encode(Caption(caption: "x"))
         #expect(try JSONDecoder().decode(Caption.self, from: encoded) == Caption(caption: "x"))
@@ -462,36 +386,6 @@ struct RecordTests {
             .objectValue?["items"] == .object(["type": .string("string")]))
         #expect(Caption.schemaName == "Caption")
         #expect(Critique.schemaName == "Critique")
-    }
-
-    @Test("ResponseRecord encodes keys in the fixed order and matches Python's sidecar text")
-    func recordEncoding() throws {
-        let record = sampleRecord()
-        let object = try #require(record.jsonValue.objectValue)
-        #expect(object.keys == [
-            "sample_id", "status", "source", "skill", "profile", "captioner", "critic", "attempts", "requests",
-            "caption", "critique",
-        ])
-        let expected = "{\n \"sample_id\": \"solo.png\",\n \"status\": \"written\",\n \"source\": \"model\",\n"
-            + " \"skill\": \"diffusion-training-captioner\",\n \"profile\": \"h3-still\",\n \"captioner\": {\n"
-            + "  \"requested\": \"cap-1\",\n  \"served\": \"cap-1\"\n },\n \"critic\": {\n"
-            + "  \"requested\": \"crit-1\",\n"
-            + "  \"served\": \"crit-1\"\n },\n \"attempts\": 1,\n \"requests\": 2,\n \"caption\": {\n"
-            + "  \"caption\": \"A photo of NORA7.\",\n  \"usable\": true,\n  \"note\": null\n },\n \"critique\": {\n"
-            + "  \"approved\": true,\n  \"notes\": [\n   \"looks right\"\n  ]\n }\n}"
-        #expect(record.jsonValue.pythonDumps(indent: 1) == expected)
-        #expect(try ResponseRecord(json: JSONValue(parsing: expected)) == record)
-
-        let base = ResponseRecord(
-            sampleID: "x", status: .rejected, skill: "s", profile: "p",
-            captioner: ModelNames(requested: "cap-1"), critic: nil
-        )
-        #expect(
-            base.jsonValue.pythonDumps() == #"{"sample_id": "x", "status": "rejected", "source": "model", "#
-                + #""skill": "s", "profile": "p", "captioner": {"requested": "cap-1", "served": null}, "#
-                + #""critic": null, "attempts": 0, "#
-                + #""requests": 0, "caption": null, "critique": null}"#
-        )
     }
 
     @Test("ResponseRecord decodes leniently and keeps unknown keys")
@@ -555,44 +449,5 @@ struct RecordTests {
         #expect(typed.source == "model" && !typed.isHumanFinal)
         #expect(typed.caption == nil)
         #expect(try ResponseRecord(json: JSONValue(parsing: #"{"sample_id": "x", "status": 4}"#)).status == .written)
-    }
-
-    @Test("RunSummary.report matches cli.py's _summary.json")
-    func summaryReport() throws {
-        let summary = RunSummary(
-            outcomes: [
-                Outcome(
-                    sampleID: "pair.png",
-                    status: .written,
-                    caption: "c",
-                    notes: ["looks right"],
-                    record: sampleRecord()
-                ),
-                Outcome(sampleID: "unmapped.png", status: .needsMapping, notes: ["no subject mapping"]),
-                Outcome(sampleID: "solo.png", status: .written),
-            ],
-            elapsed: 12.3456,
-            sink: ["directory": .string("/tmp/out")]
-        )
-        #expect(summary.counts() == [.written: 2, .needsMapping: 1])
-        let report = try #require(summary.report.objectValue)
-        #expect(report.keys == ["counts", "elapsed_s", "sink", "samples"])
-        #expect(report["counts"] == .object(["written": .int(2), "needs_mapping": .int(1)]))
-        #expect(report["counts"]?.objectValue?.keys == ["written", "needs_mapping"])
-        #expect(report["elapsed_s"] == .double(12.3))
-        #expect(report["sink"] == .object(["directory": .string("/tmp/out")]))
-        #expect(report["samples"]?.arrayValue?.count == 3)
-        #expect(report["samples"]?.arrayValue?[1] == .object([
-            "id": .string("unmapped.png"), "status": .string("needs_mapping"),
-            "notes": .array([.string("no subject mapping")]),
-        ]))
-        #expect(summary.report.pythonDumps(indent: 1).contains("\"needs_mapping\": [\n") == false)
-        #expect(RunSummary(outcomes: [], elapsed: 0).report.pythonDumps()
-            == #"{"counts": {}, "elapsed_s": 0.0, "sink": {}, "samples": []}"#)
-    }
-
-    @Test("ConceptCore exposes its version")
-    func moduleFacts() {
-        #expect(ConceptCore.version == "0.2.0")
     }
 }

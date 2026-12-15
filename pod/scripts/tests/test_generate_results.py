@@ -88,62 +88,45 @@ def test_published_source_fetches_exact_commit_without_original_storage(tmp_path
         generation.fetch_published_source(request, destination)
 
 
+FINAL = "output/source/source.safetensors"
+FIRST = "output/source/source_000000250.safetensors"
+RESUMED = "output/source/source_000000500.safetensors"
+OLD = "output/earlier/earlier.safetensors"
+
+
 @pytest.mark.parametrize(
-    "declared",
+    ("declared", "selected", "expected"),
     [
-        ["output/source/source.safetensors"],
-        [
-            "output/source/source_000000250.safetensors",
-            "output/source/source_000000500.safetensors",
-            "output/source/source.safetensors",
-        ],
-        # A resumed checkpoint can be newer than the final file: reuse the publisher's order.
-        ["output/source/source.safetensors", "output/source/source_000000500.safetensors"],
+        ([FINAL], None, FINAL),
+        ([FIRST, RESUMED, FINAL], None, FINAL),
+        ([FINAL, RESUMED], None, RESUMED),
+        ([FIRST, FINAL], FIRST.removeprefix("output/"), FIRST),
+        ([FIRST, FINAL], OLD.removeprefix("output/"), None),
+        ([FIRST, FINAL], RESUMED, None),
     ],
 )
-def test_published_source_uses_matching_publication_among_retained_runs(
-    tmp_path, monkeypatch, declared
+def test_comparison_uses_only_the_requested_publication(
+    tmp_path, monkeypatch, declared, selected, expected
 ):
-    weights = {
-        "output/earlier/earlier.safetensors": b"earlier run",
-        "output/another/another.safetensors": b"another run",
-        "output/source/source_000000250.safetensors": b"first checkpoint",
-        "output/source/source_000000500.safetensors": b"resumed checkpoint",
-        "output/source/source.safetensors": b"final checkpoint",
-    }
+    # A prior run and a later checkpoint can remain in the same repository.
+    weights = {path: path.encode() for path in (OLD, FIRST, RESUMED, FINAL)}
     destination, request, _, calls = published_source(
         tmp_path, monkeypatch, weights, declared=declared
     )
-    generation.fetch_published_source(request, destination)
-    assert (destination / "selected-checkpoint.safetensors").read_bytes() == weights[declared[-1]]
-    assert [name for _, name, _ in calls if name.endswith(".safetensors")] == [declared[-1]]
-    assert all(revision == "fixed-commit" for _, _, revision in calls)
-
-
-@pytest.mark.parametrize(
-    "selected", ["source/source_000000250.safetensors", "earlier/earlier.safetensors"]
-)
-def test_specific_published_checkpoint_must_belong_to_current_publication(
-    tmp_path, monkeypatch, selected
-):
-    destination, request, _, _ = published_source(
-        tmp_path,
-        monkeypatch,
-        {
-            "output/earlier/earlier.safetensors": b"earlier run",
-            "output/source/source_000000250.safetensors": b"first checkpoint",
-            "output/source/source.safetensors": b"final checkpoint",
-        },
-        declared=["output/source/source_000000250.safetensors", "output/source/source.safetensors"],
-    )
-    request["checkpoint"] = selected
-    if selected.startswith("earlier/"):
+    if selected is not None:
+        request["checkpoint"] = selected
+    checkpoint = destination / "selected-checkpoint.safetensors"
+    if expected is None:
         with pytest.raises(ValueError, match="not published for this run"):
             generation.fetch_published_source(request, destination)
-        assert not (destination / "selected-checkpoint.safetensors").exists()
+        assert not checkpoint.exists()
     else:
         generation.fetch_published_source(request, destination)
-        assert (destination / "selected-checkpoint.safetensors").read_bytes() == b"first checkpoint"
+        assert checkpoint.read_bytes() == weights[expected]
+    assert [name for _, name, _ in calls if name.endswith(".safetensors")] == (
+        [] if expected is None else [expected]
+    )
+    assert all(revision == "fixed-commit" for _, _, revision in calls)
 
 
 @pytest.mark.parametrize(
@@ -276,10 +259,17 @@ def test_missing_or_interrupted_outputs_never_report_complete(tmp_path, monkeypa
     assert manifest["state"] == "failed"
 
 
-def test_ltx_argv_preserves_pair_settings_and_loads_lora_only_on_trained_side(tmp_path):
-    encoder = tmp_path / "encoder"
-    encoder.mkdir()
+@pytest.mark.parametrize("layout", ["unified", "split", "unified-with-video-vae"])
+def test_ltx_comparison_changes_only_output_and_adapter(tmp_path, layout):
+    split = layout == "split"
+    encoder = tmp_path / ("gemma.safetensors" if split else "gemma")
+    if not split:
+        encoder.mkdir()
     model = {"model_path": str(tmp_path / "base.safetensors"), "text_encoder_path": str(encoder)}
+    if layout != "unified":
+        model["video_vae_path"] = str(tmp_path / "video.safetensors")
+    if split:
+        model["audio_vae_path"] = str(tmp_path / "audio.safetensors")
     request = {
         "width": 512,
         "height": 512,
@@ -295,66 +285,37 @@ def test_ltx_argv_preserves_pair_settings_and_loads_lora_only_on_trained_side(tm
     assert base[1:3] == ["-m", "ltx_pipelines.ti2vid_one_stage"]
     assert "--lora" not in base
     assert trained[-3:] == ["--lora", str(cp), "1.0"]
-    for flag in (
-        "--prompt",
-        "--seed",
-        "--width",
-        "--height",
-        "--num-frames",
-        "--num-inference-steps",
-    ):
-        assert base[base.index(flag) + 1] == trained[trained.index(flag) + 1]
-
-
-def test_ltx_argv_names_each_component_of_a_split_pack(tmp_path):
-    model = {
-        "model_path": str(tmp_path / "transformer.safetensors"),
-        "text_encoder_path": str(tmp_path / "gemma4.safetensors"),
-        "video_vae_path": str(tmp_path / "video-vae.safetensors"),
-        "audio_vae_path": str(tmp_path / "audio-vae.safetensors"),
+    assert base[base.index("--output-path") + 1] == str(tmp_path / row["base_path"])
+    assert trained[trained.index("--output-path") + 1] == str(tmp_path / row["lora_path"])
+    base[base.index("--output-path") + 1] = str(tmp_path / row["lora_path"])
+    assert trained[:-3] == base
+    expected = {
+        "--transformer-path" if split else "--checkpoint-path": model["model_path"],
+        "--text-encoder-path" if split else "--gemma-root": model["text_encoder_path"],
+        "--prompt": row["prompt"],
+        "--seed": row["seed"],
+        "--width": request["width"],
+        "--height": request["height"],
+        "--num-frames": request["num_frames"],
+        "--frame-rate": request["frame_rate"],
+        "--num-inference-steps": request["inference_steps"],
+        "--video-cfg-guidance-scale": request["guidance_scale"],
     }
-    request = {
-        "width": 512,
-        "height": 512,
-        "num_frames": 17,
-        "frame_rate": 24,
-        "inference_steps": 20,
-        "guidance_scale": 4,
-    }
-    row = {"prompt": "NORA7 walks", "seed": 42, "base_path": "base.mp4", "lora_path": "lora.mp4"}
-    argv = generation.ltx_command(model, tmp_path / "c.safetensors", request, row, "base", tmp_path)
-    assert "--checkpoint-path" not in argv and "--gemma-root" not in argv
-    for flag, key in (
-        ("--transformer-path", "model_path"),
-        ("--text-encoder-path", "text_encoder_path"),
-        ("--video-vae-path", "video_vae_path"),
-        ("--audio-vae-path", "audio_vae_path"),
-    ):
-        assert argv[argv.index(flag) + 1] == model[key]
-
-
-def test_ltx_argv_keeps_a_unified_checkpoint_with_a_vae_override(tmp_path):
-    encoder = tmp_path / "gemma"
-    encoder.mkdir()
-    model = {
-        "model_path": str(tmp_path / "ltx-2.3-22b-dev.safetensors"),
-        "text_encoder_path": str(encoder),
-        "video_vae_path": str(tmp_path / "other-vae.safetensors"),
-    }
-    request = {
-        "width": 512,
-        "height": 512,
-        "num_frames": 17,
-        "frame_rate": 24,
-        "inference_steps": 20,
-        "guidance_scale": 4,
-    }
-    row = {"prompt": "NORA7 walks", "seed": 42, "base_path": "base.mp4", "lora_path": "lora.mp4"}
-    argv = generation.ltx_command(model, tmp_path / "c.safetensors", request, row, "base", tmp_path)
-    assert argv[argv.index("--checkpoint-path") + 1] == model["model_path"]
-    assert "--transformer-path" not in argv
-    assert argv[argv.index("--gemma-root") + 1] == str(encoder)
-    assert argv[argv.index("--video-vae-path") + 1] == model["video_vae_path"]
+    for flag, value in expected.items():
+        assert base[base.index(flag) + 1] == str(value)
+    assert not set(base).intersection(
+        {"--checkpoint-path", "--gemma-root"}
+        if split
+        else {"--transformer-path", "--text-encoder-path"}
+    )
+    for key, flag in [
+        ("video_vae_path", "--video-vae-path"),
+        ("audio_vae_path", "--audio-vae-path"),
+    ]:
+        if key in model:
+            assert base[base.index(flag) + 1] == model[key]
+        else:
+            assert flag not in base
 
 
 def test_checkpoint_escape_fails_before_inference(tmp_path, monkeypatch):

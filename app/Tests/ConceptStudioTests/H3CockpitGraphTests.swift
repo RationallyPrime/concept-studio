@@ -90,7 +90,7 @@ struct H3CockpitGraphTests {
         let writer: [JSONValue] = [
             .string("A dragon lands."), .int(3), .int(10), .string("relay"), .bool(true), .string("Qwen-VL/local"),
             .string("none (bf16)"), .int(4096), .double(0.5), .int(7), .bool(false), .string(""), .bool(true),
-            .string(""), .string(""), .string(""), .string("local"), .string("x-ai/model"), .string("video shots"),
+            .string(""), .string(""), .string("local"), .string("x-ai/model"), .string("video shots"),
         ]
         func saved(_ id: Int, _ type: String, _ values: JSONValue) -> JSONValue {
             .object(["id": .int(id), "type": .string(type), "mode": .int(4), "widgets_values": values])
@@ -135,26 +135,6 @@ struct H3CockpitGraphTests {
         export["300"] = nil
         let bypassed = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
         #expect(bypassed.savedBranches.isDisjoint(with: [.sparseAttention, .feta, .nag]))
-    }
-
-    @Test func aPresetExportedBeforeV4KeepsItsSettings() throws {
-        var export = graphFixture()
-        for id in ["41", "300"] {
-            export[id] = nil
-        }
-        func node(_ type: String, _ inputs: JSONObject) -> JSONValue {
-            .object(["class_type": .string(type), "inputs": .object(inputs)])
-        }
-        export["29"] = node("PrimitiveInt", ["value": .int(7)])
-        export["41:117"] = node("UNETLoader", ["unet_name": .string("old.safetensors")])
-        export["217"] = node("H3ForgeFETA", ["feta_weight": .double(12)])
-        export["192"] = node("MiniMaxH3RefModContinuumBridge", ["retention": .double(1)])
-        let graph = try H3CockpitGraph(data: JSONValue.object(export).pythonDumpsData())
-        #expect(graph.defaults.seed == 7)
-        #expect(graph.value(at: .init(node: "41", input: "unet_name")) == .string("old.safetensors"))
-        #expect(graph.value(at: .init(node: "300", input: "feta_weight")) == .double(12))
-        #expect(graph.savedBranches.contains(.feta))
-        #expect(graph.savedBranches.isDisjoint(with: [.sparseAttention, .nag]))
     }
 
     @Test func installsOriginalBytesAndKeepsLastValidGraphWhenReplacementIsRejected() throws {
@@ -216,7 +196,7 @@ struct H3CockpitGraphTests {
             .init(node: "92", input: "image"): .string("set.png"),
             .init(node: "100", input: "video"): .string("control.mp4"),
             .init(node: "106", input: "audio"): .string("audio.wav"),
-            .init(node: "192", input: "item_1"): .string("refmod: fixture.safetensors"),
+            .init(node: "192", input: "item_1"): .string("refpack: fixture.references.safetensors"),
         ]
         let prompt = try graph.prompt(for: graph.defaults, branches: branches, overrides: overrides)
         let expectedModelProviders = [
@@ -232,7 +212,8 @@ struct H3CockpitGraphTests {
         #expect(input("references", on: "71", in: prompt) == link("192", 1))
         #expect(input("references", on: "127", in: prompt) == link("192", 1))
         let context = try #require(input("graph_context", on: "127", in: prompt)?.stringValue)
-        #expect(context.contains("fixture.safetensors"))
+        #expect(try JSONValue(parsing: Data(context.utf8)).objectValue?["continuity"] != nil)
+        #expect(input("item_1", on: "192", in: prompt) == .string("refpack: fixture.references.safetensors"))
         #expect(input("external_audio", on: "86", in: prompt) == link("106"))
         #expect(prompt["87"] == nil)
         #expect(prompt["190"] == nil)

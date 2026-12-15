@@ -13,7 +13,7 @@ public enum PackageValidator {
               let manifest = try? JSONDecoder().decode(PackageManifest.self, from: data)
         else { return ["manifest.json is missing or doesn't decode."] }
         guard manifest.format == PackageManifest.formatName,
-              PackageManifest.supportedFormatVersions.contains(manifest.formatVersion)
+              manifest.formatVersion == PackageManifest.currentFormatVersion
         else {
             return [
                 "manifest.json is \(manifest.format) version \(manifest.formatVersion), "
@@ -58,7 +58,7 @@ public enum PackageValidator {
             case "safetensors":
                 problems += safetensorsProblems(url, path: file.path)
             default:
-                if file.role == .refpack || file.role == .refmod {
+                if file.role == .refpack {
                     problems += safetensorsProblems(url, path: file.path)
                 } else if file.role == .refmap {
                     problems += refmapProblems(url, path: file.path)
@@ -103,7 +103,7 @@ public enum PackageValidator {
             problems.append("The package carries reference assets but has no reference map file.")
         }
         for asset in manifest.referenceAssets {
-            for path in [asset.refpackFile, asset.refpackAudioFile, asset.refmodFile].compactMap(\.self)
+            for path in [asset.refpackFile, asset.refpackAudioFile].compactMap(\.self)
                 where !filePaths.contains(path) {
                 problems.append("Reference asset \"\(asset.slug)\" names \(path), which isn't listed in files.")
             }

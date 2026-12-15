@@ -3,6 +3,7 @@ import ConceptCore
 import CoreGraphics
 import CryptoKit
 import Foundation
+import ShotsMedia
 import Testing
 
 @MainActor struct IncrementalRefPackBuildTests {
@@ -12,7 +13,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2, 3, 4, 5, 6], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -39,7 +40,7 @@ import Testing
                 }
             }
         }
-        #expect(second.receipt.visualTokensRefpack == 6)
+        #expect(second.receipt.visualTokensRefPack == 6)
         #expect(second.receipt.sources.map(\.filename) == replacement.manifest.sources.map(\.filename))
         #expect(second.receipt.previewPath == "preview.jpg")
         #expect(second.receipt.serverlessWorkerImage == image)
@@ -49,7 +50,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2, 3], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -68,14 +69,14 @@ import Testing
         #expect(after.tensors["references.0.latent"] == before.tensors["references.2.latent"])
         #expect(after.tensors["references.1.vision"] == before.tensors["references.0.vision"])
         #expect(second.receipt.sources.map(\.originalName) == reordered.manifest.sources.map(\.originalName))
-        #expect(second.receipt.visualTokensRefpack == 2)
+        #expect(second.receipt.visualTokensRefPack == 2)
     }
 
     @Test func changingEncoderOrResolutionOrLosingPriorIntegrityEncodesTheWholeSet() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -99,7 +100,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -159,7 +160,7 @@ import Testing
                 ),
             ],
             artifacts: [.init(
-                kind: ReferenceAssetArtifact.kindRefPackAudio, path: path, format: "bexplains.refpack",
+                kind: ReferenceAssetArtifact.Kind.refpackAudio, path: path, format: "bexplains.refpack",
                 target: "h3_video", entryCount: 1, entryKinds: [.audio], tokens: 8,
                 sizeBytes: packed.count, sha256: digest(packed)
             )]
@@ -234,10 +235,10 @@ import Testing
         let receipt = ReferenceAssetReceipt(
             slug: manifest.slug, name: manifest.name, role: manifest.role, conceptType: manifest.conceptType,
             vaeSourceRevision: "fixture-revision", referenceMegapixels: manifest.referenceMegapixels,
-            videoFramePolicy: manifest.videoFramePolicy, visualTokensRefpack: sources.count, previewPath: nil,
+            videoFramePolicy: manifest.videoFramePolicy, visualTokensRefPack: sources.count, previewPath: nil,
             sources: sources,
             artifacts: [.init(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: relative, format: "bexplains.refpack",
+                kind: ReferenceAssetArtifact.Kind.refpackVisual, path: relative, format: "bexplains.refpack",
                 entryCount: sources.count, entryKinds: sources.map(\.kind), tokens: sources.count,
                 sizeBytes: packed.count, sha256: digest(packed)
             )], createdAt: "2000-01-01T00:00:00Z"

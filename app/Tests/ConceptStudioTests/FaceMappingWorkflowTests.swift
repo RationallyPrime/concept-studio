@@ -121,32 +121,56 @@ struct FaceMappingWorkflowTests {
         #expect(throws: (any Error).self) { try project.job.setMapping([:], for: held) }
     }
 
-    @Test(arguments: ["single", "multiple-references", "multiple-concepts", "ordinary-name", "canonical-present"])
-    func referenceRecoveryOnlyUsesAnUnambiguousOldHexFilename(_ scenario: String) async throws {
-        let directory = temporaryTestDirectory("reference-recovery")
+    @Test(arguments: [
+        "former-hex-name", "ordinary-name", "corrupt-canonical", "unreadable-canonical", "unreadable-orphan-hex",
+    ])
+    func openingProjectLeavesHexAndUnreadableReferenceFilesUntouched(_ scenario: String) async throws {
+        let directory = temporaryTestDirectory("reference-no-moves")
         defer { try? FileManager.default.removeItem(at: directory) }
         var project = try StudioProject.create(at: directory)
         project.job = try Job(concepts: [Concept(trigger: "NEW8")])
-        let old = scenario == "ordinary-name"
-            ? directory.appendingPathComponent("references/photo.png") : project.referenceURL(for: "OLD8")
-        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let bytes = try MediaEditor.png(MediaFixtures.image())
-        try bytes.write(to: old)
-        if scenario == "multiple-references" { try bytes.write(to: project.referenceURL(for: "OTHER8")) }
-        if scenario == "multiple-concepts" { try project.job.concepts.append(Concept(trigger: "OTHER8")) }
         let canonical = project.referenceURL(for: "NEW8")
-        if scenario == "canonical-present" { try Data("already selected".utf8).write(to: canonical) }
-        try project.save()
-        let reopened = try await StudioProject.open(at: directory)
-        #expect(reopened.referenceURL(for: "NEW8") == canonical)
-        if scenario == "single" {
-            #expect(try Data(contentsOf: canonical) == bytes)
-            #expect(!FileManager.default.fileExists(atPath: old.path))
-        } else {
-            #expect(FileManager.default.fileExists(atPath: old.path))
-            if scenario == "canonical-present" {
-                #expect(try Data(contentsOf: canonical) == Data("already selected".utf8))
-            } else { #expect(!FileManager.default.fileExists(atPath: canonical.path)) }
+        let referencesDir = canonical.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: referencesDir, withIntermediateDirectories: true)
+
+        let target: URL
+        let bytes: Data
+        switch scenario {
+        case "former-hex-name", "unreadable-orphan-hex":
+            target = project.referenceURL(for: "OLD8")
+            bytes = try MediaEditor.png(MediaFixtures.image())
+        case "ordinary-name":
+            target = referencesDir.appendingPathComponent("photo.png")
+            bytes = try MediaEditor.png(MediaFixtures.image())
+        default:
+            target = canonical
+            bytes = Data("not a valid png".utf8)
         }
+        try bytes.write(to: target)
+        let lockPermissions = scenario.hasPrefix("unreadable-")
+        if lockPermissions {
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: target.path)
+        }
+        defer {
+            if lockPermissions {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+            }
+        }
+        try project.save()
+
+        let before = try FileManager.default.contentsOfDirectory(atPath: referencesDir.path).sorted()
+        let reopened = try await StudioProject.open(at: directory)
+        let after = try FileManager.default.contentsOfDirectory(atPath: referencesDir.path).sorted()
+
+        #expect(reopened.referenceURL(for: "NEW8") == canonical)
+        #expect(after == before)
+        #expect(FileManager.default.fileExists(atPath: target.path))
+        if target != canonical {
+            #expect(!FileManager.default.fileExists(atPath: canonical.path))
+        }
+        if lockPermissions {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+        }
+        #expect(try Data(contentsOf: target) == bytes)
     }
 }

@@ -5,41 +5,52 @@ import Testing
 
 @MainActor
 struct ComputeServiceTests {
-    @Test func adoptionPreservesBothImagesAndParkedOutputCustodyThroughRelaunch() throws {
+    @Test func anActiveRentalInTheCurrentShapeIsRecoveredAndStillBills() throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let url = temporaryTestDirectory("compute-adopt").appendingPathComponent("compute.json")
+        let url = temporaryTestDirectory("compute-current").appendingPathComponent("compute.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let active = saved("trainer", status: "RUNNING")
-        var parked = saved("parked", status: "EXITED")
-        parked.adoptedOutputsUnsettled = true
-        parked.accruedGPUCostUSD = 3.75
-        var h3 = CockpitPodRental.Receipt(
-            name: "ConceptStudioCockpit-lost",
-            account: active.runpodKey,
-            gpuID: CockpitPodInventory.compactGPU,
-            approvedRate: 1.39
-        )
-        h3.observedSpendUSD = 2
-        try prefs.set(JSONEncoder().encode(active), forKey: GPUWorkspace.activePodKey)
-        try prefs.set(JSONEncoder().encode([parked, active]), forKey: GPUWorkspace.keptPodsKey)
-        try prefs.set(JSONEncoder().encode(h3), forKey: CockpitPodRental.storageKey)
-        let store = ComputeStore(preferences: prefs, url: url)
-        #expect(store.failure == nil)
-        #expect(store.records.training?.pod.id == "trainer")
-        #expect(store.records.disks.map(\.pod.id) == ["parked"])
-        #expect(store.records.disks.first?.adoptedOutputsUnsettled == true)
-        #expect(store.records.disks.first?.accruedGPUCostUSD == 3.75)
-        #expect(store.records.render?.name == h3.name && store.records.render?.id == nil)
-        #expect(store.records.render?.observedSpendUSD == 2)
-        #expect(prefs.data(forKey: GPUWorkspace.activePodKey) == nil)
-        #expect(prefs.data(forKey: GPUWorkspace.keptPodsKey) == nil)
-        #expect(prefs.data(forKey: CockpitPodRental.storageKey) == nil)
-        try prefs.set(JSONEncoder().encode(parked), forKey: GPUWorkspace.activePodKey)
-        #expect(ComputeStore(preferences: prefs, url: url).records.training?.pod.id == "trainer")
+        let first = ComputeStore(preferences: prefs, url: url)
+        try first.update { $0.training = saved("trainer", status: "RUNNING") }
+        let reopened = ComputeStore(preferences: prefs, url: url)
+        #expect(reopened.failure == nil)
+        #expect(reopened.records.training?.pod.id == "trainer")
+        #expect(reopened.records.training?.pod.mayBeBilling == true)
+        #expect(reopened.records.active?.mayBill == true)
     }
 
-    @Test func unreadableAdoptionKeepsOriginalsAndBlocksStarts() async throws {
+    @Test func aLedgerThatCannotBeReadBlocksStartsAndIsLeftAsItWas() throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let url = temporaryTestDirectory("compute-corrupt").appendingPathComponent("compute.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let olderShape = Data(#"{"training":{"pod":{"id":"trainer"}}}"#.utf8)
+        try olderShape.write(to: url)
+        let store = ComputeStore(preferences: prefs, url: url)
+        #expect(store.failure != nil)
+        #expect(throws: (any Error).self) { try store.update { $0.training = saved("new", status: "RUNNING") } }
+        #expect(try Data(contentsOf: url) == olderShape)
+    }
+
+    @Test func rentalsKeptInOlderPreferenceKeysBlockStartsAndStayInPlace() throws {
+        let (prefs, suite) = try temporaryPreferences()
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let url = temporaryTestDirectory("compute-old-keys").appendingPathComponent("compute.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let active = try JSONEncoder().encode(saved("trainer", status: "RUNNING"))
+        prefs.set(active, forKey: GPUWorkspace.activePodKey)
+        prefs.set(active, forKey: CockpitPodRental.storageKey)
+        let store = ComputeStore(preferences: prefs, url: url)
+        #expect(store.failure != nil)
+        #expect(store.records.training == nil)
+        #expect(throws: (any Error).self) { try store.update { $0.training = saved("new", status: "RUNNING") } }
+        #expect(prefs.data(forKey: GPUWorkspace.activePodKey) == active)
+        #expect(prefs.data(forKey: CockpitPodRental.storageKey) == active)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test func anUnreadableOlderRecordKeepsTheOriginalAndBlocksStarts() async throws {
         let fixture = try fixture(corrupt: true)
         await fixture.compute.rental.rent(fixture.quote)
         #expect(fixture.compute.store.failure != nil)
@@ -295,7 +306,10 @@ struct ComputeServiceTests {
     private func fixture(corrupt: Bool = false) throws -> Fixture {
         let (prefs, _) = try temporaryPreferences()
         if corrupt { prefs.set(Data([0]), forKey: GPUWorkspace.activePodKey) }
-        let store = ComputeStore(preferences: prefs, url: ComputeStore.location(preferences: prefs))
+        let store = ComputeStore(
+            preferences: prefs,
+            url: temporaryTestDirectory().appendingPathComponent("compute.json")
+        )
         let wire = ComputeSwapWire()
         let gpu = makeWorkspace(wire, prefs)
         gpu.provider = RunPodProvider(key: "key", transport: wire)

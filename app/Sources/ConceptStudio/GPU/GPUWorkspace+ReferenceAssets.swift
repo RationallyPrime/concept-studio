@@ -73,6 +73,9 @@ extension GPUWorkspace {
         if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             if !hasRunningPod, canBuildReferenceServerless { return nil }
+            if !hasRunningPod, !hasProvider, serverlessWorkerImage != nil {
+                return "Connect RunPod to build a RefPack on demand."
+            }
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one in Compute, then come back here."
         }
@@ -95,12 +98,16 @@ extension GPUWorkspace {
         guard ReferenceAssetSlug.isValid(request.slug) else {
             throw StudioError.message("Reference asset slug ‘\(request.slug)’ is invalid.")
         }
-        guard !request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw StudioError.message("Reference asset name cannot be blank.")
+        let limits = H3ReferenceBudget.shared
+        guard !request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !request.name.contains("\0"), request.name.unicodeScalars.count <= limits.maxNameCharacters else {
+            throw StudioError.message("Enter a reference name of up to \(limits.maxNameCharacters) characters.")
         }
-        guard !request.config.requestedFormats.isEmpty else {
-            throw StudioError.message("RefPack output format is required.")
+        if let trigger = request.trigger?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard !trigger.isEmpty, !trigger.contains("\0"), trigger.unicodeScalars.count <= limits.maxTriggerCharacters
+            else { throw StudioError.message("Use a trigger of up to \(limits.maxTriggerCharacters) characters.") }
         }
+        try ConceptReferenceConfig.validateDescription(request.config.referenceDescription)
         let totalSources = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
         guard (1 ... 256).contains(totalSources) else {
             throw StudioError.message("Select between 1 and 256 reference sources before building.")
@@ -166,22 +173,29 @@ extension GPUWorkspace {
         guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
         else { throw CancellationError() }
         if !hasRunningPod, canBuildReferenceServerless {
-            // A queued build from Compute is settled here, so it leaves the queue whichever way the build ends.
+            // Keep a queued request intact when the user declines the endpoint before submission.
             let queued = computeJobs?.records.first {
                 $0.kind == .referenceBuild && $0.state == .waiting && $0.remoteID == proposedRunID
-            }?.id
+            }
+            var build = queued ?? ComputeJob(kind: .referenceBuild, origin: projectDirectory)
+            let outcome: ReferenceAssetBuildOutcome
             do {
-                let outcome = try await buildReferenceAssetServerless(
-                    request, in: projectDirectory, runID: proposedRunID, record: record, progress: progress
+                outcome = try await buildReferenceAssetServerless(
+                    request, in: projectDirectory, runID: proposedRunID, build: &build, record: record,
+                    progress: progress
                 )
-                try updateComputeJob(queued, .done, detail: outcome.relativeDirectory)
-                return outcome
-            } catch is CancellationError {
-                throw CancellationError()
             } catch {
-                try? updateComputeJob(queued, .failed, detail: error.localizedDescription)
+                if build.externalEndpoint == nil, error is CancellationError || Task.isCancelled { throw error }
+                if build.externalEndpoint != nil || queued != nil {
+                    try? computeJobs?.finishReferenceBuild(build, state: .failed, detail: error.localizedDescription)
+                }
                 throw error
             }
+            if build.externalEndpoint != nil || queued != nil {
+                if build.externalEndpoint == nil { build.cost = 0 }
+                try computeJobs?.finishReferenceBuild(build, state: .done, detail: outcome.relativeDirectory)
+            }
+            return outcome
         }
         let job = try await beginComputeJob(
             .referenceBuild,

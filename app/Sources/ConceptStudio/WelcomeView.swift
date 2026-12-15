@@ -43,6 +43,11 @@ struct WelcomeView: View {
                                 session.showingNewScene = true
                             }
                         }.fixedSize(horizontal: false, vertical: true).disabled(session.busy)
+                        VStack(alignment: .leading, spacing: 6) {
+                            FilmSetupButton(session: session, label: "Set up your first take…")
+                                .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
+                            Text(FilmSetupView.price).font(.callout).foregroundStyle(StudioStyle.supportingText)
+                        }
                         Spacer(minLength: 12)
                         if session.busy { ProgressView(session.message) }
                         HStack(spacing: 10) {

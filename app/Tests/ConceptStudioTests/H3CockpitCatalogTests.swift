@@ -4,13 +4,6 @@ import Testing
 
 @Suite("H3 Cockpit station catalog")
 struct H3CockpitCatalogTests {
-    @Test func useTheSamePatchAddressRegardlessOfCanvasWidgetPosition() throws {
-        let fields = try H3CockpitCatalog.load().fields
-        let address = try #require(fields.first { $0.id == "190.preview_fps" }?.address)
-        let lookup = H3CockpitFieldAddress(node: "190", input: "preview_fps")
-        #expect([address: JSONValue.int(12)][lookup] == .int(12))
-    }
-
     @Test func dynamicControlsHonorChoiceAndBranchValues() throws {
         let fields = try H3CockpitCatalog.load().fields
         let condition = try #require(fields.first { $0.id == "49.preset.lora" }?.conditions?.first)

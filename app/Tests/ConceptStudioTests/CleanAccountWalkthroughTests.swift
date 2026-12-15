@@ -21,6 +21,21 @@ private actor CleanAccountTransport: HTTPTransport {
     }
 }
 
+struct FilmAccountFixture: HTTPTransport {
+    var inventory = 200
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        switch request.url?.path {
+        case "/v2/pods": return HTTPResponse(status: 200)
+        case "/api/whoami-v2":
+            return HTTPResponse(status: 200, body: Data(#"{"auth":{"accessToken":{"role":"read"}}}"#.utf8))
+        default:
+            #expect(request.httpMethod == "HEAD" && request.url?.lastPathComponent == "inventory.json")
+            return HTTPResponse(status: inventory)
+        }
+    }
+}
+
 private struct NeverCalledTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         Issue.record("Unexpected network request: \(request.url?.absoluteString ?? "nil")")
@@ -212,7 +227,7 @@ struct CleanAccountWalkthroughTests {
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                initialReadToken: "hf_read_only",
+                transport: FilmAccountFixture(),
                 onCancel: {},
                 onSubmit: { token, _, _ in submitted.append(token) }
             )
@@ -223,32 +238,32 @@ struct CleanAccountWalkthroughTests {
             size: CGSize(width: 580, height: 680)
         )
         defer { sheetNoAccounts.close() }
-        try await sheetNoAccounts.requireText("Sign up for RunPod")
-        try await sheetNoAccounts.requireText("Open Settings")
-        try await sheetNoAccounts.requireText("Render model access")
-        try await sheetNoAccounts.requireText("Hugging Face tokens")
+        try await sheetNoAccounts.requireText("Set up filmmaking")
+        for item in [FilmSetup.Requirement.runPod, .readToken, .modelAccess, .publishing] {
+            try await sheetNoAccounts.requireText(item.title)
+        }
         let disabledSubmit = try #require(sheetNoAccounts.find("Render one take", control: true))
         #expect(disabledSubmit.isAccessibilityEnabled?() == false)
-        try await sheetNoAccounts.press("Render model access")
-        try await sheetNoAccounts.press("Hugging Face tokens")
-        #expect(opened == [H3VideoVariant.modelPageURL, H3VideoVariant.tokenSettingsURL])
+        #expect(opened.isEmpty)
 
         // Even with RunPod configured and a token pasted, missing HF upload sign-in keeps submit disabled.
         fixture.session.gpu.provider = RunPodProvider(key: "rpa_tester", transport: NeverCalledTransport())
+        try fixture.session.secrets.save("  hf_read_only  ", account: fixture.session.gpu.renderTokenKey)
         let sheetNoHF = ShotControls(
             content: ServerlessRenderSheet(
                 session: fixture.session,
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                initialReadToken: "  hf_read_only  ",
+                transport: FilmAccountFixture(),
                 onCancel: {},
                 onSubmit: { token, _, _ in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
         )
         defer { sheetNoHF.close() }
-        try await sheetNoHF.requireText("Open Settings")
+        try await sheetNoHF.requireText(FilmSetup.Requirement.publishing.title)
+        try await waitUntil { fixture.session.filmSetup(for: .ref2va).states[.modelAccess] == .met }
         let stillDisabled = try #require(sheetNoHF.find("Render one take", control: true))
         #expect(stillDisabled.isAccessibilityEnabled?() == false)
         #expect(submitted.isEmpty)
@@ -271,10 +286,6 @@ struct CleanAccountWalkthroughTests {
         #expect(fixture.session.gpu.provider == nil)
         #expect(!fixture.session.huggingFace.isConnected)
 
-        let presentation = ServerlessRenderPresentation.open(session: fixture.session)
-        #expect(presentation.initialToken == "  hf_saved_read_token  ")
-        #expect(fixture.session.gpu.hasProvider)
-
         var submitted: [(token: String, retain: Bool)] = []
         // Another test can close its window before this sheet's first accessibility query.
         let earlier = ShotControls(content: Text("Other window"))
@@ -284,7 +295,7 @@ struct CleanAccountWalkthroughTests {
                 project: fixture.project,
                 draft: fixture.draft,
                 renderRepos: .constant(""),
-                initialReadToken: presentation.initialToken,
+                transport: FilmAccountFixture(),
                 onCancel: {},
                 onSubmit: { token, retain, _ in submitted.append((token, retain)) }
             ),
@@ -293,9 +304,9 @@ struct CleanAccountWalkthroughTests {
         defer { sheetReady.close() }
         earlier.close()
         // Drive the unshown host's first layout so SwiftUI starts the sheet's sign-in task.
-        try #require(await eventually(within: 5) {
+        try await waitUntil {
             sheetReady.find("Render one take", control: true)?.isAccessibilityEnabled?() == true
-        })
+        }
         #expect(fixture.session.huggingFace.username == "fixture-user")
         #expect(containsSubstring("datasets/fixture-user/\(RefPackPublishing.repoName)", in: sheetReady.host))
         #expect(containsSubstring("Violet", in: sheetReady.host))
@@ -501,10 +512,11 @@ extension CleanAccountWalkthroughTests {
         let selected = try #require(try project.resolvedRefPackSelection(for: draft.routes).records.first)
         #expect(selected.receipt.hubSources == nil)
         let pending = project.refPacksPendingPublication(for: draft.routes)
+        try session.secrets.save("hf_read", account: session.gpu.renderTokenKey)
         let sheet = ShotControls(
             content: ServerlessRenderSheet(
                 session: session, project: project, draft: draft, renderRepos: .constant(""),
-                initialReadToken: "hf_read", onCancel: {}, onSubmit: { _, _, _ in }
+                transport: FilmAccountFixture(), onCancel: {}, onSubmit: { _, _, _ in }
             ),
             size: CGSize(width: 580, height: 680)
         )
@@ -512,7 +524,10 @@ extension CleanAccountWalkthroughTests {
         try await sheet.requireText("Render one take")
         let submit = try #require(sheet.find("Render one take", control: true))
         #expect(!session.huggingFace.isConnected)
-        #expect(submit.isAccessibilityEnabled?() == voiceHeld)
+        try await waitUntil {
+            session.filmSetup(for: .ref2va).states[.modelAccess] == .met && submit
+                .isAccessibilityEnabled?() == voiceHeld
+        }
         #expect(!containsSubstring("encoded reference pictures", in: sheet.host))
         if voiceHeld {
             #expect(pending.isEmpty)

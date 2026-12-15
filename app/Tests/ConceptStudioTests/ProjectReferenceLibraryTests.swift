@@ -51,14 +51,14 @@ struct ProjectReferenceLibraryTests {
         #expect(upload.data == image)
         let manifestBytes = try #require(files.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.trigger == nil && manifest.role == .outfit && manifest.formats == ["refpack"])
+        #expect(manifest.trigger == nil && manifest.role == .outfit)
         #expect(manifest.description == "Black leather flight vest.")
         #expect(project.job.concepts.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: project.imagesDirectory.path).isEmpty)
         let asset = try #require(ProjectReferenceLibrary.records(in: project.directory).first)
         let rebuilt = try #require(ProjectReferenceSources.load(for: asset, in: project.directory))
         #expect(rebuilt.visualInputs.first?.fileURL.path.contains("/reference-assets/sources/wardrobe/") == true)
-        #expect(rebuilt.config.requestedFormats == ["refpack"])
+        #expect(rebuilt.config.role == .outfit)
     }
 
     @MainActor @Test func buildAutomaticallyWritesRefPackTextWithCaptionerAndSyncsCastAsset() async throws {
@@ -105,7 +105,6 @@ struct ProjectReferenceLibraryTests {
         try await #require(task).value
         let manifestBytes = try #require(await agent.uploads.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.formats == ["refpack"])
         #expect(manifest.description == "Character reference showing Violet.")
         #expect(session.production?.assets.first?.description == "Character reference showing Violet.")
 
@@ -274,7 +273,7 @@ struct ProjectReferenceLibraryTests {
                 .init(filename: "clip.mp4", kind: .video),
             ],
             artifacts: [
-                .init(kind: "refpack_visual", path: "pack.safetensors", entryKinds: [.video]),
+                .init(kind: .refpackVisual, path: "pack.safetensors", entryKinds: [.video]),
             ]
         )
         let receiptURL = build.buildDirectory.appendingPathComponent("receipt.json")
@@ -289,7 +288,10 @@ struct ProjectReferenceLibraryTests {
         var portable = lowLevel
         portable.videoFramePolicy = .padFinalFrame
         try JSONEncoder().encode(portable).write(to: receiptURL)
-        let recovered = ReferenceSourceRestoration(entry: row, owner: nil, conceptConfig: nil)
+        let refreshed = try #require(ProjectReferenceLibrary.records(in: directory).first)
+        let recovered = ReferenceSourceRestoration(
+            entry: ReferenceLibraryEntry(asset: refreshed, in: directory), owner: nil, conceptConfig: nil
+        )
         #expect(recovered.config.videoFramePolicy == .padFinalFrame)
         #expect(recovered.missingSettings.isEmpty)
     }
@@ -407,10 +409,9 @@ private extension ProjectReferenceLibraryTests {
         let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
         #expect(manifest.trigger == request.trigger && manifest.slug == request.slug)
-        #expect(manifest.formats == ["refpack"])
         #expect(manifest.referenceMegapixels == request.config.referenceMegapixels)
         #expect(manifest.videoFramePolicy == request.config.videoFramePolicy)
-        #expect(manifest.sources.first?.maskFilename == nil)
+        #expect(manifest.sources.first?.originalName == request.visualInputs.first?.sampleID)
     }
 
     func writeOwnedBuild(
@@ -418,9 +419,9 @@ private extension ProjectReferenceLibraryTests {
     ) throws -> BuiltReferenceAsset {
         let initial = try writeBuild(in: directory, id: "concept-build", date: "2026-01-01T00:00:00Z")
         let artifact = Data("fixture".utf8)
-        let artifacts: [ConceptStudio.ReferenceAssetArtifact] = [
+        let artifacts: [ReferenceAssetArtifact] = [
             .init(
-                kind: "refpack_visual", path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
+                kind: .refpackVisual, path: "pack.safetensors", tokens: 1, sizeBytes: artifact.count,
                 sha256: sha256(artifact)
             ),
         ]
@@ -474,7 +475,7 @@ private extension ProjectReferenceLibraryTests {
         let artifact = Data("fixture".utf8)
         try artifact.write(to: directory.appendingPathComponent("pack.safetensors"))
         let receipt = ShotsMedia.ReferenceAssetReceipt(
-            slug: "violet", name: "Violet", role: .character, artifacts: [
+            slug: "violet", name: "Violet", role: .character, vaeSourceRevision: "pod-pin", artifacts: [
                 .init(
                     kind: .refpackVisual,
                     path: "pack.safetensors",
@@ -484,10 +485,7 @@ private extension ProjectReferenceLibraryTests {
             ],
             createdAt: date
         )
-        let data = try JSONEncoder().encode(receipt)
-        var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        fields["vae_source_revision"] = "pod-pin"
-        try JSONSerialization.data(withJSONObject: fields).write(to: directory.appendingPathComponent("receipt.json"))
+        try JSONEncoder().encode(receipt).write(to: directory.appendingPathComponent("receipt.json"))
         return ReferenceAssetRecord(receipt: receipt, buildDirectory: directory)
     }
 }

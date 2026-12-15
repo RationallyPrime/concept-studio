@@ -20,7 +20,7 @@ struct ShotPlanTests {
         return shot
     }
 
-    @Test(arguments: [14.99, 15.0, 15.01, 24, 40, 60])
+    @Test(arguments: [0.01, 1, 5, 10, 14.99, 15.0, 15.01, 24, 40, 60])
     func durationSelectsRecipeBeforeSnapAndCompilesOneContinuousTake(seconds: Double) throws {
         let shot = shot(seconds: seconds), graph = try ShotPlan.graph()
         var plan = ShotPlan()
@@ -113,7 +113,7 @@ struct ShotPlanTests {
     }
 
     @Test(arguments: ["", "Tinted archival film"])
-    func openingAndSavingVersionOnePreservesItsNativeRenderFields(legacyStyle: String) throws {
+    func openingAndSavingAPlanPreservesItsNativeRenderFields(legacyStyle: String) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -125,7 +125,7 @@ struct ShotPlanTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let style = legacyStyle.isEmpty ? "" : #""35.style":"\#(legacyStyle)","#
         let legacy = """
-        {"version":1,"recipeID":"clip","routes":[],"takeCount":3,"fixedSeed":41,"branches":["manualPrompts"],
+        {"version":5,"writtenShot":null,"routes":[],"fixedSeed":41,"branches":["manualPrompts"],
         "controls":{\(style)"35.soundscape":"A last drop falls.","35.music":"Quiet cello."}}
         """
         let url = folder.appendingPathComponent("plan.json")
@@ -152,7 +152,7 @@ struct ShotPlanTests {
         #expect(reopened.shotText(for: shot) == "Fresh blocking.")
     }
 
-    @MainActor @Test func versionTwoLongTakeAtFifteenSecondsUsesOneWindowAndQueuesOneTake() async throws {
+    @MainActor @Test func aLongTakeAtFifteenSecondsUsesOneWindowAndQueuesOneTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
@@ -163,7 +163,7 @@ struct ShotPlanTests {
         let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let legacy = """
-        {"version":2,"writtenShot":"The rain stops.","recipeID":"longTake","takeCount":3,"requestedSeconds":15,
+        {"version":5,"writtenShot":"The rain stops.","requestedSeconds":15,
         "fixedSeed":41,"routes":[],"branches":["manualPrompts"],"controls":{"27.continuity.max_window_seconds":10,
         "27.continuity.overlap_seconds":2,"27.continuity.refine_window_seconds":9,"27.continuity.freenoise":false,
         "27.continuity.stagger":false,"18.aspect_ratio.megapixels":1.25}}
@@ -180,7 +180,7 @@ struct ShotPlanTests {
         encoder.outputFormatting = [.sortedKeys]
         let graphDigest = try sha256(encoder.encode(request.graph))
         #expect(graphDigest ==
-            "7684ea28cbe8a9802cedf4efc9a16c2d2bf83d80ad3225799273151998ff086b")
+            "482f9f3235b286dfe2b4830acf3db164b361778f7c62afe8a971e99e931e0c3f")
 
         let frozen = try await project.freezeTake(scene: scene, shot: shot, plan: plan, catalog: .bundled()) { _ in
             throw CancellationError()
@@ -192,26 +192,24 @@ struct ShotPlanTests {
         #expect(frozen.request.batchCount == 1 && frozen.request.seed == 41)
     }
 
-    @Test func aNewFifteenSecondTakeRequiresTheCompleteMovieAndFrozenClipsKeepTheirDeliveryRule() throws {
+    @Test func aFifteenSecondTakeRequiresTheCompleteMovie() throws {
         let shot = shot(seconds: 15)
         let plan = ShotPlan(branches: [.manualPrompts])
         let id = UUID()
         let request = try plan.request(for: shot, id: id, seed: 7, inputs: [], graph: .bundled())
-        var take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: 0, request: request, inputs: [])
+        let take = TakeRecord(takeID: id, shotID: shot.id, sceneRevision: 0, request: request, inputs: [])
         let truncated = TakeMedia(
             startSeconds: 0, frameCount: 1, frameRateNumerator: 24, frameRateDenominator: 1,
             durationSeconds: 1.0 / 24, presentationTimes: [0], width: 1024, height: 1024, audioTracks: 0
         )
         #expect(request.beats.count == 1 && !take.accepts(truncated))
-        take.request.recipeVersion = 1
-        #expect(take.accepts(truncated))
     }
 
-    @MainActor @Test func removingBlockingOmitsItsMovieAndPreservesAnUneditedLegacyRequest() async throws {
+    @MainActor @Test func removingBlockingOmitsItsMovie() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
-        var scene = try project.createScene(named: "Doorway")
+        let scene = try project.createScene(named: "Doorway")
         let shot = scene.shots[0]
         var plan = ShotPlan(writtenShot: "The door opens.")
         plan.branches.insert(.controlVideo)
@@ -220,17 +218,6 @@ struct ShotPlanTests {
         }
         #expect(!record.request.branches.contains(.controlVideo))
         #expect(record.inputs.isEmpty)
-        plan.version = 4
-        try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
-        let migrated = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-        #expect(migrated.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
-        try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
-        var edited = migrated
-        edited.setSource(.picture("inputs/frame.png"), for: .first)
-        #expect(!edited.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
-        scene.revision += 1
-        let reopened = try project.plan(sceneID: scene.id, shot: shot, scene: scene)
-        #expect(!reopened.resolvingBlocking(for: shot, in: scene).branches.contains(.controlVideo))
     }
 
     @MainActor @Test func editorPromptFreezesOneTakeAndInspectorSurvivesDraftEdits() async throws {
@@ -245,11 +232,10 @@ struct ShotPlanTests {
             saveURL: project.shotsURL(for: scene.id)
         )
         let shotID = scene.shots[0].id
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: scene,
-            shotID: shotID,
-            catalog: catalog
-        ))
+        let prompt = ShotPrompt(
+            text: "integrated_multimodal_description: [Shot 1] Rain falls across the empty courtyard.",
+            sceneRevision: scene.revision, writtenBy: "test-model"
+        )
         try store.perform(.setPrompt(shotID, prompt))
         let reviewed = try #require(store.currentScene)
         let shot = try #require(store.currentShot)
@@ -382,12 +368,14 @@ struct ShotPlanTests {
         let map = try #require(context.references)
         #expect(map.groups.first?.tags == ["<Picture 1>"])
         #expect(map.groups.first?.description == actor.description)
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: context.scene,
-            shotID: scene.shots[0].id,
-            catalog: ContentCatalog.bundled(),
-            referenceMap: map
-        ))
+        let actionText = "<Subject 1> waits calmly on the platform."
+        let text = (ShotPromptCompiler.sharedReferenceSections(for: map) + [
+            "detailed_description:\n\(actionText)", "overall_soundscape:\nQuiet hum.", "non_diegetic_music:\nN/A",
+        ]).joined(separator: "\n\n")
+        let prompt = ShotPrompt(
+            sections: ShotPromptCompiler.referenceSections(in: text), text: text,
+            sceneRevision: context.scene.revision, writtenBy: "test-model"
+        )
         var renderedShot = scene.shots[0]
         renderedShot.prompt = prompt
         let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })
@@ -412,26 +400,6 @@ struct ShotPlanTests {
 }
 
 extension ShotPlanTests {
-    /// POST bodies from 69931f8, with fixed run ID, seed and authored text.
-    @Test(arguments: [
-        (0.01, "2db6aa6b136436695e0a8342ecfa143775a67e3a081e096ff347af2ab4533450"),
-        (1, "ac7334763a0fed5dc2c599d1f6c20a8081102b90a8b3bead62d24d167ad3f565"),
-        (5, "85f7bccb35a19e8e25553257a7e4bed245e34ed35f85b5e1a3906f13dc85cad3"),
-        (10, "69710e2efd32babeec62a43485b9a20a0a1017b425ad1047ef174fb891714fc8"),
-        (14.99, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
-        (15, "8d14527bd9d5f62cdf92f0cca99f21a0c083cf564e25861b1a8fb635929acd43"),
-    ])
-    func shortClipKeepsItsFrozenPostBytes(seconds: Double, expectedDigest: String) throws {
-        let shot = shot(seconds: seconds)
-        let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
-        var plan = ShotPlan(writtenShot: "The rain stops.", requestedSeconds: seconds)
-        plan.controls["35.soundscape"] = .string("A last drop falls.")
-        plan.controls["35.music"] = .string("Quiet cello.")
-        plan.controls["15.notes"] = .string("Keep the wide shot.")
-        let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
-        #expect(sha256(CockpitComfyClient.body(graph: request.graph, clientID: id)) == expectedDigest)
-    }
-
     @Test func longTakeUsesTheWindowCapAndOverlapEvenWithSavedTimingControls() throws {
         var plan = ShotPlan(requestedSeconds: 40)
         plan.controls["27.continuity.max_window_seconds"] = .double(5)
@@ -577,20 +545,11 @@ struct ShotRouteReferenceChoiceTests {
         #expect(back.strength == 1)
     }
 
-    @Test func legacyReferenceAndTextRoutesDecodeCleanlyAsRefPack() throws {
-        let json = """
-        {"version":5,"writtenShot":"Hallway.","branches":["manualPrompts"],"controls":{},"routes":[
-          {"slug":"mara","method":"reference","strength":0.7,"buildID":"v1","setPath":"old.safetensors"},
-          {"slug":"cloak","method":"text","description":"Wool cloak.","strength":0.4,"buildID":"stale"},
-          {"slug":"tairn","method":"adapter","strength":0.8,"runID":"run-1","checkpoint":"s.safetensors"}
-        ]}
-        """
-        let decoded = try JSONDecoder().decode(ShotPlan.self, from: Data(json.utf8))
-        #expect(decoded.routes.count == 3)
-        #expect(decoded.routes[0].method == .refpack && decoded.routes[0].strength == 1)
-        #expect(decoded.routes[0].buildID == "v1")
-        #expect(decoded.routes[1].method == .refpack && decoded.routes[1].strength == 1)
-        #expect(decoded.routes[1].buildID == nil)
-        #expect(decoded.routes[2].method == .adapter && decoded.routes[2].strength == 0.8)
+    @Test func aRouteMethodThePlanNoLongerKnowsFailsToDecode() throws {
+        func plan(_ method: String) -> Data {
+            Data(#"{"version":5,"branches":[],"controls":{},"routes":[{"slug":"mara","method":"\#(method)"}]}"#.utf8)
+        }
+        #expect(try JSONDecoder().decode(ShotPlan.self, from: plan("adapter")).routes[0].method == .adapter)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(ShotPlan.self, from: plan("reference")) }
     }
 }

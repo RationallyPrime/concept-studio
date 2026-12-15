@@ -279,3 +279,52 @@ def test_a_sampled_run_draws_the_untrained_model_through_the_agent(
     cfg = launcher["validate_run_config"](payload, paths.workspace)
     native = launcher["build_native_config"](cfg, run)["config"]["process"][0]
     assert native["train"]["skip_first_sample"] is skips_first
+
+
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("installed_scripts", [True, False])
+def test_catalog_h3_prepare_reads_deep_merge_from_launch_common(
+    settings, monkeypatch, paired, installed_scripts
+):
+    """catalog.py looks up deep_merge in launch_common.py and sibling h3_dataset.py, not launch_aitoolkit.py."""
+    import podagent.catalog as catalog_module
+
+    paths = settings.paths
+    root = Path(__file__).resolve().parents[3]
+    if installed_scripts:
+        paths.scripts.mkdir(parents=True, exist_ok=True)
+        for name in ("launch_common.py", "h3_dataset.py"):
+            shutil.copy2(root / "pod/scripts" / name, paths.scripts / name)
+        assert not (paths.scripts / "launch_aitoolkit.py").exists()
+
+    loaded: list[Path] = []
+    real_run_path = catalog_module.runpy.run_path
+
+    def record_run_path(path, *args, **kwargs):
+        loaded.append(Path(path).resolve())
+        return real_run_path(path, *args, **kwargs)
+
+    monkeypatch.setattr(catalog_module.runpy, "run_path", record_run_path)
+
+    raw = request(paths, None)
+    dataset = Path(raw["dataset"]["path"])
+    if paired:
+        pair = {"target": "photo.png", "character": "person.png", "outfit": "suit.png"}
+        (dataset / "person.png").write_bytes(b"person")
+        (dataset / "suit.png").write_bytes(b"suit")
+        (dataset / "pairs.json").write_text(
+            json.dumps({"version": 1, "roles": ["character", "outfit"], "pairs": [pair]})
+        )
+    params = parse_params("trainer-aitoolkit", raw, paths)
+    CATALOG["trainer-aitoolkit"].prepare(params, paths)
+    payload = json.loads((paths.run_dir(raw["run_id"]) / "run.json").read_text())
+    expected_partition = "ref2va_pruned" if paired else "fl2va_pruned"
+    assert payload["extra"]["model"]["model_kwargs"]["partition"] == expected_partition
+    assert payload["extra"]["network"]["linear"] == 2
+    assert payload["extra"]["network"]["linear_alpha"] == 4
+    expected_dir = (
+        paths.scripts.resolve() if installed_scripts else (root / "pod/scripts").resolve()
+    )
+    assert (expected_dir / "launch_common.py") in loaded
+    assert (expected_dir / "h3_dataset.py") in loaded
+    assert all(p.name != "launch_aitoolkit.py" for p in loaded)

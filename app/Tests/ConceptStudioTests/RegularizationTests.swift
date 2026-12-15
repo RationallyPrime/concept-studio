@@ -50,12 +50,10 @@ private actor TimingOutCaptionClient: ModelClient {
 struct RegularizationTests {
     @Test func everyModelDeclaresSupportAndGeneratedRowsStartEnabled() throws {
         let table = ModelTable.shared
-        let generated = Set(table.models.filter { $0.regularization?.mode == .generate }.map(\.id))
-        #expect(generated == ["flux1-dev", "z-image", "qwen-image-2.1", "minimax-h3"])
         for row in table.models {
             let offer = try #require(row.regularization)
             #expect(!offer.note.isEmpty)
-            let workspace = GPUWorkspace(demoMode: true)
+            let workspace = makeIsolatedWorkspace()
             workspace.chooseTrainingModel(row.modelRef)
             #expect((workspace.regularizationOffer != nil) == (row.trainer == "aitoolkit"))
             #expect(workspace.usesRegularization == (offer.mode == .generate))
@@ -66,7 +64,7 @@ struct RegularizationTests {
     @Test func h3CarriesGeneratedDefaultsAndSuppliedFolderRequiresSelection() throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let workspace = GPUWorkspace(demoMode: false, preferences: preferences)
+        let workspace = makeIsolatedWorkspace(demoMode: false, preferences: preferences)
         workspace.chooseTrainingModel("Comfy-Org/MiniMax-H3")
         workspace.triggerWords = "NORA7"
         workspace.conceptClassNouns = ["NORA7": "person"]

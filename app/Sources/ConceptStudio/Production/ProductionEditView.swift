@@ -162,10 +162,9 @@ private struct SceneEditView: View {
                 Text("Edit list for Final Cut or Resolve").tag(SceneExportMode.fcpxml)
             }.pickerStyle(.radioGroup).labelsHidden()
             DisclosureGroup("Output settings") {
-                if mode != .fcpxml {
-                    Picker("Codec", selection: $codec) {
-                        ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
+                // The edit list ships movie copies of the sources; the codec is theirs.
+                Picker("Codec", selection: $codec) {
+                    ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Canvas", selection: $canvas) {
                     Text("Automatic").tag(nil as ShotCanvas?)
@@ -353,7 +352,7 @@ private struct SceneEditView: View {
             var numbers: [UUID: Int] = [:]
             var counts: [ShotID: Int] = [:]
             for (shotID, placements) in Dictionary(grouping: edit.placements, by: \.shotID) {
-                guard let takes = try? project.takes(sceneID: scene.id, shotID: shotID) else { continue }
+                guard let takes = try? project.readableTakes(sceneID: scene.id, shotID: shotID).takes else { continue }
                 counts[shotID] = takes.count
                 if let ordinal = takes.firstIndex(where: { $0.id.uuidString == edit.chosenTakeByShot[shotID] }) {
                     for placement in placements {

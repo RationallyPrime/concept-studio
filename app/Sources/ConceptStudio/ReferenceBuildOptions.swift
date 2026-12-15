@@ -1,3 +1,4 @@
+import ShotsMedia
 import SwiftUI
 
 struct ReferenceBuildOptions: View {

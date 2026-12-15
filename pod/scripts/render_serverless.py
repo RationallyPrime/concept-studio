@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import io
@@ -204,7 +205,6 @@ def latent_files(manifest: dict, graph: dict) -> list[str]:
         record["video"] != stem + ".mp4"
         or record["latent"] != stem + ".safetensors"
         or take["refpack_sets"] != list(dict.fromkeys(packs))
-        or take["refmods"]
         or take["references"]
         or record.get("enhancements")
         or record.get("end_frame")
@@ -562,13 +562,16 @@ def comfy(root: Path, *, cpu: bool = False, refinement: bool = False):
                 child.kill()
 
 
-def render(graph: dict, root: Path) -> Path:
+def render(graph: dict, root: Path, *, deadline: float) -> Path:
+    if time.monotonic() >= deadline:
+        raise RuntimeError("Staging exhausted the render time limit.")
     with comfy(root, refinement="81" in graph) as child:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Worker start exhausted the render time limit.")
         submitted = api("/prompt", {"prompt": graph})
         prompt_id = submitted["prompt_id"]
         if submitted.get("node_errors"):
             raise RuntimeError("Comfy rejected a take node.")
-        deadline = time.monotonic() + int(os.getenv("RENDER_TIMEOUT_SECONDS", "3300"))
         while child.poll() is None and time.monotonic() < deadline:
             result = api(f"/history/{prompt_id}").get(prompt_id)
             if result:
@@ -621,6 +624,9 @@ def stream(movie: Path, latent: Path | None = None) -> Iterator[dict[str, Any]]:
 
 def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]:
     started = time.monotonic()
+    # The endpoint reserves the remainder for shutdown and streaming. Charge staging,
+    # runtime pack preparation and Comfy startup against the same clock as sampling.
+    deadline = started + int(os.environ["RENDER_TIMEOUT_SECONDS"])
     payload = job["input"]
     graph = payload["graph"]
     required = check_graph(graph, json.loads(GRAPH.read_text()))
@@ -650,7 +656,7 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
                     if "layout" in asset
                 ],
             }
-        movie = render(graph, root)
+        movie = render(graph, root, deadline=deadline)
         rendered = time.monotonic()
         yield from stream(movie, retain_latent(movie, graph) if keep else None)
         yield {
@@ -662,10 +668,26 @@ def handler(job: dict, *, cache: Path | None = None) -> Iterator[dict[str, Any]]
         }
 
 
-if __name__ == "__main__":
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="render_serverless.py",
+        description=__doc__,
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the fixed graph template and runpod SDK without a GPU",
+    )
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    if any(arg in ("-h", "--help") for arg in argv):
+        build_parser().print_help()
+        return 0
     import runpod  # ty: ignore  # Installed in the dedicated worker venv.
 
-    if sys.argv[1:] == ["--check"]:
+    if argv == ["--check"]:
         template = json.loads(GRAPH.read_text())
         assert template["base"]["71"]["class_type"] == "MMH3GenerateTakes"
         assert template["repair"]["graph"]["71"]["class_type"] == "StudioSaveRepair"
@@ -678,3 +700,8 @@ if __name__ == "__main__":
                 yield from handler(job, cache=Path(cache_dir))
 
             runpod.serverless.start({"handler": serve, "return_aggregate_stream": False})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

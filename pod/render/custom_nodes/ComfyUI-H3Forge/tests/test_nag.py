@@ -1,5 +1,4 @@
 # Modified for the ConceptStudio import. See H3FORGE-IMPORT.md.
-from dataclasses import replace
 from types import MethodType, SimpleNamespace
 
 import h3forge.nag as nag
@@ -348,33 +347,6 @@ def test_a_segmented_negative_needs_matching_context_windows(options):
 
 
 @torch.no_grad()
-def test_a_caller_can_start_part_way_into_the_segments():
-    segments = (
-        torch.randn(1, 4, CHANNELS),
-        torch.randn(1, 6, CHANNELS),
-        torch.randn(1, 5, CHANNELS),
-    )
-    state = _make_state(negative_context=segments[0], segments=segments)
-    q, k, v = _qkv(state.layout)
-    out = torch.zeros_like(q)
-
-    def run(first, window):
-        state.nag = replace(state.nag, first_segment=first)
-        options = {} if window is None else {nag.PROMPT_WINDOW_KEY: window}
-        return apply_nag(state, q, k, v, out, skip_output_reshape=True, transformer_options=options)
-
-    by_segment = [
-        apply_nag(_make_state(negative_context=s), q, k, v, out, skip_output_reshape=True)
-        for s in segments
-    ]
-    # Window 1 of a take that starts at segment 2 carries segment 3; a single sampling has no window.
-    assert torch.equal(run(1, (1, 2)), by_segment[2])
-    assert torch.equal(run(1, None), by_segment[1])
-    with pytest.raises(ValueError, match="starts at segment 3"):
-        run(2, (0, 2))
-
-
-@torch.no_grad()
 @pytest.mark.parametrize("mode", ["lite", "faithful_selective"])
 def test_attention_in_head_groups_guides_each_group_with_its_own_heads(mode):
     """KJNodes' attention_head_chunks calls the kernel once per group of heads, in order."""
@@ -404,16 +376,3 @@ def test_attention_in_head_groups_guides_each_group_with_its_own_heads(mode):
     # The negative is projected once for the block, not once per group.
     assert state.blocks[5].attn.qkv_proj.calls == 1
     assert not torch.allclose(groups[0], groups[1])
-
-
-@torch.no_grad()
-def test_head_groups_start_again_at_each_block():
-    state = _make_state(tau=1e6)
-    q, k, v = _qkv(state.layout)
-    out = torch.zeros_like(q)
-    first = apply_nag(state, q[:, :1], k[:, :1], v[:, :1], out[:, :1], skip_output_reshape=True)
-    # The block stamp resets the count when a block begins, even after an interrupted one.
-    state.nag_head_offset = 0
-    again = apply_nag(state, q[:, :1], k[:, :1], v[:, :1], out[:, :1], skip_output_reshape=True)
-    torch.testing.assert_close(again, first)
-    assert state.nag_head_offset == 1

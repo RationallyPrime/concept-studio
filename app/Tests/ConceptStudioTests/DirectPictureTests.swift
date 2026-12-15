@@ -178,22 +178,22 @@ struct DirectPictureTests {
         defer { controls.close() }
         // Inserting text and finishing a request both leave the button present but disabled
         // until SwiftUI commits the change. Synchronize on the actionable control at each step.
-        func pressWhenReady(_ title: String) async throws {
-            try #require(await eventually {
+        func pressWhenReady(_ title: String, at location: SourceLocation = #_sourceLocation) async throws {
+            try await waitUntil({
                 controls.find(title, control: true)?.isAccessibilityEnabled?() == true
-            }, "Waiting for enabled \(title)")
+            }, sourceLocation: location)
             try await controls.press(title)
         }
         try await controls.write("Full length", in: "Picture direction")
         try await pressWhenReady("Generate with Google")
         try await pressWhenReady("Discard")
-        try await controls.requireText("Generate with Google")
+        try await waitUntil { controls.containsText("Generate with Google") }
         #expect(try ProductionProject.open(at: root).assets.first?.pictures.count == 1)
         for count in 1 ... 3 {
             try await pressWhenReady(count == 1 ? "Generate with Google" : "Generate again with Google")
             #expect(session.production?.assets.first?.pictures.count == count)
             try await pressWhenReady("Keep in Lexie")
-            try #require(await eventually { session.production?.assets.first?.pictures.count == count + 1 })
+            try await waitUntil { session.production?.assets.first?.pictures.count == count + 1 }
         }
         let reopened = try ProductionProject.open(at: root)
         let kept = try #require(reopened.assets.first)

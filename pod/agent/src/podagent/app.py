@@ -74,7 +74,7 @@ from .errors import (
     redact_validation_errors,
 )
 from .events import RUN_ID_RE, summarize_run
-from .gpus import FakeBackend, GpuBackend, InventoryUnavailable, NvidiaSmiBackend
+from .gpus import GpuBackend, InventoryUnavailable, NvidiaSmiBackend
 from .plan import PlanRequest, PlanResponse, plan
 from .progress_telemetry import INTERVAL_S, ProgressReporter
 from .samples import SampleGrid, keep_checkpoint, sample_grid
@@ -130,12 +130,6 @@ class StopRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_s: float = Field(default=30.0, ge=1, le=MAX_STOP_TIMEOUT_S)
-
-
-def make_backend(settings: Settings) -> GpuBackend:
-    if settings.fake_gpus is not None:
-        return FakeBackend(settings.fake_gpus)
-    return NvidiaSmiBackend()
 
 
 def _envelope(error: AgentError) -> JSONResponse:
@@ -300,7 +294,7 @@ def create_app(
     watchdog_options: WatchdogOptions | None = None,
 ) -> FastAPI:
     settings = settings or load_settings()
-    backend = backend or make_backend(settings)
+    backend = backend or NvidiaSmiBackend()
     settings.paths.ensure()
 
     @contextlib.asynccontextmanager
@@ -358,9 +352,6 @@ def create_app(
     def watchdog() -> Watchdog:
         return app.state.watchdog
 
-    def secure_cookie(request: Request) -> bool:
-        return settings.fake_gpus is None or request.url.scheme == "https"
-
     @app.put("/uploads/{name}/{file_name}")
     async def upload(request: Request, name: str, file_name: str) -> dict[str, str | int]:
         try:
@@ -372,7 +363,7 @@ def create_app(
             ) from error
 
     def require_render_image() -> None:
-        if not settings.fake and not CATALOG["comfy"].available(settings.paths):
+        if not CATALOG["comfy"].available(settings.paths):
             raise Unavailable("This image does not include the managed render runtime.")
 
     @app.get("/comfy-output")
@@ -405,17 +396,16 @@ def create_app(
                 ) from error
 
     @app.post(TENSORBOARD_SESSION_PATH)
-    def tensorboard_session(request: Request, response: Response) -> dict[str, Any]:
+    def tensorboard_session(response: Response) -> dict[str, Any]:
         # Bearer only: this path is outside /tensorboard, so a session cannot renew itself.
         session = auth.issue_tensorboard_session()
-        secure = secure_cookie(request)
         response.set_cookie(
             TENSORBOARD_COOKIE,
             session.value,
             max_age=session.max_age_s,
             path=TENSORBOARD_PREFIX,
             httponly=True,
-            secure=secure,
+            secure=True,
             samesite="strict",
         )
         return {
@@ -426,7 +416,7 @@ def create_app(
             "expires_at": datetime.fromtimestamp(session.expires_at, tz=UTC).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
-            "secure": secure,
+            "secure": True,
             "http_only": True,
             "same_site": "strict",
             "url": TENSORBOARD_PREFIX + "/",

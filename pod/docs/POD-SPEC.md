@@ -20,7 +20,7 @@ or matched generation.
 pod/
   agent/        Python package "podagent": FastAPI control agent (port 8800)
   podctl/       Python package "podctl": terminal client over the agent's HTTP API
-  images/       Dockerfiles (base, aitoolkit, ltx, musubi, fake), entrypoint, compose for fake mode
+  images/       Dockerfiles (base, aitoolkit, ltx, musubi), entrypoint
   scripts/      pull_dataset.py, restore_dataset.py, push_lora.py, launch_aitoolkit.py, launch_ltx.py, launch_musubi.py,
                 generate_results.py,
                 model_table.py (reads the model table, 4.4)
@@ -46,7 +46,7 @@ checked on a real pod.
 | Volume | network volume (or pod volume disk) mounted at `/workspace`; survives stop/restart; container disk is wiped | all data, logs and caches live under `/workspace`; the image holds only code and wheels |
 | Env vars | `--env` at creation reach **PID 1** (our entrypoint → the agent); not SSH shells | the agent inherits `PODAGENT_TOKEN`, `HF_TOKEN`; every child service inherits the agent's env minus `PODAGENT_TOKEN` / `VLLM_API_KEY` (2.6), plus per-service additions |
 | "Running" ≠ ready | proxy returns 502 for the first 30–60 s | the app polls `GET /health` with backoff, up to ~10 min |
-| Runtime env (*verify*) | `RUNPOD_POD_ID`, `RUNPOD_PUBLIC_IP`, `RUNPOD_GPU_COUNT`, `RUNPOD_TCP_PORT_22` | reported in `/health` when present; nothing depends on them |
+| Runtime env (*verify*) | `RUNPOD_POD_ID`, `RUNPOD_PUBLIC_IP`, `RUNPOD_GPU_COUNT`, `RUNPOD_TCP_PORT_22` | `RUNPOD_POD_ID` binds watchdog stops to this pod |
 | GPU count | not in the references; the agent reads it from `nvidia-smi` | `/gpus` is the source of truth, not the pod spec |
 
 The app creates pods through RunPod REST v2 `POST /v2/pods`: `image` names
@@ -98,8 +98,7 @@ See [RunPod storage](https://docs.runpod.io/pods/storage/types) and the current
 
 ## 2. Control agent: HTTP API
 
-Base URL on a pod: `https://<pod-id>-8800.proxy.runpod.net`. Locally (fake mode):
-`http://127.0.0.1:8800`.
+Base URL on a pod: `https://<pod-id>-8800.proxy.runpod.net`.
 
 ### 2.1 Authentication
 
@@ -139,7 +138,7 @@ All errors, including FastAPI validation errors, use one envelope:
 | HTTP | `code` | when |
 | --- | --- | --- |
 | 400 | `bad_request` | `/plan` with neither `caption` nor `train`; malformed JSON |
-| 400 | `pod_id_mismatch` | production key-bearing `PUT /watchdog` with missing `RUNPOD_POD_ID` or mismatched `pod_id` |
+| 400 | `pod_id_mismatch` | missing `RUNPOD_POD_ID` for a key-bearing `PUT /watchdog`, or mismatched `pod_id` |
 | 401 | `unauthorized` | missing or wrong bearer |
 | 404 | `not_found` | unknown service name, unknown run id, no log file yet, no such run output file (2.11) |
 | 409 | `already_running` | start of a service that is running |
@@ -164,7 +163,7 @@ All errors, including FastAPI validation errors, use one envelope:
   "status": "ok",
   "version": "0.1.0",
   "workspace": "/workspace",
-  "gpu_backend": "fake",
+  "gpu_backend": "nvidia-smi",
   "gpu_count": 2,
   "runpod": {"pod_id": "abc123xyz", "public_ip": null},
   "time": "2026-10-10T12:00:00Z",
@@ -175,7 +174,7 @@ All errors, including FastAPI validation errors, use one envelope:
 }
 ```
 
-`gpu_backend` is `nvidia-smi` or `fake`. `gpu_count` is `null` while the inventory is
+`gpu_backend` is `nvidia-smi`. `gpu_count` is `null` while the inventory is
 unavailable (section 5): the agent is still healthy. `runpod` fields are copied from `RUNPOD_*` env vars
 when set, else `null`. `watchdog` advertises `/watchdog` support (older images omit it);
 `watchdog_pod_key` is `true` when the agent captured a RunPod-injected `RUNPOD_API_KEY` at startup.
@@ -193,7 +192,7 @@ when set, else `null`. `watchdog` advertises `/watchdog` support (older images o
 
 `in_use_by` is the agent's own bookkeeping (which service holds that index: `running`, `stuck`,
 or survived by its process group, see 2.6), not a reading from the driver. `memory_used_mib` is
-the driver's reading (fake backend: `0`). Every child is polled before the answer, so a service
+the driver's reading. Every child is polled before the answer, so a service
 that exited on its own releases its GPU here without a `/services` call in between. `503
 gpu_inventory_unavailable` when nvidia-smi does not answer (never an empty list for that).
 
@@ -299,7 +298,7 @@ goes to a private runtime file for this uploader and is removed when the service
 The base supplies transfers, publishing, cleanup and TensorBoard. Each trainer image adds its
 own trainer and generator plus SeedVR2; AI Toolkit also adds regularisation generation. The
 `-captioning` variants add vLLM. Missing services refuse a start with `409 unavailable` before
-parameter validation, preparation or spawning. Fake mode reports every simulated service available.
+parameter validation, preparation or spawning.
 
 `group_alive` is set when the direct child has exited (`failed` / `exited` / `stopped`) but its
 process group has not: a trainer whose launch wrapper died, vLLM engine workers after the API
@@ -443,9 +442,8 @@ timeout). Nothing listening on the port → `409 not_running`; any other upstrea
 ```
 
 plus `Set-Cookie: podagent_tensorboard=<value>; HttpOnly; Max-Age=43200; Path=/tensorboard;
-SameSite=strict; Secure`. `Secure` is dropped only in fake mode over plain http (RunPod
-terminates TLS before the agent, so a real pod is always https to the browser). Proxied
-responses never set a cookie. A client puts the cookie into its browser's cookie store (or
+SameSite=strict; Secure`. RunPod terminates TLS before the agent.
+Proxied responses never set a cookie. A client puts the cookie into its browser's cookie store (or
 lets the `Set-Cookie` do it), then navigates to `url`; on a `401` (expired, or the agent
 restarted) it calls the handshake again.
 
@@ -601,7 +599,7 @@ staged files for correction/retry.
 A stage can instead hold images and clips to upscale: `upscale-media` (3.9) moves the whole stage
 into its run directory as `inputs/` when it starts, so the stage name is free again at once.
 Audio files (`.wav`, `.flac`, `.mp3`, `.m4a`, `.ogg`) are also accepted in upload stages for
-`build-reference-asset` (3.10), which likewise moves the stage (`manifest.json`, media, masks,
+`build-reference-asset` (3.10), which likewise moves the stage (`manifest.json`, images, videos,
 audio) into `<run>/inputs/` under the staging lock.
 
 ### 2.15 Watchdog: `GET /watchdog`, `PUT /watchdog`, `DELETE /watchdog`
@@ -658,13 +656,10 @@ return the same `WatchdogStatus` JSON object:
   required when enabled), `hourly_rate_usd` (finite `>= 0`, required when enabled),
   `spent_before_arm_usd` (optional finite `>= 0`), `idle_minutes` (int `1..10080`, default `15`),
   `keep_running_when_idle` (default `false`), `outputs_unsettled` (default `false`), `pod_id`
-  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`; outside
-  fake mode key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
+  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`;
+  key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
   values with `400 pod_id_mismatch` before mutating state), `runpod_api_key` (optional; omitted on a
-  live update preserves the held client key; explicit `null` or `""` clears it), `runpod_stop_url`
-  (optional; in production must be omitted/`null` or exactly
-  `https://api.runpod.io/v2/pods/{pod_id}/action`; fake mode also allows loopback
-  `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...`), `reset_idle` (default `false`;
+  live update preserves the held client key; explicit `null` or `""` clears it), `reset_idle` (default `false`;
   resets accrued `idle_seconds` when `true`).
 - Live updates while armed keep spend monotonic (`max(current_estimated_spent_usd,
   spent_before_arm_usd)`) and preserve accrued `idle_seconds` unless `reset_idle` is `true`.
@@ -734,11 +729,7 @@ class ServiceSpec:
 ```
 
 `paths` is `podagent.settings.Paths` (`workspace`, `datasets`, `runs`, `models`, `logs`,
-`prefix` for `/opt`). In fake mode (section 5) every spec's argv is replaced by
-`[sys.executable, "-m", "podagent.fakeservice", name, "<json params>"]`, a stand-in that logs its
-argv/env, binds the service's port when it has one, and sleeps until SIGTERM (`pull-dataset`,
-`push-lora` and `upscale-media` fakes exit 0 after two seconds; `cleanup-datasets` also finishes). This is how the supervisor, the API and
-`podctl` are tested end-to-end without a GPU or Docker.
+`prefix` for `/opt`).
 
 Secrets: `hf_token` (pull/push/trainers) and `api_key` (vLLM) are optional params; when absent
 the child inherits the agent's `HF_TOKEN` / `PODAGENT_TOKEN`. They are redacted in every
@@ -761,7 +752,7 @@ Params (`VllmParams`):
 | `max_num_seqs` | int 1–1024 | 16 | captioning is latency-bound, not throughput-bound |
 | `served_model_name` | str or null | null | lets the app keep `vllm:<short>` stable |
 | `api_key` | str or null | null | → `VLLM_API_KEY` env; default `PODAGENT_TOKEN` |
-| `extra_args` | list[str] | `[]` | flags and values must pass `VLLM_EXTRA_FLAGS` in `catalog.py`; each flag appears at most once. Paths, binding, auth, remote code and flags already emitted by the builder are excluded. Fake service switches are accepted only in fake mode |
+| `extra_args` | list[str] | `[]` | flags and values must pass `VLLM_EXTRA_FLAGS` in `catalog.py`; each flag appears at most once. Paths, binding, auth, remote code and flags already emitted by the builder are excluded. |
 
 argv: `[/opt/venvs/vllm/bin/vllm, serve, <model>, --host, 0.0.0.0, --port, <port>, --max-model-len, …,
 --gpu-memory-utilization, …, --dtype, …, --max-num-seqs, …, --download-dir, /workspace/models/hf-cache,
@@ -1035,26 +1026,24 @@ no `/opt/venvs/seedvr2`; the agent then reports the service unavailable and refu
 
 ### 3.10 `build-reference-asset` — GPUs 1
 
-Encodes staged images, videos, optional masks, and optional audio clips with the pinned MiniMax H3
+Encodes staged images, videos and optional audio clips with the pinned MiniMax H3
 VAEs (`Comfy-Org/MiniMax-H3@e5eb578a89295337b8ff433a035929ce0279e0b6`) into ComfyUI-compatible
 `bexplains.refpack` v1 files (`output/refpack/<slug>.safetensors`, optional
-`output/refpack/<slug>-audio.safetensors`) and/or a v5 `ComfyUI-MiniMaxH3Mod` bundle
-(`output/refmod/<slug>.safetensors`), plus `output/receipt.json` and `output/preview.png`.
+`output/refpack/<slug>-audio.safetensors`), plus `output/receipt.json` and `output/preview.png`.
 A fixed service: no port, one GPU, the `aitoolkit` interpreter, `trainer.log` in its own run
 directory. Typed `ReferenceAssetParams` (extra fields forbidden):
 
 | field | default | meaning |
 | --- | --- | --- |
 | `run_id` | — | a new run ID; an existing directory is refused |
-| `upload` | — | the stage name holding `manifest.json` and every source/mask file it names |
+| `upload` | — | the stage name holding `manifest.json` and every source file it names |
 | `hf_token` | `null` | optional Hub token passed via `HF_TOKEN` only; stripped from `reference-asset.json` |
 
 argv is `[/opt/venvs/aitoolkit/bin/python, /opt/pod/scripts/build_reference_asset.py, --run,
 /workspace/runs/<id>]`. `prepare()` validates `manifest.json` and staged files under the staging
 lock, creates the run directory, renames the stage to `inputs/`, and writes `reference-asset.json`.
 If the watchdog blocks spawn after `prepare()`, the supervisor moves `inputs/` back to the upload
-stage. Exit 0 = artifacts and `receipt.json` written; 2 = invalid manifest/inputs or token budget
-exceeded; 1 = runtime failure.
+stage. Exit 0 = artifacts and `receipt.json` written; 2 = invalid manifest or inputs. Exit 1 signals a runtime failure.
 
 ## 4. Run config and the launch wrappers
 
@@ -1591,7 +1580,7 @@ class GpuInfo(BaseModel):
 
 
 class GpuBackend(Protocol):
-    kind: str  # "nvidia-smi" | "fake"
+    kind: str
 
     def list_gpus(self) -> list[GpuInfo]: ...
 ```
@@ -1606,13 +1595,9 @@ class GpuBackend(Protocol):
   answers with `gpu_count: null`. nvidia-smi can stall past its timeout while a driver is busy
   loading a 32B model, and that must never read as "this pod has no GPU".
   The parser is a pure function `parse_nvidia_smi(text) -> list[GpuInfo]`, tested on fixtures.
-- `FakeBackend(n)`: `n` entries, `name="FAKE GPU"`, 81920 MiB total, 0 used,
-  `uuid="GPU-FAKE-<i>"`.
-- Selection (`podagent.settings`): `PODAGENT_FAKE_GPUS` set (any integer ≥ 0) → fake, and
-  **fake mode** for the catalog (section 3); unset → nvidia-smi. The inventory is read on every
-  `/gpus` and `/plan` call (cheap; nvidia-smi is fast), not cached.
+- The agent reads the inventory on every `/gpus` and `/plan` call.
 
-## 6. Images, entrypoint, compose, volume
+## 6. Images, entrypoint, volume
 
 ### 6.1 Layering
 
@@ -1620,8 +1605,8 @@ class GpuBackend(Protocol):
 images/Dockerfile.base       nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
                              + python3.12, uv
                              + /opt/seedvr2, /opt/venvs/seedvr2 : SeedVR2 command line (pinned), its torch
-                             + /opt/venvs/agent   : podagent, concept-captioner (from this repo), tensorboard,
-                                                    huggingface_hub, datasets, Pillow
+                             + /opt/venvs/agent   : podagent[pod] (from this repo), tensorboard,
+                                                    huggingface_hub, datasets, Pillow, safetensors
                              + /opt/pod/scripts/*, /opt/pod/entrypoint.sh
                              EXPOSE 8800; ENTRYPOINT /opt/pod/entrypoint.sh
 images/Dockerfile.aitoolkit  FROM base; git clone ostris/ai-toolkit @ pinned commit → /opt/ai-toolkit;
@@ -1640,7 +1625,6 @@ images/Dockerfile.production H3 production candidate; production.hcl composes th
                              agent base, AI Toolkit and captioning Dockerfiles. One agent watchdog;
                              ComfyUI at 8188 on demand. Persistent models, inputs and outputs under
                              /workspace. See images/README.md for pins, mounts and GPU acceptance.
-images/Dockerfile.fake       python:3.12-slim + podagent only; for compose (no CUDA, no trainers)
 ```
 
 Separate venvs per workload so vLLM's and each trainer's torch pins never collide; the agent's
@@ -1671,14 +1655,14 @@ off, no secrets at build time, `HF_HOME` not baked (it points into `/workspace` 
 No key means no SSH daemon. There is no Jupyter or GPU service autostart. The agent refuses to start without
 `PODAGENT_TOKEN`, so a pod created without the env var exits immediately, visibly.
 
-`tini` (apt package, on the fake image too) is PID 1 and a subreaper (`-s`); the agent is its
+`tini` (apt package) is PID 1 and a subreaper (`-s`); the agent is its
 primary child, alongside the optional daemonised SSH process. The supervisor's GPU bookkeeping follows process groups and probes them with
 `killpg(pgid, 0)`, which stays true while any member exists, zombies included: the orphans a
 crashed launch wrapper or vLLM API server leaves behind must be reaped by init, or their GPUs
 would stay booked until the container restarts. The agent does not reap with `waitpid(-1)`
 itself (that would make `Popen` lose its children's exit codes). `tini` forwards SIGTERM.
 
-Every production image and the fake image include OpenSSH and `rsync`. Host keys are removed
+Every production image includes OpenSSH and `rsync`. Host keys are removed
 at image build time and generated for each container on boot. The app always requests `22/tcp`
 alongside `8800/http` and `8000/http`. Settings → Advanced → SSH public key is optional and
 stored as public text in this Mac's preferences; a configured key is sent as `PUBLIC_KEY` for
@@ -1692,17 +1676,6 @@ rsync -av -e 'ssh -p MAPPED_PORT -i ~/.ssh/id_ed25519' root@POD_IP:/workspace/ru
 This uses RunPod's [full SSH connection](https://docs.runpod.io/pods/configuration/use-ssh#full-ssh-via-public-ip-with-key-authentication),
 which supports file transfers. The basic `ssh.runpod.io` terminal proxy does not provide the
 full SSH transport needed for `rsync`.
-
-### 6.3 Compose (`images/compose.fake.yaml`)
-
-One service `agent`: build `Dockerfile.fake` with context `..` (so it can install `agent/`),
-`PODAGENT_FAKE_GPUS=2`, `PODAGENT_FAKE_HOST=0.0.0.0`, `PODAGENT_TOKEN=${PODAGENT_TOKEN:?set
-PODAGENT_TOKEN}`, `PODAGENT_WORKSPACE=/workspace`, bind mount `./workspace:/workspace`, ports
-`8800:8800`, `8000:8000` (the same two the app exposes on a real pod). `podctl
---url http://127.0.0.1:8800` then drives the fake services, and the fake vLLM's `/v1/models` on
-`http://127.0.0.1:8000` is reachable from the host because
-`PODAGENT_FAKE_HOST` moves the responders off the container's loopback. The same thing without Docker:
-`PODAGENT_FAKE_GPUS=2 PODAGENT_TOKEN=… PODAGENT_WORKSPACE=/tmp/ws python -m podagent`.
 
 ### 6.4 Volume layout (`/workspace`)
 
@@ -1796,7 +1769,7 @@ unverifiable destination leaves the files on disk. The script uploads in one
 logs under `logs/` (`trainer.log` as `logs/trainer.log` and every file under `tensorboard/` as
 `logs/tensorboard/...`, read into memory first because the launcher's own push still appends to
 `trainer.log`), and a generated `README.md` model card (base model, triggers, steps, rank, profile, dataset name, the
-`concept-captioner` version). When the base model's row in the model table (4.4) has
+installed `podagent` version). When the base model's row in the model table (4.4) has
 `license.show_notice`, the card also carries the licence (front matter and a closing `## Licence`
 section). Prints the repo URL. Exit 1 when no `.safetensors` is found.
 
@@ -1844,8 +1817,7 @@ one result, 2 bad input, 1 every input failed.
 under `python -I`); defers `torch`, `safetensors`, `Pillow`, and `/opt/ai-toolkit` MiniMax H3 VAE
 imports to execution. Fetches only the needed pinned VAE file(s) via `h3_recipe.download_vaes` into
 `/workspace/models/h3-bf16-quality/` (reusing cached files), encodes deterministic posterior means
-(`sample=False, fp16_round=False`), applies RefMod-only latent-space masking (`1.0=keep`,
-`0.0=suppress`, zero inversion), and writes all outputs atomically.
+(`sample=False, fp16_round=False`) and writes all outputs atomically.
 
 ## 8. `podctl`
 
@@ -1879,7 +1851,7 @@ Dependencies: `httpx` only. Tests use `httpx.MockTransport` (no network, no agen
 
 - `agent/tests/`: pydantic param models and argv builders (pure); `parse_nvidia_smi` on fixture
   text; `plan()` for GPU counts 0, 1, 2, 4 × {caption, train, both}; supervisor with
-  `FakeBackend(2)` and fake mode (real subprocesses of `podagent.fakeservice`): start, status,
+  injected inventory and subprocesses of `agent/tests/fakeservice.py`: start, status,
   logs, stop, double-booking refusal, exit-code capture, orphaned process groups (the fake's
   `orphan` switch leaves a grandchild behind), the `stuck` path and the one-deadline shutdown
   (SIGKILL swallowed by a monkeypatch), the child environment (secrets dropped,

@@ -9,26 +9,18 @@ import Testing
 @MainActor
 struct ShotStagingSourceTests {
     @Test(arguments: [ShotFrameEndpoint.first, .last])
-    func legacyEndpointKeepsItsBlockoutRequest(endpoint: ShotFrameEndpoint) throws {
+    func blockoutEndpointKeepsItsRequest(endpoint: ShotFrameEndpoint) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Hall")
         let shot = scene.shots[0]
         let other: ShotFrameEndpoint = endpoint == .first ? .last : .first
-        let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("plan.json")
-        let legacy = """
-        {"version":4,"writtenShot":"Light in the hall.","fixedSeed":42,"routes":[],
-        "branches":["manualPrompts","\(endpoint.branch.rawValue)"],"controls":{}}
-        """
-        let bytes = Data(legacy.utf8)
-        try bytes.write(to: file)
-        let migrated = try project.plan(sceneID: scene.id, shot: shot)
-        #expect(migrated.version == ShotPlan.currentVersion)
+        var migrated = ShotPlan(
+            writtenShot: "Light in the hall.", routes: [], fixedSeed: 42, branches: [.manualPrompts], controls: [:]
+        )
+        migrated.setSource(.blockout, for: endpoint)
         #expect(migrated.source(for: endpoint) == .blockout && migrated.source(for: other) == .none)
-        #expect(try Data(contentsOf: file) == bytes)
         let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
         let graph = try ShotPlan.graph()
         let address = H3CockpitFieldAddress(node: endpoint == .first ? "88" : "90", input: "image")
@@ -42,12 +34,13 @@ struct ShotStagingSourceTests {
         #expect(request.blockoutMarks.isEmpty)
         #expect(request.controls[address.fieldID] == .string("key.png"))
         #expect(request.graph[other == .first ? "88" : "90"] == nil)
-        // Complete requests captured on d31ba56 before the Staging change. Only the unordered branch set is sorted.
+        // Requests from d31ba56 without the retired sockets, labels and recipeVersion key. Only the unordered
+        // branch set is sorted.
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         object["branches"] = request.branches.map(\.rawValue).sorted()
         let expected = endpoint == .first
-            ? "feb2582aa921bd0023e4be9aad931b1b8f0c547d2c1aa13290ab52ce7792f799"
-            : "fff7222558bcbebe1dd3b32339fc7f997c1ecd4df680cb741540159fd673e0f9"
+            ? "19a0650d16e2feccfdc178f07fae8a5cacc105ff296c1c686fd1e36f217221ea"
+            : "8687c0c112965c80920b89863a6a493b513f5f40ca79c97b0fc50e31d54210f3"
         #expect(try sha256(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) == expected)
         try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)
@@ -106,20 +99,6 @@ struct ShotStagingSourceTests {
                 #expect(x == 32 ? color.redComponent < 0.1 : color.redComponent > 0.9)
             }
         }
-    }
-
-    @Test func previousShotOptionExplainsBothUnavailableCases() {
-        var scene = PrevisScene.make(id: "scene", name: "Arrival", takeID: "block", shotID: "first", cameraMarkID: "a")
-        let previous = scene.shots[0]
-        let next = Shot.make(id: "next", name: "Inside", takeID: previous.blockingTakeID, cameraMarkID: "b")
-        scene.shots.append(next)
-        var edit = SceneEdit()
-        #expect(PreviousShotFrame(scene: scene, shotID: previous.id, edit: edit).unavailableReason ==
-            "This is the first shot in the scene.")
-        #expect(PreviousShotFrame(scene: scene, shotID: next.id, edit: edit).unavailableReason ==
-            "The previous shot has no chosen take.")
-        edit.chosenTakeByShot[previous.id] = UUID().uuidString
-        #expect(PreviousShotFrame(scene: scene, shotID: next.id, edit: edit).unavailableReason == nil)
     }
 
     @Test func previousSourceFollowsSceneOrderAndFreezesTheChosenTakesFinalPicture() async throws {

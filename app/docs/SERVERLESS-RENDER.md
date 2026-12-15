@@ -253,10 +253,25 @@ The image contains the renderer and worker only. Each job starts a local Comfy
 process with isolated input, model links, user data and output, then releases it
 before streaming. A missing snapshot fails the job before Comfy starts.
 
+## Matching workers for the RefPack-only graph
+
+The 15 December workers use source `b39840a2f7`. Both serverless routes use
+`ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit`. The exact tag and
+digest for takes live in [ServerlessRenderRoute.swift](../Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift).
+The [RefPack build pin](../Sources/ConceptStudio/GPU/RunPodServerless.swift)
+selects the companion encoder. A take using RefPacks needs the matching
+renderer even when the encoder reuses all existing files.
+
+The companion dedicated agent image is
+`ghcr.io/rationallyprime/concept-captioner-pod-aitoolkit:second-call-20261215-b39840a2f7-captioning@sha256:27b1c18d2c82b4b6f649f4109c8ed469a6e95b17f6a546237fa38574e6d1d552`.
+Dedicated rentals still use their configured templates. When installing the
+render nodes separately, ship `/opt/render/fixed-graph.json` from the same
+commit. H3Forge reads it when registering the nodes.
+
 ## Refining a take on a different worker
 
-The app pins `render-serverless-20261213-c0e8a6b2` by digest. On 13 December
-the Paper Ferry graph ran with retention enabled. The original worker scaled
+On 13 December the Paper Ferry graph ran with retention enabled on
+`render-serverless-20261213-c0e8a6b2`. The original worker scaled
 to zero before a different worker received the refinement request.
 
 | FL2VA job | Queue | Execution | Picture |

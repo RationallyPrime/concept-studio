@@ -244,24 +244,28 @@ def test_feta_rounds_the_product_once(device):
 @pytest.mark.parametrize(
     "node_name, schedule_attr", [("H3ForgeAttention", "feta_window"), ("H3ForgeNAG", "window")]
 )
-def test_legacy_strict_slot_is_hidden_and_optional(monkeypatch, node_name, schedule_attr):
+def test_attention_and_nag_honor_schedule(monkeypatch, node_name, schedule_attr):
     nodes = _import_nodes(monkeypatch)
     node = getattr(nodes, node_name)()
-    inputs = node.INPUT_TYPES()
-    assert "strict" not in inputs["required"]
-    assert list(inputs["optional"])[:3] == ["strict", "start_percent", "end_percent"]
-    assert inputs["optional"]["strict"][1]["hidden"]
     model = FakePatcher()
     model.model = SimpleNamespace(diffusion_model=type("MiniMaxH3Model", (), {"blocks": []})())
     model.get_model_object = lambda name: SimpleNamespace(percent_to_sigma=lambda p: 1 - p)
-    args = {name: spec[1]["default"] for name, spec in inputs["required"].items() if len(spec) > 1}
-    if "negative" in inputs.get("optional", {}):
-        args["negative"] = [[torch.ones(1, 3, 16), {}]]
-    for legacy in ({}, {"strict": False}, {"strict": True}):
-        (patched,) = node.patch(model, **args, **legacy, start_percent=0.25, end_percent=0.75)
-        opts = patched.model_options["transformer_options"]
-        config = opts[nodes.POLICY_KEY if node_name == "H3ForgeAttention" else nodes.NAG_KEY]
-        assert getattr(config, schedule_attr) == (0.25, 0.75)
+    if node_name == "H3ForgeAttention":
+        import json
+        from pathlib import Path
+
+        graph = (
+            Path(__file__).parents[5]
+            / "app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json"
+        )
+        args = json.loads(graph.read_text())["optional"]["52"]["inputs"]
+        args = {name: args[name] for name in node.INPUT_TYPES()["required"] if name != "model"}
+    else:
+        args = {"negative": [[torch.ones(1, 3, 16), {}]]}
+    (patched,) = node.patch(model, **args, start_percent=0.25, end_percent=0.75)
+    opts = patched.model_options["transformer_options"]
+    config = opts[nodes.POLICY_KEY if node_name == "H3ForgeAttention" else nodes.NAG_KEY]
+    assert getattr(config, schedule_attr) == (0.25, 0.75)
 
 
 def test_negative_cache_allocations_leave_the_block_recorder(monkeypatch):
@@ -533,7 +537,7 @@ def test_legacy_sol_keeps_exact_prefix_and_rejects_full_dense_fallback(monkeypat
     m = add_sol(model) if sol_first else model
     (m,) = nodes.H3ForgeFETA().patch(m, 4, 1.3, 0, 0)
     (m,) = nodes.H3ForgeNAG().patch(
-        m, [[torch.zeros(1, 4, 16), {}]], "lite", 3, 2.5, 0.15, 0.7, 0, 0, 1, 0, True
+        m, [[torch.zeros(1, 4, 16), {}]], "lite", 3, 2.5, 0.15, 0.7, 0, 0, 1, 0
     )
     if not sol_first:
         m = add_sol(m)
@@ -636,7 +640,7 @@ def test_native_sol_wiring_schedules_modalities_and_bootstrap(
         m = sparse(model) if sol_first else model
         if use_nag:
             (m,) = nodes.H3ForgeNAG().patch(
-                m, [[negative[None], {}]], mode, 3, 1.1, 0.15, 0.7, 0, 0, 1, 0, True
+                m, [[negative[None], {}]], mode, 3, 1.1, 0.15, 0.7, 0, 0, 1, 0
             )
         if use_feta:
             (m,) = nodes.H3ForgeFETA().patch(m, 4, 1.3, 0, 0)
@@ -723,19 +727,11 @@ def test_feta_weight_per_frame_scales_with_window_length():
 
 
 def test_feta_weight_accepts_large_fixed_values():
-    from h3forge.nodes import H3ForgeFETA
+    from h3forge.nodes import H3ForgeGuidance
 
-    assert H3ForgeFETA.INPUT_TYPES()["required"]["feta_weight"][1]["max"] >= 128
+    assert H3ForgeGuidance.INPUT_TYPES()["required"]["feta_weight"][1]["max"] >= 128
     policy = AttentionPolicy(feta_enabled=True, feta_strength=42)
     samples = torch.zeros(1, 1, 85, 1, 8)
     torch.testing.assert_close(
         att.sampled_feta_raw_gain(policy, samples, samples), torch.tensor(1 + 42 / 85)
     )
-
-
-def test_per_frame_input_only_on_feta_capable_nodes():
-    from h3forge.nodes import H3ForgeAttention, H3ForgeFETA, H3ForgeNAG
-
-    for node in (H3ForgeAttention, H3ForgeFETA):
-        assert "feta_weight_per_frame" in node.INPUT_TYPES()["optional"]
-    assert "feta_weight_per_frame" not in H3ForgeNAG.INPUT_TYPES().get("optional", {})

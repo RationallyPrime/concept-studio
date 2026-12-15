@@ -10,13 +10,14 @@ struct CockpitRentalProtectionTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let now = Mutex(Date())
-        let rental = CockpitPodRentalTests.model(preferences, wire: CockpitRentalWire(), clock: { now.withLock { $0 } })
+        let wire = CockpitRentalWire()
+        let rental = CockpitPodRentalTests.model(preferences, wire: wire, clock: { now.withLock { $0 } })
+        let session = makeTestSession(preferences: preferences)
+        session.cockpitPodRental = rental
         await rental.refreshOffers()
         let offer = try #require(rental.inventory?.offers.first)
         await rental.rent(rental.quote(offer))
         let podID = try #require(rental.receipt?.id)
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
-        session.cockpitPodRental = rental
         var job = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/fixture"), state: .running)
         job.podID = podID
         job.ceiling = 0.1
@@ -24,6 +25,7 @@ struct CockpitRentalProtectionTests {
         session.compute.jobs.restore([job])
         now.withLock { $0.addTimeInterval(600) }
         await rental.refresh()
+        #expect(await wire.requests.contains { $0.httpMethod == "POST" && $0.url?.path == "/v2/pods/\(podID)/action" })
         #expect(rental.receipt?.stopped == true)
         #expect(rental.problem?.contains("spending cap") == true)
     }
@@ -173,7 +175,7 @@ struct CockpitRentalProtectionTests {
     @Test func closeSeesAnApprovedResumeBeforeItsProviderStatusCheckReturns() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs)
+        let session = makeTestSession(preferences: prefs)
         let wire = CockpitRentalWire()
         let rental = CockpitPodRentalTests.model(prefs, wire: wire)
         session.cockpitPodRental = rental
@@ -200,7 +202,7 @@ struct CockpitRentalProtectionTests {
     @Test func projectCloseOffersCancelKeepAndVerifiedStop() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs)
+        let session = makeTestSession(preferences: prefs)
         let model = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
         session.cockpitPodRental = model
         await model.refreshOffers()

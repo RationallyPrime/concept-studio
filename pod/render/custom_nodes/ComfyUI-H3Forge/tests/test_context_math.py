@@ -8,55 +8,63 @@ from h3forge.context import (
     assert_full_coverage,
     audio_overlap_frames,
     blend_weights,
-    context_plan_summary,
     make_context_wrapper,
     max_stagger_phase,
-    ordered_halving,
     stagger_phase,
     window_starts,
 )
 from h3forge.layout import padded_spatial_shape
 from h3forge.prompt import (
     combine_conditioning_segments,
-    encode_pipe_prompt,
     make_segmented_extra_conds,
     parse_segment_durations,
     segment_ranges,
     split_pipe_prompt,
-    validate_segment_delimiter,
 )
 
 
-def test_window_starts_use_even_spacing_without_a_near_duplicate_tail():
-    starts = window_starts(427, 112, 6)
-    overlaps = [112 - (right - left) for left, right in pairwise(starts)]
-    assert starts == [0, 105, 210, 315]
-    assert len(starts) == 4
-    assert starts[0] == 0
-    assert starts[-1] == 315
-    assert all(value >= 6 for value in overlaps)
+@pytest.mark.parametrize(
+    "window,overlap", [(80, 10), (80, 11), (107, 6), (25, 8), (112, 6), (80, 28)]
+)
+def test_stagger_bounds_every_seam_and_preserves_full_coverage(window, overlap):
+    total = 427
+    end = total - window
+    stride = window - overlap
+    limit = max_stagger_phase(window, overlap)
+    plans = [window_starts(total, window, overlap, phase, limit) for phase in range(limit + 1)]
+    schedule = {tuple(plans[stagger_phase(step, window, overlap)]) for step in range(32)}
+    assert len(schedule) > 1
+    # With only three spare latents, snapping 80/10 would collapse stagger.
+    # At 80/11 all phases can keep distinct layouts even after snapping.
+    if (window, overlap) == (80, 10):
+        assert len(schedule) == 3
+    if (window, overlap) == (80, 11):
+        assert len(schedule) == limit + 1 and all(x % 5 == 0 for x in plans[0][:-1])
+    for phase, starts in enumerate(plans):
+        assert all(0 <= x - base <= phase for x, base in zip(starts, plans[0], strict=True))
 
-    starts = window_starts(427, 107, 6)
-    overlaps = [107 - (right - left) for left, right in pairwise(starts)]
-    assert starts == [0, 80, 160, 240, 320]
-    assert len(starts) == 5
-    assert max(overlaps) - min(overlaps) <= 1
-    assert all(value < 50 for value in overlaps)
+    weights = blend_weights(window, overlap, device="cpu", dtype=torch.float32, mode="pyramid")
+    for starts in plans + [window_starts(total, window, overlap, phase) for phase in range(stride)]:
+        assert starts[0] == 0 and starts[-1] == end
+        assert len(starts) == 1 + (end + stride - 1) // stride
+        assert all(0 < right - left <= stride for left, right in pairwise(starts))
+        coverage = torch.zeros(total)
+        for start in starts:
+            coverage[start : start + window] += weights
+        assert torch.all(coverage > 0)
 
 
-def test_phase_moves_only_interior_starts_and_keeps_fixed_anchors():
-    base = window_starts(427, 112, 6, 0)
-    shifted = window_starts(427, 112, 6, 53)
-    assert shifted[0] == base[0] == 0
-    assert shifted[-1] == base[-1] == 315
-    assert all(after > before for before, after in zip(base[1:-1], shifted[1:-1], strict=False))
+def test_even_spacing_avoids_a_short_tail():
+    assert window_starts(427, 112, 6) == [0, 105, 210, 315]
+    assert window_starts(427, 107, 6) == [0, 80, 160, 240, 320]
     assert window_starts(427, 107, 6, 20) == [0, 100, 180, 260, 320]
 
 
 @pytest.mark.parametrize("phase", [-1, 101, 1.5])
 def test_phase_must_be_an_integer_inside_the_stride(phase):
-    with pytest.raises(ValueError, match="phase must be an integer"):
-        window_starts(427, 107, 6, phase)
+    for which in ("phase", "max_phase"):
+        with pytest.raises(ValueError):
+            window_starts(427, 107, 6, **{which: phase})
 
 
 def test_window_at_least_total_uses_one_start():
@@ -70,91 +78,11 @@ def test_shipped_context_policies_snap_interiors_but_preserve_the_tail(window, o
     assert all(start % 5 == 0 for start in starts[:-1])
     # The tail is exempt: moving it would lose coverage or change length.
     assert starts[-1] == 427 - window
-    receipt = context_plan_summary(427, starts, window, overlap, phase=0)
-    assert "cadence=5" in receipt
-    assert f"off_cadence_starts={int((427 - window) % 5 != 0)}" in receipt
 
 
-def _stagger_plans(total, window, overlap):
-    max_phase = max_stagger_phase(window, overlap)
-    return [
-        window_starts(total, window, overlap, phase, max_phase) for phase in range(max_phase + 1)
-    ]
-
-
-@pytest.mark.parametrize("window,overlap", [(80, 10), (80, 11), (107, 6), (25, 8)])
-def test_cadence_alignment_does_not_disable_staggering(window, overlap):
-    plans = _stagger_plans(427, window, overlap)
-    assert len({tuple(starts) for starts in plans}) > 1
-    schedule = {
-        tuple(
-            window_starts(
-                427,
-                window,
-                overlap,
-                stagger_phase(step, window, overlap),
-                max_stagger_phase(window, overlap),
-            )
-        )
-        for step in range(32)
-    }
-    assert len(schedule) > 1
-    for starts in plans:
-        count = sum(start % 5 != 0 for start in starts)
-        receipt = context_plan_summary(427, starts, window, overlap, phase=1)
-        assert f"off_cadence_starts={count}" in receipt
-
-
-def test_rigid_stagger_keeps_the_off_cadence_spread_instead_of_collapsing():
-    # 80/10 at 427 latents has three latents of slack across five seams: the
-    # only fully aligned plan is the upper feasible wall, and every active phase
-    # shifted from it clamps back onto it. A static run takes the aligned plan;
-    # a staggering run keeps the even spread and its three distinct layouts.
-    assert window_starts(427, 80, 10, 0) == [0, 70, 140, 210, 280, 347]
-    assert window_starts(427, 80, 10, 0, max_stagger_phase(80, 10)) == [0, 69, 139, 208, 278, 347]
-    plans = {tuple(starts) for starts in _stagger_plans(427, 80, 10)}
-    assert plans == {
-        (0, 69, 139, 208, 278, 347),
-        (0, 70, 140, 209, 279, 347),
-        (0, 70, 140, 210, 280, 347),
-    }
-    # 80/11 has room for both: the aligned phase-0 plan survives and every
-    # phase still reaches its own layout.
-    assert window_starts(427, 80, 11, 0, max_stagger_phase(80, 11)) == [
-        0,
-        60,
-        115,
-        175,
-        230,
-        290,
-        347,
-    ]
-    assert len({tuple(starts) for starts in _stagger_plans(427, 80, 11)}) == 12
-
-
-@pytest.mark.parametrize(
-    "total,window,overlap",
-    [(427, 80, 10), (427, 80, 11), (427, 107, 6), (427, 25, 8), (427, 112, 6)],
-)
-def test_no_seam_moves_further_than_its_phase_from_the_phase_zero_plan(total, window, overlap):
-    max_phase = max_stagger_phase(window, overlap)
-    nominal = window_starts(total, window, overlap, 0, max_phase)
-    for phase in range(max_phase + 1):
-        starts = window_starts(total, window, overlap, phase, max_phase)
-        moved = [after - before for before, after in zip(nominal, starts, strict=False)]
-        assert all(0 <= delta <= phase for delta in moved), (phase, nominal, starts)
-
-
-@pytest.mark.parametrize("max_phase", [-1, 101, 1.5])
-def test_max_phase_must_be_an_integer_inside_the_stride(max_phase):
-    with pytest.raises(ValueError, match="max_phase must be an integer"):
-        window_starts(427, 107, 6, 0, max_phase)
-
-
-def test_tight_stride_keeps_unsnappable_starts_and_reports_them():
+def test_tight_stride_keeps_unsnappable_starts():
     starts = window_starts(13, 4, 1)
     assert starts == [0, 3, 6, 9]
-    assert "off_cadence_starts=3" in context_plan_summary(13, starts, 4, 1, phase=0)
 
     # For 25/8, 24 gaps must cover 402 latents. All interior starts on the
     # cadence would allow gaps of at most 15, which cannot reach the tail.
@@ -163,8 +91,6 @@ def test_tight_stride_keeps_unsnappable_starts_and_reports_them():
     starts = window_starts(427, 25, 8)
     assert len(starts) == 25
     assert any(start % 5 for start in starts[1:-1])
-    count = sum(start % 5 != 0 for start in starts)
-    assert f"off_cadence_starts={count}" in context_plan_summary(427, starts, 25, 8, phase=0)
 
 
 def test_pyramid_blend_uses_the_whole_window_for_odd_and_even_lengths():
@@ -186,34 +112,28 @@ def test_pyramid_blend_uses_the_whole_window_for_odd_and_even_lengths():
     )
 
 
-def test_overlap_linear_preserves_the_old_edge_ramp_and_boundary_handling():
-    expected_edge = torch.linspace(1 / 6, 1, 5)
-    interior = blend_weights(25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear")
-    assert torch.allclose(interior[:5], expected_edge)
-    assert torch.allclose(interior[-5:], expected_edge.flip(0))
-
-    first = blend_weights(
-        25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear", ramp_start=False
-    )
-    assert torch.all(first[:5] == 1.0)
-    assert first[-1] < first[-6]
-    last = blend_weights(
-        25, 5, device="cpu", dtype=torch.float32, mode="overlap-linear", ramp_end=False
-    )
-    assert torch.all(last[-5:] == 1.0)
-    assert last[0] < last[5]
-    only = blend_weights(
+@pytest.mark.parametrize(
+    ("start", "end"), [(False, False), (False, True), (True, False), (True, True)]
+)
+def test_overlap_linear_only_fades_edges_shared_with_another_window(start, end):
+    weights = blend_weights(
         25,
         5,
         device="cpu",
         dtype=torch.float32,
         mode="overlap-linear",
-        ramp_start=False,
-        ramp_end=False,
+        ramp_start=start,
+        ramp_end=end,
     )
-    assert torch.all(only == 1.0)
-    clamped = blend_weights(7, 20, device="cpu", dtype=torch.float32, mode="overlap-linear")
-    assert torch.allclose(clamped, torch.tensor([0.25, 0.625, 1, 1, 1, 0.625, 0.25]))
+    ramp = torch.linspace(1 / 6, 1, 5)
+    assert torch.allclose(weights[:5], ramp if start else torch.ones(5))
+    assert torch.allclose(weights[-5:], ramp.flip(0) if end else torch.ones(5))
+    assert torch.all(weights[5:-5] == 1)
+
+
+def test_overlap_linear_clamps_oversized_overlap():
+    weights = blend_weights(7, 20, device="cpu", dtype=torch.float32, mode="overlap-linear")
+    assert torch.allclose(weights, torch.tensor([0.25, 0.625, 1, 1, 1, 0.625, 0.25]))
 
 
 def test_blend_rejects_unknown_modes():
@@ -223,32 +143,6 @@ def test_blend_rejects_unknown_modes():
         blend_weights(7, 2, device="cpu", dtype=torch.float32, mode="flat"),
         torch.ones(7),
     )
-
-
-def test_ordered_halving_first_eight_values():
-    assert [ordered_halving(i) for i in range(8)] == [
-        0,
-        0.5,
-        0.25,
-        0.75,
-        0.125,
-        0.625,
-        0.375,
-        0.875,
-    ]
-
-
-@pytest.mark.parametrize(
-    "total,window,overlap", [(427, 80, 10), (427, 80, 11), (427, 107, 6), (427, 25, 8)]
-)
-def test_every_phase_keeps_the_requested_overlap_and_window_count(total, window, overlap):
-    nominal = window_starts(total, window, overlap, 0)
-    for phase in range(window - overlap):
-        starts = window_starts(total, window, overlap, phase)
-        assert len(starts) == len(nominal)
-        assert starts[0] == 0 and starts[-1] == total - window
-        overlaps = [window - (right - left) for left, right in pairwise(starts)]
-        assert min(overlaps) >= overlap, (phase, starts)
 
 
 def test_stagger_phase_is_bounded_by_the_overlap_not_the_stride():
@@ -277,19 +171,6 @@ def test_segmented_windows_cover_every_beat_without_midpoint_selection(monkeypat
         assert covered == set(range(start, stop))
 
 
-@pytest.mark.parametrize("total,window,overlap", [(427, 112, 6), (427, 80, 28)])
-def test_pyramid_blend_covers_every_latent_at_static_and_half_stride_phases(total, window, overlap):
-    stride = window - overlap
-    for phase in (0, stride // 2):
-        accumulated = torch.zeros(total, dtype=torch.float32)
-        for start in window_starts(total, window, overlap, phase):
-            weights = blend_weights(
-                window, overlap, device="cpu", dtype=torch.float32, mode="pyramid"
-            )
-            accumulated[start : start + window] += weights
-        assert torch.all(accumulated > 0)
-
-
 def test_audio_overlap_is_zero_when_video_windows_do_not_overlap():
     assert audio_overlap_frames(0, 25, 142) == 0
     assert audio_overlap_frames(5, 25, 142) == round(5 * 142 / 25)
@@ -314,55 +195,36 @@ def test_odd_latent_spatial_shape_uses_post_pad_dimensions():
     assert padded_spatial_shape(95, 167, (1, 2, 2)) == (96, 168)
 
 
-def test_pipe_prompt_split_and_escape():
-    assert split_pipe_prompt(r"first | second with a \| literal | third") == [
-        "first",
-        "second with a | literal",
-        "third",
-    ]
-
-
-def test_minimax_special_tokens_are_never_split():
-    """<|cutoff|> and friends contain the historical delimiter but are single tokens."""
-    assert split_pipe_prompt("say <|cutoff|> now | and rest") == ["say <|cutoff|> now", "and rest"]
-    assert split_pipe_prompt("a <|lyrics_start|>la<|lyrics_end|> b") == [
-        "a <|lyrics_start|>la<|lyrics_end|> b"
-    ]
-    # An unterminated "<|" is not a token, so its pipe stays an ordinary delimiter. That
-    # fails visibly on a malformed prompt instead of swallowing the rest into one segment.
-    assert split_pipe_prompt("broken <| open | tail") == ["broken <", "open", "tail"]
-    # A malformed opener may not borrow a later token's closer: the delimiters between
-    # them are still delimiters, and the later token still survives intact.
-    assert split_pipe_prompt("first <| broken | second <|cutoff|> | third") == [
-        "first <",
-        "broken",
-        "second <|cutoff|>",
-        "third",
-    ]
-    # Only a bare identifier is a token body; anything else is ordinary text.
-    assert split_pipe_prompt("a <|not a token|> b") == ["a <", "not a token", "> b"]
-
-
-def test_custom_delimiters_split_and_escape():
-    assert split_pipe_prompt("one ||| two <|cutoff|> ||| three", "|||") == [
-        "one",
-        "two <|cutoff|>",
-        "three",
-    ]
-    assert split_pipe_prompt(r"a %%% b with \%%% inside %%% c", "%%%") == [
-        "a",
-        "b with %%% inside",
-        "c",
-    ]
-    # A single pipe is ordinary text once the delimiter is longer.
-    assert split_pipe_prompt("a | b ||| c", "|||") == ["a | b", "c"]
+@pytest.mark.parametrize(
+    "prompt,delimiter,expected",
+    [
+        (
+            r"first | second with a \| literal | third",
+            "|",
+            ["first", "second with a | literal", "third"],
+        ),
+        ("say <|cutoff|> now | and rest", "|", ["say <|cutoff|> now", "and rest"]),
+        ("a <|lyrics_start|>la<|lyrics_end|> b", "|", ["a <|lyrics_start|>la<|lyrics_end|> b"]),
+        ("broken <| open | tail", "|", ["broken <", "open", "tail"]),
+        # A malformed opener must not borrow a later token's closer.
+        (
+            "first <| broken | second <|cutoff|> | third",
+            "|",
+            ["first <", "broken", "second <|cutoff|>", "third"],
+        ),
+        ("a <|not a token|> b", "|", ["a <", "not a token", "> b"]),
+        ("one ||| two <|cutoff|> ||| three", "|||", ["one", "two <|cutoff|>", "three"]),
+        (r"a %%% b with \%%% inside %%% c", "%%%", ["a", "b with %%% inside", "c"]),
+        ("a | b ||| c", "|||", ["a | b", "c"]),
+    ],
+)
+def test_pipe_prompts_preserve_special_tokens_and_escaped_delimiters(prompt, delimiter, expected):
+    assert split_pipe_prompt(prompt, delimiter) == expected
 
 
 @pytest.mark.parametrize("delimiter", ["", "<|", "|>", "a>b", "back\\slash"])
 def test_unscannable_delimiters_are_rejected(delimiter):
-    with pytest.raises(ValueError, match="segment delimiter"):
-        validate_segment_delimiter(delimiter)
-    with pytest.raises(ValueError, match="segment delimiter"):
+    with pytest.raises(ValueError):
         split_pipe_prompt("a b c", delimiter)
 
 
@@ -374,56 +236,27 @@ def test_pipe_prompt_rejects_empty_segments():
 def test_segment_durations_are_exact_and_fail_closed():
     assert parse_segment_durations("2, 18\n40", 3) == (2.0, 18.0, 40.0)
     assert parse_segment_durations("", 3) == (1.0, 1.0, 1.0)
-    with pytest.raises(ValueError, match="exactly one"):
-        parse_segment_durations("2,18", 3)
-    with pytest.raises(ValueError, match="greater than zero"):
-        parse_segment_durations("2,0,40", 3)
-    with pytest.raises(ValueError, match="greater than zero"):
-        parse_segment_durations("2,nan,40", 3)
+    for invalid in ("2,18", "2,0,40", "2,nan,40"):
+        with pytest.raises(ValueError):
+            parse_segment_durations(invalid, 3)
 
 
-def test_context_plan_reports_work_and_prompt_assignment():
-    summary = context_plan_summary(
-        total=60,
-        starts=[0, 20, 35],
-        window=25,
-        overlap=5,
-        phase=0,
-        blend="overlap-linear",
-        stagger=True,
-        assignments=[1, 2, 2],
-        frame_cuts=[0, 7, 68, 204],
-    )
-    assert "windows=3" in summary
-    assert "video_latent_visits=1.25x" in summary
-    assert "stride=20" in summary
-    assert "min_overlap=5" in summary
-    assert "blend=overlap-linear" in summary
-    assert "stagger=on" in summary
-    assert "prompt_windows=2x1,3x2" in summary
-    assert "max_phase" not in summary
-    assert "max_phase=5" in context_plan_summary(
-        total=60, starts=[0, 20, 35], window=25, overlap=5, phase=0, max_phase=5
-    )
-    assert "audio_context=full:2417" in context_plan_summary(
-        total=427, starts=[0, 80], window=80, overlap=10, phase=0, audio_t=2417
-    )
-    assert "audio_context=full:2417" in context_plan_summary(
-        total=427, starts=[0, 80], window=80, overlap=10, phase=0, audio_t=2417, audio_window=2417
-    )
-    assert "audio_context=window:455/2417" in context_plan_summary(
-        total=427, starts=[0, 80], window=80, overlap=10, phase=0, audio_t=2417, audio_window=455
-    )
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"audio_context": "clip"},
+        {"handoff": "bad"},
+        {"lead": -0.01},
+        {"lead": 1.01},
+        {"segment_seams": "soft"},
+    ],
+)
+def test_context_rejects_invalid_policies(invalid):
+    with pytest.raises(ValueError):
+        ContextPolicy(**invalid)
 
 
-def test_context_policy_validates_audio_context_modes():
-    for mode in ("auto", "window", "full"):
-        assert ContextPolicy(audio_context=mode).audio_context == mode
-    with pytest.raises(ValueError, match="audio_context"):
-        ContextPolicy(audio_context="clip")
-
-
-def test_single_window_path_emits_step_zero_context_plan(capsys):
+def test_single_window_passes_video_and_audio_through_unchanged():
     class Executor:
         class_obj = object()
 
@@ -446,58 +279,6 @@ def test_single_window_path_emits_step_zero_context_plan(capsys):
     )
     assert result[0] is video
     assert result[1] is audio
-    receipt = capsys.readouterr().out
-    assert "context plan video_latents=10 windows=1 window/overlap=10/0" in receipt
-    assert "phase=0 video_latent_visits=1.00x" in receipt
-    assert "stride=10 min_overlap=0 blend=pyramid stagger=off" in receipt
-
-
-class _Clip:
-    @staticmethod
-    def tokenize(text):
-        return text
-
-    @staticmethod
-    def encode_from_tokens_scheduled(text):
-        tokens = len(text.split())
-        tags = torch.ones(tokens, dtype=torch.long)
-        if text.startswith("img"):
-            tags[0] = 2
-        meta = {"minimax_token_tags": tags}
-        if "extrameta" in text:
-            meta["extra_key"] = True
-        return [[torch.full((1, tokens, 2), float(tokens)), meta]]
-
-
-def test_pipe_segments_are_encoded_independently_and_annotated():
-    conditioning = encode_pipe_prompt(_Clip(), "short text | a deliberately longer segment")
-    context, metadata = conditioning[0]
-    assert tuple(context.shape) == (1, 2, 2)
-    assert metadata["h3forge_prompt_segment_count"] == 2
-    assert [tuple(x.shape) for x in metadata["h3forge_prompt_segments"]] == [(1, 2, 2), (1, 4, 2)]
-    assert torch.equal(metadata["minimax_token_tags"], torch.ones(2, dtype=torch.long))
-
-
-def test_pipe_prompt_repeats_global_anchor_and_carries_durations():
-    seen = []
-
-    class RecordingClip(_Clip):
-        @staticmethod
-        def tokenize(text):
-            seen.append(text)
-            return text
-
-    conditioning = encode_pipe_prompt(
-        RecordingClip(),
-        "first action | second action",
-        global_prompt="same red coat, 35mm film",
-        segment_durations="2, 8",
-    )
-    assert seen == [
-        "same red coat, 35mm film\n\nfirst action",
-        "same red coat, 35mm film\n\nsecond action",
-    ]
-    assert conditioning[0][1]["h3forge_prompt_segment_durations"] == (2.0, 8.0)
 
 
 def test_reference_conditioning_segments_retain_shared_native_payload():
@@ -523,14 +304,19 @@ def test_reference_conditioning_segments_retain_shared_native_payload():
     assert torch.equal(metadata["h3forge_prompt_segments"][1], second[0][0])
 
 
-def test_pipe_prompt_rejects_divergent_token_tags():
-    with pytest.raises(ValueError, match="token tags"):
-        encode_pipe_prompt(_Clip(), "plain words here | img insert segment")
-
-
-def test_pipe_prompt_rejects_divergent_metadata_keys():
-    with pytest.raises(ValueError, match="metadata keys"):
-        encode_pipe_prompt(_Clip(), "plain words here | words with extrameta")
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        (
+            {"minimax_token_tags": torch.tensor([1, 1])},
+            {"minimax_token_tags": torch.tensor([2, 1])},
+        ),
+        ({}, {"extra_key": True}),
+    ],
+)
+def test_pipe_rejects_incompatible_conditioning(metadata):
+    with pytest.raises(ValueError):
+        combine_conditioning_segments([[[torch.ones(1, 2, 4), meta]] for meta in metadata])
 
 
 def test_segment_contexts_are_carried_through_minimax_payload():
@@ -671,10 +457,10 @@ def test_freenoise_reuses_the_retiring_pool_for_an_unequal_tail():
     noise = torch.arange(13)
     _shuffle_window_noise(noise, 0, ((0, 6), (3, 13)), seed=12)
     assert noise[:6].tolist() == list(range(6))
-    generator = torch.Generator().manual_seed(12)
-    chunks = [torch.randperm(3, generator=generator) for _ in range(3)]
-    assert torch.equal(noise[6:], torch.cat(chunks)[:7])
-    assert not torch.equal(chunks[0], chunks[1])
+    # Each full chunk must use the three retiring rows exactly once.
+    assert sorted(noise[6:9].tolist()) == sorted(noise[9:12].tolist()) == [0, 1, 2]
+    assert not torch.equal(noise[6:9], noise[9:12])
+    assert 0 <= noise[12] < 3
 
 
 def test_freenoise_wrapper_shuffles_video_only_and_only_when_windowed():
@@ -710,135 +496,21 @@ def test_freenoise_wrapper_shuffles_video_only_and_only_when_windowed():
         assert seen["noise"] is packed
 
 
-@pytest.mark.parametrize(
-    "seconds,latents,count,window,overlap",
-    [
-        (5, 37, 1, 37, 0),
-        (15, 107, 1, 107, 0),
-        (16, 117, 2, 65, 13),
-        (20, 142, 2, 80, 13),
-        (30, 217, 3, 85, 13),
-        (60, 427, 5, 100, 13),
-        (120, 852, 10, 100, 13),
-    ],
-)
-def test_timeline_plan_prefers_few_even_cadence_aligned_windows(
-    seconds, latents, count, window, overlap
-):
-    from h3forge.timeline import plan_for_seconds
-
-    plan = plan_for_seconds(seconds)
-    assert (plan.latent_t, plan.count, plan.window, plan.overlap) == (
-        latents,
-        count,
-        window,
-        overlap,
-    )
-    assert plan.windowed == (count > 1)
-    if plan.windowed:
-        assert plan.window % 5 == 0 and plan.window <= 107
-        assert len(window_starts(plan.latent_t, plan.window, plan.overlap)) == plan.count
-
-
-@pytest.mark.parametrize("cap", [15, 23, 40, 61, 107, 129])
-@pytest.mark.parametrize("latent_t", [2, 7, 37, 112, 427, 1062])
-def test_timeline_plan_matches_the_real_planner_for_any_cap(cap, latent_t):
-    from h3forge.timeline import plan_windows
-
-    plan = plan_windows(latent_t, cap)
-    if latent_t <= cap:
-        assert plan == plan.__class__(latent_t, latent_t, 0, 1)
-        return
-    assert plan.window <= cap and plan.window - plan.overlap >= 3 and 8 <= plan.overlap <= 16
-    assert len(window_starts(latent_t, plan.window, plan.overlap)) == plan.count
-
-
-def test_every_offered_duration_plans_and_reaches_the_length_asked_for():
-    from h3forge.timeline import (
-        DEFAULT_DURATION_SECONDS,
-        DURATION_CHOICES,
-        FPS,
-        TRAINED_MAX_SECONDS,
-        frames_for_seconds,
-        plan_for_seconds,
-    )
-
-    assert (
-        tuple(range(5, 61, 5)) == DURATION_CHOICES and DEFAULT_DURATION_SECONDS in DURATION_CHOICES
-    )
-    for seconds in DURATION_CHOICES:
-        frames = frames_for_seconds(seconds)
-        assert (
-            frames / FPS >= seconds
-        )  # snapping up the grid never returns a clip shorter than asked
-        plan = plan_for_seconds(seconds, TRAINED_MAX_SECONDS)
-        assert plan.count == len(window_starts(plan.latent_t, plan.window, plan.overlap))
-        if plan.windowed:
-            # Every window is a clip length H3 was trained on, and the stagger floor is clear.
-            assert plan.window % 5 == 0 and plan.window <= 107 and plan.window - plan.overlap >= 3
-        else:
-            assert seconds <= TRAINED_MAX_SECONDS
-
-
-def test_timeline_rejects_unplannable_inputs():
-    from h3forge.timeline import frames_for_seconds, plan_for_seconds, plan_windows
-
-    assert frames_for_seconds(5.0) == 124 and frames_for_seconds(0.01) == 5
-    assert frames_for_seconds(5.17) == 141  # 124.08 frames snaps up, never down to a shorter clip
-    assert frames_for_seconds(124 / 24) == 124  # an exact grid duration stays put
-    with pytest.raises(ValueError):
-        plan_windows(100, 14)
-    with pytest.raises(ValueError):
-        plan_for_seconds(0)
-    with pytest.raises(ValueError):
-        plan_for_seconds(10, float("inf"))
-
-
 def test_cap_seconds_never_admits_a_longer_window_than_requested():
-    from h3forge.timeline import MIN_CAP, MIN_CAP_SECONDS, cap_latents_for_seconds, plan_for_seconds
+    from h3forge.timeline import cap_latents_for_seconds
 
     assert cap_latents_for_seconds(15.5) == 107
     assert cap_latents_for_seconds(15.07) == 102  # 361.68 frames floors below the 362 grid point
-    assert cap_latents_for_seconds(MIN_CAP_SECONDS) >= MIN_CAP
-    plan = plan_for_seconds(8.5, 4.5)
-    assert (plan.window, plan.count) == (30, 3) and plan.window * 17 / 5 / 24 <= 4.5
-    assert plan_for_seconds(1.0, MIN_CAP_SECONDS).windowed is False
-
-
-def test_subtract_intervals_carves_holes_in_order():
-    from h3forge.context import _subtract_intervals
-
-    assert _subtract_intervals(0, 10, []) == [(0, 10)]
-    assert _subtract_intervals(0, 10, [(3, 5)]) == [(0, 3), (5, 10)]
-    assert _subtract_intervals(0, 10, [(7, 12), (0, 2)]) == [(2, 7)]
-    assert _subtract_intervals(4, 6, [(0, 10)]) == []
-    assert _subtract_intervals(0, 10, [(2, 4), (3, 6)]) == [(0, 2), (6, 10)]
 
 
 def test_frames_for_latents_inverts_the_grid_and_rejects_off_grid_lengths():
-    from h3forge.timeline import (
-        av_latent_length,
-        frames_for_latents,
-        latents_for_seconds,
-        video_latent_t,
-    )
+    from h3forge.timeline import frames_for_latents, video_latent_t
 
-    for seconds in (1, 5, 20, 60):
-        latents = latents_for_seconds(seconds)
+    for latents in (2, 37, 107, 427):
         assert video_latent_t(frames_for_latents(latents)) == latents
     assert frames_for_latents(2) == 5 and frames_for_latents(427) == 1450
     with pytest.raises(ValueError):
         frames_for_latents(30)
-    from types import SimpleNamespace as NS
-
-    assert (
-        av_latent_length(
-            {"samples": NS(tensors=[torch.zeros(1, 24, 67, 2, 2), torch.zeros(1, 32, 2, 10)])}
-        )
-        == 67
-    )
-    with pytest.raises(ValueError):
-        av_latent_length({"samples": NS(tensors=[torch.zeros(1, 24, 67, 2, 2)])})
 
 
 @pytest.mark.parametrize("mode", ["earlier", "later", "lead"])

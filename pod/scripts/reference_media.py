@@ -1,4 +1,4 @@
-"""Decode staged stills, masks, video and audio for the MiniMax H3 VAE builder."""
+"""Decode staged stills, video and audio for the MiniMax H3 VAE builder."""
 
 from __future__ import annotations
 
@@ -23,17 +23,6 @@ def load_image_tensor(path: Path) -> Any:
         rgb = ImageOps.exif_transpose(img).convert("RGB")
         w, h = rgb.size
         arr = torch.frombuffer(bytearray(rgb.tobytes()), dtype=torch.uint8).reshape(h, w, 3)
-    return (arr.float() / 255.0).unsqueeze(0).clamp(0.0, 1.0).contiguous()
-
-
-def load_mask_tensor(path: Path) -> Any:
-    import torch
-    from PIL import Image, ImageOps
-
-    with Image.open(path) as img:
-        gray = ImageOps.exif_transpose(img).convert("L")
-        w, h = gray.size
-        arr = torch.frombuffer(bytearray(gray.tobytes()), dtype=torch.uint8).reshape(h, w)
     return (arr.float() / 255.0).unsqueeze(0).clamp(0.0, 1.0).contiguous()
 
 

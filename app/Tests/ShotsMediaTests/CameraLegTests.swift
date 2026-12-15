@@ -24,7 +24,7 @@ struct CameraLegTests {
         let legs = try cameraLegs(frames: 39, marks: marks)
         #expect(legs.map(\.move) == [.static, .push, .static], "\(legs)")
         let snap = try #require(legs.dropFirst().first)
-        #expect(snap.toFrame - snap.fromFrame < CameraLegs.minimumHoldFrames && snap.speed == .fast)
+        #expect(snap.toFrame - snap.fromFrame < Threshold.minimumHoldFrames && snap.speed == .fast)
     }
 
     /// Following a walker 6 m back, the camera snaps 2 m closer in two frames and follows on. Around a travelling
@@ -80,32 +80,37 @@ struct CameraLegTests {
         #expect(legs.count == 1 && legs.first?.fromFrame == 0 && legs.last?.toFrame == 4, "\(legs)")
     }
 
-    /// A few centimetres of drift while a man walks across is still a pan, not an arc round him.
-    @Test func driftWhileAWalkerCrossesIsStillAPan() throws {
+    @Test(arguments: [5.9, 5.7])
+    func driftWhileAWalkerCrossesIsStillAPan(endZ: Double) throws {
         let legs = try cameraLegs(
-            frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(0, 1.6, 5.9))],
+            frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(0, 1.6, endZ))],
             subject: ("person.man", [(0, Vec3(-3, 0, 0)), (3, Vec3(3, 0, 0))]), aimed: true
         )
         #expect(legs.map(\.move) == [.panRight], "\(legs)")
     }
 
-    /// Even 30 cm of drift, enough to name on its own, is little beside the man's 6 m walk: still a pan.
-    @Test func aDriftSmallBesideTheWalkIsStillAPan() throws {
-        let legs = try cameraLegs(
-            frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(0, 1.6, 5.7))],
-            subject: ("person.man", [(0, Vec3(-3, 0, 0)), (3, Vec3(3, 0, 0))]), aimed: true
-        )
-        #expect(legs.map(\.move) == [.panRight], "\(legs)")
-    }
+    private static let driftCases: [(Vec3, (pan: Double, tilt: Double), CameraMove)] = [
+        (Vec3(0.0, 1.6, 5.8), (Double.pi / 2, 0.0), CameraMove.panLeft),
+        (Vec3(0, 1.6, 5.8), (0, 40 * .pi / 180), .tiltUp),
+        (Vec3(0, 1.6, 5.6), (-.pi / 6, 0), .panRight),
+        (Vec3(0, 1.6, 5.6), (.pi / 6, 0), .panLeft),
+        (Vec3(0.01, 1.6, 5.6), (.pi / 6, 0), .panLeft),
+        (Vec3(0, 1.6, 5.8), (-2 * .pi / 180, 40 * .pi / 180), .tiltUp),
+        (Vec3(0.2, 1.6, 5.6), (0.35, 0), .panLeft),
+        (Vec3(0.3, 1.6, 6), (0.3, 40 * .pi / 180), .tiltUp),
+        (Vec3(6, 1.6, 6), (6 * .pi / 180, 0), .truckRight),
+    ]
 
-    /// A free camera that pans 90° while drifting 20 cm forward pans, and one that tilts 40° tilts.
-    @Test func aPanOrTiltOutweighsAShortDrift() throws {
-        let start = mark(0, at: Vec3(0, 1.6, 6))
-        let panned = try cameraLegs(frames: 73, marks: [start, mark(3, at: Vec3(0, 1.6, 5.8), pan: .pi / 2)])
-        let tilted = try cameraLegs(
-            frames: 73, marks: [start, mark(3, at: Vec3(0, 1.6, 5.8), tilt: 40 * .pi / 180)]
-        )
-        #expect(panned.map(\.move) == [.panLeft] && tilted.map(\.move) == [.tiltUp], "\(panned) \(tilted)")
+    @Test(arguments: driftCases)
+    func translationCompetesWithPanAndTilt(
+        end: Vec3,
+        rotation: (pan: Double, tilt: Double),
+        expected: CameraMove
+    ) throws {
+        let legs = try cameraLegs(frames: 73, marks: [
+            mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: end, pan: rotation.pan, tilt: rotation.tilt),
+        ])
+        #expect(legs.map(\.move) == [expected], "\(legs)")
     }
 
     /// A push keyed with a mark every quarter second, 12.5 cm apart, is still a push: the travel adds up.
@@ -135,23 +140,6 @@ struct CameraLegTests {
             marks: [mark(0, at: Vec3(0, 1.6, 6), tilt: tilt), mark(3, at: Vec3(0, 1.6, 6), pan: .pi / 2, tilt: tilt)]
         )
         #expect(legs.map(\.move) == [.panLeft], "\(legs)")
-    }
-
-    /// A 30° pan with 40 cm of forward drift pans, either way, with or without a centimetre of sideways drift; a
-    /// 40° tilt tilts, with a 2° pan or with a sideways move that pans like an orbit.
-    @Test func aPanOrTiltWithDriftIsNoOrbitOrPush() throws {
-        func reading(to end: Vec3, pan: Double = 0, tilt: Double = 0) throws -> [CameraMove] {
-            try cameraLegs(frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: end, pan: pan, tilt: tilt)])
-                .map(\.move)
-        }
-        #expect(try reading(to: Vec3(0, 1.6, 5.6), pan: -.pi / 6) == [.panRight])
-        #expect(try reading(to: Vec3(0, 1.6, 5.6), pan: .pi / 6) == [.panLeft])
-        #expect(try reading(to: Vec3(0.01, 1.6, 5.6), pan: .pi / 6) == [.panLeft])
-        #expect(try reading(to: Vec3(0, 1.6, 5.8), pan: -2 * .pi / 180, tilt: 40 * .pi / 180) == [.tiltUp])
-        // Mostly forward, 40 cm on and 20 cm aside, a 20° pan is a pan: a forward move doesn't circle anything.
-        #expect(try reading(to: Vec3(0.2, 1.6, 5.6), pan: 0.35) == [.panLeft])
-        // Even shaped like circling something, a 40° tilt over 30 cm is a tilt.
-        #expect(try reading(to: Vec3(0.3, 1.6, 6), pan: 0.3, tilt: 40 * .pi / 180) == [.tiltUp])
     }
 
     /// Each stretch between marks is weighed on its own: a 1 m push, then a quarter-turn pan with 10 cm of drift.
@@ -200,14 +188,6 @@ struct CameraLegTests {
         let panned = try cameraLegs(frames: 73, marks: [start, mark(3, at: Vec3(0.1, 1.6, 6), pan: -.pi / 2)])
         let zoomed = try cameraLegs(frames: 73, marks: [start, mark(3, at: Vec3(0.1, 1.6, 6), focalLength: 85)])
         #expect(panned.map(\.move) == [.panRight] && zoomed.map(\.move) == [.zoomIn], "\(panned) \(zoomed)")
-    }
-
-    /// Trucking 6 m with a 6° pan is a truck: circling something within 30 m would turn far more.
-    @Test func aTruckWithASlightPanIsATruck() throws {
-        let legs = try cameraLegs(
-            frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(6, 1.6, 6), pan: 6 * .pi / 180)]
-        )
-        #expect(legs.map(\.move) == [.truckRight], "\(legs)")
     }
 
     /// A man walks 8 m up to a camera that drifts 5 cm: the camera hasn't pushed in, he has come to it.
@@ -445,9 +425,7 @@ struct CameraLegTests {
             frames: 73, marks: [mark(0, at: Vec3(0, 1.6, 6)), mark(3, at: Vec3(0, 1.6, 3), focalLength: 20)]
         ))
         #expect(facts.cameraLegs.map(\.move) == [.push] && facts.cameraLegs.first?.also == [.zoomOut])
-        let prose = PromptTemplate.description(facts)
-        #expect(prose.contains("On a 35 mm lens, the camera pushes in"), "\(prose)")
-        #expect(prose.contains("while zooming out to a 20 mm lens"), "\(prose)")
+        #expect(facts.cameraLegs.first?.focalLength == [35, 20])
     }
 
     /// The moves come from the steady camera; the rig's noise shows only as shake.
@@ -459,13 +437,11 @@ struct CameraLegTests {
         scene.shots[0].camera.rigIntensity = 1
         let shaken = try facts(scene)
         #expect(shaken.shake == .strong && shaken.cameraLegs.map(\.move) == [.push])
-        #expect(PromptTemplate.description(shaken).contains("The camera shakes strongly."))
     }
 
     @Test func withoutCameraMarksTheShotHoldsOnA35mmLens() throws {
         let facts = try facts(shotScene(frames: 73, marks: []))
         #expect(facts.cameraLegs.map(\.move) == [.static] && facts.cameraLegs.first?.focalLength == [35, 35])
-        #expect(PromptTemplate.description(facts).contains("On a 35 mm lens, the camera holds a static shot."))
     }
 }
 

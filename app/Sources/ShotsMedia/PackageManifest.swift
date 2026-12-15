@@ -3,10 +3,8 @@ import PrevisCore
 /// `manifest.json` of a shot package: every file named by the role it plays in an H3 shot.
 public struct PackageManifest: Codable, Sendable, Equatable {
     public static let formatName = "conceptstudio.shot-package"
-    /// 2 added the composition guides, the staging files, `keyCanvas` and `plate`.
-    /// 3 added `referenceAssets` and reference files (`refpack`, `refmod`, `refmap`). Versions 1 and 2 are still valid.
+    /// Only the current version is read; the validator rejects any other.
     public static let currentFormatVersion = 3
-    public static let supportedFormatVersions = 1 ... 3
 
     public var format: String
     public var formatVersion: Int
@@ -87,9 +85,7 @@ public struct ReferenceAssetRef: Codable, Sendable, Equatable {
     public var entityIDs: [EntityID]
     public var refpackFile: String?
     public var refpackAudioFile: String?
-    public var refmodFile: String?
     public var visualTokensRefPack: Int
-    public var visualTokensRefMod: Int
     public var audioTokens: Int
 
     public init(
@@ -103,9 +99,7 @@ public struct ReferenceAssetRef: Codable, Sendable, Equatable {
         entityIDs: [EntityID] = [],
         refpackFile: String? = nil,
         refpackAudioFile: String? = nil,
-        refmodFile: String? = nil,
         visualTokensRefPack: Int = 0,
-        visualTokensRefMod: Int = 0,
         audioTokens: Int = 0
     ) {
         self.slug = slug
@@ -118,16 +112,14 @@ public struct ReferenceAssetRef: Codable, Sendable, Equatable {
         self.entityIDs = entityIDs
         self.refpackFile = refpackFile
         self.refpackAudioFile = refpackAudioFile
-        self.refmodFile = refmodFile
         self.visualTokensRefPack = visualTokensRefPack
-        self.visualTokensRefMod = visualTokensRefMod
         self.audioTokens = audioTokens
     }
 
     private enum CodingKeys: String, CodingKey {
         case slug, name, role, roleID, subjectID, tags, description, entityIDs
-        case refpackFile, refpackAudioFile, refmodFile
-        case visualTokensRefPack, visualTokensRefMod, audioTokens
+        case refpackFile, refpackAudioFile
+        case visualTokensRefPack, audioTokens
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,9 +134,7 @@ public struct ReferenceAssetRef: Codable, Sendable, Equatable {
         entityIDs = try c.decodeIfPresent([EntityID].self, forKey: .entityIDs) ?? []
         refpackFile = try c.decodeIfPresent(String.self, forKey: .refpackFile)
         refpackAudioFile = try c.decodeIfPresent(String.self, forKey: .refpackAudioFile)
-        refmodFile = try c.decodeIfPresent(String.self, forKey: .refmodFile)
         visualTokensRefPack = try c.decodeIfPresent(Int.self, forKey: .visualTokensRefPack) ?? 0
-        visualTokensRefMod = try c.decodeIfPresent(Int.self, forKey: .visualTokensRefMod) ?? 0
         audioTokens = try c.decodeIfPresent(Int.self, forKey: .audioTokens) ?? 0
     }
 }
@@ -179,9 +169,7 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case promptSections = "prompt-sections"
         case scratchAudio = "scratch-audio"
         case stagingData = "staging-data"
-        case refpack, refmod, refmap
-        /// Read only: what a plate package of the first plate build (format version 1) lists. Never written.
-        case composition, legend, plate
+        case refpack, refmap
     }
 
     public enum Position: String, Codable, Sendable { case first, middle, last }

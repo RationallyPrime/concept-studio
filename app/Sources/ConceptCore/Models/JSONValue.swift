@@ -189,7 +189,8 @@ public extension JSONValue {
         try self.init(parsing: Data(text.utf8))
     }
 
-    /// Python `json.dumps(value, ensure_ascii=False[, indent=n])` byte for byte.
+    /// Deterministic insertion-ordered UTF-8 JSON serialization (optional indentation; standard
+    /// Double formatting via `formatDouble`, without Python `repr(float)` parity).
     func pythonDumps(indent: Int? = nil) -> String {
         var out = ""
         JSONValue.write(self, to: &out, indent: indent, level: 0)
@@ -255,7 +256,7 @@ extension JSONValue {
         case .null: out += "null"
         case let .bool(flag): out += flag ? "true" : "false"
         case let .int(number): out += String(number)
-        case let .double(number): out += pythonFloatRepr(number)
+        case let .double(number): out += formatDouble(number)
         case let .string(text): writeString(text, to: &out)
         case let .array(items):
             guard !items.isEmpty else { return out += "[]" }
@@ -314,42 +315,11 @@ extension JSONValue {
         out += "\""
     }
 
-    /// Python `repr(float)`: shortest round-trip digits, fixed notation when the decimal exponent
-    /// is in -4 ... 16, exponent notation (`1e+16`, `1e-05`) otherwise, `.0` on integral values.
-    static func pythonFloatRepr(_ value: Double) -> String {
+    /// JSON-compatible string representation of a Double (`NaN`, `Infinity`, `-Infinity`, else `description`).
+    static func formatDouble(_ value: Double) -> String {
         if value.isNaN { return "NaN" }
         if value.isInfinite { return value < 0 ? "-Infinity" : "Infinity" }
-        var text = value.description
-        let negative = text.hasPrefix("-")
-        if negative { text.removeFirst() }
-        let parts = text.split(separator: "e", maxSplits: 1)
-        let mantissa = parts[0].split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
-        let exponent = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
-        var digits = Array(mantissa[0] + (mantissa.count > 1 ? mantissa[1] : ""))
-        var decimalPoint = mantissa[0].count + exponent
-        while digits.count > 1, digits.first == "0" {
-            digits.removeFirst()
-            decimalPoint -= 1
-        }
-        while digits.count > 1, digits.last == "0" {
-            digits.removeLast()
-        }
-        if digits == ["0"] { decimalPoint = 1 }
-        let sign = negative ? "-" : ""
-        if decimalPoint <= -4 || decimalPoint > 16 {
-            let power = decimalPoint - 1
-            let magnitude = String(abs(power))
-            let fraction = digits.count > 1 ? "." + String(digits.dropFirst()) : ""
-            return sign + String(digits[0]) + fraction + "e" + (power < 0 ? "-" : "+")
-                + (magnitude.count < 2 ? "0" : "") + magnitude
-        }
-        if decimalPoint <= 0 {
-            return sign + "0." + String(repeating: "0", count: -decimalPoint) + String(digits)
-        }
-        if decimalPoint >= digits.count {
-            return sign + String(digits) + String(repeating: "0", count: decimalPoint - digits.count) + ".0"
-        }
-        return sign + String(digits[..<decimalPoint]) + "." + String(digits[decimalPoint...])
+        return value.description
     }
 }
 
@@ -375,11 +345,11 @@ extension JSONValue {
         return plain.tag == Tag(.str) ? plain : Node(text, Tag(.str), .singleQuoted)
     }
 
-    /// PyYAML `represent_float`: `repr` lowercased, `.0` inserted before a bare exponent.
+    /// YAML float representation: `.nan`, `.inf`, `-.inf`, with `.0` inserted before a bare exponent.
     private static func yamlFloat(_ value: Double) -> String {
         if value.isNaN { return ".nan" }
         if value.isInfinite { return value < 0 ? "-.inf" : ".inf" }
-        let text = pythonFloatRepr(value)
+        let text = value.description
         guard !text.contains("."), text.contains("e") else { return text }
         return text.replacingOccurrences(of: "e", with: ".0e")
     }

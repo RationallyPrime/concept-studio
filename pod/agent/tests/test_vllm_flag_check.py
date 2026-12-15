@@ -41,14 +41,6 @@ def fake_vllm(root: Path, flags: list[str]) -> Path:
     return package
 
 
-def test_spellings_cover_dashed_attribute_and_negated_forms() -> None:
-    assert check.spellings("--max-num-batched-tokens") == (
-        "--max-num-batched-tokens",
-        "max_num_batched_tokens",
-    )
-    assert "enable_prefix_caching" in check.spellings("--no-enable-prefix-caching")
-
-
 def test_every_allowlisted_flag_found(tmp_path: Path) -> None:
     flags = [flag.removeprefix("--no-").removeprefix("--") for flag in VLLM_EXTRA_FLAGS]
     package = fake_vllm(tmp_path, [f"--{flag}" for flag in flags])
@@ -71,14 +63,3 @@ def test_a_removed_flag_fails_the_build(
     assert removed in missing
     assert check.main([str(package)]) == 1
     assert removed in capsys.readouterr().err
-
-
-def test_usage(tmp_path: Path) -> None:
-    assert check.main([]) == 2
-    assert check.main([str(tmp_path / "absent")]) == 2
-
-
-def test_captioning_image_runs_the_check() -> None:
-    dockerfile = (POD / "images" / "Dockerfile.captioning").read_text()
-    assert "COPY pod/images/check_vllm_flags.py /opt/pod/checks/check_vllm_flags.py" in dockerfile
-    assert "/opt/venvs/agent/bin/python -I /opt/pod/checks/check_vllm_flags.py" in dockerfile

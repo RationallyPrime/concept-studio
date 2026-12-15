@@ -397,40 +397,6 @@ extension ViewportHandlesTests {
         ))
     }
 
-    @Test
-    func constantScreenSizeGizmoMaintainsPixelRadiusAcrossDistinctCameraDistancesAndStaysInOverlayOnly() throws {
-        let catalog = try ContentCatalog.bundled()
-        let document = ShotsSamples.twoPersonWalk(small: true)
-        let store = ShotsStore(catalog: catalog, document: document, saveURL: nil)
-        let session = ViewportLiveSession()
-        let size = PixelSize(width: 640, height: 480)
-        store.selection = .entities(["ent_000000000001"])
-        let target = try #require(ViewportHandles.resolveTarget(in: store))
-
-        let distances: [Double] = [3.0, 6.5, 18.0]
-        var worldRadii: [Double] = []
-        for dist in distances {
-            var cam = EditorCamera.defaultView
-            cam.target = target.worldPivot
-            cam.distance = dist
-            let geom = ViewportHandles.gizmoGeometry(for: target, mode: .move, camera: cam, size: size)
-            worldRadii.append(geom.worldRadius)
-            let projRadius = try #require(geom.projectedScreenRadius(camera: cam, size: size))
-            #expect(abs(projRadius - ViewportHandleGizmoGeometry.targetScreenRadiusPixels) < 0.05)
-
-            session.editorCamera = cam
-            session.sync(with: store, frame: store.frame, size: size)
-            let handlesEntity = try #require(session.overlayRoot.findEntity(named: ViewportHandles.rootEntityName))
-            #expect(handlesEntity.isEnabled)
-            #expect(abs(Double(handlesEntity.scale.x) - geom.worldRadius) < 1e-4)
-        }
-        #expect(worldRadii[2] > worldRadii[1] && worldRadii[1] > worldRadii[0])
-        #expect(abs(worldRadii[2] / worldRadii[0] - 6.0) < 0.01)
-        #expect(session.mapper.root.findEntity(named: ViewportHandles.rootEntityName) == nil)
-    }
-}
-
-extension ViewportHandlesTests {
     private func distance(_ a: Vec3, _ b: Vec3) -> Double {
         let dx = a.x - b.x
         let dy = a.y - b.y

@@ -5,10 +5,12 @@ import hashlib
 import importlib.util
 import io
 import json
+import subprocess
+import sys
 from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -27,6 +29,7 @@ def digest(data):
 
 @pytest.fixture
 def graph(monkeypatch, tmp_path):
+    monkeypatch.setenv("RENDER_TIMEOUT_SECONDS", "820")
     monkeypatch.setattr(worker, "GRAPH", GRAPH)
     monkeypatch.setattr(worker, "CACHE", tmp_path)
     monkeypatch.delenv("RENDER_REVISION", raising=False)
@@ -61,6 +64,27 @@ def cache(*names, folder="diffusion_models"):
         entries.append(dict(path=str(path.relative_to(root)), bytes=len(data), sha256=digest(data)))
     (root / "inventory.json").write_text(json.dumps(entries))
     return root
+
+
+@pytest.mark.parametrize("slow", ["staging", "startup"])
+def test_worker_deadline_includes_staging_and_startup(graph, monkeypatch, slow):
+    cache(REF, graph["41"]["inputs"]["unet_name"])
+    now = [1000.0]
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def stage(*args):
+        now[0] += 821 if slow == "staging" else 720
+
+    def start(root, **kwargs):
+        assert slow == "startup"
+        now[0] += 101
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    monkeypatch.setattr(worker, "stage_inputs", stage)
+    monkeypatch.setattr(worker, "comfy", start)
+    monkeypatch.setattr(worker, "api", lambda *args: pytest.fail("Submitted an expired job"))
+    with pytest.raises(RuntimeError, match="exhausted"):
+        list(worker.handler({"input": {"graph": graph}}))
 
 
 def test_render_submits_unchanged_graph_and_streams_exact_movie(graph, monkeypatch):
@@ -127,7 +151,7 @@ def test_mixed_take_fetches_hub_pack_signed_adapter_and_inline_keyframe(graph, m
         assert request.host == "objects.example" and not request.has_header("Authorization")
         return io.BytesIO(b"adapter")
 
-    def render(prompt, root):
+    def render(prompt, root, *, deadline):
         assert (root / "models/refpacks/references" / pack).read_bytes() == b"pack"
         assert (root / "models/loras" / adapter).read_bytes() == b"adapter"
         assert (root / "input" / frame).read_bytes() == b"picture"
@@ -204,7 +228,7 @@ def test_failed_or_unexpected_output_never_streams(graph, tmp_path, monkeypatch,
         worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else reply
     )
     with pytest.raises(RuntimeError):
-        worker.render(graph, tmp_path)
+        worker.render(graph, tmp_path, deadline=float("inf"))
 
 
 def test_pinned_mount_checks_inventory_and_lengths_without_rereading_weights(
@@ -467,7 +491,7 @@ def test_post_must_deliver_a_production_mov(tmp_path, monkeypatch, slot, filenam
         worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else result
     )
     with pytest.raises(RuntimeError):
-        worker.render(graph, tmp_path)
+        worker.render(graph, tmp_path, deadline=float("inf"))
 
 
 def saved_guide_take(root, packs=None):
@@ -487,7 +511,6 @@ def saved_guide_take(root, packs=None):
             beats=[dict(end_frame=None), dict(end_frame="shot_0001_beat2_end.png")],
             refpack_sets=packs or [],
             references=[],
-            refmods=[],
             plan={"window": 90},
         ),
     )
@@ -517,7 +540,7 @@ def test_keep_latent_then_refine_in_another_worker_with_a_hub_pack(graph, monkey
     graph["192"]["inputs"]["item_1"] = "refpack: " + pack
     assets = {pack: dict(sha256=digest(b"pack"), data=base64.b64encode(b"pack").decode())}
 
-    def generate(_, root):
+    def generate(_, root, *, deadline):
         return saved_guide_take(root, [pack])
 
     with monkeypatch.context() as generate_only:
@@ -639,3 +662,36 @@ def test_retained_source_rejects_bad_paths_and_other_takes(graph, tmp_path):
         receipt.write_bytes(original)
     with pytest.raises(ValueError, match="scratch"):
         worker.inputs_for(refinement(graph, "../take.h3latent"))
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_isolated_help_runs_without_runpod(flag: str):
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", str(SCRIPT), flag],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "render_serverless.py" in result.stdout
+    assert "--check" in result.stdout
+
+
+def test_main_preserves_check_and_serverless_start(monkeypatch, capsys):
+    started = []
+    fake_runpod = ModuleType("runpod")
+    fake_runpod.__version__ = "0.0-test"
+    fake_runpod.serverless = SimpleNamespace(start=started.append)
+    monkeypatch.setitem(sys.modules, "runpod", fake_runpod)
+    monkeypatch.setattr(worker, "GRAPH", GRAPH)
+
+    assert worker.main(["--check"]) == 0
+    assert "Render worker ready 0.0-test" in capsys.readouterr().out
+    assert started == []
+
+    assert worker.main([]) == 0
+    assert worker.main(["--rp_serve_api"]) == 0
+    assert len(started) == 2
+    assert all(
+        callable(item["handler"]) and item["return_aggregate_stream"] is False for item in started
+    )

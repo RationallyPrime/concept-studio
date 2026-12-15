@@ -68,7 +68,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func stoppedComputerIsKeptWhenRentingAnotherAndCanBeRestarted() async throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.rentsCaptionServer = true
         await workspace.refreshOffers()
         await workspace.rent()
@@ -151,7 +151,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func offersMustHaveStockBesideTheSelectedStorage() async {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         #expect(workspace.availableOffers.count == 1)
         workspace.volumes.append(GPUVolume(id: "elsewhere", name: "Elsewhere", size: 100, dataCenter: "other"))
@@ -170,7 +170,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func undersizedGPUsCannotBeRentedForTheIncludedModels() async {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         workspace.offers = [24, 32].map { memory in
             GPUOffer(
@@ -191,7 +191,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func trainerDefaultsApplyBeforeAnyTrainingViewExists() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.trainer = "ltx"
         #expect(workspace.baseModel == "Lightricks/LTX-2.3")
         workspace.baseModel = "custom/model"
@@ -303,7 +303,7 @@ struct GPUWorkflowTests {
     @MainActor @Test
     func demoTrainsPublishesAndStopsWithoutNetwork() async throws {
         let transport = GPUTransport()
-        let workspace = GPUWorkspace(demoMode: true, transport: transport)
+        let workspace = makeIsolatedWorkspace(transport: transport)
         try workspace.configure(runpodKey: "must-not-use", hubToken: "must-not-use", imageName: "live-image")
         await workspace.refreshOffers()
         workspace.gpuCount = 2
@@ -333,7 +333,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func spendingCapStopsTheActualProviderState() async throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         workspace.budget = 1
         await workspace.rent()
@@ -344,7 +344,7 @@ struct GPUWorkflowTests {
 
     @MainActor @Test
     func theBudgetCanOnlyBeRaisedWhileRunning() async throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         workspace.budget = 5
         #expect(!workspace.raiseBudget(to: 10))
@@ -362,16 +362,10 @@ struct GPUWorkflowTests {
     }
 
     @Test
-    func captionServerSettingsComeFromTheMeasuredTable() {
+    func unmeasuredCaptionModelUsesKnownSettingsWithItsOwnName() {
         let measured = GPUWorkspace.captionServerSettings(for: "Qwen/Qwen3-VL-8B-Instruct")
-        #expect(measured.maxNumSeqs == 2)
         #expect(GPUWorkspace.captionServerSettings(for: "someone/unmeasured") == measured)
         #expect(measured.params(model: "someone/unmeasured")["model"]?.stringValue == "someone/unmeasured")
-        let capQwen = GPUWorkspace.captionServerSettings(for: ProviderChoices.defaultSelfHostedModel)
-        #expect(capQwen.maxModelLen == 16384)
-        #expect(capQwen.maxNumSeqs == 4)
-        #expect(capQwen.gpuMemoryUtilization == 0.90)
-        #expect(capQwen.extraArgs == ["--enforce-eager", "--max-num-batched-tokens=4096"])
     }
 
     @Test

@@ -95,6 +95,17 @@ def test_app_inputs_exist(registry, node_id):
         for choice, children in choices.items():
             # '*' supplies defaults for unlisted options (including user-saved speed
             # presets). Compare the complete set with a real schema for that shape.
+            if node["class_type"] == "MMH3SpeedPreset":
+                installed = options["Custom" if choice == "*" else choice]
+                assert children.keys() == installed.keys(), choice
+                if choice == node["inputs"][selector]:
+                    submitted = {
+                        key.split(".", 1)[1]
+                        for key in node["inputs"]
+                        if key.startswith(selector + ".")
+                    }
+                    assert submitted == installed.keys()
+                continue
             candidates = options.values() if choice == "*" else [options[choice]]
             assert any(children.keys() <= fields.keys() for fields in candidates), (
                 selector,

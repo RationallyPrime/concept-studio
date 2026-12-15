@@ -25,7 +25,7 @@ extension ProductionProject {
         guard plan.hasValidDuration(for: shot) else { throw StudioError.message(ShotPlan.durationError(for: shot)) }
         let inputs = try freezeRoutes(plan.routes, model: shot.model, adapterFolder: adapterFolder)
         let context = try renderContext(
-            scene: scene, shot: shot, plan: plan, videoLatentLimit: ShotPlan.videoLatents(for: shot.frameCount)
+            scene: scene, shot: shot, plan: plan, videoLatentLimit: FrameGrid.videoLatents(for: shot.frameCount)
         )
         var renderScene = context.scene
         guard let index = renderScene.shots.firstIndex(where: { $0.id == shot.id }) else {
@@ -58,7 +58,7 @@ extension ProductionProject {
             guard problems.isEmpty else { throw StudioError.message(problems.joined(separator: "\n")) }
             let wardrobe = wardrobe(for: plan, prompt: prompt, references: context.references)
             let draft = try await plan.writeTakePrompts(
-                for: shot, graph: graph, references: context.references,
+                for: shot, scene: context.scene, catalog: catalog, graph: graph, references: context.references,
                 sceneText: plan.withCast(prompt.text, prompt: prompt, wardrobe: wardrobe).joined(separator: "\n"),
                 write: writePrompts
             )
@@ -231,6 +231,8 @@ extension ProductionProject {
 private extension ShotPlan {
     func writeTakePrompts(
         for shot: Shot,
+        scene: PrevisScene,
+        catalog: ContentCatalog,
         graph: H3CockpitGraph,
         references: ShotReferenceMap?,
         sceneText: String,
@@ -240,26 +242,56 @@ private extension ShotPlan {
         func field(_ node: String, _ input: String) -> JSONValue? {
             graph.value(at: .init(node: node, input: input), overrides: overrides)
         }
-        let commonTags = ["style", "soundscape", "music"].compactMap { field("35", $0)?.stringValue }
-            .joined(separator: "\n")
+        let style = field("35", "style")?.stringValue ?? ""
+        let soundscape = field("35", "soundscape")?.stringValue ?? ""
+        let music = field("35", "music")?.stringValue ?? ""
+        let commonTags = [style, soundscape, music].filter { !$0.isEmpty }.joined(separator: "\n")
         let stagger = field("27", "continuity.stagger")?.boolValue ?? true
-        let glossary = references?.groups.map { "\($0.name): \($0.windowLabels.joined(separator: " "))" } ?? []
+        let structuredReferences = (references?.groups ?? []).map {
+            ShotPromptWriter.Reference(role: $0.role, name: $0.name, tags: $0.windowLabels)
+        }
+        var promptFacts: PromptFacts?
+        let hasSceneFacts = shot.hasBlocking(in: scene) || !shot.dialogue.isEmpty
+            || !shot.notes.description.isEmpty || !shot.notes.sound.isEmpty || !shot.notes.music.isEmpty
+        if write != nil, hasSceneFacts {
+            var compiled = try ShotPromptCompiler.facts(
+                scene: scene, shotID: shot.id, catalog: catalog, referenceMap: references
+            )
+            // Shared RefPack descriptions travel once in 35.reference_sections; keep them out of action beats.
+            for index in compiled.references.indices {
+                compiled.references[index].description = ""
+            }
+            promptFacts = compiled
+        }
+        let isClip = timing.beatFrames.count == 1
         let input = ShotPromptWriter.Input(
             scene: sceneText,
             beatFrames: timing.beatFrames,
             windowSeconds: timing.windowSeconds,
             handOverSeconds: timing.handOverSeconds,
-            referenceGlossary: glossary
+            continuity: isClip ? .clip : .oneTake,
+            style: style,
+            soundscape: soundscape,
+            music: music,
+            references: structuredReferences,
+            facts: promptFacts
         )
         let prompts: [String]?
+        var promptError: (any Error)?
         do {
             prompts = try await write?(input)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             try Task.checkCancellation()
+            promptError = error
             prompts = nil
         }
-        let isClip = timing.beatFrames.count == 1
         guard isClip || prompts?.count == timing.beatFrames.count else {
+            if let promptError {
+                let cause = StudioSession.describePromptError(promptError)
+                throw StudioError.message("\(ShotPromptWriter.longTakeFailure) \(cause)")
+            }
             throw StudioError.message(ShotPromptWriter.longTakeFailure)
         }
         guard let references else { return (timing, prompts, nil) }

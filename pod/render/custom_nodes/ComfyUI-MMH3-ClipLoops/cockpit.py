@@ -6,6 +6,7 @@ import logging
 import math
 import re
 import urllib.request
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,6 @@ from comfy_api.latest import io
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3SigmaShift, align_frame_count
 
 from .canvas import grid_canvas
-from .runs import write_json
 
 Options = io.Custom("MMH3_OPTIONS")
 FIELD_LABEL = re.compile(
@@ -26,13 +26,6 @@ FIELD_LABEL = re.compile(
 ALIGNMENT_LINE = re.compile(
     r"\s*(For the target video, at |How the reference pictures align with the target video)"
 )
-# Winners of the 2026-10-31 blind turbo bake-off, both run at euler/simple with sigma shift 12/3.
-TURBO_4 = "MiniMax H3/speed/Iwannapose/minimax_h3_pdmd_4nfe_comfyui_v6.safetensors"
-TURBO_8 = "MiniMax H3/speed/Kijai/MiniMax-H3-FL2VA-Acc-8Step_pruned_comfy.safetensors"
-# Comfy-Org's Pika H3 Flex Ref2VA turbo LoRA, run as their template does: strength 1, lcm, BasicGuider (CFG 1, no
-# negative), the model's own shift, and this 6-step schedule.
-PIKA_FLEX = "MiniMax H3/speed/pika_h3_flex_ref2va_v1_bf16.safetensors"
-PIKA_FLEX_SIGMAS = "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0"
 # Shapes for Shot settings. Each is a shape (its nominal 1 MP canvas gives the ratio); megapixels sets the area and
 # grid_canvas turns the two into a size on H3's 32-pixel grid: 1 MP at 9:16 is 768x1344, 0.5 MP is 512x928.
 ASPECT_RATIOS = {
@@ -43,22 +36,6 @@ ASPECT_RATIOS = {
     "3:4": (864, 1152),
     "21:9": (1536, 640),
     "≈720p": (1280, 704),
-}
-# Saved graphs named a size, not a shape, before 2026-11-13; the frontend renames them. The ≈9:16 and ≈16:9 shapes went
-# away when every shape began using the 32-pixel grid size nearest its megapixels.
-RENAMED_ASPECT_RATIOS = {
-    "9:16 · 768×1344": "9:16",
-    "9:16 · 864×1536": "9:16",
-    "≈9:16 · 544×960": "9:16",
-    "≈9:16": "9:16",
-    "16:9 · 1344×768": "16:9",
-    "16:9 · 1536×864": "16:9",
-    "≈16:9": "16:9",
-    "1:1 · 1024×1024": "1:1",
-    "4:3 · 1152×864": "4:3",
-    "3:4 · 864×1152": "3:4",
-    "21:9 · 1536×640": "21:9",
-    "≈720p · 1280×704": "≈720p",
 }
 RTX_VSR_TARGET = "RTX Video Super Resolution · target size"
 VSR_QUALITIES = [
@@ -155,7 +132,7 @@ def compose_prompt(
 
 
 def format_prompt_file(prompt_set, shots, clips=()):
-    """The same sectioned text the frontend's Load/Save prompts reads and writes."""
+    """The sectioned text stored with a run."""
     parts = [
         f"=== {key} ===\n{prompt_set[key].strip()}"
         for key in ("style", "soundscape", "music", "negative")
@@ -191,7 +168,7 @@ def format_prompt_file(prompt_set, shots, clips=()):
 
 
 class MMH3ShotPrompts:
-    """One box per shot, or per beat in a one take (drawn by the frontend from shots_json), composed into H3's structured fields. Each box has
+    """One box per shot, or per beat in a one take (from shots_json), composed into H3's structured fields. Each box has
     an optional text_N socket: linked text replaces the box's text and is written back into the box. How many shots
     to make is shot_count on MMH3LongTake.
 
@@ -311,7 +288,7 @@ class MMH3ShotPrompts:
         entries = [entry or {} for entry in self.entries(shots_json)]
         fresh = None
         if draft and draft.get("id") and draft["id"] != draft_applied:
-            # A new draft: its texts go in the boxes this run, and the frontend writes them there for good.
+            # A new draft supplies the text for this run.
             start = draft.get("first_shot", max(1, first_shot))
             entries += [{}] * (start - 1 + len(draft.get("shots", [])) - len(entries))
             for offset, text in enumerate(draft.get("shots", [])):
@@ -464,7 +441,7 @@ class MMH3ShotSettings(io.ComfyNode):
 
     @classmethod
     def execute(cls, aspect_ratio, seconds, options=None) -> io.NodeOutput:
-        name = RENAMED_ASPECT_RATIOS.get(aspect_ratio["aspect_ratio"], aspect_ratio["aspect_ratio"])
+        name = aspect_ratio["aspect_ratio"]
         if name in ASPECT_RATIOS:
             width, height = grid_canvas(*ASPECT_RATIOS[name], float(aspect_ratio["megapixels"]))
         else:
@@ -482,23 +459,12 @@ class MMH3ShotSettings(io.ComfyNode):
 
 NO_LORA = "None"
 SAME_AS_GENERATION = "same as generation"
-BUILT_IN_PRESETS = ("Turbo 4-step", "Turbo 8-step", "Pika Flex 6-step", "Full 30-step", "Custom")
-PRESET_NAME = re.compile(r"[\w .+()-]{1,60}")
-# What a saved preset holds, with the values Custom opens on.
-PRESET_DEFAULTS = {
-    "lora": NO_LORA,
-    "strength": 1.0,
-    "shift_video": 12.0,
-    "shift_audio": 3.0,
-    "steps": 30,
-    "refine_steps": 8,
-    "sampler": "euler",
-    "scheduler": "simple",
-    "sigmas": "",
-    "refine_sampler": SAME_AS_GENERATION,
-    "refine_scheduler": SAME_AS_GENERATION,
-    "refine_denoise": 0.25,
-}
+GRAPH_PATH = Path("/opt/render/fixed-graph.json")
+
+
+@cache
+def fixed_graph():
+    return json.loads(GRAPH_PATH.read_text())
 
 
 def lora_names():
@@ -511,7 +477,7 @@ def listed(options, value):
     return options if value in options else [*options, value]
 
 
-def lora_inputs(options, lora, strength=1.0, shift_video=12.0, shift_audio=3.0):
+def lora_inputs(options, lora, strength, shift_video, shift_audio):
     return [
         io.Combo.Input("lora", options=options, default=lora),
         io.Float.Input("strength", default=strength, min=-4.0, max=4.0, step=0.01),
@@ -520,7 +486,7 @@ def lora_inputs(options, lora, strength=1.0, shift_video=12.0, shift_audio=3.0):
     ]
 
 
-def sampling_inputs(steps, refine_steps, sampler="euler", scheduler="simple"):
+def sampling_inputs(steps, refine_steps, sampler, scheduler):
     return [
         io.Int.Input("steps", default=steps, min=1, max=1000),
         io.Int.Input("refine_steps", default=refine_steps, min=1, max=1000),
@@ -535,8 +501,7 @@ def sampling_inputs(steps, refine_steps, sampler="euler", scheduler="simple"):
     ]
 
 
-def refine_inputs(sampler=SAME_AS_GENERATION, scheduler=SAME_AS_GENERATION, denoise=0.25):
-    """Last on the node, so graphs saved before these existed still line up."""
+def refine_inputs(sampler, scheduler, denoise):
     samplers = [SAME_AS_GENERATION, *comfy.samplers.SAMPLER_NAMES]
     schedulers = [SAME_AS_GENERATION, *comfy.samplers.SCHEDULER_NAMES]
     return [
@@ -558,53 +523,36 @@ def refine_inputs(sampler=SAME_AS_GENERATION, scheduler=SAME_AS_GENERATION, deno
     ]
 
 
-def preset_inputs(steps, refine_steps, lora=None, shift_video=12.0, sampler="euler", sigmas=None):
-    loras = lora_names()
-    inputs = lora_inputs(loras, preferred(loras, lora), shift_video=shift_video) if lora else []
-    inputs += sampling_inputs(steps, refine_steps, sampler)
-    if sigmas:
-        inputs.append(
-            io.String.Input(
-                "sigmas",
-                default=sigmas,
-                tooltip=(
-                    "The adapter's own schedule, highest first. It replaces steps and scheduler for generation."
-                ),
+def preset_inputs(settings, *, custom=False):
+    """Expose exactly the fields the app submits for this built-in or saved preset."""
+    inputs = []
+    if "lora" in settings:
+        lora = settings["lora"]
+        choices = lora_names()
+        if custom:
+            choices = [NO_LORA, *choices]
+        inputs.extend(
+            lora_inputs(
+                listed(choices, lora),
+                lora,
+                settings["strength"],
+                settings["shift_video"],
+                settings["shift_audio"],
             )
         )
-    return inputs + refine_inputs()
-
-
-def custom_inputs(
-    lora=NO_LORA,
-    strength=1.0,
-    shift_video=12.0,
-    shift_audio=3.0,
-    steps=30,
-    refine_steps=8,
-    sampler="euler",
-    scheduler="simple",
-    sigmas="",
-    refine_sampler=SAME_AS_GENERATION,
-    refine_scheduler=SAME_AS_GENERATION,
-    refine_denoise=0.25,
-):
-    """Custom and saved presets show every setting, with the LoRA optional."""
-    return [
-        *lora_inputs(
-            listed([NO_LORA, *lora_names()], lora), lora, strength, shift_video, shift_audio
-        ),
-        *sampling_inputs(steps, refine_steps, sampler, scheduler),
-        io.String.Input(
-            "sigmas",
-            default=sigmas,
-            tooltip=(
-                "Optional manual schedule, highest first, e.g. 1.0, 0.972973, 0.923077, 0.8, 0.571429, "
-                "0.333333, 0.0. When set it replaces steps and scheduler for generation."
-            ),
-        ),
-        *refine_inputs(refine_sampler, refine_scheduler, refine_denoise),
-    ]
+    inputs.extend(
+        sampling_inputs(
+            settings["steps"], settings["refine_steps"], settings["sampler"], settings["scheduler"]
+        )
+    )
+    if "sigmas" in settings:
+        inputs.append(io.String.Input("sigmas", default=settings["sigmas"]))
+    inputs.extend(
+        refine_inputs(
+            settings["refine_sampler"], settings["refine_scheduler"], settings["refine_denoise"]
+        )
+    )
+    return inputs
 
 
 def parse_sigmas(text):
@@ -645,15 +593,18 @@ def saved_presets():
     return presets if isinstance(presets, dict) else {}
 
 
-def clean_preset(values):
+def clean_preset(values, defaults):
     """Exactly the settings a preset holds, in their proper types. Presets without a LoRA or shift get Custom's."""
     merged = {
-        **PRESET_DEFAULTS,
-        **{key: value for key, value in values.items() if key in PRESET_DEFAULTS},
+        **defaults,
+        **{key: value for key, value in values.items() if key in defaults},
     }
     try:
         clean: dict[str, Any] = {
-            key: type(default)(merged[key]) for key, default in PRESET_DEFAULTS.items()
+            key: (float if key in {"strength", "shift_video", "shift_audio"} else type(default))(
+                merged[key]
+            )
+            for key, default in defaults.items()
         }
     except (TypeError, ValueError) as error:
         raise ValueError(f"A speed preset holds a value of the wrong type: {error}") from error
@@ -665,34 +616,17 @@ def clean_preset(values):
     return clean
 
 
-def save_speed_preset(name, values):
-    name = str(name).strip()
-    if not PRESET_NAME.fullmatch(name):
-        raise ValueError("A preset name takes 1 to 60 letters, numbers, spaces and . + ( ) _ -")
-    if name.casefold() in {built_in.casefold() for built_in in BUILT_IN_PRESETS}:
-        raise ValueError(f'"{name}" is a built-in preset. Choose another name.')
-    clean = clean_preset(values)
-    path = presets_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, {**saved_presets(), name: clean})
-    return name
-
-
-def delete_speed_preset(name):
-    presets = saved_presets()
-    if name not in presets:
-        raise ValueError(f'No saved preset is called "{name}".')
-    del presets[name]
-    write_json(presets_file(), presets)
-
-
-def saved_options():
+def saved_options(built_ins):
     options = []
     for name, values in sorted(saved_presets().items(), key=lambda item: item[0].casefold()):
-        if name in BUILT_IN_PRESETS:
+        if name in built_ins:
             continue
         try:
-            options.append(io.DynamicCombo.Option(name, custom_inputs(**clean_preset(values))))
+            options.append(
+                io.DynamicCombo.Option(
+                    name, preset_inputs(clean_preset(values, built_ins["Custom"]), custom=True)
+                )
+            )
         except (AttributeError, ValueError) as error:
             logging.warning(f'MMH3: skipping saved speed preset "{name}": {error}')
     return options
@@ -723,6 +657,8 @@ class MMH3SpeedPreset(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
+        built_ins = fixed_graph()["choices"]["49"]["preset"].copy()
+        built_ins["Custom"] = built_ins.pop("*")
         return io.Schema(
             node_id="MMH3SpeedPreset",
             display_name="MMH3 • Speed preset",
@@ -733,15 +669,13 @@ class MMH3SpeedPreset(io.ComfyNode):
                 io.DynamicCombo.Input(
                     "preset",
                     options=[
-                        io.DynamicCombo.Option("Turbo 4-step", preset_inputs(4, 3, TURBO_4)),
-                        io.DynamicCombo.Option("Turbo 8-step", preset_inputs(8, 4, TURBO_8)),
-                        io.DynamicCombo.Option(
-                            "Pika Flex 6-step",
-                            preset_inputs(6, 3, PIKA_FLEX, sampler="lcm", sigmas=PIKA_FLEX_SIGMAS),
+                        *(
+                            io.DynamicCombo.Option(
+                                name, preset_inputs(values, custom=name == "Custom")
+                            )
+                            for name, values in built_ins.items()
                         ),
-                        io.DynamicCombo.Option("Full 30-step", preset_inputs(30, 8)),
-                        io.DynamicCombo.Option("Custom", custom_inputs()),
-                        *saved_options(),
+                        *saved_options(built_ins),
                     ],
                 ),
             ],
@@ -1162,9 +1096,6 @@ class MMH3EnhanceSettings(io.ComfyNode):
         return io.NodeOutput({**options, **values})
 
 
-REFERENCE_SLOTS = 4
-
-
 class MMH3LongTake(io.ComfyNode):
     """How shots continue: relay chains separate generations through each shot's last frame; one take samples
     the selected shots as the beats of one latent, one H3Forge context window per beat. A one take can also carry
@@ -1178,6 +1109,9 @@ class MMH3LongTake(io.ComfyNode):
 
     @classmethod
     def define_schema(cls):
+        graph = fixed_graph()
+        settings = graph["base"]["27"]["inputs"]
+        continuity = graph["choices"]["27"]["continuity"]["one take"]
         return io.Schema(
             node_id="MMH3LongTake",
             display_name="MMH3 • Long take",
@@ -1193,7 +1127,7 @@ class MMH3LongTake(io.ComfyNode):
                             [
                                 io.Float.Input(
                                     "overlap_seconds",
-                                    default=2.0,
+                                    default=continuity["overlap_seconds"],
                                     min=0.5,
                                     max=10.0,
                                     step=0.1,
@@ -1204,7 +1138,7 @@ class MMH3LongTake(io.ComfyNode):
                                 ),
                                 io.Float.Input(
                                     "max_window_seconds",
-                                    default=33.0,
+                                    default=continuity["max_window_seconds"],
                                     min=5.0,
                                     max=60.0,
                                     step=0.5,
@@ -1215,7 +1149,7 @@ class MMH3LongTake(io.ComfyNode):
                                 ),
                                 io.Float.Input(
                                     "refine_window_seconds",
-                                    default=15.5,
+                                    default=continuity["refine_window_seconds"],
                                     min=5.0,
                                     max=60.0,
                                     step=0.5,
@@ -1227,14 +1161,14 @@ class MMH3LongTake(io.ComfyNode):
                                 ),
                                 io.Boolean.Input(
                                     "stagger",
-                                    default=True,
+                                    default=continuity["stagger"],
                                     tooltip=(
                                         "Shift the windows a little every step so seams never sit in one place."
                                     ),
                                 ),
                                 io.Boolean.Input(
                                     "freenoise",
-                                    default=True,
+                                    default=continuity["freenoise"],
                                     tooltip=(
                                         "Start overlapping windows from shared noise so they agree where they meet."
                                     ),
@@ -1244,10 +1178,9 @@ class MMH3LongTake(io.ComfyNode):
                     ],
                     tooltip="Bypassing this node is the same as relay.",
                 ),
-                # After continuity, so the values of graphs saved before it keep their places.
                 io.Int.Input(
                     "shot_count",
-                    default=3,
+                    default=settings["shot_count"],
                     min=1,
                     max=999,
                     tooltip=(
@@ -1256,21 +1189,9 @@ class MMH3LongTake(io.ComfyNode):
                         "one with text is made."
                     ),
                 ),
-                *[
-                    io.Image.Input(
-                        f"reference_{n}",
-                        optional=True,
-                        tooltip=(
-                            f"One take only, kept for older graphs: a reference image every window sees, <Picture {n}> in the "
-                            "Shot prompts. MMH3 • References holds pictures, RefPack sets "
-                            "and RefMods, and works in relay too; its pictures win over these."
-                        ),
-                    )
-                    for n in range(1, REFERENCE_SLOTS + 1)
-                ],
                 io.Int.Input(
                     "frozen_steps",
-                    default=-1,
+                    default=settings["frozen_steps"],
                     min=-1,
                     max=999,
                     tooltip=(
@@ -1282,7 +1203,6 @@ class MMH3LongTake(io.ComfyNode):
                         "hand-over redone, nothing extra when every hand-over reads smooth."
                     ),
                 ),
-                # Last so the one-take and relay widget positions in existing graphs stay put.
                 io.Boolean.Input(
                     "window_per_beat",
                     display_name="window per beat",
@@ -1311,21 +1231,12 @@ class MMH3LongTake(io.ComfyNode):
 
     @classmethod
     def execute(
-        cls, options, continuity, shot_count=3, frozen_steps=-1, window_per_beat=False, **references
+        cls, options, continuity, shot_count, frozen_steps, window_per_beat=False
     ) -> io.NodeOutput:
-        options = {
-            key: value for key, value in options.items() if key not in ("take", "take_references")
-        }
+        options = {key: value for key, value in options.items() if key != "take"}
         options["shot_count"] = shot_count
         if continuity["continuity"] == "relay":
             return io.NodeOutput(options, shot_count, "relay")
-        slots = [references.get(f"reference_{n}") for n in range(1, REFERENCE_SLOTS + 1)]
-        images = [image for image in slots if image is not None]
-        if any(image is None for image in slots[: len(images)]):
-            raise ValueError(
-                "Connect reference images from reference_1 on without gaps; they are <Picture 1>, "
-                "<Picture 2> and so on in that order."
-            )
         take = {
             key: continuity[key]
             for key in (
@@ -1339,16 +1250,15 @@ class MMH3LongTake(io.ComfyNode):
         take["frozen_steps"] = frozen_steps
         if window_per_beat:
             take["window_per_beat"] = True
-        # The images ride beside the settings, which are saved in the manifest.
         return io.NodeOutput(
-            {**options, "take": take, **({"take_references": images} if images else {})},
+            {**options, "take": take},
             shot_count,
             "one take",
         )
 
 
 class MMH3Notify:
-    """Tells you a queue finished: a browser notification and chime (frontend), and optionally an ntfy push."""
+    """Finish the queue with the app notification settings and an optional ntfy push."""
 
     @classmethod
     def INPUT_TYPES(cls):

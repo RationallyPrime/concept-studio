@@ -2,10 +2,11 @@ import ConceptCore
 import Foundation
 
 extension GPUWorkspace {
-    /// Clients can retain a pod service URL across awaits. Recheck the pod at every request.
+    /// Clients can retain a pod service URL across awaits. Recheck the pod at every request. These
+    /// calls carry the agent token to the pod's own host, which never redirects, so refuse redirects.
     func serviceTransport(_ transport: any HTTPTransport) -> any HTTPTransport {
         let revision = agentStartRevision
-        return PodServiceTransport(transport: transport) { [weak self] in
+        return PodServiceTransport(transport: transport.refusingRedirects()) { [weak self] in
             guard let self else { throw CancellationError() }
             if podImageRefused { throw StudioError.message(Self.refusedPodImageMessage) }
             try requireCurrentAgentStart(revision)
@@ -163,5 +164,9 @@ private struct PodServiceTransport: HTTPTransport {
         let response = try await transport.send(request)
         try checkPod()
         return response
+    }
+
+    func refusingRedirects(timeout: TimeInterval?) -> any HTTPTransport {
+        PodServiceTransport(transport: transport.refusingRedirects(timeout: timeout), checkPod: checkPod)
     }
 }

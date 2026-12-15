@@ -27,7 +27,7 @@ extension GPUWorkspace {
                 isAudio: false
             ))
             sources.append(ReferenceAssetManifestSource(
-                filename: name, kind: input.kind, maskFilename: nil, originalName: input.sampleID
+                filename: name, kind: input.kind, originalName: input.sampleID
             ))
         }
         if let audio = request.audioInput {
@@ -39,14 +39,13 @@ extension GPUWorkspace {
                 isAudio: true
             ))
             sources.append(ReferenceAssetManifestSource(
-                filename: name, kind: .audio, maskFilename: nil, originalName: audio.sampleID
+                filename: name, kind: .audio, originalName: audio.sampleID
             ))
         }
         let manifest = ReferenceAssetManifest(
             slug: request.slug, name: request.name, trigger: request.trigger,
-            role: request.config.role, conceptType: request.config.role.refModConceptType,
-            description: String(request.config.referenceDescription.prefix(4000)),
-            formats: ["refpack"],
+            role: request.config.role, conceptType: request.config.role.conceptType,
+            description: request.config.referenceDescription,
             referenceMegapixels: request.config.referenceMegapixels,
             videoFramePolicy: request.config.videoFramePolicy,
             sources: sources
@@ -85,6 +84,7 @@ extension GPUWorkspace {
         _ request: ReferenceAssetBuildRequest,
         in projectDirectory: URL,
         runID: String,
+        build: inout ComputeJob,
         record: @MainActor (ReferenceAssetBuildOutcome) throws -> Void,
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> ReferenceAssetBuildOutcome {
@@ -102,7 +102,7 @@ extension GPUWorkspace {
         ) { files, manifest in
             let input = try Self.serverlessJobInput(files: files, manifest: manifest)
             return try await runServerlessReferenceBuild(
-                input, fileCount: files.count, image: image, runpod: runpod, progress: progress
+                input, fileCount: files.count, image: image, runpod: runpod, build: &build, progress: progress
             )
         }
         try Task.checkCancellation()
@@ -114,8 +114,8 @@ extension GPUWorkspace {
         return outcome
     }
 
-    private func runServerlessReferenceBuild(
-        _ input: JSONObject, fileCount: Int, image: String, runpod: RunPodProvider,
+    func runServerlessReferenceBuild(
+        _ input: JSONObject, fileCount: Int, image: String, runpod: RunPodProvider, build: inout ComputeJob,
         progress: @escaping @MainActor (String) -> Void
     ) async throws -> [IncrementalRefPackBuild.Output] {
         let saved = savedRefPackEndpoint
@@ -124,17 +124,71 @@ extension GPUWorkspace {
         }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
+        if let warning = compute?.unconfirmedBuildStop {
+            guard let confirm = compute?.confirmRefPackStop, await confirm(warning), !Task.isCancelled,
+                  compute?.unconfirmedBuildStop == warning else { throw CancellationError() }
+            compute?.unconfirmedBuildStop = nil
+        }
+        compute?.buildingServerless = true
+        defer { compute?.buildingServerless = false }
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
         let endpoint = try await client.ensureEndpoint(saved, image: image)
+        try Task.checkCancellation()
+        guard key == refPackEndpointKey, (provider as? RunPodProvider)?.key == runpod.key else {
+            throw StudioError.message("The RunPod account changed. Review the build again.")
+        }
         if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
         progress("Sending \(fileCount) reference \(fileCount == 1 ? "file" : "files") to Runpod…")
-        let job = try await client.submit(input, to: endpoint)
-        let items = try await withTaskCancellationHandler {
-            try await Self.awaitServerlessBuild(job, on: endpoint, client: client, progress: progress)
-        } onCancel: {
-            Task { try? await client.cancel(job, on: endpoint) }
+        try Task.checkCancellation()
+        build.remoteID = nil
+        build.externalEndpoint = endpoint.queueURL
+        build.startedAt = Date()
+        let job: String
+        do {
+            job = try await Task { try await client.submit(input, to: endpoint) }.value
+        } catch let refusal as RunPodServerless.SubmissionRejected {
+            throw refusal
+        } catch {
+            let warning = "No RefPack job ID. The job may still be running. Check RunPod before retrying."
+            compute?.unconfirmedBuildStop = warning
+            throw StudioError.message(warning)
         }
+        build.remoteID = job
+        var items: [JSONValue] = []
+        do {
+            try await Self.awaitServerlessBuild(job, on: endpoint, client: client, items: &items, progress: progress)
+        } catch {
+            let cancelled = Task.isCancelled
+            // A build has no resumable stream. If collection breaks, settle the original job before retry.
+            let status = await Task<RunPodServerless.Job?, Never> {
+                if !cancelled, let observed = try? await client.status(of: job, on: endpoint),
+                   observed.isTerminal { return observed }
+                _ = try? await client.cancel(job, on: endpoint)
+                return try? await client.status(of: job, on: endpoint)
+            }.value
+            build.cost = await Task { await Self.buildCost(items, status: status, client: client) }.value
+            if status?.isTerminal != true {
+                let warning = "RunPod did not confirm the RefPack stop. Check job \(job) in the original account."
+                compute?.unconfirmedBuildStop = warning
+                if !cancelled { throw StudioError.message(warning) }
+            }
+            if !cancelled,
+               let reason = status?.error { throw StudioError.message("The serverless build failed: \(reason)") }
+            throw error
+        }
+        let status = try? await client.status(of: job, on: endpoint)
+        build.cost = await Self.buildCost(items, status: status, client: client)
         return try Self.decodedServerlessOutputs(items)
+    }
+
+    private static func buildCost(
+        _ items: [JSONValue], status: RunPodServerless.Job?, client: RunPodServerless
+    ) async -> Double? {
+        guard let status,
+              let gpu = items.lazy.compactMap({ $0.objectValue?["stats"]?.objectValue?["gpu"]?.stringValue }).first
+        else { return nil }
+        let rate = try? await client.buildRate(device: gpu)
+        return status.executionCost(hourlyRate: rate)
     }
 
     /// The job input: the manifest and every staged file inline, refused when it would pass Runpod's request cap.
@@ -195,11 +249,11 @@ extension GPUWorkspace {
     /// so the worker streams it in chunks rather than returning it.
     @MainActor private static func awaitServerlessBuild(
         _ job: String, on endpoint: RunPodServerless.Endpoint, client: RunPodServerless,
-        progress: @escaping @MainActor (String) -> Void
-    ) async throws -> [JSONValue] {
+        items: inout [JSONValue], progress: @escaping @MainActor (String) -> Void
+    ) async throws {
         var announced: RunPodServerless.JobState?
-        var items: [JSONValue] = []
         while true {
+            try Task.checkCancellation()
             let read = try await client.stream(of: job, on: endpoint)
             items += read.items
             if let error = items.lazy.compactMap({ $0.objectValue?["error"]?.stringValue }).first {
@@ -208,6 +262,7 @@ extension GPUWorkspace {
             if read.state != announced || !read.items.isEmpty {
                 announced = read.state
                 switch read.state {
+                case .unknown: progress("Waiting for RunPod to confirm the build status…")
                 case .queued: progress("Waiting for a serverless GPU on Runpod…")
                 case .running:
                     let parts = items.count(where: { $0.objectValue?["chunk"] != nil })
@@ -219,15 +274,14 @@ extension GPUWorkspace {
             case .completed:
                 // A last read collects anything streamed after the read that saw the job finish.
                 items += try await client.stream(of: job, on: endpoint).items
-                return items
+                return
             case .failed:
-                let status = try? await client.status(of: job, on: endpoint)
-                throw StudioError.message("The serverless build failed: \(status?.error ?? "no reason given").")
+                throw StudioError.message("The serverless build failed.")
             case .timedOut:
                 throw StudioError.message("The serverless build ran past its time limit and was stopped.")
             case .cancelled:
                 throw CancellationError()
-            case .queued, .running:
+            case .queued, .running, .unknown:
                 if read.items.isEmpty { try await Task.sleep(for: .seconds(2)) }
             }
         }

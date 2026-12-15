@@ -1,3 +1,4 @@
+import ConceptCore
 import PrevisCore
 import ShotsMedia
 import SwiftUI
@@ -16,7 +17,7 @@ struct ShotsBlockingSheet: View {
     @State private var failure: String?
 
     private var hasModel: Bool {
-        !session.demoMode && !session.modelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        session.hasPromptModel
     }
 
     var body: some View {
@@ -39,10 +40,12 @@ struct ShotsBlockingSheet: View {
             Toggle("Read the description with the language model", isOn: $usesModel)
                 .disabled(!hasModel)
                 .help(hasModel
-                    ? "On: the model chosen in Settings reads the description. Off: Shots reads it itself, which "
-                    + "needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
-                    : "No language model is chosen in Settings, so Shots reads the description itself. Spell out "
-                    + "the frame words, such as \"frame left\" and \"behind the\".")
+                    ? "On: the Prompt model chosen in Settings reads the description. Off: Shots reads it itself, "
+                    + "which needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
+                    : "\(session.promptModelUnavailableReason ?? "No Prompt model is chosen in Settings.") "
+                    + "Shots reads the description itself instead; spell out the frame words, such as "
+                    + "\"frame left\" and \"behind the\".")
+            FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle").shotsAttention()
             }
@@ -87,22 +90,21 @@ struct ShotsBlockingSheet: View {
     private func block() {
         guard task == nil else { return }
         failure = nil
-        let rows = ShotsBlocking.rows(in: text)
-        let withModel = usesModel && hasModel
+        let input = text
+        let withModel = usesModel
         task = Task { @MainActor in
             defer { task = nil }
-            do {
-                outcome = try await ShotsBlocking.block(rows: rows, sceneID: sceneID, in: store) { row, scene in
-                    if withModel {
-                        return try await ShotBlockingWriter.read(row, scene: scene, endpoint: session.endpoint())
-                    }
-                    return BlockingReader.brief(from: row, scene: scene)
-                }
-                AccessibilityNotification.Announcement("Blocked \(outcome.count) shots.").post()
-            } catch is CancellationError {
+            switch await ShotsBlocking.run(
+                text: input, sceneID: sceneID, in: store, session: session, usesModel: withModel
+            ) {
+            case let .blocked(outcomes):
+                outcome = outcomes
+                AccessibilityNotification.Announcement("Blocked \(outcomes.count) shots.").post()
+            case .cancelled:
                 // Cancelling leaves the scene as it was.
-            } catch {
-                failure = error.localizedDescription
+                break
+            case let .failed(message):
+                failure = message
             }
         }
     }
@@ -110,6 +112,12 @@ struct ShotsBlockingSheet: View {
 
 /// Applying written descriptions to a scene.
 @MainActor enum ShotsBlocking {
+    enum RunOutcome: Equatable {
+        case blocked([Outcome])
+        case cancelled
+        case failed(String)
+    }
+
     struct Outcome: Equatable {
         var shotID: ShotID
         var shotName: String
@@ -120,6 +128,36 @@ struct ShotsBlockingSheet: View {
     /// One row per non-empty line.
     static func rows(in text: String) -> [String] {
         text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// Runs the blocking sheet flow against `session`'s configured Prompt model (when enabled and available)
+    /// or the offline spatial parser otherwise. Leaves the scene untouched on cancellation or failure.
+    static func run(
+        text: String,
+        sceneID: SceneID,
+        in store: ShotsStore,
+        session: StudioSession,
+        usesModel: Bool,
+        transport: any HTTPStreamingTransport = URLSessionTransport()
+    ) async -> RunOutcome {
+        let rows = rows(in: text)
+        let withModel = usesModel && session.hasPromptModel
+        do {
+            let endpoint = withModel && !rows.isEmpty
+                ? try await session.resolvePromptEndpoint(transport: transport) : nil
+            let outcomes = try await block(rows: rows, sceneID: sceneID, in: store) { row, scene in
+                if let endpoint {
+                    return try await ShotBlockingWriter.read(row, scene: scene, endpoint: endpoint)
+                }
+                return BlockingReader.brief(from: row, scene: scene)
+            }
+            return .blocked(outcomes)
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            if Task.isCancelled { return .cancelled }
+            return .failed(StudioSession.describePromptError(error))
+        }
     }
 
     /// Reads each row into a brief and blocks it, all on a copy of the scene; the store takes the result as one
