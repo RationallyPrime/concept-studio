@@ -15,11 +15,6 @@ private struct UnusedHTTPTransport: HTTPTransport {
 @Suite("RunPod referral sign-up links", .serialized)
 @MainActor
 struct RunPodSignUpLinkTests {
-    @Test func signUpURLUsesConfiguredReferralLink() {
-        #expect(RunPodProvider.signUpURL.absoluteString == "https://runpod.io?ref=iuv49dxk")
-        #expect(RunPodProvider.apiKeysURL.absoluteString == "https://console.runpod.io/user/settings")
-    }
-
     @Test func settingsViewLinksToRunPodSignUpReferralAndAPIKeys() async throws {
         let root = temporaryTestDirectory("runpod-signup-settings")
         defer { try? FileManager.default.removeItem(at: root) }

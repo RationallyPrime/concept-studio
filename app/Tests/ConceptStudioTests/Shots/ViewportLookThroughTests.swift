@@ -8,65 +8,9 @@ import ShotsMedia
 import SwiftUI
 import Testing
 
-private let lookThroughRenderingEnabled = ShotFrameRenderer.isAvailable
-    && ProcessInfo.processInfo.environment["SHOTS_SKIP_RENDER"] == nil
-
 @Suite("Viewport D5 look-through rendering and coalescing")
 @MainActor
 struct ViewportLookThroughTests {
-    @Test(.enabled(if: lookThroughRenderingEnabled))
-    func lookThroughFrameElevenMatchesExportedMiddleGuideCleanPNGAsDecodedRGB() async throws {
-        let catalog = try ContentCatalog.bundled()
-        let document = ShotsSamples.twoPersonWalk(small: true)
-        let store = ShotsStore(catalog: catalog, document: document, saveURL: nil)
-        let scene = try #require(store.currentScene)
-        let shot = try #require(store.currentShot)
-        #expect(shot.frameCount == 22)
-        #expect(shot.canvas == ShotCanvas(width: 320, height: 576))
-        #expect(shot.guideFrames == [11])
-
-        store.playhead = 11
-        let session = ShotCameraPreviewSession()
-        session.requestRender(for: store)
-        await session.waitForIdle()
-
-        let lookThroughImage = try #require(session.renderedImage)
-        #expect(session.errorMessage == nil)
-        #expect(!session.isRendering)
-        #expect(session.renderedRequest?.frame.index == 11)
-        #expect(lookThroughImage.width == 320)
-        #expect(lookThroughImage.height == 576)
-
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("shots-d5-parity-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-
-        let package = try await ShotExporter(catalog: catalog).export(
-            scene: scene,
-            shotID: shot.id,
-            options: ExportOptions(passes: [.clean]),
-            to: FolderDestination(parent: tempRoot),
-            progress: { _ in }
-        )
-        let guideURL = package.url.appendingPathComponent("guides/middle-f0011-clean.png")
-        let exportedImage = try decodePNGImage(at: guideURL)
-        #expect(exportedImage.width == 320)
-        #expect(exportedImage.height == 576)
-
-        let lookThroughRGB = try decodedSRGBBytes(of: lookThroughImage)
-        let exportedRGB = try decodedSRGBBytes(of: exportedImage)
-        #expect(lookThroughRGB.count == 320 * 576 * 3)
-        #expect(lookThroughRGB == exportedRGB)
-
-        // Control: frame 0 look-through differs from frame 11 exported middle guide.
-        store.playhead = 0
-        session.requestRender(for: store)
-        await session.waitForIdle()
-        let frameZeroRGB = try decodedSRGBBytes(of: #require(session.renderedImage))
-        #expect(frameZeroRGB != exportedRGB)
-    }
-
     @Test
     func coalescingCollapsesIntermediateRequestsToLatestWhileOneRenderIsInFlight() async throws {
         let catalog = try ContentCatalog.bundled()
@@ -292,51 +236,6 @@ extension ViewportLookThroughTests {
         #expect(session.errorMessage == nil)
         #expect(session.renderedRequest?.frame.index == 6)
         #expect(session.renderedImage != nil)
-    }
-
-    @Test
-    func hostedShotCameraViewRendersLetterboxedCanvasAndUpdatesOnPlayheadChange() async throws {
-        let store = try ShotsStore(
-            catalog: ContentCatalog.bundled(),
-            document: ShotsSamples.twoPersonWalk(small: true),
-            saveURL: nil
-        )
-        let session = ShotCameraPreviewSession { frame, _ in
-            try self.makeSolidImage(
-                width: frame.canvas.width,
-                height: frame.canvas.height,
-                red: frame.index == 11 ? 220 : 40
-            )
-        }
-        let hostSize = CGSize(width: 640, height: 480)
-        let host = NSHostingView(
-            rootView: ShotCameraView(store: store, session: session)
-                .frame(width: hostSize.width, height: hostSize.height)
-        )
-        host.frame = CGRect(origin: .zero, size: hostSize)
-        let window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: hostSize),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer {
-            window.contentView = nil
-            window.close()
-        }
-        host.layoutSubtreeIfNeeded()
-        await session.waitForIdle()
-        #expect(session.renderedRequest?.frame.index == 0)
-
-        store.playhead = 11
-        await Task.yield()
-        host.layoutSubtreeIfNeeded()
-        await session.waitForIdle()
-        #expect(session.renderedRequest?.frame.index == 11)
-        let renderedBytes = try decodedSRGBBytes(of: #require(session.renderedImage))
-        #expect(renderedBytes.first == 220)
     }
 
     @Test

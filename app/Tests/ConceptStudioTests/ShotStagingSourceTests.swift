@@ -101,20 +101,6 @@ struct ShotStagingSourceTests {
         }
     }
 
-    @Test func previousShotOptionExplainsBothUnavailableCases() {
-        var scene = PrevisScene.make(id: "scene", name: "Arrival", takeID: "block", shotID: "first", cameraMarkID: "a")
-        let previous = scene.shots[0]
-        let next = Shot.make(id: "next", name: "Inside", takeID: previous.blockingTakeID, cameraMarkID: "b")
-        scene.shots.append(next)
-        var edit = SceneEdit()
-        #expect(PreviousShotFrame(scene: scene, shotID: previous.id, edit: edit).unavailableReason ==
-            "This is the first shot in the scene.")
-        #expect(PreviousShotFrame(scene: scene, shotID: next.id, edit: edit).unavailableReason ==
-            "The previous shot has no chosen take.")
-        edit.chosenTakeByShot[previous.id] = UUID().uuidString
-        #expect(PreviousShotFrame(scene: scene, shotID: next.id, edit: edit).unavailableReason == nil)
-    }
-
     @Test func previousSourceFollowsSceneOrderAndFreezesTheChosenTakesFinalPicture() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

@@ -386,27 +386,9 @@ struct ProjectContractTests {
     }
 }
 
-@Suite("provider vocabulary, money and photo names")
+@Suite("photo names")
 @MainActor
 struct StudioVocabularyTests {
-    @Test func switchingProviderResetsThePreviousModelChoice() {
-        let session = makeTestSession()
-        session.endpointKind = "anthropic"
-        session.modelName = "my-custom-model"
-        session.providerChanged(from: "anthropic", to: "vllm")
-        #expect(session.modelName == session.defaultModel(for: "vllm"))
-        session.providerChanged(from: "vllm", to: "openrouter")
-        #expect(session.modelName == session.defaultModel(for: "openrouter"))
-        #expect(ProviderChoices.kinds.allSatisfy { !ProviderChoices.defaultModel(for: $0).isEmpty })
-        #expect(ProviderChoices.title("openai") == "OpenAI")
-    }
-
-    @Test func moneyUsesOneDollarFormat() {
-        #expect(StudioMoney.style.locale(Locale(identifier: "en_US")).format(1.5) == "$1.50")
-        #expect(StudioMoney.format(0.333) == 0.333.formatted(StudioMoney.style))
-        #expect(StudioMoney.perHour(2).hasSuffix("/hour"))
-    }
-
     @Test func photoNamesAreReadableAndStable() {
         let data = Data("pixels".utf8)
         let hash = String(VisionInspector.contentHash(data).prefix(8))

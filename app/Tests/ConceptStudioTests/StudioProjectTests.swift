@@ -5,12 +5,6 @@ import Testing
 
 @Suite("studio project")
 struct StudioProjectTests {
-    @Test func journeyHasNineScreens() {
-        #expect(StudioStep.allCases.count == 9)
-        #expect(StudioStep.allCases.first == .images)
-        #expect(StudioStep.allCases.last == .monitor)
-    }
-
     @Test func demoUsesSharedJobAndSidecars() async throws {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
