@@ -62,7 +62,11 @@ struct ServerlessRenderSheet: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
-                    guard remaining.isEmpty, let token = session.checkedRenderToken(for: variant) else { return }
+                    guard remaining.isEmpty else { return }
+                    guard let token = session.checkedRenderToken(for: variant) else {
+                        Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
+                        return
+                    }
                     onSubmit(token, retainLatent, publication)
                 }
                 .disabled(!remaining.isEmpty)

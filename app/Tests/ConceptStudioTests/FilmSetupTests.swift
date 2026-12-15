@@ -57,6 +57,34 @@ struct FilmSetupTests {
         #expect(session.compute.jobs.records.isEmpty)
     }
 
+    @Test func returningFromTheProviderRechecksAccessWithoutSubmitting() async throws {
+        let prefs = IsolatedDefaults()
+        defer { prefs.remove() }
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let session = StudioSession(
+            preferences: prefs.defaults, secrets: MemorySecretStore(), computeURL: root.appendingPathComponent("jobs")
+        )
+        let wire = GateTransport()
+        try await session.saveFilmKey("rpa_artist", account: "runpod", transport: wire)
+        try await session.saveFilmKey("hf_reader", account: session.gpu.renderTokenKey, transport: wire)
+        let view = ShotControls(content: FilmSetupView(
+            session: session, operation: .take(publish: false, long: false), route: .fl2va, transport: wire
+        ))
+        defer { view.close() }
+        try await view.requireText("Set up filmmaking")
+        try #require(await eventually {
+            if case .unknown = session.filmAccounts.setup.states[.modelAccess],
+               session.filmAccounts.setup.states[.readToken] == .met { return true }
+            return false
+        })
+        await wire.grant()
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        try await view.requireText("Accounts ready")
+        #expect(session.checkedRenderToken(for: .fl2va) == "hf_reader")
+        #expect(session.compute.jobs.records.isEmpty)
+    }
+
     @Test func welcomeShowsEachSetupActionTogetherAndLinksToTheCorrectProvider() async throws {
         let prefs = IsolatedDefaults()
         defer { prefs.remove() }
@@ -82,5 +110,17 @@ struct FilmSetupTests {
         try await view.press(FilmSetup.Requirement.modelAccess.title)
         try await view.press("Render model access")
         #expect(opened == [RunPodProvider.apiKeysURL, H3VideoVariant.tokenSettingsURL, H3VideoVariant.modelPageURL])
+    }
+}
+
+private actor GateTransport: HTTPTransport {
+    private var status = 403
+    func grant() {
+        status = 200
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResponse {
+        #expect(request.httpMethod == "GET" || request.httpMethod == "HEAD")
+        return try await FilmAccountFixture(inventory: status).send(request)
     }
 }

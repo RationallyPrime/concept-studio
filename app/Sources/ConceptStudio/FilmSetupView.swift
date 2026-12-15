@@ -22,6 +22,7 @@ struct FilmSetupView: View {
     @Bindable var session: StudioSession
     let operation: FilmSetup.Operation
     let route: H3VideoVariant
+    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
     @Environment(\.dismiss) private var dismiss
     @State private var expanded: FilmSetup.Requirement?
     @State private var revision = 0
@@ -65,11 +66,12 @@ struct FilmSetupView: View {
             await session.chatGPT.load()
             await session.loadHuggingFace()
         }
-        .task(id: revision) { await session.filmAccounts.refresh(session, route: route) }
+        .task(id: revision) { await session.filmAccounts.refresh(session, route: route, transport: transport) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             revision += 1
         }
         .onChange(of: session.demoMode) { if session.demoMode { dismiss() } }
+        .chatGPTPlanNotice(session)
         .onChange(of: session.gpu.runpodKeyFingerprint) { revision += 1 }
         .onChange(of: session.providerCredentialRevision) { revision += 1 }
         .onChange(of: session.promptKeyAccount) { session.filmAccounts.readLocalKeys(session) }
