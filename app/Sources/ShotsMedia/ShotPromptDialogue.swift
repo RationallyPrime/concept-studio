@@ -13,13 +13,25 @@ public extension PromptFacts {
             self.text = text
         }
 
-        static func lines(in shot: Shot, subjects: [Subject], references: [Reference]) -> [Self] {
+        static func lines(
+            in shot: Shot,
+            subjects: [Subject],
+            references: [Reference],
+            cast: [CastReference] = []
+        ) -> [Self] {
             let tags = ReferencePromptTemplate.entitySubjectTags(in: references)
+            var castNames: [EntityID: String] = [:]
+            for entry in cast {
+                for id in entry.entityIDs where castNames[id] == nil {
+                    castNames[id] = entry.name
+                }
+            }
             return shot.dialogue.sorted { $0.startFrame < $1.startFrame }.compactMap { line in
                 guard !line.text.isEmpty else { return nil }
                 return Self(
                     startFrame: line.startFrame,
-                    speaker: line.speakerID.flatMap { tags[$0] } ?? name(of: line.speakerID, subjects: subjects),
+                    speaker: line.speakerID.flatMap { tags[$0] ?? castNames[$0] }
+                        ?? name(of: line.speakerID, subjects: subjects),
                     text: line.text
                 )
             }
@@ -58,6 +70,16 @@ extension PromptFacts {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let json = try String(bytes: encoder.encode(facts), encoding: .utf8) else {
+            throw ShotsMediaError("The shot's prompt facts couldn't be written as JSON.")
+        }
+        return json
+    }
+
+    /// LTX-2.5 receives requested speech (`dialogue`), cast relationships, and keys as structured facts.
+    func ltxFactsJSON() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let json = try String(bytes: encoder.encode(self), encoding: .utf8) else {
             throw ShotsMediaError("The shot's prompt facts couldn't be written as JSON.")
         }
         return json

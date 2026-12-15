@@ -13,6 +13,7 @@ struct ShotSetupStep: View {
     let changeFrame: (ShotAspect?, Double?) -> Void
     @State private var triggers: [String] = []
     @State private var proposedName = ""
+    @State private var ltxPromptTask: Task<Void, Never>?
     @FocusState private var editingName: Bool
 
     private var bound: [ProductionAsset] {
@@ -66,6 +67,8 @@ struct ShotSetupStep: View {
                 (try? session.adapterLibrary.triggers(for: $0)) ?? []
             }
         }
+        .onDisappear { ltxPromptTask?.cancel() }
+        .onChange(of: shot.id) { _, _ in ltxPromptTask?.cancel() }
     }
 
     private var runFields: some View {
@@ -114,11 +117,13 @@ struct ShotSetupStep: View {
             HStack {
                 Text("Shot").font(.callout.weight(.semibold))
                 Spacer()
+                ltxWritePromptButton
                 if !store.isReadOnly, plan.writtenShot != nil, let draft = shot.prompt, !draft.text.isEmpty {
                     Button("Use Blockout draft") { plan.writtenShot = nil }
                         .buttonStyle(.link).font(.caption)
                 }
             }
+            ltxWriteProgressRow
             ShotWritingEditor(
                 title: "Shot",
                 text: Binding(get: { plan.shotText(for: shot) }, set: { plan.writtenShot = $0 }),
@@ -448,6 +453,103 @@ private extension ShotSetupStep {
             Text("Long takes, Speed presets, FETA and negative guidance use H3 nodes. LTX uses a fixed recipe.")
                 .font(.callout).foregroundStyle(.secondary)
             LTXRenderAccess()
+        }
+    }
+}
+
+extension ShotSetupStep {
+    @ViewBuilder private var ltxWritePromptButton: some View {
+        if !store.isReadOnly, shot.model == .ltx25 {
+            Button(plan.hasShotText(for: shot) ? "Write LTX prompt again" : "Write LTX prompt") {
+                writeLTXPrompt()
+            }
+            .buttonStyle(.link).font(.caption)
+            .disabled(ltxPromptTask != nil)
+            .help(
+                "Write a native LTX-2.5 prompt from the current scene facts with the Prompt model in Settings."
+            )
+        }
+    }
+
+    @ViewBuilder private var ltxWriteProgressRow: some View {
+        if ltxPromptTask != nil {
+            HStack(spacing: 8) {
+                ProgressView("Writing prompt…").controlSize(.small)
+                Button("Cancel") { ltxPromptTask?.cancel() }
+                    .buttonStyle(.link).font(.caption)
+                    .accessibilityLabel("Cancel writing the LTX prompt")
+            }
+        }
+    }
+
+    private func writeLTXPrompt() {
+        guard ltxPromptTask == nil, shot.model == .ltx25 else { return }
+        let adapterTriggers = Dictionary(
+            uniqueKeysWithValues: selectedAdapters.compactMap(\.adapterID).compactMap { id -> (UUID, [String])? in
+                guard let words = try? session.adapterLibrary.triggers(for: id), !words.isEmpty else { return nil }
+                return (id, words)
+            }
+        )
+        let currentPlan = plan
+        ltxPromptTask = Task { @MainActor in
+            defer { ltxPromptTask = nil }
+            var draft = currentPlan
+            if await Self.writeLTXPrompt(
+                project: project,
+                scene: scene,
+                shot: shot,
+                plan: &draft,
+                catalog: store.catalog,
+                session: session,
+                adapterTriggers: adapterTriggers
+            ) {
+                plan.writtenShot = draft.writtenShot
+                AccessibilityNotification.Announcement("LTX-2.5 prompt written.").post()
+            }
+        }
+    }
+
+    @MainActor
+    @discardableResult
+    static func writeLTXPrompt(
+        project: ProductionProject,
+        scene: PrevisScene,
+        shot: Shot,
+        plan: inout ShotPlan,
+        catalog: ContentCatalog,
+        session: StudioSession,
+        adapterTriggers: [UUID: [String]] = [:],
+        transport: any HTTPStreamingTransport = URLSessionTransport(),
+        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
+            try await Task.sleep(until: deadline, clock: .continuous)
+        },
+        persist: ((ShotPlan) throws -> Void)? = nil
+    ) async -> Bool {
+        guard shot.model == .ltx25 else { return false }
+        let prior = plan.writtenShot
+        do {
+            let facts = try project.ltxPromptFacts(
+                scene: scene, shot: shot, plan: plan, catalog: catalog, adapterTriggers: adapterTriggers
+            )
+            let prompt = try await ShotPromptWriter.writeLTX(
+                facts,
+                using: { try await session.resolvePromptEndpoint(transport: transport) },
+                waitForDeadline: waitForDeadline
+            )
+            try Task.checkCancellation()
+            var updated = plan
+            updated.writtenShot = prompt.text
+            try persist?(updated)
+            plan = updated
+            return true
+        } catch is CancellationError {
+            plan.writtenShot = prior
+            return false
+        } catch {
+            plan.writtenShot = prior
+            if Task.isCancelled { return false }
+            session.errorMessage = StudioSession.describePromptError(error)
+            return false
         }
     }
 }

@@ -108,40 +108,84 @@ struct H3PromptSkillTests {
         #expect(!instructions.contains(#"<skill_file path="references/pipe-timeline-en.txt, section 6a">"#))
     }
 
-    @Test func ltx25UsesDistinctInstructionsPreservesVerbatimDialogueAndDefaultsLegacyFactsToH3() async throws {
+    @Test func bundledLTXPromptSkillLoadsWithPlainL02ExamplesAndRecipeBoundaries() throws {
+        let skillURL = try LTXPromptSkill.resourceURL()
+        let skill = try Skills.load(skillURL)
+        #expect(skill.name == "ltx-shot-prompt")
+        let instructions = try LTXPromptSkill.instructions()
+        #expect(instructions.contains("LTX-2.5"))
+        #expect(instructions.contains("a5cobalt cube"))
+        #expect(instructions.contains("Reference sheet"))
+        #expect(instructions.contains("multi-shot"))
+        #expect(instructions.contains("verbatim"))
+        #expect(!instructions.contains(#"<skill_file path="SKILL.md">"#))
+    }
+
+    @Test func ltx25UsesBundledSkillStructuredFactsVerbatimDialogueAndDefaultsLegacyFactsToH3() async throws {
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.shots[0].setRenderModel(.ltx25)
         let actor = try #require(scene.entities.first { $0.assetID == "person.man" })
         let line = "Keep the bridge steady."
         scene.shots[0].dialogue = [DialogueLine(id: "d1", speakerID: actor.id, startFrame: 12, text: line)]
+        scene.shots[0].notes.music = "Low cello drone."
+        let cast = [
+            PromptFacts.CastReference(
+                slug: "marcus", name: "Marcus", role: .character,
+                description: "Tall man in a dark linen shirt.", entityIDs: [actor.id]
+            ),
+            PromptFacts.CastReference(
+                slug: "cloak", name: "Storm Cloak", role: .outfit,
+                description: "Heavy oiled canvas cloak.", wornBy: "Marcus"
+            ),
+        ]
         let facts = try ShotPromptCompiler.facts(
-            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled()
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled(),
+            referenceMap: nil, cast: cast, keys: .firstAndLast
         )
         #expect(facts.renderModel == .ltx25)
+        #expect(facts.keys == .firstAndLast)
+        #expect(facts.pictureTimes == [0, scene.shots[0].duration])
+        #expect(facts.cast == cast)
+        #expect(facts.references.isEmpty)
+        #expect(facts.dialogue?.first?.speaker == "Marcus")
+        #expect(facts.dialogue?.first?.text == line)
+        #expect(!ShotPromptCompiler.requiresRawPrompt(
+            ShotPrompt(sections: [], text: "Plain.", sceneRevision: 0, writtenBy: "m"),
+            facts: facts
+        ))
 
-        // Legacy PromptFacts JSON without `renderModel` or `cameraRig` still decodes cleanly.
+        // Legacy PromptFacts JSON without `renderModel`, `cameraRig`, `keys`, or `cast` still decodes cleanly.
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(facts)) as? [String: Any])
         object.removeValue(forKey: "renderModel")
         object.removeValue(forKey: "cameraRig")
+        object.removeValue(forKey: "keys")
+        object.removeValue(forKey: "cast")
         let legacyData = try JSONSerialization.data(withJSONObject: object)
         let decodedLegacy = try JSONDecoder().decode(PromptFacts.self, from: legacyData)
         #expect(decodedLegacy.renderModel == .h3 && decodedLegacy.cameraRig == nil)
+        #expect(decodedLegacy.keys == nil && decodedLegacy.cast == nil)
 
-        let capture = CapturingPromptClient(replies: [Self.validLTXReply])
+        let expectedBody = "In soft daylight, Marcus, wearing a heavy oiled canvas cloak, walks across the hall "
+            + "and says, \"\(line)\" Low cello drone underscores quiet footsteps."
+        let recordedReply = try String(bytes: JSONEncoder().encode(["prompt": expectedBody]), encoding: .utf8) ?? "{}"
+        let capture = CapturingPromptClient(replies: [recordedReply])
         let prompt = try await ShotPromptCompiler.write(facts, endpoint: ResolvedEndpoint(client: capture))
         let instructions = try #require(await capture.instructions.first)
         let userMessage = try #require(await capture.messages.first)
+        #expect(try instructions == (LTXPromptSkill.instructions()))
         #expect(!instructions.contains(#"<skill_file path="SKILL.md">"#))
-        #expect(instructions.contains("LTX-2.5"))
-        #expect(instructions.contains("Do NOT write H3 reference tags"))
-        #expect(!userMessage.contains(line))
+        #expect(await capture.imagePartCount == 0)
+        #expect(userMessage.contains(line))
         #expect(userMessage.contains(#""renderModel" : "ltx-2.5""#))
+        #expect(userMessage.contains(#""keys" : "firstAndLast""#))
+        #expect(userMessage.contains(#""wornBy" : "Marcus""#))
+        #expect(userMessage.contains(#""music" : "Low cello drone.""#))
         #expect(prompt.sections.isEmpty)
+        #expect(prompt.text == expectedBody)
         #expect(!prompt.text.contains("[Shot 1]"))
         #expect(!prompt.text.contains("integrated_multimodal_description:"))
         #expect(ShotPromptCompiler.nativeTags(in: prompt.text).isEmpty)
         #expect(ShotPromptCompiler.aliasTags(in: prompt.text).isEmpty)
-        #expect(prompt.text.hasSuffix("\nAt 00:00.500, a man says: “\(line)”"))
     }
 
     @Test(arguments: [
@@ -154,6 +198,7 @@ struct H3PromptSkillTests {
         "[Shot 1] A man walks toward a woman.",
         "integrated_multimodal_description: A man walks toward a woman.",
         "summary: A man walks toward a woman.",
+        "A man says: <d>[English] Keep the bridge steady.</d>",
     ])
     func ltx25RejectsEmptyOrH3TaggedReplies(badPrompt: String) async throws {
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -163,6 +208,22 @@ struct H3PromptSkillTests {
         )
         let encoded = try String(bytes: JSONEncoder().encode(["prompt": badPrompt]), encoding: .utf8) ?? "{}"
         let capture = CapturingPromptClient(replies: [encoded, encoded])
+        await #expect(throws: StageFailure.self) {
+            _ = try await ShotPromptCompiler.write(facts, endpoint: ResolvedEndpoint(client: capture))
+        }
+    }
+
+    @Test func ltx25RejectsReplyThatDropsOrAltersExplicitDirectorDialogue() async throws {
+        var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
+        scene.shots[0].setRenderModel(.ltx25)
+        let actor = try #require(scene.entities.first { $0.assetID == "person.man" })
+        scene.shots[0].dialogue = [DialogueLine(id: "d1", speakerID: actor.id, startFrame: 24, text: "Bíddu aðeins.")]
+        let facts = try ShotPromptCompiler.facts(
+            scene: scene, shotID: scene.shots[0].id, catalog: ContentCatalog.bundled()
+        )
+        let alteredPrompt = "In soft daylight, a man crosses the hall and says, \"Wait a moment.\""
+        let altered = try String(bytes: JSONEncoder().encode(["prompt": alteredPrompt]), encoding: .utf8) ?? "{}"
+        let capture = CapturingPromptClient(replies: [altered, altered])
         await #expect(throws: StageFailure.self) {
             _ = try await ShotPromptCompiler.write(facts, endpoint: ResolvedEndpoint(client: capture))
         }
@@ -298,6 +359,7 @@ private actor CapturingPromptClient: ModelClient {
     private var replies: [String]
     private(set) var instructions: [String] = []
     private(set) var messages: [String] = []
+    private(set) var imagePartCount = 0
 
     init(replies: [String]) {
         self.replies = replies
@@ -318,6 +380,9 @@ private actor CapturingPromptClient: ModelClient {
         onPartialText: (@Sendable (String) async -> Void)?
     ) async throws -> ModelReply {
         self.instructions.append(instructions)
+        for part in messages.flatMap(\.content) {
+            if case .image = part { imagePartCount += 1 }
+        }
         let joined = messages.flatMap(\.content).compactMap { part -> String? in
             if case let .text(text) = part { return text }
             return nil
