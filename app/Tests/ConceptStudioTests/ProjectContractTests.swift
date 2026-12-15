@@ -262,10 +262,10 @@ struct ProjectContractTests {
         )
         let seed = IsolatedDefaults()
         defer { seed.remove() }
-        try ComputeStore(preferences: seed.defaults, url: ComputeStore.location(preferences: preferences.defaults))
-            .update { $0.training = saved }
+        let ledger = temporaryTestDirectory().appendingPathComponent("compute.json")
+        try ComputeStore(preferences: seed.defaults, url: ledger).update { $0.training = saved }
         let secrets = MemorySecretStore(["pod.injected-pod": "agent-token"])
-        let session = makeTestSession(preferences: preferences.defaults, secrets: secrets)
+        let session = makeTestSession(preferences: preferences.defaults, secrets: secrets, computeURL: ledger)
         session.restoreStartupComputer()
         #expect(session.gpu.hasRunningPod)
         #expect(session.gpu.agentToken == "agent-token")

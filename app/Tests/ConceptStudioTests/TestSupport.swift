@@ -77,6 +77,7 @@ func makeTestSession(
     secrets: any SecretStore = MemorySecretStore(),
     chatGPT: ChatGPTAccounts? = nil,
     demoDirectory: URL? = nil,
+    computeURL: URL? = nil,
     telemetry: StudioTelemetry = .shared
 ) -> StudioSession {
     StudioSession(
@@ -86,7 +87,7 @@ func makeTestSession(
         secrets: secrets,
         demoDirectory: demoDirectory ?? temporaryTestDirectory("ConceptStudio-demo"),
         adapterLibrary: AdapterLibrary(fileURL: temporaryTestDirectory().appendingPathComponent("adapters.json")),
-        computeURL: temporaryTestDirectory().appendingPathComponent("compute.json"),
+        computeURL: computeURL ?? temporaryTestDirectory().appendingPathComponent("compute.json"),
         telemetry: telemetry
     )
 }
