@@ -95,12 +95,16 @@ extension GPUWorkspace {
         guard ReferenceAssetSlug.isValid(request.slug) else {
             throw StudioError.message("Reference asset slug ‘\(request.slug)’ is invalid.")
         }
-        guard !request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw StudioError.message("Reference asset name cannot be blank.")
+        let limits = H3ReferenceBudget.shared
+        guard !request.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !request.name.contains("\0"), request.name.unicodeScalars.count <= limits.maxNameCharacters else {
+            throw StudioError.message("Enter a reference name of up to \(limits.maxNameCharacters) characters.")
         }
-        guard !request.config.requestedFormats.isEmpty else {
-            throw StudioError.message("RefPack output format is required.")
+        if let trigger = request.trigger?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard !trigger.isEmpty, !trigger.contains("\0"), trigger.unicodeScalars.count <= limits.maxTriggerCharacters
+            else { throw StudioError.message("Use a trigger of up to \(limits.maxTriggerCharacters) characters.") }
         }
+        try ConceptReferenceConfig.validateDescription(request.config.referenceDescription)
         let totalSources = request.visualInputs.count + (request.audioInput == nil ? 0 : 1)
         guard (1 ... 256).contains(totalSources) else {
             throw StudioError.message("Select between 1 and 256 reference sources before building.")

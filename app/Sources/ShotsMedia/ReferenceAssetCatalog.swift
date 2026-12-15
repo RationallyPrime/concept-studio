@@ -25,18 +25,6 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
         receipt.description
     }
 
-    public var visualTokensRefPack: Int {
-        artifactURL(for: .refpackVisual) != nil ? receipt.visualTokensRefPack : 0
-    }
-
-    public var visualTokensRefMod: Int {
-        artifactURL(for: .refmod) != nil ? receipt.visualTokensRefMod : 0
-    }
-
-    public var audioTokens: Int {
-        hasRefPackAudio || refModIncludesAudio ? receipt.audioTokens : 0
-    }
-
     public var hasRefPackAudio: Bool {
         artifactURL(for: .refpackAudio) != nil
     }
@@ -45,31 +33,22 @@ public struct ReferenceAssetRecord: Sendable, Equatable, Identifiable {
         artifactURL(for: .refpackVisual) != nil || hasRefPackAudio
     }
 
-    public var hasRefMod: Bool {
-        artifactURL(for: .refmod) != nil
+    public var visualTokensRefPack: Int {
+        tokens(for: availableArtifact(.refpackVisual))
     }
 
-    public var refModIncludesAudio: Bool {
-        guard let refmod = artifact(for: .refmod), artifactURL(for: .refmod) != nil else { return false }
-        return refmod.entryKinds.contains(.audio) || (receipt.role == .audio && receipt.audioTokens > 0)
-    }
-
-    func tokens(visual: ReferenceAssetArtifact?, audio: ReferenceAssetArtifact?, mod: ReferenceAssetArtifact?)
-        -> BuiltReferenceTokens {
-        BuiltReferenceTokens(
-            packVisual: visual?.tokens, packAudio: audio?.tokens, mod: mod?.tokens,
-            modIncludesAudio: mod?.entryKinds.contains(.audio) == true || receipt.role == .audio,
-            legacyPackVisual: receipt.visualTokensRefPack, legacyModVisual: receipt.visualTokensRefMod,
-            legacyAudio: receipt.audioTokens
-        )
+    public var audioTokens: Int {
+        tokens(for: availableArtifact(.refpackAudio))
     }
 
     public var totalTokensRefPack: Int {
-        tokens(visual: availableArtifact(.refpackVisual), audio: availableArtifact(.refpackAudio), mod: nil).refPack
+        visualTokensRefPack + audioTokens
     }
 
-    public var totalTokensRefMod: Int {
-        tokens(visual: nil, audio: nil, mod: availableArtifact(.refmod)).refMod
+    func tokens(for artifact: ReferenceAssetArtifact?) -> Int {
+        guard let artifact else { return 0 }
+        if artifact.tokens > 0 { return artifact.tokens }
+        return artifact.kind == .refpackAudio ? receipt.audioTokens : receipt.visualTokensRefPack
     }
 
     func availableArtifact(_ kind: ReferenceAssetArtifact.Kind) -> ReferenceAssetArtifact? {
@@ -132,9 +111,6 @@ public struct ReferenceBundleRecord: Sendable, Equatable, Identifiable {
 
 /// Scans `.conceptstudio/reference-assets/` receipts and `.references.safetensors` bundles.
 public enum ReferenceAssetCatalog {
-    public static let refModTokenLimit = H3ReferenceBudget.shared.refmodMaxTokens
-    public static let h3AttentionTokenCeiling = H3ReferenceBudget.shared.h3AttentionTokenCeiling
-
     public static func folder(inProject project: URL) -> URL {
         ReferenceAssetPaths.rootFolder(in: project)
     }

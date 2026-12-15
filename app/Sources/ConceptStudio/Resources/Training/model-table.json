@@ -469,7 +469,6 @@
       "reference_assets": {
         "minimum_vae_edge": 320,
         "refpack_short_edge_cap": 2048,
-        "refpack_heavy_token_warning": 5120,
         "spatial_multiple": 32,
         "latent_patch_edge": 2,
         "latent_frames_first": 2,
@@ -477,11 +476,10 @@
         "audio_sample_rate": 32000,
         "audio_hop_length": 800,
         "audio_tokens_per_tick": 2,
-        "refmod_max_audio_seconds": 30,
-        "refmod_max_tokens": 5120,
-        "h3_attention_token_ceiling": 8192,
         "reference_megapixels": 0.7,
-        "refmod_resolution": 1024
+        "max_name_characters": 200,
+        "max_trigger_characters": 128,
+        "max_description_characters": 4000
       },
       "video": {
         "title": "MiniMax H3",

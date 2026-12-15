@@ -51,14 +51,14 @@ struct ProjectReferenceLibraryTests {
         #expect(upload.data == image)
         let manifestBytes = try #require(files.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.trigger == nil && manifest.role == .outfit && manifest.formats == ["refpack"])
+        #expect(manifest.trigger == nil && manifest.role == .outfit)
         #expect(manifest.description == "Black leather flight vest.")
         #expect(project.job.concepts.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: project.imagesDirectory.path).isEmpty)
         let asset = try #require(ProjectReferenceLibrary.records(in: project.directory).first)
         let rebuilt = try #require(ProjectReferenceSources.load(for: asset, in: project.directory))
         #expect(rebuilt.visualInputs.first?.fileURL.path.contains("/reference-assets/sources/wardrobe/") == true)
-        #expect(rebuilt.config.requestedFormats == ["refpack"])
+        #expect(rebuilt.config.role == .outfit)
     }
 
     @MainActor @Test func buildAutomaticallyWritesRefPackTextWithCaptionerAndSyncsCastAsset() async throws {
@@ -105,7 +105,6 @@ struct ProjectReferenceLibraryTests {
         try await #require(task).value
         let manifestBytes = try #require(await agent.uploads.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
-        #expect(manifest.formats == ["refpack"])
         #expect(manifest.description == "Character reference showing Violet.")
         #expect(session.production?.assets.first?.description == "Character reference showing Violet.")
 
@@ -407,10 +406,9 @@ private extension ProjectReferenceLibraryTests {
         let manifestBytes = try #require(uploads.first { $0.name == "manifest.json" }?.data)
         let manifest = try JSONDecoder().decode(ReferenceAssetManifest.self, from: manifestBytes)
         #expect(manifest.trigger == request.trigger && manifest.slug == request.slug)
-        #expect(manifest.formats == ["refpack"])
         #expect(manifest.referenceMegapixels == request.config.referenceMegapixels)
         #expect(manifest.videoFramePolicy == request.config.videoFramePolicy)
-        #expect(manifest.sources.first?.maskFilename == nil)
+        #expect(manifest.sources.first?.originalName == request.visualInputs.first?.sampleID)
     }
 
     func writeOwnedBuild(
