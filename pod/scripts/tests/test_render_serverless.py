@@ -487,7 +487,6 @@ def saved_guide_take(root, packs=None):
             beats=[dict(end_frame=None), dict(end_frame="shot_0001_beat2_end.png")],
             refpack_sets=packs or [],
             references=[],
-            refmods=[],
             plan={"window": 90},
         ),
     )

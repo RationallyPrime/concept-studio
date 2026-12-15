@@ -204,7 +204,6 @@ def latent_files(manifest: dict, graph: dict) -> list[str]:
         record["video"] != stem + ".mp4"
         or record["latent"] != stem + ".safetensors"
         or take["refpack_sets"] != list(dict.fromkeys(packs))
-        or take["refmods"]
         or take["references"]
         or record.get("enhancements")
         or record.get("end_frame")

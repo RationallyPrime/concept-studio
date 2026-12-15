@@ -216,7 +216,7 @@ struct H3CockpitGraphTests {
             .init(node: "92", input: "image"): .string("set.png"),
             .init(node: "100", input: "video"): .string("control.mp4"),
             .init(node: "106", input: "audio"): .string("audio.wav"),
-            .init(node: "192", input: "item_1"): .string("refmod: fixture.safetensors"),
+            .init(node: "192", input: "item_1"): .string("refpack: fixture.references.safetensors"),
         ]
         let prompt = try graph.prompt(for: graph.defaults, branches: branches, overrides: overrides)
         let expectedModelProviders = [
@@ -232,7 +232,8 @@ struct H3CockpitGraphTests {
         #expect(input("references", on: "71", in: prompt) == link("192", 1))
         #expect(input("references", on: "127", in: prompt) == link("192", 1))
         let context = try #require(input("graph_context", on: "127", in: prompt)?.stringValue)
-        #expect(context.contains("fixture.safetensors"))
+        #expect(try JSONValue(parsing: Data(context.utf8)).objectValue?["continuity"] != nil)
+        #expect(input("item_1", on: "192", in: prompt) == .string("refpack: fixture.references.safetensors"))
         #expect(input("external_audio", on: "86", in: prompt) == link("106"))
         #expect(prompt["87"] == nil)
         #expect(prompt["190"] == nil)

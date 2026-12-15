@@ -27,7 +27,7 @@ extension GPUWorkspace {
                 isAudio: false
             ))
             sources.append(ReferenceAssetManifestSource(
-                filename: name, kind: input.kind, maskFilename: nil, originalName: input.sampleID
+                filename: name, kind: input.kind, originalName: input.sampleID
             ))
         }
         if let audio = request.audioInput {
@@ -39,14 +39,13 @@ extension GPUWorkspace {
                 isAudio: true
             ))
             sources.append(ReferenceAssetManifestSource(
-                filename: name, kind: .audio, maskFilename: nil, originalName: audio.sampleID
+                filename: name, kind: .audio, originalName: audio.sampleID
             ))
         }
         let manifest = ReferenceAssetManifest(
             slug: request.slug, name: request.name, trigger: request.trigger,
-            role: request.config.role, conceptType: request.config.role.refModConceptType,
-            description: String(request.config.referenceDescription.prefix(4000)),
-            formats: ["refpack"],
+            role: request.config.role, conceptType: request.config.role.conceptType,
+            description: request.config.referenceDescription,
             referenceMegapixels: request.config.referenceMegapixels,
             videoFramePolicy: request.config.videoFramePolicy,
             sources: sources

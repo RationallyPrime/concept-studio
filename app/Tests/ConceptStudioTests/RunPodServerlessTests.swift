@@ -330,9 +330,9 @@ private actor RunPodWire: HTTPTransport {
 
     private func manifest(_ names: [String]) -> ReferenceAssetManifest {
         ReferenceAssetManifest(
-            slug: "violet", name: "VIOLET", role: .character, conceptType: "identity", formats: ["refpack"],
+            slug: "violet", name: "VIOLET", role: .character, conceptType: "identity",
             referenceMegapixels: 0.7, videoFramePolicy: .padFinalFrame,
-            sources: names.map { .init(filename: $0, kind: .image, maskFilename: nil, originalName: $0) }
+            sources: names.map { .init(filename: $0, kind: .image, originalName: $0) }
         )
     }
 
@@ -393,7 +393,7 @@ private actor RunPodWire: HTTPTransport {
         let artifact = Data("refpack".utf8)
         let receipt = ConceptStudio.ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289, visualTokensRefmod: 0, audioTokens: 0,
+            visualTokensRefpack: 289, audioTokens: 0,
             artifacts: [ReferenceAssetArtifact(
                 kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],

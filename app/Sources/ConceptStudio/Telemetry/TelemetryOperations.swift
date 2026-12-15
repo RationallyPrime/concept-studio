@@ -126,7 +126,9 @@ extension GPUWorkspace {
 extension H3CockpitRun {
     static func telemetryRoute(stage: H3CockpitGraph.Stage, prompt: JSONObject) -> TelemetryRoute {
         if !stage.generates { return stage.enhances || stage.assembles ? .finish : .other }
-        if !H3CockpitGraph.activeRefModNames(in: .init(prompt)).isEmpty { return .reference }
+        if prompt["192"]?.objectValue?["inputs"]?.objectValue?.pairs.contains(where: {
+            $0.key.hasPrefix("item_") && $0.value.stringValue?.hasPrefix("refpack: ") == true
+        }) == true { return .reference }
         return TelemetryRoute(branches: H3CockpitGraph.branches(in: prompt, guidance: nil))
     }
 }
