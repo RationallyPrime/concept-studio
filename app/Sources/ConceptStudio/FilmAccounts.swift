@@ -38,9 +38,9 @@ final class FilmAccounts {
 
     func refresh(
         _ session: StudioSession, route: H3VideoVariant,
-        transport: any HTTPTransport = URLSessionTransport(timeout: 15)
+        transport: any HTTPTransport = URLSessionTransport(timeout: 15), recheck: Bool = false
     ) async {
-        guard !session.demoMode else { return }
+        guard !session.demoMode, !Task.isCancelled else { return }
         if session.gpu.provider == nil { session.configureGPU() }
         let provider = session.gpu.provider as? RunPodProvider
         let fingerprint = session.gpu.runpodKeyFingerprint
@@ -64,7 +64,11 @@ final class FilmAccounts {
         }
         readLocalKeys(session)
         // The session owns the check. Closing one sheet must not cancel another window's result.
-        if let current = running[route] { return await current.value }
+        if let current = running[route] {
+            // A provider may have granted access since this request started.
+            if !recheck { return await current.value }
+            current.cancel()
+        }
         initial.states[.runPod] = provider == nil ? .missing : .checking
         initial.states[.modelAccess] = token.isEmpty ? .unknown("Check with your read token.") : .checking
         checks[route] = initial
