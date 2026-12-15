@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import subprocess
 import sys
@@ -10,11 +9,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPTS = REPO / "pod/scripts"
+SERVERLESS_WORKERS = ("refpack_serverless.py", "render_serverless.py")
 
 
-def test_every_dockerfile_base_script_answers_isolated_help_without_runpod(tmp_path: Path) -> None:
-    assert importlib.util.find_spec("runpod") is None
-
+def test_every_dockerfile_base_script_answers_isolated_help(tmp_path: Path) -> None:
     # Mirror the exact /opt/pod layout that pod/images/Dockerfile.base builds before its --help loop.
     staged_scripts = tmp_path / "opt/pod/scripts"
     staged_podagent = tmp_path / "opt/pod/agent/src/podagent"
@@ -47,4 +45,19 @@ def test_every_dockerfile_base_script_answers_isolated_help_without_runpod(tmp_p
         )
         if result.returncode != 0:
             failures.append(f"{script.name}: exit {result.returncode}\n{result.stderr.strip()}")
+    # Also verify the serverless workers with -S (no site-packages, so third-party SDKs like runpod cannot load).
+    for worker_name in SERVERLESS_WORKERS:
+        worker = staged_scripts / worker_name
+        assert worker.is_file()
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(worker), "--help"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            failures.append(
+                f"{worker_name} (-I -S): exit {result.returncode}\n{result.stderr.strip()}"
+            )
     assert not failures, "\n".join(failures)

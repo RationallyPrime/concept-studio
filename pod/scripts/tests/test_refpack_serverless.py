@@ -168,9 +168,8 @@ def test_cached_vaes_are_found_by_h3_recipe_filenames(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
 def test_isolated_help_runs_without_runpod(flag: str) -> None:
-    assert importlib.util.find_spec("runpod") is None
     result = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), flag],
+        [sys.executable, "-I", "-S", str(SCRIPT), flag],
         capture_output=True,
         text=True,
         check=False,

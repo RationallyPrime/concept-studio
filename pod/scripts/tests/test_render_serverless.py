@@ -667,9 +667,8 @@ def test_retained_source_rejects_bad_paths_and_other_takes(graph, tmp_path):
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])
 def test_isolated_help_runs_without_runpod(flag: str):
-    assert importlib.util.find_spec("runpod") is None
     result = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), flag],
+        [sys.executable, "-I", "-S", str(SCRIPT), flag],
         capture_output=True,
         text=True,
         check=False,
