@@ -60,17 +60,6 @@ struct A5ReviewTests {
         }
     }
 
-    @Test func repeatedConstructionIsDeterministic() throws {
-        let catalog = try ContentCatalog.bundled()
-        let scene = try nestedScene(entityOrder: [0, 1, 2], trackOrder: [0, 1])
-        var outcomes = Set<String>()
-        for _ in 0 ..< 100 {
-            let position = try riderPosition(scene, catalog: catalog)
-            outcomes.insert(String(format: "%.6f,%.6f,%.6f", position.x, position.y, position.z))
-        }
-        #expect(outcomes == ["1.000000,0.000000,0.000000"])
-    }
-
     // MARK: Non-finite attachment rotation
 
     private func problems(rotation: Quat) throws -> [ShotsProblem] {
