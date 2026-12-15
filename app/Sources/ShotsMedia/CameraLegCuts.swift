@@ -57,12 +57,13 @@ extension CameraLegs {
         }
         var frames = sorted.first.map { [at($0.time, .up)] } ?? [], jumps: [Int] = [], legs: [ClosedRange<Int>] = []
         for (from, to) in zip(sorted, sorted.dropFirst()) {
-            let depart = min(from.time + from.hold, max(from.time, to.time - 0.1))
+            let depart = min(from.time + from.hold, max(from.time, to.time - Threshold.holdCutShort))
             frames += [at(depart, .down), at(to.time, .up)]
             if frame(depart) < frame(to.time) {
                 legs.append(frame(depart) ... frame(to.time))
-            } else if length(difference(to.position, from.position)) >= 0.005 {
-                let past = Int((max(to.time, depart + 0.001) * Double(FrameGrid.fps)).rounded(.down)) + 1
+            } else if length(difference(to.position, from.position)) >= Threshold.realMovement {
+                let past = Int((max(to.time, depart + Threshold.minimumLegSeconds) * Double(FrameGrid.fps))
+                    .rounded(.down)) + 1
                 if past > 0, past <= last {
                     frames += [past - 1, past]
                     jumps.append(past)
@@ -77,7 +78,7 @@ extension CameraLegs {
     /// from one place it was put to the next.
     static func references(_ cuts: Cuts, samples: [Sample]) -> [Span?] {
         cuts.stretches.map { stretch in
-            guard subjectTravel(stretch, samples: samples) >= standing else { return nil }
+            guard subjectTravel(stretch, samples: samples) >= Threshold.standing else { return nil }
             return cuts.keyed.first { $0.from <= stretch.from && stretch.to <= $0.to } ?? stretch
         }
     }
