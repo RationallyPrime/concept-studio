@@ -100,9 +100,11 @@ final class OpenRouterConnection {
                 let result = try await self.transport.send(request)
                 try Task.checkCancellation()
                 guard result.status == 200 else {
-                    throw OpenRouterConnectionError(result.status == 403
-                        ? "OpenRouter did not accept the authorization code. Connect again to get a new code."
-                        : "OpenRouter could not finish authorization (HTTP \(result.status)). Connect again.")
+                    throw OpenRouterConnectionError(
+                        result.status == 403
+                            ? "OpenRouter did not accept the authorization code. Connect again to get a new code."
+                            : "OpenRouter could not finish authorization (HTTP \(result.status)). Connect again."
+                    )
                 }
                 struct Exchange: Decodable { let key: String }
                 guard let exchanged = try? JSONDecoder().decode(Exchange.self, from: result.body),
@@ -128,9 +130,11 @@ final class OpenRouterConnection {
             try Task.checkCancellation()
             guard response.status == 200 else {
                 if response.status == 401 { self.isConnected = false; self.info = nil; self.lastRefreshed = nil }
-                throw OpenRouterConnectionError(response.status == 401
-                    ? "OpenRouter did not accept this saved key. Reconnect or replace it in Settings."
-                    : "OpenRouter key usage could not be refreshed (HTTP \(response.status)). Try refreshing again.")
+                throw OpenRouterConnectionError(
+                    response.status == 401
+                        ? "OpenRouter did not accept this saved key. Reconnect or replace it in Settings."
+                        : "OpenRouter key usage could not be refreshed (HTTP \(response.status)). Try refreshing again."
+                )
             }
             struct Envelope: Decodable { let data: OpenRouterKeyInfo }
             guard let envelope = try? JSONDecoder().decode(Envelope.self, from: response.body) else {

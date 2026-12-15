@@ -26,9 +26,11 @@ struct AdvancedTrainingControls: View {
             if row.recipe.checkpoints.editable { checkpointControls }
             if workspace.nativeRecipeHook != nil { guidanceControls }
             if row.recipe.checkpoints.editable {
-                Text("Checkpoint precision changes saved weights; it does not change the model's training precision. "
-                    + "Choose at least one image bucket and positive step and checkpoint values.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Checkpoint precision changes saved weights; it does not change the model's training precision. "
+                        + "Choose at least one image bucket and positive step and checkpoint values."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             TextField("LoRA rank", value: $workspace.rank, format: .number.grouping(.never))
                 .help("How much detail the small trained add-on can hold. Higher values use more memory.")
@@ -95,11 +97,15 @@ struct AdvancedTrainingControls: View {
 
     @ViewBuilder private var trainerSettingControls: some View {
         TextField("Caption dropout", value: $workspace.trainerSettings.captionDropout, format: .number)
-            .help("The share of training images seen without their caption, from 0 to 1. A little dropout "
-                + "helps the result respond to short prompts; 0 always trains with the caption.")
+            .help(
+                "The share of training images seen without their caption, from 0 to 1. A little dropout "
+                    + "helps the result respond to short prompts; 0 always trains with the caption."
+            )
         Toggle("Gradient checkpointing", isOn: $workspace.trainerSettings.gradientCheckpointing)
-            .help("Recomputes intermediate results instead of keeping them: slower, but uses far less GPU memory. "
-                + "Larger batches and 1024 px usually need it on.")
+            .help(
+                "Recomputes intermediate results instead of keeping them: slower, but uses far less GPU memory. "
+                    + "Larger batches and 1024 px usually need it on."
+            )
         Picker("Optimizer", selection: $workspace.trainerSettings.optimizer) {
             ForEach(TrainerSettings.optimizers, id: \.0) { Text($0.1).tag($0.0) }
             if !TrainerSettings.optimizers.contains(where: { $0.0 == workspace.trainerSettings.optimizer }) {
@@ -110,8 +116,10 @@ struct AdvancedTrainingControls: View {
         Picker("Learning-rate schedule", selection: $workspace.trainerSettings.lrScheduler) {
             ForEach(TrainerSettings.schedulers, id: \.0) { Text($0.1).tag($0.0) }
         }
-        .help("How the learning rate changes over the run: held constant, raised over the first steps and then "
-            + "held, or lowered smoothly to zero by the last step.")
+        .help(
+            "How the learning rate changes over the run: held constant, raised over the first steps and then "
+                + "held, or lowered smoothly to zero by the last step."
+        )
         if workspace.trainerSettings.usesWarmup {
             TextField("Warmup steps", value: $workspace.trainerSettings.lrWarmupSteps, format: .number.grouping(.never))
                 .help("Steps at the start over which the learning rate rises to its full value.")
@@ -130,10 +138,12 @@ struct AdvancedTrainingControls: View {
             if workspace.ownRegularizationImages {
                 LabeledContent("Class-image folder") {
                     HStack {
-                        Text(workspace.regularizationFolder?.lastPathComponent
-                            ??
-                            (workspace
-                                .regularizationRemotePath == nil ? "Choose a folder" : "Saved on this cloud GPU"))
+                        Text(
+                            workspace.regularizationFolder?.lastPathComponent
+                                ??
+                                (workspace
+                                    .regularizationRemotePath == nil ? "Choose a folder" : "Saved on this cloud GPU")
+                        )
                         Button("Choose…") {
                             if let folder = ProjectAccess.chooseFolder(prompt: "Use regularisation images") {
                                 workspace.regularizationFolder = folder
@@ -143,21 +153,27 @@ struct AdvancedTrainingControls: View {
                         }
                     }
                 }
-                Text("The project's captioner describes these images before upload, without your concept triggers. "
-                    + "Your original files and captions stay in their folder.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "The project's captioner describes these images before upload, without your concept triggers. "
+                        + "Your original files and captions stay in their folder."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if workspace.usesRegularization {
                 TextField("Regularisation strength", value: $workspace.regularizationWeight, format: .number)
-                    .help("How much each class image counts compared with one of yours. "
-                        + "\(String(format: "%g", offer.weight)) is the default for this model.")
+                    .help(
+                        "How much each class image counts compared with one of yours. "
+                            + "\(String(format: "%g", offer.weight)) is the default for this model."
+                    )
             }
             Text(offer.note).font(.callout).foregroundStyle(StudioStyle.supportingText)
         } else {
             LabeledContent("Regularisation") {
-                Text(workspace.exactModelRow?.regularization?.note
-                    ?? "Choose a listed model to see its regularisation support.")
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    workspace.exactModelRow?.regularization?.note
+                        ?? "Choose a listed model to see its regularisation support."
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -196,8 +212,10 @@ struct AdvancedTrainingControls: View {
             }
         }
         .disabled(workspace.fittingDigest != nil)
-        .help("A frozen add-on that absorbs the model's undistillation while your LoRA trains, and is left out "
-            + "when you generate. Circlestone's suits photographs; Ostris's keeps the model's video knowledge.")
+        .help(
+            "A frozen add-on that absorbs the model's undistillation while your LoRA trains, and is left out "
+                + "when you generate. Circlestone's suits photographs; Ostris's keeps the model's video knowledge."
+        )
         if workspace.h3GuidanceLossAllowed {
             Toggle("Guidance preservation loss", isOn: $workspace.guidanceLoss)
                 .help("Adds guidance-preservation training work to protect the model's distilled behaviour.")
@@ -205,10 +223,12 @@ struct AdvancedTrainingControls: View {
                 .help("A number from 0 to 20, such as 3.5. Imported two-value ranges are also preserved.")
         } else {
             LabeledContent("Guidance preservation loss", value: "Off required · Circlestone adapter")
-            Text("The Circlestone adapter requires ordinary training with guidance preservation loss off. "
-                + "Choose the Ostris adapter to edit guidance settings.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "The Circlestone adapter requires ordinary training with guidance preservation loss off. "
+                    + "Choose the Ostris adapter to edit guidance settings."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

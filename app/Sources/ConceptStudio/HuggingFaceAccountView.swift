@@ -30,10 +30,12 @@ struct HuggingFaceAccountView: View {
                     .help("Removes saved Hugging Face credentials from this Mac. Manage remote access on Hugging Face.")
                 }
             }
-            Text("Publish datasets and LoRAs to your account, and download gated models you have access to. "
-                + "Your connection stays in this Mac’s Keychain.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Publish datasets and LoRAs to your account, and download gated models you have access to. "
+                    + "Your connection stays in this Mac’s Keychain."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
             if let error = connection.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,15 +81,19 @@ struct HuggingFaceAccountView: View {
                     let value = manualToken
                     Task { if await session.saveHuggingFaceToken(value) { manualToken = "" } }
                 }
-                .disabled(session.demoMode || session.busy || connection.isBusy
-                    || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(
+                    session.demoMode || session.busy || connection.isBusy
+                        || manualToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
                 Link("Token settings", destination: URL(string: "https://huggingface.co/settings/tokens")!)
                     .foregroundStyle(StudioStyle.accent)
             }
-            Text("Checks the token and switches this connection to it. Use a write token with access to your "
-                + "publishing destinations and gated models.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Checks the token and switches this connection to it. Use a write token with access to your "
+                    + "publishing destinations and gated models."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

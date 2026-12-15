@@ -205,7 +205,7 @@ struct ChatGPTModelClientTests {
         #expect(reply.usage == TokenUsage(inputTokens: 8, outputTokens: 13))
     }
 
-    @Test func urlSessionTransportReportsAStreamThatEndsInFailure() async throws {
+    @Test func urlSessionTransportReportsAStreamThatEndsInFailure() async {
         let session = Self.offlineSession()
         defer { session.invalidateAndCancel() }
         let client = Self.offlineClient(token: "offline-failed-stream", session: session)
@@ -265,7 +265,7 @@ struct ChatGPTModelClientTests {
         }
     }
 
-    @Test func completedItemRefusalRemainsARefusal() async throws {
+    @Test func completedItemRefusalRemainsARefusal() async {
         let refusal: JSONValue = .object(["type": .string("message"), "content": .array([
             .object(["type": .string("refusal"), "refusal": .string("Cannot caption this.")]),
         ])])
@@ -362,7 +362,7 @@ struct ChatGPTModelClientTests {
         #expect(body["input"]?.element(2)?.field("role") == .string("user"))
     }
 
-    @Test func unsupportedSettingsCannotReadOrRedirectCredentials() async throws {
+    @Test func unsupportedSettingsCannotReadOrRedirectCredentials() async {
         let tokens = ChatGPTTokenCounter()
         let wire = ChatGPTStreamWire { _ in
             Issue.record("Unsupported request reached transport"); return ChatGPTWire.response([])
@@ -465,7 +465,7 @@ struct ChatGPTModelClientTests {
     }
 
     @Test(arguments: [false, true])
-    func usageLimitStopsLaterRequestsAndReportsOnce(streamed: Bool) async throws {
+    func usageLimitStopsLaterRequestsAndReportsOnce(streamed: Bool) async {
         let error: JSONValue = .object([
             "code": .string("subscription_sharing_usage_limit_exceeded"),
             "message": .string("limit reached"),
@@ -507,7 +507,7 @@ struct ChatGPTModelClientTests {
         #expect(await observer.errors.count == 1)
     }
 
-    @Test func admissionFailurePreservesStatusDetailAndRequestID() async throws {
+    @Test func admissionFailurePreservesStatusDetailAndRequestID() async {
         let wire = ChatGPTStreamWire { _ in
             ChatGPTWire.response(
                 [#"{"detail":"permission not accepted"}"#],
@@ -524,7 +524,7 @@ struct ChatGPTModelClientTests {
         #expect(caught?.localizedDescription.contains("granted plan-use permission") == true)
     }
 
-    @Test func cancellationStopsAnOpenStreamWithoutReturningPartialCaption() async throws {
+    @Test func cancellationStopsAnOpenStreamWithoutReturningPartialCaption() async {
         let started = StreamStarted()
         let cancelled = Mutex(false)
         let (body, continuation) = AsyncThrowingStream<Data, any Error>.makeStream()

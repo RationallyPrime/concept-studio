@@ -140,14 +140,16 @@ struct HubImportedAdapter: Codable, Equatable, Identifiable, Sendable {
         return (name, shape)
     }
 
-    private static let renderWeightNames: [String: String] = Dictionary(uniqueKeysWithValues: prunedWeightShapes.keys
-        .flatMap { name in
-            [
-                (name, name),
-                ("diffusion_model." + name, name),
-                ("lora_unet_" + name.replacingOccurrences(of: ".", with: "_"), name),
-            ]
-        })
+    private static let renderWeightNames: [String: String] = Dictionary(
+        uniqueKeysWithValues: prunedWeightShapes.keys
+            .flatMap { name in
+                [
+                    (name, name),
+                    ("diffusion_model." + name, name),
+                    ("lora_unet_" + name.replacingOccurrences(of: ".", with: "_"), name),
+                ]
+            }
+    )
 
     /// Native pruned FL2VA and Singularity Ref2VA share these linear weight shapes.
     private static let prunedWeightShapes: [String: [Int]] = {

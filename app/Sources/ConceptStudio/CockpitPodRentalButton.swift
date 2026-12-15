@@ -66,10 +66,12 @@ struct CockpitPodRentalSheet: View {
                 Toggle("Include LTX-2.5 Clip weights (39.71 GB)", isOn: $rental.includeLTX)
                 if rental.includeLTX {
                     LTXRenderAccess()
-                    Text("The RunPod template’s \(CockpitPodProtection.hubTokenFallback) read secret needs "
-                        + "access to these weights. Signing in to ConceptStudio alone does not grant it. "
-                        + "GPU billing starts during setup, including downloads.")
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "The RunPod template’s \(CockpitPodProtection.hubTokenFallback) read secret needs "
+                            + "access to these weights. Signing in to ConceptStudio alone does not grant it. "
+                            + "GPU billing starts during setup, including downloads."
+                    )
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     LabeledContent("GPU spending cap (USD)") {
@@ -247,9 +249,11 @@ struct CockpitPodRentalSheet: View {
                 } else {
                     if let run, rental.readyURL != nil {
                         Button("Connect Cockpit") { finish() }
-                            .disabled(run
-                                .working ||
-                                (run.pendingServer != nil && run.pendingServer != rental.readyURL?.absoluteString))
+                            .disabled(
+                                run
+                                    .working ||
+                                    (run.pendingServer != nil && run.pendingServer != rental.readyURL?.absoluteString)
+                            )
                     }
                     Button("Stop pod…") { confirmingStop = true }.disabled(!rental.canRequestStop)
                 }

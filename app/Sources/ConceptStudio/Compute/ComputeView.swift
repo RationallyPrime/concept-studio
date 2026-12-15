@@ -32,9 +32,11 @@ struct ComputeView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         heading
-                        Text("One rented GPU at a time, shared by training and rendering. "
-                            + "This is what it is doing and what it has cost.")
-                            .foregroundStyle(StudioStyle.supportingText)
+                        Text(
+                            "One rented GPU at a time, shared by training and rendering. "
+                                + "This is what it is doing and what it has cost."
+                        )
+                        .foregroundStyle(StudioStyle.supportingText)
                     }
                     Spacer()
                     if !session.hasOpenFolder {
@@ -228,8 +230,10 @@ struct ComputeView: View {
             if status.state == .idle {
                 if status.podID == session.gpu.pod?.id {
                     Button("Keep 30 min longer") { extendingPod = status.podID }
-                        .disabled(session.gpu.keepsRunningWhenIdle ||
-                            session.gpu.idleMinutes > GPUWorkspace.maxWatchdogIdleMinutes - 30)
+                        .disabled(
+                            session.gpu.keepsRunningWhenIdle ||
+                                session.gpu.idleMinutes > GPUWorkspace.maxWatchdogIdleMinutes - 30
+                        )
                         .help("Extend this GPU’s idle interval by 30 minutes.")
                 } else {
                     Button("Idle limit fixed at rental") {}

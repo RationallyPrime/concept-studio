@@ -59,8 +59,10 @@ struct CastAssetPage: View {
             VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
                     Text(asset.name)
-                        .font(adapterSummary?.triggers.contains(asset.name) == true ? InstantPrint.display(size: 40)
-                            : .system(size: 36, weight: .bold)).accessibilityAddTraits(.isHeader)
+                        .font(
+                            adapterSummary?.triggers.contains(asset.name) == true ? InstantPrint.display(size: 40)
+                                : .system(size: 36, weight: .bold)
+                        ).accessibilityAddTraits(.isHeader)
                     Text(assetSubtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top, spacing: 24) {

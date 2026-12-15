@@ -32,17 +32,21 @@ struct ShotsBlockingSheet: View {
                 .font(.body).frame(minHeight: 150)
                 .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.2)) }
                 .accessibilityLabel("Shot descriptions, one per line")
-            Text("Example: 12A plate C, medium-full. Ada frame left behind the Long table, facing Ben. "
-                + "Ben frame right behind the Long table, facing Ada.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+            Text(
+                "Example: 12A plate C, medium-full. Ada frame left behind the Long table, facing Ben. "
+                    + "Ben frame right behind the Long table, facing Ada."
+            )
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
             Toggle("Read the description with the language model", isOn: $usesModel)
                 .disabled(!hasModel)
-                .help(hasModel
-                    ? "On: the model chosen in Settings reads the description. Off: Shots reads it itself, which "
-                    + "needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
-                    : "No language model is chosen in Settings, so Shots reads the description itself. Spell out "
-                    + "the frame words, such as \"frame left\" and \"behind the\".")
+                .help(
+                    hasModel
+                        ? "On: the model chosen in Settings reads the description. Off: Shots reads it itself, which "
+                        + "needs the frame words spelled out, such as \"frame left\" and \"behind the\"."
+                        : "No language model is chosen in Settings, so Shots reads the description itself. Spell out "
+                        + "the frame words, such as \"frame left\" and \"behind the\"."
+                )
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle").shotsAttention()
             }

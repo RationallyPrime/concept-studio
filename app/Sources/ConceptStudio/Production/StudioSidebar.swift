@@ -190,8 +190,10 @@ struct StudioSidebar: View {
                     selected: selected,
                     height: 28
                 ) { session.showTraining(step) }
-                    .help("\(step.title) (⌘\(step.rawValue + 1))" +
-                        ([.pods, .monitor].contains(step) ? " · Opens Compute for this adapter" : ""))
+                    .help(
+                        "\(step.title) (⌘\(step.rawValue + 1))" +
+                            ([.pods, .monitor].contains(step) ? " · Opens Compute for this adapter" : "")
+                    )
             }
         }
     }

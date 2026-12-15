@@ -149,9 +149,11 @@ struct ShotsExportControls: View {
             } else {
                 Button("Export shot package…", systemImage: "square.and.arrow.up", action: export)
                     .disabled(unavailableReason != nil)
-                    .help("Save this shot's guide pictures, reference and control videos, masks, staging and "
-                        + "prompt into this scene's export folder, then show them in Finder. A shot over a plate "
-                        + "also gets the composition guide for the image model.")
+                    .help(
+                        "Save this shot's guide pictures, reference and control videos, masks, staging and "
+                            + "prompt into this scene's export folder, then show them in Finder. A shot over a plate "
+                            + "also gets the composition guide for the image model."
+                    )
                 if let unavailableReason {
                     Text(unavailableReason).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -168,12 +170,16 @@ struct ShotsExportControls: View {
             Text(Self.destinationSentence(folder.chosen)).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Button("Choose export folder…", action: folder.choose)
-                .help("Send every shot package of this scene to a folder you choose, such as the scene's folder "
-                    + "in your production tree. Each shot gets its own folder inside it.")
+                .help(
+                    "Send every shot package of this scene to a folder you choose, such as the scene's folder "
+                        + "in your production tree. Each shot gets its own folder inside it."
+                )
             if folder.chosen != nil {
                 Button("Use the project's Shots folder", action: folder.useProject)
-                    .help("Send this scene's shot packages to the Shots folder inside this project again. "
-                        + "Packages already exported stay where they are.")
+                    .help(
+                        "Send this scene's shot packages to the Shots folder inside this project again. "
+                            + "Packages already exported stay where they are."
+                    )
             }
         }
         .controlSize(.small)

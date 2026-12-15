@@ -333,8 +333,10 @@ struct H3CockpitGraph: Sendable {
         try apply(relevant, to: &prompt)
         try validateMedia(in: prompt, reachable: reachable)
         if stage.generates { try configurePrompts(in: &prompt, branches: branches, overrides: relevant) }
-        return try Self.validatedRender(JSONObject(prompt.nodes.pairs.filter { reachable[$0.key] != nil }
-                .map { ($0.key, $0.value) }))
+        return try Self.validatedRender(JSONObject(
+            prompt.nodes.pairs.filter { reachable[$0.key] != nil }
+                .map { ($0.key, $0.value) }
+        ))
     }
 
     private func patchForm(_ inputs: Inputs) -> Draft {

@@ -41,13 +41,15 @@ extension GPUJourneyView {
         if let row = workspace.selectedLicenceRow, row.firstUseLicence != nil || row.license.showNotice {
             ModelLicenceNotice(licence: row.license)
             if row.license.showNotice {
-                Text(row.recipeStatus == .unverified
-                    ? "Repository files total about \(String(format: "%.1f", row.source.firstDownloadGB)) GB. "
-                    + row.source.downloadNote
-                    : "The first run downloads about \(String(format: "%.1f", row.source.firstDownloadGB)) GB "
-                    + "of model files to the cloud GPU.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    row.recipeStatus == .unverified
+                        ? "Repository files total about \(String(format: "%.1f", row.source.firstDownloadGB)) GB. "
+                        + row.source.downloadNote
+                        : "The first run downloads about \(String(format: "%.1f", row.source.firstDownloadGB)) GB "
+                        + "of model files to the cloud GPU."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         if let note = workspace.exactModelRow?.usageNote {

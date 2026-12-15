@@ -123,8 +123,10 @@ public enum Skills {
         // `directory.resolve().name`: symlinks followed (a `current -> my-skill` link loads as
         // my-skill), case kept as typed. Foundation's `resolvingSymlinksInPath()` would also
         // canonicalize case on case-insensitive volumes, which Python's `resolve()` does not.
-        let dirName = nfkc(pythonRealpath(directory.path(percentEncoded: false)).split(separator: "/").last
-            .map(String.init) ?? "")
+        let dirName = nfkc(
+            pythonRealpath(directory.path(percentEncoded: false)).split(separator: "/").last
+                .map(String.init) ?? ""
+        )
         let name = nfkc(truthyString(meta["name"]) ?? dirName)
         guard isValidName(name) else {
             throw ConfigurationError(

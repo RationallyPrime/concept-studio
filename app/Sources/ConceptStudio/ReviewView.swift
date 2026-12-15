@@ -332,10 +332,12 @@ struct ReviewView: View {
                 .font(.system(size: 13.5)).foregroundStyle(InstantPrint.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if skippedCount > 0 {
-                Text("\(skippedCount) of them are skipped: final captions are protected, and prints with unsaved "
-                    + "edits must be saved or discarded first.")
-                    .font(.system(size: 13.5)).foregroundStyle(InstantPrint.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "\(skippedCount) of them are skipped: final captions are protected, and prints with unsaved "
+                        + "edits must be saved or discarded first."
+                )
+                .font(.system(size: 13.5)).foregroundStyle(InstantPrint.ink)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Button("Re-caption \(eligible.count) prints") {
                 session.caption(only: eligible, overwrite: true)
@@ -344,9 +346,11 @@ struct ReviewView: View {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(session.busy || eligible.isEmpty)
             .help("Re-caption the selected prints (⌘↩)")
-            Text(session
-                .demoMode ? "Prepared offline captions; no provider request." : "Uses your provider account credits.")
-                .font(.system(size: 12.5)).foregroundStyle(InstantPrint.inkSecondary)
+            Text(
+                session
+                    .demoMode ? "Prepared offline captions; no provider request." : "Uses your provider account credits."
+            )
+            .font(.system(size: 12.5)).foregroundStyle(InstantPrint.inkSecondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -427,10 +431,12 @@ extension ReviewView {
 
     private func comparison(for image: ProjectImage) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Each model receives this exact image or clip and the same concept instructions. "
-                + "The comparison does not replace the saved caption.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Each model receives this exact image or clip and the same concept instructions. "
+                    + "The comparison does not replace the saved caption."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 20) {
                     choiceEditor("Model A", choice: $sideA).frame(minWidth: 260)
@@ -444,9 +450,11 @@ extension ReviewView {
             HStack(spacing: 12) {
                 Button(comparing ? "Comparing…" : "Compare models") { runComparison(id: image.id) }
                     .disabled(session.busy || comparing || sideA.model.isEmpty || sideB.model.isEmpty)
-                Text(session
-                    .demoMode ? "Prepared offline results; no provider requests." : "Uses credits from both accounts.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    session
+                        .demoMode ? "Prepared offline results; no provider requests." : "Uses credits from both accounts."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if !resultA.isEmpty || !resultB.isEmpty {
                 ViewThatFits(in: .horizontal) {

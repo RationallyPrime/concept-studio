@@ -42,7 +42,7 @@ struct CockpitPodWatchdogTests {
         #expect(bash.terminationStatus == 0)
     }
 
-    @Test func refusesTemplateWithoutItsKnownBootOrWithAnOverriddenAccountKey() throws {
+    @Test func refusesTemplateWithoutItsKnownBootOrWithAnOverriddenAccountKey() {
         let original = "https://huggingface.co/RationallyPrime/h3-pod-kit/resolve/main/kit/boot/boot-v2.sh"
         #expect(throws: StudioError.self) {
             try protection().bootArguments(for: template(boot: "/unprotected-boot.sh"), accountKey: "fixture")

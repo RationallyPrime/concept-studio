@@ -83,7 +83,7 @@ struct VideoCaptionTests {
         #expect(await transport.requests.isEmpty)
     }
 
-    @Test func oversizedVideoDoesNotReachTransportOrSubstituteFrames() async throws {
+    @Test func oversizedVideoDoesNotReachTransportOrSubstituteFrames() async {
         let transport = StubTransport { _ in
             Issue.record("Oversized video reached transport"); return HTTPResponse(status: 500)
         }

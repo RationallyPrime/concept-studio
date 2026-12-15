@@ -127,7 +127,7 @@ struct GPUHubCredentialTests {
     }
 
     @Test(arguments: [false, true])
-    func unsupportedAgentFailsBeforeReadingCredential(explicitFalse: Bool) async throws {
+    func unsupportedAgentFailsBeforeReadingCredential(explicitFalse: Bool) async {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
         let agent = HistoryAgent(), tokens = HubAccessFixture()

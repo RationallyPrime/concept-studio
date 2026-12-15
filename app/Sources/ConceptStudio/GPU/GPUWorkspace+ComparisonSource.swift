@@ -79,8 +79,10 @@ extension GPUWorkspace {
                       row.hooks.generator == .aitoolkitArchImage || row.hooks.generator == .minimaxH3 {
                 // Older saved copies may lack the effective native recipe, which publication retains as config.yaml.
                 if let repo = publishedComparisonRepo(run) { return ["config": .object(config), "repo": .string(repo)] }
-                throw StudioError.message("This saved LoRA needs its native-config.json recipe. "
-                    + "Retrieve the run again from its original storage or use its published repository.")
+                throw StudioError.message(
+                    "This saved LoRA needs its native-config.json recipe. "
+                        + "Retrieve the run again from its original storage or use its published repository."
+                )
             }
             return ["config": .object(config), "upload": .string(uploadID)]
         }

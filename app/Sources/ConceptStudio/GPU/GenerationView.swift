@@ -20,12 +20,13 @@ struct GenerationView: View {
             Divider()
             StudioSection(
                 title: "Generate with your trained model",
-                subtitle:
-                "Compare the starting model with one saved LoRA checkpoint using the same prompts and seeds."
+                subtitle: "Compare the starting model with one saved LoRA checkpoint using the same prompts and seeds."
             ) {
                 if workspace.demoMode {
-                    StudioNotice("The demo simulates training settings and loss. It creates no real trained weights "
-                        + "or generated comparisons. Open your own project to generate with a collected model.")
+                    StudioNotice(
+                        "The demo simulates training settings and loss. It creates no real trained weights "
+                            + "or generated comparisons. Open your own project to generate with a collected model."
+                    )
                 } else if workspace.runHistory.isEmpty {
                     Text(
                         "Train and collect a model first. Generated pictures and videos appear here after a real run."
@@ -95,18 +96,22 @@ struct GenerationView: View {
                     )
                 }
                 if run.generatesVideo {
-                    Text("Both outputs use the selected frame count at \(run.generationFrameRate) fps "
-                        + "and the same resolution and settings. "
-                        + "H3 can generate still images or videos even when its LoRA was trained on still images.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "Both outputs use the selected frame count at \(run.generationFrameRate) fps "
+                            + "and the same resolution and settings. "
+                            + "H3 can generate still images or videos even when its LoRA was trained on still images."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             }
             Text("Prompts · one per line").font(.headline)
             TextEditor(text: $prompts).frame(minHeight: 90, idealHeight: 120)
                 .border(Color(nsColor: .separatorColor)).accessibilityLabel("Generation prompts, one per line")
-            Text("Use the concept trigger in your prompt. Enter up to six prompts and four seeds. "
-                + "Generation uses the rented GPU; the app's spending limit and Stop controls remain active.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Use the concept trigger in your prompt. Enter up to six prompts and four seeds. "
+                    + "Generation uses the rented GPU; the app's spending limit and Stop controls remain active."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.prompt, .seed, .checkpoint, .fps, .resolution, .lora])
             if workspace.hasRunningPod, let run = selectedRun,
                let reason = workspace.generationUnavailableReason(run.trainer) {
@@ -116,9 +121,11 @@ struct GenerationView: View {
                 generate()
             }
             .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
-            .disabled(workspace.isBusy || workspace.isTraining || !workspace.hasRunningPod
-                || selectedRun?.supportsGeneration != true || checkpointPath.isEmpty || workspace.demoMode
-                || selectedRun.map { workspace.generationUnavailableReason($0.trainer) != nil } == true)
+            .disabled(
+                workspace.isBusy || workspace.isTraining || !workspace.hasRunningPod
+                    || selectedRun?.supportsGeneration != true || checkpointPath.isEmpty || workspace.demoMode
+                    || selectedRun.map { workspace.generationUnavailableReason($0.trainer) != nil } == true
+            )
             if let generation = workspace.generation, generation.state != .saved {
                 Text(generation.summary).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if generation.state == .pending {

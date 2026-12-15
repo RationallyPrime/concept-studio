@@ -48,7 +48,7 @@ struct ResolveBaseURLTests {
         "Authorization", "aUtHoRiZaTiOn", "Proxy-Authorization", "x-api-key", "x-goog-api-key",
         "api_key", "X-Auth-Token", "Cookie", "Host",
     ])
-    func jobCannotSupplyAuthenticationHeaders(header: String) throws {
+    func jobCannotSupplyAuthenticationHeaders(header: String) {
         #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(
                 EndpointSpec(
@@ -67,14 +67,14 @@ struct ResolveBaseURLTests {
         "http://local%68ost/v1", "http://localhost\\@evil.example/v1",
         "http://local\thost/v1", "http://localhost/\npath", "http://localhost:99999/v1",
     ])
-    func ambiguousURLsAreRejected(url: String) throws {
+    func ambiguousURLsAreRejected(url: String) {
         #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(EndpointSpec(kind: "vllm", model: "m", baseURL: url), keys: StaticKeyStore([:]))
         }
     }
 
     @Test("a downloaded job file's base_url can never pair with the stored OpenAI key")
-    func baseURLCannotRedirectAStoredKey() throws {
+    func baseURLCannotRedirectAStoredKey() {
         for bad in ["https://evil.example/v1", "http://localhost:8000/v1"] {
             let redirect = #expect(throws: ConfigurationError.self) {
                 try Endpoints.resolve(EndpointSpec(kind: "openai", model: "gpt-5.2", baseURL: bad), keys: Self.keys)
@@ -125,7 +125,7 @@ struct ResolveBaseURLTests {
             "ftp://localhost/v1",
         ]
     )
-    func rejectsClearTextToPublicHosts(url: String) throws {
+    func rejectsClearTextToPublicHosts(url: String) {
         let error = #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(EndpointSpec(kind: "vllm", model: "m", baseURL: url), keys: StaticKeyStore([:]))
         }
@@ -133,7 +133,7 @@ struct ResolveBaseURLTests {
         #expect(error?.message.contains("clear text to a public host") == true)
     }
 
-    @Test func rejectsBaseURLWithoutHost() throws {
+    @Test func rejectsBaseURLWithoutHost() {
         let error = #expect(throws: ConfigurationError.self) {
             try Endpoints.resolve(
                 EndpointSpec(kind: "vllm", model: "m", baseURL: "not a url"),

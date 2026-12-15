@@ -50,10 +50,12 @@ struct MappingBenchmarkTests {
                         truth: Dictionary(uniqueKeysWithValues: (project.job.mapping(for: image.id) ?? [:]).map {
                             ($0.key, $0.value)
                         }),
-                        prediction: Dictionary(uniqueKeysWithValues: (result.suggestions[image.id]?.mapping ?? [:])
-                            .map {
-                                ($0.key, $0.value)
-                            }),
+                        prediction: Dictionary(
+                            uniqueKeysWithValues: (result.suggestions[image.id]?.mapping ?? [:])
+                                .map {
+                                    ($0.key, $0.value)
+                                }
+                        ),
                         description: result.suggestions[image.id]?.description ?? "Failed"
                     ))
                 }

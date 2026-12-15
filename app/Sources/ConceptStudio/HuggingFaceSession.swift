@@ -247,9 +247,11 @@ actor HuggingFaceSession {
         let response = try await transport.send(request)
         try Task.checkCancellation()
         guard response.status == 200 else {
-            throw HuggingFaceAuthError(response.status == 401 || response.status == 403
-                ? "Hugging Face did not accept this authorization. Sign in again or replace the Advanced token."
-                : "Hugging Face could not load your account (HTTP \(response.status)). Try again.")
+            throw HuggingFaceAuthError(
+                response.status == 401 || response.status == 403
+                    ? "Hugging Face did not accept this authorization. Sign in again or replace the Advanced token."
+                    : "Hugging Face could not load your account (HTTP \(response.status)). Try again."
+            )
         }
         return try HuggingFaceProfile(data: response.body, oauth: oauth)
     }

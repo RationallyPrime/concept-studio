@@ -186,9 +186,11 @@ struct StillSheet: View {
             Text("\(batch.seeds.count) × \(batch.width) × \(batch.height)  ·  \(batch.steps) steps")
             if let input = batch.input {
                 let size = (try? batch.sourceURLSize(in: project)) ?? "Unknown size"
-                Text(input.role == "refpack"
-                    ? "\(size) of references go to this RunPod pod, including recognisable pictures. No audio."
-                    : "Your original picture (\(size)) goes to your current RunPod pod.")
+                Text(
+                    input.role == "refpack"
+                        ? "\(size) of references go to this RunPod pod, including recognisable pictures. No audio."
+                        : "Your original picture (\(size)) goes to your current RunPod pod."
+                )
                 Text(batch.routes.compactMap { route in
                     project.assets.first { $0.slug == route.slug }?.name
                 }.joined(separator: " · ")).font(.callout.bold())

@@ -23,8 +23,10 @@ enum ShotPromptWriter {
             }
             // Under the lead hand-off the earlier window owns this much sound at the start of each later beat.
             let overlap = beatFrames.count > 1
-                ? ["Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
-                    + "the beat before."] : []
+                ? [
+                    "Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
+                        + "the beat before.",
+                ] : []
             let references = referenceGlossary.isEmpty ? [] : ["RefPack labels:"] + referenceGlossary
             return (["Window count: \(beatFrames.count)"] + lengths + overlap + references).joined(separator: "\n")
                 + "\n\nScene:\n" + scene

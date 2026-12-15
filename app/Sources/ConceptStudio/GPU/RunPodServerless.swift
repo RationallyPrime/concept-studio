@@ -136,8 +136,10 @@ struct RunPodServerless {
             "idleTimeout": .int(5),
             "scalerType": .string("QUEUE_DELAY"),
             "scalerValue": .int(4),
-            "executionTimeoutMs": .int(Int((render == nil ? Self.executionTimeout : H3VideoVariant.timeout) *
-                    1000)),
+            "executionTimeoutMs": .int(Int(
+                (render == nil ? Self.executionTimeout : H3VideoVariant.timeout) *
+                    1000
+            )),
             "minCudaVersion": .string(Self.minCudaVersion),
             "flashBootType": .string("FLASHBOOT"),
             "modelReferences": .array([.string(reference)]),

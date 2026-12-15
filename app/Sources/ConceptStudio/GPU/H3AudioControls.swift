@@ -11,13 +11,15 @@ struct H3AudioControls: View {
                 set: { workspace.trainAudio = $0; workspace.saveProjectRecord() }
             ))
             .disabled(workspace.isBusy || workspace.isTraining)
-            Text(workspace.trainAudio
-                ? "Learn sound as well as motion from this project's H3 clips. Turn this off to leave out "
-                + "room noise, music or other sound you don't want learned."
-                : "Learn the picture and motion only. Use N/A for both caption audio fields; "
-                + "the trainer ignores clip audio. Still images are unchanged.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                workspace.trainAudio
+                    ? "Learn sound as well as motion from this project's H3 clips. Turn this off to leave out "
+                    + "room noise, music or other sound you don't want learned."
+                    : "Learn the picture and motion only. Use N/A for both caption audio fields; "
+                    + "the trainer ignores clip audio. Still images are unchanged."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

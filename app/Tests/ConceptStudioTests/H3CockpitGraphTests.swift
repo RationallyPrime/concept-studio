@@ -42,7 +42,7 @@ struct H3CockpitGraphTests {
         }
     }
 
-    @Test func rejectsWrongNodeClassesAndExportsWithoutTheCockpit() throws {
+    @Test func rejectsWrongNodeClassesAndExportsWithoutTheCockpit() {
         var wrongClass = graphFixture()
         wrongClass["300"] = .object(["inputs": .object([:]), "class_type": .string("PreviewAny")])
         #expect(throws: StudioError.self) {

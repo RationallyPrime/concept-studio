@@ -42,10 +42,14 @@ struct CastWorldView: View {
                                             VStack(alignment: .leading, spacing: 2) {
                                                 Text(asset.name).font(.callout.weight(.semibold))
                                                 Text(status(of: asset)).font(.caption)
-                                                    .foregroundStyle(asset.picturesNeedingCut
-                                                        .isEmpty ? AnyShapeStyle(.secondary) :
-                                                        AnyShapeStyle(scheme == .dark ? InstantPrint
-                                                            .attention : InstantPrint.attentionText))
+                                                    .foregroundStyle(
+                                                        asset.picturesNeedingCut
+                                                            .isEmpty ? AnyShapeStyle(.secondary) :
+                                                            AnyShapeStyle(
+                                                                scheme == .dark ? InstantPrint
+                                                                    .attention : InstantPrint.attentionText
+                                                            )
+                                                    )
                                             }
                                         }.tag(asset.id)
                                     }

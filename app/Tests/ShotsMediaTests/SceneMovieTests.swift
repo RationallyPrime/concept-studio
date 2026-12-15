@@ -116,8 +116,10 @@ struct SceneMovieTests {
             guard sample.numSamples > 0 else { continue }
             try SceneMovie.scalePCM(sample, by: 2)
             let values = try ScenePCM.samples(sample)
-            let start = Int(sample.outputPresentationTimeStamp.convertScale(48000, method: .roundHalfAwayFromZero)
-                .value)
+            let start = Int(
+                sample.outputPresentationTimeStamp.convertScale(48000, method: .roundHalfAwayFromZero)
+                    .value
+            )
             for i in 0 ..< values.count / 2 {
                 let frame = (start + i) / SceneMovieFixture.samplesPerFrame
                 if peaks.indices.contains(frame) { peaks[frame] = max(peaks[frame], abs(values[2 * i])) }
@@ -274,8 +276,10 @@ struct SceneMovieTests {
         var peaks = Array(repeating: Float(0), count: labels.count)
         while let sample = pcm.copyNextSampleBuffer() {
             let values = try ScenePCM.samples(sample)
-            let start = Int(sample.outputPresentationTimeStamp.convertScale(48000, method: .roundHalfAwayFromZero)
-                .value)
+            let start = Int(
+                sample.outputPresentationTimeStamp.convertScale(48000, method: .roundHalfAwayFromZero)
+                    .value
+            )
             for i in 0 ..< values.count / 2 {
                 let index = start + i
                 guard index >= 0,

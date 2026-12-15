@@ -82,7 +82,7 @@ struct RequestSettingsTests {
         #expect(resolved.settings.stopSequences == ["\n\n"])
     }
 
-    @Test func rejectsMistypedValues() throws {
+    @Test func rejectsMistypedValues() {
         for bad: JSONObject in [
             ["thinking": .string("lots")], ["thinking": .int(1)],
             ["stop_sequences": .string("\n\n")], ["stop_sequences": .array([.int(1)])],

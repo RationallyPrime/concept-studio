@@ -17,8 +17,10 @@ struct HostedWorkspace {
     init(store: ShotsStore, size: CGSize = CGSize(width: 1280, height: 860)) throws {
         let studio = makeTestSession(preferences: defaults.defaults)
         studio.shots = store
-        let hosting = NSHostingView(rootView: ShotsWorkspaceView(session: studio)
-            .frame(width: size.width, height: size.height))
+        let hosting = NSHostingView(
+            rootView: ShotsWorkspaceView(session: studio)
+                .frame(width: size.width, height: size.height)
+        )
         hosting.frame = CGRect(origin: .zero, size: size)
         window = NSWindow(contentRect: hosting.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

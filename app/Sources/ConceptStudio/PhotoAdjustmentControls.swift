@@ -82,8 +82,10 @@ struct InteractivePhotoCrop: View {
                     .frame(width: layout.cropRect.width, height: layout.cropRect.height)
                     .position(x: layout.cropRect.midX, y: layout.cropRect.midY)
                     .gesture(drag(layout: layout, corner: nil))
-                    .accessibilityLabel(masksInside ? "Training loss mask; use the sliders for keyboard adjustments" :
-                        "Crop selection; use the crop sliders for keyboard adjustments")
+                    .accessibilityLabel(
+                        masksInside ? "Training loss mask; use the sliders for keyboard adjustments" :
+                            "Crop selection; use the crop sliders for keyboard adjustments"
+                    )
                 ForEach(0 ..< 4, id: \.self) { corner in
                     RoundedRectangle(cornerRadius: 2).fill(.white)
                         .overlay { RoundedRectangle(cornerRadius: 2).strokeBorder(StudioStyle.actionTint, lineWidth: 2)

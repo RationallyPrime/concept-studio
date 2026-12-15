@@ -165,8 +165,10 @@ extension GPUWorkspace {
 
     private func verifyPreparedModel(trainer: String, model: String) throws {
         guard self.trainer == trainer, baseModel == model else {
-            throw StudioError.message("The training model changed during input preparation. "
-                + "Check the selected model and start again; no training was submitted.")
+            throw StudioError.message(
+                "The training model changed during input preparation. "
+                    + "Check the selected model and start again; no training was submitted."
+            )
         }
     }
 
@@ -202,8 +204,10 @@ extension GPUWorkspace {
     private func validateTrainingSettings(local: Bool, repo: String, containsVideo: Bool, items: Int) throws {
         let row = effectiveModelRow
         guard nativeRecipe == nil || nativeRecipeHook != nil else {
-            throw StudioError.message("This imported recipe is for \(nativeRecipeName). Choose another training model "
-                + "to clear it before using a different base model.")
+            throw StudioError.message(
+                "This imported recipe is for \(nativeRecipeName). Choose another training model "
+                    + "to clear it before using a different base model."
+            )
         }
         guard !triggerWords.split(whereSeparator: { $0 == "," || $0.isWhitespace }).isEmpty else {
             throw StudioError.message("Define a concept and its trigger in Concepts before starting training.")
@@ -227,12 +231,16 @@ extension GPUWorkspace {
             && ["float16", "float32", "bfloat16", "fp16", "fp32", "bf16"].contains(checkpointPrecision))
         let guidanceValid = nativeRecipeHook?.validGuidanceTarget(guidanceTarget) ?? true
         guard checkpointsValid, guidanceValid else {
-            throw StudioError.message("Choose a positive checkpoint interval, retention of zero or more, "
-                + "a supported saved precision and guidance target from 0 to 20 (or a two-value range).")
+            throw StudioError.message(
+                "Choose a positive checkpoint interval, retention of zero or more, "
+                    + "a supported saved precision and guidance target from 0 to 20 (or a two-value range)."
+            )
         }
         guard row.recipe.lengthUnit == .steps || items > 0 else {
-            throw StudioError.message("Training length in epochs needs the number of included images and clips. "
-                + "Open the project that holds them.")
+            throw StudioError.message(
+                "Training length in epochs needs the number of included images and clips. "
+                    + "Open the project that holds them."
+            )
         }
         try validateTrainerSettings()
         try validateTrainingAids()
@@ -299,8 +307,10 @@ extension GPUWorkspace {
               let account = try? JSONValue(parsing: response.body).objectValue?["name"]?.stringValue,
               !account.isEmpty, !account.contains("/") else {
             if usesHubOAuth {
-                throw StudioError.message("Hugging Face could not read your account. "
-                    + "Check your Hugging Face connection in Settings and try again.")
+                throw StudioError.message(
+                    "Hugging Face could not read your account. "
+                        + "Check your Hugging Face connection in Settings and try again."
+                )
             }
             return nil
         }
@@ -517,8 +527,10 @@ extension GPUWorkspace {
                 let services = try? await agent.services()
                 if let service = services?.first(where: { $0.name == "vllm" }),
                    ["failed", "exited", "stopped"].contains(service.state) {
-                    throw await StudioError.message("The caption server stopped during startup. "
-                        + ((try? agent.serviceLog("vllm")) ?? "Read its logs for the cause."))
+                    throw await StudioError.message(
+                        "The caption server stopped during startup. "
+                            + ((try? agent.serviceLog("vllm")) ?? "Read its logs for the cause.")
+                    )
                 }
                 let log = await (try? agent.serviceLog("vllm")) ?? ""
                 stage = max(stage, CaptionStartupStage.latest(in: log))

@@ -100,9 +100,11 @@ struct FaceMatchResultView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if let reason = face.reviewReason { Text("Face \(index + 1): \(reason)") }
                     ForEach(face.scores, id: \.trigger) { score in
-                        Text("Face \(index + 1) · \(score.trigger): \(score.band.title) "
-                            + String(format: "(%.3f)", score.similarity))
-                            .monospacedDigit().textSelection(.enabled)
+                        Text(
+                            "Face \(index + 1) · \(score.trigger): \(score.band.title) "
+                                + String(format: "(%.3f)", score.similarity)
+                        )
+                        .monospacedDigit().textSelection(.enabled)
                     }
                 }.font(.callout)
             }

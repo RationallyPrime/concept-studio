@@ -62,9 +62,11 @@ struct ShotsEntityInspector: View {
             Button(isInFormation ? "Leave formation here" : "Add mark here") {
                 do { try store.addInspectorMark(for: entity.id) } catch { store.onError?(error.localizedDescription) }
             }
-            .help(isInFormation
-                ? "Start this member's own track at the playhead."
-                : "Add a mark at the playhead using this entity’s current position and facing.")
+            .help(
+                isInFormation
+                    ? "Start this member's own track at the playhead."
+                    : "Add a mark at the playhead using this entity’s current position and facing."
+            )
             Divider()
             if !isInFormation {
                 actionPath

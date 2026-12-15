@@ -24,8 +24,11 @@ struct PhotoOutliersSheet: View {
             } else if suggestions.isEmpty {
                 ContentUnavailableView(
                     "No colour or exposure outliers", systemImage: "checkmark.circle",
-                    description: Text(error
-                        .isEmpty ? "The scan needs at least four included photos. Ordinary variation is kept." : error)
+                    description: Text(
+                        error
+                            .isEmpty ? "The scan needs at least four included photos. Ordinary variation is kept." :
+                            error
+                    )
                 ).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -52,9 +55,13 @@ struct PhotoOutliersSheet: View {
                                         }
                                         OutlierPreview(project: session.project, image: image, suggestion: suggestion)
                                     }
-                                    Text("Exposure " + suggestion.exposure
-                                        .formatted(.number.precision(.fractionLength(2))) + " EV · original retained")
-                                        .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                                    Text(
+                                        "Exposure " + suggestion.exposure
+                                            .formatted(.number.precision(
+                                                .fractionLength(2)
+                                            )) + " EV · original retained"
+                                    )
+                                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
                                     Divider()
                                 }
                             }
@@ -126,8 +133,10 @@ private struct OutlierPreview: View {
             do {
                 let source = try project?.photoEditSource(for: image) ?? image.url
                 let settings = suggestion
-                    .applying(to: project?.mediaState.selections[image.id]?.photoEdit?
-                        .adjustments ?? PhotoAdjustments())
+                    .applying(
+                        to: project?.mediaState.selections[image.id]?.photoEdit?
+                            .adjustments ?? PhotoAdjustments()
+                    )
                 preview = try await Task.detached {
                     try PhotoEditing.render(MediaEditor.orientedImage(Data(contentsOf: source)), adjustments: settings)
                 }.value

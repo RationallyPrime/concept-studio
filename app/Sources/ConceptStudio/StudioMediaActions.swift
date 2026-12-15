@@ -47,8 +47,10 @@ extension StudioSession {
             )
             try Task.checkCancellation()
             guard self.project?.job.profile == profileAtApproval else {
-                throw StudioError.message("The project's caption format changed while this segment was exporting. "
-                    + "Review the selected training model and approve again; no target was replaced.")
+                throw StudioError.message(
+                    "The project's caption format changed while this segment was exporting. "
+                        + "Review the selected training model and approve again; no target was replaced."
+                )
             }
             let previous = self.project?.mediaState.selections[id]
             let offset = previous?.startSeconds ?? 0

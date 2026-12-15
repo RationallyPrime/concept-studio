@@ -426,8 +426,9 @@ extension DirectDatasetUploadTests {
         let captionName = (image.id as NSString).deletingPathExtension + ".txt"
         let stored = try String(contentsOf: snapshot.folder.appendingPathComponent(captionName), encoding: .utf8)
         #expect(session.perform("A later caption edit", gate: .edit) {
-            try Data("NORA7, a changed caption after capture.".utf8).write(to:
-                project.imagesDirectory.appendingPathComponent(captionName))
+            try Data("NORA7, a changed caption after capture.".utf8).write(
+                to: project.imagesDirectory.appendingPathComponent(captionName)
+            )
         })
         await session.editTask?.value
         let rows = try ImageFolderMetadata

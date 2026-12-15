@@ -16,14 +16,18 @@ enum PodSSH {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.count >= 2, algorithms.contains(String(fields[0])),
                   let bytes = Data(base64Encoded: String(fields[1])), bytes.count > 4 else {
-                throw StudioError.message("Paste an SSH public key, such as the contents of id_ed25519.pub. "
-                    + "Keep the private key on this Mac.")
+                throw StudioError.message(
+                    "Paste an SSH public key, such as the contents of id_ed25519.pub. "
+                        + "Keep the private key on this Mac."
+                )
             }
             let length = bytes.prefix(4).reduce(0) { $0 * 256 + Int($1) }
             guard length > 0, length < bytes.count - 4,
                   String(data: bytes.dropFirst(4).prefix(length), encoding: .utf8) == String(fields[0]) else {
-                throw StudioError.message("This SSH public key is incomplete or has the wrong key type. "
-                    + "Copy the full line from its .pub file.")
+                throw StudioError.message(
+                    "This SSH public key is incomplete or has the wrong key type. "
+                        + "Copy the full line from its .pub file."
+                )
             }
         }
         return value

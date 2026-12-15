@@ -152,8 +152,10 @@ struct FittingDataset: Sendable {
                     throw StudioError.message("Choose a single PNG, JPEG or WebP photograph for each slot.")
                 }
                 if let earlier = seen[file.sha256], earlier != role || role == "target" {
-                    throw StudioError.message("The \(role) and \(earlier) photos must be different. "
-                        + "Each result must be unique and cannot appear among the references.")
+                    throw StudioError.message(
+                        "The \(role) and \(earlier) photos must be different. "
+                            + "Each result must be unique and cannot appear among the references."
+                    )
                 }
                 seen[file.sha256] = role
                 return file.url

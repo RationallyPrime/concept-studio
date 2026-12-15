@@ -127,8 +127,10 @@ struct ServerlessRenderSheet: View {
                 }
             }
             Toggle("Keep the latent for later refinement", isOn: $retainLatent)
-                .help("Downloads an extra file with this take’s video, sound, guide frames and prompts. "
-                    + "Refining it later requires a separate paid job.")
+                .help(
+                    "Downloads an extra file with this take’s video, sound, guide frames and prompts. "
+                        + "Refining it later requires a separate paid job."
+                )
             TextField("Hub model repos, separated by commas", text: $renderRepos)
             Text(
                 "Use owner/name or owner/name@revision. Imports and published runs are automatic."

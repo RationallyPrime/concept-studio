@@ -66,8 +66,10 @@ struct MediaEditorView: View {
             Text(media.id).foregroundStyle(StudioStyle.supportingText).lineLimit(1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    StudioTermsHelp(terms: isVideo ? [.dataset, .fps, .resolution, .captionFormat]
-                        : [.dataset, .resolution, .mapping])
+                    StudioTermsHelp(
+                        terms: isVideo ? [.dataset, .fps, .resolution, .captionFormat]
+                            : [.dataset, .resolution, .mapping]
+                    )
                     if isVideo { videoControls } else { cropControls }
                     if hasCaptionToReset {
                         Text(
@@ -281,9 +283,11 @@ extension MediaEditorView {
             Text(format.editorIntro)
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
             if session.project?.job.profile != format.rawValue {
-                Text("Approving selects \(format.title) video captions for this project. Other existing captions "
-                    + "keep their text; review or re-caption them for the new format.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Approving selects \(format.title) video captions for this project. Other existing captions "
+                        + "keep their text; review or re-caption them for the new format."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             if let timeline, timeline.maximumTrainingFrames(format: format) >= format.minimumFrames {
                 HStack {
@@ -332,9 +336,11 @@ extension MediaEditorView {
                         }
                     }
                 }
-                Text("A video frame is one still image. \(format.title) supports specific segment lengths; "
-                    + "choose the duration closest to what you need.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "A video frame is one still image. \(format.title) supports specific segment lengths; "
+                        + "choose the duration closest to what you need."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if let range = selectedRange {
                     let start = range.start.seconds.formatted(.number.precision(.fractionLength(3)))
                     let end = range.end.seconds.formatted(.number.precision(.fractionLength(3)))
@@ -352,15 +358,19 @@ extension MediaEditorView {
                         }
                     }
                 } else {
-                    Text("Choose an available start frame and a length of \(format.gridDescription) frames, "
-                        + "from \(format.minimumFrames) through "
-                        + "\(format.maximumFrames(available: MediaEditor.maximumVideoFrames)).")
-                        .foregroundStyle(.orange)
+                    Text(
+                        "Choose an available start frame and a length of \(format.gridDescription) frames, "
+                            + "from \(format.minimumFrames) through "
+                            + "\(format.maximumFrames(available: MediaEditor.maximumVideoFrames))."
+                    )
+                    .foregroundStyle(.orange)
                 }
             } else if timeline != nil {
-                Text("This clip has fewer than \(format.minimumFrames) frames. "
-                    + "Choose a longer clip for \(format.title) video training.")
-                    .foregroundStyle(.orange)
+                Text(
+                    "This clip has fewer than \(format.minimumFrames) frames. "
+                        + "Choose a longer clip for \(format.title) video training."
+                )
+                .foregroundStyle(.orange)
             } else if error.isEmpty {
                 ProgressView("Counting actual decoded frames…")
             }
@@ -393,10 +403,12 @@ extension MediaEditorView {
                     }
                 }
                 if let fittedSize {
-                    Text("Approved canvas: \(Int(fittedSize.width)) × \(Int(fittedSize.height)). "
-                        + "The full oriented frame is fitted without cropping; "
-                        + "small borders align its size to 32 pixels.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "Approved canvas: \(Int(fittedSize.width)) × \(Int(fittedSize.height)). "
+                            + "The full oriented frame is fitted without cropping; "
+                            + "small borders align its size to 32 pixels."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             }
             Text("Inspect frames over time").font(.headline)

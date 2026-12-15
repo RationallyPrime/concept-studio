@@ -99,10 +99,12 @@ struct CaptioningView: View {
                             }
                         }
                         if session.demoMode {
-                            Text("The demo uses prepared FLUX captions, so its format stays fixed. "
-                                + "In a real project, choose the format your training model expects.")
-                                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                                .fixedSize(horizontal: false, vertical: true)
+                            Text(
+                                "The demo uses prepared FLUX captions, so its format stays fixed. "
+                                    + "In a real project, choose the format your training model expects."
+                            )
+                            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                            .fixedSize(horizontal: false, vertical: true)
                         }
                         if session.endpointKind == "openai" || (session.useCritic && session.criticKind == "openai") {
                             ChatGPTCaptioningControls(session: session)
@@ -155,9 +157,11 @@ struct CaptioningView: View {
                         }
                         DisclosureGroup("Caption instructions and custom skills") {
                             VStack(alignment: .leading, spacing: 12) {
-                                Text(session.project?.job.skill == nil
-                                    ? "Using the bundled concept-boundary instructions."
-                                    : "Using your selected instruction folder:")
+                                Text(
+                                    session.project?.job.skill == nil
+                                        ? "Using the bundled concept-boundary instructions."
+                                        : "Using your selected instruction folder:"
+                                )
                                 if let path = session.project?.job.skill {
                                     Text(path).font(.callout).textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -186,8 +190,10 @@ struct CaptioningView: View {
                             let overrides = session.advancedCaptionOverrides
                                 + (overwrite ? ["Re-caption existing model captions"] : [])
                             if !overrides.isEmpty {
-                                StudioNotice("Advanced settings still in force: " + overrides.joined(separator: "; ")
-                                    + ". Turn on Advanced user to edit them.")
+                                StudioNotice(
+                                    "Advanced settings still in force: " + overrides.joined(separator: "; ")
+                                        + ". Turn on Advanced user to edit them."
+                                )
                             }
                         }
                         if session.advancedUser {
@@ -245,9 +251,11 @@ struct CaptioningView: View {
         .onChange(of: session.openAIUsesChatGPT) { _, _ in session.rememberChoices() }
         .onChange(of: session.endpointKind) { old, new in session.providerChanged(from: old, to: new) }
         .onChange(of: session.criticKind) { old, new in session.criticProviderChanged(from: old, to: new) }
-        .onChange(of: session
-            .providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)]) { _, models in
-                modelCatalogStatus = models.map { "\($0.count) models listed." }
+        .onChange(
+            of: session
+                .providerModelChoices[session.providerModelCacheKey(for: session.endpointKind)]
+        ) { _, models in
+            modelCatalogStatus = models.map { "\($0.count) models listed." }
         }
         .onChange(of: modelCatalogTaskID) { _, _ in
             catalogRequestGeneration &+= 1
@@ -330,8 +338,10 @@ struct CaptioningView: View {
                 } else if state.needsAttention {
                     PrintStateChip(state: .attention(nil))
                 } else if state == .ready {
-                    PrintStateChip(state: .other(session.runPendingIDs
-                            .contains(image.id) ? "Waiting" : "Not captioned yet"))
+                    PrintStateChip(state: .other(
+                        session.runPendingIDs
+                            .contains(image.id) ? "Waiting" : "Not captioned yet"
+                    ))
                 } else {
                     PrintStateChip(state: .other(state.label))
                 }
@@ -367,8 +377,10 @@ struct CaptioningView: View {
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint).fixedSize()
                     .keyboardShortcut(.return, modifiers: .command)
                     .help("Start captioning (⌘↩)")
-                    .disabled(session.busy || session.project?.images.isEmpty != false
-                        || (!session.demoMode && session.usesChatGPTForThisRun && !session.chatGPTReady))
+                    .disabled(
+                        session.busy || session.project?.images.isEmpty != false
+                            || (!session.demoMode && session.usesChatGPTForThisRun && !session.chatGPTReady)
+                    )
                     .disabled(session.chatGPTConfigurationIssue != nil)
                 Text(captionCost)
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -520,20 +532,26 @@ extension CaptioningView {
     var podCaptioning: some View {
         DisclosureGroup("Optional: caption on a cloud GPU") {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Hosted captioning needs no cloud GPU. To caption with your own model instead, rent a cloud GPU "
-                    + "for captioning and start its caption server, then review and publish before training.")
-                    .foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Hosted captioning needs no cloud GPU. To caption with your own model instead, rent a cloud GPU "
+                        + "for captioning and start its caption server, then review and publish before training."
+                )
+                .foregroundStyle(StudioStyle.supportingText)
                 Button("Rent or choose a cloud GPU for captioning") {
                     session.gpu.rentsCaptionServer = true
                     session.step = .pods
                 }
-                Text("The caption server starts \(session.gpu.captionModel). "
-                    + "Choose this model above, with the provider My cloud GPU / custom server.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "The caption server starts \(session.gpu.captionModel). "
+                        + "Choose this model above, with the provider My cloud GPU / custom server."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
                 Button("Start caption server and use this cloud GPU") { session.usePodCaptionServer() }
-                    .disabled(session.busy || !session.gpu.hasRunningPod
-                        || session.gpu.podImageRefused || !session.gpu.captionServerInstalled)
+                    .disabled(
+                        session.busy || !session.gpu.hasRunningPod
+                            || session.gpu.podImageRefused || !session.gpu.captionServerInstalled
+                    )
                 if session.gpu.hasRunningPod, session.gpu.podImageRefused {
                     Text(GPUWorkspace.refusedPodImageMessage)
                         .font(.callout).foregroundStyle(StudioStyle.supportingText)

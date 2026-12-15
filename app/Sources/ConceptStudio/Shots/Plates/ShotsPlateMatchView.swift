@@ -250,8 +250,10 @@ struct ShotsPlateMatchView: View {
                 "Find the height from a known height",
                 Self.colorHeight
             ) }
-            .help("Mark something whose height you know: drag the pink line's foot to where it meets the floor "
-                + "and its top to its top.")
+            .help(
+                "Mark something whose height you know: drag the pink line's foot to where it meets the floor "
+                    + "and its top to its top."
+            )
             if model.heightFromReference {
                 ShotsNumberField(title: "Known height (m)", value: Binding(
                     get: { model.reference.height },
@@ -313,8 +315,10 @@ struct ShotsPlateMatchView: View {
                         + "the figure stand on this floor."
                 )
                 Button("Face a quarter turn further round") { model.turnQuarter() }
-                    .help("The lines can't tell which way along the set the camera looks. Press twice for a "
-                        + "reverse plate, which faces the opposite way from the set's first plate.")
+                    .help(
+                        "The lines can't tell which way along the set the camera looks. Press twice for a "
+                            + "reverse plate, which faces the opposite way from the set's first plate."
+                    )
                 Text("A second plate of the same set gets its own position, so one blocking serves both.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

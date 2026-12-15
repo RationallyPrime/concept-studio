@@ -54,7 +54,7 @@ struct HubCredentialTests {
     }
 
     @Test(arguments: [false, true])
-    func refreshFailureStopsBeforeTheNextAuthenticatedPhase(beforeCommit: Bool) async throws {
+    func refreshFailureStopsBeforeTheNextAuthenticatedPhase(beforeCommit: Bool) async {
         let credentials = TransferCredentials("initial")
         let transport = StubTransport { request in
             switch Hub.route(request) {

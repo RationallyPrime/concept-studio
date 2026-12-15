@@ -503,8 +503,10 @@ struct RunPodProvider: GPUProvider {
             case 409, 429, 503:
                 throw StudioError.message("This cloud GPU is not available now. Refresh the list or choose another.")
             default:
-                throw StudioError.message("RunPod could not complete this action (\(response.status)). "
-                    + "Check your account and try again.")
+                throw StudioError.message(
+                    "RunPod could not complete this action (\(response.status)). "
+                        + "Check your account and try again."
+                )
             }
         }
         return (response.status, response.body)

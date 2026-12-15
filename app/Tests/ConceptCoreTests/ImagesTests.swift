@@ -81,7 +81,7 @@ struct ImagesTests {
     }
 
     @Test("a cap that even a 1x1 image cannot meet is a ConfigurationError")
-    func impossibleByteCap() throws {
+    func impossibleByteCap() {
         #expect(throws: ConfigurationError("image could not be encoded below the byte cap")) {
             try Images.providerImage(
                 Fixtures.syntheticPNG(seed: 1, size: CGSize(width: 8, height: 8)),

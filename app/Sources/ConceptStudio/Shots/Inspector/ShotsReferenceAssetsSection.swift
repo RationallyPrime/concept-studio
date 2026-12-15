@@ -104,8 +104,10 @@ struct ShotsShotReferenceSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Reference assets").font(.headline).accessibilityAddTraits(.isHeader)
-                .help("Attach built location, outfit, item, style, motion or audio reference assets to this shot. "
-                    + "Entity bindings are merged and deduplicated automatically.")
+                .help(
+                    "Attach built location, outfit, item, style, motion or audio reference assets to this shot. "
+                        + "Entity bindings are merged and deduplicated automatically."
+                )
 
             if !entityBindings.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {

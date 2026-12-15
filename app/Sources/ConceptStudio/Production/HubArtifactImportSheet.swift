@@ -104,9 +104,11 @@ struct HubArtifactImportSheet: View {
         switch item.payload {
         case let .adapter(_, detected, _):
             if detected == nil {
-                Text("The weights alone can’t identify the training checkpoint. "
-                    + "Check the training settings before confirming an H3 video checkpoint.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text(
+                    "The weights alone can’t identify the training checkpoint. "
+                        + "Check the training settings before confirming an H3 video checkpoint."
+                )
+                .font(.callout).foregroundStyle(.secondary)
             }
             Picker("Trained for", selection: $variant) {
                 Text("Unknown").tag(nil as H3VideoVariant?)

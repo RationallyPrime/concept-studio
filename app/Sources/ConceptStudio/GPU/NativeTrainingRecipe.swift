@@ -59,8 +59,10 @@ struct NativeTrainingRecipe {
               save["max_step_saves_to_keep"] == nil || save["max_step_saves_to_keep"]?.intValue != nil,
               save["dtype"] == nil || save["dtype"]?.stringValue != nil,
               train["do_guidance_loss"] == nil || train["do_guidance_loss"]?.boolValue != nil else {
-            throw StudioError.message("The imported save and guidance fields have unsupported types. "
-                + "No settings were replaced.")
+            throw StudioError.message(
+                "The imported save and guidance fields have unsupported types. "
+                    + "No settings were replaced."
+            )
         }
         let checkpointEvery = save["save_every"]?.intValue ?? row.recipe.checkpoints.every
         let checkpointRetention = save["max_step_saves_to_keep"]?.intValue ?? row.recipe.checkpoints.keep
@@ -73,8 +75,10 @@ struct NativeTrainingRecipe {
         guard checkpointEvery > 0, checkpointRetention >= 0,
               ["float16", "float32", "bfloat16", "fp16", "fp32", "bf16"].contains(checkpointPrecision),
               hook.validGuidanceTarget(guidanceTarget) else {
-            throw StudioError.message("The imported checkpoint cadence, retention, saved precision or guidance target "
-                + "is unsupported. No settings were replaced.")
+            throw StudioError.message(
+                "The imported checkpoint cadence, retention, saved precision or guidance target "
+                    + "is unsupported. No settings were replaced."
+            )
         }
         let batch = train["batch_size"]?.intValue ?? 1
         let accumulation = train["gradient_accumulation_steps"]?.intValue
@@ -111,17 +115,21 @@ struct NativeTrainingRecipe {
         var adapter: String?
         if let path = model["assistant_lora_path"]?.stringValue, !path.isEmpty {
             guard case let .named(name)? = H3TrainingAdapter.named(file: path) else {
-                throw StudioError.message("model.assistant_lora_path uses an unsupported training adapter. Choose "
-                    + H3TrainingAdapter.policy.files.map(\.file)
-                    .joined(separator: " or ") + ". No replacement was made.")
+                throw StudioError.message(
+                    "model.assistant_lora_path uses an unsupported training adapter. Choose "
+                        + H3TrainingAdapter.policy.files.map(\.file)
+                        .joined(separator: " or ") + ". No replacement was made."
+                )
             }
             adapter = name
         }
         if let named = model["training_adapter"], !H3TrainingAdapter.policy.files.contains(where: {
             .string($0.name) == named
         }) {
-            throw StudioError.message("model.training_adapter must be one of "
-                + H3TrainingAdapter.policy.files.map(\.name).joined(separator: " or ") + ". No replacement was made.")
+            throw StudioError.message(
+                "model.training_adapter must be one of "
+                    + H3TrainingAdapter.policy.files.map(\.name).joined(separator: " or ") + ". No replacement was made."
+            )
         }
         var result = model
         result["use_training_adapter"] = model["use_training_adapter"] ?? .bool(adapter != nil)
@@ -190,8 +198,10 @@ struct NativeTrainingRecipe {
                 guard let value, value != .null else { continue }
                 guard let path = value.stringValue,
                       (path as NSString).lastPathComponent == (expected as NSString).lastPathComponent else {
-                    throw StudioError.message("\(field) uses unsupported model weights. Choose the documented "
-                        + "H3 component \((expected as NSString).lastPathComponent); no replacement was made.")
+                    throw StudioError.message(
+                        "\(field) uses unsupported model weights. Choose the documented "
+                            + "H3 component \((expected as NSString).lastPathComponent); no replacement was made."
+                    )
                 }
             }
         }

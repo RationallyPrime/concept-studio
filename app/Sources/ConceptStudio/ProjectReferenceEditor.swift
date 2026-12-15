@@ -284,9 +284,11 @@ struct ProjectReferenceEditor: View {
                 }
                 .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                 .keyboardShortcut(.defaultAction)
-                .disabled(building || draftingText || session.busy
-                    || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
-                    || missingInput != nil)
+                .disabled(
+                    building || draftingText || session.busy
+                        || (asset == nil && session.gpu.referenceAssetUnavailableReason != nil)
+                        || missingInput != nil
+                )
             }
         }
         .padding(16)

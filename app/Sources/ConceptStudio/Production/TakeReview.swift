@@ -182,9 +182,11 @@ struct TakeReview: View {
                         frames: clock.marked,
                         quote: quote
                     )
-                    Text(estimate
-                        .map { $0.description(for: "this span", sample: $0.samples == 1 ? "repair" : "repairs") }
-                        ?? StudioMoney.perHour(quote.hourlyRate) + " · duration unmeasured").font(.caption)
+                    Text(
+                        estimate
+                            .map { $0.description(for: "this span", sample: $0.samples == 1 ? "repair" : "repairs") }
+                            ?? StudioMoney.perHour(quote.hourlyRate) + " · duration unmeasured"
+                    ).font(.caption)
 
                 } else {
                     Text("Compute quotes the GPU before repair.").font(.caption)

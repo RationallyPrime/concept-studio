@@ -25,8 +25,10 @@ struct MediaViewerRenderTests {
         let selection = try #require(MediaViewerSelection(
             item: item, items: MediaViewerItem.projects(session.project?.images ?? [])
         ))
-        let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_OUTPUT"]
-            ?? "/tmp/conceptstudio-viewer-previews")
+        let output = URL(
+            fileURLWithPath: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_PREVIEW_OUTPUT"]
+                ?? "/tmp/conceptstudio-viewer-previews"
+        )
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let previews = PreviewRenderTests()
         await previews.prewarmThumbnails(session.project?.images.map(\.url) ?? [])

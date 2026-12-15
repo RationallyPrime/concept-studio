@@ -13,9 +13,11 @@ struct FittingTrainingView: View {
     var body: some View {
         StudioSection(title: "Train an outfit change", subtitle: "H3 Ref2VA · paired photographs") {
             if let digest = workspace.fittingDigest {
-                Text("Only these pictures and their saved captions go to the training GPU. "
-                    + "The set stays in this project even when you use a different dataset.")
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Only these pictures and their saved captions go to the training GPU. "
+                        + "The set stays in this project even when you use a different dataset."
+                )
+                .fixedSize(horizontal: false, vertical: true)
                 if let set, set.digest == digest {
                     ForEach(set.rows.indices, id: \.self) { index in
                         let row = set.rows[index]
@@ -34,9 +36,11 @@ struct FittingTrainingView: View {
                     session.useCurrentTrainingDataset()
                 }
             } else {
-                Text("Show H3 one person, an outfit on another wearer, and the first person wearing it. "
-                    + "Each result teaches the same transformation.")
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Show H3 one person, an outfit on another wearer, and the first person wearing it. "
+                        + "Each result teaches the same transformation."
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
             if workspace.isH3Training {
                 Button(workspace.fittingDigest == nil ? "Pair photographs…" : "New fitting set…") { editing = true }
@@ -90,8 +94,10 @@ private struct FittingEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Pair the fitting photographs").font(.title2.bold())
-            Text("Use neutral clothing for the person and a different wearer for the outfit. "
-                + "Check that the result shows the first person wearing that exact outfit.")
+            Text(
+                "Use neutral clothing for the person and a different wearer for the outfit. "
+                    + "Check that the result shows the first person wearing that exact outfit."
+            )
             ScrollView {
                 ForEach($examples) { $example in
                     HStack(alignment: .top, spacing: 12) {
@@ -114,9 +120,11 @@ private struct FittingEditor: View {
                 }
             }
             Button("Add another pair") { examples.append(FittingExample()) }
-            Text("Saving selects pruned Ref2VA, batch 1, without augmentation, regularization or a training adapter. "
-                + "Review the captions on Training before starting the GPU job.")
-                .font(.callout).foregroundStyle(.secondary)
+            Text(
+                "Saving selects pruned Ref2VA, batch 1, without augmentation, regularization or a training adapter. "
+                    + "Review the captions on Training before starting the GPU job."
+            )
+            .font(.callout).foregroundStyle(.secondary)
             if let problem { StudioNotice(problem) }
             HStack {
                 Spacer()

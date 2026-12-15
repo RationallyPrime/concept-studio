@@ -74,8 +74,10 @@ struct ReportResumeTests {
         #expect(try Data(contentsOf: image) == bytes)
         #expect(ProjectTrainingRecord.load(from: project.directory).comparisons
             .first { $0.runID == original.runID }?.reportGroupID == nil)
-        let artifact = try JSONValue(parsing: Data(contentsOf: project.directory
-                .appendingPathComponent("results/example-run-1/report.json")))
+        let artifact = try JSONValue(parsing: Data(
+            contentsOf: project.directory
+                .appendingPathComponent("results/example-run-1/report.json")
+        ))
         #expect(artifact.objectValue?["report"]?.objectValue?["state"] == .string("waiting"))
     }
 

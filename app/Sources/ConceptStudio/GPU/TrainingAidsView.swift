@@ -58,11 +58,13 @@ struct RegularizationSection: View {
                 }
             }.formStyle(.columns)
             if workspace.regularizationOn, let estimate = workspace.regularizationEstimate {
-                Text(estimate.sentence + " The pictures are reused on this storage when your captions have not "
-                    + "changed; your captioning model describes them again for each run. Training takes about "
-                    + "twice as long: every other step looks at one of these images instead of yours.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    estimate.sentence + " The pictures are reused on this storage when your captions have not "
+                        + "changed; your captioning model describes them again for each run. Training takes about "
+                        + "twice as long: every other step looks at one of these images instead of yours."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
             }
             StudioTermsHelp(terms: [.regularizationImages, .priorPreservation])
         }
@@ -99,12 +101,14 @@ struct RepaSection: View {
                 Toggle("Align with an image-recognition model while training", isOn: $workspace.repaOn)
                     .disabled(workspace.isBusy || workspace.isTraining)
             }.formStyle(.columns)
-            Text("Nudges the model's early layers to see your photos the way a strong image-recognition model does. "
-                + "It is experimental and may not help. The first run downloads a "
-                + "\(String(format: "%.1f", offer.encoderDownloadGB)) GB helper model to this cloud GPU's storage; "
-                + "training speed is unchanged after a short preparation.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                .fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Nudges the model's early layers to see your photos the way a strong image-recognition model does. "
+                    + "It is experimental and may not help. The first run downloads a "
+                    + "\(String(format: "%.1f", offer.encoderDownloadGB)) GB helper model to this cloud GPU's storage; "
+                    + "training speed is unchanged after a short preparation."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            .fixedSize(horizontal: false, vertical: true)
             StudioTermsHelp(terms: [.representationAlignment, .lora])
         }
     }

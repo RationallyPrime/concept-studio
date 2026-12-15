@@ -36,8 +36,10 @@ public enum MediaInput {
         guard hasVideo || hasAudio else { return }
         guard JSONValue.object(body).pythonDumpsData().count < maximumVideoRequestBytes else {
             let noun = hasVideo ? "video" : "audio"
-            throw ConfigurationError("This \(noun) request exceeds the app’s 20 MiB client limit, including "
-                + "the clip, instructions and response schema. Select a shorter segment; no \(noun) was sent.")
+            throw ConfigurationError(
+                "This \(noun) request exceeds the app’s 20 MiB client limit, including "
+                    + "the clip, instructions and response schema. Select a shorter segment; no \(noun) was sent."
+            )
         }
     }
 

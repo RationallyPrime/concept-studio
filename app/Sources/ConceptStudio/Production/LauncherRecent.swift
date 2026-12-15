@@ -77,8 +77,10 @@ struct LauncherRecent: Identifiable {
                 }
             } catch { rows.append(fallback) }
         }
-        return Array(rows.sorted { ($0.opened ?? .distantPast) > ($1.opened ?? .distantPast) }
-            .prefix(RecentProjects.limit))
+        return Array(
+            rows.sorted { ($0.opened ?? .distantPast) > ($1.opened ?? .distantPast) }
+                .prefix(RecentProjects.limit)
+        )
     }
 
     @MainActor private static func picture(_ url: URL?) async -> NSImage? {

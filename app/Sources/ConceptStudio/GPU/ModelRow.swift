@@ -561,8 +561,10 @@ extension ModelRow {
             let field = "\(path).repa"
             guard trainer == "aitoolkit" else { throw ModelTableError("\(field) is only for AI Toolkit rows") }
             guard let arch = architecture.arch, Self.repaArchitectures.contains(arch) else {
-                throw ModelTableError("\(field) needs an architecture the trainer image aligns: "
-                    + Self.repaArchitectures.joined(separator: ", "))
+                throw ModelTableError(
+                    "\(field) needs an architecture the trainer image aligns: "
+                        + Self.repaArchitectures.joined(separator: ", ")
+                )
             }
         }
     }

@@ -132,9 +132,11 @@ extension StudioSession {
         if !failures
             .isEmpty {
             throw StudioError
-                .message("Assignments failed for: " + failures
-                    .joined(separator: ", ") +
-                    ". Completed suggestions were saved; request again to retry only these samples.")
+                .message(
+                    "Assignments failed for: " + failures
+                        .joined(separator: ", ") +
+                        ". Completed suggestions were saved; request again to retry only these samples."
+                )
         }
     }
 }

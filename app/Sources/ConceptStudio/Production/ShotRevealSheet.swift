@@ -38,9 +38,11 @@ struct ShotRevealSheet: View {
                 Button("Ask") { ask() }
                     .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.demoMode)
             }
-            Text("Ask sends shot text, cast, camera, edit and rehearsal notes to your prompt model. " +
-                "Provider charges may apply. Answers cannot change the project or start a render.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(
+                "Ask sends shot text, cast, camera, edit and rehearsal notes to your prompt model. " +
+                    "Provider charges may apply. Answers cannot change the project or start a render."
+            )
+            .font(.caption).foregroundStyle(.secondary)
             if let reply {
                 HStack {
                     ScrollView {
@@ -65,9 +67,11 @@ struct ShotRevealSheet: View {
                 comparison(rehearsal)
                 approval(rehearsal)
             } else {
-                Text(actors.isEmpty ? "Add an actor in Blockout to rehearse an entrance." :
-                    "Choose someone who enters the shot. Compare the original with four changes to the timing.")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(
+                    actors.isEmpty ? "Add an actor in Blockout to rehearse an entrance." :
+                        "Choose someone who enters the shot. Compare the original with four changes to the timing."
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             if let busy { ProgressView(busy).controlSize(.small) }
             if let problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
@@ -111,10 +115,12 @@ struct ShotRevealSheet: View {
                 )
                 .accessibilityLabel("Scrub all five setups")
             }
-            Text("First visible means the first frame that shows any of this actor’s pose guide. " +
-                "The generated performance can differ. Both takes follow their own pose guide with seed " +
-                "\(proposal.seed), the same cast, text and duration. The original blocking and cut stay intact.")
-                .foregroundStyle(.secondary).font(.callout)
+            Text(
+                "First visible means the first frame that shows any of this actor’s pose guide. " +
+                    "The generated performance can differ. Both takes follow their own pose guide with seed " +
+                    "\(proposal.seed), the same cast, text and duration. The original blocking and cut stay intact."
+            )
+            .foregroundStyle(.secondary).font(.callout)
         }
     }
 

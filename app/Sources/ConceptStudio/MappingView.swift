@@ -125,9 +125,11 @@ struct MappingView: View {
                         }
                     }.disabled(session.busy || session.editing)
                 }
-                Text(session.demoMode ? "The demo model uses prepared assignments." :
-                    "Select several photos with ⇧-click or ⌘-click. Model suggestions use your selected provider.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    session.demoMode ? "The demo model uses prepared assignments." :
+                        "Select several photos with ⇧-click or ⌘-click. Model suggestions use your selected provider."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             HStack(alignment: .top, spacing: 18) {
                 printStrip
@@ -153,9 +155,11 @@ struct MappingView: View {
                         ContentUnavailableView(
                             onlyUnmapped && images.isEmpty ? "Every sample is confirmed" : "Select an image or clip",
                             systemImage: onlyUnmapped && images.isEmpty ? "checkmark.circle" : "person.crop.rectangle",
-                            description: Text(onlyUnmapped && images
-                                .isEmpty ? "Turn off the filter to review your confirmed mappings." :
-                                "Choose an image or clip from the list to identify the concept.")
+                            description: Text(
+                                onlyUnmapped && images
+                                    .isEmpty ? "Turn off the filter to review your confirmed mappings." :
+                                    "Choose an image or clip from the list to identify the concept."
+                            )
                         )
                     }
                 }
@@ -361,13 +365,17 @@ private extension MappingView {
                     Label("\(concept.trigger) · assigned to the whole target", systemImage: "checkmark.circle")
                         .font(.callout)
                 }
-                Text("Style and motion are assigned automatically. Select only the locator concepts present "
-                    + "in this sample, then confirm the combined assignment.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Style and motion are assigned automatically. Select only the locator concepts present "
+                        + "in this sample, then confirm the combined assignment."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             } else {
-                Text("Select only concepts visible in this sample. If none appears, exclude the sample on Images; "
-                    + "it cannot be captioned for this LoRA.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Select only concepts visible in this sample. If none appears, exclude the sample on Images; "
+                        + "it cannot be captioned for this LoRA."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             Text("Check each selected concept against this exact training target.")
                 .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -389,9 +397,11 @@ private extension MappingView {
                     .buttonStyle(.borderedProminent).tint(StudioStyle.actionTint)
                     .keyboardShortcut(.return, modifiers: .command)
                     .help("Save this sample's mapping and open the next unconfirmed one (⌘↩)")
-                    .disabled((enabled.isEmpty && session.project?.job.wholeTargetMapping.isEmpty != false)
-                        || enabled.contains { (locators[$0] ?? "").isBlank } || session.busy
-                        || notSure || filter == "excluded")
+                    .disabled(
+                        (enabled.isEmpty && session.project?.job.wholeTargetMapping.isEmpty != false)
+                            || enabled.contains { (locators[$0] ?? "").isBlank } || session.busy
+                            || notSure || filter == "excluded"
+                    )
                 Spacer(minLength: 8)
                 if session.project?.job.mapping(for: image.id) != nil {
                     Button("Mark as unconfirmed") { unconfirm(image) }.disabled(session.busy)
@@ -428,8 +438,10 @@ private extension MappingView {
             mapping: Job.Mapping(enabled.sorted().map { ($0, locators[$0] ?? "") })
         )
         guard session.project?.job.mapping(for: image.id) != nil else { return }
-        let confirmed = Set(session.project?.images.filter { session.project?.job.mapping(for: $0.id) != nil }
-            .map(\.id) ?? [])
+        let confirmed = Set(
+            session.project?.images.filter { session.project?.job.mapping(for: $0.id) != nil }
+                .map(\.id) ?? []
+        )
         if let next = StudioSession.nextUnconfirmed(
             after: image.id,
             order: order,

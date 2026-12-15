@@ -73,10 +73,12 @@ struct StudioTermsHelp: View {
     var body: some View {
         DisclosureGroup(title) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Hover for a definition, or select a term to open it. Keyboard focus shows "
-                    + "the definition below; Space or Return opens it, and Escape closes it.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Hover for a definition, or select a term to open it. Keyboard focus shows "
+                        + "the definition below; Space or Return opens it, and Escape closes it."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                .fixedSize(horizontal: false, vertical: true)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
                     ForEach(terms) { term in StudioTermButton(term, focusedTerm: $focusedTerm) }
                 }

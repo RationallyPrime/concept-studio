@@ -472,9 +472,11 @@ extension ShotPlanTests {
             ShotRoute(slug: scarf.slug, method: .refpack, buildID: "v1"),
         ], requestedSeconds: seconds)
         plan.assignOutfit(scarf.slug, to: reader.slug, assets: project.assets)
-        let model = ShotPromptModelStub(seconds == 5
-            ? ["integrated_multimodal_description: <Subject 1> turns to the window."]
-            : ["Turns to the window.", "The reader sits."])
+        let model = ShotPromptModelStub(
+            seconds == 5
+                ? ["integrated_multimodal_description: <Subject 1> turns to the window."]
+                : ["Turns to the window.", "The reader sits."]
+        )
         let take = try await project.freezeTake(
             scene: scene, shot: shot, plan: plan, catalog: .bundled(),
             writePrompts: { input in try await ShotPromptWriter.write(

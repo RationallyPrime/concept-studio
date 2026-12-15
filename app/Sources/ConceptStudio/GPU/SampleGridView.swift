@@ -47,10 +47,12 @@ struct SampleGridView: View {
                grid.sampleEvery > 0 || grid.rows.contains(where: hasPicture) {
                 gridBody(grid)
             } else {
-                Text(workspace.sampleGridNote.isEmpty
-                    ? "This run draws no sample pictures. Turn them on in Training before the next run."
-                    : workspace.sampleGridNote)
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    workspace.sampleGridNote.isEmpty
+                        ? "This run draws no sample pictures. Turn them on in Training before the next run."
+                        : workspace.sampleGridNote
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
             }
             Button("Refresh sample pictures", systemImage: "arrow.clockwise") {
                 Task { await workspace.refreshSampleGrid() }
@@ -96,9 +98,11 @@ struct SampleGridView: View {
             }
         }
         if grid.missingPictures > 0 {
-            Text("\(grid.missingPictures) pictures this run should have drawn are missing. An empty cell is "
-                + "a picture that does not exist, not one still loading.")
-                .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            Text(
+                "\(grid.missingPictures) pictures this run should have drawn are missing. An empty cell is "
+                    + "a picture that does not exist, not one still loading."
+            )
+            .font(.callout).foregroundStyle(StudioStyle.supportingText)
         }
         if let row = grid.rows.first(where: { $0.step == chosen }) { chosenRow(row) }
         Divider()
@@ -108,9 +112,11 @@ struct SampleGridView: View {
     private func rowLabel(_ row: SampleGrid.Row) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(row.title).font(.callout.weight(.semibold))
-            Text(row.base ? "The untrained model"
-                : row.checkpoint == nil ? "Checkpoint removed" : row.kept ? "Kept" : "Checkpoint saved")
-                .font(.caption).foregroundStyle(StudioStyle.supportingText)
+            Text(
+                row.base ? "The untrained model"
+                    : row.checkpoint == nil ? "Checkpoint removed" : row.kept ? "Kept" : "Checkpoint saved"
+            )
+            .font(.caption).foregroundStyle(StudioStyle.supportingText)
         }
         .frame(width: 130, alignment: .leading)
     }
@@ -137,8 +143,10 @@ struct SampleGridView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(row.title), \(SampleGridPlan.column(cell.prompt))"
-            + (cell.path == nil ? ", no picture" : ""))
+        .accessibilityLabel(
+            "\(row.title), \(SampleGridPlan.column(cell.prompt))"
+                + (cell.path == nil ? ", no picture" : "")
+        )
     }
 
     private func chosenRow(_ row: SampleGrid.Row) -> some View {
@@ -160,15 +168,19 @@ struct SampleGridView: View {
                     }
                 }
                 if workspace.resultNeedsSaving {
-                    Text("This run has a finished result that is not saved yet. Save it first; stopping without "
-                        + "it is done with Stop everything.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        "This run has a finished result that is not saved yet. Save it first; stopping without "
+                            + "it is done with Stop everything."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }
             } else {
-                Text(row.base ? "These pictures are the model before training. There is no checkpoint to keep."
-                    : "\(row.title) has pictures but its checkpoint is gone: the trainer keeps only its most "
-                    + "recent ones. Keep a checkpoint while it is still listed.")
-                    .foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    row.base ? "These pictures are the model before training. There is no checkpoint to keep."
+                        : "\(row.title) has pictures but its checkpoint is gone: the trainer keeps only its most "
+                        + "recent ones. Keep a checkpoint while it is still listed."
+                )
+                .foregroundStyle(StudioStyle.supportingText)
             }
         }
         .confirmationDialog(
@@ -181,8 +193,10 @@ struct SampleGridView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Training ends where it is. The kept checkpoint stays on this run's saved storage, which "
-                + "keeps its storage charge. The cloud GPU is stopped only after the checkpoint is kept.")
+            Text(
+                "Training ends where it is. The kept checkpoint stays on this run's saved storage, which "
+                    + "keeps its storage charge. The cloud GPU is stopped only after the checkpoint is kept."
+            )
         }
     }
 }

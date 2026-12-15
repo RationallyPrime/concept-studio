@@ -31,13 +31,17 @@ struct ShotsPlateSection: View {
                 Text("None (grey stage)").tag("")
                 ForEach(plates) { Text($0.name).tag($0.id) }
             }
-            .help("The approved still of the empty set this shot is blocked over. The shot camera then starts "
-                + "where the plate was taken from, and stand-ins are drawn over the plate.")
+            .help(
+                "The approved still of the empty set this shot is blocked over. The shot camera then starts "
+                    + "where the plate was taken from, and stand-ins are drawn over the plate."
+            )
             HStack {
                 Button("Add plate…", systemImage: "photo.badge.plus") { showsImporter = true }
                     .disabled(projectDirectory == nil)
-                    .help("Choose an image of the empty set. It is copied into the project's Shots/Plates folder "
-                        + "unchanged, and this shot is blocked over it.")
+                    .help(
+                        "Choose an image of the empty set. It is copied into the project's Shots/Plates folder "
+                            + "unchanged, and this shot is blocked over it."
+                    )
                 if let plate = store.currentPlate {
                     Menu {
                         Button("Rename plate…") {
@@ -83,8 +87,10 @@ struct ShotsPlateSection: View {
             if !people.isEmpty {
                 Divider()
                 Text("What the shot shows").font(.headline).accessibilityAddTraits(.isHeader)
-                    .help("Say how much of each character this shot is meant to show. Shots warns while you block "
-                        + "if the set or the frame makes that impossible.")
+                    .help(
+                        "Say how much of each character this shot is meant to show. Shots warns while you block "
+                            + "if the set or the frame makes that impossible."
+                    )
                 ForEach(people) { askPicker($0) }
             }
             if let staging = store.staging {
@@ -128,14 +134,18 @@ struct ShotsPlateSection: View {
             Text("This shot has its own blocking: moving someone here moves them in no other shot.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            Text("Shared with \(others.map(\.name).joined(separator: ", ")): moving someone here moves them "
-                + "there too, so one performance is covered from several cameras.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(
+                "Shared with \(others.map(\.name).joined(separator: ", ")): moving someone here moves them "
+                    + "there too, so one performance is covered from several cameras."
+            )
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Button("Give this shot its own blocking") {
                 store.run(.giveOwnBlocking(shot.id, takeID: store.newID("take")))
             }
-            .help("Use when this shot stages people differently from the others. Everyone stays where they are "
-                + "now; from then on, moves here stay in this shot.")
+            .help(
+                "Use when this shot stages people differently from the others. Everyone stays where they are "
+                    + "now; from then on, moves here stay in this shot."
+            )
         }
     }
 
@@ -156,8 +166,10 @@ struct ShotsPlateSection: View {
             )
             .shotsAttention()
             Button("Match camera…") { matching = plate }
-                .help("Find where the plate's camera was, so a stand-in on its floor is the right size. "
-                    + "Done once for the plate and used by every shot on it.")
+                .help(
+                    "Find where the plate's camera was, so a stand-in on its floor is the right size. "
+                        + "Done once for the plate and used by every shot on it."
+                )
         }
     }
 
@@ -169,12 +181,16 @@ struct ShotsPlateSection: View {
             set: { store.run(.setKeyCanvas(shot.id, $0 == own ? nil : $0)) }
         )) {
             ForEach(choices, id: \.self) { canvas in
-                Text(canvas == own ? "\(ShotsShotSettings.canvasName(canvas)) (the plate's)"
-                    : ShotsShotSettings.canvasName(canvas)).tag(canvas)
+                Text(
+                    canvas == own ? "\(ShotsShotSettings.canvasName(canvas)) (the plate's)"
+                        : ShotsShotSettings.canvasName(canvas)
+                ).tag(canvas)
             }
         }
-        .help("The size of the composition guide: the picture the image model makes the key from. "
-            + "Use the size you make keys at, so nothing is resized afterwards.")
+        .help(
+            "The size of the composition guide: the picture the image model makes the key from. "
+                + "Use the size you make keys at, so nothing is resized afterwards."
+        )
     }
 
     private func askPicker(_ entity: PrevisEntity) -> some View {
@@ -191,8 +207,10 @@ struct ShotsPlateSection: View {
             Text("No ask").tag("")
             ForEach(BodyExtent.allCases, id: \.self) { Text(Self.name(of: $0)).tag($0.rawValue) }
         }
-        .help("How much of \(entity.name) this shot should show. Shots warns when the plate, the set or the frame "
-            + "makes that impossible.")
+        .help(
+            "How much of \(entity.name) this shot should show. Shots warns when the plate, the set or the frame "
+                + "makes that impossible."
+        )
     }
 
     private func stagingPanel(_ staging: Staging) -> some View {
@@ -291,16 +309,20 @@ struct ShotsSetPieceFields: View {
                     changed.steps = steps
                     store.run(.setSetPiece(entity.id, changed), coalescing: true)
                 }), in: (piece.kind == .stairs ? 1 : 0) ... 60)
-                    .help(piece.kind == .dais ? "How many steps lead up to the dais at its front."
-                        : "How many steps the flight has.")
+                    .help(
+                        piece.kind == .dais ? "How many steps lead up to the dais at its front."
+                            : "How many steps the flight has."
+                    )
             }
             Toggle("Already in the plate", isOn: Binding(get: { piece.inPlate }, set: { inPlate in
                 var changed = piece
                 changed.inPlate = inPlate
                 store.run(.setSetPiece(entity.id, changed))
             }))
-            .help("On: the plate already shows this, so it only hides the stand-ins behind it and the plate shows "
-                + "through. Off: the plate lacks it, so it is drawn as a grey box in the guide.")
+            .help(
+                "On: the plate already shows this, so it only hides the stand-ins behind it and the plate shows "
+                    + "through. Off: the plate lacks it, so it is drawn as a grey box in the guide."
+            )
         }
     }
 

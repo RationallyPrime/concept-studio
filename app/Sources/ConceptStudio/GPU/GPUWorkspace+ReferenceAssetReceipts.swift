@@ -8,8 +8,10 @@ extension GPUWorkspace {
         do {
             receipt = try verifiedReferenceReceipt(in: destination, runID: runID, files: files, checkLocalSizes: true)
         } catch {
-            throw StudioError.message("Reference asset build \(runID) is already in the project but does not match "
-                + "the cloud GPU's outputs. Move \(destination.lastPathComponent) aside, then check the job again.")
+            throw StudioError.message(
+                "Reference asset build \(runID) is already in the project but does not match "
+                    + "the cloud GPU's outputs. Move \(destination.lastPathComponent) aside, then check the job again."
+            )
         }
         return ReferenceAssetBuildOutcome(
             buildID: runID, slug: slug,

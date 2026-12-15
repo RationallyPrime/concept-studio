@@ -196,8 +196,10 @@ struct RecentProjects {
         guard var entry = current.first(where: { $0.path == folder.path }) else { return }
         var visits = entry.sceneVisits ?? [:]
         visits[sceneID] = date
-        entry.sceneVisits = Dictionary(uniqueKeysWithValues: visits.sorted { $0.value > $1.value }.prefix(Self.limit)
-            .map { ($0.key, $0.value) })
+        entry.sceneVisits = Dictionary(
+            uniqueKeysWithValues: visits.sorted { $0.value > $1.value }.prefix(Self.limit)
+                .map { ($0.key, $0.value) }
+        )
         entry.lastOpened = date
         write([entry] + current.filter { $0.path != folder.path })
     }

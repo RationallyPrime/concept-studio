@@ -59,10 +59,12 @@ struct UpscaleSheet: View {
             ForEach(UpscaleModel.allCases) { option in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.title)
-                    Text(option.summary + " First use downloads "
-                        + option.firstDownloadGB.formatted(.number.precision(.fractionLength(1)))
-                        + " GB to the cloud GPU's storage.")
-                        .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        option.summary + " First use downloads "
+                            + option.firstDownloadGB.formatted(.number.precision(.fractionLength(1)))
+                            + " GB to the cloud GPU's storage."
+                    )
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 }.tag(option)
             }
         }
@@ -118,9 +120,11 @@ struct UpscaleSheet: View {
             if let unavailable {
                 Text(unavailable).fixedSize(horizontal: false, vertical: true)
             } else if let rate = session.gpu.upscaleHourlyRate {
-                Text("Uses your running cloud GPU at \(StudioMoney.perHour(rate)) while it works. "
-                    + "Clips take much longer than images; the budget and idle stop you set still apply.")
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    "Uses your running cloud GPU at \(StudioMoney.perHour(rate)) while it works. "
+                        + "Clips take much longer than images; the budget and idle stop you set still apply."
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
             Text(UpscaleModel.caution).font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 4) {

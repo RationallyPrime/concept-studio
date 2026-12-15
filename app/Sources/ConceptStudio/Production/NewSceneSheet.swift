@@ -113,10 +113,12 @@ struct NewSceneSheet: View {
                 }.frame(width: 40, height: 40).clipped()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(choice?.title ?? "New project…").font(.system(size: 14, weight: .semibold))
-                    Text(choice?.project?
-                        .membershipLabel ??
-                        "Starts with an empty Cast & World. Adapters from the library can be added.")
-                        .font(.system(size: 12.5)).foregroundStyle(StudioStyle.supportingText)
+                    Text(
+                        choice?.project?
+                            .membershipLabel ??
+                            "Starts with an empty Cast & World. Adapters from the library can be added."
+                    )
+                    .font(.system(size: 12.5)).foregroundStyle(StudioStyle.supportingText)
                 }
                 Spacer()
                 if let choice {

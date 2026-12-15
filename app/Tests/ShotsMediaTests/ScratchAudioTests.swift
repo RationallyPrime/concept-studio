@@ -102,8 +102,10 @@ struct ScratchAudioTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
-    @Test(.enabled(if: renderingEnabled &&
-            scratchAACAvailable)) func publishedAnimaticIncludesTheScratchTrack() async throws {
+    @Test(.enabled(
+        if: renderingEnabled &&
+            scratchAACAvailable
+    )) func publishedAnimaticIncludesTheScratchTrack() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)

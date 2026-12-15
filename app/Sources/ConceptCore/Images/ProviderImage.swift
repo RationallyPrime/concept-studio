@@ -189,8 +189,10 @@ public enum Images {
     }
 
     /// Exif and textual chunks. `iCCP`, `sRGB`, `gAMA`, `cHRM` and `pHYs` stay.
-    private static let droppedPNGChunks: Set<[UInt8]> = Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]
-        .map { Array($0.utf8) })
+    private static let droppedPNGChunks: Set<[UInt8]> = Set(
+        ["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]
+            .map { Array($0.utf8) }
+    )
 
     private static func stripPNGChunks(_ data: Data) -> Data {
         let bytes = [UInt8](data)

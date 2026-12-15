@@ -48,10 +48,12 @@ struct ReportPlanView: View {
                 }
                 Text(workspace.reportCostSummary).font(.callout).foregroundStyle(StudioStyle.supportingText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Seed \(group.seeds.map(String.init).joined(separator: ", ")) · "
-                    + "\(group.settings.resolution) px · \(group.settings.inferenceSteps) generation steps · "
-                    + "Judge: \(group.settings.judgeModel)")
-                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Seed \(group.seeds.map(String.init).joined(separator: ", ")) · "
+                        + "\(group.settings.resolution) px · \(group.settings.inferenceSteps) generation steps · "
+                        + "Judge: \(group.settings.judgeModel)"
+                )
+                .font(.caption).foregroundStyle(StudioStyle.supportingText)
                 if group.frozenAt != nil {
                     Text(
                         "This group's prompts, settings and reference images are frozen. "
@@ -78,20 +80,24 @@ struct ReportPlanView: View {
                                 set: { workspace.editReportPrompt(prompt.id, text: $0) }
                             ), axis: .vertical).lineLimit(2 ... 4).disabled(locked)
                             if !prompt.heldOutAttributes.isEmpty {
-                                Text("Not mentioned in the saved captions: " + prompt.heldOutAttributes
-                                    .joined(separator: "; "))
-                                    .font(.caption).foregroundStyle(StudioStyle.supportingText)
+                                Text(
+                                    "Not mentioned in the saved captions: " + prompt.heldOutAttributes
+                                        .joined(separator: "; ")
+                                )
+                                .font(.caption).foregroundStyle(StudioStyle.supportingText)
                             }
                         }
                     }.padding(.top, 8)
                 }
-                Text("Face similarity and bleed use SFace on this Mac. Style uses VGG19 Gram-feature cosine "
-                    + "against up to eight frozen training examples; its first use downloads 548 MB on the GPU. "
-                    + "The GPU captioner judges prompt adherence. Missing faces or unavailable metrics stay unscored.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(
-                        horizontal: false,
-                        vertical: true
-                    )
+                Text(
+                    "Face similarity and bleed use SFace on this Mac. Style uses VGG19 Gram-feature cosine "
+                        + "against up to eight frozen training examples; its first use downloads 548 MB on the GPU. "
+                        + "The GPU captioner judges prompt adherence. Missing faces or unavailable metrics stay unscored."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText).fixedSize(
+                    horizontal: false,
+                    vertical: true
+                )
             } else {
                 ProgressView("Preparing report prompts…")
             }
@@ -144,9 +150,11 @@ struct TrainingReportResultsView: View {
                         metricRow("Prompt adherence ↑", reports: reports, group: group, kind: nil, metric: \.adherence)
                     }.padding(.vertical, 8)
                 }
-                Text("Values are means with scored/eligible sample counts. Cosine similarities and judge scores "
-                    + "are separate measurements; they are not probabilities or one overall quality score.")
-                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+                Text(
+                    "Values are means with scored/eligible sample counts. Cosine similarities and judge scores "
+                        + "are separate measurements; they are not probabilities or one overall quality score."
+                )
+                .font(.callout).foregroundStyle(StudioStyle.supportingText)
                 ForEach(reports) { report in
                     if let failure = report.failure {
                         StudioNotice("\(report.runID): \(failure)")
@@ -154,8 +162,10 @@ struct TrainingReportResultsView: View {
                     if report.state == .failed || report.state == .waiting {
                         Button("Continue report for \(report.runID)") {
                             Task { await workspace.runTrainingReport(report.runID) }
-                        }.disabled(workspace.isBusy || !workspace.hasRunningPod
-                            || workspace.reportUnavailableReason(group.settings.trainer) != nil)
+                        }.disabled(
+                            workspace.isBusy || !workspace.hasRunningPod
+                                || workspace.reportUnavailableReason(group.settings.trainer) != nil
+                        )
                         if workspace.hasRunningPod,
                            let reason = workspace.reportUnavailableReason(group.settings.trainer) {
                             Text(reason).font(.callout).foregroundStyle(StudioStyle.supportingText)
