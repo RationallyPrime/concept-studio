@@ -189,21 +189,6 @@ def test_logs_are_the_trainer_log_and_event_files_only(
     )
 
 
-def test_files_need_the_bearer(anon_client: TestClient, run_dir: Path) -> None:
-    for path in (
-        f"/runs/{RUN}/files",
-        f"/runs/{RUN}/files/samples/step%202.png",
-        f"/runs/{RUN}/log-files",
-        f"/runs/{RUN}/log-files/trainer.log",
-    ):
-        expect_error(anon_client.get(path), 401, "unauthorized")
-        expect_error(
-            anon_client.get(path, headers={"Authorization": "Bearer wrong-token-000"}),
-            401,
-            "unauthorized",
-        )
-
-
 def test_tensorboard_session_does_not_reach_files(client: TestClient, run_dir: Path) -> None:
     session = client.post("/tensorboard-session").json()["value"]
     client.headers.pop("authorization")

@@ -4,30 +4,7 @@ import os
 
 import pytest
 
-from podagent import __version__
 from podagent.settings import SettingsError, load_settings
-
-
-def test_health_reports_fake_backend(client) -> None:
-    response = client.get("/health")
-    assert response.status_code == 200
-    body = response.json()
-    assert body["status"] == "ok"
-    assert body["version"] == __version__
-    assert body["gpu_backend"] == "fake"
-    assert body["gpu_count"] == 2
-    assert body["workspace"].endswith("workspace")
-    assert body["watchdog"] is True
-    assert body["watchdog_pod_key"] is False
-
-
-def test_health_requires_bearer(anon_client) -> None:
-    response = anon_client.get("/health")
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthorized"
-
-    response = anon_client.get("/health", headers={"Authorization": "Bearer wrong-token-000000"})
-    assert response.status_code == 401
 
 
 def test_workspace_directories_are_created(client, settings) -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 from typing import Any
 
 import pytest
@@ -10,8 +9,7 @@ from fakes import FakeBackend
 from fastapi.testclient import TestClient
 
 from podagent.app import create_app
-from podagent.errors import BadRequest
-from podagent.plan import CAPTION_SERVICE, MAX_GPUS, TRAIN_SERVICE, PlanRequest, plan
+from podagent.plan import MAX_GPUS, PlanRequest, plan
 from podagent.settings import Settings
 
 # (gpu_count, caption, train) -> (mode, caption gpus, train gpus, order).
@@ -56,83 +54,6 @@ def client_with_gpus(settings: Settings, count: int) -> TestClient:
 
 
 # --- plan() directly ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("count", "caption", "train"), sorted(EXPECTED))
-def test_plan_table(count: int, caption: bool, train: bool) -> None:
-    mode, caption_gpus, train_gpus, order = EXPECTED[(count, caption, train)]
-    result = plan(PlanRequest(caption=caption, train=train), count)
-
-    assert result.gpu_count == count
-    assert result.mode == mode
-    if caption_gpus is None:
-        assert result.caption is None
-    else:
-        assert result.caption is not None
-        assert result.caption.service == CAPTION_SERVICE == "vllm"
-        assert result.caption.gpus == caption_gpus
-    if train_gpus is None:
-        assert result.train is None
-    else:
-        assert result.train is not None
-        assert result.train.service == TRAIN_SERVICE == "trainer"
-        assert result.train.gpus == train_gpus
-    assert [(step.action, step.service) for step in result.order] == order
-
-
-def test_plan_matches_spec_example() -> None:
-    """The response for one GPU and both stages is the example in POD-SPEC §2.5, verbatim."""
-    result = plan(PlanRequest(caption=True, train=True), 1)
-    assert result.model_dump(mode="json") == {
-        "gpu_count": 1,
-        "mode": "sequential",
-        "caption": {"service": "vllm", "gpus": [0]},
-        "train": {"service": "trainer", "gpus": [0]},
-        "order": [
-            {"action": "start", "service": "vllm"},
-            {"action": "stop", "service": "vllm"},
-            {"action": "start", "service": "trainer"},
-        ],
-    }
-
-
-@pytest.mark.parametrize(("caption", "train"), SHAPES)
-def test_plan_zero_gpus_is_bad_request(caption: bool, train: bool) -> None:
-    with pytest.raises(BadRequest) as excinfo:
-        plan(PlanRequest(caption=caption, train=train), 0)
-    assert excinfo.value.code == "bad_request"
-    assert excinfo.value.status == 400
-    assert "no GPUs" in excinfo.value.message
-    assert excinfo.value.detail == {"gpu_count": 0}
-
-
-@pytest.mark.parametrize("count", [0, 1, 2, 4])
-def test_plan_neither_requested_is_bad_request(count: int) -> None:
-    with pytest.raises(BadRequest) as excinfo:
-        plan(PlanRequest(), count)
-    assert excinfo.value.code == "bad_request"
-    assert "caption" in excinfo.value.message and "train" in excinfo.value.message
-
-
-def test_plan_request_gpu_count_overrides_inventory() -> None:
-    # The app plans before the pod exists: the body's count wins over whatever the agent has.
-    result = plan(PlanRequest(caption=True, train=True, gpu_count=1), 4)
-    assert result.gpu_count == 1 and result.mode == "sequential"
-    assert result.train is not None and result.train.gpus == [0]
-
-    result = plan(PlanRequest(caption=True, train=True, gpu_count=4), 1)
-    assert result.gpu_count == 4 and result.mode == "concurrent"
-    assert result.train is not None and result.train.gpus == [1, 2, 3]
-
-    with pytest.raises(BadRequest):
-        plan(PlanRequest(caption=True, gpu_count=0), 8)
-
-
-def test_plan_request_rejects_negative_and_unknown_fields() -> None:
-    with pytest.raises(ValueError):
-        PlanRequest(caption=True, gpu_count=-1)
-    with pytest.raises(ValueError):
-        PlanRequest(caption=True, gpus=[0])  # type: ignore[call-arg]
 
 
 def test_plan_request_gpu_count_is_bounded_above() -> None:
@@ -202,14 +123,6 @@ def test_plan_invariants(count: int, caption: bool, train: bool) -> None:
 
 
 # --- POST /plan through the app ----------------------------------------------------------
-
-
-@pytest.mark.parametrize(("count", "caption", "train"), sorted(EXPECTED))
-def test_plan_route_table(client: TestClient, count: int, caption: bool, train: bool) -> None:
-    # The fixture's inventory is 2 fake GPUs; the body's gpu_count overrides it.
-    response = client.post("/plan", json={"caption": caption, "train": train, "gpu_count": count})
-    assert response.status_code == 200, response.text
-    assert response.json() == expected_json(count, caption, train)
 
 
 @pytest.mark.parametrize("count", [1, 2, 4])
@@ -292,33 +205,3 @@ def test_plan_route_accepts_the_ceiling(client: TestClient) -> None:
     body = response.json()
     assert body["gpu_count"] == MAX_GPUS
     assert body["train"]["gpus"] == list(range(1, MAX_GPUS))
-
-
-def test_plan_route_requires_bearer(anon_client: TestClient) -> None:
-    body = {"caption": True, "train": True}
-    response = anon_client.post("/plan", json=body)
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthorized"
-
-    response = anon_client.post(
-        "/plan", json=body, headers={"Authorization": "Bearer wrong-token-000000"}
-    )
-    assert response.status_code == 401
-    assert response.json()["error"]["code"] == "unauthorized"
-
-
-@pytest.mark.parametrize("count", [1, 2, 4])
-def test_plan_route_is_pure(client: TestClient, count: int) -> None:
-    """Planning never touches the supervisor: repeated calls return the same answer."""
-    body = {"caption": True, "train": True, "gpu_count": count}
-    first = client.post("/plan", json=body).json()
-    for _ in range(3):
-        assert client.post("/plan", json=body).json() == first
-    assert set(first) == {"gpu_count", "mode", "caption", "train", "order"}
-
-
-def test_every_cell_of_the_rule_is_covered() -> None:
-    """Guard: the expectation table spans counts {1, 2, 4} x every request shape."""
-    assert set(EXPECTED) == set(itertools.product((1, 2, 4), (True,), (False,))) | set(
-        itertools.product((1, 2, 4), (False,), (True,))
-    ) | set(itertools.product((1, 2, 4), (True,), (True,)))

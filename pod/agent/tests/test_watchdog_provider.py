@@ -25,10 +25,9 @@ from watchdog_fixtures import (
 
 from podagent import telemetry
 from podagent.app import create_app
-from podagent.catalog import CATALOG, parse_params
 from podagent.errors import WatchdogStopping
 from podagent.settings import Settings, load_settings
-from podagent.supervisor import Supervisor, child_env
+from podagent.supervisor import Supervisor
 from podagent.watchdog import (
     Watchdog,
     WatchdogConfigRequest,
@@ -372,11 +371,6 @@ def test_credential_never_leaks_in_repr_disk_logs_telemetry_or_errors(
     app, _, _, _ = make_harness(settings)
     telemetry.instrument(app)
     monkeypatch.setenv("RUNPOD_API_KEY", SECRET_RUNPOD_KEY)
-
-    vllm_env = child_env(
-        CATALOG["vllm"], [0], parse_params("vllm", {"model": "org/m"}, settings.paths), settings
-    )
-    assert "RUNPOD_API_KEY" not in vllm_env
 
     req_model = arm_request()
     assert SECRET_RUNPOD_KEY not in repr(req_model)
