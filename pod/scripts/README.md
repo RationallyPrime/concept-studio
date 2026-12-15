@@ -20,6 +20,7 @@ checkout); see "The model table" below.
 | `pull_dataset.py` | `/opt/venvs/agent` | Hub dataset → `/workspace/datasets/<name>`: images, `<stem>.txt` captions, `metadata.jsonl`, `manifest.json`, `job.yaml` |
 | `push_lora.py` | `/opt/venvs/agent` | `/workspace/runs/<id>` → model repo: newest `.safetensors` (not the trainers' caches), samples, `run.json`, `config.yaml`, the training logs under `logs/`, generated model card |
 | `model_table.py` | stdlib | the model table (`model-table.json`): which models exist and what each needs; lookups and hook registry |
+| `launch_common.py` | stdlib (loaded by path from each `launch_<trainer>.py`) | shared `run.json` validation, deep merge, YAML fallback, log tee, loss scraper and push-on-finish helpers |
 | `launch_aitoolkit.py` | `/opt/venvs/aitoolkit` | `run.json` → ai-toolkit YAML → `run.py` for the AI Toolkit models in the table; effective native snapshot, log tee and loss scraper |
 | `h3_recipe.py`, `h3_dataset.py` | stdlib admission, then AI Toolkit | canonical H3 quality/initializer contracts, fixed pinned BF16 asset download, exact approved clip grouping |
 | `generate_results.py` | selected trainer venv | actual matched base/LoRA inference for each model whose table row names a generator; incremental manifest and private checkpoint cleanup |
