@@ -65,7 +65,7 @@ struct GPURunHistoryTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         // Signed in to Hugging Face, so the repeated run's published dataset is the one training reads.
         let secrets = MemorySecretStore(["huggingface": "fixture-hub"])
-        let session = StudioSession(preferences: preferences, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, secrets: secrets)
         session.project = project
         session.projectState.datasetRevision = "different-current-sha"
         let run = fixtureRun(trainer: "ltx")
@@ -105,7 +105,7 @@ struct GPURunHistoryTests {
         )
         let clip = ProjectImage(url: project.imagesDirectory.appendingPathComponent("clip.mp4"))
         if containsVideo { project.images.append(clip) } else { project.excludedImages.append(clip) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.projectState.datasetRevision = "current-sha"
         let transport = try await connectComputePod(to: session, hubToken: "fixture-hub")

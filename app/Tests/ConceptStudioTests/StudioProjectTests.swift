@@ -270,7 +270,7 @@ struct ConceptCategoryTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = StudioSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences.defaults)
         session.project = project
         let style = try Concept(trigger: "INKSTYLE", targetConcept: .style)
         #expect(style.classNoun == "style")

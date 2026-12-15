@@ -9,7 +9,7 @@ struct CockpitRentalLifetimeTests {
     @Test func keepingH3InTheLastWindowAppliesOnlyToOneAutomaticQuitForThatRental() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         let project = temporaryTestDirectory("retained-h3-welcome")
         defer { try? FileManager.default.removeItem(at: project) }
         session.project = try StudioProject.create(at: project)
@@ -54,7 +54,7 @@ struct CockpitRentalLifetimeTests {
     @Test func updateRelaunchCanBeCancelledWithARentalRunning() async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         let delegate = StudioAppDelegate()
         delegate.attach(session)
         let rental = try await Self.rent(preferences, wire: CockpitRentalWire())
@@ -78,7 +78,7 @@ struct CockpitRentalLifetimeTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let reports = StudioTelemetry(preferences: preferences, transport: nil)
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore(), telemetry: reports)
+        let session = makeTestSession(preferences: preferences, telemetry: reports)
         let delegate = StudioAppDelegate()
         delegate.attach(session)
         #expect(session.showsBeforeYouStart)
@@ -95,7 +95,7 @@ struct CockpitRentalLifetimeTests {
         let spy = ReportSpy()
         let reports = StudioTelemetry(preferences: preferences, transport: spy, diagnosticsEnabled: false)
         reports.launch()
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore(), telemetry: reports)
+        let session = makeTestSession(preferences: preferences, telemetry: reports)
         let delegate = StudioAppDelegate()
         delegate.attach(session)
         session.cockpitPodRental = try await Self.rent(preferences, wire: CockpitRentalWire())
@@ -114,7 +114,7 @@ struct CockpitRentalLifetimeTests {
     func globalStopRequestsBothComputersAndReportsH3Failure(acceptsH3Stop: Bool) async throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         let training = UnreachableAgentTransport(agentAvailable: true)
         session.gpu = makeWorkspace(training, preferences)
         try session.gpu.configure(runpodKey: "training-account", hubToken: "fixture-hub-token", imageName: "test")

@@ -40,7 +40,8 @@ public actor StubTransport: HTTPTransport {
 
 /// A `URLProtocol` for exercising `URLSessionTransport` without a network. Serves `/cross`
 /// (302 to another host), `/same` (302 to the same origin), `/downgrade` (302 to http on the same
-/// host), `/port` (302 to another port on the same host) and anything else as 200 `ok`, and
+/// host), `/port` (302 to another port on the same host), `/refused` (302 to another host, for a
+/// caller whose delegate refuses it, so the 302 itself is delivered) and anything else as 200 `ok`, and
 /// records every request the loading system hands it, redirected ones included.
 public final class RedirectStubProtocol: URLProtocol {
     public static let seen = Mutex<[URLRequest]>([])
@@ -67,7 +68,7 @@ public final class RedirectStubProtocol: URLProtocol {
         Self.seen.withLock { $0.append(request) }
         guard let url = request.url, let client else { return }
         let target: URL? = switch url.path() {
-        case "/cross": URL(string: "https://cdn.test/final")
+        case "/cross", "/refused": URL(string: "https://cdn.test/final")
         case "/same": URL(string: "https://origin.test/final")
         case "/downgrade": URL(string: "http://origin.test/final")
         case "/port": URL(string: "https://origin.test:8443/final")
@@ -83,6 +84,11 @@ public final class RedirectStubProtocol: URLProtocol {
             // Once the task delegate accepts, the loading system stops this load and starts the
             // redirected one; sending anything more here races that hand-off.
             client.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+            // A refused redirect leaves the 302 as the answer, and nothing stops this load.
+            if url.path() == "/refused" {
+                client.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client.urlProtocolDidFinishLoading(self)
+            }
             return
         }
         let response = HTTPURLResponse(

@@ -18,6 +18,22 @@ public struct HTTPResponse: Sendable {
 
 public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> HTTPResponse
+
+    /// The same transport, but a redirect comes back as its 3xx response instead of being followed.
+    /// Use it for any request that carries a credential in its header or body and goes to a fixed
+    /// host. `timeout` replaces the transport's own when given. A transport that never redirects
+    /// returns itself; a wrapper must forward this to what it wraps.
+    func refusingRedirects(timeout: TimeInterval?) -> any HTTPTransport
+}
+
+public extension HTTPTransport {
+    func refusingRedirects(timeout _: TimeInterval?) -> any HTTPTransport {
+        self
+    }
+
+    func refusingRedirects() -> any HTTPTransport {
+        refusingRedirects(timeout: nil)
+    }
 }
 
 /// A response whose body is read as it arrives. Status and headers are complete; `body` yields
@@ -73,8 +89,8 @@ public protocol HTTPStreamingTransport: HTTPTransport {
     func stream(_ request: URLRequest) async throws -> HTTPStreamResponse
 }
 
-/// URLSession-backed. Follows redirects; drops every credential header when a redirect leaves
-/// the host.
+/// URLSession-backed. Follows redirects and drops every credential header when a redirect leaves
+/// the host, unless `followsRedirects` is false, in which case the 3xx response is returned.
 ///
 /// Errors from URLSession (`URLError`) propagate unchanged; each caller wraps them in its own
 /// error type (`ModelError.transport`, `HubError.transport`). A non-HTTP response is reported as
@@ -82,10 +98,16 @@ public protocol HTTPStreamingTransport: HTTPTransport {
 public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport {
     public let session: URLSession
     public let timeout: TimeInterval
+    public let followsRedirects: Bool
 
-    public init(session: URLSession = .shared, timeout: TimeInterval = 600) {
+    public init(session: URLSession = .shared, timeout: TimeInterval = 600, followsRedirects: Bool = true) {
         self.session = session
         self.timeout = timeout
+        self.followsRedirects = followsRedirects
+    }
+
+    public func refusingRedirects(timeout: TimeInterval?) -> any HTTPTransport {
+        URLSessionTransport(session: session, timeout: timeout ?? self.timeout, followsRedirects: false)
     }
 
     /// Largest chunk the streaming body yields without a line ending in it.
@@ -94,7 +116,7 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
     public func send(_ request: URLRequest) async throws -> HTTPResponse {
         var request = request
         request.timeoutInterval = timeout
-        let delegate = RedirectDelegate(original: request.url)
+        let delegate = RedirectDelegate(original: request.url, refusing: !followsRedirects)
         let started = ContinuousClock.now
         let (data, response): (Data, URLResponse)
         do {
@@ -119,7 +141,7 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
     public func download(_ request: URLRequest, to destination: URL) async throws -> Int {
         var request = request
         request.timeoutInterval = timeout
-        let delegate = RedirectDelegate(original: request.url)
+        let delegate = RedirectDelegate(original: request.url, refusing: !followsRedirects)
         let (temporary, response) = try await session.download(for: request, delegate: delegate)
         defer { try? FileManager.default.removeItem(at: temporary) }
         try Task.checkCancellation()
@@ -133,7 +155,7 @@ public struct URLSessionTransport: HTTPStreamingTransport, HTTPDownloadTransport
     public func stream(_ request: URLRequest) async throws -> HTTPStreamResponse {
         var request = request
         request.timeoutInterval = timeout
-        let delegate = RedirectDelegate(original: request.url)
+        let delegate = RedirectDelegate(original: request.url, refusing: !followsRedirects)
         let started = ContinuousClock.now
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         do {
@@ -194,9 +216,13 @@ private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable
     static let credentialHeaders = ["Authorization", "x-api-key", "x-goog-api-key"]
 
     let original: Origin?
+    /// Hand the 3xx back to the caller. A body-borne credential (a token exchange) is not covered
+    /// by the header stripping below, so such callers refuse instead.
+    let refusing: Bool
 
-    init(original: URL?) {
+    init(original: URL?, refusing: Bool) {
         self.original = original.map(Origin.init)
+        self.refusing = refusing
     }
 
     func urlSession(
@@ -205,6 +231,7 @@ private final class RedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable
         willPerformHTTPRedirection _: HTTPURLResponse,
         newRequest request: URLRequest
     ) async -> URLRequest? {
+        if refusing { return nil }
         var next = request
         if original == nil || next.url.map(Origin.init) != original {
             for name in Self.credentialHeaders {

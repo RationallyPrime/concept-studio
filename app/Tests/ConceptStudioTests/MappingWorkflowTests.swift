@@ -23,7 +23,7 @@ struct MappingWorkflowTests {
         let savedBytes = try Data(contentsOf: project.jobURL)
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         let agreed = try #require(images.first?.id)
         let different = images[1].id
@@ -79,7 +79,7 @@ struct MappingWorkflowTests {
         try project.save()
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         session.mappingProposals = [
             images[0].id: ["PERSON8": "the person by the window"],
@@ -111,7 +111,7 @@ struct MappingWorkflowTests {
         try project.save()
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         session.mappingProposals = [
             images[0].id: ["PERSON8": "the person by the window"],
@@ -131,7 +131,7 @@ struct MappingWorkflowTests {
         let image = try #require(project.images.first)
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         session.receiveMappingSuggestions(
             [image.id: ["NORA7": "the suggested person"]], sampleIDs: [image.id]
@@ -163,7 +163,7 @@ struct MappingWorkflowTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         let image = try #require(project.images.first)
 
@@ -216,7 +216,7 @@ struct MappingWorkflowTests {
         #expect(project.job.mapping(for: image.id) == nil)
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         session.confirmMapping(id: image.id, mapping: ["PERSON8": "the person in the new crop"])
         let stored = try Job.load(contentsOf: project.jobURL)
@@ -248,7 +248,7 @@ struct MappingWorkflowTests {
         project.job = try Job(concepts: [Concept(trigger: "TARGET8", targetConcept: category)])
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         #expect(session.journeySteps.contains(.mapping) == category.requiresLocator)
         session.step = .concepts
@@ -266,7 +266,7 @@ struct MappingWorkflowTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         try session.saveConcept(Concept(trigger: "STYLE8", targetConcept: .style), replacing: "NORA7")
         session.step = .mapping
@@ -290,7 +290,7 @@ struct MappingWorkflowTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         try session.saveConcept(Concept(trigger: "STYLE8", targetConcept: .style), replacing: "NORA7")
         session.step = .concepts
@@ -348,7 +348,7 @@ struct MappingFrictionTests {
         try project.save()
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         let ids = Array(project.images.prefix(4).map(\.id))
         session.markNotSure(id: ids[1], note: "Face hidden")
@@ -381,7 +381,7 @@ struct MappingFrictionTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         let id = try #require(project.images.first?.id)
         session.mappingProposals[id] = [:]
@@ -401,7 +401,7 @@ extension MappingFrictionTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         let image = try #require(project.images.first)
         let reference = project.referenceURL(for: "NORA7")

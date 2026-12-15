@@ -7,17 +7,10 @@ protocol FileUploading: Sendable {
 
 struct URLSessionUploader: FileUploading {
     func upload(_ request: URLRequest, from file: URL) async throws -> HTTPResponse {
-        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file, delegate: NoRedirects())
+        let (data, response) = try await URLSession.shared.upload(
+            for: request, fromFile: file, delegate: RefusesRedirects()
+        )
         return HTTPResponse(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
-    }
-
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-        func urlSession(
-            _: URLSession, task _: URLSessionTask,
-            willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
-        ) async -> URLRequest? {
-            nil
-        }
     }
 }
 

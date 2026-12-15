@@ -437,6 +437,7 @@ extension ServerlessReferenceMediaPrepTests {
         writer.startSession(atSourceTime: .zero)
         for index in 0 ..< frameCount {
             while !input.isReadyForMoreMediaData {
+                if writer.status == .failed { throw writer.error ?? StudioError.message("Synthetic encoder failed") }
                 try await Task.sleep(for: .milliseconds(5))
             }
             var buffer: CVPixelBuffer?

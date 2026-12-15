@@ -81,7 +81,7 @@ struct ReviewLayoutTests {
         let suite = "ConceptStudio.review-layout." + UUID().uuidString
         let preferences = try #require(UserDefaults(suiteName: suite))
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences)
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.selectedImageID = image.id
         session.reviewSelection = [image.id]
