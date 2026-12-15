@@ -55,7 +55,10 @@ struct ComputeProductionTests {
         let origin = temporaryTestDirectory("production-transition")
         defer { try? FileManager.default.removeItem(at: origin) }
         try FileManager.default.createDirectory(at: origin, withIntermediateDirectories: true)
-        let store = ComputeStore(preferences: prefs, url: origin.appendingPathComponent("compute.json"))
+        // The rented pod is recorded in the current ledger shape; the workspace's own preference key is not read.
+        let ledger = origin.appendingPathComponent("compute.json")
+        let store = try ComputeStore(preferences: temporaryPreferences().0, url: ledger)
+        try store.update { $0.training = gpu.saved }
         let compute = ComputeService(
             gpu: gpu,
             rental: CockpitPodRental(preferences: prefs, credentials: { "fixture" }, transport: watchdog),

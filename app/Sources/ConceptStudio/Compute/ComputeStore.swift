@@ -120,33 +120,11 @@ final class ComputeStore {
         do {
             if FileManager.default.fileExists(atPath: url.path) {
                 records = try JSONDecoder().decode(ComputeRecords.self, from: Data(contentsOf: url))
-            } else {
-                func legacyData(_ key: String) throws -> Data? {
-                    guard let raw = preferences.object(forKey: key) else { return nil }
-                    guard let data = raw as? Data else { throw StudioError.message("Unreadable saved rental: " + key) }
-                    return data
-                }
-                let decoder = JSONDecoder()
-                var adopted = ComputeRecords()
-                if let data = try legacyData(GPUWorkspace.activePodKey) {
-                    adopted.training = try decoder.decode(SavedPod.self, from: data)
-                }
-                if let data = try legacyData(GPUWorkspace.keptPodsKey) {
-                    adopted.disks = try decoder.decode([SavedPod].self, from: data)
-                    var seen = Set<String>()
-                    if let active = adopted.training { seen.insert(active.runpodKey + "/" + active.pod.id) }
-                    adopted.disks.removeAll { !seen.insert($0.runpodKey + "/" + $0.pod.id).inserted }
-                }
-                if let data = try legacyData(CockpitPodRental.storageKey) {
-                    adopted.render = try decoder.decode(CockpitPodRental.Receipt.self, from: data)
-                }
-                if adopted.training != nil || adopted.render != nil || preferences
-                    .object(forKey: GPUWorkspace.keptPodsKey) != nil {
-                    try write(adopted)
-                }
-            }
-            for key in [GPUWorkspace.activePodKey, GPUWorkspace.keptPodsKey, CockpitPodRental.storageKey] {
-                preferences.removeObject(forKey: key)
+            } else if [GPUWorkspace.activePodKey, GPUWorkspace.keptPodsKey, CockpitPodRental.storageKey]
+                .contains(where: { preferences.object(forKey: $0) != nil }) {
+                // A rental kept in the old preference keys is no longer read. It must not read as "no rental":
+                // block starts and leave the keys untouched.
+                throw StudioError.message("A rental is recorded in an older place that this version does not read.")
             }
         } catch { failure = "Compute could not read or save the rental record. " + error.localizedDescription }
     }
