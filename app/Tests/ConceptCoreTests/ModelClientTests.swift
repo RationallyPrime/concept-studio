@@ -489,12 +489,18 @@ struct GeminiClientTests {
 
 @Suite("modelclient transport", .serialized)
 struct URLSessionTransportTests {
-    func send(_ path: String) async throws -> (HTTPResponse, [URLRequest]) {
+    func send(_ path: String, refusingRedirects: Bool = false) async throws -> (HTTPResponse, [URLRequest]) {
         // On a three-core CI runner the redirect's async delegate waits for a pool thread while the rest of the
         // suite runs: 30 seconds has run out there. A reply ends the wait at once, and the bound stays under the
         // watchdog's five minutes so a lost reply fails here, by name.
-        let transport = URLSessionTransport(session: RedirectStubProtocol.session(), timeout: 240)
+        let transport = URLSessionTransport(
+            session: RedirectStubProtocol.session(), timeout: 240, followsRedirects: !refusingRedirects
+        )
         var request = URLRequest(url: URL(string: "https://origin.test\(path)")!)
+        if refusingRedirects {
+            request.httpMethod = "POST"
+            request.httpBody = Data("refresh_token=secret".utf8)
+        }
         for name in Self.credentialHeaders {
             request.setValue("secret", forHTTPHeaderField: name)
         }
@@ -525,6 +531,24 @@ struct URLSessionTransportTests {
         for name in Self.credentialHeaders {
             #expect(seen.last?.value(forHTTPHeaderField: name) == nil, "\(name) followed the redirect to \(path)")
         }
+    }
+
+    @Test func refusingRedirectsReturnsTheRedirectAndSendsOnlyToTheFirstHost() async throws {
+        let (response, seen) = try await send("/refused", refusingRedirects: true)
+        #expect(response.status == 302)
+        #expect(seen.count == 1)
+        #expect(seen.first?.url?.host() == "origin.test")
+        #expect(seen.first?.httpMethod == "POST")
+    }
+
+    @Test func refusingRedirectsDerivedFromATransportKeepsItsSession() async throws {
+        let transport = URLSessionTransport(session: RedirectStubProtocol.session(), timeout: 240)
+        let refusing = transport.refusingRedirects(timeout: 30)
+        var request = try URLRequest(url: #require(URL(string: "https://origin.test/refused")))
+        request.httpMethod = "POST"
+        let response = try await refusing.send(request)
+        #expect(response.status == 302)
+        #expect(RedirectStubProtocol.seen.withLock { $0.count } == 1)
     }
 
     @Test func keepsCredentialsOnTheSameHost() async throws {

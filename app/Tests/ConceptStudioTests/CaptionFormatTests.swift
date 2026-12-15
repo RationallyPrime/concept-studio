@@ -11,7 +11,7 @@ struct CaptionFormatTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.project = project
         session.demoMode = true
         let selection = CaptioningView(session: session).captionFormatSelection

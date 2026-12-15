@@ -8,9 +8,17 @@ import Testing
 @Suite("mapping benchmark", .serialized)
 @MainActor
 struct MappingBenchmarkTests {
-    @Test func confirmedDatasetLayouts() async throws {
+    // Run: MAPPING_BENCHMARK_PROJECT=<project copy> MAPPING_BENCHMARK_OUTPUT=<json> swift test --filter MappingBenchmarkTests
+    // (provider setup in app/docs/MAPPING-BENCHMARK.md).
+    @Test(.enabled(
+        if: ProcessInfo.processInfo.environment["MAPPING_BENCHMARK_PROJECT"] != nil
+            && ProcessInfo.processInfo.environment["MAPPING_BENCHMARK_OUTPUT"] != nil,
+        "MAPPING_BENCHMARK_PROJECT and MAPPING_BENCHMARK_OUTPUT are not set"
+    ))
+    func confirmedDatasetLayouts() async throws {
         let env = ProcessInfo.processInfo.environment
-        guard let path = env["MAPPING_BENCHMARK_PROJECT"], let output = env["MAPPING_BENCHMARK_OUTPUT"] else { return }
+        let path = try #require(env["MAPPING_BENCHMARK_PROJECT"])
+        let output = try #require(env["MAPPING_BENCHMARK_OUTPUT"])
         let directory = URL(fileURLWithPath: path)
         let savedJob = try Data(contentsOf: directory.appendingPathComponent("job.yaml"))
         let project = try await StudioProject.open(at: directory)
@@ -101,7 +109,10 @@ struct MappingBenchmarkTests {
                 keys: StaticKeyStore([.vllm: config.token], vllmBaseURL: config.baseURL)
             )
         } else {
-            let session = StudioSession()
+            let session = StudioSession(
+                preferences: .standard, secrets: KeychainStore(),
+                computeURL: temporaryTestDirectory().appendingPathComponent("compute.json")
+            )
             await session.chatGPT.load()
             await session.chatGPT.refreshModels()
             session.openAIUsesChatGPT = true

@@ -205,7 +205,7 @@ struct ProviderSettingsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let secrets = MemorySecretStore(["vllm": "settings-key"])
-        let session = StudioSession(preferences: preferences.defaults, secrets: secrets)
+        let session = makeTestSession(preferences: preferences.defaults, secrets: secrets)
         session.endpointKind = "vllm"
         session.requestBaseURL = "http://127.0.0.1:8000/project/v1"
         let wire = ProviderSettingsWire(HTTPResponse(
@@ -225,7 +225,7 @@ struct ProviderSettingsTests {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let secrets = MemorySecretStore(["vllm": "settings-key"])
-        let session = StudioSession(preferences: preferences.defaults, secrets: secrets)
+        let session = makeTestSession(preferences: preferences.defaults, secrets: secrets)
         session.endpointKind = "vllm"
         session.customBaseURL = "http://127.0.0.1:8000/settings/v1"
         session.requestBaseURL = "http://127.0.0.2:8000/project/v1"

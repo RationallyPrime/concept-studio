@@ -15,7 +15,7 @@ struct CockpitRentalProtectionTests {
         let offer = try #require(rental.inventory?.offers.first)
         await rental.rent(rental.quote(offer))
         let podID = try #require(rental.receipt?.id)
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.cockpitPodRental = rental
         var job = ComputeJob(kind: .render, origin: URL(fileURLWithPath: "/fixture"), state: .running)
         job.podID = podID
@@ -173,7 +173,7 @@ struct CockpitRentalProtectionTests {
     @Test func closeSeesAnApprovedResumeBeforeItsProviderStatusCheckReturns() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs)
+        let session = makeTestSession(preferences: prefs)
         let wire = CockpitRentalWire()
         let rental = CockpitPodRentalTests.model(prefs, wire: wire)
         session.cockpitPodRental = rental
@@ -200,7 +200,7 @@ struct CockpitRentalProtectionTests {
     @Test func projectCloseOffersCancelKeepAndVerifiedStop() async throws {
         let (prefs, suite) = try temporaryPreferences()
         defer { prefs.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: prefs)
+        let session = makeTestSession(preferences: prefs)
         let model = CockpitPodRentalTests.model(prefs, wire: CockpitRentalWire())
         session.cockpitPodRental = model
         await model.refreshOffers()

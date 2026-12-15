@@ -122,7 +122,7 @@ struct ContrastTests {
     }
 
     @Test func measuredRunCostEstimateShowsOnlyForMeasuredVerifiedRecipes() throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let measured = [
             "Qwen/Qwen-Image-2.1",
             "Comfy-Org/MiniMax-H3",
@@ -157,7 +157,7 @@ struct ContrastTests {
 
     @Test(arguments: [false, true])
     func rentalEstimatePricesSubmittedQwenSteps(regularization: Bool) throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel("Qwen/Qwen-Image-2.1")
         workspace.regularizationOn = regularization
         let estimate = try #require(MeasuredRunCostEstimate.estimate(for: workspace, hourlyRate: 2, itemCount: 24))

@@ -699,13 +699,19 @@ Run `swift test` and `swiftlint lint --strict` from `app/`.
 `swiftformat Sources Tests --lint` checks formatting. The native UI conventions are in
 [DESIGN.md](../DESIGN.md).
 
-After the normal build has populated its Yams checkout, render the app's screens from the
-repository root:
+The render script builds a snapshot of the sources against the local dependency checkouts, so it
+needs Sparkle, Yams and onnxruntime under `app/.build/checkouts`. Sparkle sits behind a package
+trait, so a normal build does not fetch it. From the repository root, fetch the checkouts once
+(this is the only network use), then render the app's screens:
 
 ```sh
-scripts/render-app-preview.sh
-# Offscreen PNGs and source/render manifests in app/dist/visual-check
+swift package --package-path app resolve --enable-all-traits
+scripts/render-app-preview.sh [output-folder]
+# Offscreen PNGs and source/render manifests in app/dist/visual-check by default
 ```
+
+`resolve` can rewrite `app/Package.resolved`; do not commit that change. The snapshot build takes
+several minutes.
 
 The render pass captures minimum and default window sizes in light and dark appearances,
 using the offline demo and isolated preferences. It leaves the desktop untouched. Use the

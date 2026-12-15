@@ -55,7 +55,7 @@ struct RegularizationTests {
         for row in table.models {
             let offer = try #require(row.regularization)
             #expect(!offer.note.isEmpty)
-            let workspace = GPUWorkspace(demoMode: true)
+            let workspace = makeIsolatedWorkspace()
             workspace.chooseTrainingModel(row.modelRef)
             #expect((workspace.regularizationOffer != nil) == (row.trainer == "aitoolkit"))
             #expect(workspace.usesRegularization == (offer.mode == .generate))
@@ -66,7 +66,7 @@ struct RegularizationTests {
     @Test func h3CarriesGeneratedDefaultsAndSuppliedFolderRequiresSelection() throws {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let workspace = GPUWorkspace(demoMode: false, preferences: preferences)
+        let workspace = makeIsolatedWorkspace(demoMode: false, preferences: preferences)
         workspace.chooseTrainingModel("Comfy-Org/MiniMax-H3")
         workspace.triggerWords = "NORA7"
         workspace.conceptClassNouns = ["NORA7": "person"]

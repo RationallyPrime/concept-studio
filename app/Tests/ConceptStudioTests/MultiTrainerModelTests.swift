@@ -28,7 +28,7 @@ struct MultiTrainerModelTests {
     @Test func trainerChoiceChangesPlanAndPreservesExplicitEdits() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let workspace = GPUWorkspace(demoMode: false, preferences: preferences.defaults)
+        let workspace = makeIsolatedWorkspace(demoMode: false, preferences: preferences.defaults)
         workspace.chooseTrainingModel("krea/Krea-2-Raw")
         #expect(workspace.trainer == "musubi")
         #expect(!workspace.usesRegularization)

@@ -306,7 +306,7 @@ struct OpenRouterTests {
         let secrets = OpenRouterSecrets()
         let fixture = OpenRouterFixture()
         let connection = connection(secrets, fixture)
-        let session = StudioSession(preferences: preferences, openRouter: connection, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, openRouter: connection, secrets: secrets)
         session.demoMode = true
         session.endpointKind = "openrouter"
         await session.connectOpenRouter()
@@ -323,7 +323,7 @@ struct OpenRouterTests {
         let secrets = OpenRouterSecrets()
         let fixture = OpenRouterFixture()
         let connection = connection(secrets, fixture)
-        let session = StudioSession(preferences: preferences, openRouter: connection, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, openRouter: connection, secrets: secrets)
         session.endpointKind = "openrouter"
         session.modelName = "fixture/model"
         let project = try await makeDemoProject()
@@ -355,7 +355,7 @@ struct OpenRouterTests {
         let fixture = OpenRouterFixture()
         await fixture.configure(holdCallback: true)
         let connection = connection(secrets, fixture)
-        let session = StudioSession(preferences: preferences, openRouter: connection, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, openRouter: connection, secrets: secrets)
         session.endpointKind = "google"
         let pending = Task { await session.connectOpenRouter() }
         while await fixture.browserURLs.isEmpty {

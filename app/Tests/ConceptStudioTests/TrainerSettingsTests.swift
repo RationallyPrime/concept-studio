@@ -23,7 +23,7 @@ struct TrainerSettingsTests {
 
     /// A value at the model's default sends nothing; a changed one travels, survives a model change and repeats.
     @Test func onlyChangedSettingsTravelAndRepeat() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(Self.qwen)
         #expect(params(workspace)["caption_dropout"] == nil)
         #expect(params(workspace)["gradient_checkpointing"] == nil)
@@ -46,7 +46,7 @@ struct TrainerSettingsTests {
 
     /// Qwen-Image-2.1 trains without checkpointing at its default 768 px; adding the 1024 px bucket turns it on.
     @Test func aBucketAboveTheModelsDefaultsTurnsCheckpointingOn() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(Self.qwen)
         workspace.selectResolution(512, selected: true)
         #expect(params(workspace)["gradient_checkpointing"] == nil)
@@ -61,7 +61,7 @@ struct TrainerSettingsTests {
     /// The pod keeps the row's warmup and takes one only with the warmup schedule, so the app sends warmup steps only
     /// with that schedule and only when they differ from the row's.
     @Test func warmupTravelsOnlyWithTheWarmupSchedule() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(Self.qwen)
         #expect(workspace.trainerSettings.lrScheduler == "constant_with_warmup")
         workspace.trainerSettings.lrWarmupSteps = 100
@@ -79,7 +79,7 @@ struct TrainerSettingsTests {
 
     /// A row whose `trainer_config` hook builds its own recipe takes none of them.
     @Test func hookRecipeTakesNoTrainerSettings() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.trainerSettings.captionDropout = 0.3
         workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
         #expect(!workspace.editsTrainerSettings)

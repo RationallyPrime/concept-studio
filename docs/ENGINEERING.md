@@ -60,15 +60,14 @@ flowchart LR
 - **Every change goes through CI:** the Swift build and tests with strict SwiftLint and
   SwiftFormat; the Python reference package on Python 3.11 to 3.13, with Ruff and `ty` type
   checks; and separate suites for the agent, its command-line client and the trainer
-  launchers. Together that is more than 550 Swift tests, about 120 reference tests and close to
-  1,000 GPU-side tests. Tool versions are pinned with [mise](https://mise.jdx.dev), and Python
+  launchers. Tool versions are pinned with [mise](https://mise.jdx.dev), and Python
   dependencies are locked with [uv](https://docs.astral.sh/uv/).
 - **The GPU side has a fake mode.** The agent runs locally with simulated GPUs, so the whole
   control flow can be tested with no rental and no Docker.
-- **Screens are rendered in tests.** An offscreen pass draws every screen in light and dark
-  mode at its minimum and default window sizes.
-  [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) produced the screenshots
-  above.
+- **Screens can be rendered in tests.** An offscreen pass draws the screens in light and dark
+  mode at their minimum and default window sizes. It is opt-in: CI and ordinary `swift test` skip
+  it, and [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) runs it and
+  produced the screenshots above.
 - **Decisions and evidence are written down.** The [decision log](../docs/ADR-LOG.md) keeps each
   product decision verbatim, and the status documents keep source tests, local checks and real
   GPU runs apart. A claim of "works" names the run that showed it.
