@@ -15,7 +15,7 @@ struct MediaViewerRenderTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = StudioSession(preferences: preferences, demoDirectory: folder)
+        let session = makeTestSession(preferences: preferences, demoDirectory: folder)
         session.useDemo()
         await session.task?.value
         let image = try #require(session.project?.images.first)

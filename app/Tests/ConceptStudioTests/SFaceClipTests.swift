@@ -80,7 +80,11 @@ struct SFaceClipTests {
         #expect(FaceRecognitionResult.clip([]).mappingBand == .needsReview)
     }
 
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_SFACE_ACCEPTANCE"] == "1"))
+    /// Run with CONCEPTSTUDIO_SFACE_ACCEPTANCE=1 swift test --filter <SuiteName>.
+    @Test(.enabled(
+        if: ProcessInfo.processInfo.environment["CONCEPTSTUDIO_SFACE_ACCEPTANCE"] == "1",
+        "CONCEPTSTUDIO_SFACE_ACCEPTANCE is not set to 1"
+    ))
     func nativeModelMatchesPanZoomAndReviewsOneMissingFrame() async throws {
         let project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }

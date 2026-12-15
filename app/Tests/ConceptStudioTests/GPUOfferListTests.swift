@@ -62,7 +62,7 @@ struct GPUOfferListTests {
     }
 
     @MainActor @Test func unavailableGPUsStayListedWithTheirReason() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let needed = workspace.requiredGPUMemoryGB
         workspace.gpuCount = 2
         workspace.offers = [
@@ -87,7 +87,7 @@ struct GPUOfferListTests {
     @MainActor @Test func captionRentalNeedsTheCaptionModelsMemoryAbove24GBTrainingRow() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let workspace = GPUWorkspace(demoMode: true, preferences: preferences.defaults)
+        let workspace = makeIsolatedWorkspace(demoMode: true, preferences: preferences.defaults)
         workspace.chooseTrainingModel("stabilityai/stable-diffusion-xl-base-1.0")
         workspace.captionModel = "RationallyPrime/CapQwen3.6-27B-BLIP3o-Long-Caption-Distilled-FP8-NVFP4"
         workspace.offers = [offer("small", memory: 24), offer("fits", memory: 32)]
@@ -102,7 +102,7 @@ struct GPUOfferListTests {
     @MainActor @Test func captioningUsesCaptionModelMemoryInsteadOfTrainingModel() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let workspace = GPUWorkspace(demoMode: true, preferences: preferences.defaults)
+        let workspace = makeIsolatedWorkspace(demoMode: true, preferences: preferences.defaults)
         workspace.offers = [
             offer("too-small", memory: 24), offer("caption-gpu", memory: 32), offer("training-gpu", memory: 80),
         ]
@@ -117,7 +117,7 @@ struct GPUOfferListTests {
     }
 
     @MainActor @Test func savedStorageNeedsSecureCloudStockInItsDataCentre() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(ungatedModel) // ungated, so Community Cloud stays open
         let needed = workspace.requiredGPUMemoryGB
         workspace.volumes = [.init(id: "ro", name: "Dataset", size: 300, dataCenter: "EU-RO-1")]
@@ -153,7 +153,7 @@ struct GPUOfferListTests {
     }
 
     @MainActor @Test func aGatedModelGreysOutCommunityCloudUnlessTheRentalIsForCaptioning() throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.includeCommunityCloud = true
         workspace.chooseTrainingModel("black-forest-labs/FLUX.1-dev")
         let needed = workspace.requiredGPUMemoryGB
@@ -188,7 +188,7 @@ struct GPUOfferListTests {
     }
 
     @MainActor @Test func listSortsByTheChosenColumnWithChoosableGPUsFirst() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let needed = workspace.requiredGPUMemoryGB
         workspace.offers = [
             offer("cheap-small", memory: needed - 1, price: 0.2),

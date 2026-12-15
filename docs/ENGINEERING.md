@@ -68,10 +68,10 @@ flowchart LR
 - **The GPU side is tested offline without a rental.** Agent tests inject fake GPU inventories
   and run local subprocesses from `pod/agent/tests/`, while `podctl` tests use an HTTP mock
   transport, so the control flow can be checked with no live pod and no Docker.
-- **Offscreen screen previews are opt-in developer tooling.** Running
-  [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) draws every screen in light
-  and dark mode at its minimum and default window sizes (routine CI passes skip that gated
-  preview render).
+- **Screens can be rendered in tests.** An offscreen pass draws the screens in light and dark
+  mode at their minimum and default window sizes. It is opt-in: CI and ordinary `swift test` skip
+  it, and [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) runs it and
+  produced the screenshots above.
 - **Decisions and evidence are written down.** The [decision log](../docs/ADR-LOG.md) keeps each
   product decision verbatim, and the status documents keep source tests, local checks and real
   GPU runs apart. A claim of "works" names the run that showed it.
@@ -79,4 +79,3 @@ flowchart LR
   parallel from written briefs. Each change went through independent review and the CI gates
   before merging, and product decisions stayed with the owner. The briefs, reviews and
   walkthroughs are in [`docs/process`](../docs/process/).
-

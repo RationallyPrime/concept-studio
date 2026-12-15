@@ -6,7 +6,11 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 output=${1:-"$repo/app/dist/visual-check"}
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
-snapshot=$(mktemp -d "${TMPDIR:-/tmp}/conceptstudio-preview.XXXXXX")
+# The BundleBetaDocuments plugin reads TERMS.md etc. from the parent of the package folder,
+# so the snapshot mirrors the repository layout: <root>/app plus the root files.
+snapshot_root=$(mktemp -d "${TMPDIR:-/tmp}/conceptstudio-preview.XXXXXX")
+snapshot="$snapshot_root/app"
+mkdir -p "$snapshot"
 
 python3 - "$repo" "$snapshot" "$output" <<'PY'
 import hashlib
@@ -35,7 +39,7 @@ def find_checkout(url: str) -> Path:
             if candidate.name.lower() == name.lower() and (candidate / "Package.swift").is_file():
                 return candidate
     raise SystemExit(
-        f"Missing local {name} checkout at {exact}. Run `swift build --package-path app` before rendering."
+        f"Missing local {name} checkout at {exact}. Run `swift package --package-path app resolve --enable-all-traits` before rendering."
     )
 
 
@@ -82,7 +86,7 @@ rewritten_manifest, local_deps = rewrite_remote_packages(original_manifest)
 source_files = sorted(
     [
         path
-        for folder in ("Sources", "Tests", "PrevisCore/Sources", "PrevisCore/Tests")
+        for folder in ("Sources", "Tests", "Plugins", "PrevisCore/Sources", "PrevisCore/Tests")
         for path in (app / folder).rglob("*")
         if path.is_file()
     ]
@@ -96,6 +100,18 @@ for source in source_files:
     data = source.read_bytes()
     target.write_bytes(data)
     hashes[str(relative)] = hashlib.sha256(data).hexdigest()
+
+# Files the BundleBetaDocuments and BundleH3PromptSkill plugins copy from the repository root.
+skill = "pod/render/custom_nodes/ComfyUI-MMH3-ClipLoops/skills/h3-prompt-writing"
+for name in (
+    "TERMS.md", "PRIVACY.md", "LICENSE", "THIRD-PARTY-LICENSES.md",
+    "pod/images/render/weights.txt", "pod/images/render/fetch-weights.sh",
+    f"{skill}/SKILL.md", f"{skill}/references/base-en.txt",
+    f"{skill}/references/ref-en.txt", f"{skill}/references/pipe-timeline-en.txt",
+):
+    target = snapshot.parent / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes((repo / name).read_bytes())
 
 for relative, expected in hashes.items():
     if hashlib.sha256((app / relative).read_bytes()).hexdigest() != expected:
@@ -116,4 +132,4 @@ PY
 export CONCEPTSTUDIO_RENDER_PREVIEWS=1
 export CONCEPTSTUDIO_PREVIEW_OUTPUT="$output"
 swift test --package-path "$snapshot" --filter PreviewRenderTests 2>&1 | tee "$output/render.log"
-printf '\nOffscreen PNGs: %s\nSource snapshot: %s\n' "$output" "$snapshot"
+printf '\nOffscreen PNGs: %s\nSource snapshot: %s\n' "$output" "$snapshot_root"

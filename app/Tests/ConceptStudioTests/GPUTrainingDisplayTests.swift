@@ -140,7 +140,7 @@ struct GPUTrainingDisplayTests {
     @Test func hostedAndCustomCaptioningPlansUseActualServiceStateAndSeparateReviewerRoute() throws {
         let (defaults, suite) = try temporaryPreferences()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults)
         session.gpu = workspace(defaults)
         session.gpu.plan = TrainingPlan(mode: "sequential", caption: .init(gpus: [0]), train: .init(gpus: [0]))
         session.endpointKind = "google"
@@ -168,7 +168,7 @@ struct GPUTrainingDisplayTests {
     @Test func multiGPUPlanShowsActualAssignmentsAndDoesNotPromiseAnUnstartedCaptionServer() throws {
         let (defaults, suite) = try temporaryPreferences()
         defer { defaults.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults)
         session.gpu = workspace(defaults)
         session.gpu.plan = TrainingPlan(
             mode: "concurrent", caption: .init(gpus: [0]), train: .init(gpus: [1, 2, 3])

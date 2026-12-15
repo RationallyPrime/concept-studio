@@ -12,7 +12,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2, 3, 4, 5, 6], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -49,7 +49,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2, 3], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -75,7 +75,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root
@@ -99,7 +99,7 @@ import Testing
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let original = try await payload([1, 2], in: root)
-        let gpu = GPUWorkspace(demoMode: true)
+        let gpu = makeIsolatedWorkspace()
         let initial = try await IncrementalRefPackBuild.build(original, in: root, image: image, encode: worker)
         let first = try gpu.publishServerlessReferenceBuild(
             initial, runID: "first", slug: original.manifest.slug, projectDirectory: root

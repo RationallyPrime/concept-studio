@@ -13,7 +13,8 @@ extension PreviewRenderTests {
         let launcher = StudioSession(
             preferences: preferences,
             secrets: MemorySecretStore(),
-            adapterLibrary: session.adapterLibrary
+            adapterLibrary: session.adapterLibrary,
+            computeURL: temporaryTestDirectory().appendingPathComponent("compute.json")
         )
         var visits: [String: Date] = [:]
         for (index, name) in ["Rooftop scene", "Morning after"].enumerated() {
