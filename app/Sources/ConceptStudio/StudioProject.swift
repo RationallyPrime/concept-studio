@@ -463,6 +463,14 @@ struct ProjectAppState: Codable, Equatable {
     }
 
     func save(to projectDirectory: URL) throws {
+        // A file this version could not read was opened as a blank state; it is never written over.
+        let existing = Self.url(in: projectDirectory)
+        if FileManager.default.fileExists(atPath: existing.path),
+           (try? JSONDecoder().decode(Self.self, from: Data(contentsOf: existing))) == nil {
+            throw StudioError.message(
+                "The saved project state \(existing.lastPathComponent) could not be read, so it was not changed."
+            )
+        }
         try FileManager.default.createDirectory(
             at: Self.folder(in: projectDirectory),
             withIntermediateDirectories: true

@@ -11,7 +11,8 @@ enum ShotsEditingError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .readOnly: "This Shots file needs a newer version of ConceptStudio. Update the app to edit it."
+        case .readOnly: "This Shots file is open read-only: it needs a newer version of ConceptStudio, "
+            + "or it could not be read. It has been left as it is."
         case .finishCurrentEdit: "Finish or cancel the current edit before adding an entity or mark."
         case let .missing(name): "The \(name) is no longer in this project. Select it again and retry."
         case let .duplicate(id): "The identifier \(id) is already in this project. Create a new item instead."
