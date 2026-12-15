@@ -305,32 +305,13 @@ FRAME_STEP = 17
 MIN_FRAMES = 5
 
 
-def visual_entry(kind: str, latent, pixels) -> dict:
+def picture_entry(latent, pixels) -> dict:
     """Pair an existing native H3 encode with the matching tokenizer pixels."""
-    latent = h3_latent(latent, kind).detach().cpu().contiguous()
-    details = {}
-    if kind == "video":
-        frames = pixels.shape[0]
-        if (
-            frames < MIN_FRAMES
-            or frames % FRAME_STEP != MIN_FRAMES
-            or latent.shape[2] != 2 + (frames - MIN_FRAMES) // FRAME_STEP * 5
-        ):
-            raise ValueError(
-                "RefMod pixels and latent must describe the same H3-aligned 24 fps clip."
-            )
-        indices = list(range(0, frames, FPS // 2))
-        details = {
-            "frame_count": frames,
-            "fps": float(FPS),
-            "timestamps": [i / FPS for i in indices],
-        }
-        pixels = pixels[indices]
+    latent = h3_latent(latent, "image").detach().cpu().contiguous()
     return {
-        "kind": kind,
+        "kind": "image",
         "latent": latent,
         "vision": pixels[..., :3].detach().cpu().float().contiguous(),
-        **details,
     }
 
 
@@ -361,7 +342,7 @@ def encode_pictures(vae, images) -> list[dict]:
             lambda w, h: _size_short_edge(w, h, 1024, 1024),
             lambda w, h: _size_short_edge(w, h, 1024, 2048),
         )
-        return [visual_entry("image", b["latent"], v) for b, v in zip(blocks, visions, strict=True)]
+        return [picture_entry(b["latent"], v) for b, v in zip(blocks, visions, strict=True)]
     if "MiniMaxH3VideoVAE" not in names:
         raise ValueError("Connect the native MiniMax H3 Image or Video VAE.")
     h, w = images.shape[1:3]
@@ -370,5 +351,5 @@ def encode_pictures(vae, images) -> list[dict]:
     entries = []
     for image in images:
         pixels = _resize(image[None, ..., :3], width, height, "disabled")
-        entries.append(visual_entry("image", vae.encode(pixels), pixels))
+        entries.append(picture_entry(vae.encode(pixels), pixels))
     return entries

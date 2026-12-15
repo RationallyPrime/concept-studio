@@ -58,7 +58,7 @@ extension ShotPlan {
     private static func targetWindowTokens(_ latents: Int, canvas: ShotCanvas) -> Int {
         // Five H3 ticks decode to 17 frames. Allow the longest cadence residue
         // and a rounding tick for a window that starts between audio samples.
-        let frames = latents / 5 * 17 + latents % 5 * 4
+        let frames = FrameGrid.maximumFrames(forLatents: latents)
         let audio = (frames * 5 + 2) / 3 + 1
         return latents * (canvas.width / 32) * (canvas.height / 32) + audio * 2
     }

@@ -1,6 +1,6 @@
 # H3Forge Pipe Timeline Prompt Guide (T2VA / Ref2VA)
 
-Use this guide for `H3 Forge — Pipe Timeline Prompt` or `H3 Forge — Reference Pipe Timeline Prompt` together with `H3 Forge — Timeline Context Windows` or `H3 Forge — Chained A/V Context Windows`. It covers independently encoded prompt beats, one per window. Clip length decides the window count: H3 is trained on 4–15 s outputs, so no window is longer than 15 s, and a clip longer than that gets several windows with one beat each, even for one continuous action.
+Use this guide for Cockpit one-take mode, `H3 Forge — RefPack Pipe Timeline Prompt` or `H3 Forge — Reference Pipe Timeline Prompt` together with `H3 Forge — Chained A/V Context Windows`. It covers independently encoded prompt beats, one per window. Clip length decides the window count: H3 is trained on 4–15 s outputs, so no window is longer than 15 s, and a clip longer than that gets several windows with one beat each, even for one continuous action.
 
 The native structures remain in `base-en.txt` and `ref-en.txt`. Forge's `global_prompt`, `segment_durations`, and `delimiter` are node settings, not MiniMax prose fields. Native MiniMax Hub/API prompts do not interpret these settings or segment separators. Preserve native special tokens such as `<|cutoff|>` and `<|lyrics_start|>`.
 
@@ -58,7 +58,7 @@ Several deliberate action, composition, or scene beats on a windowed clip need o
 
 On a clip of at most 15 s that fits one window, beats are not tied to windows: every beat but the largest is a rescued short beat that owns its interval outright (§1.6). Keep enough representable duration for each beat and enough real time for its actions or dialogue.
 
-Window size is a workflow setting, not prompt text. `H3 Forge — Timeline Context Windows` sizes it from the clip: the fewest windows under `max_window_seconds` (default 15.5 s, which is 362 frames, the top of H3's trained range; never raise it), spread evenly, so a 20-second clip gets two windows of about 80 latents and a 60-second clip five of about 100. It allocates the text-to-video latent itself, or plans from a connected latent for I2VA/FL2VA/Ref2VA. The older `H3 Forge — Chained A/V Context Windows` still takes `window_frames` and `overlap_frames` by hand; its `25/8` default is a 3.5-second window and a poor choice for anything long. Stagger applies to multi-segment timelines under `blend` and is off under `exclusive`, whose ownership boundaries are fixed.
+Cockpit plans the windows from the selected beats, their durations and the requested overlap. It applies `H3 Forge — Chained A/V Context Windows` to the shared latent. Check the planned frame boundaries before writing each hand-off. Keep each window within 362 frames and add beats if necessary. Stagger applies under `blend` and is off under `exclusive`, whose ownership boundaries are fixed.
 
 ## 5. Identity and shared context
 

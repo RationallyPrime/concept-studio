@@ -30,17 +30,6 @@ enum CameraLegs {
         var subjects: [EntityID] // what the camera aims at or rides with; empty for a free camera
     }
 
-    /// What a merged stretch must reach to count as a move rather than a held frame.
-    static let minimumTravel = 0.15 // metres
-    /// A subject that goes less than this over a stretch is standing still there, as he does at a hold.
-    static let standing = 0.0001 // metres
-    static let minimumTurn = 5.0 * .pi / 180
-    static let minimumZoom = log(1.1)
-    /// A hold, or a small move, shorter than this between or around other moves is not worth naming.
-    static let minimumHoldFrames = 6
-    /// The longest stretch judged as one piece, so a path that bends or reverses between marks still shows.
-    static let pieceFrames = 12
-
     static func read(scene: PrevisScene, shotID: ShotID, catalog: ContentCatalog) throws -> Reading {
         guard let index = scene.shots.firstIndex(where: { $0.id == shotID }) else {
             throw ShotsMediaError("Scene \"\(scene.name)\" has no shot \(shotID).")
@@ -167,8 +156,9 @@ enum CameraLegs {
         var runs: [Span] = [], last: Double?
         for stretch in stretches {
             let speed = pathLength(stretch, samples: samples) / Double(max(stretch.to - stretch.from, 1))
-            let moves = pathLength(stretch, samples: samples) >= 0.005
-            if moves, let pace = last, min(pace, speed) >= max(pace, speed) / 4, let index = runs.indices.last {
+            let moves = pathLength(stretch, samples: samples) >= Threshold.realMovement
+            if moves, let pace = last, min(pace, speed) >= max(pace, speed) / Threshold.likePaceRatio,
+               let index = runs.indices.last {
                 runs[index].to = stretch.to
             } else {
                 runs.append(stretch)
@@ -187,8 +177,8 @@ enum CameraLegs {
     /// count either.
     private static func travelling(_ stretch: Span, in run: Span, samples: [Sample], free: Bool) -> Bool {
         let path = pathLength(stretch, samples: samples)
-        guard pathLength(run, samples: samples) >= minimumTravel,
-              path >= subjectTravel(stretch, samples: samples) / 4
+        guard pathLength(run, samples: samples) >= Threshold.minimumTravel,
+              path >= subjectTravel(stretch, samples: samples) / Threshold.followShare
         else { return false }
         guard free else { return true }
         // Between two marks a free camera turns one way, so the net turn is the whole of it.
@@ -196,22 +186,23 @@ enum CameraLegs {
         let panned = zip(samples[stretch.from ..< stretch.to], samples[stretch.from + 1 ... stretch.to]).reduce(0) {
             $0 + Self.panned($1.0.camera, $1.1.camera)
         }
-        let move = difference(last.position, first.position), tilted = abs(last.tilt - first.tilt) / minimumTurn
+        let move = difference(last.position, first.position),
+            tilted = abs(last.tilt - first.tilt) / Threshold.minimumTurn
         let along = -move.x * sin(first.pan) * cos(first.tilt) + move.y * sin(first.tilt)
             - move.z * cos(first.pan) * cos(first.tilt)
         let lateral = move.x * cos(first.pan) - move.z * sin(first.pan)
         // Circling something: a mostly sideways move whose pan turns back toward a point at least half a metre off.
         // Its pan comes from the circling, so only its tilt is weighed against its travel.
         if panned != 0, abs(lateral) > max(abs(along), abs(move.y)), (lateral > 0) == (panned > 0),
-           abs(lateral) / abs(panned) >= 0.5 {
-            return path / minimumTravel >= tilted
+           abs(lateral) / abs(panned) >= Threshold.circlingDistance {
+            return path / Threshold.minimumTravel >= tilted
         }
-        return path / minimumTravel >= max(abs(panned) / minimumTurn, tilted)
+        return path / Threshold.minimumTravel >= max(abs(panned) / Threshold.minimumTurn, tilted)
     }
 
     /// A stretch in pieces at most `pieceFrames` long.
     private static func pieces(of stretch: Span) -> [(Int, Int)] {
-        let count = max(Int((Double(stretch.to - stretch.from) / Double(pieceFrames)).rounded(.up)), 1)
+        let count = max(Int((Double(stretch.to - stretch.from) / Double(Threshold.pieceFrames)).rounded(.up)), 1)
         let cuts = (0 ... count).map { stretch.from + ($0 * (stretch.to - stretch.from)) / count }
         return Array(zip(cuts, cuts.dropFirst()))
     }
@@ -240,7 +231,7 @@ enum CameraLegs {
             return .static
         }
         let move = difference(b.camera.position, a.camera.position)
-        guard travels, length(move) >= 0.005 else { return turning(a, b) }
+        guard travels, length(move) >= Threshold.realMovement else { return turning(a, b) }
         guard let (before, after) = offsets(start, end) else { return free(move, from: a.camera, to: b.camera) }
         // Passing over or under the subject anywhere in the span makes its azimuth meaningless. Otherwise the way
         // round is summed step by step, in the frame the ends are read in, so half a turn or more keeps its way round.
@@ -250,7 +241,7 @@ enum CameraLegs {
                 offsets(step.0, step.1, local: local)
                     .map { total + turn(azimuth($0.before), azimuth($0.after)) } ?? total
             }
-        let least = keyed ? minimumTravel : 0.005
+        let least = keyed ? Threshold.minimumTravel : Threshold.realMovement
         if let named = relative(
             before, after, swept: swept, rise: cameraRise(span), least: least
         ) { return named }
@@ -264,12 +255,13 @@ enum CameraLegs {
     private static func turning(_ start: Sample, _ end: Sample) -> CameraMove {
         let a = start.camera, b = end.camera
         let changes: [(CameraMove, CameraMove, Double)] = [
-            (.panLeft, .panRight, panned(a, b) / minimumTurn),
-            (.tiltUp, .tiltDown, (b.tilt - a.tilt) / minimumTurn),
-            (.zoomIn, .zoomOut, log(b.focalLength / a.focalLength) / minimumZoom),
-            (.rollCounterclockwise, .rollClockwise, rolled(start, end) / minimumTurn),
+            (.panLeft, .panRight, panned(a, b) / Threshold.minimumTurn),
+            (.tiltUp, .tiltDown, (b.tilt - a.tilt) / Threshold.minimumTurn),
+            (.zoomIn, .zoomOut, log(b.focalLength / a.focalLength) / Threshold.minimumZoom),
+            (.rollCounterclockwise, .rollClockwise, rolled(start, end) / Threshold.minimumTurn),
         ]
-        guard let largest = changes.max(by: { abs($0.2) < abs($1.2) }), abs(largest.2) >= 0.02 else { return .static }
+        guard let largest = changes.max(by: { abs($0.2) < abs($1.2) }),
+              abs(largest.2) >= Threshold.negligibleChange else { return .static }
         return largest.2 > 0 ? largest.0 : largest.1
     }
 
@@ -285,7 +277,8 @@ enum CameraLegs {
         if abs(move.y) >= abs(along), abs(move.y) >= abs(lateral) { return move.y > 0 ? .craneUp : .craneDown }
         guard abs(lateral) > abs(along) else { return along > 0 ? .push : .pull }
         let pan = turn(camera.pan, end.pan)
-        if abs(pan) >= max(0.02 * minimumTurn, abs(lateral) / 30), (lateral > 0) == (pan > 0) {
+        if abs(pan) >= max(Threshold.negligibleChange * Threshold.minimumTurn, abs(lateral) / Threshold.orbitRadius),
+           (lateral > 0) == (pan > 0) {
             return lateral > 0 ? .orbitLeft : .orbitRight
         }
         return lateral > 0 ? .truckRight : .truckLeft
@@ -307,7 +300,7 @@ enum CameraLegs {
         let arc = abs(swept) * radius, radial = hypot(after.x, after.z) - hypot(before.x, before.z)
         guard max(abs(radial), abs(rise), arc) >= least else { return nil }
         if arc >= abs(radial), arc >= abs(rise) { return swept > 0 ? .orbitLeft : .orbitRight }
-        if abs(rise) >= 0.8 * abs(radial) { return rise > 0 ? .craneUp : .craneDown }
+        if abs(rise) >= Threshold.craneShare * abs(radial) { return rise > 0 ? .craneUp : .craneDown }
         return radial < 0 ? .push : .pull
     }
 
@@ -332,18 +325,19 @@ enum CameraLegs {
             // it. A move filling one of the camera's own legs, with no travelling subject to account for it, was put
             // there, and stays however brief. Only a span with a neighbour to join is dropped, so the shot always
             // keeps at least one leg.
-            let small = amount(of: span, samples: samples) < 3 * threshold(span.move)
+            let small = amount(of: span, samples: samples) < Threshold.smallMultiple * threshold(span.move)
             let slight = switch span.move {
             case .static: true
-            case _ where legs.contains(span.from ... span.to) && subjectTravel(span, samples: samples) < standing:
+            case _ where legs.contains(span.from ... span.to)
+                && subjectTravel(span, samples: samples) < Threshold.standing:
                 false
             case .panLeft, .panRight, .tiltUp, .tiltDown, .zoomIn, .zoomOut, .rollClockwise, .rollCounterclockwise:
                 small
-            default: small || pathLength(span, samples: samples) < 3 * minimumTravel
+            default: small || pathLength(span, samples: samples) < Threshold.smallMultiple * Threshold.minimumTravel
             }
-            if span.to - span.from < minimumHoldFrames, slight, let previous = result.indices.last {
+            if span.to - span.from < Threshold.minimumHoldFrames, slight, let previous = result.indices.last {
                 result[previous].to = span.to
-            } else if span.to - span.from < minimumHoldFrames, slight, index + 1 < quieted.count {
+            } else if span.to - span.from < Threshold.minimumHoldFrames, slight, index + 1 < quieted.count {
                 quieted[index + 1].from = span.from
             } else {
                 append(span, to: &result)
@@ -357,12 +351,12 @@ enum CameraLegs {
     /// quarter of its way, and a hold when it doesn't; with a subject standing still, or none, a truck, push, pull or
     /// crane when the camera's own travel is enough to name, read without the subject; or else a hold.
     private static func fallback(_ span: Span, path: Double, samples: [Sample]) -> CameraMove {
-        guard path >= minimumTravel, span.move != .track else { return .static }
+        guard path >= Threshold.minimumTravel, span.move != .track else { return .static }
         // Beside a travelling subject the camera either keeps up with it, a track, or barely moves, a hold: its own
         // creep isn't a push or pull, which would be measured by how far the subject came or went.
         let followed = subjectTravel(span, samples: samples)
-        if samples[span.from].subject != nil, followed >= minimumTravel {
-            return path >= followed / 4 ? .track : .static
+        if samples[span.from].subject != nil, followed >= Threshold.minimumTravel {
+            return path >= followed / Threshold.followShare ? .track : .static
         }
         let first = samples[span.from].camera, last = samples[span.to].camera
         switch free(difference(last.position, first.position), from: first, to: last) {
@@ -386,9 +380,9 @@ enum CameraLegs {
 
     private static func threshold(_ move: CameraMove) -> Double {
         switch measure(move) {
-        case .travel: minimumTravel
-        case .angle: minimumTurn
-        case .zoom: minimumZoom
+        case .travel: Threshold.minimumTravel
+        case .angle: Threshold.minimumTurn
+        case .zoom: Threshold.minimumZoom
         }
     }
 
@@ -430,7 +424,8 @@ enum CameraLegs {
         // A move relative to a subject that is itself travelling also follows it.
         let followed = subjectTravel(span, samples: samples)
         if [.orbitLeft, .orbitRight, .push, .pull, .craneUp, .craneDown].contains(span.move),
-           followed >= minimumTravel, pathLength(span, samples: samples) >= followed / 2 {
+           followed >= Threshold.minimumTravel,
+           pathLength(span, samples: samples) >= followed / Threshold.alsoTrackShare {
             also.append(.track)
         }
         // The roll, with a free camera's spin from panning when it looks straight down or up, as `amount` measures it.
@@ -438,10 +433,10 @@ enum CameraLegs {
         let roll = zip(samples[span.from ..< span.to], samples[span.from + 1 ... span.to]).reduce(0) {
             $0 + rolled($1.0, $1.1)
         }
-        if measure(span.move) != .zoom, span.move != .static, abs(zoom) >= minimumZoom {
+        if measure(span.move) != .zoom, span.move != .static, abs(zoom) >= Threshold.minimumZoom {
             also.append(zoom > 0 ? .zoomIn : .zoomOut)
         }
-        if ![.rollClockwise, .rollCounterclockwise, .static].contains(span.move), abs(roll) >= minimumTurn {
+        if ![.rollClockwise, .rollCounterclockwise, .static].contains(span.move), abs(roll) >= Threshold.minimumTurn {
             also.append(roll > 0 ? .rollCounterclockwise : .rollClockwise)
         }
         let (speed, amplitude): (MoveSpeed, MoveAmplitude)
@@ -449,11 +444,12 @@ enum CameraLegs {
             (speed, amplitude) = (.medium, .medium)
         } else {
             let done = amount(of: span, samples: samples), seconds = moving(span, samples: samples)
-            switch measure(span.move) {
-            case .travel: (speed, amplitude) = (grade(done / seconds, 0.4, 1.2), size(done, 0.75, 3))
-            case .angle: (speed, amplitude) = (grade(done / seconds, 0.25, 0.8), size(done, .pi / 12, .pi / 3))
-            case .zoom: (speed, amplitude) = (grade(done / seconds, 0.15, 0.5), size(done, log(1.3), log(2)))
+            let grades = switch measure(span.move) {
+            case .travel: Threshold.travel
+            case .angle: Threshold.angle
+            case .zoom: Threshold.zoom
             }
+            (speed, amplitude) = (grades.speed(done / seconds), grades.amplitude(done))
         }
         return PromptFacts.CameraLeg(
             fromFrame: span.from, toFrame: span.to, move: span.move, speed: speed, amplitude: amplitude, also: also,
@@ -475,17 +471,10 @@ enum CameraLegs {
     }
 
     private static func same(_ a: CameraFrame, _ b: CameraFrame) -> Bool {
-        length(difference(a.position, b.position)) < 1e-4 && abs(turn(a.pan, b.pan)) < 1e-5
-            && abs(a.tilt - b.tilt) < 1e-5 && abs(turn(a.roll, b.roll)) < 1e-5
-            && abs(log(a.focalLength / b.focalLength)) < 1e-5
-    }
-
-    private static func grade(_ rate: Double, _ slow: Double, _ fast: Double) -> MoveSpeed {
-        rate < slow ? .slow : rate >= fast ? .fast : .medium
-    }
-
-    private static func size(_ amount: Double, _ small: Double, _ large: Double) -> MoveAmplitude {
-        amount < small ? .small : amount >= large ? .large : .medium
+        length(difference(a.position, b.position)) < Threshold.samePosition
+            && abs(turn(a.pan, b.pan)) < Threshold.sameAngle && abs(a.tilt - b.tilt) < Threshold.sameAngle
+            && abs(turn(a.roll, b.roll)) < Threshold.sameAngle
+            && abs(log(a.focalLength / b.focalLength)) < Threshold.sameLens
     }
 
     // MARK: Shake
@@ -502,7 +491,7 @@ enum CameraLegs {
             return nil
         }
         let noisy = try ShotEvaluator(scene: scene, shotID: shotID, catalog: catalog)
-        let largest = stride(from: 0, to: quiet.count, by: 2).reduce(0.0) { largest, index in
+        let largest = stride(from: 0, to: quiet.count, by: Threshold.shakeStep).reduce(0.0) { largest, index in
             let shaken = noisy.frame(index).camera, still = quiet[index].camera
             return max(
                 largest,
@@ -511,7 +500,7 @@ enum CameraLegs {
                 abs(turn(still.roll, shaken.roll))
             )
         }
-        return largest >= 0.009 ? .strong : largest >= 0.003 ? .slight : nil
+        return largest >= Threshold.strongShake ? .strong : largest >= Threshold.slightShake ? .slight : nil
     }
 
     // MARK: Geometry
@@ -532,7 +521,7 @@ enum CameraLegs {
 
     /// Nearly above or below the subject, where its azimuth swings wildly with no visible orbit.
     private static func overhead(_ offset: Vec3) -> Bool {
-        hypot(offset.x, offset.z) < 0.1 * length(offset)
+        hypot(offset.x, offset.z) < Threshold.overheadShare * length(offset)
     }
 
     /// A pan turns the camera about the world's vertical. Tilted, part of that swings the view (this, the pan times
@@ -548,7 +537,8 @@ enum CameraLegs {
     /// swings wildly over a subject below it, adds nothing.
     private static func rolled(_ start: Sample, _ end: Sample) -> Double {
         let a = start.camera, b = end.camera, tilt = (a.tilt + b.tilt) / 2
-        let spins = start.subject == nil && .pi / 2 - abs(tilt) < (a.verticalFOV + b.verticalFOV) / 4
+        let spins = start.subject == nil && .pi / 2 - abs(tilt) < (a.verticalFOV + b.verticalFOV) / Threshold
+            .spinFOVDivisor
         return turn(a.roll, b.roll) - (spins ? turn(a.pan, b.pan) * sin(tilt) : 0)
     }
 

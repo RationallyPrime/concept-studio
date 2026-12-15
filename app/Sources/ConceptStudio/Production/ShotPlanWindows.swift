@@ -12,15 +12,12 @@ struct ShotWindowTiming {
 extension ShotPlan {
     private static let windowCap = ShotRecipe.clipLimit
     static let windowOverlap = 3.0
-    static let windowCapLatents = videoLatents(for: Int(windowCap * Double(FrameGrid.fps)))
-    private static let windowOverlapLatents = Int((windowOverlap * Double(FrameGrid.fps) * 5 / 17)
-        .rounded(.toNearestOrEven))
+    static let windowCapLatents = FrameGrid.videoLatents(for: Int(windowCap * Double(FrameGrid.fps)))
+    static let windowOverlapLatents = Int(
+        (windowOverlap * Double(FrameGrid.fps) / FrameGrid.framesPerLatent).rounded(.toNearestOrEven)
+    )
     private static let capAddress = H3CockpitFieldAddress(node: "27", input: "continuity.max_window_seconds")
     private static let overlapAddress = H3CockpitFieldAddress(node: "27", input: "continuity.overlap_seconds")
-
-    static func videoLatents(for frames: Int) -> Int {
-        (frames - 5) / 17 * 5 + 2
-    }
 
     /// Beat lengths, the window length, and the hand-over: how far into each later beat the window before still
     /// reaches, which under the lead hand-off owns the sound there, so the prompt writer keeps lines out of it.
@@ -31,23 +28,24 @@ extension ShotPlan {
         else {
             return ShotWindowTiming(
                 beatFrames: [shot.frameCount], windowSeconds: Double(shot.frameCount) / framesPerSecond,
-                handOverSeconds: Self.windowOverlap, windowLatents: Self.videoLatents(for: shot.frameCount)
+                handOverSeconds: Self.windowOverlap, windowLatents: FrameGrid.videoLatents(for: shot.frameCount)
             )
         }
 
         // Match MMH3LongTake: the cap rounds down to the H3 grid, and the window rounds up
         // to a multiple of five video latents.
-        let latents = Self.videoLatents(for: shot.frameCount)
+        let latents = FrameGrid.videoLatents(for: shot.frameCount)
         let overlap = Self.windowOverlapLatents
         for count in 2 ..< (H3CockpitGraph.shotCountRange.upperBound + 1) {
             let required = latents + (count - 1) * overlap
-            let window = (required + count * 5 - 1) / (count * 5) * 5
+            let block = count * FrameGrid.latentCadence
+            let window = (required + block - 1) / block * FrameGrid.latentCadence
             if window > Self.windowCapLatents { continue }
             let beats = (0 ..< count).map { (shot.frameCount * ($0 + 1)) / count - (shot.frameCount * $0) / count }
             if Self.windowsCoverBeats(beats, latents: latents, window: window, overlap: overlap) {
                 let handOver = Self.handOverSeconds(beats, latents: latents, window: window, overlap: overlap)
                 return ShotWindowTiming(
-                    beatFrames: beats, windowSeconds: Double(window) * 17 / 5 / framesPerSecond,
+                    beatFrames: beats, windowSeconds: Double(window) * FrameGrid.framesPerLatent / framesPerSecond,
                     handOverSeconds: handOver, windowLatents: window
                 )
             }
@@ -102,7 +100,7 @@ extension ShotPlan {
         for starts in layouts {
             for index in starts.indices.dropLast() {
                 let end = starts[index] + window + (index > 0 ? phase : 0)
-                reach = max(reach, decodedFrame(end) - decodedFrame(cuts[index + 1]))
+                reach = max(reach, FrameGrid.decodedFrame(end) - FrameGrid.decodedFrame(cuts[index + 1]))
             }
         }
         return max(windowOverlap, (Double(reach) / Double(FrameGrid.fps) * 10).rounded(.up) / 10)
@@ -121,19 +119,25 @@ extension ShotPlan {
 
     /// The windows that can share latent frames with each beat, using the same phase-zero
     /// anchor and stagger phases as H3Forge. Each beat owns exactly one window in app plans.
-    static func overlappingWindows(_ timing: ShotWindowTiming, stagger: Bool) -> [Set<Int>] {
-        let latents = videoLatents(for: timing.beatFrames.reduce(0, +))
+    static func windowStarts(_ timing: ShotWindowTiming, stagger: Bool) -> [[Int]] {
+        let latents = FrameGrid.videoLatents(for: timing.beatFrames.reduce(0, +))
         let window = timing.windowLatents
         let overlap = windowOverlapLatents
         let count = timing.beatFrames.count
         guard let anchors = windowLayouts(count: count, latents: latents, window: window, overlap: overlap)
-        else { return Array(repeating: [], count: count) }
+        else { return [[0]] }
         let stride = window - overlap
         let maxPhase = stagger ? max(0, min(overlap, stride - 1)) : 0
-        let even = Set((0 ... maxPhase).map { shiftedStarts(anchors[0], stride: stride, phase: $0) })
-        let snapped = Set((0 ... maxPhase).map { shiftedStarts(anchors[1], stride: stride, phase: $0) })
+        let even = (0 ... maxPhase).map { shiftedStarts(anchors[0], stride: stride, phase: $0) }
+        let snapped = (0 ... maxPhase).map { shiftedStarts(anchors[1], stride: stride, phase: $0) }
+        return Set(snapped).count < Set(even).count ? even : snapped
+    }
+
+    static func overlappingWindows(_ timing: ShotWindowTiming, stagger: Bool) -> [Set<Int>] {
+        let count = timing.beatFrames.count
+        let window = timing.windowLatents
         var neighbors = Array(repeating: Set<Int>(), count: count)
-        for starts in snapped.count < even.count ? even : snapped {
+        for starts in windowStarts(timing, stagger: stagger) {
             for left in starts.indices {
                 for right in starts.indices.dropFirst(left + 1) where starts[right] < starts[left] + window {
                     neighbors[left].insert(right)
@@ -153,8 +157,9 @@ extension ShotPlan {
             let upper = min(starts[i - 1] + stride, last - remaining)
             var candidate = min(upper, max(lower, anchor[i] + phase))
             if snap {
-                let firstGrid = (lower + 4) / 5 * 5, lastGrid = upper / 5 * 5
-                let grid = Int((Double(candidate) / 5).rounded(.toNearestOrEven)) * 5
+                let cadence = FrameGrid.latentCadence
+                let firstGrid = (lower + cadence - 1) / cadence * cadence, lastGrid = upper / cadence * cadence
+                let grid = Int((Double(candidate) / Double(cadence)).rounded(.toNearestOrEven)) * cadence
                 if firstGrid <= lastGrid { candidate = min(lastGrid, max(firstGrid, grid)) }
             }
             starts.append(candidate)
@@ -162,13 +167,9 @@ extension ShotPlan {
         return starts + [last]
     }
 
-    private static func decodedFrame(_ latent: Int) -> Int {
-        latent / 5 * 17 + [0, 1, 5, 9, 13][latent % 5]
-    }
-
-    private static func latentCuts(for beats: [Int], latents: Int) -> [Int] {
+    static func latentCuts(for beats: [Int], latents: Int) -> [Int] {
         // H3 FRAME_PER_TOKEN is (1, 4, 4, 4, 4); nearest token boundary wins.
-        let decoded = (0 ... latents).map { latent in latent / 5 * 17 + [0, 1, 5, 9, 13][latent % 5] }
+        let decoded = (0 ... latents).map(FrameGrid.decodedFrame)
         var target = 0
         var cuts = [0]
         for beat in beats.dropLast() {

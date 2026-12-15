@@ -8,6 +8,23 @@ import Testing
 struct ComputeBillingTests {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
+    @Test func rentalSpendMatchesTheWorkerIncludingTheAccruedFloor() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("tests/fixtures/rental-spend.json")
+        let policy = try JSONDecoder().decode(RentalFixture.self, from: Data(contentsOf: url))
+        #expect(GPUWorkspace.maxWatchdogIdleMinutes == policy.maxIdleMinutes)
+        let workspace = makeIsolatedWorkspace(demoMode: false)
+        for row in policy.cases {
+            var record = podRecord()
+            record.hourlyRate = row.hourlyRate
+            record.accruedGPUCostUSD = row.floor
+            workspace.saved = record
+            workspace.pod = record.pod
+            #expect(workspace.estimatedPodCost(at: start.addingTimeInterval(row.elapsedSeconds)) == row.spent)
+        }
+    }
+
     private func podRecord() -> SavedPod {
         SavedPod(
             pod: RentedPod(
@@ -81,5 +98,13 @@ struct ComputeBillingTests {
         #expect(workspace.saved?.unconfirmedSpendReserve ?? 0 == 0)
         #expect(preferences.data(forKey: GPUWorkspace.activePodKey) == nil)
         #expect(preferences.data(forKey: GPUWorkspace.keptPodsKey) == nil)
+    }
+}
+
+private struct RentalFixture: Decodable {
+    let maxIdleMinutes: Int
+    let cases: [Example]
+    struct Example: Decodable {
+        let floor, elapsedSeconds, hourlyRate, spent: Double
     }
 }

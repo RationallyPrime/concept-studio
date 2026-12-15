@@ -198,6 +198,9 @@ def handler(
         workspace = root / "workspace"
         started = time.monotonic()
         warm = bool(_loaded_vaes)
+        # A stopped or failed build never reaches the final memory report.
+        if gpu := gpu_stats().get("gpu"):
+            yield {"stats": {"gpu": gpu}}
         try:
             stage_job(job.get("input"), run_dir)
             link_cached_vaes(workspace, cached_vae_files() if vae_files is None else vae_files)

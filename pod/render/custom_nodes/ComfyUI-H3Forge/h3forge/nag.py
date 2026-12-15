@@ -43,24 +43,12 @@ class NAGConfig:
     # One negative per prompt segment (None: that segment's windows run unguided). Empty means
     # negative_context guides every window.
     segments: tuple[torch.Tensor | None, ...] = ()
-    # Set by a caller that samples part of a longer list of prompts (one take of a run, say): the index of
-    # the segment its first window uses. Without it the segments must match the positive's one for one.
-    first_segment: int | None = None
 
     def segment_for(self, options) -> tuple[int, torch.Tensor | None]:
         """The negative for the window being denoised, with its index as a cache key."""
         if not self.segments:
             return 0, self.negative_context
         window = (options or {}).get(PROMPT_WINDOW_KEY)
-        first = self.first_segment
-        if first is not None:
-            index = first + (window[0] if window else 0)
-            if index >= len(self.segments) or (window and first + window[1] > len(self.segments)):
-                raise ValueError(
-                    f"{LOG} the NAG negative has {len(self.segments)} prompt segments, but this "
-                    f"sampling starts at segment {first + 1} and needs {window[1] if window else 1}"
-                )
-            return index, self.segments[index]
         if window is None or window[1] != len(self.segments):
             raise ValueError(
                 f"{LOG} the NAG negative has {len(self.segments)} prompt segments, so the context windows need "

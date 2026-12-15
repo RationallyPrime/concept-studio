@@ -4,7 +4,6 @@ nothing crosses them as a decoded frame. A one-beat take is a single unwindowed 
 plates, say) every window sees them, through H3Forge's Reference Pipe."""
 
 import importlib
-import inspect
 import itertools
 import math
 import re
@@ -71,6 +70,14 @@ def take_timing(overrides, frames_per_shot, draft=False):
     return align_frame_count(max(5, round(sum(seconds) * FPS))), seconds
 
 
+def segment_weights(seconds, frames):
+    """H3Forge uses ratios. Recover the app's integer frames so decimal seconds cannot break a tie."""
+    counts = [round(value * FPS) for value in seconds]
+    if sum(counts) == frames and [count / FPS for count in counts] == list(seconds):
+        return counts
+    return seconds
+
+
 def beat_window_settings(layouts):
     return {
         "window": max(hi - lo for layout in layouts for lo, hi in layout),
@@ -88,11 +95,11 @@ def plan_take(frames, seconds, settings):
     window. `seconds` are the beats' lengths; only their proportions matter to the prompt cuts."""
     context, prompt = forge_module("context"), forge_module("prompt")
     latent_t, count = video_latent_t(frames), len(seconds)
+    ranges, cuts = prompt.segment_ranges(latent_t, count, segment_weights(seconds, frames))
     if settings.get("window_per_beat"):
         timeline = forge_module("timeline")
         cap = min(settings["max_window_seconds"], timeline.TRAINED_MAX_SECONDS)
         cap_frames = timeline.frames_for_latents(timeline.cap_latents_for_seconds(cap))
-        ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
         beat_layouts = context.plan_beat_windows(
             [0, *(hi for _, hi in ranges)],
             minimum_overlap_frames(settings),
@@ -115,7 +122,6 @@ def plan_take(frames, seconds, settings):
             f"Each of the {count} windows would run {latent_seconds(window):.1f} s, past the "
             f"{settings['max_window_seconds']:g} s maximum. Add a beat or shorten the beats."
         )
-    ranges, cuts = prompt.segment_ranges(latent_t, count, [str(s) for s in seconds])
     plan = {
         "frames": frames,
         "latent_t": latent_t,
@@ -313,7 +319,7 @@ def reference_window_layouts(plan, seconds):
         ], True
     context, prompt = forge_module("context"), forge_module("prompt")
     total, window, overlap = (plan[key] for key in ("latent_t", "window", "overlap"))
-    ranges, _ = prompt.segment_ranges(total, len(seconds), [str(s) for s in seconds])
+    ranges, _ = prompt.segment_ranges(total, len(seconds), segment_weights(seconds, plan["frames"]))
     max_phase = context.max_stagger_phase(window, overlap) if plan["stagger"] else 0
     layouts = [
         [
@@ -342,7 +348,6 @@ def take_condition(
     frames,
     guides,
     options,
-    references=(),
     sections="",
     refpack=None,
     window_selection=None,
@@ -352,6 +357,7 @@ def take_condition(
     sections, the beats are Ref2VA texts: the sections lead each one and the images are prepared once for all.
     With a RefPack set (from MMH3 • References), the prompts are already compiled against it and its cached
     references are used as they are, with no VAE calls. A relay shot is a one-beat take."""
+    weights = segment_weights(seconds, frames)
     if refpack is not None:
         from .references import refpack_condition
 
@@ -359,7 +365,7 @@ def take_condition(
             text_encoder,
             refpack,
             prompts,
-            seconds,
+            weights,
             width,
             height,
             frames,
@@ -371,9 +377,8 @@ def take_condition(
             raise RuntimeError(
                 f"The take was planned for {frames} frames but H3 allocated {frame_count} latents."
             )
-    elif references or sections:
+    elif sections:
         texts = reference_prompts(prompts)
-        images = {f"ref_image_{n}": image for n, image in enumerate(references, 1)}
         if len(texts) == 1:
             positive, latent = MiniMaxH3ReferenceToVideo.execute(
                 text_encoder,
@@ -383,7 +388,7 @@ def take_condition(
                 frames,
                 ref_image_size="match",
                 vae=vae,
-                ref_images=images,
+                ref_images={},
             )
         else:
             forge = nodes.NODE_CLASS_MAPPINGS["H3ForgeReferencePipePrompt"]()
@@ -396,9 +401,8 @@ def take_condition(
                 ref_image_size="match",
                 vae=vae,
                 global_prompt=sections,
-                segment_durations=",".join(str(s) for s in seconds),
+                segment_durations=",".join(map(str, weights)),
                 delimiter="|",
-                **images,
             )
         frame_count = latent["samples"].tensors[0].shape[2]
         if frame_count != video_latent_t(frames):
@@ -414,7 +418,7 @@ def take_condition(
                     text_encoder.encode_from_tokens_scheduled(text_encoder.tokenize(text))
                     for text in prompts
                 ],
-                [str(s) for s in seconds],
+                weights,
             )
         latent, frame_count = _empty_av_latent(width, height, frames)
         if frame_count != frames:
@@ -483,17 +487,9 @@ def windowed(model, plan):
         segment_seams="blend",
         freenoise=plan["freenoise"],
         **({"beat_layouts": plan["beat_layouts"]} if "beat_layouts" in plan else {}),
-        **handoff(forge),
+        handoff="lead",
+        lead=0.5,
     )[0]
-
-
-def handoff(forge):
-    """One-way handoff for the overlaps, when the installed H3Forge has it: the earlier window alone writes
-    each shared latent and the next window reads that estimate at half noise, so the two never average into
-    a soft, shimmering dissolve. An older H3Forge blends as before."""
-    if "handoff" not in inspect.signature(forge.patch).parameters:
-        return {}
-    return {"handoff": "lead", "lead": 0.5}
 
 
 def guidance(model, negatives, options, needed=True):
@@ -504,19 +500,9 @@ def guidance(model, negatives, options, needed=True):
     off, the run goes ahead and the log says the negatives were not used. Encodes nothing, so it is cheap to call before any file is moved."""
     if not any((text or "").strip() for text in negatives):
         return None
-    forge = sys.modules.get(
-        getattr(nodes.NODE_CLASS_MAPPINGS.get("H3ForgeNAG"), "__module__", None)
-    )
-    supply = getattr(forge, "nag_with_negatives", None)
-    if forge is None or supply is None:
-        if not needed:
-            return None
-        raise ValueError(
-            "A shot has a negative prompt, which needs a ComfyUI-H3Forge with per-shot negatives "
-            "(2026-11-30 or later). Update it or clear the negatives."
-        )
     if model is None or options.get("validate_only"):
         return None
+    forge = forge_module("nodes")
     if forge.nag_settings(model) is None:
         # NAG switched off (on H3 Forge Guidance, say) is a choice, not a mistake: the run goes ahead and says so.
         if needed:
@@ -525,7 +511,7 @@ def guidance(model, negatives, options, needed=True):
                 "negative has no effect on this run. Turn NAG on in H3 Forge Guidance to use it."
             )
         return None
-    return supply
+    return forge.nag_with_negatives
 
 
 def guided(model, text_encoder, negatives, options, needed=True):

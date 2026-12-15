@@ -581,31 +581,6 @@
           ]
         },
         {
-          "label": "RefMod notes",
-          "section": "Prompt Writer",
-          "kind": "multiline",
-          "address": {
-            "node": "127",
-            "input": "refmods",
-            "widget": 14
-          },
-          "help": "Describe what each loaded RefMod depicts so the writer can name it consistently.",
-          "conditions": [
-            {
-              "field": "manualPrompts",
-              "values": [
-                "false"
-              ]
-            },
-            {
-              "field": "127.mode",
-              "values": [
-                "video shots"
-              ]
-            }
-          ]
-        },
-        {
           "label": "Reference separator",
           "section": "Prompt Writer",
           "kind": "text",
@@ -2138,25 +2113,6 @@
           ]
         },
         {
-          "label": "Strict Flex mode",
-          "section": "H3Forge Flex Attention",
-          "kind": "toggle",
-          "address": {
-            "node": "52",
-            "input": "strict",
-            "widget": 11
-          },
-          "help": "Require the selected Flex backend rather than allowing its fallback.",
-          "conditions": [
-            {
-              "field": "flexAttention",
-              "values": [
-                "true"
-              ]
-            }
-          ]
-        },
-        {
           "label": "FETA start fraction",
           "section": "H3Forge Flex Attention",
           "kind": "decimal",
@@ -2684,7 +2640,7 @@
             "node": "192",
             "input": "item_1"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
           ]
@@ -2697,7 +2653,7 @@
             "node": "192",
             "input": "item_2"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
           ]
@@ -2710,7 +2666,7 @@
             "node": "192",
             "input": "item_3"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
           ]
@@ -2723,7 +2679,7 @@
             "node": "192",
             "input": "item_4"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
           ]
@@ -2736,7 +2692,7 @@
             "node": "192",
             "input": "item_5"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
           ]
@@ -2749,66 +2705,9 @@
             "node": "192",
             "input": "item_6"
           },
-          "help": "A built RefPack set or a RefMod from the ComfyUI server. Name a RefPack set by its alias in the shot prompts; describe a RefMod in words.",
+          "help": "Choose a RefPack from the server and use its alias in the shot prompts.",
           "options": [
             "(none)"
-          ]
-        },
-        {
-          "label": "RefMod strength",
-          "section": "References (the cast)",
-          "kind": "decimal",
-          "address": {
-            "node": "192",
-            "input": "refmod_strength"
-          },
-          "help": "Strength of every RefMod. One copy at full strength tested best.",
-          "minimum": 0,
-          "maximum": 1,
-          "step": 0.01
-        },
-        {
-          "label": "RefMod copies",
-          "section": "References (the cast)",
-          "kind": "integer",
-          "address": {
-            "node": "192",
-            "input": "refmod_copies"
-          },
-          "help": "Copies of each RefMod. Each copy costs its full tokens in every block.",
-          "minimum": 1,
-          "maximum": 10,
-          "step": 1
-        },
-        {
-          "label": "RefMod retention",
-          "section": "References (the cast)",
-          "kind": "decimal",
-          "address": {
-            "node": "192",
-            "input": "refmod_retention"
-          },
-          "help": "Bridge retention for every RefMod. 1.0 keeps it fully and tested best.",
-          "minimum": 0,
-          "maximum": 1,
-          "step": 0.01
-        },
-        {
-          "label": "RefMods per beat",
-          "section": "References (the cast)",
-          "kind": "multiline",
-          "address": {
-            "node": "192",
-            "input": "refmods_per_beat"
-          },
-          "help": "One take only: which RefMods each beat sees, separated by |. Empty uses all of them in every beat.",
-          "conditions": [
-            {
-              "field": "27.continuity",
-              "values": [
-                "one take"
-              ]
-            }
           ]
         },
         {
@@ -2819,7 +2718,7 @@
             "node": "192",
             "input": "labels"
           },
-          "help": "What each RefMod and picture shows, one per line, such as Picture 1: the young woman. The prompt writer reads them."
+          "help": "What each picture shows, one per line, such as Picture 1: the young woman. The prompt writer reads them."
         },
         {
           "label": "Use start frame",

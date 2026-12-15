@@ -12,12 +12,12 @@ struct PairedReferenceDatasetTests {
         let customer = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "customer", name: "Customer", role: .character,
             description: "A tall man with short grey hair and broad shoulders.",
-            visualEntries: views, visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualEntries: views, visualTokensRefPack: 289
         )
         let suit = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "suit", name: "Suit", role: .outfit,
             description: "A navy two-piece suit with peak lapels.",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].referenceAssetSlug = "customer"

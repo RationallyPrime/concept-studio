@@ -125,13 +125,13 @@ def test_a_pack_of_float_pixels_streams_back_a_fraction_of_its_size() -> None:
     ],
 )
 def test_a_job_is_refused_when_its_files_and_manifest_disagree(files, names, message) -> None:
-    assert message in run(job(files, names), build=fake_build({}), vae_files={})[0]["error"]
+    assert message in run(job(files, names), build=fake_build({}), vae_files={})[-1]["error"]
 
 
 def test_bad_base64_is_refused() -> None:
     bad = job({"s0001.png": b"x"})
     bad["input"]["files"]["s0001.png"] = "not base64!"
-    assert "not valid base64" in run(bad, build=fake_build({}), vae_files={})[0]["error"]
+    assert "not valid base64" in run(bad, build=fake_build({}), vae_files={})[-1]["error"]
 
 
 def test_a_warm_worker_loads_each_vae_once(tmp_path: Path) -> None:
@@ -198,3 +198,10 @@ def test_main_preserves_check_and_serverless_start(
         {"handler": worker.handler, "return_aggregate_stream": False},
         {"handler": worker.handler, "return_aggregate_stream": False},
     ]
+
+
+def test_worker_identifies_billed_device_before_a_refusal(monkeypatch) -> None:
+    monkeypatch.setattr(worker, "gpu_stats", lambda: {"gpu": "fixture"})
+    items = run(job({}), build=fake_build({}), vae_files={})
+    assert items[0] == {"stats": {"gpu": "fixture"}}
+    assert "error" in items[-1]

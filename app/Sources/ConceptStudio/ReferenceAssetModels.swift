@@ -61,7 +61,7 @@ extension ReferenceAssetRole {
         }
     }
 
-    var refModConceptType: String {
+    var conceptType: String {
         switch self {
         case .character, .subject: "identity"
         case .outfit: "clothing"
@@ -92,10 +92,6 @@ enum RefPackVideoFramePolicy: String, Codable, CaseIterable, Identifiable, Senda
         case .trimTail: "Trim tail to 17k+5"
         }
     }
-}
-
-enum RefModBudgetPolicy: String, Codable, CaseIterable, Sendable {
-    case error, truncate
 }
 
 enum ReferenceAssetSlug {
@@ -200,8 +196,12 @@ struct ConceptReferenceConfig: Equatable, Sendable {
         }
     }
 
-    var requestedFormats: [String] {
-        ["refpack"]
+    static func validateDescription(_ text: String) throws {
+        // Python len counts Unicode code points, including combining marks.
+        let limit = H3ReferenceBudget.shared.maxDescriptionCharacters
+        guard !text.contains("\0"), text.unicodeScalars.count <= limit else {
+            throw StudioError.message("Use a RefPack description of up to \(limit) characters without nulls.")
+        }
     }
 
     func voiceClipURL(in projectDirectory: URL) -> URL? {
@@ -237,29 +237,6 @@ struct BuiltReferenceAsset: Codable, Equatable, Identifiable, Sendable {
     let relativeDirectory: String
     let receipt: ReferenceAssetReceipt
     let createdAt: Date
-
-    var audioRefPackArtifact: ReferenceAssetArtifact? {
-        receipt.artifacts.first { $0.kind == ReferenceAssetArtifact.kindRefPackAudio }
-    }
-
-    private var tokens: BuiltReferenceTokens {
-        let visual = receipt.artifacts.first { $0.kind == ReferenceAssetArtifact.kindRefPackVisual }
-        let mod = receipt.artifacts.first { $0.kind == ReferenceAssetArtifact.kindRefMod }
-        return BuiltReferenceTokens(
-            packVisual: visual?.tokens, packAudio: audioRefPackArtifact?.tokens, mod: mod?.tokens,
-            modIncludesAudio: mod?.entryKinds.contains(.audio) == true || receipt.role == .audio,
-            legacyPackVisual: receipt.visualTokensRefpack, legacyModVisual: receipt.visualTokensRefmod,
-            legacyAudio: receipt.audioTokens
-        )
-    }
-
-    var totalRefPackTokens: Int {
-        receipt.artifacts.isEmpty ? receipt.visualTokensRefpack + receipt.audioTokens : tokens.refPack
-    }
-
-    var totalRefModTokens: Int {
-        receipt.artifacts.isEmpty ? receipt.visualTokensRefmod + receipt.audioTokens : tokens.refMod
-    }
 
     func directoryURL(in projectDirectory: URL) -> URL? {
         ReferenceAssetPaths.confinedURL(relativePath: relativeDirectory, in: projectDirectory)

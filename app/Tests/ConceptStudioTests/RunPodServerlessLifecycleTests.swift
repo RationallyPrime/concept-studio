@@ -12,6 +12,11 @@ actor ServerlessLifecycleWire: HTTPTransport {
     }
 
     private(set) var runRequests = 0
+    var loseReply = false
+    func loseNextReply() {
+        loseReply = true
+    }
+
     private(set) var cancelRequests = 0
     private(set) var streamRequests = 0
     private(set) var statusRequests = 0
@@ -37,6 +42,12 @@ actor ServerlessLifecycleWire: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
+        if path.hasSuffix("/catalog/gpus") {
+            let body = #"""
+            {"gpus":[{"id":"other","price":{"serverless":4}},{"id":"fixture","price":{"serverless":1.34}}]}
+            """#
+            return HTTPResponse(status: 200, body: Data(body.utf8))
+        }
         if statusReply.state == "MISSING" { return HTTPResponse(status: 404, body: Data()) }
         if method == "POST", path.hasSuffix("/templates") {
             return HTTPResponse(status: 200, body: Data(#"{"id":"fixture-template"}"#.utf8))
@@ -46,6 +57,7 @@ actor ServerlessLifecycleWire: HTTPTransport {
         }
         if method == "POST", path.hasSuffix("/run") {
             runRequests += 1
+            if loseReply { throw URLError(.timedOut) }
             return HTTPResponse(status: 200, body: Data(#"{"id":"rp-reconnect-1"}"#.utf8))
         }
         if method == "POST", path.contains("/cancel/") {
@@ -550,8 +562,9 @@ extension RunPodServerlessTests {
         session.gpu.provider = provider
         session.perform("Encoding") {
             defer { entered.continuation.finish() }
+            var build = ComputeJob(kind: .referenceBuild, origin: FileManager.default.temporaryDirectory)
             _ = try await session.gpu.runServerlessReferenceBuild(
-                [:], fileCount: 1, image: "worker-fixture", runpod: provider, progress: { _ in }
+                [:], fileCount: 1, image: "worker-fixture", runpod: provider, build: &build, progress: { _ in }
             )
         }
         var signal = entered.stream.makeAsyncIterator()

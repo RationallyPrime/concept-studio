@@ -216,7 +216,7 @@ extension LTXClipTests {
         let list = try await SceneExport.write(
             cut, mode: .fcpxml, codec: .proRes, gainDB: 0, allowGaps: false, to: root
         )
-        #expect(try XMLDocument(contentsOf: list).nodes(forXPath: "//spine/asset-clip").count == 2)
+        #expect(try editListXML(in: list).nodes(forXPath: "//spine/asset-clip").count == 2)
         await #expect(throws: StudioError.self) {
             try await reopened.freezeRepair(
                 parentID: second.id, sceneID: scene.id, shotID: ltx.id,

@@ -8,6 +8,7 @@ struct TakeRefinementTests {
     private struct Fixture {
         let project: ProductionProject
         let sceneID: String
+        let generation: JSONObject
         var parent: TakeRecord
 
         func freeze() throws -> TakeRecord {
@@ -20,7 +21,7 @@ struct TakeRefinementTests {
         }
     }
 
-    private func fixture(_ root: URL, withCast: Bool) async throws -> Fixture {
+    private func fixture(_ root: URL, withCast: Bool, retainLatent: Bool = false) async throws -> Fixture {
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Ferry")
         let shot = scene.shots[0]
@@ -68,7 +69,13 @@ struct TakeRefinementTests {
             ),
             inputs: []
         )
-        if withCast { try addCast(to: &take, root: root) }
+        let files = withCast ? try addCast(to: &take, root: root) : [:]
+        take.execution.retainLatent = retainLatent
+        let generation = try take.prepareHubTake(files: files, directory: root)
+        // Refinement must still work after the original guide files are gone.
+        for guide in take.inputs where guide.role == "startFrame" || guide.role == "endFrame" {
+            try FileManager.default.removeItem(at: root.appendingPathComponent(guide.retainedPath))
+        }
         take.execution.modelRevisions = try [H3VideoVariant.repo: take.serverlessVariant.revision]
         take.execution.state = .done
         let folder = try project.takeFolder(sceneID: scene.id, shotID: shot.id, id: id)
@@ -88,10 +95,10 @@ struct TakeRefinementTests {
         }
         take.outputs = try await [output(movie, .playable, media: TakeMedia.measure(movie)), output(latent, .latent)]
         try project.saveTake(take, sceneID: scene.id)
-        return Fixture(project: project, sceneID: scene.id, parent: take)
+        return Fixture(project: project, sceneID: scene.id, generation: generation, parent: take)
     }
 
-    private func addCast(to take: inout TakeRecord, root: URL) throws {
+    private func addCast(to take: inout TakeRecord, root: URL) throws -> [String: RenderHubFile] {
         let adapter = String(repeating: "a", count: 64)
         let pack = String(repeating: "b", count: 64)
         let bundle = String(repeating: "c", count: 64)
@@ -113,17 +120,17 @@ struct TakeRefinementTests {
                 bundleLayout: .init(header: Data([9]), parts: ["one": .init(digest: pack, key: "shore")])
             ),
         ]
-        let files = Dictionary(uniqueKeysWithValues: [adapter, pack].map {
+        for (role, node) in [("startFrame", "88"), ("endFrame", "90")] {
+            let file = root.appendingPathComponent(role + ".png")
+            try Data(role.utf8).write(to: file)
+            try take.inputs.append(.init(
+                role: role, slot: role, socket: .init(node: node, input: "image"),
+                digest: RunArtifacts.sha256(of: file), retainedPath: file.lastPathComponent
+            ))
+        }
+        return Dictionary(uniqueKeysWithValues: [adapter, pack].map {
             ($0, RenderHubFile(url: "https://example.invalid/" + $0, sha256: $0, bytes: 42))
         })
-        _ = try take.prepareHubTake(files: files, directory: root)
-        take.inputs.append(.init(
-            role: "startFrame",
-            slot: "Key",
-            socket: .init(node: "88", input: "image"),
-            digest: "guide",
-            retainedPath: "absent.png"
-        ))
     }
 
     @Test(arguments: [false, true])
@@ -144,7 +151,8 @@ struct TakeRefinementTests {
         #expect(child.request.reviewedPrompt == f.parent.request.reviewedPrompt)
         #expect(child.execution.hubFiles == f.parent.execution.hubFiles)
         #expect(child.execution.modelRevisions == f.parent.execution.modelRevisions)
-        #expect(child.inputs.dropLast() == f.parent.inputs.filter { $0.role != "startFrame" }[...])
+        let retained = f.parent.inputs.filter { $0.role == "adapter" || $0.role == "refpack" }
+        #expect(child.inputs.dropLast() == retained[...])
         let latent = try #require(child.inputs.last)
         #expect(latent.socket == .init(node: "15", input: "run_name") && latent.role == "latent")
         #expect(latent.digest == f.parent.outputs[1].digest && latent.retainedPath == f.parent.outputs[1].relativePath)
@@ -184,7 +192,7 @@ struct TakeRefinementTests {
     func stagingReusesOriginalPinsAndOnlyTransfersTheLatent(withCast: Bool) async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
-        let f = try await fixture(root, withCast: withCast)
+        let f = try await fixture(root, withCast: withCast, retainLatent: true)
         try await f.choose()
         var child = try f.freeze()
         let plan = try await ServerlessPost(take: child, project: f.project) {
@@ -212,6 +220,7 @@ struct TakeRefinementTests {
         }
         let original = child.request.graph
         let payload = try child.prepareHubPost(plan, pins: pins)
+        try checkWorkerRequests(generation: f.generation, refinement: payload)
         #expect(payload["parent_sha256"] == .string(f.parent.outputs[0].digest))
         #expect(payload["retain_latent"] == nil)
         let assets = try #require(payload["assets"]?.objectValue)
@@ -234,6 +243,36 @@ struct TakeRefinementTests {
         #expect(child.accepts(result(2, 1)))
         #expect(!child.accepts(result(1, 1)))
         #expect(!child.accepts(result(2, 0)))
+    }
+
+    private func checkWorkerRequests(generation: JSONObject, refinement: JSONObject) throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let paths = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":") ?? []
+        let candidates = paths.map { URL(fileURLWithPath: String($0)).appendingPathComponent("python3") }
+        let python = Process()
+        python.executableURL = try #require(candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) })
+        python.currentDirectoryURL = repo.appendingPathComponent("pod/scripts")
+        python.arguments = [
+            "-B", "-c", """
+            import json, sys
+            from pathlib import Path
+            from render_serverless import check_graph, inputs_for, latent_source
+            template = json.loads(Path(sys.argv[1]).read_bytes())
+            generation, refinement = map(json.loads, sys.argv[2:])
+            assert generation["retain_latent"]
+            for job in (generation, refinement):
+                check_graph(job["graph"], template)
+                assert inputs_for(job["graph"]).keys() == job["assets"].keys()
+            movie = refinement["parent_sha256"]
+            assert latent_source(generation["graph"], movie) == latent_source(refinement["graph"], movie)
+            """,
+            repo.appendingPathComponent("app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json").path,
+            JSONValue.object(generation).pythonDumps(), JSONValue.object(refinement).pythonDumps(),
+        ]
+        try python.run()
+        python.waitUntilExit()
+        #expect(python.terminationStatus == 0)
     }
 
     @Test func retentionIsExplicitAndDoesNotChangeTheGenerationGraph() async throws {
@@ -286,6 +325,38 @@ struct TakeRefinementTests {
             try altered.write(to: file)
             #expect(throws: StudioError.self) { try f.freeze() }
             try original.write(to: file)
+        }
+    }
+}
+
+extension CockpitComfyClientTests {
+    @Test func h3ImageEditChecksThePodCatalogForBatchAndSourceNodes() async throws {
+        let graph = try H3ImageGraph.make(
+            prompt: "Light the pier.", width: 768, height: 448, seeds: [1, 2, 3, 4],
+            source: .edit("pier.png"), prefix: "pier"
+        )
+        let inventory = """
+        {
+          "CLIPLoader":{"input":{"required":{"clip_name":[["\(H3ImageGraph.encoder)"]]}}},
+          "VAELoader":{"input":{"required":{"vae_name":[["\(H3ImageGraph.decoder)"]]}}},
+          "UNETLoader":{"input":{"required":{"unet_name":[["\(H3ImageGraph.checkpoint)"]]}}},
+          "MiniMaxH3ImageConditioning":{"input":{}}, "LoadImage":{"input":{}}, "BatchImagesNode":{"input":{}},
+          "ConditioningZeroOut":{"input":{}}, "KSampler":{"input":{}},
+          "VAEDecode":{"input":{}}, "SaveImage":{"input":{}}
+        }
+        """
+        let session = CockpitComfyTestProtocol.session(replies: [
+            .init(inventory), .init("[]"),
+            .init(inventory.replacingOccurrences(of: "BatchImagesNode", with: "Other")), .init("[]"),
+            .init(inventory.replacingOccurrences(of: "LoadImage", with: "Other")), .init("[]"),
+        ])
+        defer { session.invalidateAndCancel() }
+        let client = try CockpitComfyClient(baseURL: #require(URL(string: "https://gpu.invalid")), session: session)
+        try await H3ImageGraph.check(graph, on: client)
+        for missing in ["BatchImagesNode", "LoadImage"] {
+            await #expect { try await H3ImageGraph.check(graph, on: client) } throws: { error in
+                error.localizedDescription.contains(missing)
+            }
         }
     }
 }

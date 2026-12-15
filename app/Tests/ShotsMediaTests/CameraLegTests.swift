@@ -24,7 +24,7 @@ struct CameraLegTests {
         let legs = try cameraLegs(frames: 39, marks: marks)
         #expect(legs.map(\.move) == [.static, .push, .static], "\(legs)")
         let snap = try #require(legs.dropFirst().first)
-        #expect(snap.toFrame - snap.fromFrame < CameraLegs.minimumHoldFrames && snap.speed == .fast)
+        #expect(snap.toFrame - snap.fromFrame < Threshold.minimumHoldFrames && snap.speed == .fast)
     }
 
     /// Following a walker 6 m back, the camera snaps 2 m closer in two frames and follows on. Around a travelling
