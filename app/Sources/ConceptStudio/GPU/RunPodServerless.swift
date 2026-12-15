@@ -262,8 +262,18 @@ struct RunPodServerless {
         return id
     }
 
-    func status(of job: String, on endpoint: Endpoint) async throws -> Job {
-        let reply = try await call(invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"))
+    func status(of job: String, on endpoint: Endpoint, expiry: Date? = nil) async throws -> Job {
+        let reply = try await call(
+            invoke.appendingPathComponent("\(endpoint.endpointID)/status/\(job)"),
+            accepting: expiry.map { $0 <= Date() } == true ? [404] : []
+        )
+        if reply.status == 404 {
+            return Job(
+                state: .failed,
+                output: nil,
+                error: "The job expired and RunPod no longer has it. Charges may apply."
+            )
+        }
         let root = try JSONValue(parsing: reply.body).objectValue
         let state = try JobState(response: root)
         let error = root?["error"]?.stringValue ?? root?["output"]?.objectValue?["error"]?.stringValue
@@ -284,11 +294,12 @@ struct RunPodServerless {
         return (state, items)
     }
 
-    func cancel(_ job: String, on endpoint: Endpoint) async throws {
-        _ = try await call(
+    /// A missing job is not confirmation. Consult its status against the original submission expiry.
+    @discardableResult func cancel(_ job: String, on endpoint: Endpoint) async throws -> Bool {
+        try await call(
             invoke.appendingPathComponent("\(endpoint.endpointID)/cancel/\(job)"),
-            method: "POST"
-        )
+            method: "POST", accepting: [404]
+        ).status != 404
     }
 
     // MARK: Transport

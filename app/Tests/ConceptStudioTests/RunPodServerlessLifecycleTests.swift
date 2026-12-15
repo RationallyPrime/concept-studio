@@ -48,6 +48,7 @@ actor ServerlessLifecycleWire: HTTPTransport {
             """#
             return HTTPResponse(status: 200, body: Data(body.utf8))
         }
+        if statusReply.state == "MISSING" { return HTTPResponse(status: 404, body: Data()) }
         if method == "POST", path.hasSuffix("/templates") {
             return HTTPResponse(status: 200, body: Data(#"{"id":"fixture-template"}"#.utf8))
         }
@@ -96,7 +97,7 @@ actor ServerlessLifecycleWire: HTTPTransport {
 }
 
 extension RunPodServerlessTests {
-    private struct ServerlessTakeFixture {
+    struct ServerlessTakeFixture {
         let root: URL
         let preferences: IsolatedDefaults
         let session: StudioSession
@@ -113,7 +114,7 @@ extension RunPodServerlessTests {
         }
     }
 
-    private func makeServerlessTakeFixture(
+    func makeServerlessTakeFixture(
         wire: ServerlessLifecycleWire, jobID: String = "rp-job-1"
     ) async throws -> ServerlessTakeFixture {
         let root = temporaryTestDirectory("c2-serverless-lifecycle")
@@ -314,6 +315,15 @@ extension RunPodServerlessTests {
         for expired in [false, true] {
             row.serverlessExpiry = Date().addingTimeInterval(expired ? -60 : 60)
             jobs.restore([row])
+            if !expired {
+                let work = f.session.runningWork(for: .quit)
+                #expect(work.offerKeepRunning && work.serverlessNotice?.contains("No job ID") == true)
+                let kept = try #require(f.session.compute.savedRendersForClose)
+                #expect(await f.session.carryOut(.keepRunning))
+                f.session.windowQuitApproval = .init(keptH3: nil, keptRenders: kept, automatic: true)
+                #expect(f.session.consumeAutomaticWindowQuit())
+                #expect(jobs.records.first == row)
+            }
             f.session.checkComputeJob(row)
             await f.session.task?.value
             let saved = try f.project.take(sceneID: f.sceneID, shotID: f.shotID, id: take.id)
@@ -526,7 +536,7 @@ extension RunPodServerlessTests {
         }
         var signal = entered.stream.makeAsyncIterator()
         try #require(await signal.next() != nil)
-        let kept = try #require(f.session.compute.reconnectableRenders)
+        let kept = try #require(f.session.compute.savedRendersForClose)
         #expect(await f.session.carryOut(.keepRunning))
         f.session.windowQuitApproval = StudioWindowQuitApproval(keptH3: nil, automatic: true)
         #expect(!f.session.consumeAutomaticWindowQuit())
