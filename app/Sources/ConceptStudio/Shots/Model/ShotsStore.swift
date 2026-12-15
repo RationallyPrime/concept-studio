@@ -59,6 +59,10 @@ final class ShotsStore {
         let restorePlan: RestorePlan?
     }
 
+    /// Drops any route an assignment edit kept for recovery once this document has decided it.
+    @ObservationIgnored var settlePlans: ((ShotsDocument) throws -> Void)?
+    /// True on opening too, because the last session may have stopped straight after an assignment edit.
+    @ObservationIgnored private var plansNeedSettling = true
     private var undoDocuments: [HistoryEntry] = []
     private var redoDocuments: [HistoryEntry] = []
     @ObservationIgnored private var lastEdit: (key: ShotsCoalescingKey, time: ContinuousClock.Instant)?
@@ -185,6 +189,7 @@ final class ShotsStore {
                 }
             }
         }
+        try settleAssignments(reopening: restorePlan != nil)
         try beforeCommit()
         if restorePlan != nil { try saveAssignment(candidate) }
         let now = ContinuousClock.now
@@ -202,6 +207,16 @@ final class ShotsStore {
         preview = []
         reconcileSelection()
         if restorePlan == nil { scheduleSave() }
+    }
+
+    /// A kept route belongs to the last assignment edit alone. Left in place, it would come back when a later
+    /// edit, undo or redo lists the same asset again. `reopening` says that this edit is about to keep another one.
+    private func settleAssignments(reopening: Bool) throws {
+        if plansNeedSettling, let settlePlans {
+            try flush()
+            try settlePlans(document)
+        }
+        plansNeedSettling = reopening
     }
 
     /// Commit the shot before advancing history or changing the displayed document.
@@ -249,14 +264,15 @@ final class ShotsStore {
     private func restoreHistory(undo: Bool) {
         guard !isReadOnly, let entry = undo ? undoDocuments.last : redoDocuments.last else { return }
         // Leave both documents and the history position intact if the companion edit cannot be saved.
-        if let restore = entry.restorePlan {
-            do {
+        do {
+            try settleAssignments(reopening: entry.restorePlan != nil)
+            if let restore = entry.restorePlan {
                 try restore(document, undo)
                 try saveAssignment(entry.document)
-            } catch {
-                onError?(error.localizedDescription)
-                return
             }
+        } catch {
+            onError?(error.localizedDescription)
+            return
         }
         let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan)
         if undo {
