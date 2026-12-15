@@ -1494,9 +1494,9 @@ def _minimax_h3_trainer_config(
                 rules["read_initialization"](run_dir, cfg.initialization.model_dump(), cfg.rank)
             finally:
                 release_stage(paths, cfg.initialization.name)
-    helper = paths.scripts / "launch_aitoolkit.py"
+    helper = paths.scripts / "launch_common.py"
     if not helper.is_file():
-        helper = Path(__file__).resolve().parents[3] / "scripts/launch_aitoolkit.py"
+        helper = Path(__file__).resolve().parents[3] / "scripts/launch_common.py"
     merge = runpy.run_path(str(helper))["deep_merge"]
     videos = any(
         p.suffix.lower() in {".mp4", ".mov", ".m4v"} for p in Path(cfg.dataset.path).rglob("*")

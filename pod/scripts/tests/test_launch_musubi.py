@@ -11,6 +11,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -19,6 +22,7 @@ from typing import Any
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
+MUSUBI_DOCKERFILE = SCRIPTS.parent / "images" / "Dockerfile.musubi"
 RUN_ID = "nora7-k2-001"
 KREA = "krea/Krea-2-Raw"
 
@@ -96,7 +100,9 @@ def flags(argv: list[str]) -> dict[str, str | bool]:
 
 def plan(workspace: Path, **overrides: Any) -> tuple[Path, dict[str, Any], list[str]]:
     path = write_run_json(workspace, run_config(workspace, **overrides))
-    run_dir, cfg = musubi.load_run(path, restore_missing_dataset=False)
+    run_dir, cfg = musubi.common.load_run(
+        path, script_name=musubi.SCRIPT_NAME, restore_missing_dataset=False
+    )
     row = musubi.check_musubi_run(cfg)
     return run_dir, cfg, musubi.trainer_argv(run_dir, cfg, row)
 
@@ -245,7 +251,7 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
         def close(self) -> None: ...
 
     monkeypatch.setattr(musubi, "download_weights", lambda *_: None)
-    monkeypatch.setattr(musubi, "open_writer", lambda _: Writer())
+    monkeypatch.setattr(musubi.common, "open_writer", lambda _logdir, *, script_name: Writer())
     monkeypatch.setattr(
         musubi, "cache_argv", lambda *_: [[sys.executable, "-c", "print('cached')"]]
     )
@@ -268,7 +274,7 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
         yield
         assert checkpoint.is_file()
 
-    monkeypatch.setattr(musubi, "checkpoint_uploads", track)
+    monkeypatch.setattr(musubi.common, "checkpoint_uploads", track)
     monkeypatch.setattr(musubi, "trainer_argv", lambda *_: [sys.executable, "-c", trainer])
     monkeypatch.setattr(sys, "stdout", io.StringIO())
     path = write_run_json(workspace, run_config(workspace, hub={"repo_id": "demo/model"}))
@@ -281,3 +287,34 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
     ]
     assert (output / "samples" / f"{RUN_ID}_000100_00.png").is_file()
     assert writer_scalars == [("scraped/loss", 0.25, 100)]
+
+
+def test_musubi_image_build_check_runs_the_wrapper(tmp_path: Path) -> None:
+    """The build-time check in Dockerfile.musubi imports launch_musubi.py and fails on missing files."""
+    text = MUSUBI_DOCKERFILE.read_text(encoding="utf-8")
+    match = re.search(r"/opt/venvs/agent/bin/python -I -c \"(.+?)\"\n", text)
+    assert match is not None, (
+        "Dockerfile.musubi must verify the wrapper's entrypoints at build time"
+    )
+    program = match.group(1).replace(
+        "/opt/pod/scripts/launch_musubi.py", str(SCRIPTS / "launch_musubi.py")
+    )
+    assert "_TABLE" in program and "musubi_script" in program
+    root = tmp_path / "musubi-tuner"
+    pkg = root / "src" / "musubi_tuner"
+    pkg.mkdir(parents=True)
+    env = {**os.environ, "MUSUBI_TUNER_DIR": str(root)}
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-I", "-c", program], env=env, capture_output=True, text=True
+        )
+
+    missing = run()
+    assert missing.returncode != 0
+    assert "krea2_train_network.py" in missing.stderr
+    for task in ("cache_latents", "cache_text_encoder_outputs", "train_network"):
+        (pkg / f"krea2_{task}.py").write_text("", encoding="utf-8")
+    present = run()
+    assert present.returncode == 0, present.stderr
+    assert str(pkg / "krea2_train_network.py") in present.stdout
