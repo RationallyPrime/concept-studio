@@ -90,10 +90,10 @@ struct ViewportBlockedActorHandleTests {
         #expect(ViewportHandles.endDrag(&drag, in: store, camera: camera, size: size))
         #expect(store.preview.isEmpty)
 
-        // The drawn body ends where the pointer put it.
-        let release = try #require(path.last)
-        #expect(try distance(body(man, in: store).position, release) < 0.005)
-        // One undo step, back to the document before the drag.
+        #expect(try distance(body(man, in: store).position, #require(path.last)) < 0.005)
+        let original = try marks(of: man, in: before)
+        #expect(try marks(of: man, in: store.document).map(\.gait) == original.map(\.gait))
+
         let after = store.document
         store.undo()
         #expect(store.document == before)
