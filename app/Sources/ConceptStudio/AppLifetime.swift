@@ -188,6 +188,7 @@ struct H3CloseIdentity: Equatable {
 struct StudioWindowQuitApproval {
     let keptH3: H3CloseIdentity?
     var keptTrainingPodID: String?
+    var keptRenders: [UUID: String] = [:]
     var automatic = false
 }
 
@@ -241,9 +242,7 @@ extension StudioSession {
             spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
         )
         if !demoMode, compute.hasServerlessWork {
-            let canReconnect = !compute.buildingServerless && compute.jobs.records.contains {
-                $0.isServerlessRender && $0.state.occupiesGPU && $0.remoteID != nil && $0.stopRequested != true
-            }
+            let canReconnect = reconnectableRenders?.isEmpty == false
             work.offerKeepRunning = canReconnect && purpose != .closeProject && !work.hasRunningPod
             if compute.buildingServerless {
                 work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
@@ -332,11 +331,23 @@ extension StudioSession {
         )
     }
 
+    /// Nil if even one active job would be lost on quit.
+    var reconnectableRenders: [UUID: String]? {
+        guard !compute.buildingServerless, compute.unconfirmedBuildStop == nil else { return nil }
+        var ids: [UUID: String] = [:]
+        for row in compute.jobs.records where row.isServerlessRender && row.state.occupiesGPU {
+            guard row.canRequestHubStop, let id = row.remoteID else { return nil }
+            ids[row.id] = id
+        }
+        return ids
+    }
+
     func consumeAutomaticWindowQuit() -> Bool {
         let approval = windowQuitApproval
         windowQuitApproval = nil
-        guard !compute.isStarting, !compute.hasRecoveryWork, !compute.hasServerlessWork, let approval,
-              approval.automatic else { return false }
+        guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic,
+              let current = reconnectableRenders,
+              current.allSatisfy({ approval.keptRenders[$0.key] == $0.value }) else { return false }
         return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
             && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
     }
@@ -578,8 +589,11 @@ struct WindowCloseGuard: NSViewRepresentable {
                 guard let decision = await session.decideClose(.closeWindow, onKeepingH3: { keptH3 = $0 })
                 else { return }
                 let keptTrainingPodID = decision == .keepRunning ? session.gpu.pod?.id : nil
-                guard await session.carryOut(decision) else { return }
-                closeApproval = StudioWindowQuitApproval(keptH3: keptH3, keptTrainingPodID: keptTrainingPodID)
+                let kept = decision == .keepRunning ? session.reconnectableRenders : [:]
+                guard let kept, await session.carryOut(decision) else { return }
+                closeApproval = StudioWindowQuitApproval(
+                    keptH3: keptH3, keptTrainingPodID: keptTrainingPodID, keptRenders: kept
+                )
                 allowed = true
                 sender.performClose(nil)
             }
