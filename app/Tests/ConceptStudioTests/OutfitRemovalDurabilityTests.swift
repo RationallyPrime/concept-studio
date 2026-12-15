@@ -65,6 +65,15 @@ struct OutfitRemovalDurabilityTests {
         /// and the put-back of the plan fails too. Blocking earlier would stop the step before it writes anything.
         /// Returns the shots.json bytes to put back.
         @MainActor func failBothWritesWhenDocumentChanges() throws -> Data {
+            try failWritesWhenDocumentChanges(lockPlan: true)
+        }
+
+        /// The same moment, with plan.json left writable: the shots write fails and the plan can be put back.
+        @MainActor func failShotsWriteWhenDocumentChanges() throws -> Data {
+            try failWritesWhenDocumentChanges(lockPlan: false)
+        }
+
+        @MainActor private func failWritesWhenDocumentChanges(lockPlan: Bool) throws -> Data {
             let bytes = try Data(contentsOf: shotsURL)
             let shots = shotsURL
             let folder = planFolder.path
@@ -75,7 +84,7 @@ struct OutfitRemovalDurabilityTests {
                 try? files.removeItem(at: shots)
                 try? files.createDirectory(at: shots, withIntermediateDirectories: false)
                 try? Data("x".utf8).write(to: shots.appendingPathComponent("blocker"))
-                try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+                if lockPlan { try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder) }
             }
             return bytes
         }
@@ -192,7 +201,7 @@ struct OutfitRemovalDurabilityTests {
         let documentBefore = setup.store.document
         var errors: [String] = []
         setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.blockShotsWrite()
+        let shotsBefore = try setup.failShotsWriteWhenDocumentChanges()
         setup.store.undo()
         #expect(errors.count == 1)
         #expect(setup.store.document == documentBefore && setup.store.canUndo && !setup.store.canRedo)
@@ -216,7 +225,7 @@ struct OutfitRemovalDurabilityTests {
         let documentBefore = setup.store.document
         var errors: [String] = []
         setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.blockShotsWrite()
+        let shotsBefore = try setup.failShotsWriteWhenDocumentChanges()
         setup.store.redo()
         #expect(errors.count == 1)
         #expect(setup.store.document == documentBefore && !setup.store.canUndo && setup.store.canRedo)

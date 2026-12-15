@@ -325,7 +325,7 @@ extension ProductionProject {
         try AtomicFile.write(JSONEncoder().encode(plan), to: url)
     }
 
-    private func planURL(sceneID: String, shotID: String) throws -> URL {
+    func planURL(sceneID: String, shotID: String) throws -> URL {
         guard !sceneID.contains("/"), !shotID.contains("/"),
               let url = ReferenceAssetCatalog.safeRelativeURL(
                   "scenes/\(sceneID)/shots/\(shotID)/plan.json",

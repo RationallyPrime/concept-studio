@@ -34,7 +34,7 @@ extension ShotPlan {
         try store.perform(
             .setShotReferenceAssets(shot.id, remaining),
             beforeCommit: { try persist(updated) }, restorePlan: change.restore,
-            rollbackPlan: { try persist(previous) }
+            rollbackPlan: { try persist(previous) }, checkpointPlan: change.checkpoint
         )
         self = updated
     }
@@ -80,6 +80,14 @@ private struct AssignmentRemoval {
         let plan = try project.plan(sceneID: sceneID, shot: shot, scene: scene)
         let changed = try apply(to: plan, in: project, scene: scene, shot: shot, undo: undo)
         try project.savePlan(changed, sceneID: sceneID, shotID: shotID)
+    }
+
+    /// plan.json as saved right now, and the step that writes those bytes back. An undo or redo whose
+    /// shots.json write fails uses it, so the exact route returns without reading the scene again.
+    func checkpoint() throws -> () throws -> Void {
+        let url = try ProductionProject.open(at: folder).planURL(sceneID: sceneID, shotID: shotID)
+        let saved = try Data(contentsOf: url)
+        return { try AtomicFile.write(saved, to: url) }
     }
 
     func apply(

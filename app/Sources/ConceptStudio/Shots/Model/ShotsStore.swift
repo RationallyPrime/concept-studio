@@ -58,11 +58,14 @@ final class ShotsStore {
     @ObservationIgnored var scratchImports: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored let saveURL: URL?
     typealias RestorePlan = (_ current: ShotsDocument, _ undo: Bool) throws -> Void
+    /// Reads the companion file as it is now and returns the step that writes exactly that back.
+    typealias PlanCheckpoint = () throws -> (() throws -> Void)
     private struct HistoryEntry {
         let document: ShotsDocument
         let restorePlan: RestorePlan?
-        /// Whether undo and redo write shots.json at once (see `perform`'s `rollbackPlan`).
-        var durable = false
+        /// Set when undo and redo write shots.json at once (see `perform`'s `rollbackPlan`): taken before
+        /// the companion file changes, so a failed shots write can put that file back as it was.
+        var checkpointPlan: PlanCheckpoint?
     }
 
     /// Everything one edit or history step changes in memory, kept so a failed durable write can put it back.
@@ -151,11 +154,13 @@ final class ShotsStore {
 
     func perform(
         _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {},
-        restorePlan: RestorePlan? = nil, rollbackPlan: (() throws -> Void)? = nil
+        restorePlan: RestorePlan? = nil, rollbackPlan: (() throws -> Void)? = nil,
+        checkpointPlan: PlanCheckpoint? = nil
     ) throws {
         try perform(
             [command], coalescingKey: command.coalescingKey, coalescing: coalescing,
-            restorePlan: restorePlan, beforeCommit: beforeCommit, rollbackPlan: rollbackPlan
+            restorePlan: restorePlan, beforeCommit: beforeCommit, rollbackPlan: rollbackPlan,
+            checkpointPlan: checkpointPlan
         )
     }
 
@@ -169,7 +174,8 @@ final class ShotsStore {
         coalescing: Bool,
         restorePlan: RestorePlan? = nil,
         beforeCommit: () throws -> Void = {},
-        rollbackPlan: (() throws -> Void)? = nil
+        rollbackPlan: (() throws -> Void)? = nil,
+        checkpointPlan: PlanCheckpoint? = nil
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
         guard !commands.isEmpty else { return }
@@ -212,7 +218,7 @@ final class ShotsStore {
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
             undoDocuments.append(HistoryEntry(
-                document: before, restorePlan: restorePlan, durable: rollbackPlan != nil
+                document: before, restorePlan: restorePlan, checkpointPlan: checkpointPlan
             ))
             if undoDocuments.count > 200 { undoDocuments.removeFirst() }
         }
@@ -290,13 +296,18 @@ final class ShotsStore {
     private func restoreHistory(undo: Bool) {
         guard !isReadOnly, let entry = undo ? undoDocuments.last : redoDocuments.last else { return }
         // Leave both documents and the history position intact if the companion edit cannot be saved.
-        do { try entry.restorePlan?(document, undo) } catch {
+        let rollbackPlan: (() throws -> Void)?
+        do {
+            rollbackPlan = try entry.checkpointPlan?()
+            try entry.restorePlan?(document, undo)
+        } catch {
             onError?(error.localizedDescription)
             return
         }
         let snapshot = captureSnapshot()
-        let previous = document
-        let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan, durable: entry.durable)
+        let reverse = HistoryEntry(
+            document: document, restorePlan: entry.restorePlan, checkpointPlan: entry.checkpointPlan
+        )
         if undo {
             undoDocuments.removeLast()
             redoDocuments.append(reverse)
@@ -306,9 +317,9 @@ final class ShotsStore {
         }
         document = entry.document
         historyDidChange()
-        if entry.durable {
+        if let rollbackPlan {
             do {
-                try writeDurably(restoring: snapshot) { try entry.restorePlan?(previous, !undo) }
+                try writeDurably(restoring: snapshot, rollbackPlan: rollbackPlan)
             } catch {
                 onError?(error.localizedDescription)
                 return
