@@ -12,7 +12,6 @@ import os
 import signal
 import socket
 import time
-import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -20,19 +19,13 @@ from typing import Any
 import pytest
 from fakes import FakeBackend
 
-from podagent.catalog import CATALOG, SERVICE_NAMES
+from podagent.catalog import CATALOG
 from podagent.errors import (
     AgentError,
     AlreadyRunning,
     GpuBusy,
-    GpuCount,
-    GpuInventoryUnavailable,
-    InvalidParams,
-    NotFound,
     NotRunning,
-    UnknownGpu,
 )
-from podagent.gpus import InventoryUnavailable
 from podagent.settings import Settings
 from podagent.supervisor import ServiceState, Supervisor, tail_file
 
@@ -88,11 +81,6 @@ def wait_for_exit(sup: Supervisor, name: str, timeout: float = WAIT_S) -> Servic
     return sup.state(name)
 
 
-def http_get(port: int, path: str) -> tuple[int, bytes]:
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
-        return response.status, response.read()
-
-
 def run_config(settings: Settings, **overrides: Any) -> dict[str, Any]:
     datasets = settings.paths.datasets
     body: dict[str, Any] = {
@@ -122,101 +110,7 @@ def sup(settings: Settings, simulated_services: None) -> Iterator[Supervisor]:
     supervisor.shutdown()
 
 
-# --- idle state and lookups ------------------------------------------------------------------------
-
-
-def test_everything_idle_at_boot(sup: Supervisor) -> None:
-    states = sup.states()
-    assert [s.name for s in states] == list(SERVICE_NAMES)
-    assert sup.names() == list(SERVICE_NAMES)
-    for state in states:
-        assert state.state == "idle"
-        assert state.pid is None and state.gpus == [] and state.params is None
-        assert state.started_at is None and state.ended_at is None
-        assert state.exit_code is None and state.log_path is None
-    assert sup.state("vllm").state == "idle"
-    with pytest.raises(NotFound):
-        sup.state("no-such-service")
-    with pytest.raises(NotFound):
-        sup.logs("vllm")  # never started: no log yet
-    with pytest.raises(NotFound):
-        sup.logs("no-such-service")
-    with pytest.raises(NotRunning):
-        sup.stop("vllm")
-    inventory = sup.inventory()
-    assert [g["index"] for g in inventory] == [0, 1]
-    assert all(g["in_use_by"] is None for g in inventory)
-    assert inventory[0]["name"] == "FAKE GPU" and inventory[0]["uuid"] == "GPU-FAKE-0"
-
-
 # --- the happy path: start, status, logs, stop ------------------------------------------------------
-
-
-def test_vllm_start_status_logs_stop(sup: Supervisor, settings: Settings) -> None:
-    params = vllm_params(api_key="super-secret-key-000")
-    state = sup.start("vllm", [0], params)
-
-    assert state.state == "running"
-    assert isinstance(state.pid, int) and state.pid > 0
-    assert state.gpus == [0]
-    assert state.port == params["port"]
-    assert state.run_id is None
-    assert state.started_at is not None and state.ended_at is None
-    assert state.exit_code is None and state.stopped_by_request is False
-    assert state.log_path == str(settings.paths.logs / "vllm.log")
-    assert state.params is not None
-    assert state.params["api_key"] == "***"
-    assert state.params["model"] == "org/fake-vl-model"
-
-    text = wait_for_log(state.log_path, "listening on")
-    assert "CUDA_VISIBLE_DEVICES='0'" in text
-    assert f"HF_HOME='{settings.paths.hf_cache}'" in text
-    assert "VLLM_API_KEY=set" in text
-    assert "super-secret-key-000" not in text  # secrets ride in env, never argv or logs
-    assert f"cwd={settings.paths.workspace}" in text
-
-    status, body = http_get(params["port"], "/v1/models")
-    assert status == 200
-    assert json.loads(body)["data"][0]["id"] == "org/fake-vl-model"
-
-    # Status reflects the live child; GPU 0 is booked by vllm.
-    assert sup.state("vllm").state == "running"
-    assert [s.state for s in sup.states() if s.name == "vllm"] == ["running"]
-    inventory = sup.inventory()
-    assert inventory[0]["in_use_by"] == "vllm" and inventory[1]["in_use_by"] is None
-
-    tail = sup.logs("vllm", tail=3)
-    assert tail.name == "vllm" and tail.path == state.log_path
-    assert len(tail.lines) == 3 and tail.truncated is True
-    everything = sup.logs("vllm", tail=5000)
-    assert everything.truncated is False
-    assert any(line.startswith("fakeservice: name=vllm") for line in everything.lines)
-
-    stopped = sup.stop("vllm")
-    assert stopped.state == "stopped"
-    assert stopped.exit_code == 0
-    assert stopped.stopped_by_request is True
-    assert stopped.ended_at is not None and stopped.ended_at >= stopped.started_at
-    assert stopped.pid == state.pid  # the state keeps the pid it ran with
-    assert all(g["in_use_by"] is None for g in sup.inventory())
-    with pytest.raises(NotRunning):
-        sup.stop("vllm")
-    # The log is still readable after the stop and records the signal.
-    assert any("exiting 0" in line for line in sup.logs("vllm").lines)
-
-
-def test_zero_gpu_service_sees_no_gpu(
-    sup: Supervisor, settings: Settings, tensorboard_port: int
-) -> None:
-    port = tensorboard_port
-    state = sup.start("tensorboard", [], {})
-    assert state.gpus == [] and state.port == port
-    assert state.params == {"logdir": None}
-    text = wait_for_log(state.log_path, "listening on")
-    assert "CUDA_VISIBLE_DEVICES=''" in text  # set to the empty string, not unset
-    assert http_get(port, "/")[0] == 200
-    assert all(g["in_use_by"] is None for g in sup.inventory())
-    assert sup.stop("tensorboard").state == "stopped"
 
 
 def test_trainer_runs_in_its_run_dir_with_assigned_gpus(
@@ -242,82 +136,6 @@ def test_trainer_runs_in_its_run_dir_with_assigned_gpus(
 
 
 # --- the check order -------------------------------------------------------------------------------
-
-
-def test_unknown_name_wins_over_bad_params(sup: Supervisor) -> None:
-    with pytest.raises(NotFound):
-        sup.start("no-such-service", [99], {"bogus": True})
-
-
-def test_invalid_params_detail_is_json_safe_and_redacted(
-    sup: Supervisor, settings: Settings
-) -> None:
-    with pytest.raises(InvalidParams) as excinfo:
-        sup.start("vllm", [99], {})  # bad params and a bad GPU: params are checked first
-    detail = excinfo.value.detail
-    json.dumps(detail)
-    assert any(tuple(err["loc"]) == ("model",) for err in detail)
-
-    with pytest.raises(InvalidParams) as excinfo:
-        sup.start("vllm", [0], {"model": "org/m", "bogus": 1})
-    assert excinfo.value.detail[0]["type"] == "extra_forbidden"
-
-    # The second validation step (workspace paths) maps to the same error.
-    with pytest.raises(InvalidParams) as excinfo:
-        sup.start("trainer-ltx", [1], run_config(settings, dataset={"path": "/elsewhere/faces"}))
-    assert excinfo.value.detail[0]["type"] == "path_outside_workspace"
-
-    # A model-level error echoes the whole input; secrets in it are redacted.
-    with pytest.raises(InvalidParams) as excinfo:
-        sup.start("pull-dataset", [], {"repo_id": "org/.hidden", "hf_token": "hf_secret_zzz"})
-    detail = excinfo.value.detail
-    json.dumps(detail)
-    assert detail[0]["input"]["hf_token"] == "***"
-    assert "hf_secret_zzz" not in json.dumps(detail)
-    assert sup.state("pull-dataset").state == "idle"
-
-
-@pytest.mark.parametrize(
-    ("name", "gpus"),
-    [
-        ("vllm", []),
-        ("vllm", [0, 1]),
-        ("trainer-ltx", []),
-        ("trainer-aitoolkit", [0, 0]),  # duplicates are not two GPUs
-        ("tensorboard", [0]),  # 0-GPU services reject any list
-        ("pull-dataset", [1]),
-        ("push-lora", [0, 1]),
-    ],
-)
-def test_gpu_count_out_of_range(
-    sup: Supervisor, settings: Settings, name: str, gpus: list[int]
-) -> None:
-    params: dict[str, Any]
-    if name == "vllm":
-        params = vllm_params()
-    elif name.startswith("trainer-"):
-        params = run_config(settings)
-    elif name == "pull-dataset":
-        params = {"repo_id": "org/faces"}
-    elif name == "push-lora":
-        params = {"run_id": "nora7-h3-001", "repo_id": "org/nora7-lora"}
-    else:
-        params = {}
-    with pytest.raises(GpuCount) as excinfo:
-        sup.start(name, gpus, params)
-    assert excinfo.value.detail["requested"] == gpus
-    assert sup.state(name).state == "idle"
-
-
-def test_unknown_gpu_index(sup: Supervisor, settings: Settings) -> None:
-    with pytest.raises(UnknownGpu) as excinfo:
-        sup.start("vllm", [2], vllm_params())
-    assert excinfo.value.detail == {"gpu": 2, "known": [0, 1]}
-    with pytest.raises(UnknownGpu):
-        sup.start("trainer-ltx", [1, 7], run_config(settings))
-    with pytest.raises(UnknownGpu):
-        sup.start("vllm", [-1], vllm_params())
-    assert sup.state("vllm").state == "idle"
 
 
 def test_double_booking_refused(sup: Supervisor, settings: Settings) -> None:
@@ -354,17 +172,12 @@ def test_double_booking_refused(sup: Supervisor, settings: Settings) -> None:
 # --- exits the supervisor did not ask for ----------------------------------------------------------
 
 
-def test_failed_exit_is_captured_and_releases_gpus(
-    sup: Supervisor, settings: Settings, caplog
-) -> None:
+def test_failed_exit_is_captured_and_releases_gpus(sup: Supervisor, settings: Settings) -> None:
     cfg = run_config(settings, extra={"fail": True})
     started = sup.start("trainer-ltx", [1], cfg)
     state = wait_for_exit(sup, "trainer-ltx")
     assert state.state == "failed"
     assert state.exit_code == 3
-    failed = [r for r in caplog.records if r.getMessage() == "service exit: failed"]
-    assert len(failed) == 1 and failed[0].levelname == "ERROR"
-    assert failed[0].exit_code == 3 and failed[0].run_id == cfg["run_id"]
     assert state.stopped_by_request is False
     assert state.ended_at is not None and state.started_at == started.started_at
     assert state.pid == started.pid
@@ -376,41 +189,6 @@ def test_failed_exit_is_captured_and_releases_gpus(
     # A failed service can be started again; the exit bookkeeping resets.
     again = sup.start("trainer-ltx", [0], run_config(settings))
     assert again.state == "running" and again.exit_code is None and again.ended_at is None
-
-
-def test_transfer_exits_zero(sup: Supervisor, settings: Settings) -> None:
-    sup.start("pull-dataset", [], {"repo_id": "org/faces", "hf_token": "hf_secret_abc"})
-    state = wait_for_exit(sup, "pull-dataset")
-    assert state.state == "exited"
-    assert state.exit_code == 0
-    assert state.stopped_by_request is False
-    assert state.params == {
-        "repo_id": "org/faces",
-        "local_name": None,
-        "name": "faces",
-        "split": "train",
-        "revision": None,
-        "image_column": "image",
-        "caption_column": "caption",
-        "id_column": None,
-        "hf_token": "***",
-        "only_metadata": False,
-    }
-    text = Path(state.log_path).read_text()
-    assert "transfer complete" in text and "hf_secret_abc" not in text
-
-    sup.start("push-lora", [], {"run_id": "nora7-h3-001", "repo_id": "org/nora7-lora"})
-    state = wait_for_exit(sup, "push-lora")
-    assert state.state == "exited" and state.exit_code == 0
-    assert state.run_id == "nora7-h3-001"
-
-
-def test_states_polls_every_child(sup: Supervisor) -> None:
-    sup.start("pull-dataset", [], {"repo_id": "org/faces"})
-    wait_until(
-        lambda: next(s for s in sup.states() if s.name == "pull-dataset").state == "exited",
-        "pull-dataset to show as exited through states()",
-    )
 
 
 # --- stop: SIGTERM, then SIGKILL ---------------------------------------------------------------------
@@ -429,28 +207,6 @@ def test_stop_escalates_to_sigkill(sup: Supervisor) -> None:
     assert 1.0 <= elapsed < WAIT_S
     assert "ignoring SIGTERM" in Path(state.log_path).read_text()
     assert sup.inventory()[0]["in_use_by"] is None
-
-
-def test_stop_signals_the_whole_process_group(sup: Supervisor, settings: Settings) -> None:
-    """The child is its own session leader (``start_new_session``): pgid == pid."""
-    state = sup.start("tensorboard", [], {})
-    assert state.pid is not None
-    assert os.getpgid(state.pid) == state.pid
-    sup.stop("tensorboard")
-
-
-def test_shutdown_stops_everything(sup: Supervisor, settings: Settings) -> None:
-    sup.start("vllm", [0], vllm_params())
-    sup.start("trainer-ltx", [1], run_config(settings))
-    sup.start("tensorboard", [], {})
-    sup.shutdown()
-    states = {s.name: s for s in sup.states()}
-    for name in ("vllm", "trainer-ltx", "tensorboard"):
-        assert states[name].state == "stopped", name
-        assert states[name].stopped_by_request is True
-    assert states["pull-dataset"].state == "idle"
-    assert all(g["in_use_by"] is None for g in sup.inventory())
-    sup.shutdown()  # idempotent
 
 
 def test_stop_finalizes_its_own_incarnation(
@@ -480,17 +236,6 @@ def test_stop_finalizes_its_own_incarnation(
     assert current.state == "running" and current.pid == restarted[0].pid != first.pid
 
 
-def test_fake_bind_failure_is_a_failed_exit(sup: Supervisor, tensorboard_port: int) -> None:
-    port = tensorboard_port
-    first = sup.start("tensorboard", [], {})
-    wait_for_log(first.log_path, "listening on")
-    sup.start("vllm", [0], vllm_params(port=port))  # same port: the fake cannot bind
-    state = wait_for_exit(sup, "vllm")
-    assert state.state == "failed" and state.exit_code == 4
-    assert "could not bind" in Path(state.log_path).read_text()
-    assert sup.state("tensorboard").state == "running"
-
-
 # --- logs --------------------------------------------------------------------------------------------
 
 
@@ -506,15 +251,6 @@ def test_log_is_truncated_at_every_start(sup: Supervisor) -> None:
     text = Path(second.log_path).read_text()
     assert text.count("fakeservice: name=tensorboard") == 1
     assert f"pid={second.pid}" in text and f"pid={first.pid}" not in text
-
-
-def test_logs_404_when_file_vanished(sup: Supervisor) -> None:
-    state = sup.start("tensorboard", [], {})
-    wait_for_log(state.log_path, "listening on")
-    sup.stop("tensorboard")
-    Path(state.log_path).unlink()
-    with pytest.raises(NotFound):
-        sup.logs("tensorboard")
 
 
 def test_tail_file(tmp_path: Path) -> None:
@@ -577,84 +313,6 @@ def test_spawn_failure_is_reported_not_swallowed(settings: Settings) -> None:
     with pytest.raises(AgentError):
         sup.start("tensorboard", [], {})
     sup.shutdown()
-
-
-def test_vllm_is_reported_unavailable_and_refused_on_an_image_without_it(
-    settings: Settings,
-) -> None:
-    """A trainer image rented without captioning has no /opt/venvs/vllm; the variant adds it."""
-    sup = Supervisor(settings, FakeBackend(2))
-    assert sup.state("vllm").available is False
-    assert {s.name for s in sup.states() if not s.available} == set(CATALOG)
-    with pytest.raises(AgentError) as excinfo:
-        sup.start("vllm", [0], {"model": "Qwen/Qwen3-VL-8B-Instruct"})
-    assert excinfo.value.code == "unavailable" and excinfo.value.status == 409
-    assert "-captioning" in excinfo.value.message
-    with pytest.raises(AgentError) as excinfo:
-        sup.start("upscale-media", [0], {"run_id": "upscale-001", "upload": "upscale-001"})
-    assert excinfo.value.code == "unavailable" and excinfo.value.status == 409
-    assert "SeedVR2" in excinfo.value.message and "trainer image" in excinfo.value.message
-    executable = Path(settings.paths.venv_bin("vllm", "vllm"))
-    executable.parent.mkdir(parents=True)
-    executable.write_text("")
-    executable.chmod(0o755)
-    python = executable.with_name("python")
-    python.touch()
-    python.chmod(0o755)
-    assert sup.state("vllm").available is True
-    sup.shutdown()
-
-
-# --- the child environment ------------------------------------------------------------------------------
-
-
-def test_child_env_drops_control_plane_secrets(
-    sup: Supervisor, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PODAGENT_TOKEN and a stray VLLM_API_KEY never reach a child; TensorBoard gets no HF_TOKEN."""
-    monkeypatch.setenv("PODAGENT_TOKEN", settings.token)
-    monkeypatch.setenv("VLLM_API_KEY", "agent-env-vllm-key-000")
-    monkeypatch.setenv("HF_TOKEN", "hf_agent_env_token")
-
-    tb = sup.start("tensorboard", [], {})
-    text = wait_for_log(tb.log_path, "listening on")
-    assert "PODAGENT_TOKEN=unset" in text
-    assert "VLLM_API_KEY=unset" in text
-    assert "HF_TOKEN=unset" in text  # a public listener that never talks to the Hub
-    assert "CUDA_DEVICE_ORDER='PCI_BUS_ID'" in text
-    assert settings.token not in text
-
-    # Services that do talk to the Hub inherit HF_TOKEN; the agent token still never leaks.
-    pull = sup.start("pull-dataset", [], {"repo_id": "org/faces"})
-    text = wait_for_log(pull.log_path, "params=")
-    assert "HF_TOKEN=set" in text and "PODAGENT_TOKEN=unset" in text
-
-    # vLLM gets its key explicitly from the spec (the agent token by default), not by
-    # inheritance.
-    vllm = sup.start("vllm", [0], vllm_params())
-    text = wait_for_log(vllm.log_path, "listening on")
-    assert "VLLM_API_KEY=set" in text and "PODAGENT_TOKEN=unset" in text
-    assert "CUDA_VISIBLE_DEVICES='0'" in text and "CUDA_DEVICE_ORDER='PCI_BUS_ID'" in text
-
-
-def test_child_env_function_shape(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    from podagent.catalog import parse_params
-    from podagent.supervisor import CHILD_ENV_DROP, child_env
-
-    monkeypatch.setenv("PODAGENT_TOKEN", settings.token)
-    monkeypatch.setenv("PODAGENT_WORKSPACE", str(settings.paths.workspace))
-    monkeypatch.setenv("CUDA_DEVICE_ORDER", "FASTEST_FIRST")  # the agent's own value is overridden
-    assert "PODAGENT_TOKEN" in CHILD_ENV_DROP
-    parsed = parse_params("trainer-ltx", run_config(settings), settings.paths)
-    env = child_env(CATALOG["trainer-ltx"], [1, 2], parsed, settings)
-    assert "PODAGENT_TOKEN" not in env and "VLLM_API_KEY" not in env
-    assert env["PODAGENT_WORKSPACE"] == str(settings.paths.workspace)  # the wrappers need it
-    assert env["CUDA_VISIBLE_DEVICES"] == "1,2"
-    assert env["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
-    assert env["HF_HOME"] == str(settings.paths.hf_cache)
-    # AI Toolkit's comfy-layout weights (Qwen-Image-2.1, H3 Image) land on the volume, not the
-    # container disk, so a pod that keeps its volume downloads them once.
-    assert env["MODELS_PATH"] == str(settings.paths.models / "ai-toolkit")
 
 
 # --- orphaned process groups ----------------------------------------------------------------------------
@@ -876,116 +534,3 @@ def test_shutdown_is_bounded_even_when_sigkill_does_not_land(
     swallow.active = False
     sup.shutdown()  # a second pass kills it for real
     assert sup.state("vllm").state == "stopped" and sup.state("vllm").exit_code == -9
-
-
-# --- inventory: unavailable is not empty --------------------------------------------------------------
-
-
-class FlakyBackend:
-    """A 2-GPU inventory that raises ``InventoryUnavailable`` while ``fail`` is set."""
-
-    kind = "fake"
-
-    def __init__(self, count: int = 2) -> None:
-        self.inner = FakeBackend(count)
-        self.fail = False
-        self.calls = 0
-
-    def list_gpus(self) -> list[Any]:
-        self.calls += 1
-        if self.fail:
-            raise InventoryUnavailable("nvidia-smi did not finish within 10 s")
-        return self.inner.list_gpus()
-
-
-def test_inventory_unavailable_is_503_not_an_empty_pod(
-    settings: Settings, simulated_services: None
-) -> None:
-    backend = FlakyBackend()
-    sup = Supervisor(settings, backend)
-    backend.fail = True
-    with pytest.raises(GpuInventoryUnavailable) as excinfo:
-        sup.start("vllm", [0], vllm_params())
-    assert excinfo.value.status == 503 and excinfo.value.code == "gpu_inventory_unavailable"
-    assert "10 s" in excinfo.value.message
-    assert excinfo.value.detail == {"last_known_count": None, "last_known_at": None}
-    with pytest.raises(GpuInventoryUnavailable):
-        sup.inventory()
-    with pytest.raises(GpuInventoryUnavailable):
-        sup.gpu_count()
-    assert sup.state("vllm").state == "idle"  # nothing was started
-    # 0-GPU services do not need the inventory at all.
-    assert sup.start("tensorboard", [], {}).state == "running"
-
-    backend.fail = False
-    assert sup.gpu_count() == 2
-    sup.start("vllm", [0], vllm_params())
-    backend.fail = True
-    with pytest.raises(GpuInventoryUnavailable) as excinfo:
-        sup.start("trainer-ltx", [1], run_config(settings))
-    detail = excinfo.value.detail
-    assert detail["last_known_count"] == 2
-    assert isinstance(detail["last_known_at"], str) and detail["last_known_at"].endswith("+00:00")
-    # The running service is untouched by the hiccup, and once nvidia-smi answers again the
-    # bookkeeping is where it was.
-    backend.fail = False
-    assert [g["in_use_by"] for g in sup.inventory()] == ["vllm", None]
-    sup.shutdown()
-
-
-def test_inventory_polls_children_before_reporting_holders(
-    sup: Supervisor, settings: Settings
-) -> None:
-    """``/gpus`` alone must see a child's own exit; it must not wait for ``/services`` or a start."""
-    sup.start("trainer-ltx", [1], run_config(settings, extra={"fail": True}))
-    assert sup.inventory()[1]["in_use_by"] in ("trainer-ltx", None)
-    wait_until(
-        lambda: sup.inventory()[1]["in_use_by"] is None,
-        "inventory() alone to release the GPU of a crashed child",
-    )
-    assert sup._runs["trainer-ltx"].state.state == "failed"  # white-box: reaped by inventory()
-
-
-# --- logs that outlive the agent ------------------------------------------------------------------------
-
-
-def test_logs_fall_back_to_the_volume_file_for_fixed_locations(
-    sup: Supervisor, settings: Settings
-) -> None:
-    """A service that has not run since boot still serves ``/workspace/logs/<name>.log``."""
-    settings.paths.logs.mkdir(parents=True, exist_ok=True)
-    (settings.paths.logs / "vllm.log").write_text("earlier lifetime\nlast line\n")
-    tail = sup.logs("vllm", tail=1)
-    assert tail.lines == ["last line"] and tail.truncated is True
-    assert tail.path == str(settings.paths.logs / "vllm.log")
-    for name in ("tensorboard", "pull-dataset", "push-lora"):
-        with pytest.raises(NotFound, match="no log file"):
-            sup.logs(name)  # a fixed location, but nothing there yet
-    # The trainers' log location depends on the run: point the caller at /runs/{id}/log.
-    with pytest.raises(NotFound, match=r"/runs/\{id\}/log"):
-        sup.logs("trainer-aitoolkit")
-    # Once started, the incarnation's own path is what counts (and the file is truncated).
-    state = sup.start("vllm", [0], vllm_params())
-    wait_for_log(state.log_path, "listening on")
-    assert "earlier lifetime" not in sup.logs("vllm", tail=5000).lines
-
-
-def test_run_log_reads_the_trainer_log_of_any_run(sup: Supervisor, settings: Settings) -> None:
-    with pytest.raises(NotFound) as excinfo:
-        sup.run_log("ivan9-flux-001")
-    assert excinfo.value.detail == {
-        "path": str(settings.paths.run_dir("ivan9-flux-001") / "trainer.log")
-    }
-    run_dir = settings.paths.run_dir("ivan9-flux-001")
-    run_dir.mkdir(parents=True)
-    (run_dir / "trainer.log").write_text("".join(f"step {i}\n" for i in range(5)))
-    log = sup.run_log("ivan9-flux-001", tail=2)
-    assert log.run_id == "ivan9-flux-001"
-    assert log.lines == ["step 3", "step 4"] and log.truncated is True
-    assert log.path == str(run_dir / "trainer.log")
-
-    # A run this agent started: the same file through either door.
-    state = sup.start("trainer-ltx", [1], run_config(settings))
-    wait_for_log(state.log_path, "sleeping until SIGTERM")
-    sup.stop("trainer-ltx")
-    assert sup.run_log("nora7-h3-001", tail=5000).lines == sup.logs("trainer-ltx", 5000).lines

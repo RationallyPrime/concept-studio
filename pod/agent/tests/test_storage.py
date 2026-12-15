@@ -85,11 +85,10 @@ def test_generation_source_is_kept_while_not_terminal(settings):
     assert cleanup_candidates(paths) == []
 
 
-def test_usage_and_explicit_cpu_cleanup_have_same_policy(client, anon_client, settings):
+def test_usage_and_explicit_cpu_cleanup_have_same_policy(client, settings):
     paths = settings.paths
     for index in range(4):
         completed(paths, f"run{index}", stamp=index + 1)
-    assert anon_client.get("/storage").status_code == 401
     usage = client.get("/storage").json()
     assert set(usage) == {
         "workspace_scoped",

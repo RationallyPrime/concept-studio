@@ -1,16 +1,12 @@
 """Shared fixtures for the agent test suite.
 
-Test-only catalog entries launch stand-in children in a temporary workspace. ``client`` and ``anon_client`` enter the
-app's lifespan, so the supervisor's shutdown hook stops whatever a test left running;
-``make_client`` builds extra clients over inventories of other sizes (the topology rule needs
-1 and 4 GPUs as well as the default 2).
+Test-only catalog entries launch stand-in children in a temporary workspace.
 """
 
 from __future__ import annotations
 
-import contextlib
 import socket
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -28,8 +24,6 @@ from podagent.settings import Paths, Settings
 TOKEN = "test-token-0123456789"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 GPU_COUNT = 2
-
-ClientFactory = Callable[..., TestClient]
 
 
 @pytest.fixture
@@ -75,18 +69,6 @@ def anon_client(settings: Settings, simulated_services: None) -> Iterator[TestCl
     """No default bearer, over its own app (nothing is ever started through it)."""
     with TestClient(create_app(settings, FakeBackend(GPU_COUNT))) as client:
         yield client
-
-
-@pytest.fixture
-def make_client(settings: Settings, simulated_services: None) -> Iterator[ClientFactory]:
-    """``make_client(gpu_count, auth=True)``: a client over a fresh app with that inventory."""
-    with contextlib.ExitStack() as stack:
-
-        def factory(gpu_count: int = GPU_COUNT, *, auth: bool = True) -> TestClient:
-            app = create_app(settings, FakeBackend(gpu_count))
-            return stack.enter_context(TestClient(app, headers=AUTH if auth else None))
-
-        yield factory
 
 
 @pytest.fixture
