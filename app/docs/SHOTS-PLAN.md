@@ -401,9 +401,9 @@ on one rented 80–96 GB GPU.
   the camera-move families, the 14 action paths with speed, and the content JSON with its extraction
   script.
 
-The parity harness is porting scaffolding. It lives outside the test suite and is removed once the
-deviations land. The suite keeps a handful of behaviour tests for the deliberate fixes: turns blend,
-attachment cycles are rejected, and choreography stays within its duration.
+The parity harness was porting scaffolding, removed on 2026-12-15 after the deviations landed. The suite
+keeps a handful of behaviour tests for the deliberate fixes: turns blend, attachment cycles are rejected,
+and choreography stays within its duration.
 
 *Done when:* the core builds with no UI, agrees with Blockout on the unchanged features, and every
 deviation has a written reason.

@@ -13,11 +13,6 @@ func jsToUInt32(_ value: Double) -> UInt32 {
     return UInt32(wrapped < 0 ? wrapped + 4_294_967_296 : wrapped)
 }
 
-func smoothstep(_ u: Double) -> Double {
-    let c = min(1, max(0, u))
-    return c * c * (3 - 2 * c)
-}
-
 func lerp(_ a: Double, _ b: Double, _ u: Double) -> Double {
     a + (b - a) * u
 }
@@ -121,15 +116,6 @@ struct PathCurve: Sendable {
         let a = point(at: max(0, distance - eps)), b = point(at: min(length, distance + eps))
         let dx = b.x - a.x, dz = b.z - a.z
         if abs(dx) < 1e-9, abs(dz) < 1e-9 { return nil }
-        return headingOf(dx: dx, dz: dz)
-    }
-
-    /// A central difference; 0 when the path is not moving horizontally there (Blockout's behaviour).
-    func heading(at distance: Double) -> Double {
-        let eps = max(length * 0.001, 0.01)
-        let a = point(at: max(0, distance - eps)), b = point(at: min(length, distance + eps))
-        let dx = b.x - a.x, dz = b.z - a.z
-        if abs(dx) < 1e-9, abs(dz) < 1e-9 { return 0 }
         return headingOf(dx: dx, dz: dz)
     }
 }

@@ -78,10 +78,16 @@ extension ProductionProject {
 
     @MainActor func addToScene(shotID: ShotID, sceneID: SceneID) throws {
         try requireNotBroken(sceneID)
-        try requireShot(shotID, in: sceneID)
+        let scene = try requireShot(shotID, in: sceneID)
         var edit = try edit(for: sceneID)
-        edit.append(shotID: shotID)
+        _ = place(shotID, in: scene, edit: &edit)
         try AtomicFile.write(JSONEncoder().encode(edit), to: editURL(for: sceneID))
+    }
+
+    func place(_ shotID: ShotID, in scene: PrevisScene, edit: inout SceneEdit) -> UUID {
+        let chosen = edit.chosenTakeByShot[shotID].flatMap(UUID.init(uuidString:))
+        let record = chosen.flatMap { try? take(sceneID: scene.id, shotID: shotID, id: $0) }
+        return edit.place(shotID, in: scene, media: record?.playableOutput?.media)
     }
 
     func reviewMovieURL(_ output: TakeOutput, sceneID: SceneID, shotID: ShotID, takeID: UUID) throws -> URL {
@@ -94,9 +100,12 @@ extension ProductionProject {
         return url
     }
 
-    private func requireShot(_ shotID: ShotID, in sceneID: SceneID) throws {
+    @discardableResult
+    private func requireShot(_ shotID: ShotID, in sceneID: SceneID) throws -> PrevisScene {
         let planning = try JSONDecoder().decode(ShotsDocument.self, from: Data(contentsOf: shotsURL(for: sceneID)))
-        guard planning.scenes.contains(where: { $0.id == sceneID && $0.shots.contains(where: { $0.id == shotID }) })
+        guard let scene = planning.scenes.first(where: { $0.id == sceneID }),
+              scene.shots.contains(where: { $0.id == shotID })
         else { throw StudioError.message("Choose a shot in this scene.") }
+        return scene
     }
 }

@@ -23,15 +23,4 @@ struct MountFrameTests {
         let world = Vec3(13, 7, 9)
         #expect(close(mount.world(mount.local(world)), world))
     }
-
-    @Test
-    func aBoardingOffsetIsTheMarkInTheVehiclesFrame() {
-        let mark = ActorMark(
-            id: "mark_000000000001", time: 0, hold: 0, easeIn: 0, easeOut: 0,
-            position: Vec3(13, 7, 9), gait: .stand, arriveHeading: 1.0
-        )
-        let offset = Boarding.offset(of: mark, from: Vec3(10, 2, 5), heading: .pi / 2)
-        #expect(abs(offset.x - -4) < 1e-9 && abs(offset.y - 5) < 1e-9 && abs(offset.z - 3) < 1e-9)
-        #expect(abs(offset.rotY - (1.0 - .pi / 2)) < 1e-9)
-    }
 }

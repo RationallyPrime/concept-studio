@@ -6,7 +6,7 @@ import Testing
 /// https://github.com/wassermanproductions/blockout at 3f2d0564fd575f70fc28e9bfaa7e94b05e3955d9:
 /// `tests/unit/action-presets.test.ts` (the universal contract on a ground and an airborne start, plus the targeted
 /// behaviours) and `tests/unit/camera-moves.test.ts` (the universal contract on a walking subject, plus the targeted
-/// behaviours). Unlike the golden vectors these state properties, so they also guard anything a vector would miss.
+/// behaviours).
 struct ReferenceGeneratorTests {
     private let catalog: ContentCatalog
     private let duration = 8.0

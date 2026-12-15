@@ -1,5 +1,8 @@
 # Lane A status
 
+> **2026-12-15:** the parity tests, their scripts and the evaluator's internal Blockout mode (`corrections: []`) are
+> removed. `ShotEvaluator` has one behaviour, the corrected one. The notes below record the work as it was done.
+
 | Checkpoint | State |
 |---|---|
 | A0 declarations | **Merged** (`de3947b`; guide frame 61 per CONTRACTS, repaired by the integration owner under a recorded two-line exception). |
