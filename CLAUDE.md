@@ -1,5 +1,7 @@
 # concept-studio — notes for coding sessions
 
+Follow the [same-PR roadmap rule](AGENTS.md) when writing and reviewing changes.
+
 Public repo. Swift `ConceptCore` (`app/Sources/ConceptCore/`) is the single implementation of
 the captioning pipeline; the original root Python captioner (`src/concept_captioner/`) was retired
 after commit `0a39d662` (see [docs/ADR-LOG.md](docs/ADR-LOG.md) ADR-0008).
