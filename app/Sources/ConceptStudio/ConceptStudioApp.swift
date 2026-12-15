@@ -23,7 +23,9 @@ enum ConceptStudioLaunch {
 
 struct ConceptStudioApp: App {
     @State private var session: StudioSession = {
-        let session = StudioSession()
+        let session = StudioSession(
+            preferences: .standard, secrets: KeychainStore(), computeURL: ComputeStore.defaultURL
+        )
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
         session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
         return session

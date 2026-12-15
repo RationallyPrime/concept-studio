@@ -35,7 +35,7 @@ import Testing
 
     @Test func collectingAgainReusesTheAlreadyPublishedBuild() async throws {
         defer { try? FileManager.default.removeItem(at: project) }
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let agent = try agent()
         let first = try await collect(workspace, agent)
         let second = try await collect(workspace, agent)
@@ -49,7 +49,7 @@ import Testing
 
     @Test func aPublishedBuildThatNoLongerMatchesIsNotOverwritten() async throws {
         defer { try? FileManager.default.removeItem(at: project) }
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let agent = try agent()
         let first = try await collect(workspace, agent)
         let artifact = first.outputDirectory.appendingPathComponent("refpack/violet.safetensors")

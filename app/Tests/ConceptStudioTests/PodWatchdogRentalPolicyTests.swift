@@ -197,7 +197,7 @@ struct PodWatchdogRentalPolicyTests {
         await transport.changeRemotePolicy(["estimated_spent_usd": .double(0), "spent_before_arm_usd": .double(0)])
         await transport.setPutFails(true)
         await workspace.syncWatchdogNow()
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.gpu = workspace
         #expect(workspace.watchdogStatus?.budgetUSD == 10 && workspace.watchdogStatus?.estimatedSpentUSD == 0)
         #expect(!workspace.podWatchdogProtectsOffline && !session.runningWork(for: .quit).podWatchdogProtects)

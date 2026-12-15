@@ -101,7 +101,10 @@ struct MappingBenchmarkTests {
                 keys: StaticKeyStore([.vllm: config.token], vllmBaseURL: config.baseURL)
             )
         } else {
-            let session = StudioSession()
+            let session = StudioSession(
+                preferences: .standard, secrets: KeychainStore(),
+                computeURL: temporaryTestDirectory().appendingPathComponent("compute.json")
+            )
             await session.chatGPT.load()
             await session.chatGPT.refreshModels()
             session.openAIUsesChatGPT = true

@@ -22,10 +22,10 @@ struct PodSSHTests {
     @MainActor @Test func settingsKeepThePublicKeyAcrossRelaunch() {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults)
+        let session = makeTestSession(preferences: defaults.defaults)
         session.sshPublicKey = publicKey
         session.rememberChoices()
-        let reopened = StudioSession(preferences: defaults.defaults)
+        let reopened = makeTestSession(preferences: defaults.defaults)
         #expect(reopened.sshPublicKey == publicKey)
     }
 

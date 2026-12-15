@@ -116,7 +116,7 @@ struct ShotFrameTests {
         #expect(first.aspect == .portrait && first.megapixels == 0.5)
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = StudioSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences.defaults)
         session.production = project
         session.openScene(scene.id)
         session.newProductionShot(in: scene.id)
@@ -176,7 +176,7 @@ struct ShotFrameTests {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = StudioSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences.defaults)
         session.production = try ProductionProject.open(at: root)
         session.openScene(scene.id)
         let store = try #require(session.sceneShots)

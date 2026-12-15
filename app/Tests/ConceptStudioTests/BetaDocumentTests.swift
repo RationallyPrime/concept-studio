@@ -48,7 +48,7 @@ struct BetaDocumentTests {
         try await help.requireText("Bundled dependencies")
         try await help.requireText("Third-party licences")
 
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let list = ShotControls(content: CloudGPUList(workspace: workspace), size: CGSize(width: 720, height: 420))
         defer { list.close() }
         try #require(await eventually(within: 5) {

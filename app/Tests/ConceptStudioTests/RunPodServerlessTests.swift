@@ -408,7 +408,7 @@ private actor RunPodWire: HTTPTransport {
         let project = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: project) }
         let built = try GPUWorkspace.decodedServerlessOutputs(workerStream(builtPack()))
-        let outcome = try GPUWorkspace(demoMode: true).publishServerlessReferenceBuild(
+        let outcome = try makeIsolatedWorkspace().publishServerlessReferenceBuild(
             built, runID: "refasset-1", slug: "violet", projectDirectory: project
         )
         #expect(outcome.receipt.artifacts.map(\.path) == ["refpack/violet.safetensors"])

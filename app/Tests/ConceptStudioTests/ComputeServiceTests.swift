@@ -295,7 +295,10 @@ struct ComputeServiceTests {
     private func fixture(corrupt: Bool = false) throws -> Fixture {
         let (prefs, _) = try temporaryPreferences()
         if corrupt { prefs.set(Data([0]), forKey: GPUWorkspace.activePodKey) }
-        let store = ComputeStore(preferences: prefs, url: ComputeStore.location(preferences: prefs))
+        let store = ComputeStore(
+            preferences: prefs,
+            url: temporaryTestDirectory().appendingPathComponent("compute.json")
+        )
         let wire = ComputeSwapWire()
         let gpu = makeWorkspace(wire, prefs)
         gpu.provider = RunPodProvider(key: "key", transport: wire)

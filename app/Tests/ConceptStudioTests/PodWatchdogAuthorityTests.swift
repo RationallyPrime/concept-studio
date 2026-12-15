@@ -42,7 +42,7 @@ struct PodWatchdogAuthorityTests {
     }
 
     private func quitWarning(for workspace: GPUWorkspace, preferences: UserDefaults) async throws -> StudioPrompt {
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.gpu = workspace
         let presented = AsyncGate()
         _ = withObservationTracking { session.pendingPrompt } onChange: { Task { await presented.open() } }

@@ -44,7 +44,7 @@ struct TrainingMaskTransportTests {
     }
 
     @Test func augmentationDefaultsOffAndUsesOnlySupportedProjectChoices() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         #expect(workspace.trainingAugmentation == .none)
         workspace.trainingAugmentation = .square
         workspace.squareAugmentationAllowed = false

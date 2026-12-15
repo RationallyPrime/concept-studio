@@ -71,7 +71,7 @@ struct MediaViewerTests {
         var project = try StudioProject.create(at: folder)
         let id = try project.importData(MediaFixtures.encoded(MediaFixtures.image(), type: .png), name: "sample.png")
         try project.setIncluded(id, false)
-        let session = StudioSession(preferences: preferences)
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.saveCaption(id: id, text: "Caption edited while excluded.", final: false)
         await session.editTask?.value
