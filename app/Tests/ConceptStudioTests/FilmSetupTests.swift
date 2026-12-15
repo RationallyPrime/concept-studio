@@ -73,11 +73,11 @@ struct FilmSetupTests {
         ))
         defer { view.close() }
         try await view.requireText("Set up filmmaking")
-        try #require(await eventually {
+        try await waitUntil {
             if case .unknown = session.filmAccounts.setup.states[.modelAccess],
                session.filmAccounts.setup.states[.readToken] == .met { return true }
             return false
-        })
+        }
         await wire.grant()
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await view.requireText("Accounts ready")

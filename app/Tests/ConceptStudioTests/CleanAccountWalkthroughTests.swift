@@ -263,7 +263,7 @@ struct CleanAccountWalkthroughTests {
         )
         defer { sheetNoHF.close() }
         try await sheetNoHF.requireText(FilmSetup.Requirement.publishing.title)
-        try #require(await eventually { fixture.session.filmAccounts.setup.states[.modelAccess] == .met })
+        try await waitUntil { fixture.session.filmAccounts.setup.states[.modelAccess] == .met }
         let stillDisabled = try #require(sheetNoHF.find("Render one take", control: true))
         #expect(stillDisabled.isAccessibilityEnabled?() == false)
         #expect(submitted.isEmpty)
@@ -524,9 +524,9 @@ extension CleanAccountWalkthroughTests {
         try await sheet.requireText("Render one take")
         let submit = try #require(sheet.find("Render one take", control: true))
         #expect(!session.huggingFace.isConnected)
-        try #require(await eventually {
+        try await waitUntil {
             session.filmAccounts.setup.states[.modelAccess] == .met && submit.isAccessibilityEnabled?() == voiceHeld
-        })
+        }
         #expect(!containsSubstring("encoded reference pictures", in: sheet.host))
         if voiceHeld {
             #expect(pending.isEmpty)

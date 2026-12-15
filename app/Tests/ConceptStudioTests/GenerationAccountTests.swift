@@ -63,16 +63,16 @@ struct GenerationAccountTests {
         defer { sheet.close() }
         let title = "Render one take"
         if !beforeFirstLayout {
-            try #require(await eventually { sheet.find(title, control: true)?.isAccessibilityEnabled?() == true })
+            try await waitUntil { sheet.find(title, control: true)?.isAccessibilityEnabled?() == true }
             try await sheet.press(title)
             #expect(submitted == ["first-read"])
             submitted.removeAll()
             session.gpu.provider = emptyAccount
         }
-        try #require(await eventually { sheet.find(title, control: true)?.isAccessibilityEnabled?() == false })
+        try await waitUntil { sheet.find(title, control: true)?.isAccessibilityEnabled?() == false }
         session.gpu.provider = RunPodProvider(key: "second", transport: requests)
         try secrets.save("second-read", account: session.gpu.renderTokenKey)
-        try #require(await eventually { sheet.find(title, control: true)?.isAccessibilityEnabled?() == true })
+        try await waitUntil { sheet.find(title, control: true)?.isAccessibilityEnabled?() == true }
         #expect(submitted.isEmpty)
         try await sheet.press(title)
         #expect(submitted == ["second-read"])
