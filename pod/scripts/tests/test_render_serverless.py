@@ -27,6 +27,7 @@ def digest(data):
 
 @pytest.fixture
 def graph(monkeypatch, tmp_path):
+    monkeypatch.setenv("RENDER_TIMEOUT_SECONDS", "820")
     monkeypatch.setattr(worker, "GRAPH", GRAPH)
     monkeypatch.setattr(worker, "CACHE", tmp_path)
     monkeypatch.delenv("RENDER_REVISION", raising=False)
@@ -61,6 +62,27 @@ def cache(*names, folder="diffusion_models"):
         entries.append(dict(path=str(path.relative_to(root)), bytes=len(data), sha256=digest(data)))
     (root / "inventory.json").write_text(json.dumps(entries))
     return root
+
+
+@pytest.mark.parametrize("slow", ["staging", "startup"])
+def test_worker_deadline_includes_staging_and_startup(graph, monkeypatch, slow):
+    cache(REF, graph["41"]["inputs"]["unet_name"])
+    now = [1000.0]
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def stage(*args):
+        now[0] += 821 if slow == "staging" else 720
+
+    def start(root, **kwargs):
+        assert slow == "startup"
+        now[0] += 101
+        return nullcontext(SimpleNamespace(poll=lambda: None))
+
+    monkeypatch.setattr(worker, "stage_inputs", stage)
+    monkeypatch.setattr(worker, "comfy", start)
+    monkeypatch.setattr(worker, "api", lambda *args: pytest.fail("Submitted an expired job"))
+    with pytest.raises(RuntimeError, match="exhausted"):
+        list(worker.handler({"input": {"graph": graph}}))
 
 
 def test_render_submits_unchanged_graph_and_streams_exact_movie(graph, monkeypatch):
@@ -127,7 +149,7 @@ def test_mixed_take_fetches_hub_pack_signed_adapter_and_inline_keyframe(graph, m
         assert request.host == "objects.example" and not request.has_header("Authorization")
         return io.BytesIO(b"adapter")
 
-    def render(prompt, root):
+    def render(prompt, root, *, deadline):
         assert (root / "models/refpacks/references" / pack).read_bytes() == b"pack"
         assert (root / "models/loras" / adapter).read_bytes() == b"adapter"
         assert (root / "input" / frame).read_bytes() == b"picture"
@@ -204,7 +226,7 @@ def test_failed_or_unexpected_output_never_streams(graph, tmp_path, monkeypatch,
         worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else reply
     )
     with pytest.raises(RuntimeError):
-        worker.render(graph, tmp_path)
+        worker.render(graph, tmp_path, deadline=float("inf"))
 
 
 def test_pinned_mount_checks_inventory_and_lengths_without_rereading_weights(
@@ -467,7 +489,7 @@ def test_post_must_deliver_a_production_mov(tmp_path, monkeypatch, slot, filenam
         worker, "api", lambda route, body=None: {"prompt_id": "id"} if body else result
     )
     with pytest.raises(RuntimeError):
-        worker.render(graph, tmp_path)
+        worker.render(graph, tmp_path, deadline=float("inf"))
 
 
 def saved_guide_take(root, packs=None):
@@ -516,7 +538,7 @@ def test_keep_latent_then_refine_in_another_worker_with_a_hub_pack(graph, monkey
     graph["192"]["inputs"]["item_1"] = "refpack: " + pack
     assets = {pack: dict(sha256=digest(b"pack"), data=base64.b64encode(b"pack").decode())}
 
-    def generate(_, root):
+    def generate(_, root, *, deadline):
         return saved_guide_take(root, [pack])
 
     with monkeypatch.context() as generate_only:

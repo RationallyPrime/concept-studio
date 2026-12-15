@@ -180,12 +180,12 @@ extension StudioSession {
     }
 
     var hasStoppableCloudWork: Bool {
-        gpu.hasRunningPod || gpu.isStopping || compute.hasRecoveryWork || compute.isStarting || cockpitPodRental?
-            .mayBeBilling == true
+        gpu.hasRunningPod || gpu.isStopping || compute.hasRecoveryWork || compute.isStarting
+            || cockpitPodRental?.mayBeBilling == true || (!demoMode && compute.hasServerlessWork)
     }
 
     var isStoppingCloudWork: Bool {
-        gpu.isStopping || cockpitPodRental?.stopRequested == true
+        compute.stoppingAll || gpu.isStopping || cockpitPodRental?.stopRequested == true
     }
 
     func requestStopEverything() {
@@ -222,6 +222,7 @@ extension StudioSession {
         for job in compute.jobs.records where job.state == .waiting {
             do { try compute.jobs.cancelWaiting(job.id) } catch { errorMessage = error.localizedDescription }
         }
+        await stopServerlessWork()
         await compute.cancelAdmission()
         await compute.stopRecoveryPods()
         async let h3Failure = stopRetainedH3()

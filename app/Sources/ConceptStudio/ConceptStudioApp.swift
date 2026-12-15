@@ -26,6 +26,9 @@ struct ConceptStudioApp: App {
         let session = StudioSession()
         session.compute.presentLicenceNotice = { await ModelLicenceNotice.review($0) }
         session.compute.presentRefPackEndpointNotice = { await ModelLicenceNotice.reviewRefPackEndpoint() }
+        session.compute.confirmRefPackStop = { [weak session] warning in
+            await session?.ask(.checkRefPackStop(warning)) == .confirm
+        }
         return session
     }()
 
