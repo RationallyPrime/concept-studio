@@ -12,7 +12,7 @@ be added later ([SHOTS-PLAN.md](../SHOTS-PLAN.md) section 7).
 | [LANE-B-MEDIA.md](LANE-B-MEDIA.md) | Wiring, then ShotsMedia: look, renderer, video, passes, packages, CLI, prompt |
 | [LANE-C-SHELL.md](LANE-C-SHELL.md) | The workspace: store, commands, undo, persistence, lists, timeline, inspectors |
 | [LANE-D-VIEWPORT.md](LANE-D-VIEWPORT.md) | The 3D viewport: editor camera, overlays, picking, tools, handles, look-through |
-| [scripts/blockout/](../../../scripts/blockout/README.md) | The Blockout reference kit: parity oracle, extractor and the seed evaluator |
+| [scripts/blockout/](../../../scripts/blockout/README.md) | The Blockout reference kit: the content extractors |
 
 ## Lanes
 

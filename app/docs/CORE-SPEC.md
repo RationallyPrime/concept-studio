@@ -66,7 +66,7 @@ app/
   Package.swift                      swift-tools-version 6.0, Swift 6 language mode, macOS 15
   docs/CORE-SPEC.md                  this file
   Sources/ConceptCore/               library target ConceptCore
-    ConceptCore.swift                module doc, `ConceptCore.version`, `ConceptCore.defaultSkillURL`
+    ConceptCore.swift                module doc, `ConceptCore.defaultSkillURL`
     Models/Errors.swift              ConfigurationError, ModelError, HubError
     Models/JSONValue.swift           JSONValue / JSONObject, Python-compatible serialization, Yams bridge
     Models/Job.swift                 Job, Concept, Endpoints, EndpointSpec, TargetConcept, ThinkingLevel, OutputMode
@@ -598,8 +598,6 @@ public struct RunSummary: Sendable {
     public let elapsed: TimeInterval
     public let sink: JSONObject                        // whatever finalize() returned
     public func counts() -> [SampleStatus: Int]
-    /// {"counts": {...}, "elapsed_s": <1 decimal>, "sink": {...}, "samples": [{"id","status","notes"}]} as cli.py writes to _summary.json
-    public var report: JSONValue { get }
 }
 ```
 
@@ -1622,11 +1620,7 @@ public struct Runner: Sendable {
     public init(job: Job, captioner: ResolvedEndpoint, critic: ResolvedEndpoint? = nil, skill: Skill? = nil,
                 profile: String? = nil, concurrency: Int? = nil, overwrite: Bool = false) throws
 
-    /// Yields each sample's outcome as it completes, at most `concurrency` samples in flight.
-    /// `only` restricts to those sample ids. Source iteration errors finish the stream with that error.
-    public func stream(source: some ImageSource, sink: some CaptionSink, only: Set<String>? = nil)
-        -> AsyncThrowingStream<Outcome, any Error>
-
+    /// Runs at most `concurrency` samples at once; `only` restricts to those sample ids.
     /// Awaits each outcome callback in completion order, then sink.finalize(); elapsed is wall-clock.
     /// Cancellation drains in-flight samples/callbacks before throwing, without finalizing.
     public func run(source: some ImageSource, sink: some CaptionSink, only: Set<String>? = nil,

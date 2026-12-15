@@ -1,5 +1,9 @@
 # Lane A: PrevisCore
 
+> **Done; kept as the original brief.** The port was proved against Blockout and then corrected, so the parity
+> scaffolding described below (the goldens, the golden vectors, the seed evaluator, `PREVIS_GOLDENS`,
+> `PREVIS_VECTORS` and the evaluator's Blockout mode) was removed on 2026-12-15. Do not run those steps.
+
 **Seat:** Gnomon. **Package:** `app/PrevisCore/` (library `PrevisCore`, tests
 `PrevisCoreTests`), plus `scripts/blockout/`.
 

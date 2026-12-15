@@ -64,34 +64,6 @@ public struct Runner: Sendable {
 
     // MARK: - Driving a run
 
-    /// Yields each sample's outcome as it completes, at most `concurrency` in flight.
-    ///
-    /// `only` restricts the run to those sample ids; the source is asked to skip the others
-    /// (`ImageSource.samples(only:)`), so excluded images are neither read nor downloaded. A
-    /// source iteration error finishes the stream with that error, after the samples already in
-    /// flight have settled and their outcomes were yielded. Cancelling the consumer ends the
-    /// stream early without an error (as `AsyncThrowingStream` does) and cancels the in-flight
-    /// work, which settles in the background; a consumer that must tell cancellation from
-    /// completion checks `Task.isCancelled` after the loop, or uses `run`, which does.
-    public func stream(
-        source: some ImageSource,
-        sink: some CaptionSink,
-        only: Set<String>? = nil
-    ) -> AsyncThrowingStream<Outcome, any Error> {
-        let (stream, continuation) = AsyncThrowingStream<Outcome, any Error>.makeStream()
-        let driver = Task {
-            do {
-                try await drive(source: source, sink: sink, only: only, onPartialCaption: nil) { continuation.yield($0)
-                }
-                continuation.finish()
-            } catch {
-                continuation.finish(throwing: error)
-            }
-        }
-        continuation.onTermination = { _ in driver.cancel() }
-        return stream
-    }
-
     /// Reports each settled sample to `onOutcome`, then `sink.finalize()`; `elapsed` is wall-clock.
     /// The callback is awaited in completion order before this call returns or throws.
     ///
