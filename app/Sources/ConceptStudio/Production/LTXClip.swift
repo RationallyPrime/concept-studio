@@ -73,53 +73,133 @@ enum LTXClip {
 }
 
 extension ShotPlan {
+    var ltxKeyframeMode: PromptFacts.KeyframeMode {
+        let first = source(for: .first) != .none
+        let last = source(for: .last) != .none
+        if first, last { return .firstAndLast }
+        if first { return .first }
+        return .none
+    }
+
     func ltxRequest(
         for shot: Shot,
         id: UUID,
         seed: Int,
-        inputs: [TakeInput],
-        assets: [ProductionAsset]
+        inputs: [TakeInput]
     ) throws -> TakeRequest {
         guard hasValidDuration(for: shot) else { throw StudioError.message(Self.durationError(for: shot)) }
-        let text = try renderPrompt(for: shot)
-        let passage = text.sections
-            .filter { !["subject_definitions", "summary", "retention_analysis"].contains($0.key) }
-        let scene = passage.isEmpty ? text.text : passage.map(\.text).joined(separator: " ")
-        let cast = routes.compactMap { route -> String? in
-            guard let asset = assets.first(where: { $0.slug == route.slug }) else { return nil }
-            var detail = route.method == .textOnly ? "\(asset.name). \(asset.description)" : ""
-            if let wearer = assets.first(where: { $0.slug == route.wornBy }) {
-                detail += " \(wearer.name) wears \(asset.name)."
-            }
-            return detail
-        }
-        func value(_ input: String) -> String {
-            overrides[.init(node: "35", input: input)]?.stringValue ?? ""
-        }
-        let parts = [value("style"), scene] + cast + [value("soundscape"), value("music")]
-        let prompt = parts.map {
-            $0.replacingOccurrences(
-                of: #"(?m)^(integrated_multimodal_description|overall_soundscape|non_diegetic_music):\s*"#,
-                with: "", options: .regularExpression
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
-        }.filter { !$0.isEmpty }
-            .map { ".!?".contains($0.last ?? ".") ? $0 : $0 + "." }.joined(separator: " ")
-        guard !prompt.isEmpty else { throw StudioError.message(Self.emptyShotMessage) }
-        guard prompt.range(
-            of: #"<(Subject|Picture|Audio|Video)\s+\d+>"#,
-            options: [.regularExpression, .caseInsensitive]
-        ) == nil else {
-            throw StudioError.message("Replace H3 reference tags with names in the LTX-2.5 Shot text.")
+        let reviewed = try renderPrompt(for: shot).text
+        let problems = ShotPromptCompiler.ltxProblems(in: reviewed)
+        guard problems.isEmpty else {
+            throw StudioError.message(problems.joined(separator: "\n"))
         }
         let graph = try LTXClip.graph(
-            id: id, prompt: prompt, seed: seed, frames: shot.frameCount,
+            id: id, prompt: reviewed, seed: seed, frames: shot.frameCount,
             canvas: ShotFrame(shot: shot, plan: self).resolution(), inputs: inputs
         )
         return TakeRequest(
             recipeID: .clip, seed: seed, expectedFrameCount: shot.frameCount, graph: graph, renderModel: .ltx25,
             branches: renderBranches.intersection([.startFrame, .endFrame]), routes: routes,
-            beats: [.init(text: prompt, frameCount: shot.frameCount)], reviewedPrompt: prompt,
+            beats: [.init(text: reviewed, frameCount: shot.frameCount)], reviewedPrompt: reviewed,
             requestedSeconds: duration(for: shot), automaticVRAMProfile: false
+        )
+    }
+}
+
+extension ProductionProject {
+    /// Looks up non-empty trigger words for adapters actively routed in `plan`, deduplicating shared adapter IDs.
+    @MainActor
+    func adapterTriggers(
+        for plan: ShotPlan,
+        library: AdapterLibrary
+    ) -> [UUID: [String]] {
+        let adapterSlugs = Set(
+            plan.routes
+                .filter { $0.method == .adapter && $0.importedAdapterID == nil }
+                .map(\.slug)
+        )
+        var triggers: [UUID: [String]] = [:]
+        for asset in assets where adapterSlugs.contains(asset.slug) {
+            guard let id = asset.adapterID, triggers[id] == nil,
+                  let words = try? library.triggers(for: id), !words.isEmpty else { continue }
+            triggers[id] = words
+        }
+        return triggers
+    }
+
+    /// Structured scene, cast-relationship, keyframe, camera, timing, and dialogue facts for LTX-2.5 prompt writing.
+    func ltxPromptFacts(
+        scene: PrevisScene,
+        shot: Shot,
+        plan: ShotPlan,
+        catalog: ContentCatalog,
+        adapterTriggers: [UUID: [String]] = [:]
+    ) throws -> PromptFacts {
+        var seenSlugs: Set<String> = []
+        var cast: [PromptFacts.CastReference] = []
+        for route in plan.routes where seenSlugs.insert(route.slug).inserted {
+            guard let asset = assets.first(where: { $0.slug == route.slug }) else { continue }
+            let entityIDs = scene.entities
+                .filter { $0.referenceAssetSlug == route.slug }
+                .map(\.id)
+            let wornBy = route.wornBy.map { wearerSlug in
+                assets.first(where: { $0.slug == wearerSlug })?.name ?? wearerSlug
+            }
+            let trigger: String?
+            if route.method == .adapter {
+                if let importedID = route.importedAdapterID {
+                    let raw = asset.hubAdapters.first(where: { $0.id == importedID })?.trigger
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    trigger = raw.isEmpty ? nil : raw
+                } else if let adapterID = asset.adapterID {
+                    let joined = (adapterTriggers[adapterID] ?? [])
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: ", ")
+                    trigger = joined.isEmpty ? nil : joined
+                } else {
+                    trigger = nil
+                }
+            } else {
+                trigger = nil
+            }
+            cast.append(PromptFacts.CastReference(
+                slug: asset.slug,
+                name: asset.name,
+                role: asset.role,
+                description: asset.description,
+                entityIDs: entityIDs,
+                wornBy: wornBy,
+                trigger: trigger
+            ))
+        }
+        let boundSlugs = scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs
+        for slug in boundSlugs where seenSlugs.insert(slug).inserted {
+            guard let asset = assets.first(where: { $0.slug == slug }) else { continue }
+            let entityIDs = scene.entities
+                .filter { $0.referenceAssetSlug == slug }
+                .map(\.id)
+            cast.append(PromptFacts.CastReference(
+                slug: asset.slug,
+                name: asset.name,
+                role: asset.role,
+                description: asset.description,
+                entityIDs: entityIDs
+            ))
+        }
+        let style = plan.controls[ShotPlan.style.fieldID]?.stringValue
+        let sound = plan.controls[H3CockpitFieldAddress(node: "35", input: "soundscape").fieldID]?.stringValue
+        let music = plan.controls[H3CockpitFieldAddress(node: "35", input: "music").fieldID]?.stringValue
+        return try ShotPromptCompiler.facts(
+            scene: scene,
+            shotID: shot.id,
+            catalog: catalog,
+            referenceMap: nil,
+            cast: cast,
+            keys: plan.ltxKeyframeMode,
+            style: style,
+            sound: sound,
+            music: music
         )
     }
 }

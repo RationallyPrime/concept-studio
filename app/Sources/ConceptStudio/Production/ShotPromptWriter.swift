@@ -152,16 +152,41 @@ enum ShotPromptWriter {
             try await Task.sleep(until: deadline, clock: .continuous)
         }
     ) async throws -> [String] {
+        try await runWithDeadline(using: endpoint, waitForDeadline: waitForDeadline) { resolved in
+            try await generate(input, endpoint: resolved)
+        }
+    }
+
+    static func writeLTX(
+        _ facts: PromptFacts,
+        using endpoint: @escaping @MainActor () async throws -> ResolvedEndpoint,
+        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = { deadline in
+            try await Task.sleep(until: deadline, clock: .continuous)
+        }
+    ) async throws -> ShotPrompt {
+        guard facts.renderModel == .ltx25 else {
+            throw Failure.failed("Use the H3 prompt writer for MiniMax H3 shots.")
+        }
+        return try await runWithDeadline(using: endpoint, waitForDeadline: waitForDeadline) { resolved in
+            try await ShotPromptCompiler.write(facts, endpoint: resolved)
+        }
+    }
+
+    private static func runWithDeadline<Value: Sendable>(
+        using endpoint: @escaping @MainActor () async throws -> ResolvedEndpoint,
+        waitForDeadline: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void,
+        work: @escaping @Sendable (ResolvedEndpoint) async throws -> Value
+    ) async throws -> Value {
         try Task.checkCancellation()
         let deadline = ContinuousClock.now + timeout
-        let (results, result) = AsyncStream<Result<[String], any Error>>.makeStream(
+        let (results, result) = AsyncStream<Result<Value, any Error>>.makeStream(
             bufferingPolicy: .bufferingOldest(1)
         )
         let request = Task {
             do {
                 let resolved = try await endpoint()
-                let prompts = try await generate(input, endpoint: resolved)
-                result.yield(.success(prompts))
+                let value = try await work(resolved)
+                result.yield(.success(value))
             } catch is CancellationError {
                 result.yield(.failure(CancellationError()))
             } catch {
@@ -195,8 +220,8 @@ enum ShotPromptWriter {
         }
         try Task.checkCancellation()
         switch outcome {
-        case let .success(prompts):
-            return prompts
+        case let .success(value):
+            return value
         case let .failure(error):
             if error is CancellationError { throw CancellationError() }
             if let failure = error as? Failure { throw failure }
