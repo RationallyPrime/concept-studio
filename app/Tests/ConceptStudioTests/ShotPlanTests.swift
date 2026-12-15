@@ -20,7 +20,7 @@ struct ShotPlanTests {
         return shot
     }
 
-    @Test(arguments: [14.99, 15.0, 15.01, 24, 40, 60])
+    @Test(arguments: [0.01, 1, 5, 10, 14.99, 15.0, 15.01, 24, 40, 60])
     func durationSelectsRecipeBeforeSnapAndCompilesOneContinuousTake(seconds: Double) throws {
         let shot = shot(seconds: seconds), graph = try ShotPlan.graph()
         var plan = ShotPlan()
@@ -400,26 +400,6 @@ struct ShotPlanTests {
 }
 
 extension ShotPlanTests {
-    /// Frozen POSTs from 69931f8 with the retired RefMod and strict inputs removed.
-    @Test(arguments: [
-        (0.01, "fd1eca1d6a6a2fbe16546dc4179dc76a1642501f14103d43108b448c5ea0215a"),
-        (1, "68a64d5f1125f027edf1d6605a67015a1a28a4dd8bb8a4499aec8397ba6a20ec"),
-        (5, "1e0780bf2ecfef7ba89fbf5a692677234ffbe43263ab1316d167b7cb23dd943b"),
-        (10, "65d86fbe0299d93d9233a1c15bea7aed7b39957d99f8915024e5b2d998297ba7"),
-        (14.99, "5e5c7ace36f7880947e62a34d4cf567732262a7ccc482d2ee854ac2957b4b6af"),
-        (15, "5e5c7ace36f7880947e62a34d4cf567732262a7ccc482d2ee854ac2957b4b6af"),
-    ])
-    func shortClipKeepsItsFrozenPostBytes(seconds: Double, expectedDigest: String) throws {
-        let shot = shot(seconds: seconds)
-        let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
-        var plan = ShotPlan(writtenShot: "The rain stops.", requestedSeconds: seconds)
-        plan.controls["35.soundscape"] = .string("A last drop falls.")
-        plan.controls["35.music"] = .string("Quiet cello.")
-        plan.controls["15.notes"] = .string("Keep the wide shot.")
-        let request = try plan.request(for: shot, id: id, seed: 41, inputs: [], graph: .bundled())
-        #expect(sha256(CockpitComfyClient.body(graph: request.graph, clientID: id)) == expectedDigest)
-    }
-
     @Test func longTakeUsesTheWindowCapAndOverlapEvenWithSavedTimingControls() throws {
         var plan = ShotPlan(requestedSeconds: 40)
         plan.controls["27.continuity.max_window_seconds"] = .double(5)

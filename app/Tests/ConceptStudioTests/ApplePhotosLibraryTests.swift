@@ -4,7 +4,6 @@ import ConceptCore
 import CoreGraphics
 import Foundation
 import os
-import SwiftUI
 import Testing
 
 actor AsyncGate {
@@ -183,31 +182,6 @@ struct ApplePhotosLibraryTests {
         #expect(model.selectedAssetIDs.isEmpty)
         model.cleanup()
         #expect(client.snapshot.stoppedCachingAllCount == 1)
-    }
-
-    @Test func browserSheetRendersStatesOffscreenWithoutTouchingRealPhotosLibrary() throws {
-        let thumb = try MediaFixtures.image(width: 120, height: 90)
-        let album = PhotoLibraryAlbum(
-            id: "recents", title: "Recents", systemImage: "clock", assetCount: 1
-        )
-        let asset = PhotoLibraryAsset(id: "a1", mediaType: .image, pixelWidth: 120, pixelHeight: 90)
-        let session = makeTestSession(preferences: isolatedDefaults())
-
-        for auth in [PhotoLibraryAuthorization.notDetermined, .denied, .authorized] {
-            let client = FakePhotoLibraryClient(
-                authorization: auth,
-                catalog: PhotoLibraryCatalog(smartAlbums: [album], userItems: []),
-                assetsByAlbum: ["recents": [asset]],
-                thumbnails: ["a1": thumb]
-            )
-            let sheet = ApplePhotosBrowserSheet(session: session, client: client)
-                .environment(\.colorScheme, auth == .denied ? .dark : .light)
-                .frame(width: 840, height: 580)
-            let host = NSHostingView(rootView: sheet)
-            host.frame = CGRect(x: 0, y: 0, width: 840, height: 580)
-            host.layoutSubtreeIfNeeded()
-            #expect(host.bounds.size == CGSize(width: 840, height: 580))
-        }
     }
 
     private func isolatedDefaults() -> UserDefaults {

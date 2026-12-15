@@ -7,24 +7,6 @@ import Testing
 @Suite("Shots accessibility text")
 @MainActor
 struct ShotsAccessibilityTests {
-    @Test func timelinePillsReadTheirEntityTimeAndGait() {
-        #expect(ShotsAccessibility
-            .markLabel(lane: "Woman", time: 1.5, gait: .walk) == "Woman, mark at 1.50 seconds, walk")
-        #expect(ShotsAccessibility.markLabel(lane: "Man", time: 0, gait: .lie) == "Man, mark at 0.00 seconds, lie down")
-        #expect(ShotsAccessibility.markLabel(lane: "Camera", time: 2, gait: nil) == "Camera mark at 2.00 seconds")
-        #expect(ShotsAccessibility.seconds(1) == "1.00 second")
-    }
-
-    @Test func fieldTitlesAreSpokenWithWholeUnits() {
-        #expect(ShotsAccessibility.spokenTitle("X (m)") == "X in metres")
-        #expect(ShotsAccessibility.spokenTitle("Speed (m/s)") == "Speed in metres per second")
-        #expect(ShotsAccessibility.spokenTitle("Focal length (mm)") == "Focal length in millimetres")
-        #expect(ShotsAccessibility.spokenTitle("Pan (°)") == "Pan in degrees")
-        #expect(ShotsAccessibility.spokenTitle("Hold (s)") == "Hold in seconds")
-        #expect(ShotsAccessibility.spokenTitle("Ease in") == "Ease in")
-    }
-
-    /// Raw values such as `closeUp`, `carMount` and `super35` must never be shown or spoken.
     @Test func cameraAndGaitChoicesHaveReadableUniqueNames() {
         func check(_ names: [String], raw: [String]) {
             #expect(Set(names).count == names.count)

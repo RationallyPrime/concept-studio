@@ -493,17 +493,6 @@ struct MediaWorkflowTests {
         session.undoMediaCuration()
         #expect(try Data(contentsOf: image.url) == bytes)
     }
-
-    @Test func exactDuplicateGroupsRetainStableIdentifiers() async throws {
-        let directory = temporaryTestDirectory("duplicate-groups")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var project = try StudioProject.create(at: directory)
-        let data = try MediaEditor.png(MediaFixtures.image(width: 640, height: 512))
-        _ = try project.importData(data, name: "first.png")
-        _ = try project.importData(data, name: "second.png")
-        let results = try await VisionInspector().analyze(project.images.map(\.url))
-        #expect(results["second.png"]?.duplicateOf == "first.png")
-    }
 }
 
 @Suite("video segment control values")

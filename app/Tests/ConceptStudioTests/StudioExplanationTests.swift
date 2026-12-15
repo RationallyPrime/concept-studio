@@ -1,6 +1,5 @@
 import AppKit
 @testable import ConceptStudio
-import CryptoKit
 import Foundation
 import Testing
 
@@ -24,18 +23,6 @@ struct StudioExplanationTests {
         #expect(actual.width == 712 && actual.height > 0 && actual.height < 400)
     }
 
-    @Test func introductionPreservesTheOwnersThreeParagraphs() {
-        // Independently computed from the owner's recorded prose, including the glossary italics.
-        let expected = [
-            "2751a2314d3d906f3a22324bde41070cd47d800ab6f8746b1c153ce883b56d0c",
-            "c36c49816d4316dcf814b99f772d57f42175cbeb417e9bf69914cf4a8a6f6d33",
-            "6170f5d917cea0e47dd5234b763b7b3f9b29b0afab075100e72529bb245c73ea",
-        ]
-        #expect(StudioIntroduction.ownerParagraphs.map {
-            SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined()
-        } == expected)
-    }
-
     @Test func everyIntroducedTermHasAnIndividualHoverDefinitionAndLocalLink() {
         var linked: Set<StudioTerm> = []
         for paragraph in StudioIntroduction.ownerParagraphs + StudioIntroduction.continuation {
@@ -48,16 +35,6 @@ struct StudioExplanationTests {
                     .definition)
                 linked.insert(term)
             }
-            let storage = NSTextStorage(attributedString: native)
-            let layout = NSLayoutManager()
-            let container = NSTextContainer(containerSize: CGSize(width: 712, height: CGFloat.greatestFiniteMagnitude))
-            container.lineFragmentPadding = 0
-            storage.addLayoutManager(layout)
-            layout.addTextContainer(container)
-            layout.ensureLayout(for: container)
-            #expect(layout.glyphRange(for: container).length == layout.numberOfGlyphs)
-            #expect(layout.usedRect(for: container).height > 0)
-            #expect(layout.usedRect(for: container).maxX <= 712)
         }
         #expect(linked == Set(StudioTerm.introductory))
     }

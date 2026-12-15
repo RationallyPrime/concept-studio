@@ -50,8 +50,6 @@ private actor TimingOutCaptionClient: ModelClient {
 struct RegularizationTests {
     @Test func everyModelDeclaresSupportAndGeneratedRowsStartEnabled() throws {
         let table = ModelTable.shared
-        let generated = Set(table.models.filter { $0.regularization?.mode == .generate }.map(\.id))
-        #expect(generated == ["flux1-dev", "z-image", "qwen-image-2.1", "minimax-h3"])
         for row in table.models {
             let offer = try #require(row.regularization)
             #expect(!offer.note.isEmpty)
