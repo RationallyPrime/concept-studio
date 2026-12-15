@@ -54,8 +54,12 @@ struct RunPodServerless {
         let error: String?
         var executionMilliseconds: Int?
 
+        var isTerminal: Bool {
+            [.completed, .failed, .timedOut, .cancelled].contains(state)
+        }
+
         func executionCost(hourlyRate: Double?) -> Double? {
-            guard [.completed, .failed, .timedOut, .cancelled].contains(state),
+            guard isTerminal,
                   let milliseconds = executionMilliseconds, milliseconds >= 0,
                   let hourlyRate, hourlyRate > 0 else { return nil }
             return hourlyRate * Double(milliseconds) / 3_600_000

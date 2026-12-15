@@ -484,12 +484,15 @@ extension ReferenceAssetTests {
 }
 
 extension RunPodServerlessTests {
-    @Test(arguments: ["fixture", "unknown", "lost"])
+    @Test(arguments: ["fixture", "unknown", "lost", "dropped"])
     func serverlessBuildPreservesWaitingRequestUntilSubmission(_ device: String) async throws {
         let item: JSONValue = .object(["stats": .object(["gpu": .string(device)])])
-        let wire = ServerlessLifecycleWire(
-            streams: [.items(state: "COMPLETED", items: [item])], status: ("COMPLETED", nil, 36000)
-        )
+        let wire = device == "dropped"
+            ? ServerlessLifecycleWire(streams: [.fail(.networkConnectionLost)])
+            : ServerlessLifecycleWire(
+                streams: [.items(state: "COMPLETED", items: [item])],
+                status: ("COMPLETED", nil, 36000)
+            )
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
         let session = makeTestSession(preferences: preferences.defaults)
@@ -529,7 +532,11 @@ extension RunPodServerlessTests {
         #expect(jobs.records.count == 1)
         let row = try #require(jobs.records.first)
         #expect(row.state == .failed && row.id == queued.id)
-        if device == "lost" {
+        if device == "dropped" {
+            #expect(await wire.cancelRequests == 1)
+            #expect(session.needsCloseConfirmation && row.cost == nil)
+            #expect(row.detail.contains("did not confirm"))
+        } else if device == "lost" {
             #expect(row.remoteID == nil && row.cost == nil)
             #expect(session.needsCloseConfirmation)
             #expect(row.detail.contains("may still be running"))

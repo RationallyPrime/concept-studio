@@ -159,15 +159,19 @@ extension GPUWorkspace {
             try await Self.awaitServerlessBuild(job, on: endpoint, client: client, items: &items, progress: progress)
         } catch {
             let cancelled = Task.isCancelled
-            let status = await Task {
-                if cancelled { try? await client.cancel(job, on: endpoint) }
+            // A build has no resumable stream. If collection breaks, settle the original job before retry.
+            let status = await Task<RunPodServerless.Job?, Never> {
+                if !cancelled, let observed = try? await client.status(of: job, on: endpoint),
+                   observed.isTerminal { return observed }
+                _ = try? await client.cancel(job, on: endpoint)
                 return try? await client.status(of: job, on: endpoint)
             }.value
-            if cancelled, status.map({ [.failed, .cancelled, .timedOut, .completed].contains($0.state) }) != true {
-                compute?.unconfirmedBuildStop =
-                    "RunPod did not confirm the RefPack stop. Check job \(job) in the original account."
+            build.cost = await Task { await Self.buildCost(items, status: status, client: client) }.value
+            if status?.isTerminal != true {
+                let warning = "RunPod did not confirm the RefPack stop. Check job \(job) in the original account."
+                compute?.unconfirmedBuildStop = warning
+                if !cancelled { throw StudioError.message(warning) }
             }
-            build.cost = await Self.buildCost(items, status: status, client: client)
             if !cancelled,
                let reason = status?.error { throw StudioError.message("The serverless build failed: \(reason)") }
             throw error
