@@ -45,6 +45,7 @@ struct ShotsBlockingSheet: View {
                     : "\(session.promptModelUnavailableReason ?? "No Prompt model is chosen in Settings.") "
                     + "Shots reads the description itself instead; spell out the frame words, such as "
                     + "\"frame left\" and \"behind the\".")
+            FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle").shotsAttention()
             }

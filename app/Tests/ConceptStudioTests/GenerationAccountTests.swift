@@ -49,15 +49,13 @@ struct GenerationAccountTests {
         let requests = GenerationTransport()
         session.gpu.provider = RunPodProvider(key: "first", transport: requests)
         try secrets.save("first-read", account: session.gpu.renderTokenKey)
-        let presentation = ServerlessRenderPresentation.open(session: session)
         let emptyAccount = RunPodProvider(key: "no-token", transport: requests)
         if beforeFirstLayout { session.gpu.provider = emptyAccount }
         var submitted: [String] = []
         let sheet = try ShotControls(
             content: ServerlessRenderSheet(
                 session: session, project: ProductionProject.create(at: root), draft: nil,
-                renderRepos: .constant(""), initialReadToken: presentation.initialToken,
-                initialAccount: presentation.account,
+                renderRepos: .constant(""), transport: FilmAccountFixture(),
                 onCancel: {}, onSubmit: { token, _, _ in submitted.append(token) }
             ),
             size: CGSize(width: 580, height: 680)
@@ -65,6 +63,7 @@ struct GenerationAccountTests {
         defer { sheet.close() }
         let title = "Render one take"
         if !beforeFirstLayout {
+            try #require(await eventually { sheet.find(title, control: true)?.isAccessibilityEnabled?() == true })
             try await sheet.press(title)
             #expect(submitted == ["first-read"])
             submitted.removeAll()

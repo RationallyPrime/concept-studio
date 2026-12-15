@@ -47,7 +47,11 @@ struct StudioSettingsView: View {
                     Text("Accounts & settings").font(.title2.weight(.semibold))
                 }
                 Spacer()
-                if session.demoMode { DemoBadge() }
+                if session.demoMode {
+                    DemoBadge()
+                } else {
+                    FilmSetupButton(session: session, onReturn: reloadKeyStatuses)
+                }
                 Button("Help", systemImage: "questionmark.circle") { openWindow(id: "help") }
                     .help("Open the training explanation and searchable definitions.")
             }.padding(24)
@@ -188,7 +192,7 @@ struct StudioSettingsView: View {
                 LabeledContent("Status", value: keyStatus(account))
             }.formStyle(.columns)
 
-            if let url = accountKeyURL {
+            if let url = ProviderChoices.keyURL(for: account) {
                 Link("Get a key from \(title(account))", destination: url).foregroundStyle(StudioStyle.accent)
                     .help("Opens the service’s key settings; it does not create a key or buy credits.")
             }
@@ -250,18 +254,6 @@ struct StudioSettingsView: View {
         }
     }
 
-    private var accountKeyURL: URL? {
-        switch account {
-        case "openrouter": URL(string: "https://openrouter.ai/settings/keys")
-        case "vercel": URL(string: "https://vercel.com/ai-gateway")
-        case "gateway": URL(string: "https://logfire.pydantic.dev")
-        case "google": URL(string: "https://aistudio.google.com/apikey")
-        case "anthropic": URL(string: "https://console.anthropic.com/settings/keys")
-        case "openai": URL(string: "https://platform.openai.com/api-keys")
-        default: nil
-        }
-    }
-
     private func keyStatus(_ name: String) -> String {
         if session.demoMode { return "Demo · no key used" }
         guard keyPresence[name] == true else { return "Not set" }
@@ -314,6 +306,7 @@ struct StudioSettingsView: View {
         guard !value.isEmpty else { return }
         do {
             try session.secrets.save(value, account: name)
+            session.providerCredentialRevision &+= 1
             keyPresence[name] = true
             keyStatusText[name] = "Checking…"
             clearProviderModels(for: name)
@@ -331,6 +324,7 @@ struct StudioSettingsView: View {
         do {
             try session.secrets.save("", account: name)
             cancelKeyCheck()
+            session.providerCredentialRevision &+= 1
             keyPresence[name] = false
             keyStatusText[name] = "Not set"
             clearProviderModels(for: name)

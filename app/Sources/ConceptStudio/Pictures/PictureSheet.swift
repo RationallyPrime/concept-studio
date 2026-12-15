@@ -79,11 +79,13 @@ struct PictureSheet: View {
             }
             Divider()
             if models.isEmpty {
-                ContentUnavailableView(
-                    "Add an image provider in Settings",
-                    systemImage: "key",
-                    description: Text("Use an OpenAI API key or Gemini API key. ChatGPT sign-in is for text.")
-                )
+                ContentUnavailableView {
+                    Label("Connect an image provider", systemImage: "key")
+                } description: {
+                    Text("You only need an OpenAI or Gemini API key for pictures.")
+                } actions: {
+                    FilmSetupButton(session: session, operation: .picture, onReturn: loadModels)
+                }
             } else {
                 HStack(alignment: .top, spacing: 16) {
                     ScrollView {
@@ -255,6 +257,8 @@ struct PictureSheet: View {
                 if let old = priorPrompt { Button("Undo rewrite") { recipe.prompt = old; priorPrompt = nil }}
             }
             Text("Improve sends only your words to the shot prompt model.").font(.caption).foregroundStyle(.secondary)
+            FilmSetupButton(session: session, operation: .prompt, label: "Set up prompt writing…")
+                .disabled(running)
             Text("Send the prompt and \(sources.count) picture(s) to \(provider) from this Mac. No rental.")
                 .font(.callout)
             Text("Output ≈ $\(recipe.outputUSD, specifier: "%.3f") USD. Inputs, reasoning and previews may cost extra.")
