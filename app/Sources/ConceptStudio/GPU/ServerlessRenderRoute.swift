@@ -129,7 +129,9 @@ struct RenderHub {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let response = try await transport.send(request)
+        // Hub file HEADs redirect to signed storage. Credential-bearing API requests stay on the API host.
+        let client = method == "HEAD" ? transport : transport.refusingRedirects()
+        let response = try await client.send(request)
         guard (200 ..< 300).contains(response.status) else {
             throw target.failure(status: response.status)
         }

@@ -295,7 +295,7 @@ struct RunPodServerless {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = JSONValue.object(body).pythonDumpsData()
         }
-        let response = try await transport.send(request)
+        let response = try await transport.refusingRedirects().send(request)
         guard (200 ..< 300).contains(response.status) || accepted.contains(response.status) else {
             let problem = try? JSONValue(parsing: response.body).objectValue
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
