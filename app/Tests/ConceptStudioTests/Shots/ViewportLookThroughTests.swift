@@ -239,6 +239,51 @@ extension ViewportLookThroughTests {
     }
 
     @Test
+    func hostedShotCameraViewRendersLetterboxedCanvasAndUpdatesOnPlayheadChange() async throws {
+        let store = try ShotsStore(
+            catalog: ContentCatalog.bundled(),
+            document: ShotsSamples.twoPersonWalk(small: true),
+            saveURL: nil
+        )
+        let session = ShotCameraPreviewSession { frame, _ in
+            try self.makeSolidImage(
+                width: frame.canvas.width,
+                height: frame.canvas.height,
+                red: frame.index == 11 ? 220 : 40
+            )
+        }
+        let hostSize = CGSize(width: 640, height: 480)
+        let host = NSHostingView(
+            rootView: ShotCameraView(store: store, session: session)
+                .frame(width: hostSize.width, height: hostSize.height)
+        )
+        host.frame = CGRect(origin: .zero, size: hostSize)
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: hostSize),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        await session.waitForIdle()
+        #expect(session.renderedRequest?.frame.index == 0)
+
+        store.playhead = 11
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        await session.waitForIdle()
+        #expect(session.renderedRequest?.frame.index == 11)
+        let renderedBytes = try decodedSRGBBytes(of: #require(session.renderedImage))
+        #expect(renderedBytes.first == 220)
+    }
+
+    @Test
     func letterboxRectFitsPortraitLandscapeAndSquareCanvasesAndUpdatesRequestOnCanvasAndLightingEdits() throws {
         let portrait = ShotCanvas(width: 640, height: 1152)
         let landscape = ShotCanvas(width: 1152, height: 640)

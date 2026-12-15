@@ -6,7 +6,7 @@ import SwiftUI
 import Testing
 
 extension ShotStepNavigationTests {
-    @Test(arguments: [ShotStep.setup, .cast])
+    @Test(arguments: [ShotStep.setup, .cast, .staging])
     func switchChangesOnlyTheVisibleSettings(_ step: ShotStep) async throws {
         let directory = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -51,6 +51,10 @@ extension ShotStepNavigationTests {
         for advanced in [false, true, false] {
             if session.advancedUser != advanced { try await controls.press("Advanced") }
 
+            if step == .staging {
+                try await controls.requireText("Open Blockout")
+                try #require(await eventually(within: 5) { controls.containsText("Blocking settings") == advanced })
+            }
             if step == .setup {
                 try await controls.requireText(advanced ? "FETA" : "Saved speed")
                 if !advanced { #expect(!controls.containsText("FETA weight")) }
