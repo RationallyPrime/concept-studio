@@ -1,0 +1,83 @@
+{
+  "fps": 24,
+  "capSeconds": 15,
+  "overlapSeconds": 3,
+  "cases": [
+    {
+      "seconds": 5,
+      "frames": 124,
+      "latents": 37,
+      "beatFrames": [124],
+      "frameCuts": [0, 124],
+      "windowLatents": 37,
+      "starts": [0],
+      "overlapLatents": 0,
+      "stagger": false
+    },
+    {
+      "seconds": 15,
+      "frames": 362,
+      "latents": 107,
+      "beatFrames": [362],
+      "frameCuts": [0, 362],
+      "windowLatents": 107,
+      "starts": [0],
+      "overlapLatents": 0,
+      "stagger": false
+    },
+    {
+      "seconds": 16,
+      "frames": 379,
+      "latents": 112,
+      "beatFrames": [189, 190],
+      "frameCuts": [0, 188, 379],
+      "windowLatents": 70,
+      "starts": [0, 42],
+      "overlapLatents": 21,
+      "stagger": false
+    },
+    {
+      "seconds": 36,
+      "frames": 872,
+      "latents": 257,
+      "beatFrames": [290, 291, 291],
+      "frameCuts": [0, 290, 579, 872],
+      "windowLatents": 100,
+      "starts": [0, 78, 157],
+      "overlapLatents": 21,
+      "stagger": true,
+      "prompts": ["<Subject 1> crosses.", "<Subject 2> crosses.", "<Subject 3> crosses."],
+      "windows": [
+        {
+          "beatLabels": ["<Picture 1>"],
+          "labels": ["<Picture 1>", "<Picture 2>", "<Audio 1>"],
+          "referenceTokens": 520,
+          "targetTokens": 7536
+        },
+        {
+          "beatLabels": ["<Picture 2>", "<Audio 1>"],
+          "labels": ["<Picture 1>", "<Picture 2>", "<Picture 3>", "<Audio 1>"],
+          "referenceTokens": 776,
+          "targetTokens": 7536
+        },
+        {
+          "beatLabels": ["<Picture 3>"],
+          "labels": ["<Picture 2>", "<Picture 3>", "<Audio 1>"],
+          "referenceTokens": 520,
+          "targetTokens": 7536
+        }
+      ]
+    },
+    {
+      "seconds": 60,
+      "frames": 1433,
+      "latents": 422,
+      "beatFrames": [238, 239, 239, 239, 239, 239],
+      "frameCuts": [0, 238, 477, 715, 953, 1195, 1433],
+      "windowLatents": 90,
+      "starts": [0, 65, 130, 195, 264, 332],
+      "overlapLatents": 21,
+      "stagger": true
+    }
+  ]
+}
