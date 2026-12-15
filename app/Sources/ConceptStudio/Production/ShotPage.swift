@@ -23,7 +23,7 @@ struct ShotPage: View {
     @State private var live = H3CockpitLiveFeed()
     @State private var previewTakeID: UUID?
     @State private var renderError: String?
-    @State private var serverlessPresentation: ServerlessRenderPresentation?
+    @State private var showingServerless = false
     @AppStorage("ConceptStudio.renderHubRepositories") private var renderRepos = ""
 
     private var jobs: [ComputeJob] {
@@ -117,32 +117,32 @@ struct ShotPage: View {
                         .disabled(job.remoteID == nil)
                     } else {
                         Spacer()
-                        Button("Render on RunPod Serverless…") {
-                            serverlessPresentation = ServerlessRenderPresentation.open(session: session)
+                        if shot.model == .h3 {
+                            setupSummary
                         }
-                        .disabled(shot.model == .ltx25 || !canRender || session.busy)
-                        .help(
-                            shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
-                                renderBlockedReason
-                                ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
-                                + "and any RefPack upload before submitting."
-                        )
+                        Button("Render on RunPod Serverless…") { showingServerless = true }
+                            .disabled(shot.model == .ltx25 || !canRender || session.busy)
+                            .help(
+                                shot.model == .ltx25 ? "Serverless uses H3. Use a pod with the LTX-2.5 weights." :
+                                    renderBlockedReason
+                                    ?? "Paid RunPod Serverless render. Reviews cost, Hugging Face permissions, "
+                                    + "and any RefPack upload before submitting."
+                            )
                     }
                 }.padding(8)
             }
             status
         }
-        .sheet(item: $serverlessPresentation) { presentation in
+        .sheet(isPresented: $showingServerless) {
             ServerlessRenderSheet(
                 session: session,
                 project: project,
                 draft: draft,
                 renderRepos: $renderRepos,
-                initialReadToken: presentation.initialToken,
-                initialAccount: presentation.account,
-                onCancel: { serverlessPresentation = nil },
+                longTake: draft?.recipe(for: shot) == .longTake,
+                onCancel: { showingServerless = false },
                 onSubmit: { token, retainLatent, publication in
-                    serverlessPresentation = nil
+                    showingServerless = false
                     enqueue(serverlessToken: token, retainLatent: retainLatent, publication: publication)
                 }
             )
@@ -179,6 +179,24 @@ struct ShotPage: View {
         .onDisappear { live.stop() }
         .onChange(of: jobs + finishJobs, initial: true) { _, _ in refreshTakes() }
         .onChange(of: store.historyRestores) { _, _ in followHistory() }
+    }
+
+    @ViewBuilder private var setupSummary: some View {
+        let route = H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
+        let publish = FilmSetup.needsPublisher(
+            localPacks: route == .ref2va && !project.refPacksPendingPublication(for: draft?.routes ?? []).isEmpty,
+            repositories: renderRepos
+        )
+        let operation = FilmSetup.Operation.take(publish: publish, long: draft?.recipe(for: shot) == .longTake)
+        let remaining = session.filmSetup(for: route).outstanding(for: operation)
+        FilmSetupButton(
+            session: session, operation: operation, route: route,
+            label: remaining.isEmpty ? "Accounts ready" : "Finish setup (\(remaining.count))…"
+        )
+        .task(id: operation) { await session.loadFilmConnections(operation) }
+        .task(id: route.rawValue + session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+            await session.filmAccounts.refresh(session, route: route)
+        }
     }
 
     private func followHistory() {

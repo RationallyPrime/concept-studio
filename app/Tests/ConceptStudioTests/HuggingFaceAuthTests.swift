@@ -500,9 +500,10 @@ extension HuggingFaceAuthTests {
         var submitted: RefPackPublishing.Review?
         let requested = AsyncGate(), response = AsyncGate()
         await fixture.holdManualLookup(started: requested, release: response)
+        try secrets.save("worker-read", account: session.gpu.renderTokenKey)
         let sheet = ShotControls(content: ServerlessRenderSheet(
             session: session, project: project, draft: ShotPlan(routes: [route]), renderRepos: .constant(""),
-            initialReadToken: "worker-read", onCancel: {}, onSubmit: { _, _, review in submitted = review }
+            transport: FilmAccountFixture(), onCancel: {}, onSubmit: { _, _, review in submitted = review }
         ))
         defer { sheet.close() }
         try await sheet.requireText("Render one take")

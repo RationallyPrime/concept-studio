@@ -258,7 +258,7 @@ struct ProjectReferenceEditor: View {
             } else if asset == nil, let reason = session.gpu.referenceAssetUnavailableReason {
                 Text(reason).font(.callout).foregroundStyle(StudioStyle.supportingText)
                 if !session.demoMode, !session.gpu.hasProvider {
-                    RunPodAccountPrompt(message: nil)
+                    FilmSetupButton(session: session, operation: .refPack(needsWorker: true))
                 }
             } else if asset == nil, let summary = session.gpu.refPackBuildSummary {
                 Text(summary)

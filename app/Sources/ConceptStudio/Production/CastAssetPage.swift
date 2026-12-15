@@ -303,6 +303,9 @@ struct CastAssetPage: View {
                 buildAction = .prepare
             }.disabled(session.busy)
             if !progress.isEmpty { ProgressView(progress) }
+            if !session.demoMode, !session.gpu.hasProvider, !session.gpu.hasRunningPod {
+                FilmSetupButton(session: session, operation: .refPack(needsWorker: true))
+            }
             if let summary = session.gpu.refPackBuildSummary {
                 Text(summary)
                     .font(.caption).foregroundStyle(.secondary)

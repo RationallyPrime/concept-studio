@@ -42,6 +42,16 @@ private final class ChatGPTFixture {
 @Suite("ChatGPT account lifecycle")
 @MainActor
 struct ChatGPTAuthTests {
+    @Test func longTakeLoadsTheSavedPromptAccountBeforeOpeningSettings() async throws {
+        let fixture = try ChatGPTFixture(saved: ChatGPTFixture.saved())
+        defer { fixture.cleanup() }
+        let session = makeTestSession(preferences: fixture.preferences, chatGPT: fixture.manager)
+        session.shotPromptProvider = "chatgpt"
+        #expect(!session.chatGPTReady)
+        await session.loadFilmConnections(.take(publish: false, long: true))
+        #expect(session.filmSetup(for: .fl2va).outstanding(for: .prompt).isEmpty)
+    }
+
     @Test(arguments: ["ready", "cancelled", "invalidated"])
     func welcomeConnectionTestPreparesModelsInsideItsRunGate(context: String) async throws {
         let f = try ChatGPTFixture(saved: ChatGPTFixture.saved())

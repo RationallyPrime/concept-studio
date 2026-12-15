@@ -130,7 +130,9 @@ struct RenderHub {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let response = try await transport.send(request)
+        // Hub file HEADs redirect to signed storage. Credential-bearing API requests stay on the API host.
+        let client = method == "HEAD" ? transport : transport.refusingRedirects()
+        let response = try await client.send(request)
         guard (200 ..< 300).contains(response.status) else {
             throw target.failure(status: response.status)
         }
@@ -138,6 +140,11 @@ struct RenderHub {
     }
 
     func checkAccess(_ route: H3VideoVariant) async throws {
+        try await checkReadToken()
+        try await checkModel(route)
+    }
+
+    func checkReadToken() async throws {
         let data = try await request(URL(string: "https://huggingface.co/api/whoami-v2")!, target: .tokenCheck)
         let auth = try JSONValue(parsing: data).objectValue?["auth"]?.objectValue?["accessToken"]?.objectValue
         let role = auth?["role"]?.stringValue
@@ -150,10 +157,12 @@ struct RenderHub {
             throw StudioError
                 .message("Use a separate Hugging Face read token. Publishing credentials stay on this Mac.")
         }
-        let url =
-            URL(
-                string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
-            )!
+    }
+
+    func checkModel(_ route: H3VideoVariant) async throws {
+        let url = URL(
+            string: "https://huggingface.co/\(H3VideoVariant.repo)/resolve/\(route.revision)/inventory.json"
+        )!
         _ = try await request(url, method: "HEAD", target: .renderModel)
     }
 

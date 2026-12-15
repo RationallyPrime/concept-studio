@@ -186,3 +186,16 @@ struct ChatGPTSignInButtonStyle: ButtonStyle {
             .contentShape(shape)
     }
 }
+
+@MainActor
+extension View {
+    func chatGPTPlanNotice(_ session: StudioSession) -> some View {
+        @Bindable var session = session
+        return alert("You’re using your ChatGPT plan", isPresented: $session.showChatGPTPlanNotice) {
+            Button("Got it") { session.acknowledgeChatGPTPlan() }
+        } message: {
+            Text("Eligible OpenAI requests in ConceptStudio count toward your ChatGPT plan or credits balance. "
+                + "Use Manage usage to review your allowance and set an app limit in ChatGPT settings.")
+        }
+    }
+}

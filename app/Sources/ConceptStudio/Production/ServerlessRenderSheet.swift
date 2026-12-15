@@ -2,86 +2,20 @@ import ConceptCore
 import ShotsMedia
 import SwiftUI
 
-struct ServerlessRenderPresentation: Identifiable {
-    let id = UUID()
-    let account: String
-    let initialToken: String
-
-    @MainActor static func open(session: StudioSession) -> Self {
-        if session.gpu.provider == nil { session.configureGPU() }
-        return Self(account: session.gpu.runpodKeyFingerprint, initialToken: savedToken(in: session))
-    }
-
-    @MainActor static func savedToken(in session: StudioSession) -> String {
-        session.gpu.provider is RunPodProvider
-            ? (try? session.keyStore.read(session.gpu.renderTokenKey)) ?? ""
-            : ""
-    }
-}
-
 struct ServerlessRenderSheet: View {
     let session: StudioSession
     let project: ProductionProject
     let draft: ShotPlan?
     @Binding var renderRepos: String
-    @State private var tokenAccount: String
-    @State private var readToken: String
+    var longTake = false
+    var transport: any HTTPTransport = URLSessionTransport(timeout: 15)
+    @State private var credentialsChanged = false
     @State private var retainLatent = false
     let onCancel: () -> Void
     let onSubmit: (String, Bool, RefPackPublishing.Review?) -> Void
 
-    init(
-        session: StudioSession,
-        project: ProductionProject,
-        draft: ShotPlan?,
-        renderRepos: Binding<String>,
-        initialReadToken: String,
-        initialAccount: String? = nil,
-        onCancel: @escaping () -> Void,
-        onSubmit: @escaping (String, Bool, RefPackPublishing.Review?) -> Void
-    ) {
-        self.session = session
-        self.project = project
-        self.draft = draft
-        _renderRepos = renderRepos
-        _tokenAccount = State(initialValue: initialAccount ?? session.gpu.runpodKeyFingerprint)
-        _readToken = State(initialValue: initialReadToken)
-        self.onCancel = onCancel
-        self.onSubmit = onSubmit
-    }
-
-    private var hasRunPod: Bool {
-        session.gpu.hasProvider && session.gpu.provider is RunPodProvider
-    }
-
-    private var trimmedToken: String {
-        guard tokenAccount == session.gpu.runpodKeyFingerprint else { return "" }
-        return readToken.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedRepos: String {
-        renderRepos.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var variant: H3VideoVariant {
         H3VideoVariant(hasRefPack: draft?.routes.contains { $0.method == .refpack } == true)
-    }
-
-    private func submitBlockedReason(needsPublisher: Bool) -> String? {
-        if !hasRunPod {
-            return "Add your RunPod API key in Settings first."
-        }
-        if needsPublisher, trimmedRepos.isEmpty {
-            if session.huggingFace.isBusy {
-                return "Checking Hugging Face sign-in…"
-            }
-            return "Sign in to Hugging Face in Settings to upload local RefPacks, "
-                + "or enter a Hub repo that already holds them."
-        }
-        if trimmedToken.isEmpty {
-            return "Paste a Hugging Face read token first."
-        }
-        return nil
     }
 
     var body: some View {
@@ -89,31 +23,22 @@ struct ServerlessRenderSheet: View {
         let publication = !pending.isEmpty && session.huggingFace.isConnected ? session.huggingFace.username.map {
             RefPackPublishing.Review(owner: $0, files: pending.flatMap(\.files))
         } : nil
-        let blocked = submitBlockedReason(needsPublisher: !pending.isEmpty && publication == nil)
+        let operation = FilmSetup.Operation.take(
+            publish: FilmSetup.needsPublisher(localPacks: !pending.isEmpty, repositories: renderRepos),
+            long: longTake
+        )
+        let remaining = session.filmSetup(for: variant).outstanding(for: operation)
         VStack(alignment: .leading, spacing: 14) {
             Text("Render one take on RunPod").font(.title2)
-            Text(
-                "One 96 GB worker at up to \(StudioMoney.perHour(H3VideoVariant.maximumRate)). "
-                    + "Execution is limited to \(Int(H3VideoVariant.timeout / 60)) minutes per job. "
-                    + ComputePresentation.serverlessExtras
-            )
-            Text(
-                "ConceptStudio creates a queue for the \(variant.rawValue.uppercased()) checkpoint on your RunPod "
-                    + "account. The worker reads your adapters and RefPacks directly from Hugging Face."
-            )
-            if !hasRunPod {
-                RunPodAccountPrompt(message: "Add your RunPod API key in Settings to render on RunPod Serverless.")
+            Text(FilmSetupView.price)
+            Text("Your \(variant.title) worker reads the model and this shot’s assets with your saved "
+                + "Hugging Face read token. Rendering stores the token as a secret on your RunPod account.")
+            if !remaining.isEmpty {
+                ForEach(remaining, id: \.self) { item in
+                    Label(item.title, systemImage: "circle.dotted")
+                }
             }
-            Text(
-                "You need three things:\n"
-                    + "1. A Hugging Face read token, pasted below. It is separate from the Hugging Face sign-in "
-                    + "in Settings.\n"
-                    + "2. Access to the gated render model (\(H3VideoVariant.repo)) for that token’s account. "
-                    + "Request it on the model page below.\n"
-                    + "3. Any adapters this shot uses already on the Hub, in a repo the token can read. "
-                    + "Local-only RefPacks upload automatically to your private dataset repo before RunPod is charged."
-            )
-            .fixedSize(horizontal: false, vertical: true)
+            FilmSetupButton(session: session, operation: operation, route: variant, transport: transport)
             if !pending.isEmpty {
                 localRefPackNotice(pending, owner: publication?.owner)
             }
@@ -134,38 +59,32 @@ struct ServerlessRenderSheet: View {
                 "Use owner/name or owner/name@revision. Imports and published runs are automatic."
             )
             .font(.caption)
-            SecureField("Hugging Face read token", text: $readToken)
-            Text(
-                "Saved in Keychain and as a RunPod secret. "
-                    + "The token must be able to read the gated render model and your asset repos."
-            )
-            .font(.caption)
+            if credentialsChanged {
+                Text("Your saved connection changed. Nothing was sent. Check setup before rendering again.")
+                    .foregroundStyle(.secondary)
+            }
             HStack {
-                Link("Render model access", destination: H3VideoVariant.modelPageURL)
-                Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Render one take") {
-                    guard !trimmedToken.isEmpty else { return }
-                    onSubmit(trimmedToken, retainLatent, publication)
+                    guard remaining.isEmpty else { return }
+                    guard let token = session.checkedRenderToken(for: variant) else {
+                        credentialsChanged = true
+                        Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
+                        return
+                    }
+                    onSubmit(token, retainLatent, publication)
                 }
-                .disabled(blocked != nil)
-                .help(blocked ?? "Starts a paid RunPod Serverless take.")
+                .disabled(!remaining.isEmpty)
+                .help("Starts a paid RunPod Serverless take.")
             }
         }
         .padding(24)
         .frame(width: 540)
-        .task(id: hasRunPod && !pending.isEmpty) {
-            if !session.demoMode, hasRunPod, !pending.isEmpty {
-                _ = try? await session.huggingFace.loadPublishingProfile()
-            }
+        .task(id: session.gpu.runpodKeyFingerprint + String(session.providerCredentialRevision)) {
+            await session.filmAccounts.refresh(session, route: variant, transport: transport)
         }
-        .onChange(of: session.gpu.runpodKeyFingerprint, initial: true) { _, account in
-            guard account != tokenAccount else { return }
-            readToken = ServerlessRenderPresentation.savedToken(in: session)
-            tokenAccount = account
-        }
-        .onDisappear { readToken = "" }
+        .task(id: operation) { await session.loadFilmConnections(operation) }
     }
 
     private func localRefPackNotice(_ pending: [RefPackPublishing.Upload], owner: String?) -> some View {
@@ -181,7 +100,7 @@ struct ServerlessRenderSheet: View {
         } else if session.huggingFace.isBusy {
             "Checking your Hugging Face sign-in…"
         } else {
-            "Sign in to Hugging Face in Settings to upload them to your private "
+            "Sign in to Hugging Face in filmmaking setup to upload them to your private "
                 + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo below that already holds them."
         }
         return VStack(alignment: .leading, spacing: 6) {
@@ -194,7 +113,6 @@ struct ServerlessRenderSheet: View {
                 if let issue = session.huggingFace.errorMessage {
                     Text(issue).foregroundStyle(.red)
                 }
-                SettingsLink { Text("Open Settings") }
             }
         }
     }

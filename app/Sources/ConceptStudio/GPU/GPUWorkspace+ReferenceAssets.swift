@@ -73,6 +73,9 @@ extension GPUWorkspace {
         if needsAgentImageSwap { return nil }
         if !hasRunningPod || agent == nil {
             if !hasRunningPod, canBuildReferenceServerless { return nil }
+            if !hasRunningPod, !hasProvider, serverlessWorkerImage != nil {
+                return "Connect RunPod to build a RefPack on demand."
+            }
             return "Building reference assets runs on an AI Toolkit cloud GPU. "
                 + "Rent one in Compute, then come back here."
         }

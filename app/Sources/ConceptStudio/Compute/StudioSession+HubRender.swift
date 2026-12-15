@@ -75,8 +75,8 @@ extension StudioSession {
         guard !trimmed.isEmpty else {
             throw StudioError.message("Paste a Hugging Face read token first.")
         }
-        let repos = repositories.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
-        if hasPendingRefPacks, repos.isEmpty, try await huggingFace.loadPublishingProfile() == nil {
+        if FilmSetup.needsPublisher(localPacks: hasPendingRefPacks, repositories: repositories),
+           try await huggingFace.loadPublishingProfile() == nil {
             throw StudioError.message(
                 "Sign in to Hugging Face in Settings so local RefPacks can upload to your private "
                     + "\(RefPackPublishing.repoName) dataset, or enter a Hub repo that already holds them."

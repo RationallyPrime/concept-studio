@@ -29,7 +29,7 @@ enum ProviderCredentialValidator {
     ) async throws {
         let response: HTTPResponse
         do {
-            response = try await transport.send(request)
+            response = try await transport.refusingRedirects().send(request)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

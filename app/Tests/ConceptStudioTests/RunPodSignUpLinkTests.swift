@@ -104,7 +104,7 @@ struct RunPodSignUpLinkTests {
         #expect(!computeDemo.containsText("Sign up for RunPod"))
     }
 
-    @Test func h3RentalSheetAndRefPackEditorShowRunPodSignUpWhenKeyIsMissing() async throws {
+    @Test func rentalOffersRunPodSignUpAndRefPackEditorResumesFilmSetup() async throws {
         let root = temporaryTestDirectory("runpod-signup-sheets")
         defer { try? FileManager.default.removeItem(at: root) }
         let preferences = IsolatedDefaults()
@@ -142,6 +142,7 @@ struct RunPodSignUpLinkTests {
             size: CGSize(width: 650, height: 590)
         )
         defer { editorControls.close() }
-        try await editorControls.requireText("Sign up for RunPod")
+        try await editorControls.requireText("Set up filmmaking")
+        #expect(editorControls.find("Set up filmmaking", control: true)?.isAccessibilityEnabled?() == true)
     }
 }
