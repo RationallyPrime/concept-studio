@@ -498,7 +498,7 @@ struct ShotCameraFloorDrag {
             )
             else { return }
             let delta = Vec3(hit.x - active.start.x, 0, hit.z - active.start.z)
-            store.preview = ViewportKeyboard.entityNudgeCommands(
+            store.preview = ShotsEntityMove.commands(
                 for: [active.entityID], by: delta, in: active.scene, currentShot: active.shot
             )
         case .up:

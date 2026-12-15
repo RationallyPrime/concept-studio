@@ -90,7 +90,7 @@ extension ViewportHandles {
         turning turn: (pivot: Vec3, angle: Double)?
     ) -> [ShotsCommand] {
         guard let scene = drag.baselineDocument.scenes.first(where: { $0.id == drag.sceneID }) else { return [] }
-        return ViewportKeyboard.entityNudgeCommands(
+        return ShotsEntityMove.commands(
             for: [id],
             by: delta,
             turning: turn,
@@ -146,19 +146,9 @@ extension ViewportHandles {
                 target.worldPivot.y + delta.y,
                 target.worldPivot.z + delta.z
             )
-            if let mount = mountPose {
-                let dx = newWorldPos.x - mount.position.x
-                let dz = newWorldPos.z - mount.position.z
-                let c = cos(mount.heading)
-                let s = sin(mount.heading)
-                updated.position = Vec3(
-                    dx * c - dz * s,
-                    newWorldPos.y - mount.position.y,
-                    dx * s + dz * c
-                )
-            } else {
-                updated.position = newWorldPos
-            }
+            updated.position = mountPose.map {
+                MountFrame(position: $0.position, heading: $0.heading).local(newWorldPos)
+            } ?? newWorldPos
             return .updateCameraMark(shotID, updated)
         }
     }

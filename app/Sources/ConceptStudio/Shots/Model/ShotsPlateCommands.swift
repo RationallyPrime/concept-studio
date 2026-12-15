@@ -200,7 +200,7 @@ extension ShotsStore {
         guard let scene = currentScene, let entity = scene.entities.first(where: { $0.id == entityID }) else { return }
         let from = firstMark(of: entityID)?.position ?? entity.placement.position
         let delta = Vec3(position.x - from.x, position.y - from.y, position.z - from.z)
-        run(ViewportKeyboard.entityNudgeCommands(for: [entityID], by: delta, in: scene, currentShot: currentShot))
+        run(ShotsEntityMove.commands(for: [entityID], by: delta, in: scene, currentShot: currentShot))
     }
 
     /// Turns an entity about where it stands in the current shot, taking its marks along, as one undo step.
@@ -209,7 +209,7 @@ extension ShotsStore {
         let mark = firstMark(of: entityID)
         let from = mark?.arriveHeading ?? entity.placement.heading
         let pivot = mark?.position ?? entity.placement.position
-        run(ViewportKeyboard.entityNudgeCommands(
+        run(ShotsEntityMove.commands(
             for: [entityID], by: .zero, turning: (pivot: pivot, angle: heading - from), in: scene,
             currentShot: currentShot
         ))
