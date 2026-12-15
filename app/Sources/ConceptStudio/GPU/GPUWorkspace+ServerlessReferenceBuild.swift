@@ -140,16 +140,18 @@ extension GPUWorkspace {
         if endpoint != saved { try preferences.set(JSONEncoder().encode(endpoint), forKey: key) }
         progress("Sending \(fileCount) reference \(fileCount == 1 ? "file" : "files") to Runpod…")
         try Task.checkCancellation()
+        build.remoteID = nil
         build.externalEndpoint = endpoint.queueURL
         build.startedAt = Date()
         let job: String
         do {
             job = try await Task { try await client.submit(input, to: endpoint) }.value
+        } catch let refusal as RunPodServerless.SubmissionRejected {
+            throw refusal
         } catch {
-            if Task.isCancelled {
-                compute?.unconfirmedBuildStop = "No RefPack job ID received. Check the RunPod queue for charges."
-            }
-            throw error
+            let warning = "No RefPack job ID. The job may still be running. Check RunPod before retrying."
+            compute?.unconfirmedBuildStop = warning
+            throw StudioError.message(warning)
         }
         build.remoteID = job
         var items: [JSONValue] = []

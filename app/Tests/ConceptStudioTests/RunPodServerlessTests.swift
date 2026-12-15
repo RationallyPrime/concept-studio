@@ -484,37 +484,63 @@ extension ReferenceAssetTests {
 }
 
 extension RunPodServerlessTests {
-    @Test(arguments: ["fixture", "unknown"])
-    func failedBuildTracksOnlyTheActualDeviceOnce(_ device: String) async throws {
-        let item: JSONValue = .object(["stats": .object(["gpu": .string(device)]), "error": .string("refused")])
+    @Test(arguments: ["fixture", "unknown", "lost"])
+    func serverlessBuildPreservesWaitingRequestUntilSubmission(_ device: String) async throws {
+        let item: JSONValue = .object(["stats": .object(["gpu": .string(device)])])
         let wire = ServerlessLifecycleWire(
-            streams: [.items(state: "FAILED", items: [item])], status: ("FAILED", nil, 36000)
+            streams: [.items(state: "COMPLETED", items: [item])], status: ("COMPLETED", nil, 36000)
         )
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = makeTestSession(preferences: preferences.defaults, secrets: MemorySecretStore())
-        session.compute.presentRefPackEndpointNotice = { true }
-        let provider = RunPodProvider(key: "build-fixture", transport: wire)
-        session.gpu.provider = provider
-        var build = ComputeJob(kind: .referenceBuild, origin: FileManager.default.temporaryDirectory)
-        do {
-            _ = try await session.gpu.runServerlessReferenceBuild(
-                [:], fileCount: 1, image: "worker-fixture", runpod: provider, build: &build, progress: { _ in }
-            )
-            Issue.record("Refused build succeeded")
-        } catch {
-            #expect(error.localizedDescription.contains("refused"))
+        let session = makeTestSession(preferences: preferences.defaults)
+        let root = temporaryTestDirectory("serverless-receipt")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let image = root.appendingPathComponent("input.heic")
+        try FileManager.default.copyItem(at: MediaFixtures.rotatedHEIC, to: image)
+        let request = ReferenceAssetBuildRequest(
+            slug: "coat", name: "Coat", trigger: nil, config: ConceptReferenceConfig(role: .outfit),
+            visualInputs: [.init(sampleID: "coat", fileURL: image, kind: .image)], audioInput: nil
+        )
+        session.gpu.provider = RunPodProvider(key: "build-fixture", transport: wire)
+        let jobs = session.compute.jobs
+        var wakes = 0
+        jobs.ready = { wakes += 1 }
+        jobs.makeBookmark = { Data($0.path.utf8) }
+        var proposed = ComputeJob(kind: .referenceBuild, origin: root)
+        proposed.remoteID = "build"
+        proposed.request = .reference(request)
+        let queued = try jobs.enqueue(proposed, in: root)
+        session.compute.presentRefPackEndpointNotice = { false }
+        await #expect(throws: CancellationError.self) {
+            _ = try await session.gpu.buildReferenceAsset(request, in: root, runID: "build") { _ in }
         }
-        let history = ComputeJobList(records: [build])
-        try history.finishReferenceBuild(build, state: .failed, detail: "Refused")
-        #expect(history.records.count == 1)
-        let row = try #require(history.records.first)
-        #expect(row.remoteID == "rp-reconnect-1")
-        if device == "fixture" {
-            let cost = try #require(row.cost)
-            #expect(abs(cost - 0.0134) < 0.000001)
+        #expect(jobs.records == [queued])
+        #expect(await wire.runRequests == 0)
+        #expect(wakes == 0)
+        session.compute.presentRefPackEndpointNotice = { true }
+        if device == "lost" { await wire.loseNextReply() }
+        // Even after execution, a stream missing its output listing cannot produce a usable pack.
+        await #expect(throws: StudioError.self) {
+            _ = try await session.gpu.buildReferenceAsset(request, in: root, runID: "build") { _ in }
+        }
+        #expect(await wire.runRequests == 1)
+        #expect(wakes == 1)
+        #expect(jobs.records.count == 1)
+        let row = try #require(jobs.records.first)
+        #expect(row.state == .failed && row.id == queued.id)
+        if device == "lost" {
+            #expect(row.remoteID == nil && row.cost == nil)
+            #expect(session.needsCloseConfirmation)
+            #expect(row.detail.contains("may still be running"))
         } else {
-            #expect(row.cost == nil)
+            #expect(row.remoteID == "rp-reconnect-1")
+            if device == "fixture" {
+                let cost = try #require(row.cost)
+                #expect(abs(cost - 0.0134) < 0.000001)
+            } else {
+                #expect(row.cost == nil)
+            }
         }
     }
 

@@ -170,11 +170,11 @@ extension GPUWorkspace {
         guard await reviewLicence(for: .referenceBuild, model: modelTable.nativeRecipeRow(.minimaxH3))
         else { throw CancellationError() }
         if !hasRunningPod, canBuildReferenceServerless {
-            // A queued build from Compute is settled here, so it leaves the queue whichever way the build ends.
+            // Keep a queued request intact when the user declines the endpoint before submission.
             let queued = computeJobs?.records.first {
                 $0.kind == .referenceBuild && $0.state == .waiting && $0.remoteID == proposedRunID
             }
-            var build = ComputeJob(id: queued?.id ?? UUID(), kind: .referenceBuild, origin: projectDirectory)
+            var build = queued ?? ComputeJob(kind: .referenceBuild, origin: projectDirectory)
             let outcome: ReferenceAssetBuildOutcome
             do {
                 outcome = try await buildReferenceAssetServerless(
@@ -182,6 +182,7 @@ extension GPUWorkspace {
                     progress: progress
                 )
             } catch {
+                if build.externalEndpoint == nil, error is CancellationError || Task.isCancelled { throw error }
                 if build.externalEndpoint != nil || queued != nil {
                     try? computeJobs?.finishReferenceBuild(build, state: .failed, detail: error.localizedDescription)
                 }

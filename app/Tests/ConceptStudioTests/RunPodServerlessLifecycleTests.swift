@@ -12,6 +12,11 @@ actor ServerlessLifecycleWire: HTTPTransport {
     }
 
     private(set) var runRequests = 0
+    var loseReply = false
+    func loseNextReply() {
+        loseReply = true
+    }
+
     private(set) var cancelRequests = 0
     private(set) var streamRequests = 0
     private(set) var statusRequests = 0
@@ -51,6 +56,7 @@ actor ServerlessLifecycleWire: HTTPTransport {
         }
         if method == "POST", path.hasSuffix("/run") {
             runRequests += 1
+            if loseReply { throw URLError(.timedOut) }
             return HTTPResponse(status: 200, body: Data(#"{"id":"rp-reconnect-1"}"#.utf8))
         }
         if method == "POST", path.contains("/cancel/") {

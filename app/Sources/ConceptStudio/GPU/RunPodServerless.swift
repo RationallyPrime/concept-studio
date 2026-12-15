@@ -221,7 +221,7 @@ struct RunPodServerless {
     struct SubmissionRejected: LocalizedError {
         let detail: String
         var errorDescription: String? {
-            "RunPod rejected the render request. " + detail
+            "RunPod rejected the job request. " + detail
         }
     }
 
@@ -251,8 +251,10 @@ struct RunPodServerless {
     }
 
     func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
+        let body: JSONObject
+        do { body = try submission(input) } catch { throw SubmissionRejected(detail: error.localizedDescription) }
         let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: submission(input)
+            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: body
         )
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue, !id.isEmpty else {
             throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
@@ -306,7 +308,7 @@ struct RunPodServerless {
             let problem = try? JSONValue(parsing: response.body).objectValue
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
                 ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
-            if render != nil, url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
+            if url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
                response.status != 408 {
                 throw SubmissionRejected(detail: detail)
             }

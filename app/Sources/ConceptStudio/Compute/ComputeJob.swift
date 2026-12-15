@@ -135,11 +135,13 @@ final class ComputeJobList {
 
     /// A direct build has no queue row until it finishes. A queued build keeps its existing identity.
     func finishReferenceBuild(_ build: ComputeJob, state: ComputeJob.State, detail: String) throws {
+        let wasQueued = records.contains { $0.id == build.id && $0.state == .waiting }
         var row = build
         row.state = state
         row.finishedAt = Date()
         row.detail = detail
         try store(row)
+        if wasQueued { ready() }
     }
 
     func resolve(_ original: ComputeJob, in folder: URL, forDispatch: Bool) async throws -> ComputeJob {
