@@ -51,9 +51,21 @@ struct IsolatedDefaults {
     }
 }
 
-/// A fresh preferences suite for one test, so nothing reaches the real defaults domain.
+/// Suites made by `isolatedPreferences()`, removed when the test process exits.
+private let isolatedSuiteNames = Mutex<[String]>([])
+private let removeIsolatedSuitesAtExit: Int32 = atexit {
+    for name in isolatedSuiteNames.withLock({ $0 }) {
+        UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+    }
+}
+
+/// A fresh preferences suite for one test, so nothing reaches the real defaults domain. Its persistent
+/// domain is removed when the test process exits.
 func isolatedPreferences() -> UserDefaults {
-    UserDefaults(suiteName: "ConceptStudioTests.\(UUID().uuidString)")!
+    _ = removeIsolatedSuitesAtExit
+    let name = "ConceptStudioTests.\(UUID().uuidString)"
+    isolatedSuiteNames.withLock { $0.append(name) }
+    return UserDefaults(suiteName: name)!
 }
 
 /// A session with in-memory secrets, its own preferences suite and temporary demo, adapter and compute
