@@ -142,10 +142,6 @@ final class NewProjectPanelDelegate: NSObject, NSOpenSavePanelDelegate {
 struct RecentProjects {
     static let key = "recentProjects"
     static let limit = 10
-    /// Before recency was tracked: an unordered `[path: bookmark]` dictionary.
-    static let legacyKey = "projectBookmarks"
-    /// Before custom skills were copied into projects: `[path: bookmark]` for skill folders.
-    static let legacySkillKey = "skillBookmarks"
 
     struct Entry: Codable, Equatable {
         var path: String
@@ -168,14 +164,7 @@ struct RecentProjects {
     }
 
     var entries: [Entry] {
-        if let data = preferences.data(forKey: Self.key),
-           let entries = try? JSONDecoder().decode([Entry].self, from: data) {
-            return entries
-        }
-        let legacy = preferences.dictionary(forKey: Self.legacyKey) as? [String: Data] ?? [:]
-        return legacy.keys.sorted().prefix(Self.limit).compactMap { path in
-            legacy[path].map { Entry(path: path, bookmark: $0) }
-        }
+        preferences.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
 
     var paths: [String] {
@@ -267,19 +256,9 @@ struct RecentProjects {
         }
     }
 
-    /// A skill folder chosen before skills were copied into projects, if its bookmark still resolves.
-    func legacySkill(_ path: String) -> URL? {
-        guard let data = (preferences.dictionary(forKey: Self.legacySkillKey) as? [String: Data])?[path] else {
-            return nil
-        }
-        var stale = false
-        return try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale)
-    }
-
     private func write(_ entries: [Entry]) {
         if let data = try? JSONEncoder().encode(Array(entries.prefix(Self.limit))) {
             preferences.set(data, forKey: Self.key)
-            preferences.removeObject(forKey: Self.legacyKey)
         }
     }
 }
@@ -327,18 +306,6 @@ extension StudioSession {
             try project?.useBundledSkill()
             message = "Using the bundled caption instructions."
         } catch { errorMessage = Self.describe(error) }
-    }
-
-    /// A project whose job.yaml points at a skill outside the project (an earlier app version, or a
-    /// job written by hand) gets that skill copied in when it can still be read.
-    func migrateOutsideSkill() {
-        guard var project, project.skillIsOutsideProject, let path = project.job.skill,
-              let url = recents.legacySkill(path) ?? project.skillURL else { return }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        guard (try? project.adoptSkill(from: url)) != nil else { return }
-        self.project = project
-        message += " Its skill folder was copied into the project."
     }
 
     func selectedSkill() throws -> Skill {

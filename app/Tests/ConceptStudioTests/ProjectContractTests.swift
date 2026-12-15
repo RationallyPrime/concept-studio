@@ -87,25 +87,22 @@ struct ProjectContractTests {
         #expect(try session.selectedSkill().name == Skills.defaultSkillName)
     }
 
-    @Test(arguments: [false, true])
-    func skillOutsideTheProjectIsCopiedInWhenTheProjectOpens(throughNew: Bool) async throws {
-        let parent = temporaryTestDirectory("ConceptStudio-skills")
-        defer { try? FileManager.default.removeItem(at: parent) }
-        let outside = try makeSkill(named: "old-skill", in: parent)
-        let directory = newProject()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var created = try StudioProject.create(at: directory)
-        created.job.skill = outside.path
-        try created.save()
+    @Test func olderBookmarkKeysAreNotReadAndAreLeftInPlace() throws {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = makeTestSession(preferences: preferences.defaults)
-        if throughNew { session.createProject(at: directory) } else { session.openProject(url: directory) }
-        await session.task?.value
-        #expect(session.errorMessage == nil)
-        #expect(session.project?.job.skill == "./skill/old-skill")
-        #expect(try session.selectedSkill().name == "old-skill")
-        await session.closeProject()
+        let older: [String: Data] = ["/projects/old": Data([1, 2, 3])]
+        preferences.defaults.set(older, forKey: "projectBookmarks")
+        preferences.defaults.set(older, forKey: "skillBookmarks")
+        let recents = RecentProjects(preferences: preferences.defaults)
+        #expect(recents.paths.isEmpty)
+        let folder = temporaryTestDirectory("ConceptStudio-recent")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try recents.remember(folder)
+        #expect(recents.paths == [folder.path])
+        for key in ["projectBookmarks", "skillBookmarks"] {
+            #expect(preferences.defaults.dictionary(forKey: key) as? [String: Data] == older)
+        }
     }
 
     @Test func unreadableOutsideSkillAsksToChooseItAgain() async throws {
@@ -263,7 +260,10 @@ struct ProjectContractTests {
             pod: RentedPod(id: "injected-pod", status: "RUNNING", cost: 1, gpu: .init(count: 1)),
             started: Date(), hourlyRate: 1, budget: 10, trainer: "aitoolkit", runID: ""
         )
-        try preferences.defaults.set(JSONEncoder().encode(saved), forKey: "ConceptStudio.activePod")
+        let seed = IsolatedDefaults()
+        defer { seed.remove() }
+        try ComputeStore(preferences: seed.defaults, url: ComputeStore.location(preferences: preferences.defaults))
+            .update { $0.training = saved }
         let secrets = MemorySecretStore(["pod.injected-pod": "agent-token"])
         let session = makeTestSession(preferences: preferences.defaults, secrets: secrets)
         session.restoreStartupComputer()
