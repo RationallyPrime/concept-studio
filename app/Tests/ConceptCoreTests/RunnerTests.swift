@@ -180,6 +180,9 @@ struct RunnerTests {
         #expect(criticRequests.allSatisfy { $0.output.name == Critique.schemaName })
         #expect(captionerRequests.allSatisfy { $0.messages.first?.content.first == .text(Prompt.userTurn) })
         #expect(criticRequests.allSatisfy { $0.lastText.hasPrefix("Review this proposed caption") })
+        for request in criticRequests {
+            #expect(try request.lastText.contains(Fixtures.goodCaption(for: request.instructions)))
+        }
 
         #expect(try space.text("solo.txt").contains("NORA7"))
         let record = try space.record("pair.json")

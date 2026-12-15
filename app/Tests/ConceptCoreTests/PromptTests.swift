@@ -70,6 +70,9 @@ struct PromptTests {
 
         let pair = try Self.captioner(inputs, mapping: Fixtures.pairMapping)
         #expect(try Fixtures.mappedTriggers(in: pair) == ["NORA7", "IVAN9"])
+        for (trigger, locator) in [("NORA7", "The woman on the left."), ("IVAN9", "The man on the right.")] {
+            #expect(pair.contains("\"\(trigger)\": \"\(locator)\""), "the model must be told who \(trigger) is")
+        }
     }
 
     // MARK: - Target concepts and media kinds
