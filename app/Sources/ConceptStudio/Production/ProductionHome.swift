@@ -145,6 +145,15 @@ struct ProductionHome: View {
                     link(storyboard ? "Plan shots" : "Open") { session.openScene(scene.id, edit: !storyboard) }
                 }.padding(.vertical, 3)
             }
+            // Broken scenes are listed with their reason and no way in: they stay as they are on disk.
+            ForEach(project.brokenScenes) { broken in
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(broken.id).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    Text("Read-only. \(broken.reason)").font(.system(size: 12.5))
+                        .foregroundStyle(StudioStyle.supportingText)
+                }.padding(.vertical, 3).accessibilityElement(children: .combine)
+            }
         }
     }
 
