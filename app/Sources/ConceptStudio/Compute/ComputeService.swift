@@ -45,12 +45,14 @@ final class ComputeService {
     var unconfirmedBuildStop: String?
 
     var hasServerlessWork: Bool {
-        buildingServerless || jobs.records.contains { $0.isServerlessRender && $0.state.occupiesGPU }
+        buildingServerless || unconfirmedBuildStop != nil || jobs.records
+            .contains { $0.isServerlessRender && $0.state.occupiesGPU }
     }
 
     @ObservationIgnored private var admission: Task<Void, Never>?
     @ObservationIgnored private let awake = SleepAssertion.system()
     @ObservationIgnored var presentLicenceNotice: (@MainActor (ModelRow.License) async -> Bool)?
+    @ObservationIgnored var confirmRefPackStop: (@MainActor (String) async -> Bool)?
     @ObservationIgnored var presentRefPackEndpointNotice: (@MainActor () async -> Bool)?
     var problem: String?
     private var resumeRates = [String: Double]()

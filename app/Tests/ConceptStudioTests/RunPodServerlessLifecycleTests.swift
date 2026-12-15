@@ -548,5 +548,21 @@ extension RunPodServerlessTests {
         #expect(await wire.statusRequests == 1)
         #expect((session.compute.unconfirmedBuildStop != nil) == (status == "IN_PROGRESS"))
         #expect(!session.compute.buildingServerless)
+        #expect(session.compute.hasServerlessWork == (status == "IN_PROGRESS"))
+        if status == "IN_PROGRESS" {
+            #expect(await !(session.carryOut(.stop(discardingPendingResult: false))))
+            for choice in [StudioPromptChoice.cancel, .confirm] {
+                let close = Task { await session.decideClose(.quit) }
+                defer { close.cancel() }
+                try #require(await eventually { session.pendingPrompt != nil })
+                let prompt = try #require(session.pendingPrompt)
+                #expect(!prompt.confirmIsDefault)
+                #expect(prompt.message == session.compute.unconfirmedBuildStop)
+                session.answer(prompt, choice)
+                #expect(await (close.value != nil) == (choice == .confirm))
+                #expect(session.hasStoppableCloudWork == (choice == .cancel))
+            }
+            #expect(await wire.cancelRequests == 1)
+        }
     }
 }

@@ -19,6 +19,7 @@ struct StudioPrompt: Identifiable {
 
     enum Kind {
         case discardCaptionDrafts(warning: String)
+        case checkRefPackStop(String)
         case stopWork(RunningWork)
         case stopCockpitPod(purpose: StudioClosePurpose, hourlyRate: Double?, protection: String)
         /// Stop everything while a trained result has been neither pushed nor saved.
@@ -33,6 +34,7 @@ struct StudioPrompt: Identifiable {
 
     var title: String {
         switch kind {
+        case .checkRefPackStop: "Have you checked the RefPack job in RunPod?"
         case .discardCaptionDrafts: "Discard unsaved caption edits?"
         case let .stopWork(work):
             work.serverlessNotice != nil ? "Stop serverless work before \(work.purpose.verb)?" : work.hasRunningPod
@@ -46,7 +48,7 @@ struct StudioPrompt: Identifiable {
 
     var message: String {
         switch kind {
-        case let .discardCaptionDrafts(warning): return warning
+        case let .checkRefPackStop(warning), let .discardCaptionDrafts(warning): return warning
         case let .stopWork(work): return Self.stopMessage(work)
         case let .stopCockpitPod(_, rate, protection):
             let price = rate.map { " H3 Lab can keep billing at \(StudioMoney.perHour($0))." } ?? ""
@@ -66,6 +68,7 @@ struct StudioPrompt: Identifiable {
 
     var confirmTitle: String {
         switch kind {
+        case .checkRefPackStop: "I checked RunPod"
         case .discardCaptionDrafts: "Discard edits"
         case let .stopWork(work):
             work.hasRunningPod ? "Stop and \(work.purpose.shortVerb)" : "Cancel work and \(work.purpose.shortVerb)"
@@ -86,7 +89,7 @@ struct StudioPrompt: Identifiable {
     var confirmIsDefault: Bool {
         switch kind {
         case .stopWork, .stopCockpitPod, .stopWithPendingResult: true
-        case .discardCaptionDrafts, .raiseBudget: false
+        case .checkRefPackStop, .discardCaptionDrafts, .raiseBudget: false
         }
     }
 
@@ -103,7 +106,7 @@ struct StudioPrompt: Identifiable {
     var cancelTitle: String {
         switch kind {
         case .discardCaptionDrafts: "Keep editing"
-        case .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
+        case .checkRefPackStop, .stopWork, .stopCockpitPod, .stopWithPendingResult, .raiseBudget: "Cancel"
         }
     }
 
@@ -263,6 +266,11 @@ extension StudioSession {
         if let warning = captionDiscardWarning {
             guard await ask(.discardCaptionDrafts(warning: warning)) == .confirm else { return nil }
         }
+        if !demoMode, let warning = compute.unconfirmedBuildStop {
+            guard await ask(.checkRefPackStop(warning)) == .confirm, compute.unconfirmedBuildStop == warning
+            else { return nil }
+            compute.unconfirmedBuildStop = nil
+        }
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
         if gpu.hasRunningPod || compute
             .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT
@@ -345,7 +353,7 @@ extension StudioSession {
             }
             if !demoMode, compute.hasServerlessWork {
                 await stopServerlessWork()
-                if compute.hasServerlessWork || compute.unconfirmedBuildStop != nil { return false }
+                if compute.hasServerlessWork { return false }
             }
             await compute.stopRecoveryPods()
             guard !compute.hasRecoveryWork else {

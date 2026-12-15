@@ -124,8 +124,12 @@ extension GPUWorkspace {
         }
         let client = RunPodServerless(key: runpod.key, transport: runpod.transport)
         let key = refPackEndpointKey
+        if let warning = compute?.unconfirmedBuildStop {
+            guard let confirm = compute?.confirmRefPackStop, await confirm(warning), !Task.isCancelled,
+                  compute?.unconfirmedBuildStop == warning else { throw CancellationError() }
+            compute?.unconfirmedBuildStop = nil
+        }
         compute?.buildingServerless = true
-        compute?.unconfirmedBuildStop = nil
         defer { compute?.buildingServerless = false }
         progress(saved == nil ? "Creating the build endpoint on your Runpod account…" : "Checking the build endpoint…")
         let endpoint = try await client.ensureEndpoint(saved, image: image)
