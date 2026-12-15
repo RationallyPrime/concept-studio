@@ -1,3 +1,4 @@
+import ConceptCore
 @testable import ConceptStudio
 import Foundation
 import PrevisCore
@@ -22,7 +23,7 @@ struct ShotsDocumentFileTests {
             == ["shots.json"])
     }
 
-    @Test func corruptBytesArePreservedBeforeReturningAnEmptyDocument() throws {
+    @Test @MainActor func corruptBytesStayInPlaceAndOpenReadOnlyWithNoEditsOrRenames() throws {
         let directory = temporaryTestDirectory("Shots-corrupt")
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = ShotsDocumentFile.url(in: directory)
@@ -31,16 +32,20 @@ struct ShotsDocumentFileTests {
         try original.write(to: url)
 
         let loaded = try ShotsDocumentFile.load(from: url)
-
-        #expect(!loaded.readOnly)
-        #expect(loaded.notice != nil)
-        #expect(loaded.document.scenes.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: url.path))
-        let files = try FileManager.default.contentsOfDirectory(
-            at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil
+        #expect(loaded.readOnly && loaded.notice != nil && loaded.document.scenes.isEmpty)
+        let store = try ShotsStore(
+            catalog: ContentCatalog.bundled(), document: loaded.document, saveURL: url, readOnly: loaded.readOnly
         )
-        let backup = try #require(files.first { $0.lastPathComponent.hasPrefix("shots.json.unreadable-") })
-        #expect(try Data(contentsOf: backup) == original)
+        #expect(throws: ShotsEditingError.self) {
+            try store.perform(.addScene(id: "s", name: "New", takeID: "t", shotID: "h", cameraMarkID: "c"))
+        }
+        try store.flush()
+
+        #expect(try Data(contentsOf: url) == original)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            == ["shots.json"])
+        // The command-line path still reports the unreadable file instead of opening it.
+        #expect(throws: (any Error).self) { try ShotsDocumentFile.load(from: url, recoverUnreadable: false) }
     }
 
     @Test(arguments: [1, 2])

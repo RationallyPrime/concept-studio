@@ -5,19 +5,8 @@ import Testing
 
 @Suite("v3 shot packages and safetensors validation")
 struct ReferenceAssetPackageTests {
-    @Test func manifestsVersionOneTwoAndThreeDecodeCleanly() throws {
-        let v1JSON = """
-        {"format":"conceptstudio.shot-package","formatVersion":1,"createdBy":"test","frameRate":24,"frameCount":22,
-        "shot":{"id":"sh1","name":"1A","sceneID":"sc1","sceneRevision":0},"canvas":{"width":64,"height":64},
-        "passes":[],"files":[]}
-        """
-        let v2JSON = v1JSON.replacingOccurrences(of: "\"formatVersion\":1", with: "\"formatVersion\":2")
-        let v1 = try JSONDecoder().decode(PackageManifest.self, from: Data(v1JSON.utf8))
-        let v2 = try JSONDecoder().decode(PackageManifest.self, from: Data(v2JSON.utf8))
-        #expect(v1.formatVersion == 1 && v1.referenceAssets.isEmpty)
-        #expect(v2.formatVersion == 2 && v2.referenceAssets.isEmpty)
+    @Test func aV3ManifestRoundTripsAndOnlyTheCurrentVersionValidates() async throws {
         #expect(PackageManifest.currentFormatVersion == 3)
-        #expect(PackageManifest.supportedFormatVersions == 1 ... 3)
 
         let v3 = PackageManifest(
             format: PackageManifest.formatName, formatVersion: 3, createdBy: "test",
@@ -37,6 +26,15 @@ struct ReferenceAssetPackageTests {
         )
         let roundTrip = try JSONDecoder().decode(PackageManifest.self, from: JSONEncoder().encode(v3))
         #expect(roundTrip == v3)
+
+        let package = try ReferenceAssetFixtures.makeScratchFolder()
+        defer { try? FileManager.default.removeItem(at: package) }
+        for version in [2, 4] {
+            var other = v3
+            other.formatVersion = version
+            try JSONEncoder().encode(other).write(to: package.appendingPathComponent("manifest.json"))
+            #expect(await PackageValidator.problems(at: package).first?.contains("version \(version)") == true)
+        }
     }
 
     @Test func validatorChecksSafetensorsHeaderMagicAndReferenceMapIntegrity() async throws {

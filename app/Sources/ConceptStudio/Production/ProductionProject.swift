@@ -56,6 +56,13 @@ struct ProductionProject: Identifiable {
     let directory: URL
     private var record: Record
     private(set) var scenes: [PrevisScene] = []
+    /// Scene folders whose files cannot be read. Listed read-only; the folders are never written.
+    private(set) var brokenScenes: [BrokenScene] = []
+
+    struct BrokenScene: Identifiable, Equatable {
+        let id: SceneID
+        let reason: String
+    }
 
     var id: UUID {
         record.projectID
@@ -131,6 +138,7 @@ struct ProductionProject: Identifiable {
     }
 
     func isSceneWritable(_ sceneID: SceneID) -> Bool {
+        guard !brokenScenes.contains(where: { $0.id == sceneID }) else { return false }
         let url = shotsURL(for: sceneID)
         return [directory, url.deletingLastPathComponent(), url].allSatisfy {
             FileManager.default.isWritableFile(atPath: $0.path)
@@ -138,6 +146,7 @@ struct ProductionProject: Identifiable {
     }
 
     func requireWritableScene(_ sceneID: SceneID) throws {
+        try requireNotBroken(sceneID)
         guard isSceneWritable(sceneID) else { throw StudioError.message("This scene is read-only.") }
     }
 
@@ -151,11 +160,41 @@ struct ProductionProject: Identifiable {
         }
     }
 
+    /// Refused for a broken scene, so every edit that starts by reading the edit also stops there.
     func edit(for sceneID: SceneID) throws -> SceneEdit {
-        let url = editURL(for: sceneID)
+        try requireNotBroken(sceneID)
+        return try Self.readEdit(at: editURL(for: sceneID))
+    }
+
+    func requireNotBroken(_ sceneID: SceneID) throws {
+        if let broken = brokenScenes.first(where: { $0.id == sceneID }) {
+            throw StudioError.message("This scene is read-only: \(broken.reason)")
+        }
+    }
+
+    private static func readEdit(at url: URL) throws -> SceneEdit {
         let edit = try JSONDecoder().decode(SceneEdit.self, from: Data(contentsOf: url))
         guard edit.version == 1 else { throw StudioError.message("This scene edit needs a newer app.") }
         return edit
+    }
+
+    /// The one readability and version check for a scene folder's files, used when listing scenes.
+    private static func readScene(in folder: URL) throws -> PrevisScene {
+        let loaded: ShotsDocumentFile.Loaded
+        do {
+            loaded = try ShotsDocumentFile.load(
+                from: folder.appendingPathComponent("shots.json"), recoverUnreadable: false
+            )
+        } catch { throw StudioError.message("The planning file could not be read.") }
+        guard !loaded.readOnly else { throw StudioError.message("The planning file needs a newer ConceptStudio.") }
+        guard loaded.document.scenes.count == 1, let scene = loaded.document.scenes.first,
+              scene.id == folder.lastPathComponent else {
+            throw StudioError.message("The planning file does not match its scene folder.")
+        }
+        do { _ = try readEdit(at: folder.appendingPathComponent("scene.json")) } catch let error as StudioError {
+            throw error
+        } catch { throw StudioError.message("The scene edit could not be read.") }
+        return scene
     }
 
     mutating func createScene(named name: String) throws -> PrevisScene {
@@ -186,24 +225,22 @@ struct ProductionProject: Identifiable {
         let files = FileManager.default
         guard files.fileExists(atPath: scenesDirectory.path) else {
             scenes = []
+            brokenScenes = []
             return
         }
         let folders = try files.contentsOfDirectory(
             at: scenesDirectory, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles
         )
-        scenes = try folders.compactMap { folder in
-            guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { return nil }
-            let document = try JSONDecoder().decode(
-                ShotsDocument.self, from: Data(contentsOf: folder.appendingPathComponent("shots.json"))
-            )
-            guard document.version <= ShotsDocument.currentVersion, document.scenes.count == 1,
-                  let scene = document.scenes.first, scene.id == folder.lastPathComponent else {
-                throw StudioError
-                    .message("The planning file in scenes/\(folder.lastPathComponent) could not be opened.")
+        var good: [PrevisScene] = []
+        var broken: [BrokenScene] = []
+        for folder in folders {
+            guard try folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { continue }
+            do { try good.append(Self.readScene(in: folder)) } catch {
+                broken.append(BrokenScene(id: folder.lastPathComponent, reason: error.localizedDescription))
             }
-            _ = try edit(for: scene.id)
-            return scene
         }
+        scenes = good
+        brokenScenes = broken.sorted { $0.id < $1.id }
         sortScenes()
     }
 

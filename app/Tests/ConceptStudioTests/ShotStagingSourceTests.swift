@@ -9,26 +9,18 @@ import Testing
 @MainActor
 struct ShotStagingSourceTests {
     @Test(arguments: [ShotFrameEndpoint.first, .last])
-    func legacyEndpointKeepsItsBlockoutRequest(endpoint: ShotFrameEndpoint) throws {
+    func blockoutEndpointKeepsItsRequest(endpoint: ShotFrameEndpoint) throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         var project = try ProductionProject.create(at: root)
         let scene = try project.createScene(named: "Hall")
         let shot = scene.shots[0]
         let other: ShotFrameEndpoint = endpoint == .first ? .last : .first
-        let folder = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("plan.json")
-        let legacy = """
-        {"version":4,"writtenShot":"Light in the hall.","fixedSeed":42,"routes":[],
-        "branches":["manualPrompts","\(endpoint.branch.rawValue)"],"controls":{}}
-        """
-        let bytes = Data(legacy.utf8)
-        try bytes.write(to: file)
-        let migrated = try project.plan(sceneID: scene.id, shot: shot)
-        #expect(migrated.version == ShotPlan.currentVersion)
+        var migrated = ShotPlan(
+            writtenShot: "Light in the hall.", routes: [], fixedSeed: 42, branches: [.manualPrompts], controls: [:]
+        )
+        migrated.setSource(.blockout, for: endpoint)
         #expect(migrated.source(for: endpoint) == .blockout && migrated.source(for: other) == .none)
-        #expect(try Data(contentsOf: file) == bytes)
         let id = try #require(UUID(uuidString: "01234567-89AB-CDEF-0123-456789ABCDEF"))
         let graph = try ShotPlan.graph()
         let address = H3CockpitFieldAddress(node: endpoint == .first ? "88" : "90", input: "image")
@@ -42,12 +34,13 @@ struct ShotStagingSourceTests {
         #expect(request.blockoutMarks.isEmpty)
         #expect(request.controls[address.fieldID] == .string("key.png"))
         #expect(request.graph[other == .first ? "88" : "90"] == nil)
-        // Requests from d31ba56 without the retired sockets and labels. Only the unordered branch set is sorted.
+        // Requests from d31ba56 without the retired sockets, labels and recipeVersion key. Only the unordered
+        // branch set is sorted.
         var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
         object["branches"] = request.branches.map(\.rawValue).sorted()
         let expected = endpoint == .first
-            ? "ebead1dd6b74979400c0eee928e66fac10a3acf7a6942fa08cb1a7115f4359ef"
-            : "ad10db8e0369407a36dd5a616a52905efa7c1fbc5fa32e082c0a9309cb4a4992"
+            ? "19a0650d16e2feccfdc178f07fae8a5cacc105ff296c1c686fd1e36f217221ea"
+            : "8687c0c112965c80920b89863a6a493b513f5f40ca79c97b0fc50e31d54210f3"
         #expect(try sha256(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) == expected)
         try project.savePlan(migrated, sceneID: scene.id, shotID: shot.id)
         let reopened = try ProductionProject.open(at: root).plan(sceneID: scene.id, shot: shot)

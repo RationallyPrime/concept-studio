@@ -119,7 +119,7 @@ extension ShotPlan {
             recipeID: .clip, seed: seed, expectedFrameCount: shot.frameCount, graph: graph, renderModel: .ltx25,
             branches: renderBranches.intersection([.startFrame, .endFrame]), routes: routes,
             beats: [.init(text: prompt, frameCount: shot.frameCount)], reviewedPrompt: prompt,
-            requestedSeconds: duration(for: shot), automaticVRAMProfile: false, recipeVersion: 2
+            requestedSeconds: duration(for: shot), automaticVRAMProfile: false
         )
     }
 }

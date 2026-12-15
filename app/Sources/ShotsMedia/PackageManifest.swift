@@ -3,10 +3,8 @@ import PrevisCore
 /// `manifest.json` of a shot package: every file named by the role it plays in an H3 shot.
 public struct PackageManifest: Codable, Sendable, Equatable {
     public static let formatName = "conceptstudio.shot-package"
-    /// 2 added the composition guides, the staging files, `keyCanvas` and `plate`.
-    /// 3 added `referenceAssets` and reference files (`refpack`, `refmap`). Versions 1 and 2 are still valid.
+    /// Only the current version is read; the validator rejects any other.
     public static let currentFormatVersion = 3
-    public static let supportedFormatVersions = 1 ... 3
 
     public var format: String
     public var formatVersion: Int
@@ -172,8 +170,6 @@ public struct PackageFile: Codable, Sendable, Equatable {
         case scratchAudio = "scratch-audio"
         case stagingData = "staging-data"
         case refpack, refmap
-        /// Read only: what a plate package of the first plate build (format version 1) lists. Never written.
-        case composition, legend, plate
     }
 
     public enum Position: String, Codable, Sendable { case first, middle, last }

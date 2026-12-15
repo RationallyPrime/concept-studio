@@ -112,7 +112,6 @@ extension StudioSession {
                 self.message = existing ? "Project opened."
                     : "Project created. Import the images or clips for your concept."
                 if existing {
-                    self.migrateOutsideSkill()
                     self.startImageAnalysis()
                 }
                 // An existing project is opened as-is, never silently appended to by New project.
@@ -169,7 +168,6 @@ extension StudioSession {
                 self.enterAdapter(at: selected, resume: fromLibrary)
                 if self.adapterID != nil { afterOpeningAdapter?() }
                 self.message = "Project opened. Your saved choices and final captions are preserved."
-                self.migrateOutsideSkill()
                 self.startImageAnalysis()
             }
         }

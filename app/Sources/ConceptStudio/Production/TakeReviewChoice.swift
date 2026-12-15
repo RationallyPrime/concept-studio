@@ -77,6 +77,7 @@ extension ProductionProject {
     }
 
     @MainActor func addToScene(shotID: ShotID, sceneID: SceneID) throws {
+        try requireNotBroken(sceneID)
         try requireShot(shotID, in: sceneID)
         var edit = try edit(for: sceneID)
         edit.append(shotID: shotID)

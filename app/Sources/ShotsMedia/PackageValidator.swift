@@ -13,7 +13,7 @@ public enum PackageValidator {
               let manifest = try? JSONDecoder().decode(PackageManifest.self, from: data)
         else { return ["manifest.json is missing or doesn't decode."] }
         guard manifest.format == PackageManifest.formatName,
-              PackageManifest.supportedFormatVersions.contains(manifest.formatVersion)
+              manifest.formatVersion == PackageManifest.currentFormatVersion
         else {
             return [
                 "manifest.json is \(manifest.format) version \(manifest.formatVersion), "

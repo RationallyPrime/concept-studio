@@ -25,6 +25,8 @@ struct ProductionHome: View {
                                 link("Set up Cast & World") { session.selectCast() }
                                 link("Start a scene") { session.showingNewScene = true }
                             }
+                            // Scenes that cannot be read are still listed, with their reasons.
+                            if !project.brokenScenes.isEmpty { scenes(project) }
                         } else {
                             HStack(alignment: .top, spacing: 26) {
                                 if let result = summary.newest {
@@ -101,6 +103,10 @@ struct ProductionHome: View {
                     link(item.link) { perform(item.action, in: project) }
                 }
             }
+            if summary.unreadableTakes > 0 {
+                Text(ProductionProject.unreadableTakesNotice(summary.unreadableTakes))
+                    .font(.callout).foregroundStyle(StudioStyle.supportingText)
+            }
             if summary.waiting.isEmpty {
                 Text("No decisions waiting. Open a scene below to continue.")
                     .font(.callout).foregroundStyle(StudioStyle.supportingText)
@@ -144,6 +150,15 @@ struct ProductionHome: View {
                     let storyboard = row?.facts.storyboard ?? true
                     link(storyboard ? "Plan shots" : "Open") { session.openScene(scene.id, edit: !storyboard) }
                 }.padding(.vertical, 3)
+            }
+            // Broken scenes are listed with their reason and no way in: they stay as they are on disk.
+            ForEach(project.brokenScenes) { broken in
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(broken.id).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                    Text("Read-only. \(broken.reason)").font(.system(size: 12.5))
+                        .foregroundStyle(StudioStyle.supportingText)
+                }.padding(.vertical, 3).accessibilityElement(children: .combine)
             }
         }
     }
