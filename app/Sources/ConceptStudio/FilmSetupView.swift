@@ -135,7 +135,10 @@ struct FilmSetupView: View {
         case .readToken:
             Text("Create a read-only Hugging Face token for the worker. It’s saved in Keychain for this RunPod "
                 + "account and sent to RunPod as a secret when you render. Publishing uses a different sign-in.")
-            Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+            HStack {
+                Link("Sign up for Hugging Face", destination: HuggingFaceAuthorization.signUpURL)
+                Link("Hugging Face tokens", destination: H3VideoVariant.tokenSettingsURL)
+            }
             if session.gpu.provider is RunPodProvider {
                 key(session.gpu.renderTokenKey, "Hugging Face read token")
             } else {
