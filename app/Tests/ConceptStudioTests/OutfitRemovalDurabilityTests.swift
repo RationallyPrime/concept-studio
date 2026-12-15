@@ -1,7 +1,6 @@
 import ConceptCore
 @testable import ConceptStudio
 import Foundation
-import Observation
 import PrevisCore
 import ShotsMedia
 import Testing
@@ -12,7 +11,6 @@ struct OutfitRemovalDurabilityTests {
     private struct Opened {
         let slugs: [String]
         let plan: ShotPlan
-        let planBytes: Data
     }
 
     private struct Fixture {
@@ -36,61 +34,15 @@ struct OutfitRemovalDurabilityTests {
             root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)/plan.json")
         }
 
-        /// Makes the next shots.json write fail (a rename over a non-empty folder) while the file stays writable
-        /// to the scene checks. Returns the bytes to put back.
-        func blockShotsWrite() throws -> Data {
-            let bytes = try Data(contentsOf: shotsURL)
-            try FileManager.default.removeItem(at: shotsURL)
-            try FileManager.default.createDirectory(at: shotsURL, withIntermediateDirectories: false)
-            try Data("x".utf8).write(to: shotsURL.appendingPathComponent("blocker"))
-            return bytes
-        }
-
-        func unblockShotsWrite(_ bytes: Data) throws {
-            try FileManager.default.removeItem(at: shotsURL)
-            try bytes.write(to: shotsURL)
-        }
-
-        var planFolder: URL {
-            planURL.deletingLastPathComponent()
-        }
-
-        var isPlanFolderLocked: Bool {
-            let mode = try? FileManager.default.attributesOfItem(atPath: planFolder.path)[.posixPermissions] as? Int
-            return mode == 0o555
-        }
-
-        /// At the moment the store replaces its document (after a history step has restored plan.json, before it
-        /// writes shots.json) blocks the shots write and makes plan.json's folder unwritable, so the step fails
-        /// and the put-back of the plan fails too. Blocking earlier would stop the step before it writes anything.
-        /// Returns the shots.json bytes to put back.
-        @MainActor func failBothWritesWhenDocumentChanges() throws -> Data {
-            try failWritesWhenDocumentChanges(lockPlan: true)
-        }
-
-        /// The same moment, with plan.json left writable: the shots write fails and the plan can be put back.
-        @MainActor func failShotsWriteWhenDocumentChanges() throws -> Data {
-            try failWritesWhenDocumentChanges(lockPlan: false)
-        }
-
-        @MainActor private func failWritesWhenDocumentChanges(lockPlan: Bool) throws -> Data {
-            let bytes = try Data(contentsOf: shotsURL)
-            let shots = shotsURL
-            let folder = planFolder.path
-            withObservationTracking {
-                _ = store.document
-            } onChange: {
-                let files = FileManager.default
-                try? files.removeItem(at: shots)
-                try? files.createDirectory(at: shots, withIntermediateDirectories: false)
-                try? Data("x".utf8).write(to: shots.appendingPathComponent("blocker"))
-                if lockPlan { try? files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder) }
-            }
-            return bytes
-        }
-
-        func unlockPlanFolder() {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: planFolder.path)
+        /// Only the scene directory is read-only. The shots file stays readable and the plan
+        /// in its own subdirectory is still writable, so the second write is the one that fails.
+        func withShotsReadOnly(_ body: () throws -> Void) throws {
+            let path = shotsURL.deletingLastPathComponent().path
+            let original = try FileManager.default.attributesOfItem(atPath: path)
+            let mode = try #require(original[.posixPermissions])
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+            try body()
         }
 
         /// What a fresh launch sees: both files read from disk, nothing from memory.
@@ -99,7 +51,7 @@ struct OutfitRemovalDurabilityTests {
             let document = try ShotsDocumentFile.load(from: opened.shotsURL(for: scene.id), recoverUnreadable: false)
             let reloaded = try #require(document.document.scenes.first?.shots.first)
             let plan = try opened.plan(sceneID: scene.id, shot: reloaded)
-            return try Opened(slugs: reloaded.referenceAssetSlugs, plan: plan, planBytes: Data(contentsOf: planURL))
+            return Opened(slugs: reloaded.referenceAssetSlugs, plan: plan)
         }
     }
 
@@ -165,161 +117,56 @@ struct OutfitRemovalDurabilityTests {
         #expect(reopened.plan.outfit(wornBy: "ava") == nil)
     }
 
-    // MARK: A failed shots write leaves the step unapplied
-
-    @Test func failedShotsWriteOnRemoveRestoresMemoryAndPlan() throws {
+    @Test(arguments: ["remove", "undo", "redo"])
+    func interruptedEditKeepsTheLastCommittedAssignment(step: String) throws {
         let setup = try fixture()
         defer { try? FileManager.default.removeItem(at: setup.root) }
-        let documentBefore = setup.store.document
-        let shotsBefore = try setup.blockShotsWrite()
         var plan = setup.plan
-        #expect(throws: (any Error).self) {
+        func remove() throws {
             try plan.removeAssignment(
                 "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
             )
         }
-        #expect(plan == setup.plan)
-        #expect(setup.store.document == documentBefore && !setup.store.canUndo && !setup.store.canRedo)
-        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)) == setup.plan)
-        // The write guards still hold: once the file can be written, the same removal goes through.
-        try setup.unblockShotsWrite(shotsBefore)
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
-        )
-        let reopened = try setup.freshOpen()
-        #expect(reopened.slugs == ["ava", "room"] && reopened.plan.routes == [setup.routes[0], setup.routes[2]])
-    }
-
-    @Test func failedShotsWriteOnUndoRestoresMemoryAndPlan() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
-        )
-        let planBefore = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL))
-        let documentBefore = setup.store.document
-        var errors: [String] = []
-        setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.failShotsWriteWhenDocumentChanges()
-        setup.store.undo()
-        #expect(errors.count == 1)
-        #expect(setup.store.document == documentBefore && setup.store.canUndo && !setup.store.canRedo)
-        #expect(setup.store.historyRestores == 0)
-        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)) == planBefore)
-        try setup.unblockShotsWrite(shotsBefore)
-        setup.store.undo()
-        #expect(errors.count == 1 && setup.store.historyRestores == 1 && setup.store.canRedo)
-        let reopened = try setup.freshOpen()
-        #expect(reopened.slugs == ["ava", "suit", "room"] && reopened.plan.routes == setup.routes)
-    }
-
-    @Test func failedShotsWriteOnRedoRestoresMemoryAndPlan() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
-        )
-        setup.store.undo()
-        let documentBefore = setup.store.document
-        var errors: [String] = []
-        setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.failShotsWriteWhenDocumentChanges()
-        setup.store.redo()
-        #expect(errors.count == 1)
-        #expect(setup.store.document == documentBefore && !setup.store.canUndo && setup.store.canRedo)
-        #expect(setup.store.historyRestores == 1)
-        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)).routes == setup.routes)
-        try setup.unblockShotsWrite(shotsBefore)
-        setup.store.redo()
-        #expect(errors.count == 1 && setup.store.historyRestores == 2 && setup.store.canUndo)
-        let reopened = try setup.freshOpen()
-        #expect(reopened.slugs == ["ava", "room"] && reopened.plan.routes == [setup.routes[0], setup.routes[2]])
-    }
-
-    // MARK: Known remaining gap: a crash between the two writes
-
-    /// The plan write succeeds, then the shots write fails and plan.json cannot be put back either (the process
-    /// dying at that point leaves the same two files).
-    @Test func knownGapRemoveCrashBetweenPlanAndShotsOpensWithDefaultRoute() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        let shotsBefore = try setup.blockShotsWrite()
-        var writes = 0
-        var failure: (any Error)?
-        do {
-            try plan.removeAssignment(
-                "suit", from: setup.shot, in: setup.store, project: setup.project,
-                persist: { changed in
-                    writes += 1
-                    if writes > 1 { throw StudioError.message("plan.json cannot be written") }
-                    try setup.persist(changed)
-                }
-            )
-        } catch { failure = error }
-        #expect(failure?.localizedDescription.contains("Review Cast & References") == true)
-        #expect(setup.store.document.scenes.first?.shots.first?.referenceAssetSlugs == ["ava", "suit", "room"])
-        try setup.unblockShotsWrite(shotsBefore)
-        let opened = try setup.freshOpen()
-        #expect(opened.slugs == ["ava", "suit", "room"])
-        let route = try #require(opened.plan.routes.first { $0.slug == "suit" })
-        // Neither the before-state (exact adapter, worn by Ava) nor the after-state (asset gone).
-        #expect(route == setup.project.defaultRoute(for: "suit") && route != setup.routes[1])
-        #expect(opened.plan.outfit(wornBy: "ava") == nil)
-        #expect(opened.planBytes.range(of: Data("coat.safetensors".utf8)) == nil)
-    }
-
-    @Test func knownGapUndoWithShotsAndPlanBothFailingKeepsMemoryAndSurfacesDisagreement() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
-        )
-        let documentBefore = setup.store.document
-        var errors: [String] = []
-        setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.failBothWritesWhenDocumentChanges()
-        defer { setup.unlockPlanFolder() }
-        setup.store.undo()
-        // The plan was restored first; only the put-back after the failed shots write could not be written.
-        #expect(setup.isPlanFolderLocked, "the step reached the shots write")
-        #expect(errors.count == 1 && errors.first?.contains("assets and routing may disagree") == true)
-        #expect(setup.store.document == documentBefore && setup.store.canUndo && !setup.store.canRedo)
-        #expect(setup.store.historyRestores == 0)
-        setup.unlockPlanFolder()
-        try setup.unblockShotsWrite(shotsBefore)
-        let opened = try setup.freshOpen()
-        #expect(opened.slugs == ["ava", "room"])
-        #expect(opened.plan.routes == setup.routes && opened.plan.outfit(wornBy: "ava") == "suit")
-    }
-
-    @Test func knownGapRedoWithShotsAndPlanBothFailingKeepsMemoryAndSurfacesDisagreement() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
-        )
-        setup.store.undo()
-        let documentBefore = setup.store.document
-        var errors: [String] = []
-        setup.store.onError = { errors.append($0) }
-        let shotsBefore = try setup.failBothWritesWhenDocumentChanges()
-        defer { setup.unlockPlanFolder() }
-        setup.store.redo()
-        #expect(setup.isPlanFolderLocked, "the step reached the shots write")
-        #expect(errors.count == 1 && errors.first?.contains("assets and routing may disagree") == true)
-        #expect(setup.store.document == documentBefore && !setup.store.canUndo && setup.store.canRedo)
-        #expect(setup.store.historyRestores == 1)
-        setup.unlockPlanFolder()
-        try setup.unblockShotsWrite(shotsBefore)
-        let opened = try setup.freshOpen()
-        #expect(opened.slugs == ["ava", "suit", "room"])
-        let route = try #require(opened.plan.routes.first { $0.slug == "suit" })
-        #expect(route == setup.project.defaultRoute(for: "suit") && route != setup.routes[1])
-        #expect(opened.plan.outfit(wornBy: "ava") == nil)
+        if step != "remove" { try remove() }
+        if step == "redo" { setup.store.undo() }
+        let before = try setup.freshOpen()
+        plan = before.plan
+        plan.writtenShot = "Hold on the door."
+        try setup.persist(plan)
+        let document = setup.store.document
+        let restores = setup.store.historyRestores
+        let undo = setup.store.canUndo, redo = setup.store.canRedo
+        var failures: [String] = []
+        setup.store.onError = { failures.append($0) }
+        func perform() throws {
+            switch step {
+            case "remove": try remove()
+            case "undo": setup.store.undo()
+            default: setup.store.redo()
+            }
+        }
+        try setup.withShotsReadOnly {
+            if step == "remove" {
+                #expect(throws: (any Error).self) { try perform() }
+            } else {
+                try perform()
+                #expect(failures.count == 1)
+            }
+            // Prove that the first file was replaced. This is the exact on-disk pair a crash would leave.
+            let prepared = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL))
+            #expect(prepared.routeIfAssigned == "suit" && prepared.routes == setup.routes)
+            #expect(setup.store.document == document && setup.store.historyRestores == restores)
+            #expect(setup.store.canUndo == undo && setup.store.canRedo == redo)
+            let opened = try setup.freshOpen()
+            #expect(opened.slugs == before.slugs && opened.plan == plan)
+        }
+        failures.removeAll()
+        try perform()
+        #expect(failures.isEmpty)
+        let after = try setup.freshOpen()
+        let restored = step == "undo"
+        #expect(after.slugs == (restored ? ["ava", "suit", "room"] : ["ava", "room"]))
+        #expect(after.plan.routes == (restored ? setup.routes : [setup.routes[0], setup.routes[2]]))
+        #expect(after.plan.writtenShot == "Hold on the door.")
     }
 }

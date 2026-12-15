@@ -87,6 +87,9 @@ struct ShotPlan: Codable, Equatable {
     // nil follows the current Blockout draft. An empty string is an intentional edit.
     var writtenShot: String?
     var routes: [ShotRoute] = []
+    /// During an assignment edit, shots.json alone commits whether this route is active.
+    /// Consumed on load, so the next ordinary plan save drops the marker.
+    var routeIfAssigned: String?
     var runName: String?
     // An edit shifts the next render ordinal. Later queued renders advance it automatically.
     var runNumberOffset: Int?
@@ -305,6 +308,10 @@ extension ProductionProject {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             plan = .suggested(for: shot, in: scene)
         }
+        if let slug = plan.routeIfAssigned {
+            if !shot.referenceAssetSlugs.contains(slug) { plan.routes.removeAll { $0.slug == slug } }
+            plan.routeIfAssigned = nil
+        }
         if let scene {
             let bound = Set(scene.entities.compactMap(\.referenceAssetSlug) + shot.referenceAssetSlugs)
             for slug in bound.sorted() where !plan.routes.contains(where: { $0.slug == slug }) {
@@ -325,7 +332,7 @@ extension ProductionProject {
         try AtomicFile.write(JSONEncoder().encode(plan), to: url)
     }
 
-    func planURL(sceneID: String, shotID: String) throws -> URL {
+    private func planURL(sceneID: String, shotID: String) throws -> URL {
         guard !sceneID.contains("/"), !shotID.contains("/"),
               let url = ReferenceAssetCatalog.safeRelativeURL(
                   "scenes/\(sceneID)/shots/\(shotID)/plan.json",
