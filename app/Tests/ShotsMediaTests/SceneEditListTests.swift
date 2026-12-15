@@ -17,21 +17,18 @@ struct SceneEditListTests {
             allowGaps: true,
             to: folder
         )
-        let xml = try XMLDocument(contentsOf: url)
+        let xml = try editListXML(in: url)
         let asset = try #require(try xml.nodes(forXPath: "/fcpxml/resources/asset").onlyElement)
-        #expect(asset.attribute(forName: "start")?.stringValue == "1s")
+        // The delivered copy starts at zero, so the asset does too.
+        #expect(asset.attribute(forName: "start")?.stringValue == "0s")
         #expect(asset.attribute(forName: "duration")?.stringValue == "3/8s")
         #expect(try xml.nodes(forXPath: "//format").count == 2)
-        let mediaURL = try #require(try xml.nodes(forXPath: "//media-rep/@src").first?.stringValue)
-        let linked = try #require(URL(string: mediaURL))
-        #expect(linked == cut.placements[0].url)
-        let assetOnDisk = AVURLAsset(url: linked)
+        let mediaPath = try #require(try xml.nodes(forXPath: "//media-rep/@src").first?.stringValue)
+        #expect(mediaPath == "media/01%20-%20A%20%3C%20B%20&%20C.mp4")
+        let assetOnDisk = AVURLAsset(url: url.appendingPathComponent(mediaPath.removingPercentEncoding ?? ""))
         #expect(try await assetOnDisk.loadTracks(withMediaType: .audio).count == 1)
         let video = try #require(try await assetOnDisk.loadTracks(withMediaType: .video).first)
-        let trackRange = try await video.load(.timeRange)
-        for p in cut.placements where p.url != nil {
-            #expect(trackRange.containsTimeRange(p.range))
-        }
+        #expect(try await video.load(.timeRange) == CMTimeRange(start: .zero, duration: SceneMovieFixture.time(9)))
         #expect(try xml.nodes(forXPath: "//project/@name").first?.stringValue == cut.name)
         #expect(try xml.nodes(forXPath: "//sequence/@duration").first?.stringValue == "1/2s")
         let entries = try xml.nodes(forXPath: "//spine/*").compactMap { $0 as? XMLElement }
@@ -40,7 +37,7 @@ struct SceneEditListTests {
             ["A < B & C", "Reverse — No chosen take.", "A < B & C"])
         #expect(entries.map { $0.attribute(forName: "offset")?.stringValue } == ["0s", "1/4s", "5/12s"])
         #expect(entries.map { $0.attribute(forName: "duration")?.stringValue } == ["1/4s", "1/6s", "1/12s"])
-        #expect(entries.map { $0.attribute(forName: "start")?.stringValue } == ["13/12s", nil, "7/6s"])
+        #expect(entries.map { $0.attribute(forName: "start")?.stringValue } == ["1/12s", nil, "1/6s"])
         #expect(try xml.nodes(forXPath: "//asset-clip/@ref").map(\.stringValue) ==
             Array(repeating: asset.attribute(forName: "id")?.stringValue, count: 2))
         #expect(try xml.nodes(forXPath: "//adjust-volume/@amount").map(\.stringValue) == ["-2.5dB", "-2.5dB"])
@@ -53,8 +50,8 @@ struct SceneEditListTests {
             to: folder
         )
         #expect(second != url)
-        #expect(try XMLDocument(contentsOf: second).nodes(forXPath: "//adjust-volume").isEmpty)
-        #expect(try XMLDocument(contentsOf: url).nodes(forXPath: "//adjust-volume").count == 2)
+        #expect(try editListXML(in: second).nodes(forXPath: "//adjust-volume").isEmpty)
+        #expect(try editListXML(in: url).nodes(forXPath: "//adjust-volume").count == 2)
     }
 
     @Test func missingMediaAreNamedTogetherBeforeAnyOutputOrUndisclosedGap() async throws {
@@ -92,7 +89,7 @@ struct SceneEditListTests {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let cut = try await fixture(in: folder)
-        let previous = try await SceneExport.write(
+        let delivered = try await SceneExport.write(
             cut,
             mode: .fcpxml,
             codec: .proRes,
@@ -100,6 +97,7 @@ struct SceneEditListTests {
             allowGaps: true,
             to: folder
         )
+        let previous = delivered.appendingPathComponent("Doorway & hall.fcpxml")
         let before = try Data(contentsOf: previous)
         let task = Task {
             try await SceneExport.publish(stem: cut.name, ext: "fcpxml", in: folder) { payload in
@@ -111,7 +109,7 @@ struct SceneEditListTests {
         }
         await #expect(throws: CancellationError.self) { try await task.value }
         #expect(try Data(contentsOf: previous) == before)
-        #expect(try XMLDocument(contentsOf: previous).nodes(forXPath: "//spine/*").count == 3)
+        #expect(try editListXML(in: delivered).nodes(forXPath: "//spine/*").count == 3)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
     }
 
@@ -158,12 +156,14 @@ struct SceneEditListTests {
             placements: [p, p]
         )
         #expect(cut.placements.map(\.offset) == [.zero, SceneMovieFixture.cadence])
-        let xml = SceneEditList.document(cut, gainDB: 0)
+        let copy = SceneEditList.Copy(name: "A", path: "media/A.mov", duration: source.span.duration)
+        let xml = try SceneEditList.document(cut, gainDB: 0, copies: [source.url: copy])
         #expect(try xml.nodes(forXPath: "//asset-clip/@duration").map(\.stringValue) == ["1/24s", "1/24s"])
+        // The source span starts at 1 s; the copy starts at zero.
         #expect(try xml.nodes(forXPath: "//timeMap/timept/@time").map(\.stringValue) ==
-            ["1s", "25/24s", "1s", "25/24s"])
+            ["0s", "1/24s", "0s", "1/24s"])
         #expect(try xml.nodes(forXPath: "//timeMap/timept/@value").map(\.stringValue) ==
-            ["1s", "521/500s", "1s", "521/500s"])
+            ["0s", "21/500s", "0s", "21/500s"])
     }
 
     private func fixture(in folder: URL) async throws -> SceneCut {
@@ -207,4 +207,11 @@ private extension [XMLNode] {
     var onlyElement: XMLElement? {
         count == 1 ? first as? XMLElement : nil
     }
+}
+
+/// The XML inside a delivered edit-list folder.
+func editListXML(in folder: URL) throws -> XMLDocument {
+    let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".fcpxml") }
+    #expect(files.count == 1)
+    return try XMLDocument(contentsOf: folder.appendingPathComponent(files[0]))
 }

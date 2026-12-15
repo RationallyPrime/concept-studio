@@ -2,7 +2,15 @@ import AVFoundation
 import Foundation
 
 enum SceneEditList {
-    static func document(_ cut: SceneCut, gainDB: Double) -> XMLDocument {
+    /// A delivered copy of one source. It starts at zero and runs for `duration`; `path` is relative to the XML.
+    struct Copy {
+        let name: String
+        let path: String
+        let duration: CMTime
+    }
+
+    /// Every asset points at a delivered copy, never at the project's original media.
+    static func document(_ cut: SceneCut, gainDB: Double, copies: [URL: Copy]) throws -> XMLDocument {
         let root = element("fcpxml", ["version": "1.10"])
         let resources = element("resources", parent: root)
         addFormat("r1", size: cut.size, cadence: cut.frameDuration, to: resources)
@@ -31,6 +39,9 @@ enum SceneEditList {
                 element("gap", gap, parent: spine)
                 continue
             }
+            guard let copy = copies[source.url] else {
+                throw ShotsMediaError("\(p.name) has no delivery copy.")
+            }
             let id: String
             if let existing = ids[source.url] {
                 id = existing
@@ -41,20 +52,24 @@ enum SceneEditList {
                 ids[source.url] = id
                 addFormat(format, size: source.size, cadence: source.frameDuration, to: resources)
                 let asset = element("asset", [
-                    "id": id, "name": source.url.lastPathComponent, "format": format, "hasVideo": "1",
-                    "start": time(source.span.start), "duration": time(source.span.duration),
+                    "id": id, "name": copy.name, "format": format, "hasVideo": "1",
+                    "start": "0s", "duration": time(copy.duration),
                     "hasAudio": source.hasAudio ? "1" : "0",
                 ], parent: resources)
-                element("media-rep", ["kind": "original-media", "src": source.url.absoluteString], parent: asset)
+                element("media-rep", ["kind": "original-media", "src": copy.path], parent: asset)
             }
             var attributes = timing
-            attributes["start"] = time(p.range.start)
+            // A copy starts at zero, so source times shift by the span's start.
+            let shift = source.span.start
+            attributes["start"] = time(p.range.start - shift)
             attributes["ref"] = id
             let clip = element("asset-clip", attributes, parent: spine)
             if p.range.duration != p.duration {
                 let map = element("timeMap", parent: clip)
                 for (local, original) in [(p.range.start, p.range.start), (p.range.start + p.duration, p.range.end)] {
-                    element("timept", ["time": time(local), "value": time(original), "interp": "linear"], parent: map)
+                    element("timept", [
+                        "time": time(local - shift), "value": time(original - shift), "interp": "linear",
+                    ], parent: map)
                 }
             }
             if source.hasAudio, gainDB != 0 {

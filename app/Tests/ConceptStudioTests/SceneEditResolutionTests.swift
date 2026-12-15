@@ -46,7 +46,7 @@ struct SceneEditResolutionTests {
             allowGaps: false,
             to: folder
         )
-        #expect(try XMLDocument(contentsOf: exported).nodes(forXPath: "//spine/asset-clip").count == 2)
+        #expect(try editListXML(in: exported).nodes(forXPath: "//spine/asset-clip").count == 2)
         placements[0].inFrame = nil
         placements[0].outFrameExclusive = nil
         try reopened.updatePlacements(for: scene.id, edit: edit, placements: placements)
@@ -69,8 +69,12 @@ struct SceneEditResolutionTests {
             allowGaps: false,
             to: folder
         )
-        let list = try XMLDocument(contentsOf: frozen)
-        #expect(try list.nodes(forXPath: "//media-rep/@src").map(\.stringValue) == [chosen.output.absoluteString])
+        let list = try editListXML(in: frozen)
+        // One delivered copy of the earlier chosen media, not the later replacement.
+        let copies = try list.nodes(forXPath: "//media-rep/@src").compactMap(\.stringValue)
+        #expect(copies.count == 1)
+        let copy = frozen.appendingPathComponent(copies[0].removingPercentEncoding ?? "")
+        #expect(FileManager.default.fileExists(atPath: copy.path))
         #expect(try list.nodes(forXPath: "//asset-clip/@duration").map(\.stringValue) == ["7/24s", "1/24s"])
         #expect(cut.placements.allSatisfy { $0.url == chosen.output })
         #expect(try Data(contentsOf: chosen.output) == bytes)
@@ -134,4 +138,11 @@ struct SceneEditResolutionTests {
         #expect(cut.placements[1].issue?.contains(take.id.uuidString) == true)
         #expect(cut.placements[2].issue?.contains(missingID) == true)
     }
+}
+
+/// The XML inside a delivered edit-list folder.
+func editListXML(in folder: URL) throws -> XMLDocument {
+    let files = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".fcpxml") }
+    #expect(files.count == 1)
+    return try XMLDocument(contentsOf: folder.appendingPathComponent(files[0]))
 }
