@@ -60,7 +60,6 @@ def make_harness(
     shutdown_grace_s: float = 1.0,
     activity_probe_timeout_s: float = 1.0,
     retry_delays_s: tuple[float, ...] = (0.0, 0.0, 0.0),
-    fake: bool = True,
     pod_env_key: str | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
 ) -> tuple[Any, FakeClock, list[httpx.Request], list[float]]:
@@ -81,11 +80,7 @@ def make_harness(
         if sleep is not None:
             await sleep(seconds)
 
-    effective_settings = replace(
-        settings,
-        fake_gpus=settings.fake_gpus if fake else None,
-        runpod_api_key=pod_env_key,
-    )
+    effective_settings = replace(settings, runpod_api_key=pod_env_key)
     options = WatchdogOptions(
         monotonic=clock.monotonic,
         now_utc=clock.now_utc,

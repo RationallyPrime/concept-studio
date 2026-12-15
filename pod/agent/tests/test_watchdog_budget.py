@@ -27,7 +27,6 @@ from podagent.supervisor import Supervisor
 from podagent.watchdog import (
     Watchdog,
     WatchdogConfigRequest,
-    default_runpod_stop_url,
 )
 
 pytestmark = pytest.mark.usefixtures("tensorboard_port")
@@ -75,7 +74,7 @@ async def test_budget_cap_overrides_keep_running_outputs_unsettled_and_active_tr
         assert len(seen) == 1
         req = seen[0]
         assert req.method == "POST"
-        assert str(req.url) == default_runpod_stop_url(POD_ID)
+        assert str(req.url) == f"https://api.runpod.io/v2/pods/{POD_ID}/action"
         assert req.headers["authorization"] == f"Bearer {SECRET_RUNPOD_KEY}"
         assert json.loads(req.content) == {"action": "stop"}
     finally:

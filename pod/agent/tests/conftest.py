@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from watchdog_fixtures import POD_ID
 
 from podagent.app import create_app
 from podagent.catalog import CATALOG
@@ -32,7 +33,8 @@ ClientFactory = Callable[..., TestClient]
 
 
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    monkeypatch.setenv("RUNPOD_POD_ID", POD_ID)
     return Settings(
         token=TOKEN,
         paths=Paths(workspace=tmp_path / "workspace", prefix=tmp_path / "opt"),

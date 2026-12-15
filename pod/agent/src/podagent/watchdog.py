@@ -9,14 +9,13 @@ import time
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi.concurrency import run_in_threadpool
 
 from . import availability
 from .compute_policy import budget_report, elapsed_spend, stop_reason
-from .errors import PodIdMismatch, Validation, WatchdogStopping, WatchdogTriggered
+from .errors import PodIdMismatch, WatchdogStopping, WatchdogTriggered
 from .settings import Settings
 from .supervisor import Supervisor
 from .watchdog_models import (
@@ -32,19 +31,12 @@ from .watchdog_models import (
 log = logging.getLogger(__name__)
 
 PASSIVE_SERVICES: frozenset[str] = frozenset({"tensorboard", "vllm"})
-RUNPOD_API_HOST = "api.runpod.io"
-RUNPOD_API_ORIGIN = f"https://{RUNPOD_API_HOST}"
-
 DEFAULT_CHECK_INTERVAL_S = 1.0
 DEFAULT_SHUTDOWN_GRACE_S = 8.0
 DEFAULT_ACTIVITY_PROBE_TIMEOUT_S = 1.0
 DEFAULT_RETRY_DELAYS_S: tuple[float, ...] = (2.0, 5.0, 15.0, 30.0, 60.0)
 STOP_HTTP_TIMEOUT_S = 15.0
 _ERROR_TEXT_LIMIT = 200
-
-
-def default_runpod_stop_url(pod_id: str) -> str:
-    return f"{RUNPOD_API_ORIGIN}/v2/pods/{pod_id}/action"
 
 
 def _confirms_stopped_pod(response: httpx.Response, pod_id: str) -> bool:
@@ -72,46 +64,6 @@ def _valid_pod_id(value: str | None) -> str | None:
     if not stripped or not POD_ID_RE.fullmatch(stripped):
         return None
     return stripped
-
-
-def validate_stop_url(url: str, *, pod_id: str | None, fake: bool) -> str:
-    if not url or any(ord(ch) < 33 or ord(ch) == 127 for ch in url):
-        raise Validation(
-            "runpod_stop_url must be a valid URL without whitespace or control characters",
-            detail={"field": "runpod_stop_url"},
-        )
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError as error:
-        raise Validation(
-            "runpod_stop_url has an invalid port",
-            detail={"field": "runpod_stop_url"},
-        ) from error
-    if (
-        parsed.username is not None
-        or parsed.password is not None
-        or parsed.query != ""
-        or parsed.fragment != ""
-    ):
-        raise Validation(
-            "runpod_stop_url must not contain credentials, query parameters, or fragments",
-            detail={"field": "runpod_stop_url"},
-        )
-    if pod_id is not None and url == default_runpod_stop_url(pod_id):
-        return url
-    if (
-        fake
-        and parsed.scheme == "http"
-        and parsed.hostname in {"127.0.0.1", "localhost"}
-        and port is not None
-        and parsed.path.startswith("/")
-    ):
-        return url
-    raise Validation(
-        "runpod_stop_url must match RunPod's official pod stop endpoint",
-        detail={"field": "runpod_stop_url"},
-    )
 
 
 def _format_utc(value: datetime | None) -> str | None:
@@ -154,7 +106,6 @@ class Watchdog:
         options: WatchdogOptions | None = None,
     ) -> None:
         opts = options or WatchdogOptions()
-        self._settings = settings
         self._supervisor = supervisor
         self._combined_runtime = availability.comfy(settings.paths)
         self._monotonic = opts.monotonic
@@ -191,7 +142,6 @@ class Watchdog:
         self._pod_env_key: str | None = settings.runpod_api_key
         self._pod_env_auth_rejected: bool = False
         self._client_api_key: str | None = None
-        self._runpod_stop_url: str | None = None
         self._stop_confirmed: bool = False
         self._triggered_reason: TriggerReason | None = None
         self._triggered_at: datetime | None = None
@@ -428,7 +378,6 @@ class Watchdog:
             self._pod_id = None
             self._client_api_key = None
             self._pod_env_auth_rejected = False
-            self._runpod_stop_url = None
             self._stop_confirmed = False
             self._triggered_reason = None
             self._triggered_at = None
@@ -466,49 +415,11 @@ class Watchdog:
                 resolved_client_key = req.runpod_api_key or None
             is_key_bearing = (resolved_client_key is not None) or (self._pod_env_key is not None)
 
-            if not self._settings.fake:
-                if "pod_id" in req.model_fields_set and req.pod_id is not None:
-                    if env_pod_id is None:
-                        if is_key_bearing:
-                            raise PodIdMismatch(
-                                "RUNPOD_POD_ID is not set; cannot bind key-bearing watchdog to an external pod_id"
-                            )
-                        resolved_pod_id: str | None = req.pod_id
-                    elif req.pod_id != env_pod_id:
-                        raise PodIdMismatch("pod_id does not match this pod's RUNPOD_POD_ID")
-                    else:
-                        resolved_pod_id = env_pod_id
-                else:
-                    if env_pod_id is None and is_key_bearing:
-                        raise PodIdMismatch(
-                            "RUNPOD_POD_ID is required for key-bearing watchdog operations"
-                        )
-                    resolved_pod_id = env_pod_id
-            else:
-                if "pod_id" in req.model_fields_set:
-                    resolved_pod_id = req.pod_id if req.pod_id is not None else env_pod_id
-                elif self._state != "disarmed":
-                    resolved_pod_id = self._pod_id or env_pod_id
-                else:
-                    resolved_pod_id = env_pod_id
-                if resolved_client_key is not None and resolved_pod_id is None:
-                    raise Validation(
-                        "pod_id is required when runpod_api_key is provided",
-                        detail={"field": "pod_id"},
-                    )
-
-            if "runpod_stop_url" in req.model_fields_set:
-                resolved_stop_url = (
-                    validate_stop_url(
-                        req.runpod_stop_url, pod_id=resolved_pod_id, fake=self._settings.fake
-                    )
-                    if req.runpod_stop_url is not None
-                    else None
-                )
-            elif self._state != "disarmed" and resolved_pod_id == self._pod_id:
-                resolved_stop_url = self._runpod_stop_url
-            else:
-                resolved_stop_url = None
+            if is_key_bearing and env_pod_id is None:
+                raise PodIdMismatch("RUNPOD_POD_ID is required for key-bearing watchdog operations")
+            if env_pod_id is not None and req.pod_id is not None and req.pod_id != env_pod_id:
+                raise PodIdMismatch("pod_id does not match this pod's RUNPOD_POD_ID")
+            resolved_pod_id = env_pod_id or req.pod_id
 
             budget = WatchdogBudget.updated(req, self._budget)
             if budget is None:
@@ -575,7 +486,6 @@ class Watchdog:
             )
             self._pod_id = resolved_pod_id
             self._client_api_key = resolved_client_key
-            self._runpod_stop_url = resolved_stop_url
             status = self._status_locked(active=is_active)
 
         self._cancel_task(task_to_cancel)
@@ -791,9 +701,8 @@ class Watchdog:
                 if self._retry_wake is retry_wake:
                     self._retry_wake = None
 
-    async def _post_stop_http(
-        self, url: str, pod_id: str, api_key: str
-    ) -> tuple[int | None, str | None]:
+    async def _post_stop_http(self, pod_id: str, api_key: str) -> tuple[int | None, str | None]:
+        pod_url = f"https://api.runpod.io/v2/pods/{pod_id}"
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(STOP_HTTP_TIMEOUT_S, connect=10.0),
@@ -802,11 +711,11 @@ class Watchdog:
                 transport=self._http_transport,
                 headers={"Authorization": f"Bearer {api_key}"},
             ) as client:
-                response = await client.post(url, json={"action": "stop"})
+                response = await client.post(f"{pod_url}/action", json={"action": "stop"})
                 if _confirms_stopped_pod(response, pod_id):
                     return response.status_code, None
-                if response.status_code == 409 and url == default_runpod_stop_url(pod_id):
-                    readback = await client.get(url.removesuffix("/action"))
+                if response.status_code == 409:
+                    readback = await client.get(pod_url)
                     if _confirms_stopped_pod(readback, pod_id):
                         return readback.status_code, None
         except Exception as error:
@@ -835,9 +744,8 @@ class Watchdog:
                 self._stop_attempt_error = None
                 log.info("watchdog stopped local services without RunPod credential")
                 return False, False
-            url = self._runpod_stop_url or default_runpod_stop_url(pod_id)
 
-        status_code, raw_error = await self._post_stop_http(url, pod_id, key)
+        status_code, raw_error = await self._post_stop_http(pod_id, key)
         key = None
 
         if raw_error is not None and source == "pod_env" and status_code in (401, 403):
@@ -845,13 +753,11 @@ class Watchdog:
                 if self._generation == generation and self._client_api_key and self._pod_id:
                     self._pod_env_auth_rejected = True
                     pod_id = self._pod_id
-                    fallback_url = self._runpod_stop_url or default_runpod_stop_url(pod_id)
                     fallback_key: str | None = self._client_api_key
                 else:
-                    fallback_url = None
                     fallback_key = None
-            if fallback_url is not None and fallback_key is not None:
-                _, raw_error = await self._post_stop_http(fallback_url, pod_id, fallback_key)
+            if fallback_key is not None:
+                _, raw_error = await self._post_stop_http(pod_id, fallback_key)
                 fallback_key = None
 
         with self._lock:

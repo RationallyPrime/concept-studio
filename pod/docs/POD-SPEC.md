@@ -658,13 +658,10 @@ return the same `WatchdogStatus` JSON object:
   required when enabled), `hourly_rate_usd` (finite `>= 0`, required when enabled),
   `spent_before_arm_usd` (optional finite `>= 0`), `idle_minutes` (int `1..10080`, default `15`),
   `keep_running_when_idle` (default `false`), `outputs_unsettled` (default `false`), `pod_id`
-  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`; outside
-  fake mode key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
+  (optional, falls back to `RUNPOD_POD_ID`, strictly `^[A-Za-z0-9][A-Za-z0-9-]{0,63}$`;
+  key-bearing operations bind strictly to `RUNPOD_POD_ID` and reject missing/mismatched
   values with `400 pod_id_mismatch` before mutating state), `runpod_api_key` (optional; omitted on a
-  live update preserves the held client key; explicit `null` or `""` clears it), `runpod_stop_url`
-  (optional; in production must be omitted/`null` or exactly
-  `https://api.runpod.io/v2/pods/{pod_id}/action`; fake mode also allows loopback
-  `http://127.0.0.1:<port>/...` and `http://localhost:<port>/...`), `reset_idle` (default `false`;
+  live update preserves the held client key; explicit `null` or `""` clears it), `reset_idle` (default `false`;
   resets accrued `idle_seconds` when `true`).
 - Live updates while armed keep spend monotonic (`max(current_estimated_spent_usd,
   spent_before_arm_usd)`) and preserve accrued `idle_seconds` unless `reset_idle` is `true`.

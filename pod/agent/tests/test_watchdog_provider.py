@@ -33,8 +33,6 @@ from podagent.watchdog import (
     Watchdog,
     WatchdogConfigRequest,
     WatchdogOptions,
-    default_runpod_stop_url,
-    validate_stop_url,
 )
 
 pytestmark = pytest.mark.usefixtures("tensorboard_port")
@@ -347,46 +345,22 @@ def test_invalid_pod_id_rejected_without_echoing_secret(
 @pytest.mark.parametrize(
     "bad_url",
     [
-        "https://evil.example/v2/pods/abc123-xyz/action",
+        None,
         "http://127.0.0.1:8080/stop",
-        "http://localhost:8080/stop",
-        "http://169.254.169.254/latest/meta-data",
-        "https://api.runpod.io@evil.example/v2/pods/abc123-xyz/action",
-        "https://api.runpod.io:8443/v2/pods/abc123-xyz/action",
-        "https://api.runpod.io/v2/pods/other-pod/action",
-        "https://rest.runpod.io/v1/pods/abc123-xyz/stop",
-        "https://api.runpod.io/v2/pods/abc123-xyz/action?x=1",
-        "https://api.runpod.io/v2/pods/abc123-xyz/action#frag",
-        "http://api.runpod.io/v2/pods/abc123-xyz/action",
-        "http://127.0.0.1:badport/stop",
-        "https://api.runpod.io/v2/pods/abc123-xyz/action\r\nX-Test: 1",
+        "https://evil.example/stop",
+        f"https://api.runpod.io/v2/pods/{POD_ID}/action",
     ],
 )
-def test_ssrf_stop_urls_rejected_in_production_mode(
-    settings: Settings, bad_url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("RUNPOD_POD_ID", POD_ID)
-    app, _, _, _ = make_harness(settings, fake=False)
+def test_stop_override_is_forbidden(settings: Settings, bad_url: str | None) -> None:
+    app, _, seen, _ = make_harness(settings)
     with TestClient(app, headers=AUTH) as client:
         response = client.put("/watchdog", json=arm_payload(runpod_stop_url=bad_url))
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation"
         assert SECRET_RUNPOD_KEY not in response.text
 
-
-def test_pinned_url_accepted_in_prod_and_loopback_only_in_fake_mode() -> None:
-    pinned = default_runpod_stop_url(POD_ID)
-    assert validate_stop_url(pinned, pod_id=POD_ID, fake=False) == pinned
-    assert validate_stop_url("http://127.0.0.1:9999/stop", pod_id=POD_ID, fake=True) == (
-        "http://127.0.0.1:9999/stop"
-    )
-    assert validate_stop_url("http://localhost:9999/stop", pod_id=POD_ID, fake=True) == (
-        "http://localhost:9999/stop"
-    )
-    from podagent.errors import Validation
-
-    with pytest.raises(Validation):
-        validate_stop_url("https://evil.example/stop", pod_id=POD_ID, fake=True)
+        assert client.get("/watchdog").json()["state"] == "disarmed"
+        assert not seen
 
 
 def test_credential_never_leaks_in_repr_disk_logs_telemetry_or_errors(
@@ -424,9 +398,9 @@ def test_credential_never_leaks_in_repr_disk_logs_telemetry_or_errors(
         assert bad_key.status_code == 422
         assert SECRET_RUNPOD_KEY not in bad_key.text
 
-        bad_missing_pod = client.put("/watchdog", json=arm_payload(pod_id=None))
-        assert bad_missing_pod.status_code == 422
-        assert SECRET_RUNPOD_KEY not in bad_missing_pod.text
+        mismatch = client.put("/watchdog", json=arm_payload(pod_id="other-pod"))
+        assert mismatch.status_code == 400
+        assert SECRET_RUNPOD_KEY not in mismatch.text
 
         bad_extra = client.put("/watchdog", json={**arm_payload(), "extra_field": 1})
         assert bad_extra.status_code == 422
@@ -576,7 +550,7 @@ def test_production_binds_key_bearing_ops_strictly_to_runpod_pod_id(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
-    app, _, _, _ = make_harness(settings, fake=False)
+    app, _, _, _ = make_harness(settings)
     with TestClient(app, headers=AUTH) as client:
         missing_env = client.put("/watchdog", json=arm_payload())
         assert missing_env.status_code == 400
@@ -597,7 +571,7 @@ def test_production_binds_key_bearing_ops_strictly_to_runpod_pod_id(
         assert keyless.json()["can_self_stop_pod"] is False
 
     monkeypatch.setenv("RUNPOD_POD_ID", "pod-real")
-    app2, _, _, _ = make_harness(settings, fake=False)
+    app2, _, _, _ = make_harness(settings)
     with TestClient(app2, headers=AUTH) as client:
         armed = client.put("/watchdog", json=arm_payload(pod_id="pod-real", budget_usd=12.0))
         assert armed.status_code == 200
