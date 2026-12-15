@@ -25,6 +25,8 @@ struct ProductionHome: View {
                                 link("Set up Cast & World") { session.selectCast() }
                                 link("Start a scene") { session.showingNewScene = true }
                             }
+                            // Scenes that cannot be read are still listed, with their reasons.
+                            if !project.brokenScenes.isEmpty { scenes(project) }
                         } else {
                             HStack(alignment: .top, spacing: 26) {
                                 if let result = summary.newest {
