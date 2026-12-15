@@ -1,4 +1,4 @@
-// Agent Skills loader. Python counterpart: skills.py.
+// Agent Skills loader.
 //
 // A skill is a directory per the Agent Skills specification: SKILL.md with YAML frontmatter
 // (`name` optional but must match the directory, `description` required) and a Markdown body,
@@ -6,8 +6,7 @@
 // - metadata.references: [file.md, ...] names files under references/ to inline after the body.
 // - references/profiles/<name>.md is a caption profile.
 //
-// The skill is loaded eagerly; its text goes straight into the agent's instructions. Error
-// messages are copied from skills.py so both implementations report the same problem.
+// The skill is loaded eagerly; its text goes straight into the agent's instructions.
 
 import Foundation
 import Yams
@@ -120,11 +119,8 @@ public enum Skills {
             throw ConfigurationError("not a skill directory (no SKILL.md): \(pathString(directory))")
         }
         let (meta, body) = try frontmatter(readText(skillMD))
-        // `directory.resolve().name`: symlinks followed (a `current -> my-skill` link loads as
-        // my-skill), case kept as typed. Foundation's `resolvingSymlinksInPath()` would also
-        // canonicalize case on case-insensitive volumes, which Python's `resolve()` does not.
-        let dirName = nfkc(pythonRealpath(directory.path(percentEncoded: false)).split(separator: "/").last
-            .map(String.init) ?? "")
+        // Follow symlinks so a `current -> my-skill` link loads under its target directory name.
+        let dirName = nfkc(canonicalDirectoryURL(directory).lastPathComponent)
         let name = nfkc(truthyString(meta["name"]) ?? dirName)
         guard isValidName(name) else {
             throw ConfigurationError(
@@ -288,7 +284,7 @@ public enum Skills {
         case .null: "None"
         case let .bool(flag): flag ? "True" : "False"
         case let .int(number): String(number)
-        case let .double(number): JSONValue.pythonFloatRepr(number)
+        case let .double(number): JSONValue.formatDouble(number)
         case let .string(text): text
         case .array, .object: value.pythonDumps()
         }
@@ -296,105 +292,15 @@ public enum Skills {
 
     // MARK: - Files
 
-    /// `os.path.realpath(path)` for an absolute POSIX path, as `Path.resolve()` (non-strict) calls it:
-    /// components are walked left to right, each symlink is replaced by its target, `..` pops the
-    /// path resolved so far, missing components and a symlink loop are kept as written, and case is
-    /// never touched. Empty and `.` components are dropped, so there is no trailing slash.
-    static func pythonRealpath(_ path: String) -> String {
-        var seen: [String: String?] = [:]
-        // realpath ends with abspath(): for an absolute input that is normpath(), which matters
-        // after a loop, where the unresolved remainder may still hold `..`, `.` or a trailing slash.
-        return posixNormpath(joinRealpath("", path, &seen).path)
-    }
-
-    /// `posixpath.normpath(p)` for an absolute `p` (a leading `//` is not special-cased here).
-    private static func posixNormpath(_ path: String) -> String {
-        var parts: [Substring] = []
-        for component in path.split(separator: "/") where component != "." {
-            if component == ".." {
-                _ = parts.popLast() // `/..` is `/`
-            } else {
-                parts.append(component)
-            }
+    /// Resolve symlinks and `..` components on an existing directory using POSIX `realpath`
+    /// (falling back to Foundation's `resolvingSymlinksInPath()`).
+    private static func canonicalDirectoryURL(_ directory: URL) -> URL {
+        let raw = directory.path(percentEncoded: false)
+        if let resolved = realpath(raw, nil) {
+            defer { free(resolved) }
+            return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
         }
-        return "/" + parts.joined(separator: "/")
-    }
-
-    /// `posixpath._joinrealpath(path, rest, strict=False, seen)`; `ok` is false after a symlink loop.
-    private static func joinRealpath(
-        _ start: String,
-        _ rest: String,
-        _ seen: inout [String: String?]
-    ) -> (path: String, ok: Bool) {
-        var path = start
-        var rest = Substring(rest)
-        if rest.hasPrefix("/") {
-            rest = rest.dropFirst()
-            path = "/"
-        }
-        while !rest.isEmpty {
-            let name: Substring
-            if let slash = rest.firstIndex(of: "/") {
-                name = rest[..<slash]
-                rest = rest[rest.index(after: slash)...]
-            } else {
-                name = rest
-                rest = ""
-            }
-            if name.isEmpty || name == "." {
-                continue
-            }
-            if name == ".." {
-                if path.isEmpty {
-                    path = ".."
-                } else {
-                    let (head, tail) = posixSplit(path)
-                    path = tail == ".." ? posixJoin(posixJoin(head, ".."), "..") : head
-                }
-                continue
-            }
-            let newpath = posixJoin(path, String(name))
-            let attributes = try? FileManager.default.attributesOfItem(atPath: newpath) // lstat
-            guard attributes?[.type] as? FileAttributeType == .typeSymbolicLink,
-                  let target = try? FileManager.default.destinationOfSymbolicLink(atPath: newpath)
-            else {
-                path = newpath
-                continue
-            }
-            if let entry = seen[newpath] {
-                if let resolved = entry {
-                    path = resolved
-                    continue
-                }
-                return (posixJoin(newpath, String(rest)), false) // loop: leave the rest unresolved
-            }
-            seen[newpath] = .some(nil)
-            let (resolved, ok) = joinRealpath(path, target, &seen)
-            guard ok else { return (posixJoin(resolved, String(rest)), false) }
-            path = resolved
-            seen[newpath] = resolved
-        }
-        return (path, true)
-    }
-
-    /// `posixpath.join(a, b)` for a single `b`.
-    private static func posixJoin(_ a: String, _ b: String) -> String {
-        if b.hasPrefix("/") { return b }
-        if a.isEmpty || a.hasSuffix("/") { return a + b }
-        return a + "/" + b
-    }
-
-    /// `posixpath.split(p)`: the head keeps its trailing slash only when it is all slashes.
-    private static func posixSplit(_ path: String) -> (head: String, tail: String) {
-        guard let slash = path.lastIndex(of: "/") else { return ("", path) }
-        let tail = String(path[path.index(after: slash)...])
-        var head = Substring(path[...slash])
-        if head.contains(where: { $0 != "/" }) {
-            while head.hasSuffix("/") {
-                head = head.dropLast()
-            }
-        }
-        return (String(head), tail)
+        return directory.resolvingSymlinksInPath().standardizedFileURL
     }
 
     /// The path as Python prints it: decoded, without a directory URL's trailing slash.

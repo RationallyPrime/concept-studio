@@ -1,6 +1,4 @@
 // Skill loading, frontmatter, name rules, references, profiles. See docs/CORE-SPEC.md, module `skills`.
-// Python counterpart: tests/test_skills_and_prompt.py (the skill half). Reference messages and texts
-// were produced by running skills.py on the same inputs.
 
 @testable import ConceptCore
 import Foundation
@@ -34,12 +32,6 @@ private func write(_ text: String, to url: URL) throws {
     try Data(text.utf8).write(to: url)
 }
 
-/// The Python package's copy of the bundled skill, relative to this package.
-private let pythonSkillURL = Fixtures.exampleJobURL
-    .deletingLastPathComponent() // examples
-    .deletingLastPathComponent() // repo
-    .appendingPathComponent("src/concept_captioner/skills/diffusion-training-captioner", isDirectory: true)
-
 @Suite("skills")
 struct SkillsTests {
     // MARK: - The bundled default
@@ -56,6 +48,16 @@ struct SkillsTests {
         #expect(instructions.hasPrefix("# Diffusion Training Captioner\n"))
         #expect(instructions.hasSuffix("\n") && !instructions.hasSuffix("\n\n"))
         #expect(instructions == skill.body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n")
+        #expect(skill.profiles() == [
+            "flux-image",
+            "h3-image",
+            "h3-still",
+            "h3-video",
+            "ltx-image",
+            "ltx-video",
+            "plain",
+            "short-caption",
+        ])
         for profile in skill.profiles() {
             #expect(try !skill.profile(profile).isEmpty)
         }
@@ -79,38 +81,17 @@ struct SkillsTests {
         #expect(try Skills.load(url).directory == url)
     }
 
-    @Test("bundled skill is a verbatim copy of the Python package's")
-    func bundledSkillMatchesPython() throws {
-        // The resource directory is never edited here; it is re-copied when the Python side changes.
-        guard FileManager.default.fileExists(atPath: pythonSkillURL.appendingPathComponent("SKILL.md").path) else {
-            return // running outside the repository checkout
-        }
-        let bundled = Skills.defaultSkillURL()
-        let files = try relativeFiles(under: pythonSkillURL)
-        #expect(files.contains("SKILL.md"))
-        #expect(files.contains("references/profiles/h3-still.md"))
-        #expect(try relativeFiles(under: bundled) == files)
-        for file in files {
-            let expected = try Data(contentsOf: pythonSkillURL.appendingPathComponent(file))
-            let actual = try Data(contentsOf: bundled.appendingPathComponent(file))
-            #expect(actual == expected, "\(file) differs from src/concept_captioner/skills")
-        }
-    }
-
-    private func relativeFiles(under root: URL) throws -> [String] {
-        let base = root.standardizedFileURL.resolvingSymlinksInPath().path
-        var files: [String] = []
-        guard let walker = FileManager.default.enumerator(atPath: base) else {
-            throw ConfigurationError("cannot enumerate \(base)")
-        }
-        while let relative = walker.nextObject() as? String {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: base + "/" + relative, isDirectory: &isDirectory),
-               !isDirectory.boolValue {
-                files.append(relative)
-            }
-        }
-        return files.sorted()
+    @Test("example skill loads with its named reference and profile")
+    func exampleSkillLoadsWithNamedReferenceAndProfile() throws {
+        let skill = try Skills.load(Fixtures.exampleSkillURL)
+        #expect(skill.name == "skill-example")
+        #expect(!skill.description.isEmpty)
+        #expect(skill.references == ["glossary.md"])
+        #expect(skill.profiles() == ["one-line"])
+        let instructions = try skill.instructions()
+        #expect(instructions.contains("# Example captioning skill"))
+        #expect(instructions.contains("# Glossary"))
+        #expect(try skill.profile("one-line").contains("# Profile: one line of prose"))
     }
 
     // MARK: - A user skill
@@ -295,18 +276,10 @@ struct SkillsTests {
         // The frontmatter name is normalized the same way before it is compared with the directory.
         let named = try makeSkill("nfkc-skill", skillMD: "---\nname: ｎfkc-skill\ndescription: x\n---\nbody")
         #expect(try Skills.load(named).name == "nfkc-skill")
-        // The directory name is resolved like Python's `Path.resolve()`: symlinks followed, case kept as typed.
+        // Relative `.` resolves to the directory name.
         let typed = try makeSkill("typed-skill", skillMD: "---\ndescription: x\n---\nbody")
         let viaDot = typed.appendingPathComponent(".", isDirectory: true)
         #expect(try Skills.load(viaDot).name == "typed-skill")
-        let uppercaseTyped = typed.deletingLastPathComponent().appendingPathComponent("TYPED-SKILL", isDirectory: true)
-        if FileManager.default.fileExists(atPath: uppercaseTyped.appendingPathComponent("SKILL.md").path) {
-            // Case-insensitive volume: the typed name is still what the rules see, as with Python's resolve().
-            #expect(
-                configurationMessage { try Skills.load(uppercaseTyped) }
-                    == "skill name 'TYPED-SKILL' must be lowercase letters/digits separated by single hyphens"
-            )
-        }
     }
 
     @Test("a symlinked skill directory is named after its target, like Path.resolve()")
@@ -356,49 +329,6 @@ struct SkillsTests {
             configurationMessage { try Skills.load(lowerLink) }
                 == "skill name 'UPPER-TARGET' must be lowercase letters/digits separated by single hyphens"
         )
-    }
-
-    @Test("pythonRealpath follows symlinks, keeps case and missing components, survives loops")
-    func pythonRealpathMatchesPosixRealpath() throws {
-        let tmp = try Fixtures.tempDirectory()
-        // The temp root sits under /var, a symlink to /private/var on macOS; `base` is its realpath.
-        #expect(Skills.pythonRealpath("/var") == "/private/var")
-        #expect(Skills.pythonRealpath("/tmp/") == "/private/tmp")
-        let base = Skills.pythonRealpath(tmp.path(percentEncoded: false))
-        #expect(base.hasPrefix("/") && base.hasSuffix("/" + tmp.lastPathComponent) && !base.hasSuffix("/"))
-        let real = tmp.appendingPathComponent("real-dir", isDirectory: true)
-        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(
-            at: real.appendingPathComponent("sub", isDirectory: true),
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createSymbolicLink(
-            atPath: base + "/abs-link", withDestinationPath: base + "/real-dir"
-        )
-        try FileManager.default.createSymbolicLink(atPath: base + "/rel-link", withDestinationPath: "real-dir/sub")
-        try FileManager.default.createSymbolicLink(atPath: base + "/loop", withDestinationPath: "loop")
-        try FileManager.default.createSymbolicLink(atPath: base + "/chain", withDestinationPath: "abs-link")
-
-        #expect(Skills.pythonRealpath(base + "/abs-link/") == base + "/real-dir")
-        #expect(Skills.pythonRealpath(base + "/rel-link") == base + "/real-dir/sub")
-        #expect(Skills.pythonRealpath(base + "/rel-link/..") == base + "/real-dir")
-        #expect(Skills.pythonRealpath(base + "/rel-link/../..") == base)
-        #expect(Skills.pythonRealpath(base + "/chain/sub/./") == base + "/real-dir/sub")
-        #expect(Skills.pythonRealpath(base + "//real-dir///sub") == base + "/real-dir/sub")
-        // Missing components stay as written; nothing is invented.
-        #expect(Skills.pythonRealpath(base + "/abs-link/missing/deeper") == base + "/real-dir/missing/deeper")
-        // Case is kept as typed even on a case-insensitive volume (Python's resolve() does the same).
-        #expect(Skills.pythonRealpath(base + "/REAL-DIR") == base + "/REAL-DIR")
-        // lstat finds "ABS-LINK" only on a case-insensitive volume; then the link is followed, as in Python.
-        let caseInsensitive = FileManager.default.fileExists(atPath: base + "/ABS-LINK")
-        #expect(Skills
-            .pythonRealpath(base + "/ABS-LINK") == (caseInsensitive ? base + "/real-dir" : base + "/ABS-LINK"))
-        // A loop leaves the rest unresolved rather than hanging or throwing.
-        #expect(Skills.pythonRealpath(base + "/loop") == base + "/loop")
-        #expect(Skills.pythonRealpath(base + "/loop/x") == base + "/loop/x")
-        #expect(Skills.pythonRealpath(base + "/loop/../real-dir/") == base + "/real-dir") // normpath after the loop
-        #expect(Skills.pythonRealpath("/") == "/")
-        #expect(Skills.pythonRealpath("/..") == "/")
     }
 
     @Test("other frontmatter fields are accepted and kept in metadata only when nested there")

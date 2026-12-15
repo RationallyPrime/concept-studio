@@ -21,7 +21,7 @@ on:
       - 'pod/images/patches/ai-toolkit/**'
       - 'pod/scripts/*.py'
       - 'pod/scripts/tests/**'
-      - 'src/**'
+      - 'tests/fixtures/**'
       - 'app/Sources/ConceptStudio/Resources/Training/**'
       - 'pod/images/render/**'
       - 'app/Sources/ConceptStudio/Resources/Cockpit/**'

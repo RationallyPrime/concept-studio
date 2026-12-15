@@ -1,5 +1,4 @@
-// Job load/dump/validation, sampleView parity, JSONValue serialization, records. See docs/CORE-SPEC.md, module
-// `models`. Reference strings were produced with Python's json.dumps / repr on the same inputs.
+// Job load/dump/validation, sampleView, JSONValue serialization and records (docs/CORE-SPEC.md, module `models`).
 
 import ConceptCore
 import Foundation
@@ -20,12 +19,7 @@ private let ivanJSON = #"{"trigger": "IVAN9", "class_noun": "man", "target_conce
 
 /// The reference `sample_view` text from docs/CORE-SPEC.md for the solo mapping, verbatim.
 private let soloView = #"{"training": {"profile": "h3-still", "trigger_handling": "literal"}, "#
-    + #""concepts": [{"trigger": "NORA7", "class_noun": "woman", "target_concept": "facial_identity", "#
-    + #""traits_to_learn": ["distinctive facial identity"], "#
-    + #""attributes_to_describe": ["clothing and removable accessories", "state of dress or undress", "#
-    + #""hair presentation", "#
-    + #""expression and gaze", "pose", "setting", "lighting", "framing and visible image treatment"], "#
-    + #""explicit_boundary_decisions": {}}], "#
+    + #""concepts": ["# + noraJSON + #"], "#
     + #""inputs": {"actual_trainer_conditioning": [], "audio_status": "not_applicable", "#
     + #""subject_mapping": {"NORA7": "The only person in the crop."}, "evidence": "attached_target_image"}, "#
     + #""single_subject_only": false, "adult_content": false, "#
@@ -73,7 +67,7 @@ private func sampleRecord() -> ResponseRecord {
 
 @Suite("models: job")
 struct JobTests {
-    @Test("loads examples/job.example.yaml")
+    @Test("loads app/Examples/job.example.yaml")
     func loadsExampleJob() throws {
         let job = try Job.load(contentsOf: Fixtures.exampleJobURL)
         #expect(job.skill == nil)
@@ -321,15 +315,17 @@ struct JSONValueTests {
         #expect(try JSONValue(parsing: one) == record)
     }
 
-    @Test("floats print like Python repr; ints without exponent")
-    func numbers() {
-        let doubles: [Double] = [
-            1.0, 1e16, 1e-5, 0.0001, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e308, -0.0, 0.1,
-            100_000.0, 1e15, 2.5, 1e22, 0.000123,
+    @Test("floats round-trip cleanly; ints without exponent; special floats keep JSON tokens")
+    func numbers() throws {
+        let ordinary: [Double] = [1.0, -0.0, 0.1, 0.0001, 2.5, 100_000.0]
+        #expect(JSONValue.array(ordinary.map(JSONValue.double)).pythonDumps()
+            == "[1.0, -0.0, 0.1, 0.0001, 2.5, 100000.0]")
+        let extreme: [Double] = [
+            1e16, 1e-5, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e308, 1e15, 1e22, 0.000123,
         ]
-        let expected = "[1.0, 1e+16, 1e-05, 0.0001, 1.2345678901234568e+17, 5e-324, 1.7976931348623157e+308, "
-            + "-0.0, 0.1, 100000.0, 1000000000000000.0, 2.5, 1e+22, 0.000123]"
-        #expect(JSONValue.array(doubles.map(JSONValue.double)).pythonDumps() == expected)
+        let serialized = JSONValue.array(extreme.map(JSONValue.double)).pythonDumps()
+        let parsed = try JSONValue(parsing: serialized)
+        #expect(parsed == .array(extreme.map(JSONValue.double)))
         #expect(JSONValue.array([.int(0), .int(-7), .int(Int.max), .bool(true), .bool(false), .null]).pythonDumps()
             == "[0, -7, 9223372036854775807, true, false, null]")
         #expect(JSONValue.array([.double(.infinity), .double(-.infinity), .double(.nan)]).pythonDumps()

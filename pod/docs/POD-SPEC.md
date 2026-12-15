@@ -1607,8 +1607,8 @@ class GpuBackend(Protocol):
 images/Dockerfile.base       nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
                              + python3.12, uv
                              + /opt/seedvr2, /opt/venvs/seedvr2 : SeedVR2 command line (pinned), its torch
-                             + /opt/venvs/agent   : podagent, concept-captioner (from this repo), tensorboard,
-                                                    huggingface_hub, datasets, Pillow
+                             + /opt/venvs/agent   : podagent[pod] (from this repo), tensorboard,
+                                                    huggingface_hub, datasets, Pillow, safetensors
                              + /opt/pod/scripts/*, /opt/pod/entrypoint.sh
                              EXPOSE 8800; ENTRYPOINT /opt/pod/entrypoint.sh
 images/Dockerfile.aitoolkit  FROM base; git clone ostris/ai-toolkit @ pinned commit → /opt/ai-toolkit;
@@ -1771,7 +1771,7 @@ unverifiable destination leaves the files on disk. The script uploads in one
 logs under `logs/` (`trainer.log` as `logs/trainer.log` and every file under `tensorboard/` as
 `logs/tensorboard/...`, read into memory first because the launcher's own push still appends to
 `trainer.log`), and a generated `README.md` model card (base model, triggers, steps, rank, profile, dataset name, the
-`concept-captioner` version). When the base model's row in the model table (4.4) has
+installed `podagent` version). When the base model's row in the model table (4.4) has
 `license.show_notice`, the card also carries the licence (front matter and a closing `## Licence`
 section). Prints the repo URL. Exit 1 when no `.safetensors` is found.
 

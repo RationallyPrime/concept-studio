@@ -209,7 +209,6 @@ struct StudioProject {
         if FileManager.default.fileExists(atPath: project.excludedDirectory.path) {
             project.excludedImages = try await loadImages(in: project.excludedDirectory)
         }
-        try project.recoverSingleConceptReference()
         return project
     }
 

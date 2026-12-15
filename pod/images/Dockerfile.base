@@ -5,7 +5,7 @@
 #
 # Layers, least- to most-frequently changing, so a code change never rebuilds the heavy ones:
 #   1. nvidia/cuda runtime (pinned by digest)      5. /opt/seedvr2 + thin /opt/venvs/seedvr2 (trainer supplies torch)
-#   2. apt: git, curl, gcc, ffmpeg, libGL          6. /opt/venvs/agent : podagent[pod] + concept-captioner[hf]
+#   2. apt: git, curl, gcc, ffmpeg, libGL          6. /opt/venvs/agent : podagent[pod]
 #   3. uv (pinned)                                 7. /opt/pod/scripts/*.py, /opt/pod/entrypoint.sh
 #   4. CPython 3.12 under /opt/python (one interpreter for every venv, trainer images included)
 #
@@ -35,7 +35,7 @@ FROM --platform=linux/amd64 ${UV_IMAGE} AS uv
 FROM --platform=linux/amd64 ${CUDA_IMAGE} AS base
 
 LABEL org.opencontainers.image.title="concept-captioner-pod-base" \
-      org.opencontainers.image.description="CUDA runtime, podagent and concept-captioner for concept-captioner GPU pods" \
+      org.opencontainers.image.description="CUDA runtime and podagent for concept-captioner GPU pods" \
       org.opencontainers.image.source="https://github.com/RationallyPrime/concept-captioner" \
       org.opencontainers.image.licenses="MIT"
 
@@ -120,20 +120,17 @@ RUN git init -q /opt/seedvr2 \
  && uv pip freeze --python /opt/venvs/seedvr2/bin/python > /opt/venvs/seedvr2/freeze.txt
 
 # --- /opt/venvs/agent ------------------------------------------------------------------------------
-# podagent with its [pod] extra (tensorboard, huggingface_hub, datasets, Pillow) and
-# concept-captioner[hf], both from this checkout and both installed as regular (non-editable)
-# packages. No torch in this venv. The two pyprojects bound the resolution; the exact set that
-# landed is written to /opt/venvs/agent/freeze.txt for the record. README.md is copied because
-# hatchling reads `readme = "README.md"` when it builds each package.
-COPY pyproject.toml README.md LICENSE /opt/src/concept-captioner/
-COPY src/ /opt/src/concept-captioner/src/
+# podagent with its [pod] extra (tensorboard, huggingface_hub, datasets, Pillow, safetensors),
+# installed from this checkout as a regular (non-editable) package. No torch in this venv.
+# pod/agent/pyproject.toml bounds the resolution; the exact set that landed is written to
+# /opt/venvs/agent/freeze.txt for the record. README.md is copied because hatchling reads
+# `readme = "README.md"` when it builds the package.
 COPY pod/agent/pyproject.toml pod/agent/README.md /opt/src/podagent/
 COPY pod/agent/src/ /opt/src/podagent/src/
 RUN uv venv --python "${PYTHON_VERSION}" /opt/venvs/agent \
  && uv pip install --python /opt/venvs/agent/bin/python \
       "podagent[pod] @ file:///opt/src/podagent" \
-      "concept-captioner[hf] @ file:///opt/src/concept-captioner" \
- && /opt/venvs/agent/bin/python -c "import podagent, concept_captioner, tensorboard, huggingface_hub, datasets, PIL; print('podagent', podagent.__version__, 'concept-captioner', concept_captioner.__version__)" \
+ && /opt/venvs/agent/bin/python -c "import podagent, tensorboard, huggingface_hub, datasets, PIL, yaml; print('podagent', podagent.__version__)" \
  && /opt/venvs/agent/bin/python -m podagent --help > /dev/null \
  && uv pip freeze --python /opt/venvs/agent/bin/python > /opt/venvs/agent/freeze.txt
 

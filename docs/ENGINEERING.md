@@ -57,18 +57,21 @@ flowchart LR
 
 ## Development and verification
 
-- **Every change goes through CI:** the Swift build and tests with strict SwiftLint and
-  SwiftFormat; the Python reference package on Python 3.11 to 3.13, with Ruff and `ty` type
-  checks; and separate suites for the agent, its command-line client and the trainer
-  launchers. Together that is more than 550 Swift tests, about 120 reference tests and close to
-  1,000 GPU-side tests. Tool versions are pinned with [mise](https://mise.jdx.dev), and Python
-  dependencies are locked with [uv](https://docs.astral.sh/uv/).
-- **The GPU side has a fake mode.** The agent runs locally with simulated GPUs, so the whole
-  control flow can be tested with no rental and no Docker.
-- **Screens are rendered in tests.** An offscreen pass draws every screen in light and dark
-  mode at its minimum and default window sizes.
-  [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) produced the screenshots
-  above.
+- **Every change goes through CI:** the `swift (app/)` job runs strict SwiftLint and SwiftFormat
+  ahead of the Swift build and tests (plus `PrevisCore` and release-script checks); the `pod`
+  matrix tests and lints `agent`, `podctl`, `trace` and `scripts` with Ruff, `ty` and pytest;
+  and the `render` workflow exercises the CPU render nodes, reference-asset media tests and
+  graph contract. Path filters route each pull request to the suites its changes can break,
+  while pushes to `main` run every job. Tool versions are pinned with
+  [mise](https://mise.jdx.dev), and each Python package (`pod/agent`, `pod/podctl`, `pod/trace`)
+  locks its dependencies with [uv](https://docs.astral.sh/uv/).
+- **The GPU side is tested offline without a rental.** Agent tests inject fake GPU inventories
+  and run local subprocesses from `pod/agent/tests/`, while `podctl` tests use an HTTP mock
+  transport, so the control flow can be checked with no live pod and no Docker.
+- **Offscreen screen previews are opt-in developer tooling.** Running
+  [`scripts/render-app-preview.sh`](../scripts/render-app-preview.sh) draws every screen in light
+  and dark mode at its minimum and default window sizes (routine CI passes skip that gated
+  preview render).
 - **Decisions and evidence are written down.** The [decision log](../docs/ADR-LOG.md) keeps each
   product decision verbatim, and the status documents keep source tests, local checks and real
   GPU runs apart. A claim of "works" names the run that showed it.

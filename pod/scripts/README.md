@@ -110,12 +110,12 @@ creation), then one commit (`create_commit`) of these files:
   (the first trigger) in the front matter, a table with base model, triggers, steps, rank/alpha,
   learning rate, resolution, caption profile (from `run.json`, else `profile:` in the dataset's
   `job.yaml`), dataset name (plus `repo_id @ sha` and counts from the dataset's `manifest.json`
-  when readable), the installed `concept-captioner` version, the weight paths, sample prompts.
+  when readable), the installed `podagent` version, the weight paths, sample prompts.
   It overwrites `<run>/README.md` and the repo's README on every push.
 
 Files other than the logs keep their run-relative paths in the repo
 (`output/<name>/<name>.safetensors`); the card lists them. On success the repo URL is printed last and `<run>/push.json` records `repo_id`,
-`url`, `commit`, `run_id`, `files`, `pushed_at`. Token from `HF_TOKEN`.
+`url`, `commit`, `run_id`, `files`, `podagent_version`, `pushed_at`. Token from `HF_TOKEN`.
 
 ## Incremental LoRA checkpoints
 

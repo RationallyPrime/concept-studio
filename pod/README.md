@@ -18,7 +18,7 @@ podctl/    podctl: one subcommand per endpoint plus `train`, `caption-up`, `pull
 trace/     podtrace: load-time call, construction and state tracer for ComfyUI (JSONL run
            directories, optional Logfire export); installed into the ComfyUI venv with a `.pth`.
            See trace/README.md.
-images/    Dockerfile.base (CUDA + agent + concept-captioner), Dockerfile.aitoolkit,
+images/    Dockerfile.base (CUDA + agent), Dockerfile.aitoolkit,
            Dockerfile.ltx, Dockerfile.musubi (trainers layered on base), Dockerfile.captioning
            (vLLM on top of a trainer image, its `-captioning` tag),
            entrypoint.sh (starts the agent, plus key-only SSH when PUBLIC_KEY is provided).

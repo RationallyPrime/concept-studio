@@ -39,18 +39,6 @@ The production and checkpoint workflows described here are in the [0.9 source](#
 
 ConceptStudio runs full training workflows end to end and is backed by 2,800+ automated tests across Swift and Python. Highlights from recorded runs: a **10,004-step Qwen-Image-2.1** run through the signed, notarised Mac app (including 40 generated and captioned class images, private Hugging Face publication, and automatic idle stop) finished in **1 h 19 min for US$3.99** of GPU compute; **3,000-step MiniMax H3** runs trained 69-image likeness adapters in ~72 min for ~US$3 alongside verified H3 clip training without audio supervision; and **LTX-2.3** and **LTX-2.5** trained and rendered matched video comparisons on a **32 GB RTX 5090**. In a single-run benchmark on 69 confirmed multi-subject photos, **3 × 3 contact-sheet mapping** matched exact concept presence on **68 of 69** photos in 174 s (2.32× faster than single-image requests at 63 of 69 in 405 s), while local Mac face matching processed all 69 photos in **6.00 s**—decisive and correct on 30 of 69, with zero false-positive match bands across 60 confirmed absences. Full receipts live in [APP-STATUS.md](app/docs/APP-STATUS.md), [CORE-STATUS.md](app/docs/CORE-STATUS.md), and [POD-STATUS.md](pod/docs/POD-STATUS.md).
 
-## Command-line captioning (`concept-captioner`)
-
-**`concept-captioner`** brings the same captioning workflow to Python and the terminal. Read images or clips from a local folder or Hugging Face dataset, generate model-specific captions, and write sidecars or update the dataset—sharing the exact same project files as the Mac app.
-
-```sh
-uv venv
-uv pip install -e ".[hf]"
-.venv/bin/concept-captioner --help
-```
-
-See the [CLI guide](docs/CLI.md) for providers, gateways, custom skills, profiles, and reruns.
-
 ## Build from source
 
 Requires **macOS 15 or later** and Xcode:
@@ -66,7 +54,7 @@ open app/dist/ConceptStudio.app
 
 ## Explore the project
 
-- [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md) · [CLI guide](docs/CLI.md)
+- [App brief](app/docs/APP-BRIEF.md) · [Running guide](app/docs/RUNNING.md) · [Models, recipes & licences](docs/model-table.md) · [Retired CLI notes](docs/CLI.md)
 - [Mapping benchmark](app/docs/MAPPING-BENCHMARK.md) · [Clip caption benchmark](app/docs/CLIP-CAPTION-BENCHMARK.md) · [Engineering](docs/ENGINEERING.md) · [GPU services](pod/README.md)
 - [Captioning contract](app/docs/CORE-SPEC.md) · [Pod contract](pod/docs/POD-SPEC.md) · [Decision log](docs/ADR-LOG.md)
 - [App status](app/docs/APP-STATUS.md) · [Captioning status](app/docs/CORE-STATUS.md) · [GPU status](pod/docs/POD-STATUS.md) · [Serverless rendering](app/docs/SERVERLESS-RENDER.md)

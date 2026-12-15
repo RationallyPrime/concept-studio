@@ -1,6 +1,15 @@
-# concept-captioner CLI
+# concept-captioner CLI (retired)
 
-The Python package is the command-line and reference implementation used alongside the native macOS app, ConceptStudio. Both use the same `job.yaml`, skill/profile files, captions and response-record sidecars. Use the CLI for Python workflows, scripted captioning, prompt inspection, and Hugging Face dataset input/output; use ConceptStudio for the native project workflow, media review and editing, exact video-segment preparation, publishing, and GPU training.
+> **Retired after commit `dfb78bd7` (2026-12-14, [ADR-0008](ADR-LOG.md#adr-0008--retiring-the-python-captioner-and-hex-filename-reference-recovery)).**
+> The Python `concept-captioner` package has been removed in place so Swift `ConceptCore` is the
+> single captioning implementation. The terminal commands below (`concept-captioner run`,
+> `concept-captioner hf pull|push-job|fetch-job`, `concept-captioner show-prompt`,
+> `concept-captioner validate`) and Hub caption write-back are unavailable until a future native
+> Swift CLI or app workflow surfaces them (`HubFolderSink` remains in `ConceptCore`, defaulted to
+> private). The historical Python package remains in Git history at commit `dfb78bd7`.
+
+The sections below are preserved as historical documentation for the retired CLI and the contract
+files now owned by `ConceptCore`.
 
 Captioning is a conditioning strategy, not a guarantee of disentanglement. The prompts describe observable attributes outside the intended concept boundary and place the exact trigger in the caption, but correlations in a dataset can still confound what a LoRA learns. The CLI does not prove that a model learned the intended boundary or measure adapter quality.
 
@@ -26,7 +35,7 @@ Choose one of the two install commands. For repository development and tests, th
 
 ## Quick start
 
-A job describes the concept, where its trigger applies in each sample, the caption profile, and the model endpoints. The repository includes a fictional example at [examples/job.example.yaml](../examples/job.example.yaml). Copy it beside your real data and replace every example choice with your own.
+A job describes the concept, where its trigger applies in each sample, the caption profile, and the model endpoints. The repository includes a fictional example at [app/Examples/job.example.yaml](../app/Examples/job.example.yaml). Copy it beside your real data and replace every example choice with your own.
 
 ```yaml
 profile: h3-still
@@ -128,7 +137,7 @@ For ConceptStudio-managed pods, use the app's GPU controls and the [pod guide](.
 
 ## Skills and profiles
 
-The bundled skill is [Diffusion Training Captioner](../src/concept_captioner/skills/diffusion-training-captioner/SKILL.md). It defines the captioning policy and may include named references. A custom skill is a directory containing a `SKILL.md`; see [the example skill](../examples/skill-example/).
+The bundled skill is [Diffusion Training Captioner](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/SKILL.md). It defines the captioning policy and may include named references. A custom skill is a directory containing a `SKILL.md`; see [the example skill](../app/Examples/skill-example/).
 
 The bundled profile files are:
 
@@ -241,7 +250,7 @@ An optional critic can be added with `resolve(...)` and `critic=`. `Runner.strea
 ## Provenance
 
 The bundled skill descends from the *Diffusion Training Captioner* standalone instructions
-(2026-10-09); [its source notes](../src/concept_captioner/skills/diffusion-training-captioner/references/sources.md)
+(2026-10-09); [its source notes](../app/Sources/ConceptCore/Resources/Skills/diffusion-training-captioner/references/sources.md)
 record what was read. Version 0.1 used hand-written provider adapters, a claim-ledger critic and
 hash-bound receipts. Version 0.2 replaced the adapters with pydantic-ai, made the instructions
 an injectable skill, and removed the ledger and receipts. The accepted boundaries remain in

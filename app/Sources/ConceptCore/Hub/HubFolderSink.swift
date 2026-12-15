@@ -28,9 +28,10 @@ public actor HubFolderSink: CaptionSink {
     private var existingRecords: [String: ResponseRecord] = [:]
 
     /// `repo` nil targets the hub origin's own repo; a folder origin needs an explicit target
-    /// (ConfigurationError "a folder source needs an explicit target repo id", as in Python).
-    /// The caption column must be a non-blank name other than `file_name`. With a hub origin the
-    /// rows already in its metadata.jsonl seed the existing captions and records.
+    /// (ConfigurationError "a folder source needs an explicit target repo id").
+    /// The caption column must be a non-blank name other than `file_name`. Omitting `private`
+    /// (`nil`) defaults to private repositories and verifies privacy before uploading. With a
+    /// hub origin the rows already in its metadata.jsonl seed the existing captions and records.
     public init(
         client: HubClient,
         repo: RepoID? = nil,
@@ -122,11 +123,12 @@ public actor HubFolderSink: CaptionSink {
         let staging = FileManager.default.temporaryDirectory
             .appendingPathComponent("concept-captioner-hub-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
+        let requirePrivate = isPrivate ?? true
         if candidates.isEmpty {
             // A caption-only commit to the origin skips repository creation.
-            if isPrivate == true { try await client.requirePrivateDataset(repo) }
+            if requirePrivate { try await client.requirePrivateDataset(repo) }
         } else {
-            try await client.createRepo(repo, private: isPrivate ?? false, existOK: true)
+            try await client.createRepo(repo, private: requirePrivate, existOK: true)
             let present = try await Set(client.listFiles(repo: repo, revision: revision).map(\.path))
             let missing = candidates.filter { !present.contains($0) }
             for (index, path) in missing.enumerated() {
