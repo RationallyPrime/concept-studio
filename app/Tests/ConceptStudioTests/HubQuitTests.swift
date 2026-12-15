@@ -44,7 +44,12 @@ struct HubQuitTests {
         try #require(await eventually { session.pendingPrompt != nil })
         try session.answer(#require(session.pendingPrompt), .confirm)
         let decision = try #require(await leave.value)
-        #expect(await session.carryOut(decision))
+        let leaving = Task { await session.carryOut(decision) }
+        // The app waits for the cancelled request to settle before it closes.
+        await fixture.waitForRequestCancellation()
+        #expect(session.busy)
+        await fixture.releaseToken()
+        #expect(await leaving.value)
         #expect(!session.busy && !session.needsCloseConfirmation)
         #expect(try Data(contentsOf: receipt) == original)
         // The upload can be started again.
