@@ -6,7 +6,6 @@ struct CockpitReceipt: Codable {
     let takeID: UUID
     var promptID: String?
     let server: URL
-    var movieExtension: String?
     var outputExtensions: [String]?
     var stage: H3CockpitGraph.Stage?
     var telemetryRoute: TelemetryRoute?
@@ -44,7 +43,7 @@ struct CockpitReceipt: Codable {
     }
 
     var isPending: Bool {
-        movieExtension == nil && outputExtensions == nil
+        outputExtensions == nil
     }
 }
 
