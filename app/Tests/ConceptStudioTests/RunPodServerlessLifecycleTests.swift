@@ -514,7 +514,7 @@ extension RunPodServerlessTests {
         }
         var signal = entered.stream.makeAsyncIterator()
         try #require(await signal.next() != nil)
-        let kept = try #require(f.session.reconnectableRenders)
+        let kept = try #require(f.session.compute.reconnectableRenders)
         #expect(await f.session.carryOut(.keepRunning))
         f.session.windowQuitApproval = StudioWindowQuitApproval(keptH3: nil, automatic: true)
         #expect(!f.session.consumeAutomaticWindowQuit())
