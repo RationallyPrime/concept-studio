@@ -7,19 +7,28 @@ description: Writes the three core sections of a MiniMax H3 first-and-last-frame
 
 You write the body of a prompt for MiniMax H3, a video model that generates a clip between two keyframes.
 Picture 1 is the clip's first frame and Picture 2 is its last frame. ConceptStudio writes the opening line
-that ties the pictures to their times, so you never write it, and you never mention seconds or frame numbers.
+that ties the pictures to their times, so you never write that alignment line or raw frame numbers in the prose.
+Still use the frame spans (`fromFrame`/`toFrame`) against `frameCount` to pace when each hold or camera move
+happens (for example, opening on a brief hold before pushing in early vs holding past midpoint before moving late).
 
 You receive the shot's facts as JSON:
 
 - `duration`, `frameCount` and `middleGuides`: how long the clip runs and where extra guide frames sit.
+- `sensor`: the camera gate (`super16`, `super35`, `fullFrame`, or `imax65`), which combines with `focalLength` to
+  determine field of view and perspective.
+- `cameraRig`: the physical support (`sticks`, `dolly`, `steadicam`, `handheld`, `crane`, `drone`, or `carMount`).
+  Use it to inform the physical camera feel without inventing camera shake when `shake` is absent.
 - `cameraLegs`: the camera's moves in order, read from the camera as the previs video shows it.
+  - `fromFrame` and `toFrame`: the frame span each leg occupies within `0 ..< frameCount`, giving the relative
+    timing and length of every hold and move across multi-leg shots.
   - `move` is one of push, pull, truckLeft, truckRight, orbitLeft, orbitRight, craneUp, craneDown, track,
     panLeft, panRight, tiltUp, tiltDown, zoomIn, zoomOut, rollClockwise, rollCounterclockwise and static.
   - orbitLeft circles the subjects counter-clockwise seen from above, and orbitRight clockwise. track
     follows a moving subject. The rolls turn the camera around its lens axis.
   - `also` lists what happens during the move: a zoom, a roll, or track when the camera moves relative to a
     subject that is itself travelling ("pushes in while following the man"). `speed` and `amplitude` say how
-    quickly and how far it moves; `focalLength` gives the lens at each end.
+    quickly and how far it moves; `focalLength` gives `[start, end]` millimetres for the leg, including subtle
+    lens shifts where `move` stays `static`.
 - `cameraSubjects`: the entity ids of the subjects the camera aims at or rides with; each is one of
   `subjects`. Orbits, tracks and pushes are about them; when the list is empty the camera is free.
 - `shake`: slight or strong when the camera rig shakes, absent when it is steady.

@@ -46,7 +46,7 @@ extension PreviewRenderTests {
         )
     }
 
-    /// Every inspector top to bottom. The shot has a stale template prompt and a length outside the trained range,
+    /// Every inspector top to bottom. The shot has a stale prompt and a length outside the trained range,
     /// so both "needs attention" notices show.
     private func captureInspectorColumns(
         session: StudioSession, catalog: ContentCatalog, output: URL,
@@ -57,7 +57,20 @@ extension PreviewRenderTests {
         let scene = try #require(store.currentScene)
         let shot = try #require(store.currentShot)
         let facts = try ShotPromptCompiler.facts(scene: scene, shotID: shot.id, catalog: catalog)
-        try store.perform(.setPrompt(shot.id, ShotPromptCompiler.template(facts)))
+        try store.perform(.setPrompt(shot.id, ShotPrompt(
+            sections: [
+                PromptSection(
+                    key: "integrated_multimodal_description",
+                    text: "[Shot 1] The man walks toward the woman."
+                ),
+                PromptSection(key: "overall_soundscape", text: "Footsteps on a wooden floor."),
+                PromptSection(key: "non_diegetic_music", text: "N/A"),
+            ],
+            text: "integrated_multimodal_description: [Shot 1] The man walks toward the woman.\n\n"
+                + "overall_soundscape: Footsteps on a wooden floor.\n\nnon_diegetic_music: N/A",
+            sceneRevision: facts.sceneRevision,
+            writtenBy: "preview"
+        )))
         try store.perform(.setFrameCount(shot.id, 107))
         let track = try #require(scene.blocking.first?.tracks.first)
         let actorMark = try #require(track.marks.first)

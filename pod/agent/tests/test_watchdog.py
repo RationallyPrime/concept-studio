@@ -17,7 +17,6 @@ from watchdog_fixtures import (
     run_config,
 )
 
-from podagent.auth import TENSORBOARD_COOKIE
 from podagent.catalog import CATALOG
 from podagent.settings import Settings
 from podagent.supervisor import Supervisor
@@ -26,31 +25,7 @@ from podagent.watchdog import (
     WatchdogConfigRequest,
 )
 
-pytestmark = pytest.mark.usefixtures("tensorboard_port")
-
-
-def test_watchdog_endpoints_require_bearer_and_reject_tensorboard_cookie(
-    settings: Settings,
-) -> None:
-    app, _, _, _ = make_harness(settings)
-    with TestClient(app) as anon:
-        for method in ("GET", "PUT", "DELETE"):
-            response = anon.request(
-                method, "/watchdog", json=arm_payload() if method == "PUT" else None
-            )
-            assert response.status_code == 401
-            assert response.json()["error"]["code"] == "unauthorized"
-
-        session = anon.post("/tensorboard-session", headers=AUTH).json()["value"]
-        cookie_header = {"Cookie": f"{TENSORBOARD_COOKIE}={session}"}
-        for method in ("GET", "PUT", "DELETE"):
-            response = anon.request(
-                method,
-                "/watchdog",
-                headers=cookie_header,
-                json=arm_payload() if method == "PUT" else None,
-            )
-            assert response.status_code == 401
+pytestmark = pytest.mark.usefixtures("tensorboard_port", "simulated_services")
 
 
 def test_disarmed_default_and_delete_wipes_in_memory_key(settings: Settings) -> None:

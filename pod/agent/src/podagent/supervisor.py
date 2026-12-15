@@ -7,7 +7,7 @@ happens under ``self._lock``; the things that can block for a long time, the GPU
 polls keep answering while a stop is in flight.
 
 Children are spawned as ``Popen(argv, cwd, env, stdout=<log>, stderr=STDOUT,
-start_new_session=True)``: argv comes from the catalog (or ``fake_argv`` in fake mode), never
+start_new_session=True)``: argv comes from the catalog, never
 from a shell string; the env is built by ``child_env`` (the agent's environment minus the
 control-plane secrets, plus ``CUDA_VISIBLE_DEVICES``, ``CUDA_DEVICE_ORDER``, ``HF_HOME`` and the
 service's own additions). ``start_new_session`` puts the child in its own process group so the
@@ -52,7 +52,6 @@ from .catalog import (
     RunConfig,
     ServiceSpec,
     UpscaleMediaParams,
-    fake_argv,
     parse_params,
 )
 from .errors import (
@@ -76,6 +75,7 @@ from .storage import RUN_STATE_FILE, write_run_state
 from .uploads import STAGING_LOCK, release_stage, upload_folder
 
 log = logging.getLogger(__name__)
+CHECKPOINT_RUNTIME = Path("/dev/shm")
 
 State = Literal["idle", "running", "stopped", "failed", "exited", "stuck"]
 
@@ -342,7 +342,7 @@ class Supervisor:
             return self._reported(name)
 
     def _available(self, name: str) -> bool:
-        return self.settings.fake or CATALOG[name].available(self.settings.paths)
+        return CATALOG[name].available(self.settings.paths)
 
     def _reported(self, name: str) -> ServiceState:
         """A copy of the polled state with ``available`` filled in. Call with the lock held."""
@@ -439,7 +439,7 @@ class Supervisor:
         if not self._available(name):
             raise Unavailable(spec.missing.format(name=name), detail={"service": name})
         try:
-            parsed = parse_params(name, params, self.settings.paths, fake=self.settings.fake)
+            parsed = parse_params(name, params, self.settings.paths)
         except ValidationError as error:
             raise InvalidParams(
                 f"invalid params for {name}",
@@ -543,10 +543,8 @@ class Supervisor:
         spec.prepare(parsed, paths)
         cwd = spec.cwd(parsed, paths)
         log_path = spec.log_path(parsed, paths)
-        argv = (
-            fake_argv(spec.name, parsed) if self.settings.fake else spec.argv(parsed, gpus, paths)
-        )
-        if self.settings.telemetry is not None and not self.settings.fake:
+        argv = spec.argv(parsed, gpus, paths)
+        if self.settings.telemetry is not None:
             argv += spec.telemetry_args(self.settings.telemetry)
         env = child_env(spec, gpus, parsed, self.settings)
         for directory in (cwd, log_path.parent, paths.hf_cache):
@@ -578,21 +576,24 @@ class Supervisor:
                 release_stage(paths, parsed.local_name)
             raise
         checkpoint_credentials = None
-        if isinstance(parsed, RunConfig) and parsed.hub is not None and parsed.hf_token:
-            # Linux tmpfs keeps the rotating access token off the workspace and image disk.
-            runtime = Path("/dev/shm")
-            if runtime.is_dir() or self.settings.fake:
-                try:
-                    checkpoint_credentials = tempfile.TemporaryDirectory(
-                        prefix="conceptstudio-checkpoints-",
-                        dir=runtime if runtime.is_dir() else None,
-                    )
-                    env["PODAGENT_CHECKPOINT_TOKEN_FILE"] = str(
-                        Path(checkpoint_credentials.name) / "token"
-                    )
-                    state.refreshes_checkpoint_hf_token = True
-                except OSError:
-                    log.warning("checkpoint credential refresh is unavailable")
+        # Linux tmpfs keeps the rotating access token off the workspace and image disk.
+        if (
+            isinstance(parsed, RunConfig)
+            and parsed.hub is not None
+            and parsed.hf_token
+            and CHECKPOINT_RUNTIME.is_dir()
+        ):
+            try:
+                checkpoint_credentials = tempfile.TemporaryDirectory(
+                    prefix="conceptstudio-checkpoints-",
+                    dir=CHECKPOINT_RUNTIME,
+                )
+                env["PODAGENT_CHECKPOINT_TOKEN_FILE"] = str(
+                    Path(checkpoint_credentials.name) / "token"
+                )
+                state.refreshes_checkpoint_hf_token = True
+            except OSError:
+                log.warning("checkpoint credential refresh is unavailable")
         with opened_log as log_file:
             try:
                 if self._before_spawn is not None:

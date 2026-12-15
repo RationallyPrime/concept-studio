@@ -245,11 +245,10 @@ struct ShotPlanTests {
             saveURL: project.shotsURL(for: scene.id)
         )
         let shotID = scene.shots[0].id
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: scene,
-            shotID: shotID,
-            catalog: catalog
-        ))
+        let prompt = ShotPrompt(
+            text: "integrated_multimodal_description: [Shot 1] Rain falls across the empty courtyard.",
+            sceneRevision: scene.revision, writtenBy: "test-model"
+        )
         try store.perform(.setPrompt(shotID, prompt))
         let reviewed = try #require(store.currentScene)
         let shot = try #require(store.currentShot)
@@ -382,12 +381,14 @@ struct ShotPlanTests {
         let map = try #require(context.references)
         #expect(map.groups.first?.tags == ["<Picture 1>"])
         #expect(map.groups.first?.description == actor.description)
-        let prompt = try ShotPromptCompiler.template(ShotPromptCompiler.facts(
-            scene: context.scene,
-            shotID: scene.shots[0].id,
-            catalog: ContentCatalog.bundled(),
-            referenceMap: map
-        ))
+        let actionText = "<Subject 1> waits calmly on the platform."
+        let text = (ShotPromptCompiler.sharedReferenceSections(for: map) + [
+            "detailed_description:\n\(actionText)", "overall_soundscape:\nQuiet hum.", "non_diegetic_music:\nN/A",
+        ]).joined(separator: "\n\n")
+        let prompt = ShotPrompt(
+            sections: ShotPromptCompiler.referenceSections(in: text), text: text,
+            sceneRevision: context.scene.revision, writtenBy: "test-model"
+        )
         var renderedShot = scene.shots[0]
         renderedShot.prompt = prompt
         let inputs = try project.freezeRoutes([route], adapterFolder: { _ in throw CancellationError() })

@@ -738,9 +738,9 @@ def test_real_upstream_round_trip_refpacks_and_refmod(
     )
     assert len(vid_mods) == 1 and vid_mods[0][0].kind == "video"
 
-    # 4. Also verify podagent.fakeservice emitted containers pass real upstream loaders.
+    # 4. Also verify the test stand-in emitted containers pass real upstream loaders.
     fake_spec = importlib.util.spec_from_file_location(
-        "_fake_service_check", Path(__file__).parents[2] / "agent/src/podagent/fakeservice.py"
+        "_fake_service_check", Path(__file__).parents[2] / "agent/tests/fakeservice.py"
     )
     assert fake_spec is not None and fake_spec.loader is not None
     fake_mod = importlib.util.module_from_spec(fake_spec)

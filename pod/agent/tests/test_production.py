@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,12 @@ from fastapi.testclient import TestClient
 from watchdog_fixtures import POD_ID, arm_payload, arm_request, make_harness, run_config
 
 from podagent import production, supervisor
+from podagent.catalog import CATALOG
 from podagent.errors import GpuBusy
 from podagent.settings import Settings
 from podagent.watchdog import Watchdog
+
+pytestmark = pytest.mark.usefixtures("simulated_services")
 
 JOB = "9AF6A321-06DF-4A87-9371-7AA58D34F21D"
 
@@ -33,7 +37,9 @@ def test_failed_render_start_keeps_same_budget_and_previous_checkpoint(
             "/watchdog", json=arm_payload(run_stop_at_usd=5, run_budget_id=JOB)
         ).json()
         clock.advance(18)
-        monkeypatch.setattr(supervisor, "fake_argv", lambda *_: ["/no/such/comfy-launcher"])
+        monkeypatch.setitem(
+            CATALOG, "comfy", replace(CATALOG["comfy"], argv=lambda *_: ["/no/such/comfy-launcher"])
+        )
         refused = client.post("/services/comfy/start", json=body)
         assert refused.status_code == 500 and refused.json()["error"]["code"] == "spawn_failed"
         assert client.get("/services/comfy").json()["run_id"] is None
@@ -211,7 +217,11 @@ def test_failed_spawn_restores_staged_inputs_for_same_job_retry(
     (images / "sample.png").write_bytes(b"original")
     body = {"gpus": [0], "params": {"run_id": JOB, "upload": "frames"}}
     with monkeypatch.context() as broken:
-        broken.setattr(supervisor, "fake_argv", lambda *_: ["/missing/upscale"])
+        broken.setitem(
+            CATALOG,
+            "upscale-media",
+            replace(CATALOG["upscale-media"], argv=lambda *_: ["/missing/upscale"]),
+        )
         reply = client.post("/services/upscale-media/start", json=body)
     assert reply.status_code == 500 and reply.json()["error"]["code"] == "spawn_failed"
     assert client.get("/services/upscale-media").json()["run_id"] is None
@@ -232,7 +242,11 @@ def test_failed_trainer_restart_preserves_existing_run_and_log(
     (run / "trainer.log").write_bytes(b"previous log\n")
     (run / "run.json").write_bytes(b'{"prior":true}')
     body = {"gpus": [0], "params": run_config(settings, run_id=JOB)}
-    monkeypatch.setattr(supervisor, "fake_argv", lambda *_: ["/missing/trainer"])
+    monkeypatch.setitem(
+        CATALOG,
+        "trainer-aitoolkit",
+        replace(CATALOG["trainer-aitoolkit"], argv=lambda *_: ["/missing/trainer"]),
+    )
     reply = client.post("/services/trainer-aitoolkit/start", json=body)
     assert reply.status_code == 500 and reply.json()["error"]["code"] == "spawn_failed"
     assert client.get(f"/runs/{JOB}/files/adapter.safetensors").content == b"previous weights"
