@@ -75,8 +75,13 @@ struct ViewLogicTests {
         #expect(await second == .alternate)
     }
 
-    private func waitForPrompt(_ session: StudioSession, other: UUID? = nil) async {
-        _ = await eventually { session.pendingPrompt != nil && session.pendingPrompt?.id != other }
+    private func waitForPrompt(
+        _ session: StudioSession, other: UUID? = nil, sourceLocation: SourceLocation = #_sourceLocation
+    ) async {
+        #expect(
+            await eventually { session.pendingPrompt != nil && session.pendingPrompt?.id != other },
+            sourceLocation: sourceLocation
+        )
     }
 
     @Test func cancellingTheWaitAnswersCancelAndWithdrawsThePrompt() async {

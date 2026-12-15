@@ -439,10 +439,12 @@ func temporaryPreferences() throws -> (UserDefaults, String) {
     return try (#require(UserDefaults(suiteName: suite)), suite)
 }
 
+/// Waits up to three seconds for `condition`; a condition that never holds fails the calling test.
 @MainActor
-func waitUntil(_ condition: () -> Bool) async throws {
-    for _ in 0 ..< 300 where !condition() {
-        try await Task.sleep(for: .milliseconds(10))
+func waitUntil(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    guard await eventually(within: 3, condition) else {
+        Issue.record("The condition did not become true within 3 s.", sourceLocation: sourceLocation)
+        return
     }
 }
 
