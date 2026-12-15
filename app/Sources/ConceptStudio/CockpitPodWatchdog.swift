@@ -2,6 +2,37 @@ import ConceptCore
 import CryptoKit
 import Foundation
 
+/// Which model weight groups a managed render pod boots.
+enum CockpitRentalProfile: String, Codable, CaseIterable, Equatable, Sendable {
+    case h3Only = "h3"
+    case h3AndLTX = "h3+ltx"
+    case ltxOnly = "ltx"
+
+    var title: String {
+        switch self {
+        case .h3Only: "H3"
+        case .h3AndLTX: "H3 + LTX-2.5"
+        case .ltxOnly: "LTX-2.5 only"
+        }
+    }
+
+    var podTitle: String {
+        self == .ltxOnly ? "LTX-2.5 Render" : "H3 Lab"
+    }
+
+    var includesH3: Bool {
+        self != .ltxOnly
+    }
+
+    var includesLTX: Bool {
+        self != .h3Only
+    }
+
+    var usesGuardedRenderImage: Bool {
+        self == .ltxOnly
+    }
+}
+
 struct CockpitPodProtection: Codable, Equatable, Sendable {
     let spendingLimitUSD: Double
     let hourlyRateUSD: Double
@@ -11,6 +42,12 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     var controlNonce: UUID?
     var keepsRunningWhenIdle: Bool?
     var includeLTX: Bool?
+    var profile: CockpitRentalProfile?
+
+    var resolvedProfile: CockpitRentalProfile {
+        if let profile { return profile }
+        return includeLTX == true ? .h3AndLTX : .h3Only
+    }
 
     static let jobControlPort = 8801
 
@@ -34,14 +71,25 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
               hourlyRateUSD.isFinite, hourlyRateUSD > 0,
               minimumSpentUSD.isFinite, minimumSpentUSD >= 0,
               (1 ... GPUWorkspace.maxWatchdogIdleMinutes).contains(idleMinutes) else {
-            throw StudioError.message("Approve a valid H3 spending limit, hourly rate and idle interval.")
+            throw StudioError.message("Approve a valid spending limit, hourly rate and idle interval.")
         }
-        guard let original = template.protectedBootCommand,
-              let resource = Bundle.module.url(
+        guard let resource = Bundle.module.url(
                   forResource: "pod_watchdog", withExtension: "py", subdirectory: "Cockpit"
               ),
               let evaluator = Bundle.module.url(forResource: "compute_policy", withExtension: "py") else {
-            throw StudioError.message("The H3 Lab boot command cannot carry the spending and idle guard.")
+            throw StudioError.message("The render boot command cannot carry the spending and idle guard.")
+        }
+        let boot: String
+        switch resolvedProfile {
+        case .h3Only:
+            guard let original = template.protectedBootCommand else {
+                throw StudioError.message("The H3 Lab boot command cannot carry the spending and idle guard.")
+            }
+            boot = original
+        case .h3AndLTX:
+            boot = try Self.ltxBoot(template: template)
+        case .ltxOnly:
+            boot = try Self.ltxOnlyBoot(template: template)
         }
         let source = try Data(contentsOf: resource).base64EncodedString()
         let evaluatorSource = try Data(contentsOf: evaluator).base64EncodedString()
@@ -57,7 +105,6 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
             "idle_minutes": .int(idleMinutes),
             "minimum_spent_usd": .double(minimumSpentUSD),
         ]).pythonDumps()
-        let boot = try includeLTX == true ? Self.ltxBoot(template: template) : original
         let escapedBoot = boot.replacingOccurrences(of: "'", with: "'\"'\"'")
         let wrapped = """
         export HF_TOKEN="${HF_TOKEN:-${\(Self.hubTokenFallback):-}}"
@@ -74,33 +121,94 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         ]
     }
 
-    /// Run *inside* the protected workload. The kit replaces its Comfy installation during
-    /// startup, so link verified files only after its environment handoff. Kit library sync
-    /// ignores symlinks. Gated weights must not be copied into a shared model library.
-    static func ltxBoot(template: CockpitPodInventory.Template) throws -> String {
-        guard let original = template.protectedBootCommand else {
-            throw StudioError.message("Choose a guarded render template before adding LTX-2.5 weights.")
-        }
-        guard template.env?[hubTokenFallback]?.isEmpty == false else {
-            throw StudioError.message("Set the Hugging Face read secret \(hubTokenFallback) "
-                + "on the RunPod template. Use an account with LTX-2.5 access.")
-        }
+    /// Single source of truth for the LTX-2.5 Hub repository address so a future approved mirror changes in one place.
+    static var ltxWeightRepository: String {
+        ModelTable.shared.row(id: "ltx-2.5")?.modelRef ?? "Lightricks/LTX-2.5"
+    }
+
+    /// Verified 5-row LTX-2.5 weight inventory and SHA-256 downloader shared by mixed and LTX-only boots.
+    static func ltxInventoryPayload() throws -> (rows: [String], filesBase64: String, scriptBase64: String) {
         guard let source = Bundle.module.url(forResource: "weights", withExtension: "txt"),
               let downloader = Bundle.module.url(forResource: "fetch-weights", withExtension: "sh") else {
             throw StudioError.message("The LTX-2.5 weight inventory is missing from the app.")
         }
         let rows = try String(contentsOf: source, encoding: .utf8).split(separator: "\n")
+            .map(String.init)
             .filter { $0.hasPrefix("ltx|") }
         guard rows.count == 5 else { throw StudioError.message("The LTX-2.5 weight inventory is incomplete.") }
+        let sourcePrefix = "\(ltxWeightRepository)/resolve/"
+        for row in rows {
+            let parts = row.split(separator: "|")
+            guard parts.count == 4, parts[0] == "ltx", parts[2].count == 64,
+                  parts[2].allSatisfy(\.isHexDigit),
+                  parts[3].hasPrefix(sourcePrefix) else {
+                throw StudioError.message("The LTX-2.5 weight inventory contains an invalid entry.")
+            }
+        }
         let files = Data((rows.joined(separator: "\n") + "\n").utf8).base64EncodedString()
         let script = try Data(contentsOf: downloader).base64EncodedString()
+        return (rows, files, script)
+    }
+
+    private static func requireLTXHubSecret(on template: CockpitPodInventory.Template) throws {
+        guard template.env?[hubTokenFallback]?.isEmpty == false else {
+            throw StudioError.message("Set the Hugging Face read secret \(hubTokenFallback) "
+                + "on the RunPod template. Use an account with LTX-2.5 access.")
+        }
+    }
+
+    /// Run *inside* the protected workload for an isolated LTX-2.5-only rental on the guarded
+    /// `concept-studio-render` image. Fetches only the 5 verified `ltx` rows and starts ComfyUI
+    /// directly without H3 weights, H3 runtime packs, or the private `boot-v2.sh` kit.
+    static func ltxOnlyBoot(template: CockpitPodInventory.Template) throws -> String {
+        guard template.isGuardedRenderTemplate else {
+            throw StudioError.message(
+                "LTX-2.5-only rentals require a guarded concept-studio-render template. "
+                    + "The H3 Lab boot-v2 template cannot isolate LTX-2.5 without H3 downloads."
+            )
+        }
+        try requireLTXHubSecret(on: template)
+        let inventory = try ltxInventoryPayload()
+        return """
+        set -eo pipefail
+        test -n "$HF_TOKEN" || exit 1
+        export PATH="/opt/render-venv/bin:$PATH"
+        export RENDER_WEIGHT_GROUPS=ltx
+        export RENDER_OUTPUT_DIRECTORY=/outputs/output
+        mkdir -p /opt/ComfyUI/models /workspace/runpod-slim /outputs/output
+        ln -sTfn /opt/ComfyUI /workspace/runpod-slim/ComfyUI
+        ltx_dir=$(mktemp -d) || exit 1
+        trap 'rm -rf "$ltx_dir"' EXIT
+        printf %s \(inventory.filesBase64) | base64 -d > "$ltx_dir/weights.txt"
+        printf %s \(inventory.scriptBase64) | base64 -d > "$ltx_dir/fetch.sh"
+        RENDER_WEIGHT_GROUPS=ltx /bin/bash "$ltx_dir/fetch.sh" /opt/ComfyUI/models "$ltx_dir/weights.txt"
+        rm -rf "$ltx_dir"
+        trap - EXIT
+        cd /opt/ComfyUI
+        args=(--listen 0.0.0.0 --port 8188 --output-directory /outputs/output)
+        gpu_count=$(nvidia-smi -L | grep -c '^GPU ' || true)
+        if (( gpu_count >= 2 )) && [[ -z ${CUDA_VISIBLE_DEVICES:-} ]]; then args+=(--cuda-device 0); fi
+        exec /opt/render-venv/bin/python main.py "${args[@]}"
+        """
+    }
+
+    /// Run *inside* the protected workload for a mixed H3 + LTX rental on the H3 kit template.
+    /// The kit replaces its Comfy installation during startup, so link verified files only after its
+    /// environment handoff. Kit library sync ignores symlinks. Gated weights must not be copied into
+    /// a shared model library.
+    static func ltxBoot(template: CockpitPodInventory.Template) throws -> String {
+        guard let original = template.protectedBootCommand else {
+            throw StudioError.message("Choose a guarded render template before adding LTX-2.5 weights.")
+        }
+        try requireLTXHubSecret(on: template)
+        let inventory = try ltxInventoryPayload()
         return """
         set -eo pipefail
         test -n "$HF_TOKEN" || exit 1
         root=/workspace/conceptstudio-ltx
         mkdir -p "$root"
-        printf %s \(files) | base64 -d > "$root/weights.txt"
-        printf %s \(script) | base64 -d > "$root/fetch.sh"
+        printf %s \(inventory.filesBase64) | base64 -d > "$root/weights.txt"
+        printf %s \(inventory.scriptBase64) | base64 -d > "$root/fetch.sh"
         RENDER_WEIGHT_GROUPS=ltx /bin/bash "$root/fetch.sh" "$root" "$root/weights.txt"
         rm -f /workspace/.h3-env-ready
         (

@@ -141,6 +141,24 @@ struct CockpitComfyClient: Sendable {
         return info[className]?.objectValue != nil
     }
 
+    func isLTXReady() async throws -> Bool {
+        let className = "LTXVDualCFGGuider"
+        let url = baseURL.appendingPathComponent("object_info").appendingPathComponent(className)
+        let info = try await json(request(to: url, timeout: 5), action: "check LTX-2.5 startup")
+        return info[className]?.objectValue != nil
+    }
+
+    func isReady(for profile: CockpitRentalProfile) async throws -> Bool {
+        switch profile {
+        case .h3Only:
+            try await isH3Ready()
+        case .h3AndLTX:
+            if try await isH3Ready() { try await isLTXReady() } else { false }
+        case .ltxOnly:
+            try await isLTXReady()
+        }
+    }
+
     func podGuardStatus() async throws -> CockpitPodGuardStatus {
         let endpoint = baseURL.appendingPathComponent("view")
         guard var url = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {

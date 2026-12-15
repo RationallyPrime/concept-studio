@@ -113,7 +113,9 @@ extension StudioSession {
         if compute.rental.renderLease == nil, !compute.gpu.hasRunningPod {
             guard compute.jobs.scheduledOn == nil else { throw ComputeJobWaiting() }
             workspace = .compute
-            if take.request.renderModel == .ltx25 { compute.rental.includeLTX = true }
+            if take.request.renderModel == .ltx25 {
+                compute.rental.rentalProfile = compute.rental.ltxTemplateID != nil ? .ltxOnly : .h3AndLTX
+            }
             showRenderQuote = true
             return
         }

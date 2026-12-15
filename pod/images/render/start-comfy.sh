@@ -6,16 +6,20 @@ export PATH="/opt/render-venv/bin:$PATH"
 cd /opt/ComfyUI
 
 # Packs the image does not redistribute come straight from their pinned public commit.
-while IFS='|' read -r directory repo rev; do
-    [[ -z $directory || $directory == \#* ]] && continue
-    [[ -f $directory/.render-rev && $(<"$directory/.render-rev") == "$rev" ]] && continue
-    echo "Fetching $repo@${rev:0:8}"
-    rm -rf -- "$directory.partial" && mkdir -p "$directory.partial"
-    curl --fail --location --silent --show-error --retry 3 "https://codeload.github.com/$repo/tar.gz/$rev" \
-        | tar -xz --strip-components=1 -C "$directory.partial"
-    echo "$rev" > "$directory.partial/.render-rev"
-    rm -rf -- "$directory" && mv -- "$directory.partial" "$directory"
-done < /opt/render/runtime-packs.txt
+# Skip H3-only runtime packs when booting an isolated LTX-only weight group.
+groups=",${RENDER_WEIGHT_GROUPS:-base,enhance},"
+if [[ ${1:-} == --runtime-packs-only || $groups == *,all,* || $groups == *,enhance,* ]]; then
+    while IFS='|' read -r directory repo rev; do
+        [[ -z $directory || $directory == \#* ]] && continue
+        [[ -f $directory/.render-rev && $(<"$directory/.render-rev") == "$rev" ]] && continue
+        echo "Fetching $repo@${rev:0:8}"
+        rm -rf -- "$directory.partial" && mkdir -p "$directory.partial"
+        curl --fail --location --silent --show-error --retry 3 "https://codeload.github.com/$repo/tar.gz/$rev" \
+            | tar -xz --strip-components=1 -C "$directory.partial"
+        echo "$rev" > "$directory.partial/.render-rev"
+        rm -rf -- "$directory" && mv -- "$directory.partial" "$directory"
+    done < /opt/render/runtime-packs.txt
+fi
 [[ ${1:-} != --runtime-packs-only ]] || exit 0
 
 output=${RENDER_OUTPUT_DIRECTORY:-/outputs/output}
