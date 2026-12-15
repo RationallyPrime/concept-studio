@@ -17,7 +17,7 @@ extension ShotPlan {
     @MainActor
     mutating func removeAssignment(
         _ slug: String, from shot: Shot, in store: ShotsStore, project: ProductionProject,
-        persist: (ShotPlan) throws -> Void
+        persist: @escaping (ShotPlan) throws -> Void
     ) throws {
         guard !store.isReadOnly else { throw ShotsEditingError.readOnly }
         guard let scene = store.currentScene, store.currentShot == shot,
@@ -29,9 +29,12 @@ extension ShotPlan {
         )
         let updated = try change.apply(to: self, in: project, scene: scene, shot: shot, undo: false)
         let remaining = shot.referenceAssetSlugs.filter { $0 != slug }
+        let previous = self
+        // plan.json is written first, then shots.json at once; if that fails, plan.json goes back to `previous`.
         try store.perform(
             .setShotReferenceAssets(shot.id, remaining),
-            beforeCommit: { try persist(updated) }, restorePlan: change.restore
+            beforeCommit: { try persist(updated) }, restorePlan: change.restore,
+            rollbackPlan: { try persist(previous) }
         )
         self = updated
     }

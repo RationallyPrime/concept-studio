@@ -31,13 +31,31 @@ struct OutfitRemovalDurabilityTests {
             try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
         }
 
+        var planURL: URL {
+            root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)/plan.json")
+        }
+
+        /// Makes the next shots.json write fail (a rename over a non-empty folder) while the file stays writable
+        /// to the scene checks. Returns the bytes to put back.
+        func blockShotsWrite() throws -> Data {
+            let bytes = try Data(contentsOf: shotsURL)
+            try FileManager.default.removeItem(at: shotsURL)
+            try FileManager.default.createDirectory(at: shotsURL, withIntermediateDirectories: false)
+            try Data("x".utf8).write(to: shotsURL.appendingPathComponent("blocker"))
+            return bytes
+        }
+
+        func unblockShotsWrite(_ bytes: Data) throws {
+            try FileManager.default.removeItem(at: shotsURL)
+            try bytes.write(to: shotsURL)
+        }
+
         /// What a fresh launch sees: both files read from disk, nothing from memory.
         func freshOpen() throws -> Opened {
             let opened = try ProductionProject.open(at: root)
             let document = try ShotsDocumentFile.load(from: opened.shotsURL(for: scene.id), recoverUnreadable: false)
             let reloaded = try #require(document.document.scenes.first?.shots.first)
             let plan = try opened.plan(sceneID: scene.id, shot: reloaded)
-            let planURL = root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)/plan.json")
             return try Opened(slugs: reloaded.referenceAssetSlugs, plan: plan, planBytes: Data(contentsOf: planURL))
         }
     }
@@ -91,10 +109,12 @@ struct OutfitRemovalDurabilityTests {
         #expect(try undone.plan(sceneID: setup.scene.id, shot: setup.shot).routes == setup.routes)
         #expect(try undone.plan(sceneID: setup.scene.id, shot: setup.shot).writtenShot == plan.writtenShot)
         #expect(setup.store.currentShot?.referenceAssetSlugs == ["ava", "suit", "room"])
+        // Undo wrote shots.json in the same step: no flush, yet a fresh open already shows the before-state.
+        let afterUndo = try setup.freshOpen()
+        #expect(afterUndo.slugs == ["ava", "suit", "room"] && afterUndo.plan.routes == setup.routes)
 
         setup.store.redo()
         #expect(setup.store.historyRestores == 2 && setup.store.canUndo && !setup.store.canRedo)
-        try setup.store.flush()
         let reopened = try setup.freshOpen()
         #expect(reopened.slugs == ["ava", "room"])
         #expect(reopened.plan.routes == [setup.routes[0], setup.routes[2]])
@@ -102,52 +122,140 @@ struct OutfitRemovalDurabilityTests {
         #expect(reopened.plan.outfit(wornBy: "ava") == nil)
     }
 
-    // MARK: Interruption facts (what a fresh open shows today)
+    // MARK: A failed shots write leaves the step unapplied
 
-    @Test func planSavedButShotsNotWrittenOpensWithTheAssetAndADefaultRoute() throws {
+    @Test func failedShotsWriteOnRemoveRestoresMemoryAndPlan() throws {
         let setup = try fixture()
         defer { try? FileManager.default.removeItem(at: setup.root) }
+        let documentBefore = setup.store.document
+        let shotsBefore = try setup.blockShotsWrite()
         var plan = setup.plan
-        // The plan is saved inside the edit; the 500 ms debounce has not written shots.json when the process dies.
+        #expect(throws: (any Error).self) {
+            try plan.removeAssignment(
+                "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
+            )
+        }
+        #expect(plan == setup.plan)
+        #expect(setup.store.document == documentBefore && !setup.store.canUndo && !setup.store.canRedo)
+        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)) == setup.plan)
+        // The write guards still hold: once the file can be written, the same removal goes through.
+        try setup.unblockShotsWrite(shotsBefore)
         try plan.removeAssignment(
             "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
         )
+        let reopened = try setup.freshOpen()
+        #expect(reopened.slugs == ["ava", "room"] && reopened.plan.routes == [setup.routes[0], setup.routes[2]])
+    }
+
+    @Test func failedShotsWriteOnUndoRestoresMemoryAndPlan() throws {
+        let setup = try fixture()
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        var plan = setup.plan
+        try plan.removeAssignment(
+            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
+        )
+        let planBefore = try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL))
+        let documentBefore = setup.store.document
+        var errors: [String] = []
+        setup.store.onError = { errors.append($0) }
+        let shotsBefore = try setup.blockShotsWrite()
+        setup.store.undo()
+        #expect(errors.count == 1)
+        #expect(setup.store.document == documentBefore && setup.store.canUndo && !setup.store.canRedo)
+        #expect(setup.store.historyRestores == 0)
+        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)) == planBefore)
+        try setup.unblockShotsWrite(shotsBefore)
+        setup.store.undo()
+        #expect(errors.count == 1 && setup.store.historyRestores == 1 && setup.store.canRedo)
+        let reopened = try setup.freshOpen()
+        #expect(reopened.slugs == ["ava", "suit", "room"] && reopened.plan.routes == setup.routes)
+    }
+
+    @Test func failedShotsWriteOnRedoRestoresMemoryAndPlan() throws {
+        let setup = try fixture()
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        var plan = setup.plan
+        try plan.removeAssignment(
+            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
+        )
+        setup.store.undo()
+        let documentBefore = setup.store.document
+        var errors: [String] = []
+        setup.store.onError = { errors.append($0) }
+        let shotsBefore = try setup.blockShotsWrite()
+        setup.store.redo()
+        #expect(errors.count == 1)
+        #expect(setup.store.document == documentBefore && !setup.store.canUndo && setup.store.canRedo)
+        #expect(setup.store.historyRestores == 1)
+        #expect(try JSONDecoder().decode(ShotPlan.self, from: Data(contentsOf: setup.planURL)).routes == setup.routes)
+        try setup.unblockShotsWrite(shotsBefore)
+        setup.store.redo()
+        #expect(errors.count == 1 && setup.store.historyRestores == 2 && setup.store.canUndo)
+        let reopened = try setup.freshOpen()
+        #expect(reopened.slugs == ["ava", "room"] && reopened.plan.routes == [setup.routes[0], setup.routes[2]])
+    }
+
+    // MARK: Known remaining gap: a crash between the two writes
+
+    /// The plan write succeeds, then the shots write fails and plan.json cannot be put back either (the process
+    /// dying at that point leaves the same two files).
+    @Test func knownGapRemoveCrashBetweenPlanAndShotsOpensWithDefaultRoute() throws {
+        let setup = try fixture()
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        var plan = setup.plan
+        let shotsBefore = try setup.blockShotsWrite()
+        var writes = 0
+        var failure: (any Error)?
+        do {
+            try plan.removeAssignment(
+                "suit", from: setup.shot, in: setup.store, project: setup.project,
+                persist: { changed in
+                    writes += 1
+                    if writes > 1 { throw StudioError.message("plan.json cannot be written") }
+                    try setup.persist(changed)
+                }
+            )
+        } catch { failure = error }
+        #expect(failure?.localizedDescription.contains("Review Cast & References") == true)
+        #expect(setup.store.document.scenes.first?.shots.first?.referenceAssetSlugs == ["ava", "suit", "room"])
+        try setup.unblockShotsWrite(shotsBefore)
         let opened = try setup.freshOpen()
         #expect(opened.slugs == ["ava", "suit", "room"])
         let route = try #require(opened.plan.routes.first { $0.slug == "suit" })
         // Neither the before-state (exact adapter, worn by Ava) nor the after-state (asset gone).
         #expect(route == setup.project.defaultRoute(for: "suit") && route != setup.routes[1])
         #expect(opened.plan.outfit(wornBy: "ava") == nil)
-        // The exact selection is nowhere on disk any more.
         #expect(opened.planBytes.range(of: Data("coat.safetensors".utf8)) == nil)
     }
 
-    @Test func shotsWrittenButPlanNotSavedOpensWithoutTheAssetAndTheOldRoute() throws {
-        let setup = try fixture()
-        defer { try? FileManager.default.removeItem(at: setup.root) }
-        var plan = setup.plan
-        try plan.removeAssignment(
-            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: { _ in }
-        )
-        try setup.store.flush()
-        let opened = try setup.freshOpen()
-        #expect(opened.slugs == ["ava", "room"])
-        // The route survives, so Ava still wears an asset the shot no longer has.
-        #expect(opened.plan.routes == setup.routes && opened.plan.outfit(wornBy: "ava") == "suit")
-    }
-
-    @Test func undoInterruptedAfterThePlanOpensWithoutTheAssetAndTheRestoredRoute() throws {
+    @Test func knownGapUndoCrashBetweenPlanAndShotsOpensWithoutTheAssetAndTheRestoredRoute() throws {
         let setup = try fixture()
         defer { try? FileManager.default.removeItem(at: setup.root) }
         var plan = setup.plan
         try plan.removeAssignment(
             "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
         )
-        try setup.store.flush()
-        setup.store.undo()
-        // The undo has restored the route in plan.json; shots.json still waits for the debounce.
+        // The undo has restored the route in plan.json; the process dies before shots.json is written.
+        try setup.persist(setup.plan)
         let opened = try setup.freshOpen()
         #expect(opened.slugs == ["ava", "room"])
         #expect(opened.plan.routes == setup.routes && opened.plan.outfit(wornBy: "ava") == "suit")
+    }
+
+    @Test func knownGapRedoCrashBetweenPlanAndShotsOpensWithTheAssetAndADefaultRoute() throws {
+        let setup = try fixture()
+        defer { try? FileManager.default.removeItem(at: setup.root) }
+        var plan = setup.plan
+        try plan.removeAssignment(
+            "suit", from: setup.shot, in: setup.store, project: setup.project, persist: setup.persist
+        )
+        setup.store.undo()
+        // The redo has removed the route from plan.json; the process dies before shots.json is written.
+        try setup.persist(plan)
+        let opened = try setup.freshOpen()
+        #expect(opened.slugs == ["ava", "suit", "room"])
+        let route = try #require(opened.plan.routes.first { $0.slug == "suit" })
+        #expect(route == setup.project.defaultRoute(for: "suit") && route != setup.routes[1])
+        #expect(opened.plan.outfit(wornBy: "ava") == nil)
     }
 }

@@ -8,6 +8,7 @@ enum ShotsEditingError: Error, LocalizedError {
     case finishCurrentEdit
     case missing(String)
     case duplicate(String)
+    case assetsAndRoutingMayDisagree
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +17,9 @@ enum ShotsEditingError: Error, LocalizedError {
         case .finishCurrentEdit: "Finish or cancel the current edit before adding an entity or mark."
         case let .missing(name): "The \(name) is no longer in this project. Select it again and retry."
         case let .duplicate(id): "The identifier \(id) is already in this project. Create a new item instead."
+        case .assetsAndRoutingMayDisagree:
+            "The Shots file could not be saved, and the shot plan could not be put back. "
+                + "This shot's assets and routing may disagree. Review Cast & References."
         }
     }
 }
@@ -57,6 +61,21 @@ final class ShotsStore {
     private struct HistoryEntry {
         let document: ShotsDocument
         let restorePlan: RestorePlan?
+        /// Whether undo and redo write shots.json at once (see `perform`'s `rollbackPlan`).
+        var durable = false
+    }
+
+    /// Everything one edit or history step changes in memory, kept so a failed durable write can put it back.
+    private struct Snapshot {
+        let document: ShotsDocument
+        let undo: [HistoryEntry]
+        let redo: [HistoryEntry]
+        let lastEdit: (key: ShotsCoalescingKey, time: ContinuousClock.Instant)?
+        let dirty: Bool
+        let sceneID: SceneID?
+        let shotID: ShotID?
+        let selection: ShotsSelection
+        let playhead: Int
     }
 
     private var undoDocuments: [HistoryEntry] = []
@@ -132,11 +151,11 @@ final class ShotsStore {
 
     func perform(
         _ command: ShotsCommand, coalescing: Bool = false, beforeCommit: () throws -> Void = {},
-        restorePlan: RestorePlan? = nil
+        restorePlan: RestorePlan? = nil, rollbackPlan: (() throws -> Void)? = nil
     ) throws {
         try perform(
             [command], coalescingKey: command.coalescingKey, coalescing: coalescing,
-            restorePlan: restorePlan, beforeCommit: beforeCommit
+            restorePlan: restorePlan, beforeCommit: beforeCommit, rollbackPlan: rollbackPlan
         )
     }
 
@@ -149,7 +168,8 @@ final class ShotsStore {
         coalescingKey key: ShotsCoalescingKey?,
         coalescing: Bool,
         restorePlan: RestorePlan? = nil,
-        beforeCommit: () throws -> Void = {}
+        beforeCommit: () throws -> Void = {},
+        rollbackPlan: (() throws -> Void)? = nil
     ) throws {
         guard !isReadOnly else { throw ShotsEditingError.readOnly }
         guard !commands.isEmpty else { return }
@@ -160,6 +180,7 @@ final class ShotsStore {
         let failures = ShotsValidation.problems(in: candidate, catalog: catalog).filter { $0.severity == .error }
         guard failures.isEmpty else { throw ShotsError.invalid(failures) }
         try beforeCommit()
+        let snapshot = captureSnapshot()
         let hasSceneMutation = commands.contains { command in
             switch command {
             case .setPrompt, .setReference: false
@@ -190,7 +211,9 @@ final class ShotsStore {
         let joinsPrevious = coalescing && key != nil && lastEdit?.key == key
             && lastEdit.map { $0.time.duration(to: now) <= .milliseconds(800) } == true
         if !joinsPrevious {
-            undoDocuments.append(HistoryEntry(document: before, restorePlan: restorePlan))
+            undoDocuments.append(HistoryEntry(
+                document: before, restorePlan: restorePlan, durable: rollbackPlan != nil
+            ))
             if undoDocuments.count > 200 { undoDocuments.removeFirst() }
         }
         lastEdit = key.map { ($0, now) }
@@ -199,6 +222,36 @@ final class ShotsStore {
         preview = []
         reconcileSelection()
         scheduleSave()
+        // With a companion file already written by `beforeCommit`, write shots.json now too, or undo this step.
+        if let rollbackPlan { try writeDurably(restoring: snapshot, rollbackPlan: rollbackPlan) }
+    }
+
+    private func captureSnapshot() -> Snapshot {
+        Snapshot(
+            document: document, undo: undoDocuments, redo: redoDocuments, lastEdit: lastEdit, dirty: dirty,
+            sceneID: currentSceneID, shotID: currentShotID, selection: selection, playhead: playheadIndex
+        )
+    }
+
+    /// Writes shots.json now. If that fails, the step is taken back in memory and `rollbackPlan` puts the
+    /// companion plan.json back; if that fails too, the two files may disagree and the error says so.
+    private func writeDurably(restoring snapshot: Snapshot, rollbackPlan: () throws -> Void) throws {
+        dirty = true
+        do { try flush() } catch {
+            document = snapshot.document
+            undoDocuments = snapshot.undo
+            redoDocuments = snapshot.redo
+            lastEdit = snapshot.lastEdit
+            currentSceneID = snapshot.sceneID
+            currentShotID = snapshot.shotID
+            selection = snapshot.selection
+            playheadIndex = snapshot.playhead
+            preview = []
+            dirty = snapshot.dirty
+            if snapshot.dirty { scheduleSave() }
+            do { try rollbackPlan() } catch { throw ShotsEditingError.assetsAndRoutingMayDisagree }
+            throw error
+        }
     }
 
     private func apply(_ commands: [ShotsCommand], to candidate: inout ShotsDocument) throws {
@@ -241,7 +294,9 @@ final class ShotsStore {
             onError?(error.localizedDescription)
             return
         }
-        let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan)
+        let snapshot = captureSnapshot()
+        let previous = document
+        let reverse = HistoryEntry(document: document, restorePlan: entry.restorePlan, durable: entry.durable)
         if undo {
             undoDocuments.removeLast()
             redoDocuments.append(reverse)
@@ -250,8 +305,16 @@ final class ShotsStore {
             undoDocuments.append(reverse)
         }
         document = entry.document
-        historyRestores += 1
         historyDidChange()
+        if entry.durable {
+            do {
+                try writeDurably(restoring: snapshot) { try entry.restorePlan?(previous, !undo) }
+            } catch {
+                onError?(error.localizedDescription)
+                return
+            }
+        }
+        historyRestores += 1
     }
 
     func newID(_ prefix: String) -> String {
