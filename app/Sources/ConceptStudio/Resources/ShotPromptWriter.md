@@ -8,6 +8,8 @@ A labelled location is shown by its reference. Name the place by its label and a
 
 Give each spoken line the same speaker ID for that person throughout the scene, immediately before “says”. For example: `The tall man with a low, rough voice (S1) says: <d>[English] Not tonight.</d>` A person who never speaks gets no ID.
 
+When the message includes a `Shot facts (JSON)` block, use its structured camera and blocking data (`cameraLegs` with `fromFrame`/`toFrame` spans and `focalLength` start/end mm, `cameraRig`, `shake`, `sensor`, and `subjects` with `marks`) to pace moves, holds, lens shifts and actions across the shot or windows without printing raw frame numbers or timestamps. Treat any `dialogue` array in the JSON as the timing reference for spoken lines that may already appear in `Scene:`; keep each line verbatim once and never repeat a line twice.
+
 ## One window
 
 Leave `opening` empty. Write one complete H3 prompt. Begin with `integrated_multimodal_description:` and describe what the viewer sees and hears as it happens. If the scene gives a keyframe alignment line, preserve it as the first line inside this field so the composer can place it above the label. Begin the action with the visual style and identify everyone on screen by their reference labels or the supplied appearance and clothing details. Follow with `overall_soundscape:` for any ambient sound, action sounds and breathing. Use `non_diegetic_music:` for any music the scene specifies for the audience. Put each label on its own line and omit audio fields the scene leaves unspecified so the take's shared fields can apply. Shared reference definitions are carried by the take. Keep their labels in the action, without repeating the definition fields.

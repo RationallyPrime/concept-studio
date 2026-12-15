@@ -27,7 +27,7 @@ runtime behavior disagrees with the contract, repair the implementation and reco
 ## What must be shown to work, in order
 
 1. **Build and publish:** build current images on the Docker host, push dated tags, verify
-   anonymous retrieval by digest, and check the fake-GPU compose health/auth path.
+   anonymous retrieval by digest, and run the agent health and authentication tests.
 2. **Control a real pod:** inventory, plan, start, status, logs and stop through the provider
    proxy. Check new file-download and TensorBoard-session endpoints on the current image.
 3. **Caption actual inputs:** verify structured image captions through vLLM; verify supported

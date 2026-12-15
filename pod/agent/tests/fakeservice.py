@@ -1,37 +1,4 @@
-"""Stand-in child process for fake mode: ``python -m podagent.fakeservice <name> <params-json>``.
-
-The supervisor runs this instead of the real argv whenever ``PODAGENT_FAKE_GPUS`` is set
-(POD-SPEC §3). It is deliberately stdlib-only so it starts fast and never depends on what the
-agent venv happens to hold. What it does:
-
-- prints its argv, cwd, ``CUDA_VISIBLE_DEVICES``, ``CUDA_DEVICE_ORDER``, ``HF_HOME`` and the
-  *presence* (never the value) of ``HF_TOKEN`` / ``VLLM_API_KEY`` / ``PODAGENT_TOKEN`` to
-  stdout, which the supervisor has pointed at the service's log file;
-- ``vllm`` and ``tensorboard``: binds ``params.port`` with a one-line HTTP responder
-  (``/v1/models`` answers vLLM-shaped JSON so a readiness poll works) and sleeps until
-  SIGTERM, then exits 0;
-- ``pull-dataset``, ``push-lora`` and ``upscale-media``: exit 0 after ``PODAGENT_FAKE_TRANSFER_S`` seconds
-  (default 2);
-- trainers: sleep until SIGTERM, exit 0.
-
-Failure switches, so the supervisor's exit-code handling can be tested through real params
-(every catalog model has ``extra="forbid"``, so a bare ``"fail": true`` only passes when a
-caller bypasses the catalog):
-
-- ``"fail": true`` at the top level, ``extra: {"fail": true}`` (trainers) or ``"--fail"`` in
-  ``extra_args`` (vllm) → exit 3 immediately;
-- ``"ignore_sigterm": true`` / ``extra: {"ignore_sigterm": true}`` / ``"--ignore-sigterm"`` →
-  SIGTERM is ignored, so only the supervisor's SIGKILL escalation ends the process;
-- ``"orphan": true`` / ``extra: {"orphan": true}`` / ``"--orphan"`` → spawns a grandchild in
-  the same process group (sleeping; it ignores SIGTERM too when ``ignore_sigterm`` is set),
-  then exits 3 at once, leaving the grandchild behind the way a crashed launch wrapper leaves
-  its trainer, or a dead vLLM API server its engine workers.
-
-Bind address: ``PODAGENT_FAKE_HOST`` (default ``127.0.0.1``). Only something on the same host
-ever talks to a fake service; in a container that loopback is the container's own, so
-``compose.fake.yaml`` sets ``0.0.0.0`` to make the responders reachable through the ports it
-publishes.
-"""
+"""Test child for process groups, service ports, transfers and synthetic reference artifacts."""
 
 from __future__ import annotations
 
@@ -44,7 +11,6 @@ import struct
 import subprocess
 import sys
 import threading
-import time
 import zlib
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,17 +18,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-EXIT_USAGE = 2
 EXIT_REQUESTED_FAILURE = 3
 EXIT_BIND_FAILED = 4
-DEFAULT_TRANSFER_S = 2.0
 PORTED_SERVICES = frozenset({"vllm", "tensorboard"})
 TRANSFER_SERVICES = frozenset(
     {"pull-dataset", "push-lora", "cleanup-datasets", "upscale-media", "build-reference-asset"}
 )
 PRESENCE_ONLY_ENV = ("HF_TOKEN", "VLLM_API_KEY", "PODAGENT_TOKEN")
 ORPHAN_SLEEP_S = 600
-# The grandchild ``--orphan`` leaves behind: stdlib only, prints its pid, sleeps.
+# The grandchild an orphan test leaves behind: stdlib only, prints its pid, sleeps.
 # argv: [ignore_sigterm "0"|"1", ready-pipe fd]. It writes one byte to the pipe once its signal
 # disposition is in place, so the parent cannot exit (and the supervisor cannot SIGTERM the group)
 # before the orphan is really ignoring SIGTERM.
@@ -83,15 +47,7 @@ def _say(message: str) -> None:
 
 
 def _flag(params: dict[str, Any], key: str) -> bool:
-    """A boolean switch given as ``key``, ``extra.key`` or ``--key-with-dashes`` in extra_args."""
-    if params.get(key) is True:
-        return True
-    extra = params.get("extra")
-    if isinstance(extra, dict) and extra.get(key) is True:
-        return True
-    extra_args = params.get("extra_args")
-    flag = "--" + key.replace("_", "-")
-    return isinstance(extra_args, list) and flag in extra_args
+    return params.get(key) is True or params.get("extra", {}).get(key) is True
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -119,9 +75,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 def _serve(name: str, params: dict[str, Any], stop: threading.Event) -> ThreadingHTTPServer | None:
     """Bind ``params.port`` and serve in a daemon thread; ``None`` and ``stop`` set on failure."""
-    host = (
-        "127.0.0.1" if name == "tensorboard" else os.environ.get("PODAGENT_FAKE_HOST", "127.0.0.1")
-    )
+    host = "127.0.0.1"
     port = int(params.get("port") or 0)
     handler = type("Handler", (_Handler,), {"service": name, "model": params.get("model", "fake")})
     try:
@@ -182,11 +136,7 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     manifest_path = run_dir / "inputs" / "manifest.json"
     if not manifest_path.is_file():
         return
-    helpers = (
-        Path(os.environ.get("PODAGENT_PREFIX", "/opt")) / "pod/scripts/reference_containers.py"
-    )
-    if not helpers.is_file():
-        helpers = Path(__file__).resolve().parents[3] / "scripts/reference_containers.py"
+    helpers = Path(__file__).resolve().parents[2] / "scripts/reference_containers.py"
     containers = SimpleNamespace(**runpy.run_path(str(helpers)))
     validate_manifest = runpy.run_path(str(helpers.with_name("reference_manifest.py")))[
         "validate_manifest"
@@ -361,9 +311,7 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
         if not entries:
             continue
         rel = f"refpack/{asset_name}.safetensors"
-        meta = containers.refpack(
-            asset_name, f"podagent.fakeservice.FakeMiniMaxH3{encoder}VAE", entries
-        )
+        meta = containers.refpack(asset_name, f"fakeservice.FakeMiniMaxH3{encoder}VAE", entries)
         size, digest = _write_fake_safetensors(
             output_dir / rel, tensors, {containers.REFPACK_META_KEY: json.dumps(meta)}
         )
@@ -425,20 +373,9 @@ def _emit_fake_reference_asset(run_dir: Path) -> None:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 2:
-        print("usage: python -m podagent.fakeservice <name> <params-json>", file=sys.stderr)
-        return EXIT_USAGE
-    name, raw = args
-    try:
-        params = json.loads(raw)
-    except json.JSONDecodeError as error:
-        print(f"fakeservice: params are not JSON: {error}", file=sys.stderr)
-        return EXIT_USAGE
-    if not isinstance(params, dict):
-        print("fakeservice: params must be a JSON object", file=sys.stderr)
-        return EXIT_USAGE
+def main() -> int:
+    name, raw = sys.argv[1:]
+    params = json.loads(raw)
 
     _say(f"name={name}")
     _say(f"pid={os.getpid()}")
@@ -490,12 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_BIND_FAILED
 
     if name in TRANSFER_SERVICES:
-        duration = float(os.environ.get("PODAGENT_FAKE_TRANSFER_S", DEFAULT_TRANSFER_S))
-        _say(f"pretending to transfer for {duration:g} s")
-        deadline = time.monotonic() + duration
-        while not stop.is_set() and time.monotonic() < deadline:
-            stop.wait(min(0.1, max(0.0, deadline - time.monotonic())))
-        if not stop.is_set():
+        if not stop.wait(0.3):
             if name == "build-reference-asset":
                 _emit_fake_reference_asset(Path.cwd())
             _say("transfer complete, exit 0")

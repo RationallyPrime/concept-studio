@@ -143,11 +143,7 @@ extension ViewportHandles {
 
 extension ViewportHandles {
     static func normalizeAngle(_ angle: Double) -> Double {
-        var wrapped = (angle + .pi).truncatingRemainder(dividingBy: 2.0 * .pi)
-        if wrapped < 0 {
-            wrapped += 2.0 * .pi
-        }
-        return wrapped - .pi
+        ShotsEntityMove.normalizeAngle(angle)
     }
 
     static func axisVector(for component: ViewportHandleComponent) -> Vec3 {

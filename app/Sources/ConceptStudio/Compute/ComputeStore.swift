@@ -149,15 +149,8 @@ final class ComputeStore {
         records = next
     }
 
-    static func location(preferences: UserDefaults) -> URL {
-        if preferences === UserDefaults.standard {
-            return AdapterLibrary.defaultURL.deletingLastPathComponent().appendingPathComponent("compute.json")
-        }
-        // Isolated defaults suites used by preview and test sessions own isolated stores as well.
-        let key = "ConceptStudio.computeStoreID"
-        let id = preferences.string(forKey: key).flatMap(UUID.init(uuidString:)) ?? UUID()
-        preferences.set(id.uuidString, forKey: key)
-        return FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString)
-            .appendingPathComponent("compute.json")
+    /// Where the app keeps the rental record; the production composition root passes it in.
+    static var defaultURL: URL {
+        AdapterLibrary.defaultURL.deletingLastPathComponent().appendingPathComponent("compute.json")
     }
 }

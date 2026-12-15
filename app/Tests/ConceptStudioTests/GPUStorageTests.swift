@@ -60,7 +60,7 @@ struct GPUStorageTests {
 
     @MainActor @Test
     func keptStorageShowsDailyCostFromSavedVolumeTierAndSize() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         var saved = SavedPod(
             pod: .init(id: "kept", status: "EXITED", cost: 0, gpu: .init(count: 1)),
             started: Date(),

@@ -251,9 +251,7 @@ final class GPUWorkspace {
 
     @ObservationIgnored let transport: any HTTPTransport
     @ObservationIgnored let preferences: UserDefaults
-    @ObservationIgnored let saveAgentToken: (String, String) throws -> Void
-    @ObservationIgnored let readAgentToken: (String) throws -> String?
-    @ObservationIgnored let deleteAgentToken: (String) throws -> Void
+    @ObservationIgnored let secrets: any SecretStore
     @ObservationIgnored let uploader: any FileUploading
     @ObservationIgnored let downloader: any FileDownloading
     @ObservationIgnored let sleepGuard: SleepAssertion
@@ -304,13 +302,8 @@ final class GPUWorkspace {
     init(
         demoMode: Bool,
         transport: any HTTPTransport = URLSessionTransport(timeout: 45),
-        preferences: UserDefaults = .standard,
-        readAgentToken: @escaping (String) throws -> String? = { try KeychainStore().read($0) },
-        saveAgentToken: @escaping (String, String) throws -> Void = { token, account in
-            try KeychainStore().save(token, account: account)
-        },
-        // KeychainStore.save with an empty value deletes the item (SecItemDelete).
-        deleteAgentToken: @escaping (String) throws -> Void = { try KeychainStore().save("", account: $0) },
+        preferences: UserDefaults,
+        secrets: any SecretStore,
         downloader: any FileDownloading = URLSessionDownloader(),
         uploader: any FileUploading = URLSessionUploader(),
         keepAwake: SleepAssertion? = nil,
@@ -343,9 +336,7 @@ final class GPUWorkspace {
         profile = start.captions.imageProfile
         self.transport = transport
         self.preferences = preferences
-        self.saveAgentToken = saveAgentToken
-        self.readAgentToken = readAgentToken
-        self.deleteAgentToken = deleteAgentToken
+        self.secrets = secrets
         self.downloader = downloader
         self.uploader = uploader
         sleepGuard = keepAwake ?? .system()
@@ -423,6 +414,19 @@ extension GPUWorkspace {
         if keyChanged, hadRunningPod, hasRunningPod, provider != nil {
             Task { await self.refresh() }
         }
+    }
+
+    func readAgentToken(_ account: String) throws -> String? {
+        try secrets.read(account)
+    }
+
+    func saveAgentToken(_ token: String, _ account: String) throws {
+        try secrets.save(token, account: account)
+    }
+
+    /// Saving an empty value removes the secret (the `SecretStore` contract).
+    func deleteAgentToken(_ account: String) throws {
+        try secrets.save("", account: account)
     }
 
     /// Reads a pod's agent token from the Keychain; an unreadable token leaves the provider-level

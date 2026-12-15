@@ -91,22 +91,13 @@ struct OpenRouterAuthorization {
 /// A callback verifier must never be forwarded by an HTTP redirect. This transport is only
 /// for fixed account authorization/metadata endpoints; inference keeps the Core transport.
 struct OpenRouterAuthorizationTransport: HTTPTransport {
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession, task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-            completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            completionHandler(nil)
-        }
-    }
-
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         var request = request
         request.timeoutInterval = 30
-        let (body, response) = try await session.data(for: request, delegate: NoRedirect())
+        // Not through URLSessionTransport: sign-in replies stay out of developer HTTP tracing.
+        let (body, response) = try await session.data(for: request, delegate: RefusesRedirects())
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         return HTTPResponse(status: response.statusCode, body: body)
     }

@@ -85,18 +85,5 @@ struct ProjectPublisherTests {
         #expect(replay.outcomes.count(where: { $0.status == .written }) == DemoProject.preparedCaptions.count - 1)
         #expect(replay.outcomes.first { $0.sampleID == "garden.jpg" }?.notes == ["human-final"])
         #expect(!files.keys.contains { $0.hasPrefix("references/") })
-
-        // A caller can retain this exact synthetic snapshot to exercise the Python pod reader too.
-        if let path = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_CONTRACT_FIXTURE"] {
-            let snapshot = URL(fileURLWithPath: path, isDirectory: true)
-            for (name, data) in files {
-                let target = snapshot.appendingPathComponent(name)
-                try FileManager.default.createDirectory(
-                    at: target.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try data.write(to: target)
-            }
-        }
     }
 }

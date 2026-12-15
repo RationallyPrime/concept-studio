@@ -507,7 +507,7 @@ extension ShotPage {
                     shot: shot,
                     plan: draft,
                     catalog: store.catalog,
-                    runNamer: session.demoMode ? nil : TakeRunNamer(keys: session.keyStore, chatGPT: session.chatGPT),
+                    runNamer: session.takeRunNamer(),
                     writePrompts: session.shotPromptWriter(for: draft.recipe(for: shot)),
                     adapterFolder: session.adapterLibrary.resolve
                 )

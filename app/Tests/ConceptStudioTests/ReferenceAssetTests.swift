@@ -13,6 +13,13 @@ private struct TestRefPackEntry {
     var timestamps: [Double]?
 }
 
+private let upstreamRefPacksDirectory: String? = {
+    guard let upstream = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_REFPACKS_UPSTREAM_DIR"],
+          FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-RefPacks/storage.py"),
+          FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-MiniMax-H3-RefPacks/core.py") else { return nil }
+    return upstream
+}()
+
 private struct WatchdogBlockedTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         HTTPResponse(
@@ -309,8 +316,30 @@ extension ReferenceAssetTests {
     @Test func safetensorsSceneBundlerDeduplicatesAssignsSubjectIDsAndWritesValidContainer() throws {
         let dir = temporaryTestDirectory("refasset-bundler")
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
+        let (entries, bundleURL, map) = try makeSceneBundleFixture(in: dir)
+        let mapURL = dir.appendingPathComponent("parapet-scene.reference-map.json")
+        #expect(map.deduplicatedCount == 1 && map.target == "h3_video" && map.hasAudioRef && map.audioTokens == 320)
+        let violetG = try #require(map.groups.first { $0.name == "violet" })
+        let tairnG = try #require(map.groups.first { $0.name == "tairn" })
+        let daggerG = try #require(map.groups.first { $0.name == "dagger" })
+        #expect(violetG.roleID == 1 && violetG.subjectID == 1 && violetG.mediaTags == ["<Picture 1>", "<Picture 2>"])
+        #expect(tairnG.roleID == 2 && tairnG.subjectID == 2 && tairnG.mediaTags == ["<Picture 3>"])
+        #expect(daggerG.roleID == 1 && daggerG.subjectID == 3 && daggerG.mediaTags == ["<Picture 4>"])
+        #expect(map.groups.first { $0.name == "flight" }?.mediaTags == ["<Video 1>"])
+        #expect(map.groups.first { $0.name == "violet-audio" }?.mediaTags == ["<Audio 1>"])
+
+        let reopened = try SafetensorsFile.read(from: bundleURL)
+        let rawMeta = try #require(reopened.metadata["bexplains_references"])
+        let metaObj = try #require(JSONValue(parsing: rawMeta).objectValue)
+        #expect(metaObj["format"]?.stringValue == "bexplains.references" && metaObj["version"]?.intValue == 1)
+        #expect(try JSONDecoder().decode(SceneReferenceMap.self, from: Data(contentsOf: mapURL)) == map)
+        try verifyWorkerAssembly(entries, bundleURL: bundleURL)
+    }
+
+    private func makeSceneBundleFixture(in dir: URL) throws
+        -> (entries: [SceneBundleEntryInput], bundleURL: URL, map: SceneReferenceMap) {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let violetURL = dir.appendingPathComponent("violet.safetensors")
         let tairnURL = dir.appendingPathComponent("tairn.safetensors")
         let daggerURL = dir.appendingPathComponent("dagger.safetensors")
@@ -342,29 +371,21 @@ extension ReferenceAssetTests {
             outputURL: bundleURL,
             writeMapURL: mapURL
         )
-        #expect(map.deduplicatedCount == 1 && map.target == "h3_video" && map.hasAudioRef && map.audioTokens == 320)
-        let violetG = try #require(map.groups.first { $0.name == "violet" })
-        let tairnG = try #require(map.groups.first { $0.name == "tairn" })
-        let daggerG = try #require(map.groups.first { $0.name == "dagger" })
-        #expect(violetG.roleID == 1 && violetG.subjectID == 1 && violetG.mediaTags == ["<Picture 1>", "<Picture 2>"])
-        #expect(tairnG.roleID == 2 && tairnG.subjectID == 2 && tairnG.mediaTags == ["<Picture 3>"])
-        #expect(daggerG.roleID == 1 && daggerG.subjectID == 3 && daggerG.mediaTags == ["<Picture 4>"])
-        #expect(map.groups.first { $0.name == "flight" }?.mediaTags == ["<Video 1>"])
-        #expect(map.groups.first { $0.name == "violet-audio" }?.mediaTags == ["<Audio 1>"])
+        return (entries, bundleURL, map)
+    }
 
-        let reopened = try SafetensorsFile.read(from: bundleURL)
-        let rawMeta = try #require(reopened.metadata["bexplains_references"])
-        let metaObj = try #require(JSONValue(parsing: rawMeta).objectValue)
-        #expect(metaObj["format"]?.stringValue == "bexplains.references" && metaObj["version"]?.intValue == 1)
-        #expect(try JSONDecoder().decode(SceneReferenceMap.self, from: Data(contentsOf: mapURL)) == map)
-        try verifyUpstreamPythonRefPacksRoundTrip(bundleURL: bundleURL, expectedReport: map.reportLines)
-        try verifyWorkerAssembly(entries, bundleURL: bundleURL)
+    /// Needs the upstream ComfyUI RefPacks checkouts and `uv`:
+    /// CONCEPTSTUDIO_REFPACKS_UPSTREAM_DIR=<dir> swift test --package-path app --filter upstreamPythonRefPacks
+    @Test(.enabled(if: upstreamRefPacksDirectory != nil, "CONCEPTSTUDIO_REFPACKS_UPSTREAM_DIR is not set"))
+    func upstreamPythonRefPacksReadTheAppBundle() throws {
+        let dir = temporaryTestDirectory("refasset-bundler-upstream")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try makeSceneBundleFixture(in: dir)
+        try verifyUpstreamPythonRefPacksRoundTrip(bundleURL: fixture.bundleURL, expectedReport: fixture.map.reportLines)
     }
 
     private func verifyUpstreamPythonRefPacksRoundTrip(bundleURL: URL, expectedReport: [String]) throws {
-        guard let upstream = ProcessInfo.processInfo.environment["CONCEPTSTUDIO_REFPACKS_UPSTREAM_DIR"],
-              FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-RefPacks/storage.py"),
-              FileManager.default.fileExists(atPath: "\(upstream)/ComfyUI-MiniMax-H3-RefPacks/core.py") else { return }
+        let upstream = try #require(upstreamRefPacksDirectory)
         let script = """
         import importlib.util, json, sys, types
         up, bundle = sys.argv[1], sys.argv[2]

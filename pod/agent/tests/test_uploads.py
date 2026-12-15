@@ -99,12 +99,19 @@ async def test_cancelled_stream_cleans_partial_and_releases_writer(settings):
     assert (settings.paths.uploads / "ready/clip.mp4").read_bytes() == b"next"
 
 
-def test_local_catalog_is_typed_fixed_and_protects_installing_stage(client, settings):
+def test_local_installing_stage_is_protected(client, settings):
     for file, content in {
         "metadata.jsonl": b'{"file_name":"clip.mp4","caption":"NORA7"}\n',
         "clip.mp4": b"selected segment",
     }.items():
         assert client.put(f"/uploads/ready/{file}", content=content).status_code == 200
+    claim_stage(settings.paths, "ready")
+    assert client.put("/uploads/ready/clip.mp4", content=b"changed").status_code == 422
+    release_stage(settings.paths, "ready")
+    assert client.put("/uploads/ready/clip.mp4", content=b"changed").status_code == 200
+
+
+def test_local_catalog_is_typed_and_fixed(settings):
     params = parse_params(
         "pull-dataset",
         {"local_name": "ready", "name": "training", "only_metadata": True},
@@ -113,10 +120,6 @@ def test_local_catalog_is_typed_fixed_and_protects_installing_stage(client, sett
     argv = CATALOG["pull-dataset"].argv(params, [], settings.paths)
     assert argv[argv.index("--local-dir") + 1] == str(settings.paths.uploads / "ready")
     assert "--repo" not in argv and "--revision" not in argv
-    claim_stage(settings.paths, "ready")
-    assert client.put("/uploads/ready/clip.mp4", content=b"changed").status_code == 422
-    release_stage(settings.paths, "ready")
-    assert client.put("/uploads/ready/clip.mp4", content=b"changed").status_code == 200
     for change in (
         {"repo_id": "me/data"},
         {"revision": "main"},

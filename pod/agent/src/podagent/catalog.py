@@ -15,7 +15,7 @@ passes two checks before anything is built:
 
 Argv builders then place every user value as its own argv element; no shell is involved
 anywhere. Secrets (``hf_token``, ``api_key``) travel only through ``env``, never argv, are
-stripped from ``run.json`` and the fake-mode argv, and are redacted by ``ServiceParams.public()``.
+stripped from ``run.json``, and are redacted by ``ServiceParams.public()``.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ import os
 import re
 import runpy
 import shutil
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,7 +37,6 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    ValidationInfo,
     field_validator,
     model_validator,
     with_config,
@@ -198,20 +196,12 @@ VLLM_EXTRA_FLAGS: dict[str, ExtraArgCheck] = {
     "--uvicorn-log-level": _choice("debug", "info", "warning", "error", "critical", "trace"),
 }
 
-# Switches ``podagent.fakeservice`` understands (exit 3, ignore SIGTERM, leave an orphan). They
-# are accepted only when the agent validates in fake mode (``parse_params(..., fake=True)``, i.e.
-# validation context ``{"fake": True}``): no real vLLM ever sees them, and a client of a real
-# agent gets the same 422 as for any other unknown flag.
-FAKE_EXTRA_FLAGS: frozenset[str] = frozenset({"--fail", "--ignore-sigterm", "--orphan"})
 
-
-def _extra_arg(value: str, info: ValidationInfo) -> str:
+def _extra_arg(value: str) -> str:
     if not re.fullmatch(EXTRA_ARG_PATTERN, value):
         raise ValueError("must look like --flag or --flag=value")
     flag, has_value, raw = value.partition("=")
     check = VLLM_EXTRA_FLAGS.get(flag)
-    if check is None and flag in FAKE_EXTRA_FLAGS and bool((info.context or {}).get("fake")):
-        check = _switch
     if check is None:
         raise ValueError(f"{flag} is not an allowed vllm flag")
     check(flag, raw if has_value else None)
@@ -946,15 +936,10 @@ def validate(params: ServiceParams, paths: Paths) -> None:
         raise ValidationError.from_exception_data(type(params).__name__, errors)
 
 
-def parse_params(
-    name: str, raw: Mapping[str, Any], paths: Paths, *, fake: bool = False
-) -> ServiceParams:
-    """Both validation steps for service ``name``; ``KeyError`` for an unknown name.
-
-    ``fake`` is the agent's fake mode: it only unlocks ``FAKE_EXTRA_FLAGS`` for vllm.
-    """
+def parse_params(name: str, raw: Mapping[str, Any], paths: Paths) -> ServiceParams:
+    """Both validation steps for service ``name``; ``KeyError`` for an unknown name."""
     model = CATALOG[name].params_model
-    params = model.model_validate(dict(raw), context={"fake": fake})
+    params = model.model_validate(dict(raw))
     validate(params, paths)
     if isinstance(params, RunConfig):
         _validate_training_start(name, params, paths)
@@ -1327,19 +1312,6 @@ class ServiceSpec:
         return count >= low and (high == ANY or count <= high)
 
 
-def fake_argv(name: str, params: ServiceParams) -> list[str]:
-    """What the supervisor runs instead of the real argv in fake mode (POD-SPEC §3).
-
-    A service whose port is fixed by the catalog (TensorBoard) gets it added to the payload, so
-    the fake binds where the real one would.
-    """
-    payload = params.model_dump(mode="json", exclude=set(SECRET_FIELDS))
-    port = CATALOG[name].port if name in CATALOG else None
-    if port is not None and "port" not in payload:
-        payload["port"] = port
-    return [sys.executable, "-m", "podagent.fakeservice", name, json.dumps(payload)]
-
-
 P = TypeVar("P", bound=ServiceParams)
 
 
@@ -1522,9 +1494,9 @@ def _minimax_h3_trainer_config(
                 rules["read_initialization"](run_dir, cfg.initialization.model_dump(), cfg.rank)
             finally:
                 release_stage(paths, cfg.initialization.name)
-    helper = paths.scripts / "launch_aitoolkit.py"
+    helper = paths.scripts / "launch_common.py"
     if not helper.is_file():
-        helper = Path(__file__).resolve().parents[3] / "scripts/launch_aitoolkit.py"
+        helper = Path(__file__).resolve().parents[3] / "scripts/launch_common.py"
     merge = runpy.run_path(str(helper))["deep_merge"]
     videos = any(
         p.suffix.lower() in {".mp4", ".mov", ".m4v"} for p in Path(cfg.dataset.path).rglob("*")

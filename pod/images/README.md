@@ -485,9 +485,7 @@ are distinguished in [POD-STATUS](../docs/POD-STATUS.md).
 | `Dockerfile.captioning` | a finished trainer image + `/opt/venvs/vllm` (vLLM and its torch, built once in a stage on the base and copied with `COPY --link`), tagged `<tag>-captioning`. The build fails if a flag in the agent's vLLM allowlist is absent from the installed vLLM (`check_vllm_flags.py`) |
 | `Dockerfile.aitoolkit` | base + `ostris/ai-toolkit` at a pinned commit in `/opt/ai-toolkit` with the local patch series applied on top (`git am`; `patches/ai-toolkit/`), venv `/opt/venvs/aitoolkit` with upstream's own torch/flash-attn/NATTEN stack. The build fails if a patch does not apply |
 | `Dockerfile.ltx` | base + `Lightricks/LTX-2` at a pinned commit in `/opt/ltx-2` (uv workspace), venv `/opt/venvs/ltx` plus TensorBoard 2.21.0 (pinned, with an event write/read check) |
-| `Dockerfile.fake` | `python:3.12-slim` + podagent only, for `compose.fake.yaml` (no CUDA, no trainers) |
 | `entrypoint.sh` | creates `/workspace/{datasets,runs,models/hf-cache,logs}`, exports `HF_HOME`, starts key-only SSH when `PUBLIC_KEY` is configured, then execs `tini -s -- python -m podagent --host 0.0.0.0 --port 8800` |
-| `compose.fake.yaml` | local fake-GPU agent: `PODAGENT_FAKE_GPUS=2`, `PODAGENT_FAKE_HOST=0.0.0.0`, bind mount `./workspace:/workspace`, ports 8800 (agent), 8000 (fake vLLM); fake TensorBoard stays on loopback |
 
 ## Layout inside an image
 
@@ -629,22 +627,11 @@ app/
 pod/images/workspace/
 ```
 
-### Local fake mode
+### TensorBoard
 
-```bash
-PODAGENT_TOKEN=local-dev-token-0123 docker compose -f pod/images/compose.fake.yaml up --build
-podctl --url http://127.0.0.1:8800 health
-```
-
-The compose file publishes 8000 beside 8800 and sets `PODAGENT_FAKE_HOST=0.0.0.0`, so
-vLLM's fake readiness endpoint is reachable from the host. Fake and real TensorBoard both bind
-loopback and are shown through the authenticated agent at `/tensorboard/`; port6006 is never
-published. The app first calls authenticated `POST /tensorboard-session`, installs its derived HMAC
-cookie scoped to `/tensorboard`, then loads the page and its subresources. The cookie cannot
-authenticate other agent API routes; the bearer is not a browser cookie.
-
-`Dockerfile.fake` installs `pod/agent` alone (no `[pod]` extra, no concept-captioner); it exists to
-drive the fake services (POD-SPEC §3, §6.3) and is not a stand-in for the CUDA images.
+TensorBoard binds to loopback. The authenticated agent proxies it at `/tensorboard/`.
+The app calls `POST /tensorboard-session` with its bearer token, then installs the derived
+Secure cookie scoped to `/tensorboard`. Other agent routes require the bearer token.
 
 ## Pod creation (the app's side, for reference)
 

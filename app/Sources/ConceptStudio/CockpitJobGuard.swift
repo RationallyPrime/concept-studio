@@ -20,12 +20,7 @@ extension CockpitPodProtection {
             "run_budget_id": .string(id.uuidString), "run_stop_at_usd": .double(stopAtUSD),
             "expected_run_budget_id": previousID.map(JSONValue.string) ?? .null,
         ]).pythonDumpsData()
-        let wire: any HTTPTransport = if let urlTransport = transport as? URLSessionTransport {
-            NoRedirectHTTPTransport(session: urlTransport.session, timeout: 15)
-        } else {
-            transport
-        }
-        let response = try await wire.send(request)
+        let response = try await transport.refusingRedirects(timeout: 15).send(request)
         guard response.status == 200, response.body.count <= 4096,
               let report = try? JSONDecoder().decode(CockpitPodGuardStatus.self, from: response.body),
               report.isArmed(for: podID, protection: self, now: clock()),

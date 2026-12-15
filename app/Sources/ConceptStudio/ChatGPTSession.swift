@@ -331,7 +331,7 @@ actor ChatGPTSession {
                 request.httpBody = ChatGPTAuth.form([
                     "token": token, "token_type_hint": "refresh_token", "client_id": clientID,
                 ])
-                let reply = try await transport.send(request)
+                let reply = try await transport.refusingRedirects().send(request)
                 if reply.status == 200 { return true }
                 if reply.status < 500 { return false }
             } catch is CancellationError { return false } catch {}
@@ -370,7 +370,8 @@ actor ChatGPTSession {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = ChatGPTAuth.form(values)
-        let response = try await transport.send(request)
+        // The form carries the code verifier or refresh token, which redirect handling does not strip.
+        let response = try await transport.refusingRedirects().send(request)
         try Task.checkCancellation()
         guard response.status == 200 else {
             let error = try? JSONValue(parsing: response.body).objectValue?["error"]

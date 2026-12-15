@@ -1,3 +1,4 @@
+import ConceptCore
 import PrevisCore
 import ShotsMedia
 import SwiftUI
@@ -85,8 +86,7 @@ struct ShotsShotInspector: View {
             }
             Button(shot.prompt == nil ? "Write H3 prompt" : "Write H3 prompt again") { writePrompt() }
                 .disabled(promptTask != nil)
-                .help("Write the prompt from the blocking and notes with the language model chosen in Settings. "
-                    + "Demo projects and projects without a model use a fixed template.")
+                .help("Write the prompt from the blocking and notes with the Prompt model chosen in Settings.")
             if promptTask != nil {
                 ProgressView("Writing prompt…")
                 Button("Cancel") { promptTask?.cancel() }.accessibilityLabel("Cancel writing the prompt")
@@ -106,6 +106,16 @@ struct ShotsShotInspector: View {
 
     private func promptContext(for scene: PrevisScene, shot: Shot) throws
         -> (scene: PrevisScene, references: ShotReferenceMap?) {
+        try Self.promptContext(for: scene, shot: shot, store: store, session: session)
+    }
+
+    @MainActor
+    static func promptContext(
+        for scene: PrevisScene,
+        shot: Shot,
+        store: ShotsStore,
+        session: StudioSession
+    ) throws -> (scene: PrevisScene, references: ShotReferenceMap?) {
         if store === session.sceneShots, let project = session.production {
             return try project.renderContext(
                 scene: scene,
@@ -128,35 +138,47 @@ struct ShotsShotInspector: View {
         } catch { return [error.localizedDescription] }
     }
 
+    @MainActor
+    @discardableResult
+    static func writePrompt(
+        store: ShotsStore,
+        session: StudioSession,
+        transport: any HTTPStreamingTransport = URLSessionTransport()
+    ) async -> Bool {
+        do {
+            try await ShotsPromptAction.write(
+                store: store,
+                facts: { scene, shotID, catalog in
+                    guard let target = scene.shots.first(where: { $0.id == shotID }) else {
+                        throw ShotsEditingError.missing("shot")
+                    }
+                    let context = try promptContext(for: scene, shot: target, store: store, session: session)
+                    return try ShotPromptCompiler.facts(
+                        scene: context.scene, shotID: shotID, catalog: catalog, referenceMap: context.references
+                    )
+                },
+                writer: { facts in
+                    let endpoint = try await session.resolvePromptEndpoint(transport: transport)
+                    return try await ShotPromptCompiler.write(facts, endpoint: endpoint)
+                }
+            )
+            return true
+        } catch is CancellationError {
+            // Cancellation intentionally leaves the previous prompt and edits intact.
+            return false
+        } catch {
+            if Task.isCancelled { return false }
+            store.onError?(StudioSession.describePromptError(error))
+            return false
+        }
+    }
+
     private func writePrompt() {
         guard promptTask == nil else { return }
         promptTask = Task { @MainActor in
             defer { promptTask = nil }
-            do {
-                try await ShotsPromptAction.write(
-                    store: store,
-                    facts: { scene, shotID, catalog in
-                        guard let target = scene.shots.first(where: { $0.id == shotID }) else {
-                            throw ShotsEditingError.missing("shot")
-                        }
-                        let context = try promptContext(for: scene, shot: target)
-                        return try ShotPromptCompiler.facts(
-                            scene: context.scene, shotID: shotID, catalog: catalog, referenceMap: context.references
-                        )
-                    },
-                    writer: { facts in
-                        if session.demoMode || session.modelName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            .isEmpty {
-                            return ShotPromptCompiler.template(facts)
-                        }
-                        return try await ShotPromptCompiler.write(facts, endpoint: session.endpoint())
-                    }
-                )
+            if await Self.writePrompt(store: store, session: session) {
                 AccessibilityNotification.Announcement("H3 prompt written.").post()
-            } catch is CancellationError {
-                // Cancellation intentionally leaves the previous prompt intact.
-            } catch {
-                store.onError?(error.localizedDescription)
             }
         }
     }

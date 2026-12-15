@@ -242,7 +242,7 @@ protocol FileDownloading: Sendable {
 
 struct URLSessionDownloader: FileDownloading {
     func download(_ request: URLRequest, to destination: URL) async throws -> Int {
-        let (temporary, response) = try await URLSession.shared.download(for: request, delegate: NoRedirects())
+        let (temporary, response) = try await URLSession.shared.download(for: request, delegate: RefusesRedirects())
         defer { try? FileManager.default.removeItem(at: temporary) }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if (200 ..< 300).contains(status) {
@@ -251,49 +251,17 @@ struct URLSessionDownloader: FileDownloading {
         }
         return status
     }
-
-    /// The agent never redirects; refusing keeps its bearer token on its own host.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-        func urlSession(
-            _: URLSession, task _: URLSessionTask,
-            willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
-        ) async -> URLRequest? {
-            nil
-        }
-    }
 }
 
-struct NoRedirectHTTPTransport: HTTPTransport {
-    let session: URLSession
-    let timeout: TimeInterval
-
-    init(session: URLSession = .shared, timeout: TimeInterval = 45) {
-        self.session = session
-        self.timeout = timeout
-    }
-
-    func send(_ request: URLRequest) async throws -> HTTPResponse {
-        var request = request
-        request.timeoutInterval = timeout
-        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        var headers: [String: String] = [:]
-        for (name, value) in http.allHeaderFields {
-            guard let name = name as? String, let value = value as? String else { continue }
-            headers[name.lowercased()] = value
-        }
-        return HTTPResponse(status: http.statusCode, headers: headers, body: data)
-    }
-
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-        func urlSession(
-            _: URLSession, task _: URLSessionTask,
-            willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
-        ) async -> URLRequest? {
-            nil
-        }
+/// The one redirect-refusing task delegate, for the agent's file download and upload and for sign-in: the
+/// HTTPTransport seam has no file upload, and its download only keeps a 200. The agent never
+/// redirects; refusing keeps its bearer token on its own host.
+final class RefusesRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _: URLSession, task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }
 
@@ -307,10 +275,7 @@ struct PodAgentClient: PodAgent {
     var onResponse: @Sendable () async throws -> Void = {}
 
     private var agentTransport: any HTTPTransport {
-        if let urlTransport = transport as? URLSessionTransport {
-            return NoRedirectHTTPTransport(session: urlTransport.session, timeout: urlTransport.timeout)
-        }
-        return transport
+        transport.refusingRedirects()
     }
 
     func health() async throws -> AgentHealth {

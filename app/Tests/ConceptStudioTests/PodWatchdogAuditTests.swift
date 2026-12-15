@@ -132,7 +132,7 @@ struct PodWatchdogAuditTests {
 
         #expect(!workspace.podWatchdogPolicyMatches)
         #expect(!workspace.podWatchdogProtectsOffline)
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.gpu = workspace
         let quitWork = session.runningWork(for: .quit)
         #expect(!quitWork.podWatchdogProtects)
@@ -404,7 +404,7 @@ struct PodWatchdogAuditTests {
         #expect(workspace.podWatchdogArmed)
         #expect(workspace.watchdogStatus?.state == "armed")
 
-        let demo = GPUWorkspace(demoMode: true)
+        let demo = makeIsolatedWorkspace()
         await demo.refreshOffers()
         await demo.rent()
         demo.monitorTask?.cancel()
