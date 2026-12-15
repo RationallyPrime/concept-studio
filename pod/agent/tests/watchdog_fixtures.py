@@ -9,9 +9,9 @@ from typing import Any
 
 import httpx
 import pytest
+from fakes import FakeBackend
 
 from podagent.app import create_app
-from podagent.gpus import FakeBackend
 from podagent.settings import Settings
 from podagent.watchdog import (
     WatchdogConfigRequest,

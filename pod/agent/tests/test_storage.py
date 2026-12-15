@@ -4,6 +4,7 @@ import json
 import os
 import struct
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 from podagent.catalog import CATALOG, parse_params
@@ -106,6 +107,10 @@ def test_usage_and_explicit_cpu_cleanup_have_same_policy(client, anon_client, se
     assert response.status_code == 201
     assert not (paths.datasets / "run0").exists()
     assert client.get("/storage").json()["reclaimable_dataset_bytes"] == 0
+
+
+def test_cleanup_datasets_command(settings):
+    paths = settings.paths
     assert CATALOG["cleanup-datasets"].argv(parse_params("cleanup-datasets", {}, paths), [], paths)[
         1:3
     ] == ["-m", "podagent.storage"]
@@ -143,7 +148,10 @@ def test_supervisor_persists_terminal_success(client, settings, monkeypatch):
     # A trainer still uses the real supervisor lifecycle; its fake child exits after one tick.
     import sys
 
-    monkeypatch.setattr("podagent.supervisor.fake_argv", lambda *_: [sys.executable, "-c", "pass"])
+    spec = CATALOG["trainer-aitoolkit"]
+    monkeypatch.setitem(
+        CATALOG, spec.name, replace(spec, argv=lambda *_: [sys.executable, "-c", "pass"])
+    )
     params = {
         "run_id": "observed",
         "dataset": {"path": str(settings.paths.datasets / "observed")},
@@ -169,11 +177,13 @@ def test_supervisor_persists_terminal_success(client, settings, monkeypatch):
 
 def test_failed_new_prepare_cannot_restore_old_success_evidence(client, settings, monkeypatch):
     import sys
-    from dataclasses import replace
 
     import pytest
 
-    monkeypatch.setattr("podagent.supervisor.fake_argv", lambda *_: [sys.executable, "-c", "pass"])
+    spec = CATALOG["trainer-aitoolkit"]
+    monkeypatch.setitem(
+        CATALOG, spec.name, replace(spec, argv=lambda *_: [sys.executable, "-c", "pass"])
+    )
     params = {
         "run_id": "again",
         "dataset": {"path": str(settings.paths.datasets / "again")},

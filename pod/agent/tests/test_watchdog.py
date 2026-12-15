@@ -26,7 +26,7 @@ from podagent.watchdog import (
     WatchdogConfigRequest,
 )
 
-pytestmark = pytest.mark.usefixtures("tensorboard_port")
+pytestmark = pytest.mark.usefixtures("tensorboard_port", "simulated_services")
 
 
 def test_watchdog_endpoints_require_bearer_and_reject_tensorboard_cookie(

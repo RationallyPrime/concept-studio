@@ -20,8 +20,7 @@ trace/     podtrace: load-time call, construction and state tracer for ComfyUI (
            See trace/README.md.
 images/    Dockerfile.base (CUDA + agent + concept-captioner), Dockerfile.aitoolkit,
            Dockerfile.ltx, Dockerfile.musubi (trainers layered on base), Dockerfile.captioning
-           (vLLM on top of a trainer image, its `-captioning` tag), Dockerfile.fake +
-           compose.fake.yaml (no GPU),
+           (vLLM on top of a trainer image, its `-captioning` tag),
            entrypoint.sh (starts the agent, plus key-only SSH when PUBLIC_KEY is provided).
 scripts/   pull_dataset.py (Hub dataset -> /workspace/datasets/<name>), push_lora.py (run ->
            model repo), launch_aitoolkit.py / launch_ltx.py / launch_musubi.py (run.json -> native
@@ -35,30 +34,10 @@ trainer on GPU 0. Two or more: vLLM pinned to GPU 0, trainer on 1..N-1, concurre
 returns that assignment so the app never computes it twice; the agent refuses any start that
 would double-book a GPU.
 
-## Run the fake agent and podctl locally (no GPU, no Docker)
+## Local tests
 
-```bash
-cd pod/agent  && uv sync
-cd ../podctl  && uv sync
-
-# terminal 1: two fake GPUs, services replaced by podagent.fakeservice stand-ins
-cd pod/agent && PODAGENT_TOKEN=local-dev-token-0123 PODAGENT_FAKE_GPUS=2 \
-    PODAGENT_WORKSPACE=/tmp/ws .venv/bin/python -m podagent
-
-# terminal 2
-cd pod/podctl && export PODCTL_URL=http://127.0.0.1:8800 PODAGENT_TOKEN=local-dev-token-0123
-.venv/bin/podctl health
-.venv/bin/podctl plan --caption --train          # 2 GPUs: concurrent, vllm on 0, trainer on 1
-.venv/bin/podctl caption-up Qwen/Qwen3-VL-32B-Instruct
-.venv/bin/podctl start pull-dataset --params '{"repo_id": "you/nora7-faces"}' --wait
-.venv/bin/podctl logs vllm --follow
-.venv/bin/podctl start tensorboard && .venv/bin/podctl tensorboard --session
-.venv/bin/podctl files nora7-h3-001 && .venv/bin/podctl pull nora7-h3-001 --latest
-.venv/bin/podctl stop vllm
-```
-
-With Docker: `PODAGENT_TOKEN=local-dev-token-0123 docker compose -f pod/images/compose.fake.yaml up --build`
-(run from the repo root; the compose build context is the repo root).
+The agent tests inject GPU inventories and run local child processes from `agent/tests/`.
+The CLI tests use an HTTP mock transport.
 
 Tests and lint, each tree on its own: `uv run pytest && ruff check . && ruff format --check . &&
 ty check` in `agent/` and `podctl/`; `scripts/` is tested from the agent venv with the `pod` extra

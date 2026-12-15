@@ -29,7 +29,7 @@ from podagent.watchdog import (
     WatchdogConfigRequest,
 )
 
-pytestmark = pytest.mark.usefixtures("tensorboard_port")
+pytestmark = pytest.mark.usefixtures("tensorboard_port", "simulated_services")
 
 
 @pytest.mark.asyncio

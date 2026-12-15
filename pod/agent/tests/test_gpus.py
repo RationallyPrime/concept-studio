@@ -10,11 +10,8 @@ from typing import Any
 import pytest
 
 from podagent.gpus import (
-    FAKE_GPU_MEMORY_MIB,
-    FAKE_GPU_NAME,
     NVIDIA_SMI_ARGV,
     NVIDIA_SMI_TIMEOUT_S,
-    FakeBackend,
     GpuInfo,
     InventoryUnavailable,
     NvidiaSmiBackend,
@@ -169,7 +166,6 @@ def warnings(caplog: pytest.LogCaptureFixture) -> pytest.LogCaptureFixture:
 
 def test_backend_kind() -> None:
     assert NvidiaSmiBackend().kind == "nvidia-smi"
-    assert FakeBackend(1).kind == "fake"
 
 
 def test_backend_runs_fixed_argv_without_shell_and_with_timeout(
@@ -292,17 +288,3 @@ def test_backend_reads_inventory_fresh_on_every_call(monkeypatch: pytest.MonkeyP
     recorder.result = _completed(stdout=TWO_GPUS)
     assert len(backend.list_gpus()) == 2
     assert len(recorder.calls) == 2
-
-
-# --- FakeBackend (done before this unit; pinned here because /plan and tests depend on it) ----
-
-
-@pytest.mark.parametrize("count", [0, 1, 2, 4])
-def test_fake_backend_shape(count: int) -> None:
-    gpus = FakeBackend(count).list_gpus()
-    assert [g.index for g in gpus] == list(range(count))
-    for gpu in gpus:
-        assert gpu.name == FAKE_GPU_NAME
-        assert gpu.memory_total_mib == FAKE_GPU_MEMORY_MIB == 81920
-        assert gpu.memory_used_mib == 0
-        assert gpu.uuid == f"GPU-FAKE-{gpu.index}"

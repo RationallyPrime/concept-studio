@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import AUTH, TOKEN
+from fakes import FakeBackend
 from fastapi.testclient import TestClient
 from logfire.testing import CaptureLogfire
 from watchdog_fixtures import (
@@ -26,7 +27,6 @@ from podagent import telemetry
 from podagent.app import create_app
 from podagent.catalog import CATALOG, parse_params
 from podagent.errors import WatchdogStopping
-from podagent.gpus import FakeBackend
 from podagent.settings import Settings, load_settings
 from podagent.supervisor import Supervisor, child_env
 from podagent.watchdog import (
@@ -35,7 +35,7 @@ from podagent.watchdog import (
     WatchdogOptions,
 )
 
-pytestmark = pytest.mark.usefixtures("tensorboard_port")
+pytestmark = pytest.mark.usefixtures("tensorboard_port", "simulated_services")
 
 
 @pytest.mark.asyncio
@@ -358,7 +358,6 @@ def test_stop_override_is_forbidden(settings: Settings, bad_url: str | None) -> 
         assert response.status_code == 422
         assert response.json()["error"]["code"] == "validation"
         assert SECRET_RUNPOD_KEY not in response.text
-
         assert client.get("/watchdog").json()["state"] == "disarmed"
         assert not seen
 
@@ -454,7 +453,6 @@ async def test_pod_env_key_captured_at_startup_preferred_and_exposed_on_health(
             "PODAGENT_TOKEN": TOKEN,
             "PODAGENT_WORKSPACE": str(tmp_path / "workspace"),
             "PODAGENT_PREFIX": str(tmp_path / "opt"),
-            "PODAGENT_FAKE_GPUS": "2",
             "RUNPOD_API_KEY": POD_ENV_RUNPOD_KEY,
         }
     )
@@ -639,13 +637,13 @@ async def test_conflict_readback_confirms_an_already_stopped_pod(settings: Setti
         ],
     )
     watchdog = app.state.watchdog
-    watchdog.configure(arm_request(budget_usd=5, spent_before_arm_usd=5))
+    watchdog.configure(arm_request(pod_id=None, budget_usd=5, spent_before_arm_usd=5))
     try:
         assert await watchdog.tick() == "budget_cap_reached"
         assert watchdog.status().stop_confirmed
-        assert [(req.method, req.url.path) for req in seen] == [
-            ("POST", f"/v2/pods/{POD_ID}/action"),
-            ("GET", f"/v2/pods/{POD_ID}"),
+        assert [(req.method, str(req.url)) for req in seen] == [
+            ("POST", f"https://api.runpod.io/v2/pods/{POD_ID}/action"),
+            ("GET", f"https://api.runpod.io/v2/pods/{POD_ID}"),
         ]
     finally:
         await watchdog.shutdown()

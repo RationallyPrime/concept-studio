@@ -69,13 +69,8 @@ class Paths:
 class Settings:
     token: str
     paths: Paths
-    fake_gpus: int | None
     telemetry: Telemetry | None = None
     runpod_api_key: str | None = field(default=None, repr=False)
-
-    @property
-    def fake(self) -> bool:
-        return self.fake_gpus is not None
 
 
 def _load_runpod_api_key(value: str) -> str | None:
@@ -92,15 +87,6 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         raise SettingsError(
             f"PODAGENT_TOKEN must be set to at least {MIN_TOKEN_LENGTH} characters; refusing to start"
         )
-    fake_raw = source.get("PODAGENT_FAKE_GPUS")
-    fake_gpus: int | None = None
-    if fake_raw is not None and fake_raw.strip() != "":
-        try:
-            fake_gpus = int(fake_raw)
-        except ValueError:
-            raise SettingsError("PODAGENT_FAKE_GPUS must be an integer") from None
-        if fake_gpus < 0:
-            raise SettingsError("PODAGENT_FAKE_GPUS must be >= 0")
     paths = Paths(
         workspace=Path(source.get("PODAGENT_WORKSPACE", "/workspace")).expanduser(),
         prefix=Path(source.get("PODAGENT_PREFIX", "/opt")),
@@ -109,7 +95,6 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     return Settings(
         token=token,
         paths=paths,
-        fake_gpus=fake_gpus,
         telemetry=load_telemetry(source),
         runpod_api_key=_load_runpod_api_key(key),
     )

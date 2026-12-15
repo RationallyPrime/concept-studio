@@ -1,4 +1,4 @@
-"""Supervisor end-to-end with real ``podagent.fakeservice`` children (POD-SPEC §2.6, §9).
+"""Supervisor end-to-end with real ``fakeservice`` children (POD-SPEC §2.6, §9).
 
 ``FakeBackend(2)`` and a tmp workspace; every start spawns a real subprocess, so these tests
 cover the process-group signalling, exit-code capture and log truncation for real. Fixture
@@ -14,11 +14,11 @@ import socket
 import time
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fakes import FakeBackend
 
 from podagent.catalog import CATALOG, SERVICE_NAMES
 from podagent.errors import (
@@ -32,7 +32,7 @@ from podagent.errors import (
     NotRunning,
     UnknownGpu,
 )
-from podagent.gpus import FakeBackend, InventoryUnavailable
+from podagent.gpus import InventoryUnavailable
 from podagent.settings import Settings
 from podagent.supervisor import ServiceState, Supervisor, tail_file
 
@@ -116,10 +116,8 @@ def vllm_params(**overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def sup(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[Supervisor]:
-    # Transfers finish quickly in tests; the fake reads this from the env it inherits.
-    monkeypatch.setenv("PODAGENT_FAKE_TRANSFER_S", "0.3")
-    supervisor = Supervisor(settings, FakeBackend(settings.fake_gpus or 0))
+def sup(settings: Settings, simulated_services: None) -> Iterator[Supervisor]:
+    supervisor = Supervisor(settings, FakeBackend(2))
     yield supervisor
     supervisor.shutdown()
 
@@ -380,12 +378,6 @@ def test_failed_exit_is_captured_and_releases_gpus(
     assert again.state == "running" and again.exit_code is None and again.ended_at is None
 
 
-def test_vllm_fail_switch_via_extra_args(sup: Supervisor) -> None:
-    sup.start("vllm", [0], vllm_params(extra_args=["--fail"]))
-    state = wait_for_exit(sup, "vllm")
-    assert state.state == "failed" and state.exit_code == 3
-
-
 def test_transfer_exits_zero(sup: Supervisor, settings: Settings) -> None:
     sup.start("pull-dataset", [], {"repo_id": "org/faces", "hf_token": "hf_secret_abc"})
     state = wait_for_exit(sup, "pull-dataset")
@@ -424,8 +416,9 @@ def test_states_polls_every_child(sup: Supervisor) -> None:
 # --- stop: SIGTERM, then SIGKILL ---------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("stubborn_vllm")
 def test_stop_escalates_to_sigkill(sup: Supervisor) -> None:
-    state = sup.start("vllm", [0], vllm_params(extra_args=["--ignore-sigterm"]))
+    state = sup.start("vllm", [0], vllm_params())
     wait_for_log(state.log_path, "sleeping until SIGTERM")
     t0 = time.monotonic()
     stopped = sup.stop("vllm", timeout_s=1.0)
@@ -498,20 +491,6 @@ def test_fake_bind_failure_is_a_failed_exit(sup: Supervisor, tensorboard_port: i
     assert sup.state("tensorboard").state == "running"
 
 
-def test_fakeservice_usage_errors(capsys: pytest.CaptureFixture[str]) -> None:
-    from podagent import fakeservice
-
-    assert fakeservice.main([]) == 2
-    assert fakeservice.main(["vllm"]) == 2
-    assert fakeservice.main(["vllm", "{not json"]) == 2
-    assert fakeservice.main(["vllm", "[1, 2]"]) == 2
-    assert fakeservice.main(["vllm", '{"fail": true}']) == 3
-    assert fakeservice.main(["trainer-ltx", '{"extra": {"fail": true}}']) == 3
-    captured = capsys.readouterr()
-    assert "usage:" in captured.err
-    assert "failing as requested" in captured.out
-
-
 # --- logs --------------------------------------------------------------------------------------------
 
 
@@ -578,13 +557,12 @@ def test_tail_file(tmp_path: Path) -> None:
 
 def test_spawn_failure_is_reported_not_swallowed(settings: Settings) -> None:
     """Installed executable files can still fail at spawn (for example, a broken shebang)."""
-    real = replace(settings, fake_gpus=None)
     for name in ("python", "tensorboard"):
-        program = Path(real.paths.venv_bin("agent", name))
+        program = Path(settings.paths.venv_bin("agent", name))
         program.parent.mkdir(parents=True, exist_ok=True)
         program.write_text("#!/missing-interpreter\n")
         program.chmod(0o755)
-    sup = Supervisor(real, FakeBackend(2))
+    sup = Supervisor(settings, FakeBackend(2))
     assert CATALOG["tensorboard"].argv  # sanity: the real builder is what will be used
     with pytest.raises(AgentError) as excinfo:
         sup.start("tensorboard", [], {})
@@ -605,8 +583,7 @@ def test_vllm_is_reported_unavailable_and_refused_on_an_image_without_it(
     settings: Settings,
 ) -> None:
     """A trainer image rented without captioning has no /opt/venvs/vllm; the variant adds it."""
-    real = replace(settings, fake_gpus=None)
-    sup = Supervisor(real, FakeBackend(2))
+    sup = Supervisor(settings, FakeBackend(2))
     assert sup.state("vllm").available is False
     assert {s.name for s in sup.states() if not s.available} == set(CATALOG)
     with pytest.raises(AgentError) as excinfo:
@@ -617,7 +594,7 @@ def test_vllm_is_reported_unavailable_and_refused_on_an_image_without_it(
         sup.start("upscale-media", [0], {"run_id": "upscale-001", "upload": "upscale-001"})
     assert excinfo.value.code == "unavailable" and excinfo.value.status == 409
     assert "SeedVR2" in excinfo.value.message and "trainer image" in excinfo.value.message
-    executable = Path(real.paths.venv_bin("vllm", "vllm"))
+    executable = Path(settings.paths.venv_bin("vllm", "vllm"))
     executable.parent.mkdir(parents=True)
     executable.write_text("")
     executable.chmod(0o755)
@@ -775,13 +752,14 @@ class _Swallow:
         self.real(pgid, sig)
 
 
+@pytest.mark.usefixtures("stubborn_vllm")
 def test_stop_files_stuck_when_sigkill_does_not_end_the_child(
     sup: Supervisor, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("podagent.supervisor.SIGKILL_WAIT_S", 0.3)
     swallow = _Swallow()
     monkeypatch.setattr(Supervisor, "_killpg", staticmethod(swallow))
-    started = sup.start("vllm", [0], vllm_params(extra_args=["--ignore-sigterm"]))
+    started = sup.start("vllm", [0], vllm_params())
     wait_for_log(started.log_path, "sleeping until SIGTERM")
 
     t0 = time.monotonic()
@@ -836,6 +814,7 @@ def test_stuck_child_that_dies_later_is_filed_by_a_poll(
 # --- shutdown: everything at once, one deadline -------------------------------------------------------
 
 
+@pytest.mark.usefixtures("stubborn_vllm")
 def test_shutdown_signals_everything_at_once_within_one_deadline(
     sup: Supervisor, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -844,7 +823,7 @@ def test_shutdown_signals_everything_at_once_within_one_deadline(
     swallow.active = False  # record only
     monkeypatch.setattr(Supervisor, "_killpg", staticmethod(swallow))
 
-    vllm = sup.start("vllm", [0], vllm_params(extra_args=["--ignore-sigterm"]))
+    vllm = sup.start("vllm", [0], vllm_params())
     trainer = sup.start("trainer-ltx", [1], run_config(settings))
     tb = sup.start("tensorboard", [], {})
     for state in (vllm, trainer, tb):
@@ -879,6 +858,7 @@ def test_shutdown_signals_everything_at_once_within_one_deadline(
             os.kill(pid, 0)
 
 
+@pytest.mark.usefixtures("stubborn_vllm")
 def test_shutdown_is_bounded_even_when_sigkill_does_not_land(
     sup: Supervisor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -886,7 +866,7 @@ def test_shutdown_is_bounded_even_when_sigkill_does_not_land(
     monkeypatch.setattr("podagent.supervisor.SIGKILL_WAIT_S", 0.3)
     swallow = _Swallow()
     monkeypatch.setattr(Supervisor, "_killpg", staticmethod(swallow))
-    started = sup.start("vllm", [0], vllm_params(extra_args=["--ignore-sigterm"]))
+    started = sup.start("vllm", [0], vllm_params())
     wait_for_log(started.log_path, "sleeping until SIGTERM")
     t0 = time.monotonic()
     sup.shutdown()
@@ -918,7 +898,9 @@ class FlakyBackend:
         return self.inner.list_gpus()
 
 
-def test_inventory_unavailable_is_503_not_an_empty_pod(settings: Settings) -> None:
+def test_inventory_unavailable_is_503_not_an_empty_pod(
+    settings: Settings, simulated_services: None
+) -> None:
     backend = FlakyBackend()
     sup = Supervisor(settings, backend)
     backend.fail = True
