@@ -82,7 +82,7 @@ struct H3PromptSkillTests {
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "violet", name: "Violet", role: .character,
             description: "Dark hair silver-tipped at the ends.", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualTokensRefPack: 289
         )
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].referenceAssetSlug = "violet"
