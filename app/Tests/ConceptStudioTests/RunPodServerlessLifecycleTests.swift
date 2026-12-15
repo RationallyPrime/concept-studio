@@ -520,7 +520,13 @@ extension RunPodServerlessTests {
         }
         var signal = entered.stream.makeAsyncIterator()
         try #require(await signal.next() != nil)
+        let kept = try #require(f.session.compute.reconnectableRenders)
         #expect(await f.session.carryOut(.keepRunning))
+        f.session.windowQuitApproval = StudioWindowQuitApproval(keptH3: nil, automatic: true)
+        #expect(!f.session.consumeAutomaticWindowQuit())
+        f.session.windowQuitApproval = StudioWindowQuitApproval(keptH3: nil, keptRenders: kept, automatic: true)
+        #expect(f.session.consumeAutomaticWindowQuit())
+        #expect(!f.session.consumeAutomaticWindowQuit())
         #expect(await wire.cancelRequests == 0)
         #expect(f.session.compute.jobs.records.first?.remoteID == f.take.execution.promptID)
         #expect(f.session.hasStoppableCloudWork)
