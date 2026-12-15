@@ -253,7 +253,7 @@ struct URLSessionDownloader: FileDownloading {
     }
 }
 
-/// The one redirect-refusing task delegate for the agent's file download and upload: the
+/// The one redirect-refusing task delegate, for the agent's file download and upload and for sign-in: the
 /// HTTPTransport seam has no file upload, and its download only keeps a 200. The agent never
 /// redirects; refusing keeps its bearer token on its own host.
 final class RefusesRedirects: NSObject, URLSessionTaskDelegate, Sendable {

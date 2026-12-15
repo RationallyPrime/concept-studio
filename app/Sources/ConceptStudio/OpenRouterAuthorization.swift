@@ -94,6 +94,11 @@ struct OpenRouterAuthorizationTransport: HTTPTransport {
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
-        return try await URLSessionTransport(session: session, timeout: 30, followsRedirects: false).send(request)
+        var request = request
+        request.timeoutInterval = 30
+        // Not through URLSessionTransport: sign-in replies stay out of developer HTTP tracing.
+        let (body, response) = try await session.data(for: request, delegate: RefusesRedirects())
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return HTTPResponse(status: response.statusCode, body: body)
     }
 }
