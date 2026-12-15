@@ -2,26 +2,30 @@
 
 # ConceptStudio · The Reykjavík Festival of Impossible Shots
 
-*Midnight programme · 12 December 2026 · Admission is free. The GPU has other ideas.*
+*Third call · 15 December 2026 · Admission is free. The GPU has other ideas.*
 
 > A man walks into a kitchen. A woman stops stirring her coffee.<br>
 > Apparently we need a film studio for this.
 
 This is the roadmap. Each film starts with something a director should be able to ask for. **The screening test** is what we'd have to see or hear to take it off the programme. The reel numbers are for finding a film. The running order below is the production plan. Anyone on the crew can pitch a film.
 
-[Running order](#running-order) · [Opening night](#opening-night) · [The main competition](#the-main-competition) · [Shorts](#shorts) · [The projection booth](#the-projection-booth) · [Submit a film](#submit-a-film)
+[Running order](#running-order) · [Opening night](#opening-night) · [Main competition](#the-main-competition) · [LTX](#the-lightricks-retrospective) · [H3](#the-minimax-masterclass) · [Co-productions](#international-co-productions) · [Shorts](#shorts) · [Restoration](#the-restoration-department) · [Projection booth](#the-projection-booth) · [Research and tickets](#keep-the-take) · [Award winners](#award-winners) · [Submit a film](#submit-a-film)
+
+**Crew rule** · Every substantial pull request must update this file in the same PR. [Authors and reviewers](AGENTS.md) keep the screening test honest.
+
+**Which print have I got?** The [public release](https://github.com/RationallyPrime/concept-studio/releases/latest) at this screening is 0.7.0. The private 0.9 build 202612151318 came from [ecc37454](https://github.com/RationallyPrime/concept-studio/commit/ecc37454). “On main” means the source is there. A screening records what somebody actually tried.
 
 ## Running order
 
-Three crews work in parallel. Read down a column for the order of work. A crew can move on when its own screening test passes. If another crew owes it a piece, test the rest with a fixture and keep the live screening on the bill.
+Three crews share one kitchen. At each screening, bring the smallest working cut the others can use. Keep an unproved live step on the bill even when the fixture passes.
 
-| Call | Filmmaking | Training and references | Distribution and infrastructure |
+| Call | Director and editor | Models and cast | Getting it home |
 | --- | --- | --- | --- |
-| 1 | [H3 Image with existing RefPacks](#05--the-photograph-before-the-film) | [Automatic private RefPack publication](#before-the-guest-list-goes-online) | [Fresh-account acceptance](#the-projection-booth) |
-| 2 | [Serverless repair and finishing](#06--the-hand-was-fine-on-the-pod) | [Reference-conditioned Ref2VA training](#02--whose-bloody-legs-are-these) | [Serverless latency and cost](#07--we-have-got-to-stop-meeting-like-this) |
-| 3 | [Natural-language take revision](#03--i-liked-take-four) | [Live checkpoint contact sheets](#postcards-from-step-500) | [Signed update acceptance](#the-projection-booth) |
-| 4 | [Project-aware directing assistant](#08--the-director-has-entered-the-chat) | [AI-assisted checkpoint selection](#postcards-from-step-500) | [Private beta](#the-projection-booth) |
-| 5 | [LTX-2.5 rendering](#shorts) | [Reference-transfer quality evaluation](#02--whose-bloody-legs-are-these) | [Public filmmaking release](#the-projection-booth) |
+| Now | Carry Blockout order and trims into Edit. Compare rehearsal and take on [one clock](#opening-night). | Show what the chosen model needs. Give LTX its own [prompt skill](#the-lightricks-retrospective). | Recover a paid result safely. Check the [new account journey](#the-projection-booth). |
+| First screening | Reopen the kitchen edit. Find the exact frame where she stops. | Compare [H3 guides](#the-minimax-masterclass) with LTX Layout to Render. | Start LTX without an H3 download. Prove worker delivery, cancellation and recovery. |
+| Second screening | Change her coat. Keep the hand on the cup. | Compare [direct video, structure and a composite](#international-co-productions). | Compare the full price per approved take, including failed attempts. |
+| Third screening | [Reuse a take](#the-restoration-department) and direct one repair. | Test the [fitting](#02--whose-bloody-legs-are-these) on unseen people and the selected adapter on its warm pod. | Open the delivered edit in a real editor. Upgrade a signed build. |
+| Private preview | Ship [Lanternfall](#10--lanternfall) with a storyboard and playable edit. | Show where each reference went and which settings survived. | Prove a clean install, then invite testers. Public distribution follows its own checks. |
 
 **First joint screening** · On a clean Mac, a filmmaker builds a person, an outfit and a room, approves a photograph and brings it to life. One private upload per new RefPack. Watch the film, reopen the project, then check the bill.
 
@@ -38,7 +42,7 @@ Play it twice. In the first version the camera is close enough to hide the door.
 
 We got the reveal. She kept stirring. The edit held her hand and cup still for a second and cut the clinking. The longer take grew diagonal stripes and she slid the second cup about five seconds late. The pose guide showed the actors. It had no spoon. A new ending anchored to the last wide frame finally kept the same table and chair as she slid the cup. We still owe the original performance its four-second stop.
 
-- **In review** · [Shared blocking, seated poses, cup actions and photographed camera crops](https://github.com/RationallyPrime/concept-studio/pull/208).
+- **On main** · [Shared blocking, seated poses, cup actions and photographed camera crops](https://github.com/RationallyPrime/concept-studio/pull/208).
 - **Next** · Put rehearsal and raw take on one clock. Let the director see which marks reached the model. Test a guide that actually carries hand–prop contact. Investigate the grid separately using the original 362-frame shot.
 - **Screening test** · Scrub both cameras at 1 s and 4 s. Play the raw takes beside the rehearsal. Measure the entrance, spoon and sound against the marks. Show any repair. For the encore, she slides the other cup towards the empty chair without looking round.
 
@@ -47,7 +51,7 @@ We got the reveal. She kept stirring. The edit held her hand and cup still for a
 ## The main competition
 
 ### 02 · Whose Bloody Legs Are These?
-*Wardrobe · Ref2VA training · Research*
+*Wardrobe · Ref2VA training on main · Transfer quality still on trial*
 
 > “I wanted his jacket. I was quite happy with my own legs.”
 
@@ -55,12 +59,9 @@ A customer gives us a portrait and a full-length photograph. The shop gives us a
 
 **The trick is in the catalogue shoot.** Photograph three differently built people in neutral clothes and then each in the same looks. For one example, supply A in neutral clothes and B in the windowpane suit. The answer is a real photograph or clip of A in that suit. Swap roles. With three wearers, each can borrow from the other two. That's six pairings per look and setup. Keep additional people and suits out of training for the exam.
 
-**What we need to build**
+**The projector works. Does the suit fit?** [Ordered training inputs](https://github.com/RationallyPrime/concept-studio/pull/217), [paired datasets](https://github.com/RationallyPrime/concept-studio/pull/221) and [Train an outfit change](https://github.com/RationallyPrime/concept-studio/pull/233) now reach pruned Ref2VA. Keep the person and wardrobe separate from the target. Match the [picture numbering and descriptions](app/Sources/ShotsMedia/ShotPromptReferences.swift) at training and inference.
 
-1. Train a reusable LoRA on the pruned H3 **Ref2VA** video checkpoint. The [current H3 training recipe](pod/scripts/h3_recipe.py) selects pruned FL2VA. Use the [Ref2VA trainer already in the pinned AI Toolkit](https://github.com/ostris/ai-toolkit/blob/5b1670a5b8c411e71c6d32a704e873dee4e74a9f/extensions_built_in/diffusion_models/minimax_h3/minimax_h3.py#L1170-L1325).
-2. Let one training example contain several conditioning groups and a separate target still or clip. Keep the target out of the reference inputs. Start with person and outfit.
-3. Carry the same group roles, picture numbering, descriptions and prompt conventions from [shot authoring](app/Sources/ShotsMedia/ShotPromptReferences.swift) into training. Inspect a real example in the trainer and renderer side by side.
-4. Compare the same references, action and seeds with the LoRA off and on. Change just the catalogue wearer. Then change just the customer.
+A [four-step synthetic run](app/docs/APP-STATUS.md#training-and-filmmaking-on-main) recovered the selected checkpoint. The pictures showed no convincing improvement in transfer. Next, run the [blind exam](https://github.com/RationallyPrime/concept-studio/pull/225) on real, consented pairs. Hold seeds and action fixed. Change the catalogue wearer alone, then the customer alone.
 
 **Screening test** · On unseen people and suits, a blind viewer can pick the right customer and the right suit from alternatives, even after a turn. Compare body proportions with the real dressed target and inspect the checks at the lapel frame by frame. Report losses as well as wins. Physical fit and size advice need their own measurements.
 
@@ -69,7 +70,7 @@ A customer gives us a portrait and a full-length photograph. The shop gives us a
 **Beyond the fitting room** · Try the same lesson with an actor, a costume and a room. Can the actor enter a new location without acquiring its previous occupant's hair?
 
 ### 03 · I Liked Take Four
-*Director's notes · Proposed*
+*Director’s Note and the half-second edit [on main](https://github.com/RationallyPrime/concept-studio/pull/227) · Compound revisions proposed*
 
 > “Keep the performance and the light. Fix her left hand, put her back in yesterday's coat and give him half a second to think before he answers.”
 
@@ -87,22 +88,22 @@ H3 shots already run past fifteen seconds in overlapping windows. [Per-window ca
 **Screening test** · Move the handoff into and out of an overlap. Keep the cast numbers stable. Both windows need everyone visible across the join. Watch hands, costume, lip sync and room tone through each boundary. Before spending, let the director inspect the exact tags, compiled text and reference token count for each window. [The automatic RefPack budget was deliberately removed](https://github.com/RationallyPrime/concept-studio/pull/206).
 
 ### 05 · The Photograph Before the Film
-*Native H3 Image · Approved for development*
+*Native H3 Image on rental · First-frame handoff screened*
 
 > “Put her in the green dress, standing beside the window. Let me see it before she moves.”
 
-Pick a person, outfit and location in Cast & World. Use the same still-image RefPacks to make four photographs, edit the favourite, then choose that frame to open a video. Keep the original, the edit and the references together. Make H3 Image available alongside the [direct image providers](app/docs/IMAGE-GENERATION-PLAN.md).
+Pick a person, outfit and location in Cast & World. Use the same still-image RefPacks to make four photographs, edit the favourite, then choose that frame to open a video. Keep the original, the edit and the references together. [H3 Image](https://github.com/RationallyPrime/concept-studio/pull/216) uses the rental. [Sunburst, Flare and Nano Banana 3](https://github.com/RationallyPrime/concept-studio/pull/253) use the Mac’s configured providers.
 
 **One asset, one publication** · Publish once to a private Hub dataset and use the same pinned source files for stills and video. Reuse their cached vision pixels and latents. The dedicated image model takes still entries and an image prompt with `subject_definitions` and `description`. Tell the director which motion or audio references belong to the video. Let them choose the stills to use. An approved frame can also start a video on its own.
 
-**Screening test** · Eight still-image packs and nine scene bundles passed [H3 Image reference assembly](https://github.com/BExplains/ComfyUI-MiniMax-H3-RefPacks/blob/f8545be219187110c5bfad49b6b8f22a7aa76479/core.py#L239-L361) on CPU. Now generate the photographs and do the round trip from the app. Check identity, proportions, fabric and room layout in the photographs and again in motion. Verify the same file digests, zero repeat builds or uploads for unchanged packs, and a recorded time and cost for each operation.
+**Screening test** · [Both video jobs received the chosen photograph](app/docs/APP-STATUS.md#training-and-filmmaking-on-main). FL2VA kept that composition closer in one comparison with different prompts. Repeat with matched direction. Check identity, proportions, fabric and room layout. Verify identical source digests, zero repeat builds or uploads for unchanged packs, and a separate time and cost for each operation.
 
 ### 06 · The Hand Was Fine on the Pod
 *Serverless post-production · Main competition*
 
 > “Fix those fingers. Leave the eyebrow alone. That took us eleven takes.”
 
-[Repair](app/Sources/ConceptStudio/Production/TakeRepair.swift) and [finishing](app/Sources/ConceptStudio/Production/TakeFinishing.swift) exist on the pod route. The released serverless route returns one generated MP4. A custom worker produced a refined take in a separate trial. App-driven repair and finishing still need a live comparison.
+[Repair and finishing](https://github.com/RationallyPrime/concept-studio/pull/228) and [refinement on another worker](https://github.com/RationallyPrime/concept-studio/pull/244) are on main. The [live worker screening](app/docs/SERVERLESS-RENDER.md#repair-and-finish-screening) used a test driver and Swift collection. Repeat from the installed app with a real performance and compare against the pod result.
 
 Mark the hand and time span, replace a line of dialogue, refine the latent, upscale to 4K and interpolate to 48 or 60 fps. Quote each choice. The directing assistant should be able to request the very same operations. Bring the result home without asking the director to manage a rental.
 
@@ -113,12 +114,12 @@ Mark the hand and time span, replace a line of dialogue, refine the latent, upsc
 
 > “I have already downloaded this sixty-gigabyte model three times today.”
 
-Show the expected wait and cost before submission. Time a new user's first render, an immediate repeat and a third after the worker count reaches zero. Use the same frozen take throughout. Check whether the weights were actually cached each time.
+The [20-second comparison](app/docs/SERVERLESS-RENDER.md#twenty-seconds-on-the-queue-and-a-pod) covered a warm queue and a pod. Show the expected wait and cost before submission. Time a new user's first render, an immediate repeat and a third after the worker count reaches zero. Use the same frozen take throughout. Check whether the weights were actually cached each time.
 
 **Screening test** · Separate queue delay, worker startup, model loading, reference transfer, generation and download where measurable. Record the billed amount beside the estimate. Test one change at a time. Pick the fastest reliable configuration that preserves the result. A warm worker's best time makes a terrible promise to a first-time customer.
 
 ### 08 · The Director Has Entered the Chat
-*Four rehearsals · Two paid takes*
+*Four rehearsals · [Reveal timing on main](https://github.com/RationallyPrime/concept-studio/pull/231) · Broader direction proposed*
 
 > “You know that scene in the kitchen? Give me four alternatives where we discover him at different moments. Keep everything else as close as possible.”
 
@@ -133,9 +134,54 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 
 Give filmmakers and agents a native Swift command line for the production the director opens on the Mac. The app and CLI share one implementation of project edits, validation, execution and billing. Both enforce the director’s limits on dedicated rentals and track serverless costs.
 
-Retire the Python `concept-captioner` during consolidation. Restore terminal captioning and writing captions back to Hugging Face datasets through the shared native code afterward. Keep `podctl` and `shots-export` available.
+The [Python captioner retired](https://github.com/RationallyPrime/concept-studio/pull/266). Restore run, validate, prompt inspection, pull, job transfer and private Hub caption write-back through ConceptCore. Keep `podctl` and `shots-export` available.
 
 **Screening test** · Choose take four in the app. Close it, inspect the shot from the terminal and export the cut. Reopen the project and compare the export with the director’s edit, frame for frame. Ask both interfaces for a retake that exceeds the dedicated rental limit. Both refuse it. Run a serverless take and check that both show the same single charge.
+
+### 10 · Lanternfall
+*Flagship short · Pre-production*
+
+> “I liked the film. Can I have a go at directing it?”
+
+Ship the finished short beside an editable production. Start with a script, storyboard, named cast, wardrobes, items, places, performances, sound and cleared examples of each supported reference type. Carry the chosen look from the art tests into the boards. Follow a panel into blocking, camera, prompt, raw takes, repairs and the cut. Keep the kitchen as the smaller directing exercise.
+
+**Screening test** · On a clean Mac, watch the short without an account. Open one board, change the reveal, compare saved takes and export a different edit without renting a GPU. A new generation shows its requirements and cost first.
+
+## The Lightricks retrospective
+
+> “We spent all morning rehearsing this. Why is he walking in through the fridge?”
+
+[The LTX clip path](app/docs/LTX-RENDER-PLAN.md) supports sound and keyframes. An isolated pair returned 121 frames with stereo audio. The trained adapter loaded and changed pixels but missed the target markings. A mixed H3/LTX edit reopened and exported. A normal managed rental and reliable likeness still need proof.
+
+| Film | The next screening |
+| --- | --- |
+| **I Have Already Cast These People** | Approve a reference sheet. Try Ingredients with a portrait, a turnaround, then wardrobe and room. Test whether a new pose keeps the same face. Compare with a trained adapter. |
+| **We Rehearsed This Yesterday** | Feed Layout to Render the clean rehearsal and an art-directed opening. Add tracks, pose, depth or edges one at a time. Combine Ingredients and Layout only after the separate takes pass. |
+| **She Said That in Icelandic** | Keep a recorded line, the speaker and the pause across a cut. Compare generated speech and audio-driven performance. Try slow motion without changing playback speed. |
+| **Could You Step Out of the Picture?** | Use Alpha Gen and Clean Plate to change the set. Check hair, glass, reflections and motion blur. Try a masked repair, a wider frame and a looping book cover. |
+| **It Was Raining in the Previous Shot** | Change light, then weather. Keep the buildings straight and the fabric recognisable. |
+| **The Restoration of a Film That Never Existed** | Compare a cheap draft, pixel enlargement, the fidelity decoder and tiled refinement against a direct render. Try focus repair, compression cleanup, archive restoration, colour and separate HDR and SDR deliveries. |
+| **The Projectionist Left Early** | Start with only LTX weights. Submit, cancel, reconnect and recover on a dedicated serverless worker. Repeat with end frames, identity, Ingredients and Layout. Show a filmmaker what each route supports before spending. |
+
+## The MiniMax masterclass
+
+> “The cup is also an actor.”
+
+**Everybody Stand Exactly Where I Put You** · Compare first, last and paired FL2VA keys against the unbound paper boat. In the kitchen, compare no control, articulated pose and coloured layout boxes within each of FL2VA and Ref2VA. Try Union with contours, lines, depth or a drawing for the cup. Anchor picture or sound at contact. Keep cast numbering and visibility legible through long-take overlaps.
+
+**Six Steps to Get There, Three to Make It Pretty** · Reuse one Pika Flex draft after latent enlargement. Compare partial denoise with the speed adapter attached and removed, holding the identity adapter fixed. Count the actual steps and report the cost per keeper. The title is a wager. The refinement schedule stays an experiment.
+
+**Where Did You Put the Knobs?** · Check the running app before adding controls. Trace each useful H3Forge and ClipLoops setting into a frozen request. Keep ordinary shot direction simple. Put missing controls in Advanced, including attention and precision, unequal beat lengths and handovers, painted repair keys, feathering, audio repair, draft quality, refinement and finishing. NAG strength and FETA weight already have controls. Check the actual effect of each.
+
+**Screening test** · Open the same shot in Studio and an inspectable Cockpit workflow. Compare the effective dimensions, frame count, seeds, LoRAs, speed preset, guidance and guides at Generate. A direct ComfyUI node probe tests the model. Only a pass through the production nodes tests the product.
+
+## International co-productions
+
+**I'll Have What She's Having** · Play the approved LTX take beside an H3 edit, an H3 motion reference and a version given only extracted structure. Does the new actor inherit the stand-in’s coat? Try a short insert through a long-take overlap. Carry a frame, matte, performance or soundtrack into another shot with its source intact.
+
+**Keep the Eyebrow** · Compare a conventional composite with H3 Union source and mask, moving-mask repair and ReFrame. Change the background, then the performer, then only the jacket. Measure changes outside the mask and listen to the original track. If the composite wins, use it.
+
+**First joint screening** · Verify the rehearsal itself at 24 fps before judging a model. In a 209-frame wide take, look for the entrance at 24, the stop at 96, contact at 160 and the slide at 168. Aim for three marks within four frames with both actors, both cups and the room intact. Give every text-only control the same explicit marks when testing timing. The earlier 175-frame replay ends too soon to judge the completed slide.
 
 ## Shorts
 
@@ -144,10 +190,10 @@ Retire the Python `concept-captioner` during consolidation. Restore terminal cap
 | **The Extra in the Bathroom** | Proposed prompt check | A director attaches a location and accidentally writes a different room into the shot. Highlight the conflicting words and any unused reference in that beat. Let deliberate overrides stand. |
 | **The Mannequin's Revenge** | [Media checks exist](app/Sources/ConceptStudio/RefPackMediaPrep.swift). [Mac image editing and generation](app/docs/IMAGE-GENERATION-PLAN.md). | From Cast & World, dress a neutral wearer, clean a plate and review the originals beside the edits. Carry the same action into shot frames, blockouts and training pictures. Warn about changed faces. Mark generated edits in the app and leave exported pixels clean. |
 | **The Most Expensive Bad Haircut in Iceland** | Proposed quick test | Before committing to a long scene, quote and run a short preview with the actual cast and wardrobe. The director can catch the wrong face, coat or room and fix it once on the asset. |
-| **A Second Opinion** | [LTX-2.5 render plan](app/docs/LTX-RENDER-PLAN.md) | Render a clip with sound, end frames and a character adapter trained on dev. Test likeness on distilled. Cut it beside H3 and export. A decision remains on where to choose the model. |
+| **A Second Opinion** | [Per-shot LTX and a production default](https://github.com/RationallyPrime/concept-studio/pull/230) are on main. | Reopen a mixed cut, change the production default and keep the old shot choices. See the [LTX programme](#the-lightricks-retrospective). |
 | **The Dragon Has Lost Its Passenger** | [Rig proposal](app/docs/shots/proposals/dragon-rig.md) | Bank a fifteen-metre dragon over Reykjavík. The rider stays on its back in the viewport and the exported guides. Check the silhouette from the street. |
-| **Your Reference Isn't on the Guest List** | [Private publication in review](https://github.com/RationallyPrime/concept-studio/pull/212). The [render route](app/Sources/ConceptStudio/Production/HubTake.swift) resolves adapters and RefPack sources on the Hub. Small keyframes and pose clips can travel inline. | Build a local pack and render without visiting the Hub. Show what will leave the Mac, how many bytes and which private dataset. Offer manual publication too. Reuse the pinned files for H3 Image and video. |
-| **Postcards from Step 500** | [Deferred sampling](app/docs/BETA-PLAN.md) has [a scheduling hook](app/Sources/ConceptStudio/GPU/GPUWorkspace+Training.swift). | Watch the same prompts at each save. Pick a checkpoint visually and stop the rental when the face arrives. [See the contact sheet below.](#postcards-from-step-500) |
+| **Your Reference Isn't on the Guest List** | [Private publication on main](https://github.com/RationallyPrime/concept-studio/pull/212). The [render route](app/Sources/ConceptStudio/Production/HubTake.swift) resolves adapters and RefPack sources on the Hub. Small keyframes and pose clips can travel inline. | Build a local pack and render without visiting the Hub. Show what will leave the Mac, how many bytes and which private dataset. Offer manual publication too. Reuse the pinned files for H3 Image and video. |
+| **Postcards from Step 500** | [Checkpoint grid and selection](https://github.com/RationallyPrime/concept-studio/pull/229) are on main. [Sample cost](https://github.com/RationallyPrime/concept-studio/pull/251) was measured for one fitting setup. | Watch the same prompts at each save. Pick a checkpoint visually and stop the rental when the face arrives. [See the contact sheet below.](#postcards-from-step-500) |
 
 ### Before the guest list goes online
 
@@ -173,30 +219,274 @@ Let the vision assistant point to the first improvement and the first regression
 
 </details>
 
+## The restoration department
+
+*Second Call left a few reels on the cutting-room floor. Some of them are the only copy.*
+
+| Work | What closes it |
+| --- | --- |
+| **From rehearsal to the cut** | [Blockout → Edit](https://github.com/RationallyPrime/concept-studio/pull/280) is under review. Preserve the first placement’s order and trim, then leave later edit decisions and repeats alone. Play the result after undo and reopen. |
+| **The Escape Artist** | Cancel a physical viewport drag, move again and release. Check whether the actor moved. Trace camera timing, angle, focus and cuts through rehearsal, prompt and frozen request. |
+| **Use these settings** | Make an editable draft from the chosen take with the original inputs, camera, model, seeds and adapters. Surface missing bytes. Do no paid work until the director submits. Keep internal metadata. Verify [delivery copies](https://github.com/RationallyPrime/concept-studio/pull/267) import in Final Cut or Resolve without access to originals. |
+| **The Coat Came Back** | Remove an outfit and re-add it before the next plan save. A stale route must stay gone. Reopen after a media edit and recover the original. Measure repeated hashing before optimising it. Preserve collision checks and sole originals. |
+| **Don't Quit on Me** | Warn on a Hub-only operation. Recover a paid result when its scene is unreadable. Explain what can be recovered after an interrupted RefPack build. Never quietly submit twice. |
+| **Two Doors, One Photograph** | Compare HEIC from Photos and disk, settle conversion quality, check Dark Mode [picture sheets](https://github.com/RationallyPrime/concept-studio/pull/255) and verify the notice after a privacy-only revision. |
+| **One Last Fitting** | Test the selected local checkpoint against the base on its warm training pod without a second rental or a compulsory upload. Check H3 Image separately. Keep this a small comparison, with the [checkpoint sheet](#postcards-from-step-500) close at hand. |
+| **In the machine room** | [Blockout parity retirement](https://github.com/RationallyPrime/concept-studio/pull/279) needs equivalent output. Keep podtrace for a dedicated decision. Check the FlashInfer boot-order change on a fresh pod and exercise updated node packs in ordinary work before changing kit pins. |
+
 ## The projection booth
+
+**One ticket, please** · Keep the bring-your-own-account path. For the proposed managed service, let a newcomer see a price, pay and make a first film without acquiring provider credentials. Show the charge, unsuccessful attempts and recovery. Prove isolation between customers, model access, billing reconciliation and delivery before offering the service. Explain any referral benefit separately from the user's direct provider bill.
 
 *Things that have to work at two in the morning, when the director has gone to bed.*
 
 | On the call sheet | Still owed |
 | --- | --- |
-| **One fresh Mac** | [Tester guidance](https://github.com/RationallyPrime/concept-studio/pull/209) has merged. [RefPack descriptions and voice binding](https://github.com/RationallyPrime/concept-studio/pull/210) are in review. Walk through a missing key, a gated model and an asset with both pictures and voice. Update the front page to show filmmaking alongside training. |
-| **One sleeping Mac** | Run the [beta rental checks](app/docs/BETA-PLAN.md#b4--guard-checks-in-the-gpu-acceptance-session-s) on training and production images. Quit, disconnect, close the lid, extend a rental and hit a cap. Verify provider state and reopen the finished work. |
+| **One fresh Mac** | [Unified film setup](https://github.com/RationallyPrime/concept-studio/pull/268), [access rechecks](https://github.com/RationallyPrime/concept-studio/pull/275) and [RefPack descriptions and voice](https://github.com/RationallyPrime/concept-studio/pull/210) have merged. The walkthrough used fixtures. Try a real missing key, gated model, first upload and first take under a separate tester account. Extend the same experience to training. |
+| **One sleeping Mac** | A [Secure Cloud training pod stopped at its cap](https://github.com/RationallyPrime/concept-studio/pull/252). Complete the [beta rental checks](app/docs/BETA-PLAN.md#b4--guard-checks-in-the-gpu-acceptance-session-s) on training and production images. Quit, disconnect, close the lid, extend a rental and hit a cap. Verify provider state and reopen the finished work. |
 | **Two signed builds** | [Test the updater](app/docs/APP-STATUS.md) across an actual upgrade, including a cancelled quit during a rental. Verify projects, Keychain access, the reporting choice and first-use notices after relaunch. |
-| **One cold queue** | [Both H3 routes have rendered](app/docs/SERVERLESS-RENDER.md). Repeat from the installed app with a new account setup. Compare a 20-second take on a pod and serverless with identical settings. Report queue, startup, execution, download and actual charge separately. Check 96 GB first, then measure smaller viable pools. |
+| **One cold queue** | [Both H3 routes have rendered](app/docs/SERVERLESS-RENDER.md). Repeat from the installed app with a new account setup. Use [Paper Ferry](app/docs/SERVERLESS-RENDER.md#twenty-seconds-on-the-queue-and-a-pod) as the warm comparison. Report queue, startup, execution, download and actual charge separately. Check 96 GB first, then measure smaller viable pools. |
 | **One crash with an audience** | Verify the [beta reporting path](app/docs/BETA-PLAN.md) with a test crash. Check the symbolicated report, confirm that private project content stayed home and repeat with sharing disabled. Decide the public default before release. |
 | **One very large RefPack** | [Serverless builds](app/docs/SERVERLESS-PLAN.md) and [Hub-backed renders](app/docs/SERVERLESS-RENDER.md) exist. Test an explicit private Hub transfer for build inputs beyond the inline cap. Verify byte parity and show what must remain local. |
 | **One clean worker** | The native fitting tests loaded RES4LYF during worker startup. Establish which sampler choices the released worker can run unmodified. Offer `res_2s` with `beta57` reproducibly or flag the missing dependency before charging. |
-| **One feed that answers** | On 12 December the latest public download was v0.7.0 and the update feed returned 404. Use the [release script](scripts/publish-release.sh) with the signing key and notary profile. Test the feed, signature and relaunch with two notarised builds. |
+| **One feed that answers** | The private 0.9 build has no public updater. Check the [release script](scripts/publish-release.sh), feed, signature and relaunch with two notarised builds on an isolated install before touching public distribution. |
 | **One stranger's account** | Check the gated training default, private pod boot kit and prompt writer downloads with an unrelated account. Train, render and recover the result. Make each default path work with that user's own access. Explain any remaining advanced prerequisites before rental. |
 | **One credits reel** | Open the installed app and find the licence for each thing it carries: the updater, the ONNX runtime, the YAML parser and the face model. Record the owner's sign-off on the [terms and privacy wording](app/docs/BETA-PLAN.md) and confirm the contact address before the first invitation goes out. |
-| **One green light that means it** | The beta audit saw five failures in thirty CI runs. Reproduce the navigation, edit-layout and watchdog failures. Fix the cause and keep the tests deterministic. Exercise the full app render lifecycle against a fake endpoint, including interruption and recovery. |
-| **One honest programme note** | [The serverless build plan](app/docs/SERVERLESS-PLAN.md) still opens with “Nothing is built.” Reconcile [the decision log](docs/ADR-LOG.md), status pages and README with the release. Preserve the original decisions and record superseding ones. Update the relevant docs with each change. |
+| **One green light that means it** | [CI selection](https://github.com/RationallyPrime/concept-studio/pull/257), [playback](https://github.com/RationallyPrime/concept-studio/pull/258) and [picture readiness](https://github.com/RationallyPrime/concept-studio/pull/274) changed. Watch for recurrence under a busy main thread. Verify interruption and recovery through the installed app. |
+| **One honest programme note** | The [RefPack plan](app/docs/SERVERLESS-PLAN.md) now records current behaviour. Keep the [decision log](docs/ADR-LOG.md), status pages and README aligned with the release. Preserve superseded decisions as history. |
 
-**What is already green** · Both the [RefPack worker](app/Sources/ConceptStudio/GPU/RunPodServerless.swift) and [render worker](app/Sources/ConceptStudio/GPU/ServerlessRenderRoute.swift) are pinned by SHA-256 digest. Keep that protection through upgrades. [Submission, rejection and configuration tests](app/Tests/ConceptStudioTests/RunPodServerlessTests.swift) and [worker tests](pod/scripts/tests/test_render_serverless.py) already exist. The missing scene is the [app](app/Sources/ConceptStudio/Compute/StudioSession+HubRender.swift) following a submitted job, cancelling it, collecting a movie or reconnecting after a lost response without paying twice.
+**What is already green** · [Matching worker digests](app/docs/SERVERLESS-RENDER.md#matching-workers-for-the-refpack-only-graph), [serverless stop and recovery](https://github.com/RationallyPrime/concept-studio/pull/261) and [RefPack receipt reuse](https://github.com/RationallyPrime/concept-studio/pull/272) are on main. Prove lost acknowledgements and cancellation races from the installed app without duplicate charges. A lost response can leave the bill unknown.
 
 **Private screening** · A small invited group installs the signed build, uses its own accounts, makes a first take and reports where it got stuck. **Public premiere** · Repeat on a clean Mac with the public installer, cleared sample, working update feed, current credits, privacy choice, account requirements, measured costs and honest limits. A release gets its date when the director approves it.
 
 [Crew business · Open proposal for the Weave review loop](https://github.com/RationallyPrime/concept-studio/pull/183)
+
+## Keep the Take
+
+*49 studies · 64 feature briefs · One spoon still going round and round.*
+
+The **F** numbers identify the proposed changes. **KRA** numbers are the corresponding Linear tickets for the crew. Each row stands on its own here. **H**, **L** and **X** point to the comparisons below. The order respects the 23 ticket dependencies. A brief can still need footage, an adapter or a decision. The studies are questions. Only the screening notes record results.
+
+### Production order
+
+<details>
+<summary><strong>A first LTX take and a comparison clock</strong> · 8 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F01 | KRA-1543 | Choose a model and see its actual shot requirements | H01, H03, L01, L24 | — |
+| F06 | KRA-1548 | Give LTX its own context-aware prompt-writing skill | L02, L04, L08 | — |
+| F33 | KRA-1576 | Review the rehearsal and rendered take on one clock | H07, H13, L03 | — |
+| F02 | KRA-1544 | Run an LTX-only managed rental without H3 downloads | L01, L24 | — |
+| F03 | KRA-1545 | Render an LTX clip on a dedicated serverless worker | L01, L24 | — |
+| F04 | KRA-1546 | Submit, track, stop and recover LTX serverless takes in Studio | L24, X08 | F03 |
+| F53 | KRA-1595 | Submit approved first and last frames on serverless LTX | L01, L02, L24 | F04 |
+| F54 | KRA-1596 | Stage a verified LTX identity checkpoint on serverless | L06, L24 | F04 |
+
+</details>
+
+<details>
+<summary><strong>Direct H3 with cast, boxes, edges, geometry, timed keys and references</strong> · 7 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F64 | KRA-1606 | Show which cast references the approved H3 prompt actually uses | H02, H04, H12 | — |
+| F34 | KRA-1577 | Use existing layout boxes to steer H3 shots | H07 | — |
+| F35 | KRA-1578 | Use rendered contours, geometry and drawn guides for H3 | H08, H09 | — |
+| F36 | KRA-1579 | Anchor an interior movement or soundtrack at an exact H3 frame | H05, H06, X03 | — |
+| F37 | KRA-1580 | Select edit, continuation or motion intent for a video in Cast & World | H04, X01 | — |
+| F38 | KRA-1581 | Use an approved take as a structural H3 guide | H08, X02 | F35 |
+| F42 | KRA-1585 | Preview cast and control coverage across long-take overlaps | H12, X03 | — |
+
+</details>
+
+<details>
+<summary><strong>Light the rehearsal and keep the cast in LTX</strong> · 10 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F05 | KRA-1547 | Load verified LTX Hub adapters in Cast & World | L06, L04 | — |
+| F07 | KRA-1549 | Approve a Cast & World reference sheet for a shot | L04 | — |
+| F08 | KRA-1550 | Render with Ingredients from the approved sheet | L04, L05 | F07, F06 |
+| F09 | KRA-1551 | Turn the clean rehearsal into a styled opening key | L03, L05 | — |
+| F10 | KRA-1552 | Render LTX with layout and timed art direction | L03, L05 | — |
+| F55 | KRA-1597 | Render a reviewed Ingredients sheet on the LTX endpoint | L04, L24 | F04, F08 |
+| F56 | KRA-1598 | Carry a rehearsal and art keys into serverless Layout to Render | L03, L05, L24 | F04, F10 |
+| F62 | KRA-1604 | Offer both staging and appearance control on a single LTX shot | L03, L04, L05 | F08, F10 |
+| F11 | KRA-1553 | Derive sparse motion tracks from staged points | L09 | — |
+| F12 | KRA-1554 | Render LTX with pose, depth or edge guides | L09 | — |
+
+</details>
+
+<details>
+<summary><strong>Carry a performance across engines and change only one part</strong> · 14 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F60 | KRA-1602 | Reuse an approved take as motion, audio or a still in Cast & World | X10, H04, H05 | — |
+| F17 | KRA-1559 | Isolate a moving foreground as reusable soft alpha | L11, X04 | — |
+| F18 | KRA-1560 | Recover and save a moving clean plate | L12, X04, X10 | — |
+| F19 | KRA-1561 | Recompose an approved performance over a replacement set | X04, X10 | F17 |
+| F20 | KRA-1562 | Track and review a garment or repair mask through an interval | X05, X06, H11 | — |
+| F39 | KRA-1582 | Repair an H3 region with a moving alpha mask | H11, X06 | F20 |
+| F40 | KRA-1583 | Use Union source and mask for directed H3 replacement | H10, X04, X05, X06 | F20 |
+| F41 | KRA-1584 | Offer ReFrame for a bounded repair | H11 | — |
+| F21 | KRA-1564 | Repair a masked LTX clip with original sound | L10 | F20 |
+| F45 | KRA-1588 | Show directors which parts of a take a revision will preserve | X07 | — |
+| F61 | KRA-1603 | Carry a reviewed repair into the next approved directing action | X07 | F45 |
+| F46 | KRA-1589 | Carry one recorded performance into a new role or outfit | X05, X06, X10 | F40, F37 |
+| F50 | KRA-1593 | Keep the second actor separate during a face repair | H14, X05 | F39 |
+| F49 | KRA-1592 | Preview a small viewpoint change before generating it | H14 | — |
+
+</details>
+
+<details>
+<summary><strong>Judge speed by a take worth keeping</strong> · 6 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F57 | KRA-1599 | Show actual H3 speed preset fit alongside cast adapter warnings | H03, H15 | — |
+| F43 | KRA-1586 | Keep acceleration off the H3 refinement pass independently | H15 | — |
+| F15 | KRA-1557 | Offer the LTX fidelity decoder on an approved clip | L02 | — |
+| F26 | KRA-1569 | Render a cheap draft and promote it through pixel 2x | L17 | — |
+| F27 | KRA-1570 | Finish a decoded take with tiled detail refinement | L18 | — |
+| F47 | KRA-1590 | Review actual production costs across drafts, repairs and final takes | X08 | — |
+
+</details>
+
+<details>
+<summary><strong>Direct sound, cuts, motion, framing, weather and light</strong> · 7 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F13 | KRA-1555 | Drive a performance from an approved recording | L07, H05 | — |
+| F14 | KRA-1556 | Generate connected cuts and retain their edit marks | L08 | F06 |
+| F16 | KRA-1558 | Choose simulated capture speed while keeping playback fixed | L13 | — |
+| F22 | KRA-1565 | Extend a shot canvas for a different aspect ratio | L10 | — |
+| F23 | KRA-1566 | Relight an approved interval for night | L14 | — |
+| F24 | KRA-1567 | Add rain or water to a selected interval | L15 | — |
+| F25 | KRA-1568 | Make a loop from a still with selective motion | L16 | — |
+
+</details>
+
+<details>
+<summary><strong>Master, restore and check provenance</strong> · 7 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F52 | KRA-1563 | Produce an HDR master and a separate SDR review proxy | L19 | — |
+| F28 | KRA-1571 | Preserve EXR and HLG through HDR delivery | L19 | F52 |
+| F29 | KRA-1572 | Restore focus on a selected take | L20 | — |
+| F30 | KRA-1573 | Remove compression damage on import | L21 | — |
+| F31 | KRA-1574 | Restore damaged archive footage with an original comparison | L22 | — |
+| F32 | KRA-1575 | Colourise a monochrome clip as a new take | L23 | — |
+| F48 | KRA-1591 | Check model and media provenance before a delivery | L24, X10 | — |
+
+</details>
+
+<details>
+<summary><strong>Train and test on genuinely unseen material</strong> · 5 briefs</summary>
+
+| Brief | Ticket | A director can… | Studies | Needs |
+| --- | --- | --- | --- | --- |
+| F44 | KRA-1587 | Compare held-out identity clips for an LTX training run | L06 | — |
+| F58 | KRA-1600 | Train a Ref2VA adapter for transferring one prop to a character | X09 | — |
+| F51 | KRA-1594 | Test a fitted adapter on unseen paired examples | X09 | — |
+| F59 | KRA-1601 | Prepare and train an LTX control adapter from paired videos | X09, L09 | — |
+| F63 | KRA-1605 | Review synchronized LTX training pairs in Studio | X09, L09 | F59 |
+
+</details>
+
+### Experiments that may or may not end in tears
+
+Use the same source, direction and seeds within a comparison. Watch motion and listen before revealing time or cost. Separate cached work from a fresh pass. Count failures and retries in the price of the chosen take.
+
+**L02 · A knock at the door.** We asked for one knock when the cube stopped. It stopped around 1.1 s. Three knocks started around 2.6 s. Changing only the refinement schedule preserved the mistake. The 48.94 s run sampled both stages and the 39.83 s run reused the draft and enlargement. Both refinement samplers took about 15.2 s. No speed win established.
+
+<details>
+<summary><strong>H3 · endpoints, cast, control and repair</strong> · 15 studies</summary>
+
+| ID | Study | Comparison |
+| --- | --- | --- |
+| H01 | FL2VA endpoints | Text versus first, last and paired anchors. Separate opening fidelity, arrival and path freedom. |
+| H02 | Ref2VA cast and wardrobe | Named roles, unmatched source wardrobe and reference crowding. Use stills, wardrobe and plates. |
+| H03 | FL2VA versus Ref2VA | Match text and composition, test correct identity LoRA against none, compare joint speech, movement and identity. Keep training variants distinct. |
+| H04 | Ref2VA video intent | Editing, reference generation and continuation from the same source. Measure appearance leakage. |
+| H05 | H3 voice and soundtrack | Separate voice timbre, soundtrack reuse, AddGuide audio placement and mux. Evaluate Icelandic line and delivery across a cut. |
+| H06 | FL2VA contact guides | Endpoint keys alone versus localized AddGuide image, clip and clip with audio. |
+| H07 | Kitchen pose and layout | Direct rehearsal pose versus VACE boxes versus no control. Replicate Kitchen with Ref2VA, also matched FL2VA. |
+| H08 | Prop and set controls | Union Canny, HED, MLSD, depth, scribble and Gray in isolated comparisons. Track cup and architecture. |
+| H09 | Control timing and interaction | Strength, timing and structural control with RefPacks and Licon v2 at 1.0. Test a second control only if supported. |
+| H10 | Union background inpainting | Recheck historical black set using v2 with known mask. Pair manual source with/without structural guide, neutral fill verification, full vs Turbo 4. |
+| H11 | Moving region repair | Compare existing Forge span and region with moving spatial masks and ReFrame. Test band and copy-back. |
+| H12 | Long take handoff | One beat per window, matched transfer in/out of overlap, global cast IDs, control alignment, reference tokens and Licon. |
+| H13 | Kitchen grid artefacts | Reproduce the original 362-frame defect. Isolate guide, attention and decode using frozen upstream inputs. |
+| H14 | Identity and viewpoint | Single lead + secondary face pass, Viggle vs repair, CrossView small orbit vs re-render. Detect swaps. |
+| H15 | H3 speed and refine | Full vs PDMD4, PDD8 and Pika6 where compatible. Pika base plus unaccelerated partial denoise. Test each stage. |
+
+</details>
+
+<details>
+<summary><strong>LTX · rehearsal, performance, finishing and delivery</strong> · 24 studies</summary>
+
+| ID | Study | Comparison |
+| --- | --- | --- |
+| L01 | LTX rental and precision | Known first/last take via isolated then normal managed route. BF16 reference vs INT8 vs Blackwell NVFP4 with matching inputs. |
+| L02 | LTX image endpoints and fidelity | Text, first, paired keyframes, single vs two stage, DFR vs standard. Account for extra decoder. |
+| L03 | Layout to Render | Kitchen clean rehearsal, styled opening, optional midpoint/end, choreography against direct and SolarRenderer. |
+| L04 | Ingredients | Lanternfall. Panel size, portrait and turnaround, wardrobe, prop and location retention against no sheet. Include 2.3 control. |
+| L05 | Layout and Ingredients | Two conditioning strategies versus single adapters, including staged art-directed keys. No unsupported stack claims. |
+| L06 | LTX identity training | Matched authorised identity ladder against held-out images, no adapter, no trigger and current H3 trained identity. |
+| L07 | Audio to video | Icelandic dialogue, exact original audio and lip sync vs generated speech, optional first frame. |
+| L08 | Multishot continuity | Connected shots vs independently keyed generation, dialogue across cuts, identity and voice. Distinguish continuous takes. |
+| L09 | Sparse tracks and Union | Derive motion tracks, pose, edge and depth from staging. Explicit 2.3 weights on 2.5 where required. |
+| L10 | Inpaint and outpaint | Hand fix and portrait to widescreen. Measure retained area and original sound. |
+| L11 | Alpha Gen | Hair, glass and motion blur, moving edges plus chunked >145 frames and padding. |
+| L12 | Clean Plate | Edge vs central occluder, camera movement, empty plates and tracking. |
+| L13 | Slow Motion Control | Capture speed 1 through 0.025 at fixed playback against post RIFE. |
+| L14 | Day to Night | Matched take relighting, guidance sweep with day geometry, vertical drift. |
+| L15 | Water Simulation | Rain, spray, moving fabric and wet reflections. Identity, strength and time-local onset. |
+| L16 | Cinemagraph | Book cover loop. Isolate subject drift, typography and seam. |
+| L17 | Pixel Spatial Upscaler | Low-resolution draft then 2x vs direct. Evaluate cost per approved result. |
+| L18 | Refine Details and finishing | Same source resize, SeedVR2, H3 latent where valid, detail pass, spatial 2x and combination. 4K and optional 8K tiling. |
+| L19 | HDR | SDR to EXR and HLG plus native HDR round trip, calibrated highlights and clipping. |
+| L20 | Deblur | Focus blur vs motion smear vs intact face. |
+| L21 | Decompression | Known clean master degraded at matched bitrates. Texture vs invention. |
+| L22 | Restore | Controlled archive damage and authentic archive sample. Fidelity and flicker. |
+| L23 | Colorization | Held-out colour truth and monochrome continuity. |
+| L24 | LTX-only first film | Cold and warm serverless path vs pod, provisioning, cancellation, offline preflight, no H3 weights. Mixed edit separately. |
+
+</details>
+
+<details>
+<summary><strong>Across engines · what survives the change</strong> · 10 studies</summary>
+
+| ID | Study | Comparison |
+| --- | --- | --- |
+| X01 | LTX to H3 video | 209 frames. Approved LTX direct, same LTX as edit, timing reference and H3 baseline. Separate performance and likeness. |
+| X02 | LTX to H3 structure | Extract pose, depth, layout, edges, alpha from same LTX video. Compare RGB, derived-only, joint and direct rehearsal. |
+| X03 | LTX insert in long H3 take | Short movement clip and interior keys against full reference, across a seam. |
+| X04 | Keep foreground | Original RGB, Clean Plate, conventional composite, hard Union and soft paste. Motion edges, reflections and audio. |
+| X05 | Replace performer | Same plate, new actor. Tracked foreground vs reference editing vs face-only. Include partial occlusion. |
+| X06 | Change only the garment | Tracked garment mask, preserved hands and face. Compare H3 methods, one continuous outfit transition, check pattern. |
+| X07 | Directed revisions | Natural language selection of preservation constraints, compound request, estimated vs actual changes and user review. |
+| X08 | Cross-model cost per accepted take | Same brief, include failure, retries, transfer and post. Compare measured total with preference including blind audio. |
+| X09 | Specialised adapter training | Paired Ref2VA transfer proof, held-out builds and wardrobe, compare to identity stand-in. Separate future LTX IC training feasibility. |
+| X10 | Carry production assets forward | Extract matte, performance, stills, plate, audio and reusable asset roles. Reopen, link to new take, avoid duplicate publication. |
+
+</details>
+
+**Late submissions** · Try Meridian against the H14 viewpoint baseline. Watch for a second actor appearing where one was enough. Compare Steppe to the usual latent enlargement, Veda to Sol with matched early dense attention, and motion and realism adapters to the unmodified take. Keep these candidates outside the count until they earn a study.
+
+## Award winners
+
+*The bit where we thank the people who made the shot possible and show the take that went wrong.*
+
+| Print | What made it through | What the audience still gets to question |
+| --- | --- | --- |
+| [First screening](app/docs/APP-STATUS.md#training-and-filmmaking-on-main) | RefPack stills to video, a protected training checkpoint and a mixed-model edit all made it through their respective checks. | A recovered checkpoint can still be a dreadful tailor. A changed pixel tells us nothing about likeness. |
+| [Second Call](https://github.com/RationallyPrime/concept-studio/compare/2b855e18...ecc37454) · private 0.9 | Nineteen PRs. Film setup, [prompt routing](https://github.com/RationallyPrime/concept-studio/pull/263), [shared H3 timing](https://github.com/RationallyPrime/concept-studio/pull/270), [current-format saves](https://github.com/RationallyPrime/concept-studio/pull/271), [RefPack-only rendering](https://github.com/RationallyPrime/concept-studio/pull/265) and pinned workers. Both H3 routes returned synthetic movies. | An expired queue attempt is part of the story. Show a real first account going all the way through. Track serverless spend and keep dedicated rental limits enforced. |
+| [The three test cuts](https://github.com/RationallyPrime/concept-studio/compare/ecc37454...90952312) · after 0.9 | [Editor](https://github.com/RationallyPrime/concept-studio/pull/276), [core](https://github.com/RationallyPrime/concept-studio/pull/277) and [workers](https://github.com/RationallyPrime/concept-studio/pull/278). Fifty test files, 2,615 fewer lines. | No production behaviour changed. Keep evidence for billing, recovery, camera and editing guarantees. |
 
 ## Submit a film
 
