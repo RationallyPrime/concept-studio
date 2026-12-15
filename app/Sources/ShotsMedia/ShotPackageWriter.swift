@@ -102,8 +102,8 @@ import PrevisCore
         try writeStaging()
         try writeDescription()
         let referenceAssets = try writeReferenceAssets()
-        if let promptFacts {
-            try writePrompt(shot.prompt ?? ShotPromptCompiler.template(promptFacts), facts: promptFacts)
+        if let prompt = shot.prompt, let promptFacts {
+            try writePrompt(prompt, facts: promptFacts)
         }
         if !shot.audioClips.isEmpty {
             let path = "audio/scratch.m4a"

@@ -388,7 +388,9 @@ struct PackageTests {
             shotID: shot.id,
             catalog: ContentCatalog.bundled()
         )
-        let prompt = ShotPromptCompiler.template(facts)
+        let prompt = ShotPromptCompiler.assemble(
+            facts, sections: ["[Shot 1] The man walks toward the woman.", "Footsteps.", "N/A"], writtenBy: "test-model"
+        )
         document.scenes[0].shots[0].prompt = prompt
         // The blocking changed after the prompt was written, so the package says the prompt is stale.
         document.scenes[0].revision += 1

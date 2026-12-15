@@ -1,6 +1,7 @@
 import ConceptCore
 import Foundation
 import PrevisCore
+import ShotsMedia
 
 enum ShotPromptWriter {
     typealias Write = @MainActor (Input) async throws -> [String]
@@ -9,26 +10,139 @@ enum ShotPromptWriter {
     static let longTakeFailure = "Long takes need the prompt model. "
         + "Choose a working model under Prompt model in Settings."
 
+    enum Continuity: String, Sendable, Equatable {
+        case clip
+        case oneTake = "one take"
+    }
+
+    struct Reference: Codable, Sendable, Equatable {
+        var role: ReferenceAssetRole
+        var name: String
+        var tags: [String]
+        var description: String = ""
+    }
+
     struct Input: Sendable {
         let scene: String
         let beatFrames: [Int]
         let windowSeconds: Double
         var handOverSeconds = ShotPlan.windowOverlap
+        var continuity: Continuity?
+        var style = ""
+        var soundscape = ""
+        var music = ""
         var referenceGlossary: [String] = []
+        var references: [Reference] = []
+        var facts: PromptFacts?
+
+        var hasReferences: Bool {
+            !references.isEmpty || !referenceGlossary.isEmpty
+        }
+
+        var isLongTake: Bool {
+            (continuity ?? (beatFrames.count > 1 ? .oneTake : .clip)) == .oneTake || beatFrames.count > 1
+        }
 
         var message: String {
             let lengths = beatFrames.enumerated().map { index, frames in
                 let beatSeconds = Double(frames) / Double(FrameGrid.fps)
                 return "- Window \(index + 1): \(windowSeconds) seconds, action beat \(beatSeconds) seconds."
             }
+            var lines = ["Window count: \(beatFrames.count)"] + lengths
+            if let continuity {
+                lines.append("Continuity: \(continuity.rawValue)")
+            }
             // Under the lead hand-off the earlier window owns this much sound at the start of each later beat.
-            let overlap = beatFrames.count > 1
-                ? ["Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
-                    + "the beat before."] : []
-            let references = referenceGlossary.isEmpty ? [] : ["RefPack labels:"] + referenceGlossary
-            return (["Window count: \(beatFrames.count)"] + lengths + overlap + references).joined(separator: "\n")
-                + "\n\nScene:\n" + scene
+            if beatFrames.count > 1 {
+                lines.append(
+                    "Hand-over: the first \(handOverSeconds) seconds of every beat after the first still sound as "
+                        + "the beat before."
+                )
+            }
+            let trimmedStyle = style.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedStyle.isEmpty { lines.append("Style: \(trimmedStyle)") }
+            let trimmedSoundscape = soundscape.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSoundscape.isEmpty { lines.append("Soundscape: \(trimmedSoundscape)") }
+            let trimmedMusic = music.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedMusic.isEmpty { lines.append("Music: \(trimmedMusic)") }
+            if !references.isEmpty {
+                lines.append("RefPack labels:")
+                for ref in references {
+                    let tags = ref.tags.joined(separator: " ")
+                    let detail = ref.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let tail = detail.isEmpty ? "" : " — \(detail)"
+                    lines.append("\(ref.name): \(tags) [role: \(ref.role.rawValue)]\(tail)")
+                }
+            } else if !referenceGlossary.isEmpty {
+                lines.append("RefPack labels:")
+                lines += referenceGlossary
+            }
+            if let facts, let json = Self.encodedFacts(facts) {
+                lines.append("Shot facts (JSON):\n\(json)")
+            }
+            return lines.joined(separator: "\n") + "\n\nScene:\n" + scene
         }
+
+        private static func encodedFacts(_ facts: PromptFacts) -> String? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard let data = try? encoder.encode(facts) else { return nil }
+            return String(bytes: data, encoding: .utf8)
+        }
+    }
+
+    enum Failure: Error, LocalizedError, Equatable, Sendable {
+        case demoMode
+        case podCaptionerUnsupported
+        case unconfigured(String)
+        case missingResource(String)
+        case timedOut
+        case failed(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .demoMode:
+                "Demo projects do not have a connected Prompt model. "
+                    + "Open a regular project and choose a Prompt model in Settings."
+            case .podCaptionerUnsupported:
+                "The captioning server on your cloud GPU cannot write shot prompts. "
+                    + "Choose a Prompt model in Settings."
+            case let .unconfigured(reason):
+                ShotPromptWriter.redact(reason)
+            case let .missingResource(reason):
+                ShotPromptWriter.redact(reason)
+            case .timedOut:
+                "The Prompt model timed out after \(Int(ShotPromptWriter.timeout.components.seconds)) seconds. "
+                    + "Check your connection or choose another Prompt model in Settings."
+            case let .failed(reason):
+                ShotPromptWriter.redact(reason)
+            }
+        }
+    }
+
+    private static let extraSecretPatterns = [
+        #"vck_[A-Za-z0-9_\-]{8,}"#,
+        #"gh[pousr]_[A-Za-z0-9]{16,}"#,
+        #"(?i)bearer\s+[^\s,;"'\}]+"#,
+        #"(?i)["']?(authorization|x-goog-api-key|x-api-key|api[-_]?key|token|secret|password)["']?"#
+            + #"\s*[:=]\s*["']?[^\s,;"'\}]+["']?"#,
+    ]
+
+    static func redact(_ text: String) -> String {
+        var clean = text
+        for pattern in extraSecretPatterns {
+            clean = clean.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression)
+        }
+        return DevTrace.scrub(clean)
+    }
+
+    static func describe(_ error: any Error) -> String {
+        let raw = if let studio = error as? StudioError {
+            studio.localizedDescription
+        } else {
+            error.localizedDescription
+        }
+        return redact(raw)
     }
 
     static func write(
@@ -38,40 +152,81 @@ enum ShotPromptWriter {
             try await Task.sleep(until: deadline, clock: .continuous)
         }
     ) async throws -> [String] {
+        try Task.checkCancellation()
         let deadline = ContinuousClock.now + timeout
-        let (results, result) = AsyncStream<[String]?>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let (results, result) = AsyncStream<Result<[String], any Error>>.makeStream(
+            bufferingPolicy: .bufferingOldest(1)
+        )
         let request = Task {
-            await result.yield(try? generate(input, endpoint: endpoint()))
+            do {
+                let resolved = try await endpoint()
+                let prompts = try await generate(input, endpoint: resolved)
+                result.yield(.success(prompts))
+            } catch is CancellationError {
+                result.yield(.failure(CancellationError()))
+            } catch {
+                if Task.isCancelled {
+                    result.yield(.failure(CancellationError()))
+                } else {
+                    result.yield(.failure(error))
+                }
+            }
         }
         let timer = Task {
-            try await waitForDeadline(deadline)
-            result.yield(nil)
+            do {
+                try await waitForDeadline(deadline)
+                result.yield(.failure(Failure.timedOut))
+            } catch {
+                // Timer cancellation when the request finishes first is expected.
+            }
         }
         defer {
             result.finish()
             request.cancel()
             timer.cancel()
         }
-        var iterator = results.makeAsyncIterator()
-        let prompts = await iterator.next() ?? nil
+        let outcome = await withTaskCancellationHandler {
+            var iterator = results.makeAsyncIterator()
+            return await iterator.next()
+        } onCancel: {
+            request.cancel()
+            timer.cancel()
+            result.finish()
+        }
         try Task.checkCancellation()
-        guard let prompts else { throw Failure.unavailable }
-        return prompts
+        switch outcome {
+        case let .success(prompts):
+            return prompts
+        case let .failure(error):
+            if error is CancellationError { throw CancellationError() }
+            if let failure = error as? Failure { throw failure }
+            throw Failure.failed(describe(error))
+        case nil:
+            throw CancellationError()
+        }
     }
 
-    enum Failure: Error { case unavailable }
+    static func instructions(for input: Input) throws -> String {
+        let skill = try H3PromptSkill.instructions(
+            hasReferences: input.hasReferences,
+            isLongTake: input.isLongTake
+        )
+        guard let url = Bundle.module.url(forResource: "ShotPromptWriter", withExtension: "md") else {
+            throw Failure.missingResource("The bundled ShotPromptWriter instructions are missing from this build.")
+        }
+        let task = try String(contentsOf: url, encoding: .utf8)
+        return skill + "\n\n" + task
+    }
 
     private static func generate(_ input: Input, endpoint: ResolvedEndpoint) async throws -> [String] {
         try Task.checkCancellation()
-        guard let url = Bundle.module.url(forResource: "ShotPromptWriter", withExtension: "md") else {
-            throw Failure.unavailable
-        }
         let stage = StructuredStage<Reply>(
             name: "Shot prompt", endpoint: endpoint, schemaName: "ShotPrompts", schema: Reply.schema, retries: 0
         )
         let count = input.beatFrames.count
+        let promptInstructions = try instructions(for: input)
         let reply = try await stage.run(
-            instructions: String(contentsOf: url, encoding: .utf8), messages: [.user(input.message)]
+            instructions: promptInstructions, messages: [.user(input.message)]
         ) { reply in
             guard reply.prompts.count == count, reply.prompts.allSatisfy({ !$0.isBlank }) else {
                 return ["Return one nonempty prompt per window."]
