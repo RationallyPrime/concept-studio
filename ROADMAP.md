@@ -131,9 +131,11 @@ The assistant reads the project's cast, locations, approved takes, rehearsal, ca
 
 > “I picked take four on the Mac. Have the agent export my cut while I make coffee.”
 
-Give filmmakers and agents a native command line for the same production the director opens in ConceptStudio. The app and CLI share one implementation of project edits, validation, spend limits and execution. The original Python `concept-captioner` has a separate decision pending on extraction or retirement.
+Give filmmakers and agents a native Swift command line for the production the director opens on the Mac. The app and CLI share one implementation of project edits, validation, execution and billing. Both enforce the director’s limits on dedicated rentals and track serverless costs.
 
-**Screening test** · Choose take four in the app. Close it, inspect the shot from the terminal and export the cut. Reopen the project and compare the export with the director’s edit, frame for frame. Then ask both interfaces for the same over-budget retake. Both must refuse before a paid job starts.
+Retire the Python `concept-captioner` during consolidation. Restore terminal captioning and writing captions back to Hugging Face datasets through the shared native code afterward. Keep `podctl` and `shots-export` available.
+
+**Screening test** · Choose take four in the app. Close it, inspect the shot from the terminal and export the cut. Reopen the project and compare the export with the director’s edit, frame for frame. Ask both interfaces for a retake that exceeds the dedicated rental limit. Both refuse it. Run a serverless take and check that both show the same single charge.
 
 ## Shorts
 
