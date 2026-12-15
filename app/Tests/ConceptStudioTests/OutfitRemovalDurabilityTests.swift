@@ -34,14 +34,19 @@ struct OutfitRemovalDurabilityTests {
             root.appendingPathComponent("scenes/\(scene.id)/shots/\(shot.id)/plan.json")
         }
 
-        /// Only the scene directory is read-only. The shots file stays readable and the plan
-        /// in its own subdirectory is still writable, so the second write is the one that fails.
-        func withShotsReadOnly(_ body: () throws -> Void) throws {
-            let path = shotsURL.deletingLastPathComponent().path
-            let original = try FileManager.default.attributesOfItem(atPath: path)
-            let mode = try #require(original[.posixPermissions])
-            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: path)
-            defer { try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path) }
+        /// Break only the store's write path. The real scene must remain writable, otherwise
+        /// undo and redo stop at requireWritableScene before saving the plan.
+        func withShotsWriteBlocked(_ body: () throws -> Void) throws {
+            let link = root.appendingPathComponent("scene-link")
+            try FileManager.default.removeItem(at: link)
+            try Data().write(to: link)
+            defer {
+                try? FileManager.default.removeItem(at: link)
+                try? FileManager.default.createSymbolicLink(
+                    at: link,
+                    withDestinationURL: shotsURL.deletingLastPathComponent()
+                )
+            }
             try body()
         }
 
@@ -79,9 +84,12 @@ struct OutfitRemovalDurabilityTests {
         var plan = ShotPlan(routes: routes)
         plan.writtenShot = "Ava steps into the light."
         try project.savePlan(plan, sceneID: scene.id, shotID: shot.id)
+        let link = root.appendingPathComponent("scene-link")
+        let target = project.shotsURL(for: scene.id)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target.deletingLastPathComponent())
         let store = try ShotsStore(
             catalog: .bundled(), document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
-            saveURL: project.shotsURL(for: scene.id)
+            saveURL: link.appendingPathComponent(target.lastPathComponent)
         )
         return Fixture(root: root, project: project, scene: scene, shot: shot, store: store, routes: routes, plan: plan)
     }
@@ -145,7 +153,7 @@ struct OutfitRemovalDurabilityTests {
             default: setup.store.redo()
             }
         }
-        try setup.withShotsReadOnly {
+        try setup.withShotsWriteBlocked {
             if step == "remove" {
                 #expect(throws: (any Error).self) { try perform() }
             } else {
