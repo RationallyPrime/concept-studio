@@ -47,7 +47,7 @@ extension ProductionProject {
             guard let row = ModelTable.shared.row(id: shot.model.rawValue), let revision = row.source.revision else {
                 throw StudioError.message("Check the LTX-2.5 model inventory.")
             }
-            request = try plan.ltxRequest(for: shot, id: id, seed: seed, inputs: inputs + guides, assets: assets)
+            request = try plan.ltxRequest(for: shot, id: id, seed: seed, inputs: inputs + guides)
             revisions = [row.modelRef: revision]
             namingText = request.reviewedPrompt
         } else {
