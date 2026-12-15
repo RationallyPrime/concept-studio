@@ -113,8 +113,9 @@ struct SceneFinishingTests {
             allowGaps: false,
             to: directory
         )
-        let xml = try XMLDocument(contentsOf: list)
-        #expect(try xml.nodes(forXPath: "//media-rep/@src").first?.stringValue == file.absoluteString)
+        let xml = try editListXML(in: list)
+        let src = try #require(try xml.nodes(forXPath: "//media-rep/@src").first?.stringValue)
+        #expect(src.hasPrefix("media/") && !src.contains(file.lastPathComponent))
         #expect(try xml.nodes(forXPath: "//asset-clip/@start").first?.stringValue == "0s")
         #expect(try xml.nodes(forXPath: "//asset-clip/@duration").first?.stringValue == "1/6s")
         #expect(try xml.nodes(forXPath: "//format/@frameDuration").allSatisfy { $0.stringValue == "1/48s" })
