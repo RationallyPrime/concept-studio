@@ -96,7 +96,7 @@ struct StudioPrompt: Identifiable {
     var alternateTitle: String? {
         switch kind {
         case let .stopWork(work) where work.offerKeepRunning:
-            work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave rendering"
+            work.serverlessNotice == nil ? "Keep the cloud GPU running" : "Leave and check RunPod"
         case .stopCockpitPod: "Keep H3 Lab running"
         case .stopWithPendingResult: "Stop anyway"
         default: nil
@@ -188,7 +188,7 @@ struct H3CloseIdentity: Equatable {
 struct StudioWindowQuitApproval {
     let keptH3: H3CloseIdentity?
     var keptTrainingPodID: String?
-    var keptRenders: [UUID: String] = [:]
+    var keptRenders: [UUID: String?] = [:]
     var automatic = false
 }
 
@@ -242,17 +242,19 @@ extension StudioSession {
             spendIncludesReserve: gpu.unconfirmedSpendReserve > 0, retainedStorage: gpu.saved.map(gpu.keptStorageCost)
         )
         if !demoMode, compute.hasServerlessWork {
-            let canReconnect = compute.reconnectableRenders?.isEmpty == false
-            work.offerKeepRunning = canReconnect && purpose != .closeProject && !work.hasRunningPod
+            let saved = compute.savedRendersForClose
+            work.offerKeepRunning = saved?.isEmpty == false && purpose != .closeProject && !work.hasRunningPod
             if compute.buildingServerless {
                 work.serverlessNotice = "A RefPack is building. Closing will request a stop. "
                     + "This build cannot be collected after closing. RunPod may charge for processing."
-            } else if canReconnect {
+            } else if saved?.values.contains(nil) == true {
+                work.serverlessNotice = "No job ID. RunPod may still bill you. Check the queue before retrying. "
+                    + "Leaving keeps the submission record but cannot recover an unidentified result."
+            } else if saved != nil {
                 work.serverlessNotice = "RunPod may keep billing until the job stops. If you leave it rendering, "
                     + "reopen Compute and check the job promptly. Results expire 30 minutes after completion."
             } else {
-                work.serverlessNotice = "RunPod may still be billing. Check the original account. "
-                    + "Collection requires a saved job ID."
+                work.serverlessNotice = "RunPod may still be billing. Check the job in the original account."
             }
         }
         return work
@@ -290,8 +292,7 @@ extension StudioSession {
             }
         }
         guard await confirmCockpitClose(purpose, onKeepingH3: onKeepingH3) else { return nil }
-        // Drafts are left alone: `closeProject()` clears them through `releaseProject()` only once the
-        // project really closes, so a stop that cannot be confirmed keeps them.
+        // Only releaseProject clears drafts, so an unconfirmed stop keeps them.
         return decision
     }
 
@@ -335,7 +336,7 @@ extension StudioSession {
         let approval = windowQuitApproval
         windowQuitApproval = nil
         guard !compute.isStarting, !compute.hasRecoveryWork, let approval, approval.automatic,
-              let current = compute.reconnectableRenders,
+              let current = compute.savedRendersForClose,
               current.allSatisfy({ approval.keptRenders[$0.key] == $0.value }) else { return false }
         return (h3CloseIdentity == nil || h3CloseIdentity == approval.keptH3)
             && (!gpu.hasRunningPod || gpu.pod?.id == approval.keptTrainingPodID)
@@ -578,7 +579,7 @@ struct WindowCloseGuard: NSViewRepresentable {
                 guard let decision = await session.decideClose(.closeWindow, onKeepingH3: { keptH3 = $0 })
                 else { return }
                 let keptTrainingPodID = decision == .keepRunning ? session.gpu.pod?.id : nil
-                let kept = decision == .keepRunning ? session.compute.reconnectableRenders : [:]
+                let kept = decision == .keepRunning ? session.compute.savedRendersForClose : [:]
                 guard let kept, await session.carryOut(decision) else { return }
                 closeApproval = StudioWindowQuitApproval(
                     keptH3: keptH3, keptTrainingPodID: keptTrainingPodID, keptRenders: kept

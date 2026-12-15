@@ -44,13 +44,14 @@ final class ComputeService {
     var leaveServerlessRendering = false
     var unconfirmedBuildStop: String?
 
-    /// Nil if even one active job would be lost on quit.
-    var reconnectableRenders: [UUID: String]? {
+    /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
+    var savedRendersForClose: [UUID: String?]? {
         guard !buildingServerless, unconfirmedBuildStop == nil else { return nil }
-        var ids: [UUID: String] = [:]
+        var ids: [UUID: String?] = [:]
         for row in jobs.records where row.isServerlessRender && row.state.occupiesGPU {
-            guard row.canRequestHubStop, let id = row.remoteID else { return nil }
-            ids[row.id] = id
+            guard row.canRequestHubStop ||
+                (row.state == .unknown && row.remoteID == nil && row.serverlessExpiry != nil) else { return nil }
+            ids.updateValue(row.remoteID, forKey: row.id)
         }
         return ids
     }

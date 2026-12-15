@@ -223,8 +223,10 @@ extension StudioSession {
                   .first(where: { $0.queueURL == row.externalEndpoint }) else {
             throw StudioError.message("Check the original RunPod account and wait for the queued job ID.")
         }
-        try await RunPodServerless(key: provider.key, transport: provider.transport).cancel(job, on: endpoint)
-        try compute.jobs.confirmStopRequest(id)
+        let client = RunPodServerless(key: provider.key, transport: provider.transport)
+        if try await client.cancel(job, on: endpoint) {
+            try compute.jobs.confirmStopRequest(id)
+        }
         if !busy, !compute.stoppingAll,
            let current = compute.jobs.records.first(where: { $0.id == id }) { checkComputeJob(current) }
     }
@@ -264,11 +266,10 @@ extension StudioSession {
             throw StudioError.message("Check the serverless job on its original RunPod account.")
         }
         let client = RunPodServerless(key: provider.key, transport: provider.transport)
-        if row.stopRequested != true {
-            try await client.cancel(job, on: endpoint)
+        if row.stopRequested != true, try await client.cancel(job, on: endpoint) {
             try compute.jobs.confirmStopRequest(row.id)
         }
-        let status = try await client.status(of: job, on: endpoint)
+        let status = try await client.status(of: job, on: endpoint, expiry: row.serverlessExpiry)
         switch status.state {
         case .completed:
             take.execution.state = .retained
@@ -370,7 +371,10 @@ extension StudioSession {
             }
             take.outputs = []
             take.execution.deliveredAt = nil
-            let state = await Task { @MainActor in try? await client?.status(of: job, on: endpoint) }.value
+            let expiry = compute.jobs.records.first { $0.id == original.id }?.serverlessExpiry
+            let state = await Task { @MainActor in
+                try? await client?.status(of: job, on: endpoint, expiry: expiry)
+            }.value
             take.cost.recordServerlessExecution(state)
             if pages.drained || (state?.state == .completed && !(error is StoppedRender)) {
                 // Verification failures are final. A transport or disk interruption can still
