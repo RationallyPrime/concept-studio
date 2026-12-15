@@ -91,6 +91,7 @@ struct OutfitRemovalDurabilityTests {
             catalog: .bundled(), document: ShotsDocument(version: ShotsDocument.currentVersion, scenes: [scene]),
             saveURL: link.appendingPathComponent(target.lastPathComponent)
         )
+        store.settlePlans = project.settlePlans
         return Fixture(root: root, project: project, scene: scene, shot: shot, store: store, routes: routes, plan: plan)
     }
 
