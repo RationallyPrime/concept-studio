@@ -274,7 +274,7 @@ extension DirectDatasetUploadTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
         let secrets = MemorySecretStore(configured ? ["huggingface": "fixture-hub"] : [:])
-        let session = StudioSession(preferences: preferences, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, secrets: secrets)
         #expect(session.gpu.hubToken.isEmpty)
         session.preparePublishing()
         #expect(session.gpu.usesLocalDataset == !configured)
@@ -291,7 +291,7 @@ extension DirectDatasetUploadTests {
         let secrets = MemorySecretStore([
             "huggingface": "old-manual-token", "huggingface.oauth": "malformed-oauth-record",
         ])
-        let session = StudioSession(preferences: preferences, secrets: secrets)
+        let session = makeTestSession(preferences: preferences, secrets: secrets)
         session.preparePublishing()
         #expect(session.gpu.usesHubOAuth && !session.gpu.usesLocalDataset)
         #expect(session.gpu.hubToken.isEmpty)
@@ -351,7 +351,7 @@ extension DirectDatasetUploadTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         let transport = try await connectComputePod(to: session)
         let workspace = session.gpu
@@ -414,7 +414,7 @@ extension DirectDatasetUploadTests {
         defer { try? FileManager.default.removeItem(at: project.directory) }
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.editing = true
         await #expect(throws: StudioError.self) { try await session.captureTrainingInputs() }

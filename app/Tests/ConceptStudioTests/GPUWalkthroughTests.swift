@@ -19,7 +19,7 @@ actor RunPodFailureTransport: HTTPTransport {
 @Suite("Walkthrough GPU storage and recipes")
 struct GPUWalkthroughTests {
     @MainActor @Test func stockMustMatchTheStorageLocationAndRequestedGPUCount() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.volumes = [.init(id: "ro", name: "Dataset", size: 300, dataCenter: "EU-RO-1")]
         workspace.selectedVolume = "ro"
         workspace.offers = [
@@ -89,7 +89,7 @@ struct GPUWalkthroughTests {
     }
 
     @MainActor @Test func podDiskCustodySurvivesBudgetStopAndBlocksRemovalUntilDelivery() async throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         workspace.selectedVolume = ""
         await workspace.refreshOffers()
@@ -149,7 +149,7 @@ struct GPUWalkthroughTests {
     }
 
     @MainActor @Test func confirmedRemovalDeletesUndeliveredPodDiskOutputs() async {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         workspace.selectedVolume = ""
         await workspace.rent()
@@ -172,7 +172,7 @@ struct GPUWalkthroughTests {
     }
 
     @MainActor @Test func krea2TrainsOnMusubiWithTheRowsRecipe() {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel("krea/Krea-2-Raw")
         #expect(workspace.trainer == "musubi")
         let params = workspace.trainingParams(dataset: "concept-source", inputFacts: ("plain", "NORA7", false))
@@ -186,7 +186,7 @@ struct GPUWalkthroughTests {
     }
 
     @MainActor @Test func h3DefaultsAndRepeatPreserveTheEffectiveRecipe() throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
         let params = workspace.trainingParams(dataset: "concept-source", inputFacts: ("h3-still", "NORA7", false))
         #expect(params["resolution"] == .array([.int(768), .int(1024)]))
@@ -271,7 +271,7 @@ struct GPUWalkthroughTests {
 
     @MainActor @Test(arguments: [false, true])
     func refreshDuringAnActionDefersTrainingAndGenerationSettlement(_ actionAlreadyActive: Bool) async {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         await workspace.refreshOffers()
         await workspace.rent()
         workspace.monitorTask?.cancel()

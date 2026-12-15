@@ -256,7 +256,7 @@ struct H3TrainingTests {
     }
 
     @MainActor @Test func explicitResolutionEditReplacesImportedMultiresolution() throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         let recipe = try NativeTrainingRecipe.load(Data(Self.recipe.utf8), row: Self.h3Row)
         workspace.nativeRecipe = recipe
         workspace.resolution = recipe.resolution
@@ -314,7 +314,7 @@ struct H3TrainingTests {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         project.job.profile = "h3-video"
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.updateTrainingProjectDefaults()
         #expect(session.gpu.isH3Training)
@@ -336,7 +336,7 @@ struct H3TrainingTests {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         project.job.profile = "ltx-video"
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.updateTrainingProjectDefaults()
         #expect(session.gpu.baseModel == "Lightricks/LTX-2.3")
@@ -354,7 +354,7 @@ struct H3TrainingTests {
         var project = try await makeDemoProject()
         defer { try? FileManager.default.removeItem(at: project.directory) }
         project.job.profile = "h3-still"
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.project = project
         session.updateTrainingProjectDefaults()
         let gpu = session.gpu
@@ -487,7 +487,7 @@ struct H3TrainingTests {
     }
 
     @MainActor @Test func runsRecordTheAdapterTheyTrainOnAndRepeatKeepsIt() throws {
-        let workspace = GPUWorkspace(demoMode: true)
+        let workspace = makeIsolatedWorkspace()
         workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
         func model(video: Bool) -> JSONObject? {
             workspace.trainingParams(dataset: "concept-new", inputFacts: ("h3-still", "NORA7", video))["extra"]?

@@ -17,7 +17,7 @@ struct ViewLogicTests {
     @Test func journeyOrderComesFromAllCases() {
         let preferences = IsolatedDefaults()
         defer { preferences.remove() }
-        let session = StudioSession(preferences: preferences.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences.defaults)
         #expect(session.previousStep == nil)
         session.step = .monitor
         #expect(session.nextStep == nil)
@@ -46,7 +46,7 @@ struct ViewLogicTests {
         let suite = "ConceptStudio.viewlogic." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite) ?? .standard
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         async let choice = session.ask(.discardCaptionDrafts(warning: "2 unsaved caption edits"))
         await waitForPrompt(session)
         let prompt = session.pendingPrompt
@@ -64,7 +64,7 @@ struct ViewLogicTests {
         let suite = "ConceptStudio.viewlogic." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite) ?? .standard
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         async let first = session.ask(.discardCaptionDrafts(warning: "first"))
         await waitForPrompt(session)
         let older = session.pendingPrompt?.id
@@ -83,7 +83,7 @@ struct ViewLogicTests {
         let suite = "ConceptStudio.viewlogic." + UUID().uuidString
         let preferences = UserDefaults(suiteName: suite) ?? .standard
         defer { preferences.removePersistentDomain(forName: suite) }
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         let waiting = Task { await session.ask(.stopWithPendingResult) }
         await waitForPrompt(session)
         #expect(session.pendingPrompt != nil)
@@ -172,7 +172,7 @@ struct CloseDecisionTests {
     private func demoSession(rent: Bool) async throws -> StudioSession {
         let suite = "ConceptStudio.close." + UUID().uuidString
         let preferences = try #require(UserDefaults(suiteName: suite))
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         session.useDemo()
         await session.task?.value
         let image = try #require(session.project?.images.first)

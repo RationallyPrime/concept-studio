@@ -391,6 +391,30 @@ final class SleepCounter {
 /// rented for or trained without one.
 let ungatedModel = "Alpha-VLLM/Lumina-Image-2.0"
 
+/// A secret store that forwards to per-test closures; an empty save is a delete, as in the real stores.
+final class ClosureSecretStore: SecretStore, @unchecked Sendable {
+    let readHandler: (String) throws -> String?
+    let saveHandler: (String, String) throws -> Void
+    let deleteHandler: (String) throws -> Void
+
+    init(
+        read: @escaping (String) throws -> String?, save: @escaping (String, String) throws -> Void,
+        delete: @escaping (String) throws -> Void
+    ) {
+        readHandler = read
+        saveHandler = save
+        deleteHandler = delete
+    }
+
+    func read(_ account: String) throws -> String? {
+        try readHandler(account)
+    }
+
+    func save(_ value: String, account: String) throws {
+        if value.isEmpty { try deleteHandler(account) } else { try saveHandler(value, account) }
+    }
+}
+
 @MainActor
 func makeWorkspace(
     _ transport: any HTTPTransport, _ preferences: UserDefaults,
@@ -400,9 +424,9 @@ func makeWorkspace(
     deleteAgentToken: @escaping (String) throws -> Void = { _ in },
     billingDate: @escaping () -> Date = Date.init
 ) -> GPUWorkspace {
+    let secrets = ClosureSecretStore(read: readAgentToken, save: saveAgentToken, delete: deleteAgentToken)
     let workspace = GPUWorkspace(
-        demoMode: false, transport: transport, preferences: preferences, readAgentToken: readAgentToken,
-        saveAgentToken: saveAgentToken, deleteAgentToken: deleteAgentToken, downloader: downloader,
+        demoMode: false, transport: transport, preferences: preferences, secrets: secrets, downloader: downloader,
         uploader: RecordingUploader(), keepAwake: sleep.assertion, billingDate: billingDate
     )
     // These service fixtures test training lifecycle without a project captioner/class-image generation.

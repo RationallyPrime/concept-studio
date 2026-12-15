@@ -7,7 +7,7 @@ struct ProviderModelCacheTests {
     @Test func vllmCacheSeparatesConfiguredTargetProjectTargetAndPodCredentials() {
         let defaults = IsolatedDefaults()
         defer { defaults.remove() }
-        let session = StudioSession(preferences: defaults.defaults, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: defaults.defaults)
         session.customBaseURL = "https://settings.example/v1"
         let settingsKey = session.providerModelCacheKey(for: "vllm")
         let settingsModels = [ProviderModelChoice(id: "settings", displayName: "Settings", inputModalities: nil)]

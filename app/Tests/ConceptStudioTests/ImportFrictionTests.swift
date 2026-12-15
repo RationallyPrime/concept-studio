@@ -129,7 +129,7 @@ struct ImportFrictionTests {
     @Test func newProjectRefusesExistingNonprojectBeforeClosingCurrentProject() async throws {
         let directory = temporaryTestDirectory("new-project-collision")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let session = StudioSession(preferences: isolatedDefaults(), secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: isolatedDefaults())
         let original = try StudioProject.create(at: directory.appendingPathComponent("original"))
         session.project = original
         let target = directory.appendingPathComponent("occupied")
@@ -146,7 +146,7 @@ struct ImportFrictionTests {
         let directory = temporaryTestDirectory("new-existing-project")
         defer { try? FileManager.default.removeItem(at: directory) }
         let preferences = isolatedDefaults()
-        let session = StudioSession(preferences: preferences, secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: preferences)
         var project = try StudioProject.create(at: directory.appendingPathComponent("named project"))
         _ = try project.importData(MediaEditor.png(MediaFixtures.image()), name: "kept.png")
         session.createProject(at: project.directory)
@@ -187,7 +187,7 @@ struct ImportFrictionTests {
         try Data("not a supported movie".utf8).write(to: unsupported)
         let firstBytes = try MediaEditor.png(MediaFixtures.image(width: 80, height: 60))
         let secondBytes = try MediaEditor.png(MediaFixtures.image(width: 96, height: 64))
-        let session = StudioSession(preferences: isolatedDefaults(), secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: isolatedDefaults())
         session.project = try StudioProject.create(at: directory.appendingPathComponent("project"))
 
         var progressMessages: [String] = []
@@ -243,7 +243,7 @@ struct ImportFrictionTests {
     @Test func photosImportBatchPropagatesCancellation() async throws {
         let directory = temporaryTestDirectory("photos-batch-cancel")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let session = StudioSession(preferences: isolatedDefaults(), secrets: MemorySecretStore())
+        let session = makeTestSession(preferences: isolatedDefaults())
         session.project = try StudioProject.create(at: directory.appendingPathComponent("project"))
 
         await #expect(throws: CancellationError.self) {

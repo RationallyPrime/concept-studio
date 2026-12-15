@@ -44,10 +44,10 @@ struct PreviewRenderTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let demoDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: demoDirectory) }
-        let session = StudioSession(preferences: preferences, demoDirectory: demoDirectory)
+        let session = makeTestSession(preferences: preferences, demoDirectory: demoDirectory)
         session.recentPaths = []
         session.demoMode = true
-        session.gpu = GPUWorkspace(demoMode: true, preferences: preferences)
+        session.gpu = makeIsolatedWorkspace(demoMode: true, preferences: preferences)
         NSApplication.shared.setActivationPolicy(.prohibited)
         let originalAppearance = NSApplication.shared.appearance
         defer { NSApplication.shared.appearance = originalAppearance }
@@ -60,7 +60,7 @@ struct PreviewRenderTests {
         #expect(session.demoMode)
         let projectDirectory = try #require(session.project?.directory)
         #expect(projectDirectory.standardizedFileURL == demoDirectory.standardizedFileURL)
-        session.gpu = GPUWorkspace(demoMode: true, preferences: preferences)
+        session.gpu = makeIsolatedWorkspace(demoMode: true, preferences: preferences)
         await prewarmThumbnails(session.project?.images.map(\.url) ?? [])
         for step in StudioStep.allCases {
             if step == .review {
@@ -290,7 +290,7 @@ struct PreviewRenderTests {
             renderSizes: [("popover-content", CGSize(width: 430, height: 440))]
         )
         preferences.set(GlossaryReadingLevel.plain.rawValue, forKey: "studio.glossaryReadingLevel")
-        let workspace = GPUWorkspace(demoMode: true, preferences: preferences)
+        let workspace = makeIsolatedWorkspace(demoMode: true, preferences: preferences)
         workspace.chooseTrainingModel(GPUWorkspace.h3BaseModel)
         workspace.profile = "h3-still"
         try await capture(
@@ -332,8 +332,8 @@ struct PreviewRenderTests {
             loadCredentials: { data }, saveCredentials: { _ in },
             openBrowser: { _ in throw StudioError.message("Browser sign-in is disabled in previews.") }
         )
-        let session = StudioSession(preferences: preferences, chatGPT: accounts)
-        session.gpu = GPUWorkspace(demoMode: true, preferences: preferences)
+        let session = makeTestSession(preferences: preferences, chatGPT: accounts)
+        session.gpu = makeIsolatedWorkspace(demoMode: true, preferences: preferences)
         session.project = project
         session.step = .captioning
         session.endpointKind = "openai"
