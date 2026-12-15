@@ -121,14 +121,13 @@ struct FilmSetupTests {
         ))
         defer { view.close() }
         try await view.requireText("Set up filmmaking")
-        try await waitUntil {
-            if case .unknown = session.filmSetup(for: .fl2va).states[.modelAccess],
-               session.filmSetup(for: .fl2va).states[.readToken] == .met { return true }
-            return false
-        }
-        await wire.grant()
+        // Hold the old denial until the check on returning from the provider has succeeded.
+        try await waitUntil { wire.holdingDenial }
+        wire.grant()
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         try await waitUntil { view.containsText("Accounts ready") }
+        await wire.release.open()
+        try await waitUntil { !wire.holdingDenial }
         #expect(session.checkedRenderToken(for: .fl2va) == "hf_reader")
         #expect(session.compute.jobs.records.isEmpty)
     }
@@ -165,7 +164,9 @@ struct FilmSetupTests {
     }
 }
 
-private actor GateTransport: HTTPTransport {
+@MainActor private final class GateTransport: HTTPTransport {
+    let release = AsyncGate()
+    private(set) var holdingDenial = false
     private var status = 403
     func grant() {
         status = 200
@@ -173,7 +174,14 @@ private actor GateTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> HTTPResponse {
         #expect(request.httpMethod == "GET" || request.httpMethod == "HEAD")
-        return try await FilmAccountFixture(inventory: status).send(request)
+        let inventory = status
+        if request.httpMethod == "HEAD", inventory == 403 {
+            holdingDenial = true
+            await release.wait()
+            holdingDenial = false
+            #expect(Task.isCancelled)
+        }
+        return try await FilmAccountFixture(inventory: inventory).send(request)
     }
 }
 

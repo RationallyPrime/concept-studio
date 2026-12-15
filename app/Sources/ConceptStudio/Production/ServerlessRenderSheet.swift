@@ -60,7 +60,9 @@ struct ServerlessRenderSheet: View {
             )
             .font(.caption)
             if credentialsChanged {
-                Text("Your saved connection changed. Nothing was sent. Check setup before rendering again.")
+                Text(remaining.isEmpty
+                    ? "Nothing was sent. Press Render one take to continue."
+                    : "Your saved connection changed. Nothing was sent. Check setup before rendering again.")
                     .foregroundStyle(.secondary)
             }
             HStack {
@@ -73,6 +75,7 @@ struct ServerlessRenderSheet: View {
                         Task { await session.filmAccounts.refresh(session, route: variant, transport: transport) }
                         return
                     }
+                    credentialsChanged = false
                     onSubmit(token, retainLatent, publication)
                 }
                 .disabled(!remaining.isEmpty)

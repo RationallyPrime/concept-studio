@@ -353,7 +353,9 @@ struct ShotPage: View {
             run: enqueue
         )
     }
+}
 
+extension ShotPage {
     private func chooseTake(_ take: TakeRecord) {
         guard !store.isReadOnly else { return }
         if take.id.uuidString != chosen {
@@ -441,9 +443,7 @@ struct ShotPage: View {
             cockpitIssue = nil
         } catch { cockpitIssue = StudioSession.describe(error) }
     }
-}
 
-extension ShotPage {
     func reviewTake(_ id: UUID, openingRepair: Bool = false) {
         review(.init(
             project: project,

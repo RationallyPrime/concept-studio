@@ -67,7 +67,9 @@ struct FilmSetupView: View {
             session.chatGPT.cancelSignIn()
             session.openRouter.cancel()
         }
-        .task(id: revision) { await session.filmAccounts.refresh(session, route: route, transport: transport) }
+        .task(id: revision) {
+            await session.filmAccounts.refresh(session, route: route, transport: transport, recheck: revision > 0)
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             revision += 1
         }
