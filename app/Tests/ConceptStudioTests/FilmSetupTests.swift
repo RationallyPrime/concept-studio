@@ -103,13 +103,16 @@ struct FilmSetupTests {
             try await view.requireText(item.title)
         }
         try await view.press(FilmSetup.Requirement.runPod.title)
-        try await view.requireText("Sign up for RunPod")
+        try await view.press("Sign up for RunPod")
         try await view.press("Create an API key")
         try await view.press(FilmSetup.Requirement.readToken.title)
         try await view.press("Hugging Face tokens")
         try await view.press(FilmSetup.Requirement.modelAccess.title)
         try await view.press("Render model access")
-        #expect(opened == [RunPodProvider.apiKeysURL, H3VideoVariant.tokenSettingsURL, H3VideoVariant.modelPageURL])
+        #expect(opened == [
+            RunPodProvider.signUpURL, RunPodProvider.apiKeysURL,
+            H3VideoVariant.tokenSettingsURL, H3VideoVariant.modelPageURL,
+        ])
     }
 }
 
