@@ -34,10 +34,21 @@ struct SceneEditListTests {
         let entries = try xml.nodes(forXPath: "//spine/*").compactMap { $0 as? XMLElement }
         #expect(entries.map(\.name) == ["asset-clip", "gap", "asset-clip"])
         #expect(entries.map { $0.attribute(forName: "name")?.stringValue } ==
-            ["A < B & C", "Reverse — No chosen take.", "A < B & C"])
+            ["A < B & C", "Reverse — missing media", "A < B & C"])
         #expect(entries.map { $0.attribute(forName: "offset")?.stringValue } == ["0s", "1/4s", "5/12s"])
         #expect(entries.map { $0.attribute(forName: "duration")?.stringValue } == ["1/4s", "1/6s", "1/12s"])
         #expect(entries.map { $0.attribute(forName: "start")?.stringValue } == ["1/12s", nil, "1/6s"])
+        // Every clip, shifted to the copy's zero start, lies inside the copy and maps to the same source frame.
+        let clips = try xml.nodes(forXPath: "//asset-clip").compactMap { $0 as? XMLElement }
+        let source = try #require(cut.placements[0].source)
+        #expect(source.span.start != .zero, "A zero-start source cannot show a wrong shift.")
+        let copyDuration = try parse(#require(asset.attribute(forName: "duration")?.stringValue))
+        for (clip, p) in zip(clips, cut.placements.filter { $0.source != nil }) {
+            let start = try parse(#require(clip.attribute(forName: "start")?.stringValue))
+            #expect(start >= .zero)
+            #expect(start + p.range.duration <= copyDuration)
+            #expect(start + source.span.start == p.range.start)
+        }
         #expect(try xml.nodes(forXPath: "//asset-clip/@ref").map(\.stringValue) ==
             Array(repeating: asset.attribute(forName: "id")?.stringValue, count: 2))
         #expect(try xml.nodes(forXPath: "//adjust-volume/@amount").map(\.stringValue) == ["-2.5dB", "-2.5dB"])
@@ -207,6 +218,12 @@ private extension [XMLNode] {
     var onlyElement: XMLElement? {
         count == 1 ? first as? XMLElement : nil
     }
+}
+
+/// FCPXML rational seconds: `3/8s` or `2s`.
+private func parse(_ text: String) throws -> CMTime {
+    let parts = text.dropLast().split(separator: "/").compactMap { Int64($0) }
+    return CMTime(value: parts[0], timescale: parts.count > 1 ? CMTimeScale(parts[1]) : 1)
 }
 
 /// The XML inside a delivered edit-list folder.

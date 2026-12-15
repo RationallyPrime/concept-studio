@@ -12,6 +12,8 @@ struct SceneDeliveryCleanTests {
         let project: URL
         let out: URL
         let cut: SceneCut
+        /// The same cut plus one gap whose issue text names a take and an output file, as the app's does.
+        let gapCut: SceneCut
         let sources: [SceneCut.Source]
     }
 
@@ -20,19 +22,26 @@ struct SceneDeliveryCleanTests {
         let fixture = try await makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.base) }
         let originals = try fixture.sources.map(\.url)
-        // Control: the same scan and metadata reader must see the planted data, or a clean result means nothing.
+        // Control: the same scan and metadata reader must see each planted item in every form it was planted in,
+        // or a clean result means nothing.
         for url in originals {
-            #expect(try Data(contentsOf: url).range(of: Data("SENTINEL-COMMENT-4d20".utf8)) != nil)
-            #expect(try Data(contentsOf: url).range(of: Data("SENTINEL-WORKFLOW-c1e9".utf8)) != nil)
+            let bytes = try Data(contentsOf: url)
             let found = try await metadataText(of: url)
-            #expect(found.contains { $0.contains("SENTINEL-COMMENT-4d20") })
-            #expect(found.contains { $0.contains("SENTINEL-WORKFLOW-c1e9") })
+            for (needle, encodings) in Self.planted {
+                for encoding in encodings {
+                    let form = try #require(needle.data(using: encoding))
+                    #expect(bytes.range(of: form) != nil, "\(needle) \(encoding)")
+                }
+                #expect(found.contains { $0.contains(needle) }, "\(needle) not read back as metadata")
+            }
         }
         let before = try hashes(under: fixture.project)
 
         for mode in SceneExportMode.allCases {
+            // Only the edit list can carry a gap.
             _ = try await SceneExport.write(
-                fixture.cut, mode: mode, codec: codec, gainDB: -3, allowGaps: false, to: fixture.out
+                mode == .fcpxml ? fixture.gapCut : fixture.cut,
+                mode: mode, codec: codec, gainDB: -3, allowGaps: mode == .fcpxml, to: fixture.out
             )
         }
 
@@ -40,14 +49,20 @@ struct SceneDeliveryCleanTests {
         #expect(delivered.count == 1 + 3 + 3)
         for url in delivered {
             let bytes = try Data(contentsOf: url)
-            for needle in ["SENTINEL-", fixture.project.path, fixture.base.path] {
-                #expect(bytes.range(of: Data(needle.utf8)) == nil, "\(url.lastPathComponent) holds \(needle)")
+            for needle in Self.needles + [fixture.project.path, fixture.base.path] {
+                for encoding in Self.encodings {
+                    let form = try #require(needle.data(using: encoding))
+                    #expect(bytes.range(of: form) == nil, "\(url.lastPathComponent) holds \(needle) as \(encoding)")
+                }
             }
             if url.pathExtension != "fcpxml" {
                 #expect(try await metadataText(of: url).allSatisfy { !$0.contains("SENTINEL-") })
             }
         }
         #expect(try hashes(under: fixture.project) == before)
+        // Control for the gap: it is in the delivered XML, under a generic name.
+        let xml = try XMLDocument(contentsOf: #require(delivered.first { $0.pathExtension == "fcpxml" }))
+        #expect(try xml.nodes(forXPath: "//gap/@name").map(\.stringValue) == ["Lost door — missing media"])
     }
 
     @Test func editListUsesRelativeCopiesWithMatchingTimingTracksAndColour() async throws {
@@ -61,6 +76,16 @@ struct SceneDeliveryCleanTests {
         #expect(assets.count == fixture.sources.count)
         #expect(try parse(#require(xml.nodes(forXPath: "//sequence/@duration").first?.stringValue)) ==
             fixture.cut.duration)
+        // One source's span starts at 1 s: its clips must start inside the zero-based copy, on the same source frame.
+        #expect(fixture.sources.contains { $0.span.start != .zero })
+        let clips = try xml.nodes(forXPath: "//asset-clip").compactMap { $0 as? XMLElement }
+        for (clip, placement) in zip(clips, fixture.cut.placements) {
+            let source = try #require(placement.source)
+            let start = try parse(#require(clip.attribute(forName: "start")?.stringValue))
+            #expect(start >= .zero)
+            #expect(start + placement.range.duration <= source.span.duration)
+            #expect(start + source.span.start == placement.range.start)
+        }
         for (asset, source) in zip(assets, fixture.sources) {
             let src = try #require(asset.elements(forName: "media-rep").first?.attribute(forName: "src")?.stringValue)
             #expect(!src.hasPrefix("/") && !src.contains("://") && !src.contains(".."))
@@ -90,6 +115,16 @@ struct SceneDeliveryCleanTests {
 
     // MARK: Fixture
 
+    private static let encodings: [String.Encoding] = [.utf8, .utf16LittleEndian, .utf16BigEndian]
+    private static let needles = ["SENTINEL-", "SENTINEL-TAKE-9b2e", "SENTINEL-OUTPUT-5a7d.mp4"]
+    /// Each planted value and the byte encodings it must be findable in.
+    private static let planted: [(String, [String.Encoding])] = [
+        ("SENTINEL-COMMENT-4d20", [.utf8]),
+        ("SENTINEL-WORKFLOW-c1e9", [.utf8]),
+        ("SENTINEL-WIDE-ÜMLAUT-3b8f", [.utf16BigEndian]),
+        ("SENTINEL-TRACK-77c1", [.utf8]),
+    ]
+
     private func makeFixture() async throws -> Fixture {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("SceneDeliveryClean-\(UUID())")
         let project = base.appendingPathComponent("SENTINEL-PATH/project", isDirectory: true)
@@ -102,37 +137,56 @@ struct SceneDeliveryCleanTests {
         try Data("{\"prompt\": \"SENTINEL-PROMPT-7f3a\"}".utf8).write(to: project.appendingPathComponent("take.json"))
         var sources: [SceneCut.Source] = []
         for (index, audible) in [true, false].enumerated() {
+            // The second source's span starts at 1 s, so the delivered copy's time shift is exercised end to end.
             let made = try await SceneMovieFixture.source(
                 first: 0, count: 9, in: scratch, audible: audible
             )
             let url = outputs.appendingPathComponent("take-\(index).mov")
-            try await plantMetadata(in: made.url, to: url)
+            let shift = SceneMovieFixture.time(audible ? 0 : 24)
+            try await plantMetadata(in: made.url, to: url, shifting: shift)
             sources.append(SceneCut.Source(
-                url: url, span: made.span, size: made.size, frameDuration: made.frameDuration, hasAudio: audible
+                url: url, span: CMTimeRange(start: shift, duration: made.span.duration),
+                size: made.size, frameDuration: made.frameDuration, hasAudio: audible
             ))
         }
-        let cut = SceneCut(
-            name: "Sentinel cut",
-            size: SceneMovieFixture.size,
-            frameDuration: SceneMovieFixture.cadence,
-            placements: [
-                SceneMovieFixture.placement("Door", source: sources[0], frames: 2 ..< 8),
-                SceneMovieFixture.placement("Hall", source: sources[1], frames: 1 ..< 5),
-                SceneMovieFixture.placement("Door again", source: sources[0], frames: 4 ..< 6),
-            ]
+        let placements = [
+            SceneMovieFixture.placement("Door", source: sources[0], frames: 2 ..< 8),
+            SceneMovieFixture.placement("Hall", source: sources[1], frames: 1 ..< 5),
+            SceneMovieFixture.placement("Door again", source: sources[0], frames: 4 ..< 6),
+        ]
+        let gap = SceneCut.Placement(
+            id: UUID(),
+            name: "Lost door",
+            source: nil,
+            range: CMTimeRange(start: .zero, duration: SceneMovieFixture.time(3)),
+            issue: "Take SENTINEL-TAKE-9b2e · SENTINEL-OUTPUT-5a7d.mp4 · Restore it at \(project.path)",
+            frameCount: 3,
+            inFrame: 0,
+            outFrameExclusive: 3
         )
+        func cut(_ placements: [SceneCut.Placement]) -> SceneCut {
+            SceneCut(
+                name: "Sentinel cut",
+                size: SceneMovieFixture.size,
+                frameDuration: SceneMovieFixture.cadence,
+                placements: placements
+            )
+        }
         try? FileManager.default.removeItem(at: scratch)
-        return Fixture(base: base, project: project, out: out, cut: cut, sources: sources)
+        return Fixture(
+            base: base, project: project, out: out,
+            cut: cut(placements), gapCut: cut(placements + [gap]), sources: sources
+        )
     }
 
     /// Rewrites a fixture as a bt709-tagged SDR movie, like ComfyUI's, with planted container metadata.
-    private func plantMetadata(in source: URL, to destination: URL) async throws {
-        func item(_ key: String, _ value: String) -> AVMetadataItem {
+    private func plantMetadata(in source: URL, to destination: URL, shifting shift: CMTime) async throws {
+        func item(_ key: String, _ value: String, wide: Bool = false) -> AVMetadataItem {
             let item = AVMutableMetadataItem()
             item.keySpace = .quickTimeMetadata
             item.key = key as NSString
             item.value = value as NSString
-            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.dataType = (wide ? kCMMetadataBaseDataType_UTF16 : kCMMetadataBaseDataType_UTF8) as String
             return item
         }
         let asset = AVURLAsset(url: source)
@@ -141,6 +195,7 @@ struct SceneDeliveryCleanTests {
         writer.metadata = [
             item("com.example.comment", "SENTINEL-COMMENT-4d20"),
             item("com.example.workflow", "SENTINEL-WORKFLOW-c1e9"),
+            item("com.example.wide", "SENTINEL-WIDE-ÜMLAUT-3b8f", wide: true),
         ]
         var pairs: [(AVAssetReaderOutput, AVAssetWriterInput)] = []
         let video = try #require(try await asset.loadTracks(withMediaType: .video).first)
@@ -162,6 +217,8 @@ struct SceneDeliveryCleanTests {
                 AVAssetWriterInput(mediaType: .audio, outputSettings: nil)
             ))
         }
+        // The same container writes track-level items next to the movie-level ones.
+        pairs[0].1.metadata = [item("com.example.track", "SENTINEL-TRACK-77c1")]
         for (output, input) in pairs {
             reader.add(output)
             writer.add(input)
@@ -173,12 +230,34 @@ struct SceneDeliveryCleanTests {
                 while !input.isReadyForMoreMediaData {
                     try await Task.sleep(for: .milliseconds(2))
                 }
-                #expect(input.append(sample))
+                #expect(try input.append(retimed(sample, by: shift)))
             }
             input.markAsFinished()
         }
         await writer.finishWriting()
         #expect(writer.status == .completed)
+    }
+
+    /// Moves a sample later, so the written movie's media starts at `shift` like a clip trimmed from a longer take.
+    private func retimed(_ sample: CMSampleBuffer, by shift: CMTime) throws -> CMSampleBuffer {
+        var count = 0
+        CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count)
+        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
+        CMSampleBufferGetSampleTimingInfoArray(
+            sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count
+        )
+        for index in timing.indices {
+            timing[index].presentationTimeStamp = CMTimeAdd(timing[index].presentationTimeStamp, shift)
+            if timing[index].decodeTimeStamp.isValid {
+                timing[index].decodeTimeStamp = CMTimeAdd(timing[index].decodeTimeStamp, shift)
+            }
+        }
+        var copy: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopyWithNewTiming(
+            allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: count, sampleTimingArray: &timing,
+            sampleBufferOut: &copy
+        )
+        return try #require(status == noErr ? copy : nil)
     }
 
     // MARK: Inspection
@@ -207,6 +286,12 @@ struct SceneDeliveryCleanTests {
             try await items += asset.loadMetadata(for: format)
         }
         var text: [String] = []
+        for track in try await asset.load(.tracks) {
+            items += try await track.load(.metadata)
+            for format in try await track.load(.availableMetadataFormats) {
+                try await items += track.loadMetadata(for: format)
+            }
+        }
         for item in items {
             try await text.append(item.load(.stringValue) ?? "")
             text.append(String(describing: item.key ?? "" as NSString))

@@ -74,7 +74,11 @@ struct SceneEditResolutionTests {
         let copies = try list.nodes(forXPath: "//media-rep/@src").compactMap(\.stringValue)
         #expect(copies.count == 1)
         let copy = frozen.appendingPathComponent(copies[0].removingPercentEncoding ?? "")
-        #expect(FileManager.default.fileExists(atPath: copy.path))
+        // The chosen take has 9 frames and the replacement 4, so the copy's length says which one was delivered.
+        let delivered = AVURLAsset(url: copy)
+        let video = try #require(try await delivered.loadTracks(withMediaType: .video).first)
+        #expect(try await video.load(.timeRange).duration == TakeReviewTiming.shotTime(9))
+        #expect(try list.nodes(forXPath: "//asset/@duration").first?.stringValue == "3/8s")
         #expect(try list.nodes(forXPath: "//asset-clip/@duration").map(\.stringValue) == ["7/24s", "1/24s"])
         #expect(cut.placements.allSatisfy { $0.url == chosen.output })
         #expect(try Data(contentsOf: chosen.output) == bytes)

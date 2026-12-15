@@ -35,7 +35,8 @@ enum SceneEditList {
             let timing = ["name": p.name, "offset": time(p.offset), "duration": time(p.duration)]
             guard let source = p.source, p.issue == nil else {
                 var gap = timing
-                gap["name"] = "\(p.name) — \(p.issue ?? "Missing output")"
+                // The issue text names the take and its output file; a delivered file must not carry those.
+                gap["name"] = "\(p.name) — missing media"
                 element("gap", gap, parent: spine)
                 continue
             }
