@@ -103,4 +103,53 @@ struct ShotsEntityMoveTests {
             scale: chairStart.scale
         ))])
     }
+
+    /// Every command a move writes is about one of `ids`: moving the Man must not walk the Woman's track.
+    private func subjects(_ commands: [ShotsCommand]) -> [EntityID] {
+        commands.compactMap { command in
+            switch command {
+            case let .setPlacement(id, _): id
+            case let .updateActorMark(_, id, _): id
+            default: nil
+            }
+        }
+    }
+
+    @Test
+    func anActorWithMarksIsLeftAloneWhenAnotherActorShiftsOrTurns() throws {
+        let scene = try scene()
+        let woman: EntityID = "ent_000000000002"
+        #expect(try #require(scene.blocking[0].tracks.first { $0.entityID == woman }).marks.isEmpty == false)
+
+        let shifted = ShotsEntityMove.commands(for: [man], by: Vec3(1, 0, 0), in: scene, currentShot: scene.shots[0])
+        let turned = ShotsEntityMove.commands(
+            for: [man], by: .zero, turning: (pivot: Vec3(1, 0, 2), angle: .pi / 2),
+            in: scene, currentShot: scene.shots[0]
+        )
+
+        #expect(shifted.count == 3)
+        #expect(turned.count == 3)
+        #expect(Set(subjects(shifted)) == [man])
+        #expect(Set(subjects(turned)) == [man])
+    }
+
+    @Test
+    func severalEntitiesWritePlacementThenMarksForEachIdInInputOrder() throws {
+        let scene = try scene()
+        let woman: EntityID = "ent_000000000002"
+        let womanMarks = try #require(scene.blocking[0].tracks.first { $0.entityID == woman }).marks.count
+
+        for ids in [[man, woman], [woman, man]] {
+            let commands = ShotsEntityMove.commands(for: ids, by: Vec3(1, 0, 0), in: scene, currentShot: scene.shots[0])
+            let expected = ids.flatMap { id in Array(repeating: id, count: 1 + (id == man ? 2 : womanMarks)) }
+            #expect(subjects(commands) == expected)
+            for id in ids {
+                let first = try #require(commands.first { subjects([$0]) == [id] })
+                guard case .setPlacement = first else {
+                    Issue.record("the first command for \(id) is not its placement")
+                    continue
+                }
+            }
+        }
+    }
 }

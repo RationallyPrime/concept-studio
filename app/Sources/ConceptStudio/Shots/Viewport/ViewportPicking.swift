@@ -445,11 +445,7 @@ extension ViewportPicking {
         else {
             return (worldPosition, worldPan)
         }
-        let dx = worldPosition.x - mount.position.x
-        let dz = worldPosition.z - mount.position.z
-        let c = cos(mount.heading)
-        let s = sin(mount.heading)
-        let localPos = Vec3(dx * c - dz * s, worldPosition.y - mount.position.y, dx * s + dz * c)
+        let localPos = MountFrame(position: mount.position, heading: mount.heading).local(worldPosition)
         return (localPos, worldPan - mount.heading)
     }
 
