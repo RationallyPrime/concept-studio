@@ -36,7 +36,6 @@ class WatchdogConfigRequest(BaseModel):
     renew_output_hold: bool = False
     pod_id: str | None = None
     runpod_api_key: str | None = Field(default=None, repr=False)
-    runpod_stop_url: str | None = None
     reset_idle: bool = False
 
     @field_validator("budget_usd", "run_stop_at_usd", mode="before")

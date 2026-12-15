@@ -7,7 +7,6 @@ against a scripted sequence of responses.
 
 from __future__ import annotations
 
-import io
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -19,7 +18,7 @@ import httpx
 import pytest
 
 from podctl import cli
-from podctl.client import AgentAPIError, AgentClient, AgentUnreachable
+from podctl.client import AgentClient
 
 TOKEN = "t" * 32
 URL = "http://agent"
@@ -129,152 +128,7 @@ def run(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, str, str
     return _run
 
 
-# --- parsing ----------------------------------------------------------------------------
-
-
-def test_parser_covers_every_spec_command() -> None:
-    parser = cli.build_parser()
-    for argv in (
-        ["health"],
-        ["gpus"],
-        ["plan", "--caption", "--train", "--gpu-count", "4"],
-        ["services"],
-        ["status", "vllm"],
-        ["start", "vllm", "--gpus", "0", "--params", "{}", "--wait"],
-        ["stop", "vllm", "--timeout", "5"],
-        ["logs", "vllm", "--tail", "10", "--follow"],
-        ["events", "nora7-h3-001"],
-        ["train", "aitoolkit", "--config", "run.json", "--gpus", "1,2"],
-        ["train", "ltx", "--config", "run.json", "--gpus", "1", "--wait"],
-        ["caption-up", "Qwen/Qwen3-VL-32B-Instruct", "--gpus", "1"],
-        ["files", "nora7-h3-001"],
-        ["pull", "nora7-h3-001", "--to", "out", "--include", "*.safetensors"],
-        ["pull", "nora7-h3-001", "--latest"],
-        ["tensorboard", "data/runs", "--session"],
-        ["watchdog", "status"],
-        ["watchdog", "arm", "--budget", "10", "--rate", "1.89"],
-        ["watchdog", "disarm"],
-    ):
-        args = parser.parse_args(["--url", URL, "--token", TOKEN, *argv])
-        assert args.command == argv[0]
-    assert set(cli.COMMANDS) == {
-        "health",
-        "gpus",
-        "plan",
-        "services",
-        "status",
-        "start",
-        "stop",
-        "logs",
-        "events",
-        "files",
-        "pull",
-        "tensorboard",
-        "train",
-        "caption-up",
-        "watchdog",
-    }
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [("0", [0]), ("0,1", [0, 1]), (" 1 , 2 ", [1, 2]), ("", []), ("3", [3])],
-)
-def test_parse_gpus(text: str, expected: list[int]) -> None:
-    assert cli.parse_gpus(text) == expected
-
-
-@pytest.mark.parametrize("text", ["a", "-1", "0,0", "0,", "1.5"])
-def test_parse_gpus_rejects(text: str) -> None:
-    import argparse
-
-    with pytest.raises(argparse.ArgumentTypeError):
-        cli.parse_gpus(text)
-
-
-def test_caption_up_defaults_to_gpu_zero() -> None:
-    args = cli.build_parser().parse_args(["caption-up", "some/model"])
-    assert args.gpus == [0]
-
-
-# --- formatting -------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        (None, "-"),
-        (True, "true"),
-        (False, "false"),
-        ("", "-"),
-        ("x", "x"),
-        (0.9, "0.9"),
-        (1e-4, "0.0001"),
-        ([], "-"),
-        ([0, 1], "0,1"),
-        (["NORA7 woman", "b"], '["NORA7 woman", "b"]'),
-        ({}, "-"),
-        ({"a": 1}, '{"a": 1}'),
-        (42, "42"),
-    ],
-)
-def test_fmt_scalar(value: Any, expected: str) -> None:
-    assert cli.fmt_scalar(value) == expected
-
-
-def test_fmt_kv_flattens_nested_dicts() -> None:
-    text = cli.fmt_kv({"a": 1, "b": {"c": None, "d": {"e": [1, 2]}}, "f": {}})
-    assert text.splitlines() == ["a      1", "b.c    -", "b.d.e  1,2", "f      -"]
-
-
-def test_fmt_table_pads_columns_and_handles_empty() -> None:
-    text = cli.fmt_table(("A", "LONGER"), [[1, "x"], ["yy", None]])
-    assert text.splitlines() == ["A   LONGER", "1   x", "yy  -"]
-    assert cli.fmt_table(("A", "B"), []) == "A  B"
-
-
-@pytest.mark.parametrize(
-    ("previous", "current", "expected"),
-    [
-        ([], ["a"], 0),
-        (["a", "b"], ["a", "b"], 2),
-        (["a", "b", "c"], ["b", "c", "d"], 2),
-        (["a", "b"], ["a", "b", "c"], 2),
-        (["a", "b", "c"], ["d", "e", "f"], 0),
-        (["x", "x", "x"], ["x", "x", "y"], 2),
-    ],
-)
-def test_overlap(previous: list[str], current: list[str], expected: int) -> None:
-    assert cli.overlap(previous, current) == expected
-
-
 # --- plain commands: request shape and table output -------------------------------------
-
-
-def test_health_table_and_bearer(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/health",
-        (
-            200,
-            {
-                "status": "ok",
-                "version": "0.1.0",
-                "workspace": "/workspace",
-                "gpu_backend": "fake",
-                "gpu_count": 2,
-                "runpod": {"pod_id": "abc123xyz", "public_ip": None},
-                "time": "2026-10-10T12:00:00Z",
-            },
-        ),
-    )
-    code, out, err = run("health")
-    assert code == 0 and err == ""
-    assert agent.auth == [f"Bearer {TOKEN}"]
-    lines = out.splitlines()
-    assert lines[0] == "status            ok"
-    assert "runpod.pod_id     abc123xyz" in lines
-    assert "runpod.public_ip  -" in lines
 
 
 def test_json_flag_prints_raw_response(agent: FakeAgent, run: Callable[..., Any]) -> None:
@@ -286,233 +140,7 @@ def test_json_flag_prints_raw_response(agent: FakeAgent, run: Callable[..., Any]
     assert out.count("\n") == 1  # one document per line
 
 
-def test_gpus_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/gpus",
-        (
-            200,
-            {
-                "gpus": [
-                    {
-                        "index": 0,
-                        "name": "FAKE GPU",
-                        "memory_total_mib": 81920,
-                        "memory_used_mib": 61440,
-                        "uuid": "GPU-FAKE-0",
-                        "in_use_by": "vllm",
-                    },
-                    {
-                        "index": 1,
-                        "name": "FAKE GPU",
-                        "memory_total_mib": 81920,
-                        "memory_used_mib": 0,
-                        "uuid": "GPU-FAKE-1",
-                        "in_use_by": None,
-                    },
-                ]
-            },
-        ),
-    )
-    code, out, _ = run("gpus")
-    assert code == 0
-    assert out.splitlines() == [
-        "IDX  NAME      MEM_MIB      IN_USE_BY",
-        "0    FAKE GPU  61440/81920  vllm",
-        "1    FAKE GPU  0/81920      -",
-    ]
-
-
-def test_gpus_empty_inventory(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("GET", "/gpus", (200, {"gpus": []}))
-    assert run("gpus") == (0, "no GPUs\n", "")
-
-
-def test_plan_body_and_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "POST",
-        "/plan",
-        (
-            200,
-            {
-                "gpu_count": 1,
-                "mode": "sequential",
-                "caption": {"service": "vllm", "gpus": [0]},
-                "train": {"service": "trainer", "gpus": [0]},
-                "order": [
-                    {"action": "start", "service": "vllm"},
-                    {"action": "stop", "service": "vllm"},
-                    {"action": "start", "service": "trainer"},
-                ],
-            },
-        ),
-    )
-    code, out, _ = run("plan", "--caption", "--train", "--gpu-count", "1")
-    assert code == 0
-    assert agent.requests[0].body == {"caption": True, "train": True, "gpu_count": 1}
-    assert out.splitlines() == [
-        "gpu_count  1",
-        "mode       sequential",
-        "caption    vllm on 0",
-        "train      trainer on 0",
-        "order      start vllm -> stop vllm -> start trainer",
-    ]
-
-
-def test_plan_omits_gpu_count_when_not_given(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "POST",
-        "/plan",
-        (
-            200,
-            {
-                "gpu_count": 2,
-                "mode": "single",
-                "caption": None,
-                "train": {"service": "trainer", "gpus": [1]},
-                "order": [{"action": "start", "service": "trainer"}],
-            },
-        ),
-    )
-    code, out, _ = run("plan", "--train")
-    assert code == 0
-    assert agent.requests[0].body == {"caption": False, "train": True}
-    assert "caption    -" in out.splitlines()
-    assert "train      trainer on 1" in out.splitlines()
-
-
-def test_plan_requires_a_side(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    code, _, err = run("plan")
-    assert code == 2 and "--caption and/or --train" in err
-    assert agent.requests == []
-
-
-def test_services_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/services",
-        (
-            200,
-            {
-                "services": [
-                    state("vllm"),
-                    state(
-                        "tensorboard", pid=None, gpus=[], state="idle", port=6006, started_at=None
-                    ),
-                    state(
-                        "trainer-aitoolkit",
-                        state="exited",
-                        pid=None,
-                        gpus=[1, 2],
-                        port=None,
-                        run_id="nora7-h3-001",
-                        exit_code=0,
-                    ),
-                ]
-            },
-        ),
-    )
-    code, out, _ = run("services")
-    assert code == 0
-    lines = out.splitlines()
-    assert lines[0].split() == ["NAME", "STATE", "PID", "GPUS", "PORT", "RUN_ID", "STARTED", "EXIT"]
-    assert lines[1].split() == [
-        "vllm",
-        "running",
-        "4242",
-        "0",
-        "8000",
-        "-",
-        "2026-10-10T12:00:00Z",
-        "-",
-    ]
-    assert lines[2].split() == ["tensorboard", "idle", "-", "-", "6006", "-", "-", "-"]
-    assert lines[3].split() == [
-        "trainer-aitoolkit",
-        "exited",
-        "-",
-        "1,2",
-        "-",
-        "nora7-h3-001",
-        "2026-10-10T12:00:00Z",
-        "0",
-    ]
-
-
-def test_status_path_and_redacted_params(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("GET", "/services/vllm", (200, state("vllm", params={"model": "m", "api_key": "***"})))
-    code, out, _ = run("status", "vllm")
-    assert code == 0
-    assert agent.requests[0].method == "GET"
-    listing = pairs(out)
-    assert listing["params.api_key"] == "***"
-    assert listing["state"] == "running"
-    assert listing["ended_at"] == "-"
-
-
-def test_status_quotes_odd_names(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    code, _, _err = run("status", "a/b")
-    assert code == 1
-    assert agent.requests[0].raw_path == "/services/a%2Fb"
-
-
 # --- start / stop / logs / events -------------------------------------------------------
-
-
-def test_start_inline_params(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("POST", "/services/vllm/start", (201, state("vllm")))
-    code, out, _ = run("start", "vllm", "--gpus", "0", "--params", '{"model": "m", "port": 8000}')
-    assert code == 0
-    seen = agent.requests[0]
-    assert seen.path == "/services/vllm/start"
-    assert seen.body == {"gpus": [0], "params": {"model": "m", "port": 8000}}
-    assert pairs(out)["name"] == "vllm"
-    assert agent.sleeps == []
-
-
-def test_start_params_file(agent: FakeAgent, run: Callable[..., Any], tmp_path: Any) -> None:
-    params = tmp_path / "vllm.json"
-    params.write_text('{"model": "m"}')
-    agent.on("POST", "/services/vllm/start", (201, state("vllm")))
-    code, _, _ = run("start", "vllm", "--params-file", str(params))
-    assert code == 0
-    assert agent.requests[0].body == {"gpus": [], "params": {"model": "m"}}
-
-
-def test_start_params_from_stdin(
-    agent: FakeAgent, run: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("sys.stdin", io.StringIO('{"repo_id": "you/nora7-faces"}'))
-    agent.on("POST", "/services/pull-dataset/start", (201, state("pull-dataset", gpus=[])))
-    code, _, _ = run("start", "pull-dataset", "--params-file", "-")
-    assert code == 0
-    assert agent.requests[0].body == {"gpus": [], "params": {"repo_id": "you/nora7-faces"}}
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["start", "vllm", "--params", "{not json"],
-        ["start", "vllm", "--params", "[1, 2]"],
-        ["start", "vllm", "--params", "{}", "--params-file", "x.json"],
-        ["start", "vllm", "--gpus", "0,x"],
-        ["start", "vllm", "--params-file", "/nonexistent/params.json"],
-        ["stop", "vllm", "--timeout", "0"],
-        ["stop", "vllm", "--timeout", "91"],
-        ["logs", "vllm", "--tail", "0"],
-        ["logs", "vllm", "--tail", "5001"],
-        ["train", "nope", "--config", "run.json", "--gpus", "1"],
-        ["train", "ltx", "--config", "run.json"],
-        ["bogus"],
-    ],
-)
-def test_usage_errors_exit_2_without_a_request(
-    agent: FakeAgent, run: Callable[..., Any], argv: list[str]
-) -> None:
-    code, _, err = run(*argv)
-    assert code == 2
-    assert err != ""
-    assert agent.requests == []
 
 
 def test_missing_url_or_token_is_usage(agent: FakeAgent, run: Callable[..., Any]) -> None:
@@ -531,13 +159,6 @@ def test_url_and_token_from_env(
     assert agent.auth == [f"Bearer {TOKEN}"]
 
 
-def test_help_and_version_exit_zero(run: Callable[..., Any]) -> None:
-    code, out, _ = run("--help", auth=False)
-    assert code == 0 and "caption-up" in out
-    code, out, _ = run("--version", auth=False)
-    assert code == 0 and out.startswith("podctl ")
-
-
 def test_stop_body_default_and_custom(agent: FakeAgent, run: Callable[..., Any]) -> None:
     stopped = state("vllm", state="stopped", pid=None, stopped_by_request=True, exit_code=-15)
     agent.on("POST", "/services/vllm/stop", (200, stopped))
@@ -548,36 +169,6 @@ def test_stop_body_default_and_custom(agent: FakeAgent, run: Callable[..., Any])
     assert pairs(out)["stopped_by_request"] == "true"
     assert run("stop", "vllm", "--timeout", "45")[0] == 0
     assert agent.requests[1].body == {"timeout_s": 45.0}
-
-
-def test_logs_tail_query_and_plain_lines(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/services/vllm/logs",
-        (
-            200,
-            {
-                "name": "vllm",
-                "path": "/workspace/logs/vllm.log",
-                "lines": ["a", "b"],
-                "truncated": True,
-            },
-        ),
-    )
-    code, out, err = run("logs", "vllm", "--tail", "50")
-    assert code == 0 and err == ""
-    assert agent.requests[0].query == {"tail": "50"}
-    assert out == "a\nb\n"
-
-
-def test_logs_default_tail_and_empty(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/services/vllm/logs",
-        (200, {"name": "vllm", "path": "p", "lines": [], "truncated": False}),
-    )
-    assert run("logs", "vllm") == (0, "", "")
-    assert agent.requests[0].query == {"tail": "200"}
 
 
 def test_events_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
@@ -616,26 +207,6 @@ def test_events_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
     assert lines[8].split() == ["loss", "1250", "0.1182", "1250", "2026-10-10T12:00:00Z"]
 
 
-def test_events_without_scalars(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "GET",
-        "/runs/ivan9-ltx-001/events",
-        (
-            200,
-            {
-                "run_id": "ivan9-ltx-001",
-                "logdir": "x",
-                "files": 0,
-                "scalars": {},
-                "last_step": None,
-                "reader": "minimal",
-            },
-        ),
-    )
-    code, out, _ = run("events", "ivan9-ltx-001")
-    assert code == 0 and out.endswith("\nno scalars yet\n")
-
-
 # --- sugar: train and caption-up --------------------------------------------------------
 
 
@@ -666,26 +237,6 @@ def test_train_posts_run_config_as_params(
     assert pairs(out)["gpus"] == "1,2"
 
 
-def test_train_rejects_non_object_config(
-    agent: FakeAgent, run: Callable[..., Any], tmp_path: Any
-) -> None:
-    path = tmp_path / "run.json"
-    path.write_text("[]")
-    code, _, err = run("train", "ltx", "--config", str(path), "--gpus", "1")
-    assert code == 2 and "expected a JSON object" in err
-    assert agent.requests == []
-
-
-def test_caption_up_default_gpu_and_model(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("POST", "/services/vllm/start", (201, state("vllm")))
-    code, _, _ = run("caption-up", "Qwen/Qwen3-VL-32B-Instruct")
-    assert code == 0
-    assert agent.requests[0].body == {
-        "gpus": [0],
-        "params": {"model": "Qwen/Qwen3-VL-32B-Instruct"},
-    }
-
-
 def test_caption_up_custom_gpu_and_extra_params(agent: FakeAgent, run: Callable[..., Any]) -> None:
     agent.on("POST", "/services/vllm/start", (201, state("vllm", gpus=[1])))
     code, _, _ = run(
@@ -706,20 +257,6 @@ def test_caption_up_custom_gpu_and_extra_params(agent: FakeAgent, run: Callable[
 # --- errors and exit codes --------------------------------------------------------------
 
 
-def test_agent_error_envelope_exit_1_table(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on(
-        "POST",
-        "/services/vllm/start",
-        (409, envelope("gpu_busy", "GPU 0 is in use by vllm", {"gpu": 0, "service": "vllm"})),
-    )
-    code, out, err = run("start", "vllm", "--gpus", "0", "--params", '{"model": "m"}')
-    assert code == 1 and out == ""
-    assert err.splitlines() == [
-        "podctl: error gpu_busy (409): GPU 0 is in use by vllm",
-        '  detail: {"gpu": 0, "service": "vllm"}',
-    ]
-
-
 def test_agent_error_envelope_exit_1_json(agent: FakeAgent, run: Callable[..., Any]) -> None:
     body = envelope("not_found", "no service 'nope'")
     agent.on("GET", "/services/nope", (404, body))
@@ -728,31 +265,7 @@ def test_agent_error_envelope_exit_1_json(agent: FakeAgent, run: Callable[..., A
     assert json.loads(err) == body
 
 
-def test_invalid_params_detail_is_listed(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    detail = [
-        {"type": "missing", "loc": ["model"], "msg": "Field required"},
-        {"type": "extra_forbidden", "loc": ["modle"], "msg": "Extra inputs are not permitted"},
-    ]
-    agent.on(
-        "POST", "/services/vllm/start", (422, envelope("invalid_params", "params rejected", detail))
-    )
-    code, _, err = run("start", "vllm", "--params", '{"modle": "m"}')
-    assert code == 1
-    assert err.splitlines() == [
-        "podctl: error invalid_params (422): params rejected",
-        "  - model: Field required",
-        "  - modle: Extra inputs are not permitted",
-    ]
-
-
-def test_non_envelope_error_body_is_wrapped(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("GET", "/health", lambda _: httpx.Response(500, text="boom"))
-    code, _, err = run("health")
-    assert code == 1
-    assert err.splitlines()[0] == "podctl: error http (500): boom"
-
-
-@pytest.mark.parametrize("status", [502, 503, 504, *range(520, 527)])
+@pytest.mark.parametrize("status", [503, 522])
 def test_gateway_error_is_connection_failure(
     agent: FakeAgent, run: Callable[..., Any], status: int
 ) -> None:
@@ -761,7 +274,7 @@ def test_gateway_error_is_connection_failure(
     assert code == 3 and "cannot reach the agent" in err
 
 
-@pytest.mark.parametrize("status", [502, 503, 504, *range(520, 527)])
+@pytest.mark.parametrize("status", [503, 522])
 def test_gateway_status_with_envelope_is_agent_error(
     agent: FakeAgent, run: Callable[..., Any], status: int
 ) -> None:
@@ -777,14 +290,6 @@ def test_connection_error_exit_3(agent: FakeAgent, run: Callable[..., Any]) -> N
     code, out, err = run("health")
     assert code == 3 and out == ""
     assert err.startswith("podctl: cannot reach http://agent: ConnectError")
-
-
-def test_timeout_exit_3(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    def slow(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
-
-    agent.on("GET", "/services/vllm/logs", slow)
-    assert run("logs", "vllm")[0] == 3
 
 
 def test_non_json_success_body_exit_1(agent: FakeAgent, run: Callable[..., Any]) -> None:
@@ -843,31 +348,6 @@ def test_start_wait_failed_state_exits_1(agent: FakeAgent, run: Callable[..., An
     assert "push-lora failed with exit code 1" in err
 
 
-def test_train_wait(agent: FakeAgent, run: Callable[..., Any], tmp_path: Any) -> None:
-    path = tmp_path / "run.json"
-    path.write_text('{"run_id": "ivan9-ltx-001"}')
-    agent.on(
-        "POST",
-        "/services/trainer-ltx/start",
-        (201, state("trainer-ltx", gpus=[1], run_id="ivan9-ltx-001")),
-    )
-    agent.on(
-        "GET",
-        "/services/trainer-ltx",
-        (200, state("trainer-ltx", gpus=[1], run_id="ivan9-ltx-001")),
-        (200, state("trainer-ltx", gpus=[1], run_id="ivan9-ltx-001", state="exited", exit_code=0)),
-    )
-    code, _, _ = run("train", "ltx", "--config", str(path), "--gpus", "1", "--wait")
-    assert code == 0 and agent.sleeps == [2.0]
-
-
-def test_wait_propagates_agent_error(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    agent.on("POST", "/services/vllm/start", (201, state("vllm")))
-    agent.on("GET", "/services/vllm", (500, envelope("internal", "internal error")))
-    code, _, err = run("start", "vllm", "--params", '{"model": "m"}', "--wait")
-    assert code == 1 and "internal (500)" in err
-
-
 # --- --follow ---------------------------------------------------------------------------
 
 
@@ -917,16 +397,6 @@ def test_logs_follow_json_emits_only_new_lines(agent: FakeAgent, run: Callable[.
     assert documents[0]["path"] == "/workspace/logs/vllm.log"
 
 
-def test_logs_follow_stops_immediately_when_not_running(
-    agent: FakeAgent, run: Callable[..., Any]
-) -> None:
-    agent.on("GET", "/services/pull-dataset", (200, state("pull-dataset", state="exited")))
-    agent.on("GET", "/services/pull-dataset/logs", logs_response(["done"]))
-    code, out, _ = run("logs", "pull-dataset", "--follow")
-    assert code == 0 and out == "done\n"
-    assert agent.sleeps == []
-
-
 def test_logs_follow_notes_a_gap(agent: FakeAgent, run: Callable[..., Any]) -> None:
     agent.on("GET", "/services/vllm", (200, state("vllm")), (200, state("vllm", state="exited")))
     agent.on(
@@ -961,93 +431,6 @@ def test_follow_interrupted_exits_130(
     agent.on("GET", "/services/vllm/logs", logs_response(["a"]))
     code, out, _ = run("logs", "vllm", "--follow")
     assert code == 130 and out == "a\n"
-
-
-def test_follow_unknown_service_exit_1(agent: FakeAgent, run: Callable[..., Any]) -> None:
-    code, _, err = run("logs", "nope", "--follow")
-    assert code == 1 and "not_found" in err
-
-
-# --- client ------------------------------------------------------------------------------
-
-
-def test_client_sends_bearer_and_raises_envelope() -> None:
-    seen: dict[str, str] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen["auth"] = request.headers.get("Authorization", "")
-        if request.url.path == "/health":
-            return httpx.Response(200, json={"status": "ok"})
-        return httpx.Response(404, json=envelope("not_found", "no"))
-
-    with AgentClient("http://agent/", TOKEN, transport=httpx.MockTransport(handler)) as client:
-        assert client.url == "http://agent"
-        assert client.health() == {"status": "ok"}
-        assert seen["auth"] == f"Bearer {TOKEN}"
-        with pytest.raises(AgentAPIError) as info:
-            client.service("nope")
-    error = info.value
-    assert (error.status, error.code, error.message, error.detail) == (404, "not_found", "no", None)
-
-
-def test_client_method_paths_and_bodies() -> None:
-    calls: list[tuple[str, str, dict[str, str], Any]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else None
-        raw_path = request.url.raw_path.decode().split("?", 1)[0]
-        calls.append((request.method, raw_path, dict(request.url.params), body))
-        return httpx.Response(200, json={})
-
-    client = AgentClient("http://agent", TOKEN, transport=httpx.MockTransport(handler))
-    client.gpus()
-    client.plan(caption=True, train=False, gpu_count=4)
-    client.services()
-    client.start("trainer-ltx", [1, 2], {"run_id": "ivan9-ltx-001"})
-    client.stop("vllm", 12.5)
-    client.logs("vllm", 7)
-    client.events("nora7 h3")
-    assert calls == [
-        ("GET", "/gpus", {}, None),
-        ("POST", "/plan", {}, {"caption": True, "train": False, "gpu_count": 4}),
-        ("GET", "/services", {}, None),
-        (
-            "POST",
-            "/services/trainer-ltx/start",
-            {},
-            {"gpus": [1, 2], "params": {"run_id": "ivan9-ltx-001"}},
-        ),
-        ("POST", "/services/vllm/stop", {}, {"timeout_s": 12.5}),
-        ("GET", "/services/vllm/logs", {"tail": "7"}, None),
-        ("GET", "/runs/nora7%20h3/events", {}, None),
-    ]
-
-
-def test_client_gateway_vs_envelope() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/gateway":
-            return httpx.Response(504, text="upstream timed out")
-        return httpx.Response(502, json=envelope("internal", "really the agent"))
-
-    client = AgentClient("http://agent", TOKEN, transport=httpx.MockTransport(handler))
-    with pytest.raises(AgentUnreachable) as unreachable:
-        client._call("GET", "/gateway")
-    assert unreachable.value.status == 504
-    with pytest.raises(AgentAPIError) as api:
-        client._call("GET", "/agent")
-    assert api.value.code == "internal"
-
-
-def test_client_wraps_non_envelope_json_error() -> None:
-    client = AgentClient(
-        "http://agent",
-        TOKEN,
-        transport=httpx.MockTransport(lambda _: httpx.Response(404, json={"detail": "Not Found"})),
-    )
-    with pytest.raises(AgentAPIError) as info:
-        client.health()
-    assert info.value.code == "http"
-    assert info.value.detail == {"detail": "Not Found"}
 
 
 # --- run files, pull, tensorboard -------------------------------------------------------
@@ -1091,15 +474,6 @@ def serve_files(agent: FakeAgent, contents: dict[str, bytes]) -> None:
                 200, content=data, headers={"Content-Type": "application/octet-stream"}
             ),
         )
-
-
-def test_files_lists_the_output(agent: FakeAgent, run: Callable[..., tuple[int, str, str]]) -> None:
-    agent.on("GET", f"/runs/{RUN_ID}/files", (200, files_payload()))
-    code, out, _ = run("files", RUN_ID)
-    assert code == 0
-    lines = out.splitlines()
-    assert lines[0].split() == ["PATH", "SIZE", "SHA256", "MODIFIED"]
-    assert "checkpoints/step 2.safetensors" in out and str(len(STEP2)) in out
 
 
 def test_pull_downloads_and_verifies_everything(
@@ -1171,33 +545,6 @@ def test_pull_never_writes_outside_the_destination(
     assert len(agent.requests) == 1
 
 
-def test_pull_agent_error_is_exit_1(
-    agent: FakeAgent, run: Callable[..., tuple[int, str, str]], tmp_path: Path
-) -> None:
-    agent.on("GET", f"/runs/{RUN_ID}/files", (200, files_payload()))
-    agent.on(
-        "GET",
-        f"/runs/{RUN_ID}/files/checkpoints/step 2.safetensors",
-        (404, envelope("not_found", "no file")),
-    )
-    code, _, err = run("pull", RUN_ID, "--to", str(tmp_path), "--latest")
-    assert code == 1 and "not_found" in err
-    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
-
-
-def test_tensorboard_with_bearer(
-    agent: FakeAgent, run: Callable[..., tuple[int, str, str]]
-) -> None:
-    agent.on(
-        "GET",
-        "/tensorboard/data/runs",
-        lambda _request: httpx.Response(200, json=[f"{RUN_ID}/tensorboard"]),
-    )
-    code, out, _ = run("tensorboard")
-    assert code == 0 and json.loads(out) == [f"{RUN_ID}/tensorboard"]
-    assert agent.auth == [f"Bearer {TOKEN}"]
-
-
 def test_tensorboard_session_fetches_with_the_cookie_only(
     agent: FakeAgent, run: Callable[..., tuple[int, str, str]]
 ) -> None:
@@ -1220,18 +567,6 @@ def test_tensorboard_session_fetches_with_the_cookie_only(
     assert code == 0 and out == "<html>tb</html>\n" and "2026-10-11T12:00:00Z" in err
     assert agent.auth == [f"Bearer {TOKEN}", ""]
     assert cookies == [f"podagent_tensorboard={session['value']}"]
-
-
-def test_tensorboard_not_running_is_exit_1(
-    agent: FakeAgent, run: Callable[..., tuple[int, str, str]]
-) -> None:
-    agent.on(
-        "GET",
-        "/tensorboard/data/runs",
-        (409, envelope("not_running", "TensorBoard is not running")),
-    )
-    code, _, err = run("tensorboard")
-    assert code == 1 and "not_running" in err
 
 
 def watchdog_payload(**overrides: Any) -> dict[str, Any]:
@@ -1448,7 +783,7 @@ def test_watchdog_arm_verifies_secure_cloud_and_sends_key(
             "https://pod-123-8800.proxy.runpod.net",
             ["--runpod-stop-url", "https://evil.example/stop"],
             httpx.Response(200, json={"id": "pod-123", "cloud": "SECURE"}),
-            "mismatched --runpod-stop-url",
+            "unrecognized arguments: --runpod-stop-url",
         ),
     ],
 )

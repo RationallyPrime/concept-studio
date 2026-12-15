@@ -8,10 +8,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from conftest import AUTH
+from fakes import FakeBackend
+from fastapi.testclient import TestClient
+from watchdog_fixtures import arm_payload, make_harness
 
 from podagent.catalog import CATALOG
 from podagent.errors import AgentError
-from podagent.gpus import FakeBackend
 from podagent.settings import Paths, Settings
 from podagent.supervisor import Supervisor
 
@@ -116,7 +119,7 @@ def test_each_image_advertises_exactly_its_installed_services(
             put(Path(image.venv_bin("vllm", name)), executable=True)
         expected.add("vllm")
     before = set(sys.modules)
-    sup = Supervisor(replace(settings, fake_gpus=None), FakeBackend(2))
+    sup = Supervisor(settings, FakeBackend(2))
     try:
         assert {state.name for state in sup.states() if state.available} == expected
         assert {name for name in CATALOG if sup.state(name).available} == expected
@@ -244,7 +247,7 @@ def test_unavailable_refusal_precedes_validation_preparation_and_mutation(
     image: Paths, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prepared = []
-    sup = Supervisor(replace(settings, fake_gpus=None), FakeBackend(2))
+    sup = Supervisor(settings, FakeBackend(2))
     sentinel = put(image.uploads / "fixture/input.png")
     try:
         for name, spec in CATALOG.items():
@@ -257,15 +260,6 @@ def test_unavailable_refusal_precedes_validation_preparation_and_mutation(
         assert not prepared
         assert sentinel.is_file()
         assert not list(image.runs.glob("*"))
-    finally:
-        sup.shutdown()
-
-
-def test_fake_mode_still_exposes_all_simulated_services(settings: Settings) -> None:
-    sup = Supervisor(settings, FakeBackend(2))
-    try:
-        assert all(state.available for state in sup.states())
-        assert len(sup.states()) == len(CATALOG) == 15
     finally:
         sup.shutdown()
 
@@ -283,7 +277,7 @@ def test_production_services_report_installed_components(image: Paths, settings:
     ):
         put(image.prefix / path)
     (image.prefix / "render/versions.json").write_text('{"ComfyUI":"fixture-revision"}')
-    sup = Supervisor(replace(settings, fake_gpus=None), FakeBackend(1))
+    sup = Supervisor(settings, FakeBackend(1))
     states = sup.states()
     assert {cap for state in states for cap in state.capabilities} == {
         "trainer-aitoolkit",
@@ -295,3 +289,18 @@ def test_production_services_report_installed_components(image: Paths, settings:
     (image.prefix / "render/start-comfy.sh").unlink()
     assert not sup.state("comfy").available
     assert not sup.state("comfy").capabilities
+
+
+def test_render_routes_require_installed_image(settings: Settings) -> None:
+    app, _, seen, _ = make_harness(settings)
+    with TestClient(app, headers=AUTH) as client:
+        client.put(
+            "/watchdog", json=arm_payload(run_stop_at_usd=5, run_budget_id="job")
+        ).raise_for_status()
+        for response in (
+            client.get("/comfy-output", params={"filename": "out.png", "type": "output"}),
+            client.put("/take-input", headers={"X-Take-ID": "job"}, content=b"chunk"),
+        ):
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "unavailable"
+        assert not seen

@@ -9,12 +9,9 @@ output directory at `/runs/{id}/files`, so a trained LoRA can be downloaded with
 The API is specified in `../docs/POD-SPEC.md`.
 
 ```bash
-uv sync
-uv run pytest
+uv sync --locked --extra pod
+.venv/bin/python -m pytest
 ruff check . && ruff format --check . && ty check   # versions from the repository's mise.toml
-
-# run locally with two fake GPUs and no Docker
-PODAGENT_TOKEN=local-dev-token-0123 PODAGENT_FAKE_GPUS=2 PODAGENT_WORKSPACE=/tmp/ws python -m podagent
 ```
 
 Environment:
@@ -22,7 +19,7 @@ Environment:
 | variable | meaning |
 | --- | --- |
 | `PODAGENT_TOKEN` | required; bearer token for every request (>= 16 chars). No token: the agent exits 2. |
-| `PODAGENT_FAKE_GPUS` | integer >= 0: use the fake GPU inventory and fake services (no CUDA needed) |
+| `RUNPOD_POD_ID` | required for watchdog operations that use a RunPod key |
 | `PODAGENT_WORKSPACE` | volume root, default `/workspace` |
 | `PODAGENT_PREFIX` | where venvs/scripts live, default `/opt` |
 | `HF_TOKEN` | inherited by children that talk to the Hub (not by `tensorboard`) |

@@ -1,4 +1,4 @@
-"""GPU inventory backends: nvidia-smi and fake (POD-SPEC §5).
+"""GPU inventory via nvidia-smi (POD-SPEC §5).
 
 ``NvidiaSmiBackend`` shells out to nothing: it runs ``NVIDIA_SMI_ARGV`` as an argv list with a
 timeout and hands the CSV to the pure parser ``parse_nvidia_smi``. Any failure to obtain a
@@ -24,9 +24,6 @@ NVIDIA_SMI_ARGV: tuple[str, ...] = (
     "--format=csv,noheader,nounits",
 )
 NVIDIA_SMI_TIMEOUT_S = 10.0
-FAKE_GPU_NAME = "FAKE GPU"
-FAKE_GPU_MEMORY_MIB = 81920
-
 # Number of comma-separated fields one ``NVIDIA_SMI_ARGV`` line carries. nvidia-smi does not
 # quote CSV fields, so a GPU name containing a comma (MIG-style instance names, for example)
 # produces more fields than this and is rejected as malformed: not supported, by design.
@@ -49,7 +46,7 @@ class InventoryUnavailable(RuntimeError):
 
 
 class GpuBackend(Protocol):
-    kind: str  # "nvidia-smi" | "fake"
+    kind: str
 
     def list_gpus(self) -> list[GpuInfo]:
         """The inventory; raises ``InventoryUnavailable`` when it cannot be read."""
@@ -135,22 +132,3 @@ class NvidiaSmiBackend:
                     reason = f"nvidia-smi output not understood ({error})"
         log.warning("%s; GPU inventory unavailable", reason)
         raise InventoryUnavailable(reason)
-
-
-class FakeBackend:
-    kind = "fake"
-
-    def __init__(self, count: int) -> None:
-        self.count = count
-
-    def list_gpus(self) -> list[GpuInfo]:
-        return [
-            GpuInfo(
-                index=i,
-                name=FAKE_GPU_NAME,
-                memory_total_mib=FAKE_GPU_MEMORY_MIB,
-                memory_used_mib=0,
-                uuid=f"GPU-FAKE-{i}",
-            )
-            for i in range(self.count)
-        ]
