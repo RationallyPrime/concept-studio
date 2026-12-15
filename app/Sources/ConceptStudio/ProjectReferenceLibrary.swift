@@ -18,8 +18,8 @@ enum ProjectReferenceLibrary {
         }) {
             return exact
         }
-        guard asset.receipt.trigger == nil, !candidates.isEmpty,
-              let receipt = buildReceipt(for: asset), !receipt.sources.isEmpty,
+        let receipt = asset.receipt
+        guard receipt.trigger == nil, !candidates.isEmpty, !receipt.sources.isEmpty,
               receipt.sources.allSatisfy({ !$0.sha256.isEmpty }) else { return nil }
         // The former editor recorded a nil-trigger attachment at the owned build ID.
         // Compare the recorded fingerprints to recover that lineage without reading media payloads.
@@ -37,13 +37,6 @@ enum ProjectReferenceLibrary {
                     && prior.sha256 == detached.sha256
             }
         }
-    }
-
-    static func buildReceipt(for asset: ReferenceAssetRecord) -> ReferenceAssetReceipt? {
-        guard let url = ReferenceAssetCatalog.safeRelativeURL("receipt.json", base: asset.buildDirectory),
-              let bytes = try? Data(contentsOf: url)
-        else { return nil }
-        return try? JSONDecoder().decode(ReferenceAssetReceipt.self, from: bytes)
     }
 
     static func writableRoot(in project: URL) throws -> URL {
@@ -116,7 +109,7 @@ enum ProjectReferenceLibrary {
               (try? receiptURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
         else { throw StudioError.message("The source build is missing its receipt.") }
         let receiptBytes = try Data(contentsOf: receiptURL)
-        let receipt = try JSONDecoder().decode(ShotsMedia.ReferenceAssetReceipt.self, from: receiptBytes)
+        var receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: receiptBytes)
         guard receipt == source.receipt, !receipt.artifacts.isEmpty else {
             throw StudioError.message("The source receipt changed. Choose the reference again.")
         }
@@ -124,13 +117,8 @@ enum ProjectReferenceLibrary {
         if receipt.slug == slug {
             try AtomicFile.write(receiptBytes, to: destinationReceipt)
         } else {
-            // Keep every pod receipt field, including those the shared catalog does not project.
-            guard var fields = try JSONSerialization.jsonObject(with: receiptBytes) as? [String: Any] else {
-                throw StudioError.message("The source receipt is invalid.")
-            }
-            fields["slug"] = slug
-            let bytes = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
-            try AtomicFile.write(bytes, to: destinationReceipt)
+            receipt.slug = slug
+            try AtomicFile.write(JSONEncoder().encode(receipt), to: destinationReceipt)
         }
         var copiedSources: URL?
         do {
@@ -328,20 +316,20 @@ struct ReferenceSourceRestoration: Sendable {
             return
         }
 
-        let receipt = ProjectReferenceLibrary.buildReceipt(for: asset) ?? owner?.receipt
+        let receipt = asset.receipt
         var settings = conceptConfig ?? ConceptReferenceConfig(role: asset.role)
         settings.role = asset.role
         settings.referenceDescription = asset.description
         settings.descriptionAuthoredByCaptioner = !asset.description.trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
-        if let receipt {
-            settings.referenceMegapixels = receipt.referenceMegapixels
+        if let value = receipt.referenceMegapixels {
+            settings.referenceMegapixels = value
         }
 
         var unknown: [String] = []
-        if let policy = receipt?.videoFramePolicy ?? Self.legacyFramePolicy(for: asset) {
+        if let policy = receipt.videoFramePolicy ?? Self.legacyFramePolicy(for: asset) {
             settings.videoFramePolicy = policy
-        } else if receipt?.sources.contains(where: { $0.kind == .video }) == true
+        } else if receipt.sources.contains(where: { $0.kind == .video })
             || asset.artifact(for: .refpackVisual)?.entryKinds.contains(.video) == true {
             unknown.append("video frame alignment")
         }

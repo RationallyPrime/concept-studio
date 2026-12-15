@@ -103,16 +103,16 @@ enum RefPackPublishing {
         }
     }
 
-    /// Keep every pod receipt field, including those the shared catalog does not project.
+    /// Read the latest version so a second publication keeps any earlier origins.
     private static func save(_ origins: [HubArtifactOrigin], on build: ReferenceAssetRecord) throws {
         let url = build.buildDirectory.appendingPathComponent("receipt.json")
         let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        guard var fields = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
-            throw StudioError.message("The RefPack receipt is invalid.")
+        var receipt = try JSONDecoder().decode(ReferenceAssetReceipt.self, from: Data(contentsOf: url))
+        guard receipt.artifacts == build.receipt.artifacts else {
+            throw StudioError.message("The RefPack changed during publication. Check the selected build.")
         }
-        let all = (build.receipt.hubSources ?? []) + origins
-        fields["hub_sources"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(all))
-        try AtomicFile.write(JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), to: url)
+        receipt.hubSources = (receipt.hubSources ?? []) + origins
+        try AtomicFile.write(JSONEncoder().encode(receipt), to: url)
         if let modified {
             try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
         }

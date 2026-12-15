@@ -1,6 +1,7 @@
 @testable import ConceptCore
 @testable import ConceptStudio
 import Foundation
+import ShotsMedia
 import Testing
 
 struct ReferenceAssetSlugAndBudgetTests {
@@ -33,9 +34,9 @@ struct ReferenceAssetSlugAndBudgetTests {
         let image = try #require(project.images.first)
         let receipt = ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289,
+            visualTokensRefPack: 289,
             artifacts: [ReferenceAssetArtifact(
-                kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
+                kind: ReferenceAssetArtifact.Kind.refpackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],
                 tokens: 289, sizeBytes: 7, sha256: sha256(Data("refpack".utf8))
             )],

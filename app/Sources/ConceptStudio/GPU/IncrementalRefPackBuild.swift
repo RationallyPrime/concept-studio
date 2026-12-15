@@ -40,7 +40,7 @@ enum IncrementalRefPackBuild {
         let manifest = prepared.manifest
         let previous = ProjectReferenceLibrary.records(in: project).first { $0.slug == manifest.slug }
         let pinned = image.range(of: #"@sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil
-        guard pinned, let previous, let receipt = ProjectReferenceLibrary.buildReceipt(for: previous),
+        guard pinned, let receipt = previous?.receipt, let previous,
               receipt.serverlessWorkerImage == image, !receipt.vaeSourceRevision.isEmpty,
               prepared.files.count == manifest.sources.count,
               let cached = try? entries(in: receipt, read: { path in
@@ -127,8 +127,7 @@ enum IncrementalRefPackBuild {
     private static func entries(in receipt: ReferenceAssetReceipt, read: (String) throws -> Data) throws -> [Entry] {
         var byFilename: [String: Entry] = [:]
         for artifact in receipt.artifacts {
-            let audio = artifact.kind == ReferenceAssetArtifact.kindRefPackAudio
-            guard audio || artifact.kind == ReferenceAssetArtifact.kindRefPackVisual else { throw invalidEntries }
+            let audio = artifact.kind == ReferenceAssetArtifact.Kind.refpackAudio
             let sources = receipt.sources.filter { ($0.kind == .audio) == audio }
             let bytes = try read(artifact.path)
             guard bytes.count == artifact.sizeBytes, sha256(bytes) == artifact.sha256 else { throw invalidEntries }
@@ -186,14 +185,17 @@ enum IncrementalRefPackBuild {
         if audio.isEmpty { receipt.audioVAEFile = nil }
         var built: [Output] = []
         for (group, name, kind) in [
-            (visual, manifest.slug, ReferenceAssetArtifact.kindRefPackVisual),
-            (audio, manifest.slug + "-audio", ReferenceAssetArtifact.kindRefPackAudio),
+            (visual, manifest.slug, ReferenceAssetArtifact.Kind.refpackVisual),
+            (audio, manifest.slug + "-audio", ReferenceAssetArtifact.Kind.refpackAudio),
         ] where !group.isEmpty {
             let (file, artifact) = try pack(group, name: name, kind: kind)
             built.append(file)
             receipt.artifacts.append(artifact)
         }
-        receipt.visualTokensRefpack = visual.reduce(0) { $0 + $1.source.tokensRefpack }
+        // Only origins of byte-identical artifacts still describe the rebuilt pack.
+        let digests = Set(receipt.artifacts.map(\.sha256))
+        receipt.hubSources = original.hubSources?.filter { digests.contains($0.sha256) }
+        receipt.visualTokensRefPack = visual.reduce(0) { $0 + $1.source.tokensRefpack }
         receipt.audioTokens = audio.reduce(0) { $0 + $1.source.tokensRefpack }
         let tiles = visual.prefix(4).compactMap { entry -> (image: CGImage, label: String)? in
             guard let tensor = entry.tensors["vision"], let image = firstFrame(tensor) else { return nil }
@@ -212,7 +214,11 @@ enum IncrementalRefPackBuild {
         return built
     }
 
-    private static func pack(_ group: [Entry], name: String, kind: String) throws -> (Output, ReferenceAssetArtifact) {
+    private static func pack(
+        _ group: [Entry],
+        name: String,
+        kind: ReferenceAssetArtifact.Kind
+    ) throws -> (Output, ReferenceAssetArtifact) {
         guard let encoder = group.first?.encoderClass, group.allSatisfy({ $0.encoderClass == encoder })
         else { throw invalidEntries }
         var file = SafetensorsFile()
