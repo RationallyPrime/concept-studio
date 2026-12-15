@@ -7,9 +7,8 @@ from types import SimpleNamespace
 import torch
 from comfy.patcher_extension import WrappersMP
 
-from . import refpack_set, refx, renoise
+from . import refpack_set, renoise
 from .attention import LOG, feta_active, feta_scheduled, make_attention_override, prune_run_caches
-from .beat_refs import BEAT_REFS_KEY, parse_beat_refs
 from .context import (
     AUDIO_CONTEXT_MODES,
     HANDOFF_MODES,
@@ -23,7 +22,6 @@ from .nag import NAG_MODES, NAGConfig, nag_active, nag_scheduled
 from .prompt import (
     combine_conditioning_segments,
     compose_segment_prompts,
-    encode_pipe_prompt,
     make_segmented_extra_conds,
     parse_segment_durations,
     split_pipe_prompt,
@@ -37,18 +35,6 @@ from .state import (
     resolve_sigma,
     resolve_step,
     sigma_window,
-)
-from .timeline import (
-    DEFAULT_DURATION_SECONDS,
-    DURATION_CHOICES,
-    MIN_CAP_SECONDS,
-    TRAINED_MAX_SECONDS,
-    av_latent_length,
-    cap_latents_for_seconds,
-    frames_for_latents,
-    frames_for_seconds,
-    plan_for_seconds,
-    plan_windows,
 )
 
 ATTN_KEY = "h3forge_attention"
@@ -155,38 +141,31 @@ def _feta_per_frame_input():
     }
 
 
-def _legacy_strict_and_schedule():
-    # Older workflows serialize widget values by position. Keep this hidden
-    # Boolean before the two percentages; API prompts may omit it.
-    return {"strict": ("BOOLEAN", {"default": False, "hidden": True}), **_schedule_inputs()}
-
-
 class H3ForgeAttention:
     @classmethod
     def INPUT_TYPES(cls):
         return {
             "required": {
                 "model": ("MODEL",),
-                "mode": (["flex_sliding", "dense"], {"default": "flex_sliding"}),
+                "mode": (["flex_sliding", "dense"],),
                 "temporal_window": (
                     "FLOAT",
-                    {"default": 40.0, "min": 1.0, "max": 256.0, "step": 1.0},
+                    {"min": 1.0, "max": 256.0, "step": 1.0},
                 ),
                 "spatial_radius": (
                     "FLOAT",
-                    {"default": 8.0, "min": 0.25, "max": 64.0, "step": 0.25},
+                    {"min": 0.25, "max": 64.0, "step": 0.25},
                 ),
-                "bridge_stride": ("INT", {"default": 40, "min": 0, "max": 256}),
-                "first_dense_layers": ("INT", {"default": 2, "min": 0, "max": 50}),
+                "bridge_stride": ("INT", {"min": 0, "max": 256}),
+                "first_dense_layers": ("INT", {"min": 0, "max": 50}),
                 "first_dense_fraction": (
                     "FLOAT",
-                    {"default": 0.15, "min": 0.0, "max": 1.0, "step": 0.01},
+                    {"min": 0.0, "max": 1.0, "step": 0.01},
                 ),
-                "feta_enabled": ("BOOLEAN", {"default": False}),
+                "feta_enabled": ("BOOLEAN",),
                 "feta_strength": (
                     "FLOAT",
                     {
-                        "default": AttentionPolicy.feta_strength,
                         "min": -1.0,
                         "max": 256.0,
                         "step": 0.05,
@@ -196,11 +175,11 @@ class H3ForgeAttention:
                         "calls rise above 1.",
                     },
                 ),
-                "feta_max_gain": ("FLOAT", {"default": 1.15, "min": 1.0, "max": 2.0, "step": 0.01}),
-                "feta_first_layer": ("INT", {"default": 6, "min": 0, "max": 49}),
-                "feta_last_layer": ("INT", {"default": 42, "min": 0, "max": 49}),
+                "feta_max_gain": ("FLOAT", {"min": 1.0, "max": 2.0, "step": 0.01}),
+                "feta_first_layer": ("INT", {"min": 0, "max": 49}),
+                "feta_last_layer": ("INT", {"min": 0, "max": 49}),
             },
-            "optional": {**_legacy_strict_and_schedule(), **_feta_per_frame_input()},
+            "optional": {**_schedule_inputs(), **_feta_per_frame_input()},
         }
 
     RETURN_TYPES = ("MODEL",)
@@ -224,7 +203,6 @@ class H3ForgeAttention:
         feta_max_gain,
         feta_first_layer,
         feta_last_layer,
-        strict=None,
         start_percent=0.0,
         end_percent=1.0,
         feta_weight_per_frame=0.0,
@@ -254,29 +232,6 @@ class H3ForgeAttention:
 
 
 class H3ForgeFETA:
-    @classmethod
-    def INPUT_TYPES(cls):
-        fields = H3ForgeAttention.INPUT_TYPES()["required"]
-        return {
-            "required": {
-                "model": ("MODEL",),
-                "feta_weight": fields["feta_strength"],
-                **{k: fields[k] for k in ("feta_max_gain", "feta_first_layer", "feta_last_layer")},
-                **_schedule_inputs(),
-            },
-            "optional": _feta_per_frame_input(),
-        }
-
-    RETURN_TYPES = ("MODEL",)
-    FUNCTION = "patch"
-    CATEGORY = "model_patches/attention"
-    # Kept so saved graphs load; H3 Forge — Guidance holds FETA with Sol and NAG.
-    DEPRECATED = True
-    DESCRIPTION = (
-        "Scale target video using same-site temporal Q/K similarity on the selected attention backend. "
-        "Replaced by H3 Forge — Guidance, which holds FETA with Sol and NAG."
-    )
-
     def patch(
         self,
         model,
@@ -310,57 +265,6 @@ class H3ForgeFETA:
 
 
 class H3ForgeNAG:
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "model": ("MODEL",),
-                "mode": (list(NAG_MODES), {"default": "lite"}),
-                "nag_scale": ("FLOAT", {"default": 3.0, "min": 1.0, "max": 20.0, "step": 0.1}),
-                "nag_tau": (
-                    "FLOAT",
-                    {
-                        "default": 2.5,
-                        "min": 1.0,
-                        "max": 10.0,
-                        "step": 0.1,
-                        "tooltip": "Maximum guided-to-positive L1 norm ratio per target token, across all heads.",
-                    },
-                ),
-                "nag_alpha": ("FLOAT", {"default": 0.15, "min": 0.0, "max": 1.0, "step": 0.01}),
-                "nag_sigma_end": ("FLOAT", {"default": 0.70, "min": 0.0, "max": 1.0, "step": 0.01}),
-                "first_block": ("INT", {"default": 8, "min": 0, "max": 49}),
-                "last_block": ("INT", {"default": 28, "min": 0, "max": 49}),
-                "video_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
-                "audio_strength": ("FLOAT", {"default": 0.5, "min": 0.0, "max": 2.0, "step": 0.05}),
-            },
-            "optional": {
-                **_legacy_strict_and_schedule(),
-                # A socket, after the widgets so saved positional widget values keep their places.
-                "negative": (
-                    "CONDITIONING",
-                    {
-                        "tooltip": (
-                            "The negative prompt. Leave it unconnected when the sampling node supplies the negatives "
-                            "itself (the MMH3 cockpit does, one per shot): this node then only holds the settings."
-                        )
-                    },
-                ),
-            },
-        }
-
-    RETURN_TYPES = ("MODEL",)
-    FUNCTION = "patch"
-    CATEGORY = "model_patches/guidance"
-    EXPERIMENTAL = True
-    DESCRIPTION = (
-        "Experimental negative-prompt guidance on target H3 video and audio at CFG 1. Lite guides "
-        "the text contribution. Faithful selective evaluates a second packed attention on selected "
-        "blocks. Both apply one L1 cap per target token across all heads. A pipe-prompt negative guides "
-        "each context window with its own segment. Without a negative the node holds the settings for "
-        "a sampling node that supplies its own."
-    )
-
     def patch(
         self,
         model,
@@ -374,7 +278,6 @@ class H3ForgeNAG:
         last_block=28,
         video_strength=1.0,
         audio_strength=0.5,
-        strict=None,
         start_percent=0.0,
         end_percent=1.0,
     ):
@@ -450,25 +353,9 @@ def nag_with_negatives(model, negatives):
             config,
             negative_context=next((n for n in negatives if n is not None), None),
             segments=negatives if len(negatives) > 1 else (),
-            first_segment=None,
         )
     except ValueError as exc:
         raise ValueError(f"{LOG} {exc}") from exc
-    return patched
-
-
-def nag_from_segment(model, first):
-    """The model with its per-segment NAG negatives read from segment ``first`` on (0-based).
-
-    For a caller that samples part of a longer list of prompts: the first context window, or a
-    single unwindowed pass, then uses segment ``first`` instead of segment 0. A model without
-    per-segment NAG is returned as it is.
-    """
-    config = model.model_options.get("transformer_options", {}).get(NAG_KEY)
-    if config is None or not config.segments:
-        return model
-    patched, opts = _acquire_runtime(model, _require_h3(model))
-    opts[NAG_KEY] = replace(config, first_segment=int(first))
     return patched
 
 
@@ -713,7 +600,7 @@ def _forward_wrapper(state, configured_options=None):
 
 
 def _context_behaviour_inputs():
-    """The context inputs shared by the manual and the timeline node."""
+    """Context window settings."""
     return {
         "stagger": ("BOOLEAN", {"default": True}),
         "blend": (["pyramid", "overlap-linear", "flat"], {"default": "pyramid"}),
@@ -871,194 +758,6 @@ class H3ForgeContextWindows:
                 beat_layouts,
             ),
         )
-
-
-class H3ForgeTimelineContextWindows:
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "model": ("MODEL",),
-                "width": ("INT", {"default": 1344, "min": 32, "max": 16384, "step": 32}),
-                "height": ("INT", {"default": 768, "min": 32, "max": 16384, "step": 32}),
-                "duration_seconds": (
-                    list(DURATION_CHOICES),
-                    {
-                        "default": DEFAULT_DURATION_SECONDS,
-                        "tooltip": (
-                            "Clip length at 24 fps, snapped up to H3's 17k+5 frame grid, so the clip runs a little "
-                            "past the length picked. Every length is planned the same way, so the windows and their "
-                            "overlap follow from this and max_window_seconds. For a length that is not on this list, "
-                            "allocate it with Empty MiniMax H3 AV Latent and connect that to the latent input, which "
-                            "makes this choice moot."
-                        ),
-                    },
-                ),
-                "max_window_seconds": (
-                    "FLOAT",
-                    {
-                        "default": TRAINED_MAX_SECONDS,
-                        "min": MIN_CAP_SECONDS,
-                        "max": 30.0,
-                        "step": 0.5,
-                        "tooltip": (
-                            "Longest context window the plan may use, rounded down to the frame grid. The default "
-                            "admits 362 frames, the top of H3's trained range. Lower it on a card that runs out of "
-                            "memory; the node prints the plan it chose."
-                        ),
-                    },
-                ),
-                **_context_behaviour_inputs(),
-            },
-            "optional": {
-                "latent": (
-                    "LATENT",
-                    {
-                        "tooltip": (
-                            "An existing MiniMax H3 AV latent: from MiniMax H3 Image to Video (I2VA/FL2VA), "
-                            "Reference Pipe Timeline Prompt (Ref2VA), or Empty MiniMax H3 AV Latent. When connected, "
-                            "the windows are planned from its length and it passes through unchanged; width, height "
-                            "and duration_seconds are ignored. Leave unconnected for text-to-video."
-                        ),
-                    },
-                ),
-                **_context_optional_inputs(),
-            },
-        }
-
-    RETURN_TYPES = ("MODEL", "LATENT")
-    RETURN_NAMES = ("model", "latent")
-    FUNCTION = "patch"
-    CATEGORY = "model_patches/context"
-    DESCRIPTION = (
-        "Context windows sized from the clip length: the fewest windows under max_window_seconds, spread "
-        "evenly and snapped to the latent cadence, overlap 12% of the cap within 8-16 latents. Allocates the "
-        "empty AV latent for text-to-video, or plans from a connected latent (Image to Video, Reference Pipe) "
-        "and passes it through. A clip that fits one window runs unwindowed."
-    )
-
-    def patch(
-        self,
-        model,
-        width,
-        height,
-        duration_seconds,
-        max_window_seconds,
-        stagger,
-        blend,
-        segment_seams="blend",
-        freenoise=True,
-        latent=None,
-        audio_context="auto",
-        handoff="off",
-        lead=0.5,
-    ):
-        _require_h3(model)  # before allocating anything on a wrong model
-        try:
-            if latent is not None:
-                # I2VA / FL2VA / Ref2VA: the prompt node already made the latent and
-                # anchored its keyframes or references to this length. Plan from it.
-                latent_t = av_latent_length(latent)
-                frame_count = frames_for_latents(latent_t)
-                plan = plan_windows(latent_t, cap_latents_for_seconds(max_window_seconds))
-                source = "connected latent"
-            else:
-                from comfy_extras.nodes_minimax_h3 import _empty_av_latent
-
-                seconds = float(duration_seconds)  # the choices are whole seconds; the plan is not
-                plan = plan_for_seconds(seconds, max_window_seconds)
-                frames = frames_for_seconds(seconds)
-                latent, frame_count = _empty_av_latent(width, height, frames)
-                if frame_count != frames:
-                    raise RuntimeError(
-                        f"native latent snapped {frames} frames to {frame_count}; plan is stale"
-                    )
-                source = f"{width}x{height} text-to-video latent"
-        except ValueError as exc:
-            raise ValueError(f"{LOG} {exc}") from exc
-        if plan.windowed:
-            window, overlap = plan.window, plan.overlap
-            summary = f"{plan.count} windows of {window}/{overlap}"
-        else:
-            # One window covers the clip: nothing to overlap or stagger.
-            window, overlap, stagger = plan.latent_t, 0, False
-            summary = "unwindowed"
-        print(
-            f"{LOG} timeline {source}: {frame_count} frames ({frame_count / 24:.2f}s) -> {plan.latent_t} latents; "
-            f"cap {cap_latents_for_seconds(max_window_seconds)} latents -> {summary}",
-            flush=True,
-        )
-        patched = _install_context(
-            model,
-            window,
-            overlap,
-            stagger,
-            blend,
-            segment_seams,
-            freenoise,
-            audio_context,
-            handoff,
-            lead,
-        )
-        return (patched, latent)
-
-
-class H3ForgePipePrompt:
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "clip": ("CLIP",),
-                "prompt": ("STRING", {"multiline": True, "dynamicPrompts": True}),
-            },
-            "optional": {
-                "global_prompt": (
-                    "STRING",
-                    {
-                        "multiline": True,
-                        "dynamicPrompts": True,
-                        "default": "",
-                        "tooltip": "Optional anchor repeated inside every independently encoded segment.",
-                    },
-                ),
-                "segment_durations": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "tooltip": "One positive number per segment, comma-separated. Empty means equal time.",
-                    },
-                ),
-                "delimiter": (
-                    "STRING",
-                    {
-                        "default": "|",
-                        "tooltip": (
-                            "Segment separator. Defaults to | for existing workflows; ||| or %%% "
-                            "read more clearly in prompts that carry MiniMax <|...|> tokens. Text "
-                            "inside <|...|> is never split whatever you choose."
-                        ),
-                    },
-                ),
-            },
-        }
-
-    RETURN_TYPES = ("CONDITIONING",)
-    FUNCTION = "encode"
-    CATEGORY = "conditioning/minimax"
-    DESCRIPTION = (
-        "Encode delimiter-separated MiniMax-H3 prompts independently at their native lengths. "
-        "Each segment owns an output interval on the native video-token grid; the context plan logs "
-        "its decoded-frame cuts. Optional segment_durations assigns unequal spans (for example "
-        "2,18,40); global_prompt repeats a shared anchor in every encoding. "
-        "Escape a literal delimiter with a backslash; "
-        "MiniMax's own <|cutoff|>-style tokens are never split."
-    )
-
-    def encode(self, clip, prompt, global_prompt="", segment_durations="", delimiter="|"):
-        try:
-            return (encode_pipe_prompt(clip, prompt, global_prompt, segment_durations, delimiter),)
-        except ValueError as exc:
-            raise ValueError(f"{LOG} {exc}") from exc
 
 
 class H3ForgeReferencePipePrompt:
@@ -1358,7 +1057,6 @@ class H3ForgeRenoiseWindow:
                 "frame_start": (
                     "INT",
                     {
-                        "default": 0,
                         "min": -9999,
                         "max": 9999,
                         "tooltip": "First frame to renoise at full strength. Negative counts from the end.",
@@ -1367,7 +1065,6 @@ class H3ForgeRenoiseWindow:
                 "frame_end": (
                     "INT",
                     {
-                        "default": 48,
                         "min": -9999,
                         "max": 9999,
                         "tooltip": "Last frame to renoise at full strength (inclusive). Negative counts from the end.",
@@ -1376,7 +1073,6 @@ class H3ForgeRenoiseWindow:
                 "denoise": (
                     "FLOAT",
                     {
-                        "default": 1.0,
                         "min": 0.0,
                         "max": 1.0,
                         "step": 0.01,
@@ -1390,7 +1086,6 @@ class H3ForgeRenoiseWindow:
                 "ramp_frames": (
                     "INT",
                     {
-                        "default": 12,
                         "min": 0,
                         "max": 240,
                         "tooltip": (
@@ -1402,7 +1097,6 @@ class H3ForgeRenoiseWindow:
                 "context_frames": (
                     "INT",
                     {
-                        "default": 17,
                         "min": 0,
                         "max": 480,
                         "tooltip": (
@@ -1414,7 +1108,6 @@ class H3ForgeRenoiseWindow:
                 "crop_to_window": (
                     "BOOLEAN",
                     {
-                        "default": True,
                         "tooltip": (
                             "Sample only the window around the range (aligned to H3's 17-frame cycle) instead of the whole "
                             "clip. The stitch pastes it back."
@@ -1424,7 +1117,6 @@ class H3ForgeRenoiseWindow:
                 "mask_grow": (
                     "INT",
                     {
-                        "default": 8,
                         "min": 0,
                         "max": 256,
                         "tooltip": "Grow the mask by this many pixels.",
@@ -1433,7 +1125,6 @@ class H3ForgeRenoiseWindow:
                 "mask_feather": (
                     "INT",
                     {
-                        "default": 16,
                         "min": 0,
                         "max": 256,
                         "tooltip": "Soften the mask edge over this many pixels.",
@@ -1665,151 +1356,6 @@ class H3ForgeRenoiseStitch:
         return (images, full)
 
 
-class H3ForgeBeatRefMods:
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "model": (
-                    "MODEL",
-                    {"tooltip": "The model line after the Continuum RefMod Bridge."},
-                ),
-                "mods": (
-                    "H3_REF_MODS",
-                    {"tooltip": "The same loaded mods the RefMod bridge uses (its 'mods' output)."},
-                ),
-                "beats": (
-                    "STRING",
-                    {
-                        "default": "",
-                        "multiline": True,
-                        "tooltip": (
-                            "Which RefMods each beat of the pipe prompt sees. One group per beat, separated by | or a new "
-                            "line; names separated by commas. A name matches a loaded mod by its name or file name, in full "
-                            "or in part. * = every mod, none = no mod. Example: actor, partner, lake | actor, partner, hall. "
-                            "Empty = every beat sees every mod."
-                        ),
-                    },
-                ),
-            }
-        }
-
-    RETURN_TYPES = ("MODEL",)
-    FUNCTION = "patch"
-    CATEGORY = "model_patches/context"
-    EXPERIMENTAL = True
-    DESCRIPTION = (
-        "Gives each beat of a pipe-prompt take its own set of RefMods, so a long take can change location "
-        "(or cast) between beats while shared references stay in every beat. Place it on the model line after "
-        "the Continuum RefMod Bridge, with the bridge's scramble_seed at -1. Needs H3 Forge context windows; "
-        "without them the take sees every mod, as before."
-    )
-
-    def patch(self, model, mods, beats):
-        spec = parse_beat_refs(beats, mods)
-        patched = model.clone()
-        opts = patched.model_options.setdefault("transformer_options", {})
-        if spec is None:
-            opts.pop(BEAT_REFS_KEY, None)
-        else:
-            opts[BEAT_REFS_KEY] = spec
-            print(f"{LOG} per-beat RefMods set: {spec.describe()}", flush=True)
-        return (patched,)
-
-
-class H3ForgeRefX:
-    """Load a RefPack set or a RefMod that concept-studio already built, and route it."""
-
-    @classmethod
-    def INPUT_TYPES(cls):
-        return {
-            "required": {
-                "reference": (
-                    refx.list_choices(),
-                    {
-                        "tooltip": (
-                            "A saved RefPack set (models/refpacks/references) or RefMod (models/refmods) built in the "
-                            "concept-studio app. RefPacks go to the RefPack Pipe Prompt, RefMods to the Continuum RefMod Bridge."
-                        )
-                    },
-                ),
-                "strength": (
-                    "FLOAT",
-                    {
-                        "default": 1.0,
-                        "min": 0.0,
-                        "max": 1.0,
-                        "step": 0.01,
-                        "tooltip": (
-                            "RefMod only. 1.0 = full reference, the best in our tests; lower blurs it toward a softened copy."
-                        ),
-                    },
-                ),
-                "copies": (
-                    "INT",
-                    {
-                        "default": 1,
-                        "min": 1,
-                        "max": refx.MAX_COPIES,
-                        "tooltip": (
-                            "RefMod only. Repeats the same mod; each copy costs its full tokens in every block. One copy is the default."
-                        ),
-                    },
-                ),
-            },
-            "optional": {
-                "references": (
-                    "BEXPLAINS_REFERENCES",
-                    {"tooltip": "RefPack only: sets from other RefX nodes to merge this one into."},
-                ),
-            },
-        }
-
-    RETURN_TYPES = ("BEXPLAINS_REFERENCES", "H3_REF_MODS", "STRING", "STRING")
-    RETURN_NAMES = ("references", "mods", "prompt_hint", "preview")
-    FUNCTION = "load"
-    CATEGORY = "H3 Forge"
-    # Kept so saved graphs load; the MMH3 cockpit's MMH3 • References holds the whole cast.
-    DEPRECATED = True
-    DESCRIPTION = (
-        "Replaced by MMH3 • References in the cockpit. "
-        "Picks a reference that was built in the concept-studio app and uses it: a RefPack set fills `references` "
-        "(wire it to the RefPack Pipe Prompt), a RefMod fills `mods` (wire it to the Continuum RefMod Bridge). Only "
-        "the matching output is filled. RefX loads RefPack sets directly and uses ComfyUI-MiniMaxH3Mod for RefMods."
-    )
-
-    @classmethod
-    def VALIDATE_INPUTS(cls, reference=None, **kwargs):
-        try:
-            refx.parse_choice(reference)
-        except ValueError as exc:
-            return str(exc)
-        return True
-
-    def load(self, reference, strength=1.0, copies=1, references=None):
-        kind, name = refx.parse_choice(reference)
-        if kind == "none":
-            raise ValueError("Pick a saved RefPack set or RefMod in H3 Forge — RefX.")
-        if kind == "refpack":
-            loaded = refpack_set.load_set(refpack_set.set_path(name))
-            if references and references["groups"]:
-                loaded = refpack_set.merge_sets([references, loaded])
-            preview = refx.describe_references(loaded)
-            print(f"{LOG} RefX loaded RefPack set {name}", flush=True)
-            return (loaded, [], "", preview)
-        loader = refx.require_node("MiniMaxH3RefModsLoader", "ComfyUI-MiniMaxH3Mod")
-        base, hint = loader().load(show_info=False, mod_1=name, strength_1=1.0, copies_1=1)
-        mods = refx.with_strength_and_copies(base, strength, copies)
-        preview = refx.describe_mods(name, base, strength, copies)
-        print(f"{LOG} RefX loaded RefMod {name}", flush=True)
-        return (
-            references if references is not None else {"target": "h3", "groups": []},
-            mods,
-            hint or "",
-            preview,
-        )
-
-
 def _native_node_output(output):
     """The first result of a ComfyUI node, V3 (NodeOutput.args) or V1 (a tuple)."""
     args = getattr(output, "args", None)
@@ -1844,7 +1390,6 @@ class H3ForgeGuidance:
 
     @classmethod
     def INPUT_TYPES(cls):
-        nag = H3ForgeNAG.INPUT_TYPES()["required"]
         feta = H3ForgeAttention.INPUT_TYPES()["required"]
         fraction = {"min": 0.0, "max": 1.0, "step": 0.01}
         return {
@@ -1853,39 +1398,36 @@ class H3ForgeGuidance:
                 "sparse_attention": (
                     ["sol-attn", "off"],
                     {
-                        "default": "sol-attn",
                         "tooltip": (
                             "ComfyUI's Sol block-sparse attention. Renders use it; off is dense attention."
                         ),
                     },
                 ),
-                "sol_tau": ("FLOAT", {"default": 1.3, "min": 0.0, "max": 4.0, "step": 0.05}),
+                "sol_tau": ("FLOAT", {"min": 0.0, "max": 4.0, "step": 0.05}),
                 "sol_start_percent": (
                     "FLOAT",
                     {
-                        "default": 0.2,
                         **fraction,
                         "tooltip": "Dense before this share of the steps.",
                     },
                 ),
-                "sol_end_percent": ("FLOAT", {"default": 1.0, **fraction}),
+                "sol_end_percent": ("FLOAT", {**fraction}),
                 "sol_min_tokens": (
                     "INT",
-                    {"default": 12288, "min": 0, "max": 1 << 20, "step": 512},
+                    {"min": 0, "max": 1 << 20, "step": 512},
                 ),
-                "sol_extra_tokens": ("INT", {"default": 256, "min": 0, "max": 256, "step": 64}),
+                "sol_extra_tokens": ("INT", {"min": 0, "max": 256, "step": 64}),
                 "sol_sink_conditioning": (
                     ["exact_kv", "exact_kv_and_rows", "off"],
-                    {"default": "exact_kv_and_rows"},
+                    {},
                 ),
                 "feta": (
                     "BOOLEAN",
-                    {"default": True, "tooltip": "Enhance-A-Video on the target video."},
+                    {"tooltip": "Enhance-A-Video on the target video."},
                 ),
                 "feta_weight_per_frame": (
                     "FLOAT",
                     {
-                        "default": 0.25,
                         "min": 0.0,
                         "max": 8.0,
                         "step": 0.01,
@@ -1901,36 +1443,42 @@ class H3ForgeGuidance:
                     "FLOAT",
                     {
                         **feta["feta_strength"][1],
-                        "default": -1.0,
                         "tooltip": (
                             "Fixed weight, used only when feta_weight_per_frame is 0. -1 is automatic (T/4)."
                         ),
                     },
                 ),
-                "feta_max_gain": ("FLOAT", {**feta["feta_max_gain"][1], "default": 1.3}),
+                "feta_max_gain": feta["feta_max_gain"],
                 "feta_first_layer": feta["feta_first_layer"],
                 "feta_last_layer": feta["feta_last_layer"],
-                "feta_start_percent": ("FLOAT", {"default": 0.0, **fraction}),
-                "feta_end_percent": ("FLOAT", {"default": 1.0, **fraction}),
+                "feta_start_percent": ("FLOAT", {**fraction}),
+                "feta_end_percent": ("FLOAT", {**fraction}),
                 "nag": (
                     "BOOLEAN",
                     {
-                        "default": True,
                         "tooltip": (
                             "Negative prompts through NAG (H3 samples at CFG 1, so a negative acts only through it). The "
                             "negatives are typed per shot on MMH3 • Shot prompts."
                         ),
                     },
                 ),
-                "nag_mode": nag["mode"],
-                "nag_scale": nag["nag_scale"],
-                "nag_tau": nag["nag_tau"],
-                "nag_alpha": nag["nag_alpha"],
-                "nag_sigma_end": nag["nag_sigma_end"],
-                "nag_first_block": nag["first_block"],
-                "nag_last_block": nag["last_block"],
-                "nag_video_strength": nag["video_strength"],
-                "nag_audio_strength": nag["audio_strength"],
+                "nag_mode": (list(NAG_MODES),),
+                "nag_scale": ("FLOAT", {"min": 1.0, "max": 20.0, "step": 0.1}),
+                "nag_tau": (
+                    "FLOAT",
+                    {
+                        "min": 1.0,
+                        "max": 10.0,
+                        "step": 0.1,
+                        "tooltip": "Maximum guided-to-positive L1 norm ratio per target token, across all heads.",
+                    },
+                ),
+                "nag_alpha": ("FLOAT", {"min": 0.0, "max": 1.0, "step": 0.01}),
+                "nag_sigma_end": ("FLOAT", {"min": 0.0, "max": 1.0, "step": 0.01}),
+                "nag_first_block": ("INT", {"min": 0, "max": 49}),
+                "nag_last_block": ("INT", {"min": 0, "max": 49}),
+                "nag_video_strength": ("FLOAT", {"min": 0.0, "max": 2.0, "step": 0.05}),
+                "nag_audio_strength": ("FLOAT", {"min": 0.0, "max": 2.0, "step": 0.05}),
             }
         }
 
@@ -1948,31 +1496,31 @@ class H3ForgeGuidance:
     def patch(
         self,
         model,
-        sparse_attention="sol-attn",
-        sol_tau=1.3,
-        sol_start_percent=0.2,
-        sol_end_percent=1.0,
-        sol_min_tokens=12288,
-        sol_extra_tokens=256,
-        sol_sink_conditioning="exact_kv_and_rows",
-        feta=True,
-        feta_weight_per_frame=0.25,
-        feta_weight=-1.0,
-        feta_max_gain=1.3,
-        feta_first_layer=6,
-        feta_last_layer=42,
-        feta_start_percent=0.0,
-        feta_end_percent=1.0,
-        nag=True,
-        nag_mode="lite",
-        nag_scale=3.0,
-        nag_tau=2.5,
-        nag_alpha=0.15,
-        nag_sigma_end=0.70,
-        nag_first_block=8,
-        nag_last_block=28,
-        nag_video_strength=1.0,
-        nag_audio_strength=0.5,
+        sparse_attention,
+        sol_tau,
+        sol_start_percent,
+        sol_end_percent,
+        sol_min_tokens,
+        sol_extra_tokens,
+        sol_sink_conditioning,
+        feta,
+        feta_weight_per_frame,
+        feta_weight,
+        feta_max_gain,
+        feta_first_layer,
+        feta_last_layer,
+        feta_start_percent,
+        feta_end_percent,
+        nag,
+        nag_mode,
+        nag_scale,
+        nag_tau,
+        nag_alpha,
+        nag_sigma_end,
+        nag_first_block,
+        nag_last_block,
+        nag_video_strength,
+        nag_audio_strength,
     ):
         _require_h3(model)
         lines = []
@@ -2039,32 +1587,20 @@ class H3ForgeGuidance:
 NODE_CLASS_MAPPINGS = {
     "H3ForgeGuidance": H3ForgeGuidance,
     "H3ForgeAttention": H3ForgeAttention,
-    "H3ForgeFETA": H3ForgeFETA,
     "H3ForgeContextWindows": H3ForgeContextWindows,
-    "H3ForgeTimelineContextWindows": H3ForgeTimelineContextWindows,
-    "H3ForgePipePrompt": H3ForgePipePrompt,
     "H3ForgeReferencePipePrompt": H3ForgeReferencePipePrompt,
     "H3ForgeRefPackImageConditioning": H3ForgeRefPackImageConditioning,
     "H3ForgeRefPackPipePrompt": H3ForgeRefPackPipePrompt,
-    "H3ForgeNAG": H3ForgeNAG,
-    "H3ForgeBeatRefMods": H3ForgeBeatRefMods,
-    "H3ForgeRefX": H3ForgeRefX,
     "H3ForgeRenoiseWindow": H3ForgeRenoiseWindow,
     "H3ForgeRenoiseStitch": H3ForgeRenoiseStitch,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ForgeGuidance": "H3 Forge — Guidance (Sol, FETA, NAG)",
     "H3ForgeAttention": "H3 Forge — Sliding Attention + FETA",
-    "H3ForgeFETA": "H3 Forge — Enhance-A-Video (FETA)",
     "H3ForgeContextWindows": "H3 Forge — Chained A/V Context Windows",
-    "H3ForgeTimelineContextWindows": "H3 Forge — Timeline Context Windows",
-    "H3ForgePipePrompt": "H3 Forge — Pipe Timeline Prompt",
     "H3ForgeReferencePipePrompt": "H3 Forge — Reference Pipe Timeline Prompt",
     "H3ForgeRefPackImageConditioning": "H3 Forge — RefPack Image Conditioning",
     "H3ForgeRefPackPipePrompt": "H3 Forge — RefPack Pipe Timeline Prompt",
-    "H3ForgeNAG": "H3 Forge — Normalized Attention Guidance",
-    "H3ForgeBeatRefMods": "H3 Forge — RefMods Per Beat",
-    "H3ForgeRefX": "H3 Forge — RefX Reference",
     "H3ForgeRenoiseWindow": "H3 Forge — Masked Interval Renoise",
     "H3ForgeRenoiseStitch": "H3 Forge — Renoise Stitch",
 }

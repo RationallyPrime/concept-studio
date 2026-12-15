@@ -53,6 +53,17 @@ struct RunPodServerless {
         let output: JSONValue?
         let error: String?
         var executionMilliseconds: Int?
+
+        var isTerminal: Bool {
+            [.completed, .failed, .timedOut, .cancelled].contains(state)
+        }
+
+        func executionCost(hourlyRate: Double?) -> Double? {
+            guard isTerminal,
+                  let milliseconds = executionMilliseconds, milliseconds >= 0,
+                  let hourlyRate, hourlyRate > 0 else { return nil }
+            return hourlyRate * Double(milliseconds) / 3_600_000
+        }
     }
 
     let key: String
@@ -183,7 +194,7 @@ struct RunPodServerless {
         }
     }
 
-    func renderRate() async throws -> Double {
+    private func serverlessGPUs() async throws -> [JSONObject] {
         var url = control.appendingPathComponent("catalog/gpus")
         url.append(queryItems: [
             URLQueryItem(name: "include", value: "AVAILABILITY"),
@@ -192,7 +203,17 @@ struct RunPodServerless {
         ])
         let reply = try await call(url)
         let rows = try JSONValue(parsing: reply.body).objectValue?["gpus"]?.arrayValue ?? []
-        let prices = rows.compactMap(\.objectValue).filter {
+        return rows.compactMap(\.objectValue)
+    }
+
+    /// RefPack workers can use several differently priced pools. Never guess the one that ran.
+    func buildRate(device: String) async throws -> Double? {
+        try await serverlessGPUs().first { $0["id"]?.stringValue == device }?["price"]?.objectValue?["serverless"]?
+            .doubleValue
+    }
+
+    func renderRate() async throws -> Double {
+        let prices = try await serverlessGPUs().filter {
             $0["pool"]?.stringValue == H3VideoVariant.pool
         }.compactMap { $0["price"]?.objectValue?["serverless"]?.doubleValue }
         guard let price = prices.max(), price > 0, price <= H3VideoVariant.maximumRate else {
@@ -204,7 +225,7 @@ struct RunPodServerless {
     struct SubmissionRejected: LocalizedError {
         let detail: String
         var errorDescription: String? {
-            "RunPod rejected the render request. " + detail
+            "RunPod rejected the job request. " + detail
         }
     }
 
@@ -234,8 +255,10 @@ struct RunPodServerless {
     }
 
     func submit(_ input: JSONObject, to endpoint: Endpoint) async throws -> String {
+        let body: JSONObject
+        do { body = try submission(input) } catch { throw SubmissionRejected(detail: error.localizedDescription) }
         let reply = try await call(
-            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: submission(input)
+            invoke.appendingPathComponent("\(endpoint.endpointID)/run"), method: "POST", body: body
         )
         guard let id = try JSONValue(parsing: reply.body).objectValue?["id"]?.stringValue, !id.isEmpty else {
             throw StudioError.message("RunPod returned no job ID. Check the queue before submitting again.")
@@ -300,7 +323,7 @@ struct RunPodServerless {
             let problem = try? JSONValue(parsing: response.body).objectValue
             let detail = problem?["detail"]?.stringValue ?? problem?["message"]?.stringValue
                 ?? problem?["error"]?.stringValue ?? "HTTP \(response.status)"
-            if render != nil, url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
+            if url.lastPathComponent == "run", (400 ..< 500).contains(response.status),
                response.status != 408 {
                 throw SubmissionRejected(detail: detail)
             }

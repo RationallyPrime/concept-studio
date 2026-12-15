@@ -11,7 +11,7 @@ except ImportError:  # the CI image may not carry torch; the planning tests stil
     torch = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_long_take_handoff import WithHandoff, load_takes
+from test_long_take_handoff import load_takes
 
 NODE = Path(__file__).resolve().parents[2] / "custom_nodes" / "ComfyUI-MMH3-ClipLoops"
 # The 30.7 s take of the doorway test: three windows of 90 latents starting 0, 64 and 127.
@@ -28,7 +28,7 @@ PLAN = {
 
 class PlanningTests(unittest.TestCase):
     def setUp(self):
-        self.takes = load_takes(WithHandoff)
+        self.takes = load_takes()
 
     def test_bounds_come_from_the_window_plan(self):
         self.assertEqual(self.takes.frozen_bounds(PLAN), [90, 154])

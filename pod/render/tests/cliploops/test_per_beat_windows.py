@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 import torch
-from test_long_take_handoff import TAKES, WithHandoff, load_takes
+from test_long_take_handoff import TAKES, load_takes
 from test_writer_skill import PACK, load_writer
 
 
@@ -18,7 +18,7 @@ def takes(monkeypatch):
     fake_minimax = importlib.import_module("fake_minimax")
     fake_minimax.install(monkeypatch)
     timeline = importlib.import_module("h3forge.timeline")
-    pack = load_takes(WithHandoff)
+    pack = load_takes()
     pack.align_frame_count = timeline.align_frame_count
     pack.video_latent_t = timeline.video_latent_t
     pack.forge_module = lambda name: importlib.import_module(f"h3forge.{name}")
@@ -34,6 +34,66 @@ def settings(overlap, *, stagger=True, enabled=True):
         "freenoise": True,
         "window_per_beat": enabled,
     }
+
+
+def test_shot_plan_windows(takes):
+    fixture = json.loads((TAKES.parents[4] / "tests/fixtures/h3-windows.json").read_text())
+    fps = fixture["fps"]
+    assert fps == takes.FPS
+    for case in fixture["cases"]:
+        # The app sends already snapped beat lengths in seconds, not the requested duration.
+        frames, seconds = takes.take_timing([n / fps for n in case["beatFrames"]], 0)
+        assert frames == case["frames"]
+        options = settings(fixture["overlapSeconds"], stagger=case["stagger"], enabled=False)
+        # ShotPlan raises a clip's cap to fit all 362 frames of the snapped 15 s request.
+        options["max_window_seconds"] = fixture["capSeconds"] if len(seconds) > 1 else frames / fps
+        plan = takes.plan_take(frames, seconds, options)
+        assert plan["latent_t"] == case["latents"]
+        assert plan["frame_cuts"] == case["frameCuts"]
+        assert plan["window"] == case["windowLatents"]
+        assert plan["starts"] == case["starts"]
+        assert plan["overlap"] == case["overlapLatents"]
+        if "windows" in case:
+            check_refpack_windows(takes, case, plan, seconds)
+
+
+def check_refpack_windows(takes, case, plan, seconds):
+    # Each 32 x 32 latent image adds 16 x 16 tokens. The second voice adds 4 stereo ticks.
+    groups = [
+        {
+            "role": "character",
+            "role_id": i,
+            "entries": [{"kind": "image", "latent": torch.zeros(1, 24, 1, 32, 32)}],
+        }
+        for i in range(1, 4)
+    ]
+    groups[1]["entries"].append({"kind": "audio", "audio_latent": torch.zeros(1, 2, 4)})
+    refpack = {"groups": groups}
+    windows = takes.forge_module("refpack_windows")
+    layouts, window_audio = takes.reference_window_layouts(plan, seconds)
+    declared = [row["beatLabels"] for row in case["windows"]]
+    selected = windows.selection(refpack, case["prompts"], layouts, declared)
+    assert selected == windows.selection(refpack, case["prompts"], layouts)
+    receipt = windows.receipt(
+        refpack,
+        selected,
+        layouts,
+        256,
+        256,
+        plan["latent_t"],
+        full_audio_frames=None if window_audio else plan["frames"],
+    )
+    for row, expected in zip(receipt, case["windows"], strict=True):
+        assert row["labels"] == expected["labels"]
+        assert row["reference_tokens"] == expected["referenceTokens"]
+        assert row["target_tokens"] == expected["targetTokens"]
+
+
+def test_authored_subframe_offsets_still_break_a_token_tie(takes):
+    # 581 is halfway between 579 and 583. The authored cut is just past that midpoint.
+    frames, seconds = takes.take_timing([290.01 / 24, 291 / 24, 290.99 / 24], 0)
+    plan = takes.plan_take(frames, seconds, settings(3, enabled=False))
+    assert plan["frame_cuts"] == [0, 290, 583, 872]
 
 
 @pytest.mark.parametrize("window_per_beat", [False, True])

@@ -534,29 +534,10 @@ extension H3CockpitGraph {
             return
         }
         let continuity = H3CockpitFieldAddress(node: "27", input: "continuity")
-        let refMods = Self.activeRefModNames(in: prompt)
-        if branches.contains(.reference1) || !refMods.isEmpty || overrides[continuity] != nil {
+        if branches.contains(.reference1) || overrides[continuity] != nil {
             let mode = prompt.value(continuity)?.stringValue ?? "relay"
-            // Pictures now reach the writer through MMH3 • References, not the Long take.
-            let context: JSONObject = [
-                "continuity": .string(mode),
-                "take_references": .bool(false),
-                "refmods": .array(refMods),
-            ]
+            let context: JSONObject = ["continuity": .string(mode)]
             prompt.set("127", "graph_context", .string(JSONValue.object(context).pythonDumps()))
-        }
-    }
-
-    static func activeRefModNames(in prompt: Draft) -> [JSONValue] {
-        let prefix = "refmod: "
-        guard prompt.input("192", "refmod_strength")?.doubleValue != 0 else { return [] }
-        var names = Set<String>()
-        return (1 ... 6).compactMap { slot in
-            guard let choice = prompt.input("192", "item_\(slot)")?.stringValue, choice.hasPrefix(prefix) else {
-                return nil
-            }
-            let name = String(choice.dropFirst(prefix.count))
-            return names.insert(name).inserted ? .string(name) : nil
         }
     }
 

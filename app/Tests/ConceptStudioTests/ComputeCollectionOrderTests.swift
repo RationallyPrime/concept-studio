@@ -60,7 +60,7 @@ import Testing
         let artifact = Data("refpack".utf8)
         let receipt = ConceptStudio.ReferenceAssetReceipt(
             slug: "violet", name: "VIOLET", trigger: "VIOLET", role: .character, conceptType: "identity",
-            visualTokensRefpack: 289, visualTokensRefmod: 0, audioTokens: 0,
+            visualTokensRefpack: 289, audioTokens: 0,
             artifacts: [ReferenceAssetArtifact(
                 kind: ReferenceAssetArtifact.kindRefPackVisual, path: "refpack/violet.safetensors",
                 format: "bexplains.refpack", target: "h3", entryCount: 1, entryKinds: [.image],

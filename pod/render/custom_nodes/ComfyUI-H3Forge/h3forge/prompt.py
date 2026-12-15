@@ -332,18 +332,3 @@ def combine_conditioning_segments(
     if refpack_selection is not None:
         primary_meta["h3forge_refpack_selection"] = refpack_selection
     return [[encoded[0], primary_meta]]
-
-
-def encode_pipe_prompt(
-    clip,
-    prompt: str,
-    global_prompt: str = "",
-    segment_durations: str = "",
-    delimiter: str = DEFAULT_SEGMENT_DELIMITER,
-):
-    """Encode each text-only timeline segment and return one annotated conditioning."""
-    texts = split_pipe_prompt(prompt, delimiter)
-    durations = parse_segment_durations(segment_durations, len(texts))
-    texts = compose_segment_prompts(texts, global_prompt)
-    conditionings = [clip.encode_from_tokens_scheduled(clip.tokenize(text)) for text in texts]
-    return combine_conditioning_segments(conditionings, durations)

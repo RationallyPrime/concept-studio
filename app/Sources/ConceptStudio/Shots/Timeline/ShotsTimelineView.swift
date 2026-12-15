@@ -119,13 +119,16 @@ struct ShotsTimelineView: View {
 
     private func ruler(shot: Shot, geometry: ShotsTimelineGeometry) -> some View {
         HStack(spacing: 8) {
-            Text("24 fps").font(.caption).foregroundStyle(.secondary).frame(width: 112, alignment: .leading)
+            Text("\(FrameGrid.fps) fps").font(.caption).foregroundStyle(.secondary).frame(
+                width: 112,
+                alignment: .leading
+            )
             ZStack(alignment: .topLeading) {
                 Rectangle().fill(Color.primary.opacity(0.05))
-                ForEach(Array(stride(from: 0, to: shot.frameCount, by: 24)), id: \.self) { frame in
+                ForEach(Array(stride(from: 0, to: shot.frameCount, by: FrameGrid.fps)), id: \.self) { frame in
                     // Starts just right of its tick, clear of the playhead line drawn on it.
                     let tick = geometry.position(atTime: FrameGrid.time(ofFrame: frame))
-                    Text("\(frame) · \(frame / 24)s").font(.caption2).monospacedDigit()
+                    Text("\(frame) · \(frame / FrameGrid.fps)s").font(.caption2).monospacedDigit()
                         .offset(x: min(geometry.width - 44, tick + 4))
                 }
                 ForEach(shot.guideFrames, id: \.self) { frame in

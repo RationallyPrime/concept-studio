@@ -64,7 +64,7 @@ struct SceneExportSheet: View {
     }
 
     private var summary: String {
-        let format = mode == .fcpxml ? "FCPXML" : codec.rawValue
+        let format = mode == .fcpxml ? "FCPXML + media copies" : codec.rawValue
         return "\(mode.rawValue) · \(format) · \(cut.placements.count) placements"
     }
 

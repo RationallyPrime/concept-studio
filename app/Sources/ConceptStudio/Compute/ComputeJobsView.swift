@@ -76,7 +76,7 @@ struct ComputeJobsView: View {
                                 }
                             }
                             Text(duration(job))
-                            Text(job.cost.map(StudioMoney.format) ?? "—")
+                            Text(job.cost.map(StudioMoney.format) ?? (job.finishedAt == nil ? "—" : "Unknown"))
                         }.font(.callout).monospacedDigit()
                     }
                 }
@@ -96,6 +96,9 @@ struct ComputeJobsView: View {
                         url.host == "api.runpod.ai" ? "RunPod queue" : "External Comfy connection",
                         value: url.absoluteString
                     ).textSelection(.enabled)
+                }
+                if job.externalEndpoint?.host == "api.runpod.ai" {
+                    Text("Estimated execution cost. " + ComputePresentation.serverlessExtras)
                 }
                 if let limit = job.ceiling { LabeledContent("Approved ceiling", value: StudioMoney.format(limit)) }
                 if !job.detail.isEmpty { Text(job.detail).textSelection(.enabled) }

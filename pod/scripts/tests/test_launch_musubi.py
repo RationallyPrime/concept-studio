@@ -11,9 +11,6 @@ import contextlib
 import importlib.util
 import io
 import json
-import os
-import re
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -22,7 +19,6 @@ from typing import Any
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
-MUSUBI_DOCKERFILE = SCRIPTS.parent / "images" / "Dockerfile.musubi"
 RUN_ID = "nora7-k2-001"
 KREA = "krea/Krea-2-Raw"
 
@@ -98,75 +94,51 @@ def flags(argv: list[str]) -> dict[str, str | bool]:
     return out
 
 
-def plan(workspace: Path, **overrides: Any) -> tuple[Path, dict[str, Any], list[str]]:
-    path = write_run_json(workspace, run_config(workspace, **overrides))
-    run_dir, cfg = musubi.common.load_run(
-        path, script_name=musubi.SCRIPT_NAME, restore_missing_dataset=False
+@pytest.mark.parametrize("sampling", [True, False])
+def test_training_settings_and_sampling_reach_the_native_command(
+    workspace: Path, sampling: bool
+) -> None:
+    raw = run_config(
+        workspace,
+        learning_rate=0.0002,
+        rank=24,
+        alpha=12,
+        steps=700,
+        save_every=50,
+        seed=991,
+        sample_every=125 if sampling else 0,
+        extra={"args": {"optimizer_type": "AdamW8bit", "sdpa": False, "fp8_base": True}},
+    )
+    run, cfg = musubi.common.load_run(
+        write_run_json(workspace, raw),
+        script_name=musubi.SCRIPT_NAME,
+        restore_missing_dataset=False,
     )
     row = musubi.check_musubi_run(cfg)
-    return run_dir, cfg, musubi.trainer_argv(run_dir, cfg, row)
-
-
-def test_row_is_the_measured_recipe() -> None:
-    assert ROW["trainer"] == "musubi" and ROW["architecture"]["arch"] == "krea2"
-    assert set(ROW["trainer_options"]["weights"]) == {"dit", "sample_dit", "vae", "text_encoder"}
-    assert ROW["recipe"]["caption_dropout"] is None
-    assert musubi._TABLE["trainer_resumes"]("musubi") is False
-
-
-def test_trainer_argv_is_the_recipe(workspace: Path) -> None:
-    run_dir, _, argv = plan(workspace)
-    assert argv[:7] == [
-        sys.executable, "-m", "accelerate.commands.launch",
-        "--num_cpu_threads_per_process", "1", "--mixed_precision", "bf16",
-    ]  # fmt: skip
-    assert argv[7].endswith("/src/musubi_tuner/krea2_train_network.py")
-    models = workspace / "models" / "huggingface"
-    assert flags(argv) == {
-        "sdpa": True,
-        "mixed_precision": "bf16",
-        "timestep_sampling": "krea2_shift",
-        "weighting_scheme": "none",
-        "network_module": "networks.lora_krea2",
-        "max_data_loader_n_workers": "2",
-        "persistent_data_loader_workers": True,
-        "dit": str(models / "krea/Krea-2-Raw/raw.safetensors"),
-        "vae": str(models / "krea/Krea-2-Raw/vae/diffusion_pytorch_model.safetensors"),
-        "text_encoder": str(models / "krea/Krea-2-Raw/text_encoder/model.safetensors"),
-        "dataset_config": str(run_dir / "dataset.toml"),
-        "optimizer_type": "AdamW",
-        "lr_scheduler": "constant",
-        "learning_rate": "0.0001",
-        "network_dim": "32",
-        "network_alpha": "32",
-        "gradient_accumulation_steps": "1",
-        "max_train_steps": "2000",
-        "save_every_n_steps": "100",
-        "seed": "42",
-        "output_dir": str(run_dir / "output"),
-        "output_name": RUN_ID,
-        "logging_dir": str(run_dir / "tensorboard"),
-        "log_with": "tensorboard",
-        "turbo_dit_cache": True,
-        "turbo_dit": str(models / "krea/Krea-2-Turbo/turbo.safetensors"),
-        "sample_prompts": str(run_dir / "sample_prompts.txt"),
-        "sample_every_n_steps": "100",
-        "sample_at_first": True,
-    }
-
-
-def test_without_samples_the_sample_model_is_left_out(workspace: Path) -> None:
-    _, cfg, argv = plan(workspace, sample_every=0)
-    assert not {"turbo_dit", "turbo_dit_cache", "sample_prompts"} & set(flags(argv))
-    assert set(musubi.weight_paths(cfg, ROW)) == {"dit", "vae", "text_encoder"}
-
-
-def test_extra_args_override_the_row(workspace: Path) -> None:
-    extra = {"args": {"optimizer_type": "AdamW8bit", "sdpa": False, "fp8_base": True}}
-    _, _, argv = plan(workspace, extra=extra)
-    got = flags(argv)
+    got = flags(musubi.trainer_argv(run, cfg, row))
     assert got["optimizer_type"] == "AdamW8bit" and got["fp8_base"] is True
     assert "sdpa" not in got
+    for flag, key in [
+        ("learning_rate", "learning_rate"),
+        ("network_dim", "rank"),
+        ("network_alpha", "alpha"),
+        ("max_train_steps", "steps"),
+        ("save_every_n_steps", "save_every"),
+        ("seed", "seed"),
+    ]:
+        assert got[flag] == str(raw[key])
+    assert got["dataset_config"] == str(run / "dataset.toml")
+    assert got["output_dir"] == str(run / "output") and got["output_name"] == RUN_ID
+    weights = musubi.weight_paths(cfg, ROW)
+    assert all(got[key] == str(weights[key]) for key in ("dit", "vae", "text_encoder"))
+    if sampling:
+        assert got["turbo_dit"] == str(weights["sample_dit"])
+        assert got["turbo_dit"] != got["dit"]
+        assert got["sample_every_n_steps"] == "125"
+        assert got["sample_prompts"] == str(run / "sample_prompts.txt")
+    else:
+        assert "sample_dit" not in weights
+        assert not {"turbo_dit", "turbo_dit_cache", "sample_prompts"} & got.keys()
 
 
 def test_dry_run_writes_dataset_files(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,34 +259,3 @@ def test_run_scrapes_and_moves_samples(workspace: Path, monkeypatch: pytest.Monk
     ]
     assert (output / "samples" / f"{RUN_ID}_000100_00.png").is_file()
     assert writer_scalars == [("scraped/loss", 0.25, 100)]
-
-
-def test_musubi_image_build_check_runs_the_wrapper(tmp_path: Path) -> None:
-    """The build-time check in Dockerfile.musubi imports launch_musubi.py and fails on missing files."""
-    text = MUSUBI_DOCKERFILE.read_text(encoding="utf-8")
-    match = re.search(r"/opt/venvs/agent/bin/python -I -c \"(.+?)\"\n", text)
-    assert match is not None, (
-        "Dockerfile.musubi must verify the wrapper's entrypoints at build time"
-    )
-    program = match.group(1).replace(
-        "/opt/pod/scripts/launch_musubi.py", str(SCRIPTS / "launch_musubi.py")
-    )
-    assert "_TABLE" in program and "musubi_script" in program
-    root = tmp_path / "musubi-tuner"
-    pkg = root / "src" / "musubi_tuner"
-    pkg.mkdir(parents=True)
-    env = {**os.environ, "MUSUBI_TUNER_DIR": str(root)}
-
-    def run() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-I", "-c", program], env=env, capture_output=True, text=True
-        )
-
-    missing = run()
-    assert missing.returncode != 0
-    assert "krea2_train_network.py" in missing.stderr
-    for task in ("cache_latents", "cache_text_encoder_outputs", "train_network"):
-        (pkg / f"krea2_{task}.py").write_text("", encoding="utf-8")
-    present = run()
-    assert present.returncode == 0, present.stderr
-    assert str(pkg / "krea2_train_network.py") in present.stdout

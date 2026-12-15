@@ -70,7 +70,7 @@ struct ReferenceAssetCatalogTests {
             receipt: ReferenceAssetReceipt(
                 slug: "violet", name: "Violet Sorrengail", trigger: "VIOLET", role: .character,
                 conceptType: "identity", description: "Young woman with dark hair silver-tipped at the ends.",
-                visualTokensRefPack: 867, visualTokensRefMod: 2048, audioTokens: 320,
+                visualTokensRefPack: 867, audioTokens: 320,
                 artifacts: [
                     ReferenceAssetArtifact(
                         kind: .refpackVisual, path: "refpack/violet.safetensors", format: "bexplains.refpack",
@@ -136,32 +136,32 @@ struct ReferenceAssetCatalogTests {
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "violet", name: "Violet", role: .character,
                 description: "Dark hair silver-tipped at the ends", visualEntries: [.image, .image],
-                visualTokensRefPack: 578, visualTokensRefMod: 2048, includeAudio: true, audioTokens: 320
+                visualTokensRefPack: 578, includeAudio: true, audioTokens: 320
             ),
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "flight-swoop", name: "Flight Swoop", role: .motion,
                 description: "Banking dragon dive", visualEntries: [.video],
-                visualTokensRefPack: 1400, visualTokensRefMod: 1400
+                visualTokensRefPack: 1400
             ),
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "tairn", name: "Tairn", role: .subject,
                 description: "Massive obsidian-black dragon with golden eyes", visualEntries: [.image, .image],
-                visualTokensRefPack: 600, visualTokensRefMod: 2048
+                visualTokensRefPack: 600
             ),
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "alloy-dagger", name: "Alloy Dagger", role: .item,
                 description: "Runed obsidian-hilted dagger", visualEntries: [.image],
-                visualTokensRefPack: 289, visualTokensRefMod: 1024
+                visualTokensRefPack: 289
             ),
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "parapet", name: "Parapet", role: .location,
                 description: "Rain-slicked narrow stone bridge above a chasm", visualEntries: [.image],
-                visualTokensRefPack: 289, visualTokensRefMod: 1024
+                visualTokensRefPack: 289
             ),
             ReferenceAssetFixtures.makeAsset(
                 in: root, slug: "rain-voice", name: "Rain Voice", role: .audio,
                 description: "Clear determined voice", visualEntries: [],
-                visualTokensRefPack: 0, visualTokensRefMod: 0, includeAudio: true, audioTokens: 240
+                visualTokensRefPack: 0, includeAudio: true, audioTokens: 240
             ),
         ]
 
@@ -215,17 +215,17 @@ struct ReferenceAssetCatalogTests {
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "violet", name: "Violet", role: .character,
             description: "Young woman with dark hair silver-tipped at the ends.",
-            visualEntries: [.image, .image], visualTokensRefPack: 578, visualTokensRefMod: 2048
+            visualEntries: [.image, .image], visualTokensRefPack: 578
         )
         let tairn = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "tairn", name: "Tairn", role: .subject,
             description: "Massive obsidian-black dragon with golden eyes.",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         let parapet = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "parapet", name: "Parapet", role: .location,
             description: "Wind-swept narrow stone bridge in heavy rain.",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualEntries: [.image], visualTokensRefPack: 289
         )
 
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
@@ -301,7 +301,7 @@ struct ReferenceAssetCatalogTests {
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "violet", name: "Violet", role: .character,
             description: "Silver-tipped dark hair.", visualEntries: [.image],
-            visualTokensRefPack: 289, visualTokensRefMod: 1024
+            visualTokensRefPack: 289
         )
         var scene = try #require(ShotsSamples.twoPersonWalk(small: true).scenes.first)
         scene.entities[0].referenceAssetSlug = "violet"
@@ -353,50 +353,40 @@ struct ReferenceAssetCatalogTests {
         try JSONEncoder().encode(escapedReceipt).write(to: escapedBuild.appendingPathComponent("receipt.json"))
         #expect(ReferenceAssetCatalog.scan(in: root).isEmpty)
 
-        // Blocker #5: deleting refpack visual on disk leaves only refmod (no dangling <Subject>/<Picture> tags).
+        // Losing the visual file must leave the audio intact without dangling picture tags.
         let violet = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "violet", name: "Violet", role: .character, description: "Silver-tipped dark hair",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 1024, includeRefMod: true
+            visualEntries: [.image], visualTokensRefPack: 289, includeAudio: true, audioTokens: 320
         )
         try FileManager.default
             .removeItem(at: violet.buildDirectory.appendingPathComponent("refpack/violet.safetensors"))
         let partialMap = ReferenceAssetCatalog.buildMap(bindings: [("violet", "ent_1")], catalog: [violet])
-        #expect(partialMap.groups.isEmpty && partialMap.pictureCount == 0 && !partialMap.allowRawPromptRequired)
+        #expect(partialMap.groups.flatMap(\.tags) == ["<Audio 1>"])
+        #expect(partialMap.pictureCount == 0 && partialMap.validSubjectTags.isEmpty)
         #expect(partialMap.assets.first?.refpackVisualPath == nil)
-        #expect(partialMap.assets.first?.refmodPath == "references/refmod/violet.safetensors")
-        #expect(partialMap.totalTokensRefPack == 0 && partialMap.totalTokensRefMod == 1024)
-
-        // Deleting remaining refmod artifact causes buildMap to classify slug as missing.
+        #expect(partialMap.totalTokensRefPack == 320 && partialMap.visualTokensRefPack == 0)
         try FileManager.default
-            .removeItem(at: violet.buildDirectory.appendingPathComponent("refmod/violet.safetensors"))
+            .removeItem(at: violet.buildDirectory.appendingPathComponent("refpack/violet-audio.safetensors"))
         let goneMap = ReferenceAssetCatalog.buildMap(bindings: [("violet", "ent_1")], catalog: [violet])
         #expect(goneMap.assets.isEmpty && goneMap.groups.isEmpty && goneMap.missingSlugs == ["violet"])
     }
 
-    @Test func audioOnlyRefModAndCollidingSlugsComputeAccurateTokensAndPaths() throws {
+    @Test func collidingSlugsComputeAccurateTokensAndPaths() throws {
         let root = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let audioRefMod = try ReferenceAssetFixtures.makeAsset(
-            in: root, slug: "voice-mod", name: "Voice Mod", role: .audio, description: "Whispered voice",
-            visualEntries: [], visualTokensRefPack: 0, visualTokensRefMod: 0,
-            includeAudio: false, audioTokens: 400, includeRefMod: true, refmodEntryKindsOverride: [.audio]
-        )
-        let audioMap = ReferenceAssetCatalog.buildMap(bindings: [("voice-mod", nil)], catalog: [audioRefMod])
-        #expect(audioMap.totalTokensRefPack == 0 && audioMap.totalTokensRefMod == 400)
-
         let foo = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "foo", name: "Foo", role: .character, description: "Hero",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 4900,
-            includeAudio: true, audioTokens: 320, includeRefMod: true
+            visualEntries: [.image], visualTokensRefPack: 289,
+            includeAudio: true, audioTokens: 320
         )
         let fooAudio = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "foo-audio", name: "Foo Audio Visual", role: .location, description: "Room",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         let fooDotAudio = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "foo.audio", name: "Foo Dot Audio", role: .item, description: "Relic",
-            visualEntries: [.image], visualTokensRefPack: 289, visualTokensRefMod: 0
+            visualEntries: [.image], visualTokensRefPack: 289
         )
         let map = ReferenceAssetCatalog.buildMap(
             bindings: [("foo", "e1"), ("foo-audio", nil), ("foo.audio", nil)],
@@ -410,7 +400,7 @@ struct ReferenceAssetCatalogTests {
             "references/refpack/foo-audio.safetensors",
             "references/refpack/foo.audio-2.safetensors",
         ])
-        #expect(map.totalTokensRefMod == 5220)
+        #expect(map.totalTokensRefPack == 3 * 289 + 320)
     }
 
     @Test func exportedNamesRemainDistinctOnCaseInsensitiveVolumes() throws {
@@ -419,7 +409,7 @@ struct ReferenceAssetCatalogTests {
         let assets = try ["Hero", "hero"].enumerated().map { index, slug in
             try ReferenceAssetFixtures.makeAsset(
                 in: root.appendingPathComponent(String(index)), slug: slug, name: slug, role: .character,
-                description: "", visualEntries: [.image], visualTokensRefPack: 20, visualTokensRefMod: 0
+                description: "", visualEntries: [.image], visualTokensRefPack: 20
             )
         }
         let map = ReferenceAssetCatalog.buildMap(bindings: [("Hero", nil), ("hero", nil)], catalog: assets)
@@ -428,22 +418,21 @@ struct ReferenceAssetCatalogTests {
         ])
     }
 
-    @Test func builtRefModCountsItsOwnCappedAudioNotTheRefPackAudio() throws {
+    @Test func audioOnlyRefPackUsesFullArtifactCount() throws {
         let root = try ReferenceAssetFixtures.makeScratchFolder()
         defer { try? FileManager.default.removeItem(at: root) }
 
-        // 65 s of audio: RefPack keeps all of it (5200 tokens), RefMod is capped at 30 s (2400).
-        let voice = try ReferenceAssetFixtures.makeAsset(
+        // A 65 s voice track contains 5200 audio tokens.
+        var voice = try ReferenceAssetFixtures.makeAsset(
             in: root, slug: "long-voice", name: "Long Voice", role: .audio, description: "Narration",
-            visualEntries: [], visualTokensRefPack: 0, visualTokensRefMod: 0,
-            includeAudio: true, audioTokens: 5200, includeRefMod: true,
-            refmodEntryKindsOverride: [.audio], refmodAudioTokens: 2400
+            visualEntries: [], visualTokensRefPack: 0,
+            includeAudio: true, audioTokens: 5200
         )
-        #expect(voice.totalTokensRefMod == 2400)
+        // Per-artifact measurements take precedence over a stale receipt total.
+        voice.receipt.audioTokens = 1
         #expect(voice.totalTokensRefPack == 5200)
         let map = ReferenceAssetCatalog.buildMap(bindings: [("long-voice", nil)], catalog: [voice])
-        #expect(map.totalTokensRefMod == 2400)
-        #expect(map.totalTokensRefMod <= ReferenceAssetCatalog.refModTokenLimit)
+        #expect(map.totalTokensRefPack == 5200 && map.audioTokens == 5200)
     }
 }
 
@@ -487,12 +476,8 @@ enum ReferenceAssetFixtures {
         description: String,
         visualEntries: [ReferenceMediaKind],
         visualTokensRefPack: Int,
-        visualTokensRefMod: Int,
         includeAudio: Bool = false,
-        audioTokens: Int = 0,
-        includeRefMod: Bool = false,
-        refmodEntryKindsOverride: [ReferenceMediaKind]? = nil,
-        refmodAudioTokens: Int? = nil
+        audioTokens: Int = 0
     ) throws -> ReferenceAssetRecord {
         let buildDir = refFolder
             .appendingPathComponent(slug, isDirectory: true)
@@ -511,19 +496,9 @@ enum ReferenceAssetFixtures {
                 formatVersion: 1, target: "h3_video", entryCount: 1, entryKinds: [.audio], tokens: audioTokens
             ))
         }
-        if includeRefMod {
-            let kinds = refmodEntryKindsOverride ?? (visualEntries + (includeAudio ? [.audio] : []))
-            artifacts.append(ReferenceAssetArtifact(
-                kind: .refmod, path: "refmod/\(slug).safetensors", format: "minimax_h3_refmod",
-                formatVersion: 5, target: "minimax-h3",
-                entryCount: max(1, kinds.count),
-                entryKinds: kinds,
-                tokens: visualTokensRefMod + (kinds.contains(.audio) ? refmodAudioTokens ?? audioTokens : 0)
-            ))
-        }
         let receipt = ReferenceAssetReceipt(
             slug: slug, name: name, role: role, description: description,
-            visualTokensRefPack: visualTokensRefPack, visualTokensRefMod: visualTokensRefMod,
+            visualTokensRefPack: visualTokensRefPack,
             audioTokens: audioTokens, artifacts: artifacts, createdAt: "2026-11-30T12:00:00Z"
         )
         try writeBuiltAsset(in: buildDir, receipt: receipt)

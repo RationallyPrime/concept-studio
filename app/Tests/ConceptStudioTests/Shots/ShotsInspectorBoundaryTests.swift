@@ -133,11 +133,8 @@ struct ShotsInspectorBoundaryTests {
         #expect(store.document == before)
     }
 
-    @Test func referenceInspectorUsesRefPackBudgetAndNativeRawTags() {
-        let audioOnly = ShotReferenceMap(
-            visualTokensRefPack: 0, visualTokensRefMod: 0, audioTokens: 400,
-            totalTokensRefPack: 400, totalTokensRefMod: 0
-        )
+    @Test func referenceInspectorUsesRefPackCountsAndNativeRawTags() {
+        let audioOnly = ShotReferenceMap(audioTokens: 400)
         #expect(ShotsShotReferenceSection.tokenSummary(audioOnly).contains("RefPack: 400 tokens"))
         #expect(ShotsShotReferenceSection.tokenSummary(audioOnly).contains("audio 400"))
 

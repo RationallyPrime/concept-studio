@@ -91,9 +91,10 @@ jobs:
           python="$PWD/pod/agent/.venv/bin/python"
           (cd pod/render/custom_nodes/ComfyUI-H3Forge && "$python" -m pytest tests -q -ra)
           "$python" -m pytest pod/render/tests/cliploops -q -ra
-      # These build real RefPack and RefMod files and need torch, which only this job installs.
-      - name: Run the reference builder's media tests
-        run: pod/agent/.venv/bin/python -m pytest pod/scripts/tests/test_build_reference_asset.py -q -ra
+      - name: Run CPU reference media tests and upstream RefPack round trip
+        env:
+          REFPACK_PARITY_SOURCE: ${{ github.workspace }}/.refpack-oracle
+        run: pod/agent/.venv/bin/python -m pytest pod/scripts/tests/test_build_reference_asset.py -v -ra
 
   render-image:
     name: render image and graph contract (CPU)

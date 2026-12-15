@@ -162,10 +162,9 @@ private struct SceneEditView: View {
                 Text("Edit list for Final Cut or Resolve").tag(SceneExportMode.fcpxml)
             }.pickerStyle(.radioGroup).labelsHidden()
             DisclosureGroup("Output settings") {
-                if mode != .fcpxml {
-                    Picker("Codec", selection: $codec) {
-                        ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
+                // The edit list ships movie copies of the sources; the codec is theirs.
+                Picker("Codec", selection: $codec) {
+                    ForEach(SceneCodec.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Canvas", selection: $canvas) {
                     Text("Automatic").tag(nil as ShotCanvas?)

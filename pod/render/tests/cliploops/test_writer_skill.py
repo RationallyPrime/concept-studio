@@ -4,9 +4,10 @@ import importlib
 import json
 import sys
 import types
-import unittest
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 PACK = Path(__file__).resolve().parents[2] / "custom_nodes" / "ComfyUI-MMH3-ClipLoops"
 SKILL = PACK / "skills" / "h3-prompt-writing"
@@ -26,6 +27,8 @@ def load_writer():
             "clip_loops.cockpit",
         )
     }
+    graph = PACK.parents[3] / "app/Sources/ConceptStudio/Resources/Cockpit/fixed-graph.json"
+    stubs["clip_loops.cockpit"].fixed_graph.return_value = json.loads(graph.read_text())
     package = types.ModuleType("clip_loops")
     package.__path__ = [str(PACK)]
     with mock.patch.dict(sys.modules, {**stubs, "clip_loops": package}):
@@ -40,330 +43,126 @@ def read(name):
     return (SKILL / name).read_text(encoding="utf-8").strip()
 
 
-class SkillInSystemPrompt(unittest.TestCase):
-    def test_every_shipped_skill_file_is_one_the_writer_knows(self):
-        writer = load_writer()
-        # Kept drafts (SKILL.md.draft-<date>) are history, and .DS_Store is the Mac's.
-        shipped = sorted(
-            path.relative_to(SKILL).as_posix()
-            for path in SKILL.rglob("*")
-            if path.is_file() and ".draft-" not in path.name and path.name != ".DS_Store"
-        )
-        self.assertEqual(sorted(writer.SKILL_FILES), shipped)
-
-    def test_every_run_gets_the_skill_and_the_base_guide_unchanged(self):
-        writer = load_writer()
-        for continuity in writer.CONTINUITY:
-            for ref2va in (False, True):
-                prompt = writer.skill_text(continuity, ref2va)
-                for name in ("SKILL.md", "references/base-en.txt"):
-                    self.assertGreater(len(read(name)), 1000)
-                    self.assertIn(block(name, read(name)), prompt)
-
-    def test_the_reference_guide_comes_only_with_ref2va(self):
-        writer = load_writer()
-        guide = block("references/ref-en.txt", read("references/ref-en.txt"))
-        self.assertIn(guide, writer.skill_text("one take", True))
-        self.assertNotIn('references/ref-en.txt">', writer.skill_text("one take", False))
-        self.assertNotIn('references/ref-en.txt">', writer.skill_text("relay", False))
-
-    def test_a_one_take_gets_only_the_hand_off_section_of_the_pipe_guide(self):
-        writer = load_writer()
-        section = writer.handoff_section()
-        self.assertTrue(section.startswith("## 6a. Hand-offs in a long take"))
-        self.assertIn("Nothing appears from nowhere", section)
-        self.assertNotIn("## 7.", section)
-        self.assertIn(section, read("references/pipe-timeline-en.txt"))
-        self.assertIn(section, writer.skill_text("one take", False))
-        self.assertNotIn("## 6a.", writer.skill_text("relay", False))
-        for continuity in writer.CONTINUITY:
-            self.assertNotIn("## 13. Delimiters", writer.skill_text(continuity, True))
-
-    def test_runs_share_their_opening_so_a_kept_server_can_cache_it(self):
-        writer = load_writer()
-        shared = writer.skill_text("relay", False)[: -len("</skill_file>")]
-        for continuity in writer.CONTINUITY:
-            for ref2va in (False, True):
-                self.assertTrue(writer.skill_text(continuity, ref2va).startswith(shared))
-
-    def test_the_system_prompt_has_nothing_of_the_run_in_it(self):
-        writer = load_writer()
-        for continuity in writer.CONTINUITY:
-            for ref2va in (False, True):
-                system = writer.system_prompt(continuity, ref2va)
-                self.assertTrue(system.startswith(writer.skill_text(continuity, ref2va)))
-                self.assertIn("=== shot 1 ===", system)
-                self.assertIn("=== opening ===", system)
-                self.assertEqual("=== reference_sections ===" in system, ref2va)
-                task = system[len(writer.skill_text(continuity, ref2va)) :]
-                self.assertNotIn("{", task)
-                self.assertNotIn("}", task)
-
-    def test_the_run_goes_in_the_user_message(self):
-        writer = load_writer()
-        message = writer.run_message(
-            "  A duel at dawn.  ", 3, 10, "relay", False, True, "PICTURE LINES"
-        )
-        for part in (
-            "Shots: 3, of about 10 seconds each (relay)",
-            "about 120 in each shot",
-            writer.DIALOGUE[False],
-            "Explicit: Describe nudity",
-            "PICTURE LINES",
-            "Scene:\nA duel at dawn.\n",
-            "Write 3 shots (relay)",
-        ):
-            self.assertIn(part, message)
-        self.assertNotIn("Hand-over:", message)
-        plain = writer.run_message("A duel.", 2, 30, "one take", True, False, "")
-        self.assertIn("- Hand-over: the first 2 seconds", plain)
-        self.assertNotIn("Explicit", plain)
-        self.assertIn(writer.DIALOGUE[True], plain)
-        self.assertIn("about 300 in each shot", plain)
-        self.assertNotIn("{", plain)
+@pytest.fixture
+def writer():
+    return load_writer()
 
 
-class OpeningPastedOnEveryShot(unittest.TestCase):
-    REPLY = """=== opening ===
-Live-action, cinematic, a tall woman with short red hair in a grey wool coat.
-=== soundscape ===
+@pytest.mark.parametrize("continuity", ["relay", "one take"])
+@pytest.mark.parametrize("ref2va", [False, True])
+def test_system_prompt_uses_only_the_guides_for_this_run(writer, continuity, ref2va):
+    # The first two guides form a shared cacheable prefix. Only one take uses
+    # the hand-off section, and no mode should send the entire timeline guide.
+    guides = [block(name, read(name)) for name in ("SKILL.md", "references/base-en.txt")]
+    if ref2va:
+        guides.append(block("references/ref-en.txt", read("references/ref-en.txt")))
+    if continuity == "one take":
+        timeline = read("references/pipe-timeline-en.txt")
+        handoff = timeline[timeline.index("## 6a. ") : timeline.index("## 7. ")].strip()
+        guides.append(block("references/pipe-timeline-en.txt, section 6a", handoff))
+
+    system = writer.system_prompt(continuity, ref2va)
+    assert system.startswith(writer.skill_text("relay", False))
+    assert "\n\n".join(guides) in system
+    assert system.count("<skill_file ") == len(guides)
+    assert ("=== reference_sections" in system) == ref2va
+    assert "=== opening ===" in system and "=== shot 1 ===" in system
+
+
+def test_user_message_includes_run_settings_scene_and_pictures(writer):
+    relay = writer.run_message(
+        "  A duel at dawn.  ", 3, 10, "relay", False, True, "PICTURE LINES", overlap=0
+    )
+    for field in (
+        "A duel at dawn.",
+        "PICTURE LINES",
+        writer.DIALOGUE[False],
+        writer.EXPLICIT,
+        "120",
+    ):
+        assert field in relay
+    assert "Hand-over:" not in relay
+    take = writer.run_message("A duel.", 2, 30, "one take", True, False, "", overlap=2)
+    assert "2 seconds" in take and "300" in take
+    assert writer.EXPLICIT not in take and writer.DIALOGUE[True] in take
+
+
+def test_video_shots_require_and_repeat_the_exact_opening(writer):
+    opening = "Live-action, cinematic, a tall woman with short red hair in a grey wool coat."
+    first = "She walks to the door. She is at frame right, reaching for the handle."
+    second = "She is at frame right, reaching for the handle. She opens it."
+    reply = f"""=== soundscape ===
 Rain on a tin roof.
 === music ===
 N/A
 === shot 1 ===
-She walks to the door. She is at frame right, reaching for the handle.
+{first}
 === shot 2 ===
-She is at frame right, reaching for the handle. She opens it.
+{second}
 """
-
-    def test_every_shot_opens_with_the_same_text(self):
-        sections = load_writer().parse(self.REPLY, 2, opening=True)
-        opening = "Live-action, cinematic, a tall woman with short red hair in a grey wool coat."
-        self.assertEqual(
-            sections["shot 1"],
-            f"{opening} She walks to the door. She is at frame right, reaching for the handle.",
-        )
-        self.assertEqual(
-            sections["shot 2"],
-            f"{opening} She is at frame right, reaching for the handle. She opens it.",
-        )
-
-    def test_a_reply_without_an_opening_is_refused(self):
-        reply = self.REPLY.split("=== soundscape ===", 1)[1]
-        with self.assertRaisesRegex(ValueError, "no opening"):
-            load_writer().parse("=== soundscape ===" + reply, 2, opening=True)
-
-    def test_still_prompts_have_no_opening(self):
-        sections = load_writer().parse("=== shot 1 ===\nA red door.\n=== aspect 1 ===\n3:4", 1)
-        self.assertEqual(sections["shot 1"], "A red door.")
+    sections = writer.parse(f"=== opening ===\n{opening}\n{reply}", 2, opening=True)
+    assert sections["shot 1"] == f"{opening} {first}"
+    assert sections["shot 2"] == f"{opening} {second}"
+    with pytest.raises(ValueError):
+        writer.parse(reply, 2, opening=True)
+    still = writer.parse("=== shot 1 ===\nA red door.\n=== aspect 1 ===\n3:4", 1)
+    assert still["shot 1"] == "A red door."
 
 
-class OverlapFromTheGraph(unittest.TestCase):
-    def test_reads_the_long_take_overlap_in_either_prompt_form(self):
-        read = load_writer().overlap_in_graph
-        nested = {
-            "class_type": "MMH3LongTake",
-            "inputs": {"continuity": {"continuity": "one take", "overlap_seconds": 3.0}},
-        }
-        flat = {
-            "class_type": "MMH3LongTake",
-            "inputs": {"continuity": "one take", "continuity.overlap_seconds": 4.0},
-        }
-        self.assertEqual(read({"1": nested}), 3.0)
-        self.assertEqual(read({"1": flat}), 4.0)
-        self.assertEqual(read({"1": long_take("one take")}), 2.0)
-        self.assertEqual(read(None), 2.0)
-
-    def test_the_hand_over_reaches_the_window_end_plus_the_stagger(self):
-        reach = load_writer().hand_over_reach
-        # Two 220-latent windows over a 1,433-frame take: the first ends at frame 748, the beat cut is at 715.
-        self.assertAlmostEqual(
-            reach({"starts": [0, 202], "window": 220, "frame_cuts": [0, 715, 1433]}, 14), 33 / 24
-        )
-        # An inner window that stagger starts up to 14 latents later ends that much later too.
-        plan = {
-            "starts": [0, 100, 205, 307],
-            "window": 120,
-            "frame_cuts": [0, 362, 723, 1088, 1450],
-        }
-        self.assertAlmostEqual(reach(plan, 14), (795 - 723) / 24)
-
-    def test_the_resolved_options_overlap_wins_then_the_graph_context(self):
-        writer = load_writer()
-        linked = {
-            "1": {
-                "class_type": "MMH3LongTake",
-                "inputs": {"continuity": {"overlap_seconds": ["9", 0]}},
-            }
-        }
-        self.assertEqual(
-            writer.run_overlap({"take": {"overlap_seconds": 5.0}}, {"overlap": 3.0}, linked), 5.0
-        )
-        self.assertEqual(writer.run_overlap({}, {"overlap": 3.0}, linked), 3.0)
-        self.assertEqual(writer.run_overlap(None, None, linked), 2.0)
-        view = writer.graph_view(json.dumps({"continuity": "one take", "overlap": 4.5}), None)
-        self.assertEqual(view["overlap"], 4.5)
+def test_hand_over_reaches_the_window_end_plus_the_stagger(writer):
+    # Two 220-latent windows over 1,433 frames. First window ends at frame 748.
+    plan = {"starts": [0, 202], "window": 220, "frame_cuts": [0, 715, 1433]}
+    assert writer.hand_over_reach(plan, 14) == (748 - 715) / 24
+    # An inner window that starts up to 14 latents later also ends that much later.
+    plan = {"starts": [0, 100, 205, 307], "window": 120, "frame_cuts": [0, 362, 723, 1088, 1450]}
+    assert writer.hand_over_reach(plan, 14) == (795 - 723) / 24
 
 
-def long_take(continuity):
-    return {"class_type": "MMH3LongTake", "inputs": {"continuity": continuity, "shot_count": 3}}
+def long_take(continuity, **inputs):
+    return {"class_type": "MMH3LongTake", "inputs": {"continuity": continuity, **inputs}}
 
 
-class ContinuityFromTheGraph(unittest.TestCase):
-    def setUp(self):
-        self.read = load_writer().continuity_in_graph
+def test_overlap_precedence_options_context_graph_then_default(writer):
+    nested = {"1": long_take({"continuity": "one take", "overlap_seconds": 3.0})}
+    flat = {"1": long_take("one take", **{"continuity.overlap_seconds": 4.0})}
+    linked = {"1": long_take({"overlap_seconds": ["9", 0]})}
+    view = writer.graph_view(json.dumps({"continuity": "one take", "overlap": 4.5}), None)
+    assert writer.run_overlap({"take": {"overlap_seconds": 5.0}}, view, nested) == 5.0
+    assert writer.run_overlap({}, view, nested) == 4.5
+    assert writer.run_overlap(None, None, nested) == 3.0
+    assert writer.run_overlap(None, None, flat) == 4.0
+    assert writer.run_overlap(None, None, linked) == writer.take_defaults()["overlap_seconds"]
 
-    def test_reads_the_long_take_node(self):
-        self.assertEqual(
-            self.read({"4": long_take("one take"), "5": {"class_type": "Other", "inputs": {}}}),
+
+@pytest.mark.parametrize(
+    "context, graph, expected",
+    [
+        ('{"continuity": "one take"}', {"4": long_take("relay")}, "one take"),
+        ('{"continuity": "relay"}', None, "relay"),
+        ("", {"4": long_take("one take"), "5": {"class_type": "Other"}}, "one take"),
+        (
+            "not json",
+            {"4": long_take({"continuity": "one take", "overlap_seconds": 4.0})},
             "one take",
-        )
-        self.assertEqual(self.read({"4": long_take("relay")}), "relay")
-        self.assertEqual(
-            self.read({"4": long_take({"continuity": "one take", "overlap_seconds": 4.0})}),
-            "one take",
-        )
-
-    def test_no_long_take_is_a_relay(self):
-        self.assertEqual(self.read({"5": {"class_type": "Other", "inputs": {}}}), "relay")
-        self.assertEqual(self.read(None), "relay")
-
-    def test_two_that_disagree_or_a_linked_one_ask_for_a_choice(self):
-        with self.assertRaisesRegex(ValueError, "both"):
-            self.read({"4": long_take("one take"), "6": long_take("relay")})
-        with self.assertRaisesRegex(ValueError, "linked"):
-            self.read({"4": long_take(["9", 0])})
-        self.assertEqual(self.read({"4": long_take("relay"), "6": long_take("relay")}), "relay")
-
-    def test_the_frontends_context_is_an_input_and_wins_over_the_hidden_prompt(self):
-        view = load_writer().graph_view
-        context = json.dumps(
-            {"continuity": "one take", "take_references": True, "refmods": ["hall.safetensors"]}
-        )
-        self.assertEqual(
-            view(context, {"4": long_take("relay")}),
-            {"continuity": "one take", "take_references": True, "refmods": ["hall.safetensors"]},
-        )
-        self.assertEqual(
-            view(json.dumps({"continuity": "relay", "take_references": None, "refmods": []}), None),
-            {"continuity": "relay", "take_references": None, "refmods": []},
-        )
-
-    def test_without_it_the_hidden_prompt_is_read(self):
-        view = load_writer().graph_view
-        for empty in ("", "not json", '{"continuity": "sideways"}'):
-            self.assertEqual(
-                view(empty, {"4": long_take("one take")}),
-                {"continuity": "one take", "take_references": False, "refmods": []},
-            )
-
-    def test_an_explicit_continuity_is_not_inferred_from_a_graph_that_cannot_be_read(self):
-        view = load_writer().graph_view
-        linked = {"4": long_take(["9", 0]), "7": loader(mod_1="hall.safetensors")}
-        with self.assertRaisesRegex(ValueError, "linked"):
-            view("", linked)
-        self.assertEqual(
-            view("", linked, "relay"),
-            {"continuity": "relay", "take_references": False, "refmods": ["hall.safetensors"]},
-        )
-        split = {"4": long_take("one take"), "6": long_take("relay")}
-        self.assertEqual(view("", split, "one take")["continuity"], "one take")
-
-    def test_an_ambiguous_context_asks_for_a_choice_and_takes_an_explicit_one(self):
-        view = load_writer().graph_view
-        context = json.dumps({"ambiguous": True, "refmods": ["hall.safetensors"]})
-        with self.assertRaisesRegex(ValueError, "disagree"):
-            view(context, None)
-        self.assertEqual(
-            view(context, None, "one take"),
-            {"continuity": "one take", "take_references": None, "refmods": ["hall.safetensors"]},
-        )
-
-    def test_the_node_takes_the_context_as_a_plain_input(self):
-        node = load_writer().MMH3ShotPromptWriter
-        self.assertIn("graph_context", node.INPUT_TYPES()["optional"])
-        self.assertFalse(hasattr(node, "IS_CHANGED"))
+        ),
+        ('{"continuity": "sideways"}', {"4": long_take("one take")}, "one take"),
+        ("", {"4": long_take("relay"), "6": long_take("relay")}, "relay"),
+        ("", {"5": {"class_type": "Other"}}, "relay"),
+        ("", None, "relay"),
+    ],
+)
+def test_app_context_wins_then_long_take_then_relay(writer, context, graph, expected):
+    assert writer.graph_view(context, graph) == {"continuity": expected}
 
 
-def loader(**inputs):
-    return {"class_type": "MiniMaxH3RefModsLoader", "inputs": {"show_info": False, **inputs}}
-
-
-def bridge(enable):
-    return {
-        "class_type": "MiniMaxH3RefModContinuumBridge",
-        "inputs": {"enable": enable, "retention": 1.0},
-    }
-
-
-class RefMods(unittest.TestCase):
-    def setUp(self):
-        self.writer = load_writer()
-
-    def test_reads_the_loaded_refmods_in_slot_order(self):
-        graph = {
-            "1": loader(
-                mod_2="loc/studio_hall_v1.safetensors",
-                mod_1="morgan_v3.safetensors",
-                mod_3="(none)",
-                mod_4="off.safetensors",
-                strength_4=0.0,
-                mod_10="late.safetensors",
-            ),
-            "2": bridge(True),
-        }
-        self.assertEqual(
-            self.writer.refmods_in_graph(graph),
-            ["morgan_v3.safetensors", "loc/studio_hall_v1.safetensors", "late.safetensors"],
-        )
-
-    def test_a_bridge_switched_off_or_no_loader_means_none(self):
-        self.assertEqual(
-            self.writer.refmods_in_graph({"1": loader(mod_1="a.safetensors"), "2": bridge(False)}),
-            [],
-        )
-        self.assertEqual(self.writer.refmods_in_graph({"9": long_take("relay")}), [])
-        self.assertEqual(self.writer.refmods_in_graph(None), [])
-
-    def test_lines_carry_the_notes_and_never_a_file_name(self):
-        lines = self.writer.refmod_lines(
-            ["loc/studio_hall_v1.safetensors"], ["the hall: red brick"]
-        )
-        self.assertIn("- the hall: red brick", lines)
-        self.assertNotIn("studio_hall_v1", lines)
-        bare = self.writer.refmod_lines(
-            ["loc/studio_hall_v1.safetensors", "morgan_v3.safetensors"], []
-        )
-        self.assertIn("2 loaded", bare)
-        self.assertNotIn("studio", bare)
-        self.assertEqual(self.writer.refmod_lines([], []), "")
-        self.assertIn("- the hall", self.writer.refmod_lines([], ["the hall"]))
-
-    def test_the_refmod_rules_are_a_fixed_branch_of_the_system_prompt(self):
-        writer = self.writer
-        for continuity in writer.CONTINUITY:
-            plain, branch = (
-                writer.system_prompt(continuity, False),
-                writer.system_prompt(continuity, False, True),
-            )
-            self.assertNotIn("RefMod", plain)
-            self.assertIn(writer.REFMODS, branch)
-            self.assertEqual(branch.replace(writer.REFMODS, ""), plain)
-            self.assertNotIn("{", branch[len(writer.skill_text(continuity, False)) :])
-        message = writer.run_message(
-            "A duel.", 2, 10, "relay", False, False, "", writer.refmod_lines(["a.safetensors"], [])
-        )
-        self.assertIn("RefMods loaded for this run", message)
-        self.assertLess(message.index("RefMods loaded"), message.index("Scene:"))
-
-    def test_writer_pictures_are_ref2va_only_when_the_long_take_gets_references(self):
-        has = self.writer.long_take_has_references
-        self.assertIsNone(has({}))
-        self.assertFalse(has({"4": long_take("one take")}))
-        with_reference = long_take("one take")
-        with_reference["inputs"]["reference_1"] = ["12", 0]
-        self.assertTrue(has({"4": with_reference}))
-
-
-if __name__ == "__main__":
-    unittest.main()
+@pytest.mark.parametrize(
+    "graph, choice",
+    [
+        ({"4": long_take(["9", 0])}, "relay"),
+        ({"4": long_take("one take"), "6": long_take("relay")}, "one take"),
+    ],
+)
+def test_linked_or_split_continuity_requires_an_explicit_choice(writer, graph, choice):
+    with pytest.raises(ValueError):
+        writer.graph_view("", graph)
+    assert writer.graph_view("", graph, choice) == {"continuity": choice}

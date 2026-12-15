@@ -67,9 +67,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         public var entityIDs: [EntityID]
         public var refpackVisualPath: String?
         public var refpackAudioPath: String?
-        public var refmodPath: String?
         public var visualTokensRefPack: Int
-        public var visualTokensRefMod: Int
         public var audioTokens: Int
 
         public init(
@@ -80,9 +78,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             entityIDs: [EntityID] = [],
             refpackVisualPath: String? = nil,
             refpackAudioPath: String? = nil,
-            refmodPath: String? = nil,
             visualTokensRefPack: Int = 0,
-            visualTokensRefMod: Int = 0,
             audioTokens: Int = 0
         ) {
             self.slug = slug
@@ -92,9 +88,7 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
             self.entityIDs = entityIDs
             self.refpackVisualPath = refpackVisualPath
             self.refpackAudioPath = refpackAudioPath
-            self.refmodPath = refmodPath
             self.visualTokensRefPack = visualTokensRefPack
-            self.visualTokensRefMod = visualTokensRefMod
             self.audioTokens = audioTokens
         }
     }
@@ -104,10 +98,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
     public var assets: [AssetSummary]
     public var missingSlugs: [String]
     public var visualTokensRefPack: Int
-    public var visualTokensRefMod: Int
     public var audioTokens: Int
     public var totalTokensRefPack: Int
-    public var totalTokensRefMod: Int
     public var pictureCount: Int
     public var videoCount: Int
     public var audioCount: Int
@@ -156,10 +148,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         assets: [AssetSummary] = [],
         missingSlugs: [String] = [],
         visualTokensRefPack: Int = 0,
-        visualTokensRefMod: Int = 0,
         audioTokens: Int = 0,
         totalTokensRefPack: Int? = nil,
-        totalTokensRefMod: Int? = nil,
         pictureCount: Int = 0,
         videoCount: Int = 0,
         audioCount: Int = 0,
@@ -170,10 +160,8 @@ public struct ShotReferenceMap: Codable, Sendable, Equatable {
         self.assets = assets
         self.missingSlugs = missingSlugs
         self.visualTokensRefPack = visualTokensRefPack
-        self.visualTokensRefMod = visualTokensRefMod
         self.audioTokens = audioTokens
         self.totalTokensRefPack = totalTokensRefPack ?? (visualTokensRefPack + audioTokens)
-        self.totalTokensRefMod = totalTokensRefMod ?? (visualTokensRefMod + audioTokens)
         self.pictureCount = pictureCount
         self.videoCount = videoCount
         self.audioCount = audioCount
@@ -225,11 +213,6 @@ public extension ReferenceAssetCatalog {
         var rawGroups: [RawReferenceGroup] = []
         var summaries: [ShotReferenceMap.AssetSummary] = []
         var usedPaths: Set<String> = []
-        var visualRefPack = 0
-        var visualRefMod = 0
-        var audioTokens = 0
-        var totalRefPack = 0
-        var totalRefMod = 0
 
         for slug in orderedSlugs {
             guard let record = bySlug[slug] else {
@@ -238,8 +221,7 @@ public extension ReferenceAssetCatalog {
             }
             let visualArtifact = record.availableArtifact(.refpackVisual)
             let audioArtifact = record.availableArtifact(.refpackAudio)
-            let refmodArtifact = record.availableArtifact(.refmod)
-            guard visualArtifact != nil || audioArtifact != nil || refmodArtifact != nil else {
+            guard visualArtifact != nil || audioArtifact != nil else {
                 missingSlugs.append(slug)
                 continue
             }
@@ -250,8 +232,6 @@ public extension ReferenceAssetCatalog {
                 ? claimPackagePath(directory: "references/refpack", stem: safeSlug, used: &usedPaths) : nil
             let audioPath = audioArtifact != nil
                 ? claimPackagePath(directory: "references/refpack", stem: "\(safeSlug).audio", used: &usedPaths) : nil
-            let refmodPath = refmodArtifact != nil
-                ? claimPackagePath(directory: "references/refmod", stem: safeSlug, used: &usedPaths) : nil
 
             if let visualArtifact {
                 rawGroups.append(RawReferenceGroup(
@@ -270,22 +250,16 @@ public extension ReferenceAssetCatalog {
             summaries.append(ShotReferenceMap.AssetSummary(
                 slug: record.slug, name: record.name, role: record.role, description: record.description,
                 entityIDs: entityIDs, refpackVisualPath: visualPath, refpackAudioPath: audioPath,
-                refmodPath: refmodPath, visualTokensRefPack: record.visualTokensRefPack,
-                visualTokensRefMod: record.visualTokensRefMod, audioTokens: record.audioTokens
+                visualTokensRefPack: record.tokens(for: visualArtifact),
+                audioTokens: record.tokens(for: audioArtifact)
             ))
-            visualRefPack += record.visualTokensRefPack
-            visualRefMod += record.visualTokensRefMod
-            audioTokens += record.audioTokens
-            let tokens = record.tokens(visual: visualArtifact, audio: audioArtifact, mod: refmodArtifact)
-            totalRefPack += tokens.refPack
-            totalRefMod += tokens.refMod
         }
 
         let numbered = assignIDsAndPresentationTags(rawGroups)
         return ShotReferenceMap(
             groups: numbered.groups, assets: summaries, missingSlugs: missingSlugs,
-            visualTokensRefPack: visualRefPack, visualTokensRefMod: visualRefMod, audioTokens: audioTokens,
-            totalTokensRefPack: totalRefPack, totalTokensRefMod: totalRefMod,
+            visualTokensRefPack: summaries.reduce(0) { $0 + $1.visualTokensRefPack },
+            audioTokens: summaries.reduce(0) { $0 + $1.audioTokens },
             pictureCount: numbered.pictureCount, videoCount: numbered.videoCount, audioCount: numbered.audioCount,
             allowRawPromptRequired: !numbered.groups.isEmpty
         )

@@ -16,9 +16,9 @@ public enum SceneExport {
         let ext = switch mode {
         case .movie: codec.fileExtension
         case .clips: ""
-        case .fcpxml: "fcpxml"
+        case .fcpxml: ""
         }
-        let stem = fileName(cut.name) + (mode == .clips ? " clips" : "")
+        let stem = fileName(cut.name) + (mode == .clips ? " clips" : mode == .fcpxml ? " edit list" : "")
         return try await publish(stem: stem, ext: ext, in: folder) { payload in
             switch mode {
             case .movie:
@@ -41,9 +41,48 @@ public enum SceneExport {
                     try await SceneMovie.write(clip, codec: codec, gainDB: gainDB, to: url)
                 }
             case .fcpxml:
-                try SceneEditList.document(cut, gainDB: gainDB).xmlData(options: .nodePrettyPrint).write(to: payload)
+                try await writeEditList(cut, codec: codec, gainDB: gainDB, name: fileName(cut.name), to: payload)
             }
         }
+    }
+
+    /// A folder holding the XML and a `media` folder of fresh copies, one per distinct source. The copies go
+    /// through the same writer as the clips, so no container metadata or project path reaches the editor.
+    private static func writeEditList(
+        _ cut: SceneCut, codec: SceneCodec, gainDB: Double, name: String, to folder: URL
+    ) async throws {
+        let media = folder.appendingPathComponent("media", isDirectory: true)
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        var seen: Set<URL> = []
+        let firsts = cut.placements.filter { placement in
+            guard let source = placement.source, placement.issue == nil else { return false }
+            return seen.insert(source.url).inserted
+        }
+        var copies: [URL: SceneEditList.Copy] = [:]
+        let digits = max(2, String(firsts.count).count)
+        for (index, placement) in firsts.enumerated() {
+            try Task.checkCancellation()
+            guard let source = placement.source else { continue }
+            let stem = String(format: "%0*d", digits, index + 1) + " - " + fileName(placement.name)
+            let file = stem + "." + codec.fileExtension
+            // The whole source span at the source's own size and cadence, so clip times only shift by its start.
+            let whole = SceneCut.Placement(
+                id: placement.id,
+                name: placement.name,
+                source: source,
+                range: source.span,
+                frameCount: placement.frameCount,
+                inFrame: 0,
+                outFrameExclusive: placement.frameCount
+            )
+            let copy = SceneCut(name: stem, size: source.size, frameDuration: source.frameDuration, placements: [whole])
+            try await SceneMovie.write(copy, codec: codec, gainDB: 0, to: media.appendingPathComponent(file))
+            let path = "media/" + (file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file)
+            copies[source.url] = SceneEditList.Copy(name: stem, path: path, duration: copy.duration)
+        }
+        try SceneEditList.document(cut, gainDB: gainDB, copies: copies)
+            .xmlData(options: .nodePrettyPrint)
+            .write(to: folder.appendingPathComponent(name + ".fcpxml"))
     }
 
     static func publish(

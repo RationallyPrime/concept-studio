@@ -481,7 +481,6 @@ def test_authenticated_job_control_persists_ack_before_offline_cap_stop(monkeypa
     ("role", "location", "suffix"),
     [
         ("adapter", "models/loras", ".safetensors"),
-        ("refmod", "models/refmods", ".safetensors"),
         ("refpack", "models/refpacks/references", ".references.safetensors"),
         ("placement", "input", ".mov"),
         ("source", "input", ".mp4"),
