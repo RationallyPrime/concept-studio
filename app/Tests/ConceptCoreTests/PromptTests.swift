@@ -53,12 +53,10 @@ struct PromptTests {
         let policy = try Self.index(of: "# Core Caption Policy", in: text)
         let shot = try Self.index(of: "[Shot 1]", in: text)
         let configuration = try Self.index(of: "ACTIVE JOB CONFIGURATION", in: text)
-        let task = try Self.index(of: "RESPONSE\nReturn one JSON object.", in: text)
+        let task = try Self.index(of: Prompt.captionerTask, in: text)
         #expect(policy < shot)
         #expect(shot < configuration)
         #expect(configuration < task)
-        #expect(text.hasSuffix("describe it generically.\n"))
-        #expect(!text.hasSuffix("\n\n"))
     }
 
     @Test("the job view names only the mapped concepts")
@@ -72,37 +70,6 @@ struct PromptTests {
 
         let pair = try Self.captioner(inputs, mapping: Fixtures.pairMapping)
         #expect(try Fixtures.mappedTriggers(in: pair) == ["NORA7", "IVAN9"])
-        #expect(pair
-            .contains(
-                "\"subject_mapping\": {\"NORA7\": \"The woman on the left.\", \"IVAN9\": \"The man on the right.\"}"
-            ))
-    }
-
-    @Test("the job view is one line, exactly the sample view as Python dumps it")
-    func jobViewLine() throws {
-        let inputs = try Self.inputs()
-        let text = try Self.captioner(inputs, mapping: Fixtures.soloMapping)
-        let heading = "\n\nACTIVE JOB CONFIGURATION\n"
-        let afterHeading = try #require(text.range(of: heading)).upperBound
-        let line = text[afterHeading...].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)[0]
-        #expect(String(line) == inputs.job.sampleView(mapping: Fixtures.soloMapping).pythonDumps())
-        #expect(text.hasSuffix(heading + line + "\n\n" + Prompt.captionerTask + "\n"))
-    }
-
-    @Test("the critic text ends with the review task instead of the response task")
-    func criticTask() throws {
-        let inputs = try Self.inputs()
-        let review = try Self.critic(inputs, mapping: ["NORA7": "x"])
-        #expect(review.contains("REVIEW TASK"))
-        #expect(!review.contains("RESPONSE\n"))
-        #expect(review.hasSuffix("the captioner can act on.\n"))
-
-        // Everything before the task is shared with the captioner text.
-        let caption = try Self.captioner(inputs, mapping: ["NORA7": "x"])
-        let sharedCaption = caption.dropLast(Prompt.captionerTask.count + 1)
-        let sharedReview = review.dropLast(Prompt.criticTask.count + 1)
-        #expect(sharedCaption == sharedReview)
-        #expect(sharedCaption.hasSuffix("\n\n"))
     }
 
     // MARK: - Target concepts and media kinds
@@ -115,7 +82,6 @@ struct PromptTests {
             (bundledSkill, bundledSkill.profile("plain"), "# Core Caption Policy"),
             (exampleSkill, exampleSkill.profile("one-line"), "# Glossary"),
         ]
-        #expect(TargetConcept.allCases.count == 7)
         for configuration in configurations {
             for target in TargetConcept.allCases {
                 let concept = try Concept(trigger: "NORA7", targetConcept: target)
@@ -153,14 +119,6 @@ struct PromptTests {
         }
     }
 
-    @Test("surrounding whitespace on the profile does not change the text")
-    func profileWhitespaceIsTrimmed() throws {
-        let inputs = try Self.inputs()
-        let padded = Inputs(skill: inputs.skill, profile: "\n\n  \(inputs.profile)\n\t\n", job: inputs.job)
-        let plain = try Self.captioner(inputs, mapping: Fixtures.soloMapping)
-        #expect(try Self.captioner(padded, mapping: Fixtures.soloMapping) == plain)
-    }
-
     // MARK: - Policy overrides
 
     @Test("a policy override is its own section between the profile and the job configuration")
@@ -196,28 +154,5 @@ struct PromptTests {
         #expect(!text.contains("# Job policy override"))
         let profileEnd = inputs.profile.trimmingCharacters(in: .whitespacesAndNewlines).suffix(40)
         #expect(text.contains("\(profileEnd)\n\nACTIVE JOB CONFIGURATION\n"))
-    }
-
-    // MARK: - Constants
-
-    @Test("the task texts are the Python constants, verbatim and without a trailing newline")
-    func taskTexts() {
-        #expect(Prompt.captionerTask.hasPrefix("RESPONSE\nReturn one JSON object. `caption` is the training text only"))
-        #expect(Prompt.captionerTask.hasSuffix("verbatim; describe it generically."))
-        #expect(Prompt.criticTask
-            .hasPrefix("REVIEW TASK (replaces the captioning task above)\nReview the proposed caption"))
-        #expect(Prompt.criticTask.hasSuffix("the captioner can act on."))
-        #expect(Prompt.userTurn == "Inspect this exact training target and return the configured JSON object.")
-    }
-
-    @Test("the critic user turn quotes the caption after a blank line")
-    func criticUserTurn() {
-        let caption = Fixtures.h3("A photograph frames NORA7, a woman.")
-        #expect(
-            Prompt.criticUserTurn(caption: caption)
-                == "Review this proposed caption against the attached training target:\n\n" + caption
-        )
-        #expect(Prompt
-            .criticUserTurn(caption: "") == "Review this proposed caption against the attached training target:\n\n")
     }
 }

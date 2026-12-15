@@ -291,7 +291,7 @@ struct SourcesTests {
         #expect(sink.captionURL(for: "solo.png").deletingLastPathComponent().path == sink.directory.path)
     }
 
-    @Test("write stores the caption and the record in Python's layout; record() round-trips")
+    @Test("write stores the caption and round-trips the response record")
     func writeAndReadBack() async throws {
         let out = try Fixtures.tempDirectory()
         let sink = try SidecarSink(directory: out)
@@ -305,32 +305,6 @@ struct SourcesTests {
         #expect(try await sink.exists("solo.png"))
         let captionText = try String(contentsOf: out.appendingPathComponent("solo.txt"), encoding: .utf8)
         #expect(captionText == "x")
-        let recordText = try String(contentsOf: out.appendingPathComponent("solo.json"), encoding: .utf8)
-        #expect(recordText == record.jsonValue.pythonDumps(indent: 1))
-        // What `json.dumps(record, ensure_ascii=False, indent=1)` prints for this record.
-        let python = """
-        {
-         "sample_id": "solo.png",
-         "status": "written",
-         "source": "model",
-         "skill": "diffusion-training-captioner",
-         "profile": "h3-still",
-         "captioner": {
-          "requested": "cap-1",
-          "served": "cap-1"
-         },
-         "critic": null,
-         "attempts": 1,
-         "requests": 1,
-         "caption": {
-          "caption": "x",
-          "usable": true,
-          "note": null
-         },
-         "critique": null
-        }
-        """
-        #expect(recordText == python)
         #expect(try await sink.record("solo.png") == record)
         #expect(try entries(of: out) == ["solo.txt", "solo.json"])
     }

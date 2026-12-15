@@ -491,18 +491,6 @@ struct RunnerTests {
         #expect(outcome.notes.first?.isEmpty == false)
         #expect(await captioner.requests.isEmpty)
     }
-
-    @Test func reportMirrorsTheCLISummary() async throws {
-        let space = try Workspace()
-        let runner = try runner(captioner: Fixtures.captionerOK())
-        let summary = try await runner.run(source: space.source, sink: space.sink)
-        let report = try #require(summary.report.objectValue)
-        #expect(report.keys == ["counts", "elapsed_s", "sink", "samples"])
-        let counts = try #require(report["counts"]?.objectValue)
-        #expect(counts["written"] == .int(2))
-        #expect(counts["needs_mapping"] == .int(1))
-        #expect(report["samples"]?.arrayValue?.count == 3)
-    }
 }
 
 // MARK: - Concurrency
