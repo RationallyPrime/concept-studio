@@ -106,13 +106,13 @@ extension StudioSession {
         if let verifiedAccess { try requireServerlessAccount(verifiedAccess.account) }
         let route = try original.serverlessVariant
         let image = try route.image(ltxImage: ltxImage)
-        let textPayload: JSONObject?
+        let ltxPayload: JSONObject?
         if route == .ltx25 {
-            guard post == nil else { throw StudioError.message(ServerlessRenderRoute.textOnly) }
-            textPayload = try original.ltxTextPayload()
+            guard post == nil else { throw StudioError.message(ServerlessRenderRoute.unsupportedLTX) }
+            ltxPayload = try original.ltxPayload(in: project.directory)
         } else {
             try H3CockpitGraph.checkStockSampling(in: original.request.graph)
-            textPayload = nil
+            ltxPayload = nil
         }
         let jobs = compute.jobs
         let provider = try requireServerlessComputeReady()
@@ -130,7 +130,9 @@ extension StudioSession {
         }
         let rate = try await runpod.renderRate()
         try requireServerlessAccount(account)
-        let payload: JSONObject = if let textPayload { textPayload } else {
+        let payload: JSONObject = if let ltxPayload {
+            try await take.pinLTXIdentity(ltxPayload, hub: hub)
+        } else {
             try await serverlessPayload(
                 for: &take, project: project, sceneID: sceneID, hub: hub, repositories: repositories,
                 post: post, access: verifiedAccess ?? .init(account: account, route: route, publication: nil),

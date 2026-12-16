@@ -19,6 +19,7 @@ struct ServerlessPost: Equatable {
         guard take.isServerlessPost, take.finish?.upstreamFinishID == nil, !take.inputs.isEmpty else {
             throw StudioError.message("Choose one repair or finishing pass for this request.")
         }
+        try take.checkRefinementWorker()
         inputs = take.inputs
         retainedPins = take.isRefinement ? take.execution.hubFiles ?? [:] : [:]
         var local = inputs
@@ -118,6 +119,7 @@ extension TakeRecord {
 
     var serverlessVariant: ServerlessRenderRoute {
         get throws {
+            if hasTimedGuide { throw StudioError.message(ShotAnchor.podOnly) }
             if request.renderModel == .ltx25 {
                 guard !isServerlessPost else { throw StudioError.message("Use a pod to finish an LTX-2.5 take.") }
                 return .ltx25
@@ -155,6 +157,7 @@ extension TakeRecord {
                 "sha256": .string(file.sha256), "data": .string(Data(contentsOf: file.url).base64EncodedString()),
             ]))
         }
+        if refineWithoutSpeed == true { payload["refine_without_speed"] = .bool(true) }
         if let digest = refinementSourceDigest { payload["parent_sha256"] = .string(digest) }
         return payload
     }
@@ -189,6 +192,14 @@ extension ServerlessPost {
                 }
                 try project.requireChosenTake(parentID, shotID: take.shotID, sceneID: sceneID)
                 let parent = try project.take(sceneID: sceneID, shotID: take.shotID, id: parentID)
+                try take.checkRefinementWorker()
+                if take.refineWithoutSpeed == true {
+                    guard parent.hasSpeedAdapter, let latent = parent.outputs.first(where: { $0.role == .latent }),
+                          try parent.request.refinement(latent: latent, withoutSpeed: true).graph == take.request.graph
+                    else {
+                        throw StudioError.message("Review the original take and the partial refinement schedule again.")
+                    }
+                }
                 guard let digest = parent.completedMovie?.digest, digest == take.refinementSourceDigest,
                       parent.outputs.first(where: { $0.role == .latent })?.digest == plan.media.first?.file.sha256
                 else {

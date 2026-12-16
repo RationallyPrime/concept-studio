@@ -50,6 +50,11 @@ extension ProductionProject {
             result.setup += ShotPromptCompiler.ltxProblems(in: plan.shotText(for: shot))
         }
         result.cast = castIssues(scene: scene, shot: shot, plan: plan, adapterFolder: adapterFolder)
+        if shot.model == .h3, let guide = plan.timedGuide {
+            do {
+                try guide.check(in: shot, plan: plan)
+            } catch { result.staging.append(error.localizedDescription) }
+        }
         if let problem = plan.keyframeIssue(for: shot) { result.staging.append(problem) }
         for endpoint in ShotFrameEndpoint.allCases {
             switch plan.source(for: endpoint) {

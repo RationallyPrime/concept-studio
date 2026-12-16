@@ -41,7 +41,7 @@ struct TrainingRun: Codable, Equatable, Identifiable {
     var podSpendAtStart: Double
 
     var datasetDescription: String {
-        if isFitting { return "Paired fitting · Ref2VA" }
+        if isFitting { return "Paired training · Ref2VA" }
         return localInputDigest == nil ? datasetRepo : "Direct project upload"
     }
 

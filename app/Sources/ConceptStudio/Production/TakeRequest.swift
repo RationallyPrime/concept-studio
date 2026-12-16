@@ -136,11 +136,11 @@ extension ShotPlan {
             seed: seed
         )
         let nodes = try graph.prompt(for: form, stage: .generateOnly, branches: active, overrides: effective)
-        var request = TakeRequest(
+        var request = try TakeRequest(
             recipeID: recipe,
             seed: seed,
             expectedFrameCount: shot.frameCount,
-            graph: nodes,
+            graph: timedGuide?.connect(to: nodes) ?? nodes,
             branches: active,
             routes: routes,
             guideFrames: [0] + shot.guideFrames + [shot.frameCount - 1],
@@ -212,7 +212,7 @@ extension ShotPlan {
     ) throws {
         _ = branches
         var weights: [JSONValue] = []
-        for input in inputs {
+        for input in inputs where input.role != "anchor" {
             guard let socket = input.socket else { continue }
             let file = URL(fileURLWithPath: input.retainedPath).lastPathComponent
             switch input.role {

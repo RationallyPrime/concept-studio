@@ -12,7 +12,7 @@ struct FittingExample: Identifiable, Sendable {
 
     let id = UUID()
     var person: Picture?
-    var outfit: Picture?
+    var reference: Picture?
     var target: URL?
     var detail = ""
 
@@ -20,12 +20,12 @@ struct FittingExample: Identifiable, Sendable {
         triggers.joined(separator: " ") + " " + ShotPromptCompiler.outfitReference(tags: outfit, wearer: wearer)
     }
 
-    func example(triggers: [String]) throws -> PairedReferenceDataset.Example {
-        guard let person, let outfit, let target else {
-            throw StudioError.message("Choose the person, outfit and a separate photograph of the result.")
+    func example(triggers: [String], role: ReferenceAssetRole = .outfit) throws -> PairedReferenceDataset.Example {
+        guard role == .item || role == .outfit, let person, let reference, let target else {
+            throw StudioError.message("Choose a person, an outfit or prop, and a separate photograph of the result.")
         }
         guard !triggers.isEmpty else {
-            throw StudioError.message("Set the fitting concept’s trigger in Concepts first.")
+            throw StudioError.message("Set the concept’s trigger in Concepts first.")
         }
         var numbering = ReferenceGroupNumbering()
         func group(_ picture: Picture, _ role: ReferenceAssetRole) throws -> ShotReferenceMap.Group {
@@ -41,17 +41,29 @@ struct FittingExample: Identifiable, Sendable {
                 tags: number.tags, mediaKinds: [.image], description: asset?.description ?? ""
             )
         }
-        let wearer = try group(person, .character)
-        let clothes = try group(outfit, .outfit)
-        guard wearer.slug != clothes.slug else {
-            throw StudioError.message("Pick two distinct assets for the person and the outfit.")
+        let character = try group(person, .character)
+        let second = try group(reference, role)
+        guard character.slug != second.slug else {
+            throw StudioError.message("Pick two distinct assets for the person and the second reference.")
         }
-        let sentence = Self.instruction(triggers: triggers, wearer: wearer.subjectTag, outfit: clothes.tags)
-        let text = [sentence, detail.trimmingCharacters(in: .whitespacesAndNewlines)]
-            .filter { !$0.isEmpty }.joined(separator: " ")
+        let action = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text: String
+        if role == .item {
+            let subjects = [character, second].compactMap(\.subjectTag)
+            guard Set(ShotPromptCompiler.nativeTags(in: action)) == Set(subjects),
+                  ShotPromptCompiler.aliasTags(in: action).isEmpty,
+                  !action.contains(where: \.isNewline) else {
+                throw StudioError
+                    .message("Describe the action in one line using " + subjects.joined(separator: " and ") + ".")
+            }
+            text = triggers.joined(separator: " ") + ". " + action
+        } else {
+            let sentence = Self.instruction(triggers: triggers, wearer: character.subjectTag, outfit: second.tags)
+            text = [sentence, action].filter { !$0.isEmpty }.joined(separator: " ")
+        }
         return .init(
-            references: .init(groups: [wearer, clothes], pictureCount: 2, allowRawPromptRequired: true),
-            pictures: [wearer.slug: person.url, clothes.slug: outfit.url], answer: target, description: text
+            references: .init(groups: [character, second], pictureCount: 2, allowRawPromptRequired: true),
+            pictures: [character.slug: person.url, second.slug: reference.url], answer: target, description: text
         )
     }
 }
@@ -60,13 +72,15 @@ struct FittingExample: Identifiable, Sendable {
 struct FittingDataset: Sendable {
     struct Row: Sendable {
         let person: URL
-        let outfit: URL
+        let role: ReferenceAssetRole
+        let reference: URL
         let target: URL
         let caption: String
 
         func matches(_ triggers: [String]) -> Bool {
             guard let line = ShotPromptCompiler.referenceSections(in: caption)
                 .first(where: { $0.key == "detailed_description" })?.text else { return false }
+            if role == .item { return line.hasPrefix(triggers.joined(separator: " ") + ". ") }
             let tags = ShotPromptCompiler.nativeTags(in: line)
             guard tags.count >= 2 else { return false }
             // Include the first complete sentence, so removing a trailing trigger cannot pass as a prefix.
@@ -89,14 +103,16 @@ struct FittingDataset: Sendable {
 
     private static func location(in project: URL, name: String) throws -> URL {
         guard let url = ReferenceAssetCatalog.safeRelativeURL(".conceptstudio/fittings/\(name)", base: project)
-        else { throw StudioError.message("Restore the fitting pictures in this project.") }
+        else { throw StudioError.message("Restore the paired pictures in this project.") }
         return url
     }
 
-    static func save(_ examples: [FittingExample], in project: URL, triggers: [String]) throws -> Self {
+    static func save(
+        _ examples: [FittingExample], in project: URL, triggers: [String], role: ReferenceAssetRole = .outfit
+    ) throws -> Self {
         let temporary = try location(in: project, name: UUID().uuidString)
         let manager = FileManager.default
-        let inputs = try examples.map { try $0.example(triggers: triggers) }
+        let inputs = try examples.map { try $0.example(triggers: triggers, role: role) }
         try PairedReferenceDataset.write(inputs, to: temporary)
         defer { try? manager.removeItem(at: temporary) }
         let result = try Self(reading: temporary)
@@ -107,11 +123,11 @@ struct FittingDataset: Sendable {
 
     static func load(in project: URL, digest: String) throws -> Self {
         guard digest.count == 64, digest.allSatisfy(\.isHexDigit) else {
-            throw StudioError.message("Choose a saved fitting set in this project.")
+            throw StudioError.message("Choose a saved paired set in this project.")
         }
         let set = try Self(reading: location(in: project, name: digest))
         guard set.digest == digest else {
-            throw StudioError.message("The fitting pictures or captions changed. Review and save a new set.")
+            throw StudioError.message("The paired pictures or captions changed. Review and save a new set.")
         }
         return set
     }
@@ -122,12 +138,12 @@ struct FittingDataset: Sendable {
         func input(_ path: String) throws -> LocalTrainingDataset.File {
             guard !path.contains("~"), let url = ReferenceAssetCatalog.safeRelativeURL(path, base: folder),
                   let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
-                throw StudioError.message("Restore the missing or unsafe fitting file \(path).")
+                throw StudioError.message("Restore the missing or unsafe paired file \(path).")
             }
             bytes += Int64(size)
             guard size <= LocalTrainingDataset.maximumFileBytes,
                   bytes <= LocalTrainingDataset.maximumDatasetBytes else {
-                throw StudioError.message("A fitting upload allows 2 GiB per file and 20 GiB in total.")
+                throw StudioError.message("A paired upload allows 2 GiB per file and 20 GiB in total.")
             }
             // The upload API is flat. Only the writer's generated basenames cross it.
             let file = try LocalTrainingDataset.File(
@@ -138,8 +154,10 @@ struct FittingDataset: Sendable {
             return file
         }
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: input("pairs.json").url))
-        guard manifest.version == 1, manifest.roles == ["character", "outfit"], !manifest.pairs.isEmpty else {
-            throw StudioError.message("A fitting needs a person, an outfit and their result, in that order.")
+        guard manifest.version == 1, !manifest.pairs.isEmpty, manifest.roles.count == 2,
+              manifest.roles.first == ReferenceAssetRole.character.rawValue,
+              let role = ReferenceAssetRole(rawValue: manifest.roles[1]), role == .outfit || role == .item else {
+            throw StudioError.message("Expected a person, an outfit or item, and a separate result.")
         }
         var seen: [String: String] = [:]
         var reviewed: [Row] = []
@@ -158,10 +176,11 @@ struct FittingDataset: Sendable {
                 seen[file.sha256] = role
                 return file.url
             }
-            let person = try picture("character"), outfit = try picture("outfit"), answer = try picture("target")
+            let person = try picture("character"), reference = try picture(role.rawValue),
+                answer = try picture("target")
             let path = "answers/" + answer.deletingPathExtension().lastPathComponent + ".txt"
             let caption = try String(contentsOf: input(path).url, encoding: .utf8)
-            reviewed.append(Row(person: person, outfit: outfit, target: answer, caption: caption))
+            reviewed.append(Row(person: person, role: role, reference: reference, target: answer, caption: caption))
         }
         files = inputs
         rows = reviewed
@@ -176,7 +195,7 @@ struct FittingDataset: Sendable {
                 let url = folder.appendingPathComponent(file.name)
                 try FileManager.default.copyItem(at: file.url, to: url)
                 guard try RunArtifacts.sha256(of: url) == file.sha256 else {
-                    throw StudioError.message("The fitting set changed during capture. Review the pictures again.")
+                    throw StudioError.message("The paired set changed during capture. Review the pictures again.")
                 }
                 return LocalTrainingDataset.File(name: file.name, url: url, size: file.size, sha256: file.sha256)
             }
@@ -210,11 +229,11 @@ extension GPUWorkspace {
     var fittingTrainingIssue: String? {
         guard fittingDigest != nil else { return nil }
         guard !demoMode, projectFolder != nil, isH3Training else {
-            return "Select MiniMax H3 in a training project to use the fitting set."
+            return "Select MiniMax H3 in a training project to use the paired set."
         }
         guard batchSize == 1, !usesRegularization, !usesRepa, effectiveAugmentation == .none,
               nativeRecipe == nil, initialCheckpoint == nil else {
-            return "Fittings require batch size 1 with no augmentation, regularization, REPA or starting recipe."
+            return "Paired examples require batch size 1 with no augmentation, regularization, REPA or starting recipe."
         }
         return nil
     }
@@ -230,11 +249,11 @@ extension GPUWorkspace {
     }
 
     func captureFitting(_ digest: String, triggers: [String]? = nil) async throws -> LocalTrainingDataset {
-        guard let projectFolder else { throw StudioError.message("Open this fitting’s training project.") }
+        guard let projectFolder else { throw StudioError.message("Open the training project with this paired set.") }
         return try await Task.detached {
             let set = try FittingDataset.load(in: projectFolder, digest: digest)
             if let triggers, !set.rows.allSatisfy({ $0.matches(triggers) }) {
-                throw StudioError.message("The triggers changed. Review and save the fitting set again.")
+                throw StudioError.message("The triggers changed. Review and save the paired set again.")
             }
             return try set.capture()
         }.value
@@ -244,7 +263,7 @@ extension GPUWorkspace {
         if let issue = fittingTrainingIssue { throw StudioError.message(issue) }
         let paired = local?.files.contains { $0.name == "pairs.json" } == true
         guard (fittingDigest != nil) == paired, !paired || local?.digest == fittingDigest else {
-            throw StudioError.message("The paired training selection changed. Review the fitting set before starting.")
+            throw StudioError.message("The paired training selection changed. Review the paired set before starting.")
         }
     }
 }
