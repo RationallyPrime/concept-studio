@@ -47,6 +47,8 @@ We got the reveal. She kept stirring. The edit held her hand and cup still for a
 - **Next** · Let the director see which marks reached the model. Test a guide that actually carries hand–prop contact. Investigate the grid separately using the original 362-frame shot.
 - **Screening test** · Scrub both cameras at 1 s and 4 s. Play the raw takes beside the rehearsal. Measure the entrance, spoon and sound against the marks. Show any repair. For the encore, she slides the other cup towards the empty chair without looking round.
 
+**Same moment, other take.** A trim in Edit now keeps its place in time when another take is chosen. [The choice](app/Sources/ConceptStudio/Production/TakeReviewChoice.swift) used to carry the frame numbers over, so a cut at two seconds in a 24 fps take moved to one second in a 48 fps take. Each use of the shot keeps its own trim, and the confirmation shows the frames before and after. [A fixture](app/Tests/ConceptStudioTests/TakeReviewChoiceTests.swift) covers two uses with different trims, an untrimmed third and a reopen. Edit’s order and trims already survived later changes in Blockout. Still to do: play the kitchen edit with a real 48 fps take.
+
 **Then put it in the installer.** Give a first-time filmmaker a cleared copy with the rehearsal and saved takes. From a clean Mac, move the camera until we discover him exactly when she does. No account or rental needed to try that.
 
 ## The main competition

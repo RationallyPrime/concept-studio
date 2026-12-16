@@ -13,7 +13,15 @@ struct TakeChoice {
     let affected: [String]
     let output: URL
 
-    init(sceneID: SceneID, shotID: ShotID, takeID: UUID, edit: SceneEdit, frameCount: Int, output: URL) {
+    /// `previous` is the take the trims were made on, or nil when they were made on the 24 fps plan.
+    init(
+        sceneID: SceneID, shotID: ShotID, takeID: UUID, edit: SceneEdit, previous: TakeMedia?,
+        timeline: VideoTimeline, output: URL
+    ) {
+        let frameCount = timeline.times.count
+        func moved(_ frame: Int) -> Int {
+            Self.frame(at: Self.seconds(atFrame: frame, in: previous), in: timeline)
+        }
         self.sceneID = sceneID
         self.shotID = shotID
         self.takeID = takeID
@@ -26,8 +34,8 @@ struct TakeChoice {
                 let placement = edit.placements[index]
                 guard placement.shotID == shotID, placement.inFrame != nil || placement.outFrameExclusive != nil
                 else { continue }
-                let start = min(max(0, placement.inFrame ?? 0), frameCount - 1)
-                let end = min(max(start + 1, placement.outFrameExclusive ?? frameCount), frameCount)
+                let start = min(placement.inFrame.map(moved) ?? 0, frameCount - 1)
+                let end = max(start + 1, placement.outFrameExclusive.map(moved) ?? frameCount)
                 if placement.inFrame != nil { replacement.placements[index].inFrame = start }
                 if placement.outFrameExclusive != nil { replacement.placements[index].outFrameExclusive = end }
                 let oldEnd = placement.outFrameExclusive.map { String($0 - 1) } ?? "end"
@@ -38,6 +46,22 @@ struct TakeChoice {
         replacement.chosenTakeByShot[shotID] = takeID.uuidString
         proposed = replacement
         affected = notes
+    }
+
+    /// How far into its take a frame starts. The frame after the last one is the take's end.
+    private static func seconds(atFrame frame: Int, in media: TakeMedia?) -> Double {
+        guard let media, let first = media.presentationTimes.first else {
+            return TakeReviewTiming.shotTime(frame).seconds
+        }
+        guard media.presentationTimes.indices.contains(frame) else { return frame < 0 ? 0 : media.durationSeconds }
+        return media.presentationTimes[frame] - first
+    }
+
+    /// The frame boundary nearest a moment in the new take. It is never past the end.
+    private static func frame(at seconds: Double, in timeline: VideoTimeline) -> Int {
+        guard let first = timeline.times.first else { return 0 }
+        let starts = (timeline.times + [timeline.end]).map { abs(($0 - first).seconds - seconds) }
+        return starts.indices.min { starts[$0] < starts[$1] } ?? 0
     }
 }
 
@@ -56,9 +80,13 @@ extension ProductionProject {
         guard timeline.times.count == media.frameCount else {
             throw StudioError.message("The movie length has changed since delivery. Restore the original output.")
         }
-        return try TakeChoice(
-            sceneID: sceneID, shotID: shotID, takeID: takeID, edit: edit(for: sceneID),
-            frameCount: timeline.times.count, output: url
+        let edit = try edit(for: sceneID)
+        let previous = edit.chosenTakeByShot[shotID].flatMap(UUID.init(uuidString:)).flatMap {
+            try? take(sceneID: sceneID, shotID: shotID, id: $0)
+        }
+        return TakeChoice(
+            sceneID: sceneID, shotID: shotID, takeID: takeID, edit: edit,
+            previous: previous?.playableOutput?.media, timeline: timeline, output: url
         )
     }
 
