@@ -149,6 +149,25 @@ struct SceneBoardsTests {
         await playback.settle()
         #expect(playback.shown == nil)
 
+        // A take has arrived for the second part, and its old board is still held. The movie is shown, not the board.
+        let take = SceneCut.Source(
+            url: root.appendingPathComponent("take.mov"), span: second.range, size: cut.size,
+            frameDuration: cut.frameDuration, hasAudio: false
+        )
+        let filmed = SceneCut(
+            name: cut.name, size: cut.size, frameDuration: cut.frameDuration,
+            placements: [first, .init(
+                id: second.id, name: second.name, source: take, range: second.range, frameCount: second.frameCount,
+                inFrame: second.inFrame, outFrameExclusive: second.outFrameExclusive
+            ), cut.placements[0]]
+        )
+        func beside(_ frame: Int) -> SceneBoardPlayback.Frame? {
+            SceneBoards.moving(
+                at: TakeReviewTiming.shotTime(frame), cut: filmed, edit: edit, boards: boards, sceneRevision: 1
+            )
+        }
+        #expect(beside(19)?.index == 19 && beside(21) == nil && beside(45) == nil && beside(65)?.index == 5)
+
         boards[second.id] = SceneBoard(image: later, file: root.appendingPathComponent("opening.png"))
         #expect(wanted(45) == nil)
     }

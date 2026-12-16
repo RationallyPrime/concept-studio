@@ -59,7 +59,7 @@ struct SceneBoards: ViewModifier {
     static func moving(
         at time: CMTime, cut: SceneCut?, edit: SceneEdit?, boards: [UUID: SceneBoard], sceneRevision: Int
     ) -> SceneBoardPlayback.Frame? {
-        guard let item = cut?.placement(at: time), let board = boards[item.id], board.file == nil,
+        guard let item = cut?.placement(at: time), item.url == nil, let board = boards[item.id], board.file == nil,
               let shot = edit?.placements.first(where: { $0.placementID == item.id })?.shotID else { return nil }
         let index = item.boardFrame(at: time)
         guard index != item.inFrame else { return nil }
