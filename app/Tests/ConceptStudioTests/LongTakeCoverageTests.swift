@@ -68,6 +68,21 @@ struct LongTakeCoverageTests {
         }
     }
 
+    @MainActor @Test func invalidBeatStartsCanBeResetEvenAfterTurningAdvancedOff() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (_, scene, original) = try hall(at: root)
+        var plan = original
+        plan.h3BeatStarts = [290]
+        let controls = ShotControls(content: ShotBeatTiming(
+            shot: scene.shots[0], plan: Binding(get: { plan }, set: { plan = $0 }), advanced: false
+        ))
+        defer { controls.close() }
+        try await controls.press("Restore even spacing")
+        #expect(plan.h3BeatStarts == nil)
+        #expect(try plan.promptTiming(for: scene.shots[0]).beatFrames == [290, 291, 291])
+    }
+
     @MainActor @Test func previewMatchesTheFrozenTake() async throws {
         let root = temporaryTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
