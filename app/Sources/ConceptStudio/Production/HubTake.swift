@@ -4,7 +4,7 @@ import Foundation
 
 extension ShotPlan {
     var supportsLTXQueue: Bool {
-        routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
+        ltxDraftOnly != true && routes.count(where: { $0.method != .textOnly }) <= 1 && routes.allSatisfy {
             $0.method == .textOnly || ($0.method == .adapter && $0.importedAdapterID != nil)
         }
     }

@@ -17,8 +17,9 @@ struct ShotRequirements {
 
 extension ShotPlan {
     func keyframeIssue(for shot: Shot) -> String? {
-        shot.model == .ltx25 && source(for: .last) != .none && source(for: .first) == .none
-            ? LTXClip.lastNeedsFirst : nil
+        guard shot.model == .ltx25, source(for: .last) != .none else { return nil }
+        if ltxDraftOnly == true { return LTXClip.draftHasNoLast }
+        return source(for: .first) == .none ? LTXClip.lastNeedsFirst : nil
     }
 
     var h3Variant: H3VideoVariant {
@@ -27,7 +28,11 @@ extension ShotPlan {
 
     func recipeDescription(for shot: Shot) -> String {
         if shot.model == .h3 { return "\(h3Variant.title) · \(recipe(for: shot).title)" }
-        if keyframeIssue(for: shot) != nil { return "LTX-2.5 distilled · Last frame only (unsupported)" }
+        if source(for: .last) != .none,
+           source(for: .first) == .none { return "LTX-2.5 distilled · Last frame only (unsupported)" }
+        if ltxDraftOnly == true {
+            return ltxKeyframeMode == .none ? "LTX-2.5 draft · Text to video" : "LTX-2.5 draft · First frame"
+        }
         switch ltxKeyframeMode {
         case .none: return "LTX-2.5 distilled · Text to video"
         case .first: return "LTX-2.5 distilled · First frame"

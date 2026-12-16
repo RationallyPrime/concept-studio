@@ -43,12 +43,15 @@ extension CockpitComfyClientTests {
         return Setup(root: root, studio: studio, f: f)
     }
 
-    /// What ComfyUI would list on a pod holding these model files.
     private func inventory(_ f: LTXClipTests.ApprovedIngredientsFixture, files: [String]) throws -> JSONObject {
-        let graph = try LTXIngredients.graph(
+        try Self.installed(for: LTXIngredients.graph(
             id: UUID(), sheetFilename: "sheet.png",
             prompt: .init(sheetDescription: "A sheet.", actionPrompt: "A shot."), seed: 1, frames: 121, canvas: f.canvas
-        )
+        ), files: files)
+    }
+
+    /// What ComfyUI would list on a pod with this workflow's nodes and only these model files.
+    static func installed(for graph: JSONObject, files: [String]) throws -> JSONObject {
         var info: JSONObject = [:]
         for (_, entry) in graph.pairs {
             let node = try #require(entry.objectValue)
@@ -106,7 +109,7 @@ extension CockpitComfyClientTests {
         let quote = try #require(ProductionOperationQuote(rental: s.studio.compute.rental))
         let sheet = controls(s, PlanBox(f.plan), wire)
         defer { sheet.close() }
-        try await sheet.requireText("This pod has every node and BF16 model file Ingredients needs.")
+        try await sheet.requireText("This pod has every node and model file for Ingredients with the BF16 files.")
         #expect(sheet.containsText("1. Traveller · Person · \(f.approved.panels[0].position)"))
         #expect(sheet.containsText(quote.description))
         try await sheet.press("Render 1 take")
@@ -170,7 +173,7 @@ extension CockpitComfyClientTests {
         defer { wire.invalidateAndCancel() }
         let second = controls(s, box, wire)
         defer { second.close() }
-        try await second.requireText("This pod has every node and INT8 model file Ingredients needs.")
+        try await second.requireText("This pod has every node and model file for Ingredients with the INT8 files.")
         try await second.press("Render 1 take")
         try #require(await eventually(within: 10) { s.studio.compute.jobs.records.count == 1 })
         let take = try #require(s.f.project.takes(sceneID: s.f.scene.id, shotID: s.f.shot.id).first)

@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 25
     env:
       UI_CASES: >-
-        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain|ingredientsSheet|TakeExcerptTests|ShotRevealTests
+        earlyPlayWaitsForBothReelsUnlessScrubbed|SceneEditLayoutTests|ExternalProjectOpenTests|RunPodSignUpLinkTests|theSheetFollowsStopsAtTheLostFrameAndApprovesWhatHolds|onlyThePreviewedSetIsUsedAndTheSameFileCanBeChosenAgain|approveJustThePauseInTheSheetThenUndoWithNoComputeJobs|ingredientsSheet|pixelSheet|TakeExcerptTests|ShotRevealTests
       MEDIA_CASES: 'ShotsMediaTests[.]'
     defaults:
       run:

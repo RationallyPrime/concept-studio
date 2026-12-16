@@ -115,9 +115,6 @@ extension StudioSession {
         }
         let client = try CockpitComfyClient(baseURL: endpoint, session: transport)
         for index in takes.indices {
-            if takes[index].pixelPromotion != nil || takes[index].request.ltxSingleStageDraft == true {
-                try LTXPixelPromotion.requireScreenedEvidence()
-            }
             takes[index].cost.operationQuote = quote
             takes[index].cost.quoteBasis = takes[index].cost.quoteBasis ?? quote.description
             try takes[index].requireQuotedLease(compute.rental)

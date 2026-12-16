@@ -31,12 +31,6 @@ struct LTXIngredientsButton: View {
 
 /// Everything an Ingredients take will send, whether the rented pod can run it, and what it costs.
 struct LTXIngredientsSheet: View {
-    enum Readiness: Equatable {
-        case checking
-        case checked(JSONObject)
-        case failed(String)
-    }
-
     let session: StudioSession
     let project: ProductionProject
     let scene: PrevisScene
@@ -48,15 +42,9 @@ struct LTXIngredientsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var approved: ShotReferenceSheet.Approved?
     @State private var problem: String?
-    @State private var readiness = Readiness.checking
-    @State private var checks = 0
+    @State private var installed: JSONObject?
     @State private var submitting = false
     @State private var failure: String?
-
-    private struct Check: Equatable {
-        let quote: ProductionOperationQuote?
-        let count: Int
-    }
 
     var body: some View {
         let quote = ProductionOperationQuote(rental: session.compute.rental)
@@ -106,7 +94,6 @@ struct LTXIngredientsSheet: View {
                 problem = StudioSession.describe(error)
             }
         }
-        .task(id: Check(quote: quote, count: checks)) { await check(quote) }
     }
 
     private func sheet(_ approved: ShotReferenceSheet.Approved) -> some View {
@@ -172,8 +159,7 @@ struct LTXIngredientsSheet: View {
 
     /// Nil until the pod has answered.
     private var missing: [String]? {
-        guard case let .checked(info) = readiness else { return nil }
-        return LTXIngredients.missing(in: info, for: backbone)
+        installed.map { LTXIngredients.missing(in: $0, for: backbone) }
     }
 
     private func files(_ approved: ShotReferenceSheet.Approved) -> some View {
@@ -190,28 +176,12 @@ struct LTXIngredientsSheet: View {
         }
     }
 
-    @ViewBuilder private func pod(_ quote: ProductionOperationQuote?) -> some View {
-        if let quote {
-            if case let .failed(message) = readiness {
-                Text(message).foregroundStyle(InstantPrint.attentionText)
-            } else if let missing, missing.isEmpty {
-                Text("This pod has every node and \(backbone.title) model file Ingredients needs.")
-                ForEach([
-                    LTXIngredientsRecipe.adapterFile, backbone.transformerFile, backbone.encoderFile,
-                ], id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
-            } else if let missing {
-                Text("This pod cannot render Ingredients with the \(backbone.title) files. It is missing:")
-                    .foregroundStyle(InstantPrint.attentionText)
-                ForEach(missing, id: \.self) { Text("• " + $0).font(.caption.monospaced()).textSelection(.enabled) }
-            } else {
-                Text("Checking the pod’s nodes and model files…")
-            }
-            if readiness != .checking, missing?.isEmpty != true { Button("Check again") { checks += 1 } }
-            Text(priceBasis(quote)).font(.callout)
-        } else {
-            Text("Rent a render pod with LTX-2.5 in Compute, then come back here.")
-            Text(unrentedPrice).font(.callout).foregroundStyle(.secondary)
-        }
+    private func pod(_ quote: ProductionOperationQuote?) -> some View {
+        LTXPodCheck(
+            session: session, quote: quote, work: "Ingredients with the \(backbone.title) files", missing: missing,
+            files: [LTXIngredientsRecipe.adapterFile, backbone.transformerFile, backbone.encoderFile],
+            price: quote.map(priceBasis) ?? unrentedPrice, transport: transport, installed: $installed
+        )
     }
 
     /// Finished Ingredients takes of this size and length on this same pod, or an honest "unmeasured".
@@ -229,18 +199,6 @@ struct LTXIngredientsSheet: View {
         return quote.description(
             estimate: .measured(intervals: intervals, rate: quote.hourlyRate), forTakes: true
         )
-    }
-
-    private func check(_ quote: ProductionOperationQuote?) async {
-        guard quote != nil, let endpoint = session.compute.rental.renderLease?.endpoint else { return }
-        readiness = .checking
-        do {
-            let info = try await CockpitComfyClient(baseURL: endpoint, session: transport).installedNodes()
-            try Task.checkCancellation()
-            readiness = .checked(info)
-        } catch {
-            if !Task.isCancelled { readiness = .failed(StudioSession.describe(error)) }
-        }
     }
 
     private func submit(_ quote: ProductionOperationQuote) {
