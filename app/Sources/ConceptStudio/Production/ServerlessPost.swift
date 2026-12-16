@@ -126,6 +126,9 @@ extension TakeRecord {
                     throw StudioError
                         .message("Use a managed pod for Ingredients takes until the endpoint supports them.")
                 }
+                guard pixelPromotion == nil, request.ltxSingleStageDraft != true else {
+                    throw StudioError.message("Use a managed pod for single-stage LTX drafts and Pixel 2× promotions.")
+                }
                 return .ltx25
             }
             // The repair graph binds the bundled image-to-video transformer. Finishes need only its shared toolkit.

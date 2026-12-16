@@ -267,11 +267,7 @@ extension StudioSession {
         if let warning = captionDiscardWarning {
             guard await ask(.discardCaptionDrafts(warning: warning)) == .confirm else { return nil }
         }
-        if !demoMode, let warning = compute.unconfirmedBuildStop {
-            guard await ask(.checkRefPackStop(warning)) == .confirm, compute.unconfirmedBuildStop == warning
-            else { return nil }
-            compute.unconfirmedBuildStop = nil
-        }
+        if !demoMode, let row = compute.interruptedBuild, await !acknowledgeInterruptedBuild(row) { return nil }
         var decision = StudioCloseDecision.stop(discardingPendingResult: false)
         if gpu.hasRunningPod || compute
             .hasRecoveryWork || (compute.isStarting && h3CloseIdentity == nil) || busy || editing || chatGPT

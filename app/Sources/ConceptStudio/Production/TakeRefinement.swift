@@ -24,6 +24,8 @@ extension TakeRecord {
 
     var displayRecipe: String {
         if ingredients != nil { return "LTX Ingredients" }
+        if isLTXPixelPromotion { return "LTX Pixel 2× promotion" }
+        if isLTXSingleStageDraft { return "LTX draft (single-stage)" }
         if refineWithoutSpeed == true { return "H3 refinement without speed adapter" }
         return isRefinement ? "H3 latent refinement" : request.recipeID.title
     }

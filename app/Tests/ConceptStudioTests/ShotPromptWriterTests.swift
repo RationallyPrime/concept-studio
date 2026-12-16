@@ -11,18 +11,21 @@ actor ShotPromptModelStub: ModelClient {
     let opening: String
     let wait: Duration
     let isLTX: Bool
+    let sections: [String: String]?
     private(set) var scene: String?
 
     init(
         _ prompts: [String]?,
         opening: String = "Live-action, cinematic,",
         wait: Duration = .zero,
-        isLTX: Bool = false
+        isLTX: Bool = false,
+        sections: [String: String]? = nil
     ) {
         self.prompts = prompts
         self.opening = opening
         self.wait = wait
         self.isLTX = isLTX
+        self.sections = sections
     }
 
     func request(
@@ -43,10 +46,12 @@ actor ShotPromptModelStub: ModelClient {
         if case let .text(text) = messages.first?.content.first { scene = text }
         if wait > .zero { try await Task.sleep(for: wait) }
         guard let prompts else { throw URLError(.notConnectedToInternet) }
+        var reply: JSONObject = [
+            "opening": .string(opening), "prompts": .array(prompts.map(JSONValue.string)),
+        ]
+        if let sections { reply["sections"] = .object(JSONObject(sections.map { ($0, .string($1)) })) }
         return ModelReply(
-            text: JSONValue.object([
-                "opening": .string(opening), "prompts": .array(prompts.map(JSONValue.string)),
-            ]).pythonDumps(),
+            text: JSONValue.object(reply).pythonDumps(),
             servedModel: requestedModel
         )
     }

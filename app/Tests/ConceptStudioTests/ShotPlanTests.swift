@@ -33,7 +33,7 @@ struct ShotPlanTests {
             seed: 999,
             inputs: [],
             graph: graph,
-            writtenPrompts: prompts
+            written: prompts.map { .init(prompts: $0) }
         )
         #expect(request.recipeID == (seconds <= 15 ? .clip : .longTake))
         #expect(request.expectedFrameCount == shot.frameCount)
@@ -406,7 +406,7 @@ extension ShotPlanTests {
         plan.controls["27.continuity.overlap_seconds"] = .double(5)
         let request = try plan.request(
             for: shot(seconds: 40), id: UUID(), seed: 7, inputs: [], graph: .bundled(),
-            writtenPrompts: ["First", "Second", "Third", "Fourth"]
+            written: ["First", "Second", "Third", "Fourth"]
         )
         #expect(request.controls["27.continuity.max_window_seconds"] == .double(15))
         #expect(request.controls["27.continuity.overlap_seconds"] == .double(3))

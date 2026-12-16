@@ -192,14 +192,6 @@ enum LTXIngredients {
         adapterFile: String,
         strength: Double
     ) {
-        draft.nodes["ic"] = .object([
-            "class_type": .string("LTXICLoRALoaderModelOnly"),
-            "inputs": .object([
-                "model": .array([.string("model"), .int(0)]),
-                "lora_name": .string(adapterFile),
-                "strength_model": .double(strength),
-            ]),
-        ])
         draft.nodes["portrait"] = .object([
             "class_type": .string("LoadImage"),
             "inputs": .object(["image": .string(sheetFilename)]),
@@ -211,45 +203,13 @@ enum LTXIngredients {
                 "amount": .int(frames),
             ]),
         ])
-        draft.nodes["baseReference"] = .object([
-            "class_type": .string("LTXAddVideoICLoRAGuide"),
-            "inputs": .object([
-                "positive": .array([.string("conditioning"), .int(0)]),
-                "negative": .array([.string("conditioning"), .int(1)]),
-                "latent": .array([.string("video"), .int(0)]),
-                "vae": .array([.string("videoVAE"), .int(0)]),
-                "image": .array([.string("sheetRepeat"), .int(0)]),
-                "frame_idx": .int(0),
-                "strength": .double(strength),
-                "latent_downscale_factor": .double(1.0),
-                "crop": .string("disabled"),
-                "use_tiled_encode": .bool(false),
-                "tile_size": .int(256),
-                "tile_overlap": .int(64),
-                "use_streaming": .bool(false),
-                "tile_frames": .int(97),
-            ]),
-        ])
-        draft.nodes["baseCFG"] = .object([
-            "class_type": .string("CFGGuider"),
-            "inputs": .object([
-                "model": .array([.string("ic"), .int(0)]),
-                "positive": .array([.string("baseReference"), .int(0)]),
-                "negative": .array([.string("baseReference"), .int(1)]),
-                "cfg": .double(1.0),
-            ]),
-        ])
-        draft.nodes["baseTrim"] = .object([
-            "class_type": .string("LTXVCropGuides"),
-            "inputs": .object([
-                "positive": .array([.string("baseReference"), .int(0)]),
-                "negative": .array([.string("baseReference"), .int(1)]),
-                "latent": .array([.string("split"), .int(0)]),
-            ]),
-        ])
-        draft.connect("av", "video_latent", from: "baseReference", output: 2)
-        draft.connect("sample", "guider", from: "baseCFG")
-        draft.connect("decodeVideo", "samples", from: "baseTrim", output: 2)
+        LTXClip.attachICLoRAGuide(
+            to: &draft,
+            adapterFile: adapterFile,
+            strength: strength,
+            imageSourceNode: "sheetRepeat",
+            latentDownscaleFactor: 1.0
+        )
         draft.connect("decodeAudio", "samples", from: "split", output: 1)
     }
 
@@ -309,8 +269,31 @@ extension ProductionProject {
         adapterFile: String = LTXIngredientsRecipe.adapterFile,
         strength: Double = 1.0
     ) throws -> TakeRecord {
+        try requireWritableScene(scene.id)
+        guard scene.shots.contains(shot), seed >= 0 else {
+            throw StudioError.message("Choose a planned shot in this scene and a nonnegative seed.")
+        }
         guard shot.model == .ltx25 else {
             throw StudioError.message("Ingredients rendering requires an LTX-2.5 shot.")
+        }
+        guard plan.source(for: .first) == .none, plan.source(for: .last) == .none else {
+            throw StudioError.message(
+                "Ingredients rendering cannot be combined with first or last keyframes in the current graph."
+            )
+        }
+        guard plan.ltxDraftOnly != true else {
+            throw StudioError.message(
+                "Ingredients rendering cannot be combined with single-stage LTX draft mode."
+            )
+        }
+        guard plan.timedGuide == nil else {
+            throw StudioError.message("Ingredients rendering does not support timed guides.")
+        }
+        guard plan.routes.allSatisfy({ $0.method == .textOnly }) else {
+            throw StudioError.message(
+                "Remove identity adapter or RefPack routes before freezing an Ingredients take; "
+                    + "cast consistency comes from the approved reference sheet."
+            )
         }
         guard let sheet = try referenceSheet(sceneID: scene.id, shotID: shot.id),
               let approved = sheet.approved else {

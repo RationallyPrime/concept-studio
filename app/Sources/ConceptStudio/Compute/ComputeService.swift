@@ -42,8 +42,6 @@ final class ComputeService {
     var stoppingAll = false
     var buildingServerless = false
     var leaveServerlessRendering = false
-    var unconfirmedBuildStop: String?
-
     /// Keep an unanswered submission in the queue across quit, without suggesting it can be collected.
     var savedRendersForClose: [UUID: String?]? {
         guard !buildingServerless, unconfirmedBuildStop == nil else { return nil }

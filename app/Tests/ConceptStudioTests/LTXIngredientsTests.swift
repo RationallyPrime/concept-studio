@@ -165,6 +165,77 @@ extension LTXClipTests {
         }
     }
 
+    @Test func freezeRejectsIncompatibleKeysDraftAdaptersAndSceneMismatchBeforeRetainingSheet() throws {
+        let root = temporaryTestDirectory("f08-incompatible-plan")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let setup = try makeApprovedIngredientsFixture(at: root)
+        let prompt = LTXIngredients.TwoPartPrompt(
+            sheetDescription: "Left panel shows the traveller; right panel shows the brass lantern.",
+            actionPrompt: "The traveller steps into the archway carrying the lantern."
+        )
+        let inputsDir = root.appendingPathComponent("inputs")
+        func assertNoRetainedSheet() {
+            let count = (try? FileManager.default.contentsOfDirectory(atPath: inputsDir.path).count) ?? 0
+            #expect(count == 0)
+        }
+
+        // 1. First or last keyframe source rejected before retaining.
+        var withFirst = setup.plan
+        withFirst.setSource(.blockout, for: .first)
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: setup.scene, shot: setup.shot, plan: withFirst, prompt: prompt, seed: 7
+            )
+        }
+        assertNoRetainedSheet()
+
+        var withLast = setup.plan
+        withLast.setSource(.blockout, for: .last)
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: setup.scene, shot: setup.shot, plan: withLast, prompt: prompt, seed: 7
+            )
+        }
+        assertNoRetainedSheet()
+
+        // 2. Single-stage draft flag rejected before retaining.
+        var draftPlan = setup.plan
+        draftPlan.ltxDraftOnly = true
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: setup.scene, shot: setup.shot, plan: draftPlan, prompt: prompt, seed: 7
+            )
+        }
+        assertNoRetainedSheet()
+
+        // 3. Identity adapter route rejected before retaining.
+        var adapterPlan = setup.plan
+        adapterPlan.routes[0] = ShotRoute(
+            slug: adapterPlan.routes[0].slug, method: .adapter, strength: 0.9, importedAdapterID: UUID()
+        )
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: setup.scene, shot: setup.shot, plan: adapterPlan, prompt: prompt, seed: 7
+            )
+        }
+        assertNoRetainedSheet()
+
+        // 4. Negative seed and foreign scene membership rejected before retaining.
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: setup.scene, shot: setup.shot, plan: setup.plan, prompt: prompt, seed: -1
+            )
+        }
+        var foreignScene = setup.scene
+        foreignScene.shots = []
+        #expect(throws: StudioError.self) {
+            _ = try setup.project.freezeLTXIngredientsTake(
+                scene: foreignScene, shot: setup.shot, plan: setup.plan, prompt: prompt, seed: 7
+            )
+        }
+        assertNoRetainedSheet()
+    }
+
     private struct ApprovedIngredientsFixture {
         let project: ProductionProject
         let scene: PrevisScene

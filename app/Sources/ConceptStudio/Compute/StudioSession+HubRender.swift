@@ -266,9 +266,14 @@ extension StudioSession {
     /// A running local task owns the POST until it has saved the result. On relaunch only the receipts remain.
     func stopServerlessWork() async {
         guard !demoMode, compute.hasServerlessWork else { return }
+        let interrupted = compute.interruptedBuild
         if let task {
             task.cancel()
             await task.value
+        }
+        if let interrupted {
+            do { try await checkInterruptedBuild(interrupted, stop: true) } catch { errorMessage = Self.describe(error)
+            }
         }
         if let warning = compute.unconfirmedBuildStop { errorMessage = warning }
         for row in compute.jobs.records where row.isServerlessRender && row.state.occupiesGPU {
@@ -383,6 +388,7 @@ extension StudioSession {
             }
             let collected = try await pages.collect(original, in: project, output: output)
             take.outputs = collected.outputs
+            take.execution.workerTiming = collected.timing
             if let warning = collected.warning { take.execution.warning = warning }
             let status = try? await client?.status(of: job, on: endpoint)
             take.cost.recordServerlessExecution(status)

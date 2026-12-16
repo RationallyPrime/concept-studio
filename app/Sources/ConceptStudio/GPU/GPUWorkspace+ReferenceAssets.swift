@@ -185,6 +185,7 @@ extension GPUWorkspace {
                     progress: progress
                 )
             } catch {
+                if build.state == .unknown { throw error }
                 if build.externalEndpoint == nil, error is CancellationError || Task.isCancelled { throw error }
                 if build.externalEndpoint != nil || queued != nil {
                     try? computeJobs?.finishReferenceBuild(build, state: .failed, detail: error.localizedDescription)

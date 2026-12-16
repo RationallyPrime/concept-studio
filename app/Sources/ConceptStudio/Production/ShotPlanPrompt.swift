@@ -77,7 +77,15 @@ extension ProductionProject {
                 mediaKinds: group.entryKinds,
                 description: group.description,
                 entityIDs: scene.entities.filter { $0.referenceAssetSlug == slug }.map(\.id),
-                windowTokens: group.tokens
+                windowTokens: group.tokens,
+                videos: group.role.usesClip ? group.clips?.map { clip in
+                    ShotVideoReference(
+                        label: clip.tag, use: plan.routes.first { $0.slug == slug }?.videoUse ?? .movement,
+                        sourceFrames: clip.sourceFrames, sentFrames: clip.frames.map { min($0, shot.frameCount) },
+                        soundReference: bundleMap.groups.filter { $0.slug == slug && $0.role == .audio }
+                            .flatMap(\.mediaTags)
+                    )
+                } : nil
             )
         }
         let allKinds = groups.flatMap(\.mediaKinds)
