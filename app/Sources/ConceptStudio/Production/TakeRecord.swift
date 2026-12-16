@@ -172,6 +172,8 @@ struct TakeRecord: Codable, Identifiable {
     var inputs: [TakeInput]
     var execution: TakeExecution
     var cost = TakeCost()
+    /// What the director had set when this take was frozen. Absent on older takes.
+    var setup: TakeSetup?
     var outputs: [TakeOutput] = []
     var id: UUID {
         takeID

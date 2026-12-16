@@ -33,6 +33,8 @@ enum ShotsCommandApplication {
         case let .importScenes(scenes):
             try requireNew(allIDs(in: ShotsDocument(version: document.version, scenes: scenes)), in: document)
             document.scenes.append(contentsOf: scenes)
+        case let .restoreShot(sceneID, shot, blocking, after):
+            try restoreShot(shot, blocking: blocking, after: after, in: sceneID, document: &document)
         case let .setLighting(id, lighting):
             try document.scenes[sceneIndex(id, in: document)].lighting = lighting
         default: return false
@@ -117,6 +119,18 @@ enum ShotsCommandApplication {
         default: return false
         }
         return true
+    }
+
+    private static func restoreShot(
+        _ shot: Shot, blocking: BlockingTake, after: ShotID, in sceneID: SceneID, document: inout ShotsDocument
+    ) throws {
+        let index = try sceneIndex(sceneID, in: document)
+        let ids = [shot.id, blocking.id] + blocking.tracks.flatMap { $0.marks.map(\.id) }
+        try requireNew(ids + shot.camera.marks.map(\.id) + shot.dialogue.map(\.id), in: document)
+        document.scenes[index].blocking.append(blocking)
+        let source = document.scenes[index].shots.firstIndex { $0.id == after }
+        document.scenes[index].shots.insert(shot, at: source.map { $0 + 1 } ?? document.scenes[index].shots.endIndex)
+        document.scenes[index].pinActorsWhenTakesDiffer()
     }
 
     private static func duplicateShot(_ id: ShotID, as newID: ShotID, in document: inout ShotsDocument) throws {

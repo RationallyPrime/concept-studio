@@ -12,6 +12,15 @@ public extension PrevisScene {
         return shots.filter { $0.blockingTakeID == take }
     }
 
+    /// The shot's take with everyone's place written into it, so it can be kept apart from the scene.
+    func pinnedBlocking(for shotID: ShotID) -> BlockingTake? {
+        var copy = self
+        guard let takeID = shots.first(where: { $0.id == shotID })?.blockingTakeID,
+              let index = blocking.firstIndex(where: { $0.id == takeID }) else { return nil }
+        copy.pinActors(inTake: index)
+        return copy.blocking[index]
+    }
+
     /// Gives a shot its own take, `takeID`, when it shares one with another shot; otherwise changes nothing.
     /// Every actor without marks is first pinned where it stands, in the shared take and so in the copy: its
     /// placement becomes a standing mark at time 0. Attachments and slotted members stay with their parents. The
