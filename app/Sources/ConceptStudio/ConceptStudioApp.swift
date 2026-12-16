@@ -8,6 +8,15 @@ enum ConceptStudioLaunch {
     @MainActor
     static func main() async {
         let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == "production" {
+            do {
+                try await print(ProductionCommand.run(Array(arguments.dropFirst())))
+                return
+            } catch {
+                FileHandle.standardError.write(Data((StudioSession.describe(error) + "\n").utf8))
+                exit(1)
+            }
+        }
         if arguments.first == "--shots-commands" {
             exit(ShotsCommandFile.run(Array(arguments.dropFirst())))
         }

@@ -13,6 +13,8 @@ struct TakeRepairSheet: View {
     let attempts: [TakeRecord]
     let queued: (UUID) -> Void
     let openCompute: () -> Void
+    /// Confirms the source is still the one the caller proposed this repair for.
+    var checkSource: () throws -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State var change = ""
     @State var region: RepairRegion?
@@ -52,7 +54,6 @@ struct TakeRepairSheet: View {
                 )
                 .lineLimit(2 ... 4).textFieldStyle(.roundedBorder)
                 if operation == .dialogue {
-                    Text("The recording replaces the entire mix inside the marks. Picture timing stays the same.")
                     Button(recording?.lastPathComponent ?? "Choose replacement WAV…") {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [.wav]
@@ -63,23 +64,13 @@ struct TakeRepairSheet: View {
                 }
             }
             Divider()
-            if let quote {
-                let estimate = TakeRepair.estimate(
-                    attempts: attempts,
-                    parent: parent,
-                    operation: retry?.repair?.operation ?? operation,
-                    frames: frames,
-                    quote: quote
-                )
-                if let estimate {
-                    Text(estimate.description(for: "this span", sample: estimate.samples == 1 ? "repair" : "repairs"))
-                        .font(.callout)
-                    Text("GPU spending ceiling \(StudioMoney.format(quote.budget)), including spend so far.")
-                        .font(.callout)
-                } else { Text(quote.description).font(.callout) }
-            } else {
-                Text("Review a single serverless repair or approve a render pod in Compute.").font(.callout)
+            let repairing = retry?.repair?.operation ?? operation
+            if let media = parent.playableOutput?.media {
+                RevisionScopeView(scope: .repair(repairing, frames: frames, media: media))
             }
+            Text(TakeRepair.priceBasis(
+                attempts: attempts, parent: parent, operation: repairing, frames: frames, quote: quote
+            )).font(.callout)
             if let failure {
                 Text(failure).foregroundStyle(InstantPrint.attentionText).textSelection(.enabled)
             }
@@ -121,11 +112,7 @@ struct TakeRepairSheet: View {
             ZStack(alignment: .topLeading) {
                 Color.black
                 PhotoView(url: url, time: TakeReviewTiming.shotTime(frames.lowerBound)).allowsHitTesting(false)
-                if let region {
-                    let rect = region.rect(in: view.size)
-                    Rectangle().strokeBorder(InstantPrint.developer, lineWidth: 2)
-                        .frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
-                }
+                if let region { RepairRegionOutline(region: region) }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
@@ -141,6 +128,7 @@ struct TakeRepairSheet: View {
     }
 
     private func freezeChild() async throws -> TakeRecord {
+        try checkSource()
         if let retry { return try await project.retryRepair(retry, sceneID: sceneID) }
         return try await project.freezeRepair(
             parentID: parent.id, sceneID: sceneID, shotID: parent.shotID,

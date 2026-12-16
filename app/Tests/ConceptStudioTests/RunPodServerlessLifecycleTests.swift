@@ -21,6 +21,7 @@ actor ServerlessLifecycleWire: HTTPTransport {
     private(set) var streamRequests = 0
     private(set) var statusRequests = 0
     private var streamQueue: [StreamReply]
+    private var delayTime: Int?
     private var statusReply: (state: String, error: String?, executionTime: Int?)
 
     init(
@@ -31,7 +32,8 @@ actor ServerlessLifecycleWire: HTTPTransport {
         statusReply = status
     }
 
-    func setStatus(_ state: String, error: String? = nil, executionTime: Int? = nil) {
+    func setStatus(_ state: String, error: String? = nil, executionTime: Int? = nil, delay: Int? = nil) {
+        delayTime = delay
         statusReply = (state, error, executionTime)
     }
 
@@ -89,7 +91,8 @@ actor ServerlessLifecycleWire: HTTPTransport {
             if statusReply.state == "UNREACHABLE" { throw URLError(.notConnectedToInternet) }
             var payload: JSONObject = ["status": .string(statusReply.state)]
             if let error = statusReply.error { payload["error"] = .string(error) }
-            if let ms = statusReply.executionTime { payload["executionTime"] = .int(ms) }
+            payload["delayTime"] = delayTime.map(JSONValue.int)
+            payload["executionTime"] = statusReply.executionTime.map(JSONValue.int)
             return HTTPResponse(status: 200, body: JSONValue.object(payload).pythonDumpsData())
         }
         return HTTPResponse(status: 500, body: Data(#"{"error":"unexpected request"}"#.utf8))
@@ -145,9 +148,7 @@ extension RunPodServerlessTests {
         let route = try ServerlessRenderRoute.h3(H3VideoVariant(graph: nodes))
         #expect(route == .fl2va)
         let endpoint = RunPodServerless.Endpoint(
-            endpointID: "ep-c2",
-            templateID: "tpl-c2",
-            image: H3VideoVariant.renderImage
+            endpointID: "ep-c2", templateID: "tpl-c2", image: H3VideoVariant.renderImage
         )
         try session.gpu.preferences.set(
             JSONEncoder().encode(endpoint),
@@ -383,13 +384,10 @@ extension RunPodServerlessTests {
         let firstPage = Array(allItems.prefix(1))
         let remainingPages = Array(allItems.dropFirst(1))
 
-        let wire = ServerlessLifecycleWire(
-            streams: [
-                .items(state: firstStatus, items: firstPage),
-                .fail(.networkConnectionLost),
-            ],
-            status: ("IN_PROGRESS", nil, nil)
-        )
+        let wire = ServerlessLifecycleWire(streams: [
+            .items(state: firstStatus, items: firstPage),
+            .fail(.networkConnectionLost),
+        ])
         let fixture = try await makeServerlessTakeFixture(wire: wire, jobID: "rp-reconnect-1")
         defer { fixture.cleanup() }
 
@@ -414,7 +412,7 @@ extension RunPodServerlessTests {
             .items(state: "COMPLETED", items: remainingPages),
             .items(state: "COMPLETED", items: []),
         ])
-        await wire.setStatus("COMPLETED", error: nil, executionTime: 18000)
+        await wire.setStatus("COMPLETED", error: nil, executionTime: 18000, delay: 93450)
         fixture.session.checkComputeJob(afterDropJob)
         await fixture.session.task?.value
 
@@ -430,6 +428,11 @@ extension RunPodServerlessTests {
         let savedURL = fixture.project.directory.appendingPathComponent(output.relativePath)
         #expect(try Data(contentsOf: savedURL) == movieBytes)
         let expectedCost = 2.50 * 18000.0 / 3_600_000.0
+        #expect(finishedTake.cost.serverlessDelayMS == 93450)
+        #expect(finishedTake.cost.serverlessExecutionMS == 18000)
+        let endpoint = try #require(finishedTake.execution.renderEndpoint)
+        #expect(ServerlessRenderSheet.lastTiming([finishedTake], endpoint: endpoint) != nil)
+        #expect(ServerlessRenderSheet.lastTiming([finishedTake], endpoint: nil) == nil)
         #expect(finishedTake.cost.gpuCost == expectedCost)
         #expect(finishedJob.cost == expectedCost)
         #expect(!FileManager.default.fileExists(atPath: streamFolder.path))
@@ -437,10 +440,7 @@ extension RunPodServerlessTests {
 
     @Test func cancellingRunningServerlessJobDistinguishesStopRequestFromConfirmedRemoteState() async throws {
         let entered = AsyncStream<Void>.makeStream()
-        let wire = ServerlessLifecycleWire(
-            streams: [.holdUntilCancelled(entered.continuation)],
-            status: ("IN_PROGRESS", nil, nil)
-        )
+        let wire = ServerlessLifecycleWire(streams: [.holdUntilCancelled(entered.continuation)])
         let fixture = try await makeServerlessTakeFixture(wire: wire, jobID: "rp-cancel-1")
         defer { fixture.cleanup() }
 
@@ -480,6 +480,8 @@ extension RunPodServerlessTests {
         #expect(cancelledJob.state == .failed)
         #expect(cancelledTake.execution.failure == "Cancelled by user")
         #expect(cancelledJob.detail == "Cancelled by user")
+        #expect(cancelledTake.cost.serverlessDelayMS == nil)
+        #expect(cancelledTake.cost.serverlessExecutionMS == 7200)
         #expect(cancelledTake.cost.gpuCost == 0.005)
         #expect(cancelledJob.cost == cancelledTake.cost.gpuCost)
         #expect(await wire.runRequests == 0)
