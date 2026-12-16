@@ -22,7 +22,7 @@ extension CaptionCommandTests {
         let runtime = offlineRuntime(environment: ["HF_TOKEN": "hf_test_token"], hubTransport: hub)
         let pullDir = root.appendingPathComponent("pulled", isDirectory: true)
 
-        // 1. Pull writes repo-relative a/shot.txt and b/shot.txt distinctly.
+        // 1. Pull writes repo-relative a/shot.txt and b/shot.txt distinctly (both remote records are nil).
         _ = try await CaptionCommand.run(
             ["hf", "pull", "--repo", "artist/nested-set", "--to", pullDir.path], runtime: runtime
         )
@@ -30,6 +30,15 @@ extension CaptionCommandTests {
             == "Original A for NORA7.")
         #expect(try String(contentsOf: pullDir.appendingPathComponent("b/shot.txt"), encoding: .utf8)
             == "Original B for NORA7.")
+
+        // 1b. Immediate write-back before editing either .txt makes ZERO updates and ZERO commits,
+        //     without synthesizing human-final records for nil remote records!
+        let immediateWB = try await CaptionCommand.run(
+            ["hf", "write-back", "--images", pullDir.path, "--repo", "artist/nested-set"], runtime: runtime
+        )
+        let immediateJSON = try parseObject(immediateWB)
+        #expect(immediateJSON["updated"] == .int(0) && immediateJSON["pushed"] == .bool(false))
+        #expect(await hub.committedPaths.isEmpty)
 
         // 2. Pull without --overwrite does NOT overwrite existing local media bytes!
         let localEditedImage = try makePNGBytes(red: 42)
@@ -41,28 +50,38 @@ extension CaptionCommandTests {
         #expect(repeatJSON["skippedExistingMedia"] == .array([.string("a/shot.png"), .string("b/shot.png")]))
         #expect(try Data(contentsOf: pullDir.appendingPathComponent("a/shot.png")) == localEditedImage)
 
-        // 3. Editing nested sidecars separately writes back distinct captions under a/shot.png & b/shot.png.
+        // 3. Editing ONLY a/shot.txt writes back exactly 1 update while b/shot.png retains its nil record!
         try Data("Edited nested A for NORA7.".utf8).write(to: pullDir.appendingPathComponent("a/shot.txt"))
-        try Data("Edited nested B for NORA7.".utf8).write(to: pullDir.appendingPathComponent("b/shot.txt"))
         let noPushOut = try await CaptionCommand.run(
             ["hf", "write-back", "--images", pullDir.path, "--repo", "artist/nested-set", "--no-push"],
             runtime: runtime
         )
         let noPushJSON = try parseObject(noPushOut)
-        #expect(noPushJSON["updated"] == .int(2) && noPushJSON["pushed"] == .bool(false))
+        #expect(noPushJSON["updated"] == .int(1) && noPushJSON["pushed"] == .bool(false))
         #expect(await hub.committedPaths.isEmpty)
 
         let pushOut = try await CaptionCommand.run(
             ["hf", "write-back", "--images", pullDir.path, "--repo", "artist/nested-set"], runtime: runtime
         )
         let pushJSON = try parseObject(pushOut)
-        #expect(pushJSON["updated"] == .int(2) && pushJSON["pushed"] == .bool(true))
+        #expect(pushJSON["updated"] == .int(1) && pushJSON["pushed"] == .bool(true))
         let rows = try ImageFolderMetadata.parse(#require(await hub.committedFileBytes["metadata.jsonl"]))
-        let byPath = Dictionary(uniqueKeysWithValues: rows.map { ($0.fileName, $0.caption) })
-        #expect(byPath["a/shot.png"] == "Edited nested A for NORA7.")
-        #expect(byPath["b/shot.png"] == "Edited nested B for NORA7.")
+        let byPath = Dictionary(uniqueKeysWithValues: rows.map { ($0.fileName, $0) })
+        #expect(byPath["a/shot.png"]?.caption == "Edited nested A for NORA7.")
+        #expect(byPath["a/shot.png"]?.record?.isHumanFinal == true)
+        #expect(byPath["b/shot.png"]?.caption == "Original B for NORA7.")
+        #expect(byPath["b/shot.png"]?.record == nil)
 
-        // 4. Running write-back again with no local changes skips committing completely!
+        // 4. Editing b/shot.txt next updates b/shot.png; repeating with no changes skips committing.
+        try Data("Edited nested B for NORA7.".utf8).write(to: pullDir.appendingPathComponent("b/shot.txt"))
+        _ = try await CaptionCommand.run(
+            ["hf", "write-back", "--images", pullDir.path, "--repo", "artist/nested-set"], runtime: runtime
+        )
+        let afterRows = try ImageFolderMetadata.parse(#require(await hub.committedFileBytes["metadata.jsonl"]))
+        let afterByPath = Dictionary(uniqueKeysWithValues: afterRows.map { ($0.fileName, $0.caption) })
+        #expect(afterByPath["a/shot.png"] == "Edited nested A for NORA7.")
+        #expect(afterByPath["b/shot.png"] == "Edited nested B for NORA7.")
+
         let beforeCommits = await hub.committedPaths.count
         let noopOut = try await CaptionCommand.run(
             ["hf", "write-back", "--images", pullDir.path, "--repo", "artist/nested-set"], runtime: runtime

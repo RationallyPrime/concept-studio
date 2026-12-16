@@ -238,6 +238,9 @@ enum CaptionHubTransfer {
                localRecord?.isHumanFinal != true {
                 continue
             }
+            if remoteRow?.caption == effectiveCaption, remoteRow?.record == localRecord {
+                continue
+            }
             let effectiveRecord = localRecord ?? ResponseRecord(
                 sampleID: sampleID,
                 status: .written,
@@ -247,9 +250,6 @@ enum CaptionHubTransfer {
                 captioner: ModelNames(requested: ""),
                 critic: nil
             )
-            if remoteRow?.caption == effectiveCaption, remoteRow?.record == effectiveRecord {
-                continue
-            }
             try await sink.write(sampleID, caption: effectiveCaption, record: effectiveRecord)
             updatedCount += 1
         }
