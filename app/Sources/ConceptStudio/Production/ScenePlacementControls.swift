@@ -74,12 +74,23 @@ struct ScenePlacementCard: View {
     let planned: Bool
     let playing: Bool
     let takeCount: Int?
+    var board: SceneBoard?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 if let url = item.url {
                     PhotoView(url: url, fill: true, time: item.range.start).accessibilityHidden(true)
+                } else if let board {
+                    Color.clear.overlay {
+                        Image(decorative: board.image, scale: 1).resizable().scaledToFill()
+                    }
+                    .clipped().pictureMark(board.file)
+                    .overlay(alignment: .topLeading) {
+                        Text(planned ? "Planned" : "Storyboard").font(.caption).padding(.horizontal, 4)
+                            .background(InstantPrint.paper)
+                    }
+                    .overlay { Rectangle().strokeBorder(InstantPrint.rule, style: StrokeStyle(dash: [4, 2])) }
                 } else {
                     Text(planned ? "Planned" : "Storyboard").font(.caption)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
