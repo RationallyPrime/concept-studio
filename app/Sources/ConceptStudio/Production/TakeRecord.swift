@@ -93,6 +93,7 @@ struct TakeExecution: Codable {
     var remoteFinishedAt: Date?
     var observedCompletionAt: Date?
     var deliveredAt: Date?
+    var workerTiming: ServerlessMovie.Timing?
     var imageDigest: String?
     var componentVersions: [String: String]?
     var modelRevisions: [String: String]?
