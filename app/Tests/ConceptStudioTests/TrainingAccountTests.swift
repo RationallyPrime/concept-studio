@@ -10,10 +10,27 @@ import Testing
         func send(_ request: URLRequest) async throws -> HTTPResponse {
             if request.url?.path == "/v2/pods" { return HTTPResponse(status: 200) }
             #expect(request.httpMethod == "GET")
+            if request.url?.path == "/api/whoami-v2" { return HTTPResponse(status: 200) }
             #expect(request.url?.absoluteString == "https://huggingface.co/api/models/Lightricks/LTX-2.5/auth-check")
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer training-token")
             return HTTPResponse(status: status)
         }
+    }
+
+    @Test func expiredTrainingAuthorizationCannotPassForAPublishedDatasetEvenWithAnUngatedModel() async {
+        let preferences = IsolatedDefaults()
+        defer { preferences.remove() }
+        let session = makeTestSession(preferences: preferences.defaults)
+        let gpu = session.gpu
+        gpu.chooseTrainingModel(GPUWorkspace.h3BaseModel)
+        gpu.hubOAuthToken = { throw StudioError.message("Sign in again.") }
+        #expect(gpu.trainingOperation == .training(gated: false, publishedDataset: true))
+        let failed = await gpu.checkTrainingAccounts(transport: FilmAccountFixture())
+        #expect(failed.outstanding(for: gpu.trainingOperation).contains(.publishing))
+        gpu.hubOAuthToken = { "renewed" }
+        let renewed = await gpu.checkTrainingAccounts(transport: FilmAccountFixture())
+        #expect(renewed.outstanding(for: gpu.trainingOperation) == [.runPod])
+        #expect(!gpu.hasRunningPod)
     }
 
     @Test func localMediaNeedsOnlyRunPodAndAGatedModelChecksTheTrainingCredential() async throws {

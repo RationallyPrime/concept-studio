@@ -20,7 +20,7 @@ extension GPUWorkspace {
     var trainingAccountChecks: FilmSetup {
         var setup = FilmSetup()
         setup.states[.runPod] = provider is RunPodProvider ? .checking : .missing
-        setup.states[.publishing] = hasHubCredential ? .met : .missing
+        setup.states[.publishing] = hasHubCredential ? .checking : .missing
         setup.states[.modelAccess] = hasHubCredential ? .checking : .unknown("Connect your training account first.")
         return setup
     }
@@ -37,7 +37,20 @@ extension GPUWorkspace {
                 setup.states[.runPod] = .unknown(StudioSession.describe(error))
             }
         }
-        guard !Task.isCancelled, let model = exactModelRow, model.source.gated, hasHubCredential else { return setup }
+        guard !Task.isCancelled, hasHubCredential else { return setup }
+        let token: String
+        do {
+            token = try await freshHubToken()
+            if !usesHubOAuth {
+                try await ProviderCredentialValidator.checkHuggingFace(token: token, transport: transport)
+            }
+            setup.states[.publishing] = .met
+        } catch {
+            setup.states[.publishing] = .unknown(StudioSession.describe(error))
+            setup.states[.modelAccess] = .unknown("Reconnect your training account first.")
+            return setup
+        }
+        guard !Task.isCancelled, let model = exactModelRow, model.source.gated else { return setup }
         guard cloudGPUHoldsHubToken else {
             setup.states[.modelAccess] = .unknown("Select a Secure Cloud GPU with Hugging Face access for this model.")
             return setup
@@ -46,7 +59,7 @@ extension GPUWorkspace {
             let url = URL(string: "https://huggingface.co/api/models")!
                 .appendingPathComponent(model.modelRef).appendingPathComponent("auth-check")
             var request = URLRequest(url: url)
-            try await request.setValue("Bearer \(freshHubToken())", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let response = try await transport.refusingRedirects().send(request)
             switch response.status {
             case 200 ..< 300: setup.states[.modelAccess] = .met
