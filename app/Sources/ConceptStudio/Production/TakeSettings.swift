@@ -200,6 +200,9 @@ extension StudioSession {
             var draft = TakeDraft(shot: shot, blocking: blocking, plan: plan)
             draft.rename(id: UUID().uuidString, name: "\(shot.name) · Screen test")
             draft.shot.resize(frames: ShotPlan.frameCount(seconds: TakeDraft.testSeconds))
+            // A Blockout prompt belongs to the old scene revision. Keep its words editable on the copy.
+            draft.plan.writtenShot = plan.shotText(for: shot)
+            draft.shot.prompt = nil
             draft.shot.editFrameCount = nil
             draft.shot.guideFrames = []
             draft.shot.dialogue = []

@@ -79,7 +79,8 @@ struct ShotWardrobePromptTests {
         return (project, scene, plan)
     }
 
-    @Test func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue() async throws {
+    @Test(arguments: [true, false])
+    func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue(inherit: Bool) async throws {
         let root = temporaryTestDirectory()
         let defaults = IsolatedDefaults()
         defer {
@@ -88,6 +89,11 @@ struct ShotWardrobePromptTests {
         }
         var (project, scene, plan) = try wardrobe(in: root)
         scene.shots[0].resize(frames: ShotPlan.frameCount(seconds: 36))
+        if inherit {
+            let text = try #require(plan.writtenShot)
+            scene.shots[0].prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "model")
+            plan.writtenShot = nil
+        }
         let original = scene.shots[0]
         plan.requestedSeconds = 36
         plan.setSource(.previousShot, for: .first)
@@ -106,7 +112,7 @@ struct ShotWardrobePromptTests {
         session.production = project
         session.openScene(scene.id)
         let store = try #require(session.sceneShots)
-        let later = try store.copyShot(original.id)
+        if !inherit { _ = try store.copyShot(original.id) }
         let before = try #require(store.currentScene?.shots)
         session.makeScreenTest(for: original.id, plan: plan)
         #expect(session.errorMessage == nil)
@@ -114,7 +120,7 @@ struct ShotWardrobePromptTests {
         let saved = try ProductionProject.open(at: root)
         let current = try #require(saved.scenes.first)
         let draft = try #require(current.shots.last)
-        #expect(draft.id == store.currentShotID && draft.id != later)
+        #expect(draft.id == store.currentShotID && !before.contains { $0.id == draft.id })
         #expect(Array(current.shots.dropLast()) == before)
         #expect(try saved.edit(for: scene.id) == edit)
         #expect(try saved.plan(sceneID: scene.id, shot: original) == plan)
@@ -122,7 +128,7 @@ struct ShotWardrobePromptTests {
         #expect(test.recipe(for: draft) == .clip && test.duration(for: draft) == 5)
         #expect(test.source(for: .first) == .none && test.source(for: .last) == .none)
         #expect(test.routes == plan.routes && test.fixedSeed == plan.fixedSeed)
-        #expect(test.writtenShot == plan.writtenShot)
+        #expect(test.writtenShot == plan.shotText(for: original))
         let take = try await saved.freezeTake(scene: current, shot: draft, plan: test, catalog: .bundled()) { _ in
             throw CancellationError()
         }
