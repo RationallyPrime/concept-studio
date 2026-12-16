@@ -1,0 +1,165 @@
+import AVFoundation
+@testable import ConceptStudio
+import Foundation
+import PrevisCore
+@testable import ShotsMedia
+import Testing
+
+@MainActor
+@Suite("Rehearsal and take on one clock")
+struct TakeRehearsalTests {
+    /// A movie that is black except for one white frame.
+    private static func write(flash: Int, frames: Int, to url: URL) async throws {
+        try await VideoWriter
+            .write(to: url, size: PixelSize(width: 128, height: 128), frameCount: frames) { buffer, index in
+                CVPixelBufferLockBaseAddress(buffer, [])
+                defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+                let base = try #require(CVPixelBufferGetBaseAddress(buffer))
+                memset(base, index == flash ? 255 : 0, CVPixelBufferGetBytesPerRow(buffer) * 128)
+            }
+    }
+
+    private static func isWhite(at frame: Int, in reel: TakeReviewClock.Reel) async throws -> Bool {
+        let generator = try AVAssetImageGenerator(asset: AVURLAsset(url: #require(reel.url)))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let image = try await generator.image(at: #require(reel.timing.presentationTime(at: frame))).image
+        let bytes = try #require(image.dataProvider?.data as Data?)
+        return bytes[image.bytesPerRow * 64 + 64 * image.bitsPerPixel / 8 + 1] > 128
+    }
+
+    private func reel(flash: Int, frames: Int, in root: URL, _ name: String) async throws -> TakeReviewClock.Reel {
+        let url = root.appendingPathComponent(name)
+        try await Self.write(flash: flash, frames: frames, to: url)
+        let timing = try await #require(TakeReviewTiming(media: .measure(url)))
+        return .init(id: UUID(), url: url, timing: timing)
+    }
+
+    /// The take answers the cue seven frames late. 362 frames is the longest H3 shot.
+    @Test func aLateCueIsCountedToTheFrameThroughSeekPlaybackAndTheLastFrame() async throws {
+        let root = temporaryTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let take = try await reel(flash: 103, frames: 362, in: root, "take.mp4")
+        let rehearsal = try await reel(flash: 96, frames: 362, in: root, "rehearsal.mp4")
+        let clock = TakeReviewClock()
+        clock.configure([take, rehearsal], plannedFrames: 362)
+        defer { clock.pause() }
+
+        clock.check(.init(frame: 96, label: "Ada · sit"))
+        #expect(clock.frame == 96 && clock.cueOffset == "on Ada · sit")
+        #expect(try await Self.isWhite(at: clock.frame, in: rehearsal))
+        #expect(try await !Self.isWhite(at: clock.frame, in: take))
+        clock.step(6)
+        #expect(try await !Self.isWhite(at: clock.frame, in: take))
+        clock.step(1)
+        #expect(clock.cueOffset == "7 frames after Ada · sit")
+        #expect(try await Self.isWhite(at: clock.frame, in: take))
+        #expect(try await !Self.isWhite(at: clock.frame, in: rehearsal))
+
+        clock.scrub(to: 355)
+        clock.toggle()
+        try #require(await eventually { !clock.playing })
+        #expect(clock.frame == 361 && clock.cueOffset == "265 frames after Ada · sit")
+        for reel in [take, rehearsal] {
+            #expect(reel.timing.presentationTime(at: 361) == reel.timing.timeline.times.last)
+        }
+        clock.check(.init(frame: 96, label: "Ada · sit"))
+        #expect(try await Self.isWhite(at: clock.frame, in: rehearsal))
+    }
+
+    @Test func onlyTheRetainedPoseGuideIsCalledSentAndEditsToTheSceneDoNotChangeIt() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let guide = f.root.appendingPathComponent("pose.mp4")
+        try await Self.write(flash: 4, frames: f.shot.frameCount, to: guide)
+        let input = try f.project.retainTakeInput(
+            guide, role: "controlVideo", slot: "controlVideo", sourceID: nil, socket: nil
+        )
+        var take = f.take(inputs: [input])
+        take.cues = f.shot.cues(in: f.scene)
+        #expect(take.cues == [.init(frame: 12, label: "Ada · sit")])
+
+        var (scene, shot) = (f.scene, f.shot)
+        scene.revision += 3
+        scene.blocking[0].tracks[0].marks[1].time = 0.25
+        shot = scene.shots[0]
+        let shown = try await f.project.rehearsal(for: take, scene: scene, shot: shot, temporary: f.temporary)
+        #expect(shown.source == .submitted && shown.cues == take.cues)
+        #expect(try RunArtifacts.sha256(of: shown.url) == input.digest)
+        // A repair is reviewed against the rehearsal its parent was made from.
+        var repair = f.take(inputs: [])
+        repair.origin = "repair"
+        repair.parentTakeID = take.id
+        #expect(ProductionProject.rehearsedTake(for: repair, among: [take, repair]).id == take.id)
+
+        let retained = f.root.appendingPathComponent(input.retainedPath)
+        try Data("another movie".utf8).write(to: retained)
+        await #expect(throws: StudioError.self) {
+            try await f.project.rehearsal(for: take, scene: scene, shot: shot, temporary: f.temporary)
+        }
+        try FileManager.default.removeItem(at: retained)
+        await #expect(throws: StudioError.self) {
+            try await f.project.rehearsal(for: take, scene: scene, shot: shot, temporary: f.temporary)
+        }
+        #expect(!FileManager.default.fileExists(atPath: f.temporary.path), "A lost guide must not be redrawn.")
+    }
+
+    @Test func aRebuiltRehearsalSaysSoAndSaysWhenTheBlockingChanged() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let take = f.take(inputs: [])
+        let same = try await f.project.rehearsal(for: take, scene: f.scene, shot: f.shot, temporary: f.temporary)
+        #expect(same.source == .rebuilt(editedSince: false))
+        #expect(same.media.frameCount == f.shot.frameCount && same.cues.map(\.frame) == [12])
+        var edited = f.scene
+        edited.revision += 1
+        let later = try await f.project.rehearsal(for: take, scene: edited, shot: f.shot, temporary: f.temporary)
+        #expect(later.source == .rebuilt(editedSince: true))
+        // An older take without saved cues never borrows them from blocking it was not made from.
+        #expect(ProductionProject.submittedCues(for: take, scene: edited, shot: f.shot).isEmpty)
+    }
+
+    @MainActor
+    private struct Fixture {
+        let root = temporaryTestDirectory("take-rehearsal")
+        let project: ProductionProject
+        let scene: PrevisScene
+        let shot: Shot
+        var temporary: URL {
+            root.appendingPathComponent("rebuilt")
+        }
+
+        init() throws {
+            var project = try ProductionProject.create(at: root)
+            var scene = try project.createScene(named: "Kitchen")
+            let ada = PrevisEntity(
+                id: "ada", assetID: "person.woman", name: "Ada",
+                placement: .init(position: Vec3(0, 0, 0), heading: 0, scale: 1)
+            )
+            scene.entities = [ada]
+            scene.shots[0].resize(frames: 22)
+            func mark(_ id: String, _ time: Double, _ gait: Gait) -> ActorMark {
+                ActorMark(
+                    id: id, time: time, hold: 0, easeIn: 0, easeOut: 0, position: Vec3(0, 0, 0), gait: gait
+                )
+            }
+            scene.blocking[0].tracks = [Track(entityID: "ada", marks: [mark("a", 0, .stand), mark("b", 0.5, .sit)])]
+            self.project = project
+            self.scene = scene
+            shot = scene.shots[0]
+        }
+
+        func take(inputs: [TakeInput]) -> TakeRecord {
+            TakeRecord(
+                takeID: UUID(), shotID: shot.id, sceneRevision: scene.revision,
+                request: TakeRequest(recipeID: .clip, seed: 1, expectedFrameCount: shot.frameCount, graph: [:]),
+                inputs: inputs
+            )
+        }
+
+        func remove() {
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+}

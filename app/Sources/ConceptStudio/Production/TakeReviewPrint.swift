@@ -204,6 +204,7 @@ struct TakeSettingsDetails: View {
 
 struct TakeReviewMarks: View {
     let clock: TakeReviewClock
+    var cues: [TakeCue] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -229,6 +230,11 @@ struct TakeReviewMarks: View {
                         .overlay { Rectangle().strokeBorder(InstantPrint.developer) }
                         .frame(width: end - start).offset(x: start)
                         .allowsHitTesting(false)
+                    ForEach(cues, id: \.self) { cue in
+                        Rectangle().fill(InstantPrint.attention).frame(width: cue == clock.cue ? 3 : 1)
+                            .offset(x: (CGFloat(cue.frame) + 0.5) / frames * width)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
                     Rectangle().fill(.white).frame(width: 2)
                         .offset(x: max(0, (CGFloat(clock.frame) + 0.5) / frames * width - 1))
                         .allowsHitTesting(false)

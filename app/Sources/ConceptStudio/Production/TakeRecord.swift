@@ -167,6 +167,8 @@ struct TakeRecord: Codable, Identifiable {
     var refinementSourceCanvas: ShotCanvas?
     var repair: TakeRepair?
     var reveal: RevealChoice?
+    /// The blocking's timed moments when this take was frozen.
+    var cues: [TakeCue]?
     let jobID: UUID
     var request: TakeRequest
     var inputs: [TakeInput]
