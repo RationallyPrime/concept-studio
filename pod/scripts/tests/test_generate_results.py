@@ -455,6 +455,7 @@ def test_ltx_generation_uses_retained_config_without_pruned_training_inputs(tmp_
 def test_musubi_krea2_renders_both_sides_on_the_rows_generation_weights(tmp_path, monkeypatch):
     """Turbo built twice (plain, then with the LoRA merged), the request's settings, Turbo's mu."""
     import argparse
+    import contextlib
     import types
 
     monkeypatch.setenv("PODAGENT_WORKSPACE", str(tmp_path))
@@ -563,3 +564,179 @@ def test_style_report_preserves_renders_and_records_actual_scores_or_error(
     else:
         assert manifest["style"]["scores"]["pair-000-lora.png"]["STYLE7"] == 0.75
         assert "style_error" not in manifest
+
+
+def test_warm_pod_kept_checkpoint_runs_without_hub_or_portable_source(tmp_path, monkeypatch):
+    """A checkpoint kept via SampleGrid (`_kept/...`) compares directly on its warm pod."""
+    monkeypatch.setenv("PODAGENT_WORKSPACE", str(tmp_path))
+    source = tmp_path / "runs/source"
+    kept = source / "output/_kept/source_000000500.safetensors"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"kept step 500 synthetic checkpoint")
+    (source / "run.json").write_text(json.dumps({"base_model": "black-forest-labs/FLUX.1-dev"}))
+
+    target = tmp_path / "runs/warm-compare"
+    target.mkdir(parents=True)
+    (target / "source-run.json").write_text((source / "run.json").read_text())
+    (target / "selected-checkpoint.safetensors").write_bytes(kept.read_bytes())
+    request = {
+        "run_id": "warm-compare",
+        "source_run_id": "source",
+        "checkpoint": "_kept/source_000000500.safetensors",
+        "prompts": ["NORA7 in warm light"],
+        "seeds": [42],
+        "width": 512,
+        "height": 512,
+        "inference_steps": 20,
+        "guidance_scale": 4,
+        "num_frames": 1,
+        "frame_rate": 24,
+        "checkpoint_sha256": hashlib.sha256(kept.read_bytes()).hexdigest(),
+    }
+    path = target / "generation.json"
+    path.write_text(json.dumps(request))
+
+    def fake_flux(cfg, checkpoint, params, rows, out):
+        assert "source" not in params
+        for row in rows:
+            (out / row["base_path"]).write_bytes(b"base-bytes")
+            (out / row["lora_path"]).write_bytes(b"lora-bytes")
+
+    monkeypatch.setattr(generation, "flux_generate", fake_flux)
+    assert generation.generate(path, "aitoolkit") == 0
+    manifest = json.loads((target / "output/comparison.json").read_text())
+    assert manifest["state"] == "complete"
+    assert manifest["checkpoint"] == "_kept/source_000000500.safetensors"
+    assert len(manifest["pairs"]) == 1
+
+
+def test_h3_image_stays_unconnected_in_model_table_and_arch_generate_strips_training_adapter(
+    tmp_path, monkeypatch
+):
+    """H3 Image stays gated until live GPU proof, and arch_generate strips assistant_lora_path."""
+    import contextlib
+    import types
+
+    monkeypatch.setenv("PODAGENT_WORKSPACE", str(tmp_path))
+    table = generation.model_table()
+    row = table["exact_row"]("Comfy-Org/MiniMax-H3-Image", "aitoolkit")
+    assert row is not None
+    assert table["hook"](row, "generator") is None
+    assert row["preview"]["generation"] == {"steps": 6, "guidance_scale": 1.0}
+
+    # Unconnected H3 Image row is refused cleanly by generate().
+    target = tmp_path / "runs/h3-image-refused"
+    target.mkdir(parents=True)
+    ckpt = target / "selected-checkpoint.safetensors"
+    ckpt.write_bytes(b"synthetic h3 image lora")
+    (target / "source-run.json").write_text(json.dumps({"base_model": "Comfy-Org/MiniMax-H3-Image"}))
+    request = {
+        "run_id": "h3-image-refused",
+        "source_run_id": "source",
+        "checkpoint": "h3_image.safetensors",
+        "prompts": ["NORA7 portrait"],
+        "seeds": [42],
+        "width": 1024,
+        "height": 1024,
+        "inference_steps": 6,
+        "guidance_scale": 1.0,
+        "num_frames": 1,
+        "frame_rate": 24,
+        "checkpoint_sha256": hashlib.sha256(b"synthetic h3 image lora").hexdigest(),
+    }
+    config_path = target / "generation.json"
+    config_path.write_text(json.dumps(request))
+    with pytest.raises(ValueError, match="Generation supports"):
+        generation.generate(config_path, "aitoolkit")
+
+    # Separate offline check of arch_generate: assistant_lora_path / lora_path are stripped on both arms.
+    captured_models, generated_multipliers = [], []
+
+    class FakeModelConfig:
+        def __init__(self, **kwargs):
+            captured_models.append(kwargs)
+            self.kwargs = kwargs
+
+    class FakeGenerateImageConfig:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class FakeNetworkConfig:
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+    class FakeModel:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        @classmethod
+        def get_train_scheduler(cls):
+            return "scheduler"
+
+        def load_model(self):
+            return None
+
+        def generate_images(self, configs, sampler):
+            for item in configs:
+                generated_multipliers.append(
+                    (item.network_multiplier, item.num_inference_steps, item.guidance_scale)
+                )
+                Path(item.output_path).write_bytes(b"synthetic")
+
+    native = {
+        "config": {
+            "process": [
+                {
+                    "model": {
+                        "name_or_path": "Comfy-Org/MiniMax-H3-Image",
+                        "arch": "minimax_h3_image",
+                        "assistant_lora_path": (
+                            "ostris/minimax_h3_training_adapter/"
+                            "minimax_h3_image_training_adapter_v1.safetensors"
+                        ),
+                        "qtype": "convrot8",
+                        "qtype_te": "nvfp4",
+                    },
+                    "network": {
+                        "type": "lora",
+                        "linear": 32,
+                        "linear_alpha": 32,
+                        "network_kwargs": {"ignore_if_contains": ["adaln_proj"]},
+                    },
+                    "train": {"dtype": "bf16"},
+                }
+            ]
+        }
+    }
+    (target / "source-native-config.json").write_text(json.dumps(native))
+    ckpt.write_bytes(b"synthetic h3 image lora")
+    out = target / "output"
+    out.mkdir(exist_ok=True)
+    toolkit = types.ModuleType("toolkit")
+    cfg_mod = types.ModuleType("toolkit.config_modules")
+    cfg_mod.GenerateImageConfig = FakeGenerateImageConfig
+    cfg_mod.ModelConfig = FakeModelConfig
+    cfg_mod.NetworkConfig = FakeNetworkConfig
+    util_mod = types.ModuleType("toolkit.util")
+    get_model_mod = types.ModuleType("toolkit.util.get_model")
+    get_model_mod.get_model_class = lambda _: FakeModel
+    fake_torch = types.SimpleNamespace(
+        no_grad=contextlib.nullcontext,
+        cuda=types.SimpleNamespace(empty_cache=lambda: None),
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "toolkit", toolkit)
+    monkeypatch.setitem(sys.modules, "toolkit.config_modules", cfg_mod)
+    monkeypatch.setitem(sys.modules, "toolkit.util", util_mod)
+    monkeypatch.setitem(sys.modules, "toolkit.util.get_model", get_model_mod)
+    monkeypatch.setattr(generation, "bind_h3_network", lambda *args: None)
+
+    rows = generation.pairs({"prompts": ["NORA7 portrait"], "seeds": [42]}, "aitoolkit")
+    generation.arch_generate(
+        {"base_model": "Comfy-Org/MiniMax-H3-Image"}, ckpt, request, rows, out
+    )
+    assert len(captured_models) == 1
+    assert "assistant_lora_path" not in captured_models[0]
+    assert "inference_lora_path" not in captured_models[0]
+    assert "lora_path" not in captured_models[0]
+    assert generated_multipliers == [(0.0, 6, 1.0), (1.0, 6, 1.0)]
