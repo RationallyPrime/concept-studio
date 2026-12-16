@@ -45,6 +45,12 @@ struct ShotSetupStep: View {
                 Button("Make a \(Int(TakeDraft.testSeconds))s screen test draft") {
                     session.makeScreenTest(for: shot.id, plan: plan)
                 }.disabled(store.isReadOnly)
+                if session.advancedUser, let small = ShotFrame(shot: shot, plan: plan).smallerScreenTest {
+                    let pixels = "\(small.pixels.width) × \(small.pixels.height)"
+                    Button("Make a \(Int(TakeDraft.testSeconds))s test at \(pixels)") {
+                        session.makeScreenTest(for: shot.id, plan: plan, frame: small.choice)
+                    }.disabled(store.isReadOnly)
+                }
                 Text("Adds a separate shot with this cast, wardrobe, location and text. Leaves out dialogue tracks, "
                     + "guides, the previous shot and closing frame. Review before rendering.")
                     .font(.caption).foregroundStyle(.secondary)

@@ -104,6 +104,16 @@ struct ShotFrame {
         ShotFrameChoice(canvas: canvas, aspect: aspect, megapixels: megapixels)
     }
 
+    /// One quarter of the requested area, using Setup's own rounding and the same saved aspect.
+    var smallerScreenTest: (choice: ShotFrameChoice, pixels: ShotCanvas)? {
+        let mp = megapixels / 4
+        let named = aspect.flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
+        guard let minimum = ShotPlan.catalog?.fields.first(where: { $0.address == ShotPlan.megapixels })?.minimum,
+              mp >= minimum, let size = try? resolution(at: mp),
+              let document = try? editedCanvas(aspect: named, megapixels: mp), document.isValid else { return nil }
+        return (ShotFrameChoice(canvas: document, aspect: named, megapixels: mp), size)
+    }
+
     var title: String {
         if let aspect { return aspect.rawValue }
         let shape = reducedShape
@@ -189,11 +199,15 @@ extension ShotPlan {
     mutating func followHistory(to shot: Shot) -> Bool {
         guard let written = frameHistory?.last(where: { $0.canvas == shot.canvas }) else { return false }
         var updated = self
-        updated.namedAspect = written.aspect.flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
-        updated.controls[Self.megapixels.fieldID] = .double(written.megapixels)
+        updated.applyFrame(written)
         guard updated != self else { return false }
         self = updated
         return true
+    }
+
+    mutating func applyFrame(_ choice: ShotFrameChoice) {
+        namedAspect = choice.aspect.flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
+        controls[Self.megapixels.fieldID] = .double(choice.megapixels)
     }
 
     private mutating func remember(_ choice: ShotFrameChoice) {
@@ -212,10 +226,10 @@ extension ShotPlan {
         let choice = (aspect ?? frame.aspect).flatMap { ShotAspect.choices.contains($0) ? $0 : nil }
         let canvas = try frame.editedCanvas(aspect: choice, megapixels: mp)
         var updated = self
-        updated.namedAspect = choice
-        updated.controls[Self.megapixels.fieldID] = .double(mp)
+        let edited = ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp)
+        updated.applyFrame(edited)
         updated.remember(frame.choice)
-        updated.remember(ShotFrameChoice(canvas: canvas, aspect: choice, megapixels: mp))
+        updated.remember(edited)
         var persisted = false
         try store.perform(.setCanvas(shot.id, canvas)) {
             try persist(updated)

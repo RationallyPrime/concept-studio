@@ -80,8 +80,8 @@ struct ShotWardrobePromptTests {
         return (project, scene, plan)
     }
 
-    @Test(arguments: [true, false])
-    func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue(inherit: Bool) async throws {
+    @Test(arguments: [true, false], [true, false])
+    func screenTestUsesTheSameWardrobeWithoutTouchingTheLongTakeOrQueue(inherit: Bool, smaller: Bool) async throws {
         let root = temporaryTestDirectory()
         let defaults = IsolatedDefaults()
         defer {
@@ -90,6 +90,9 @@ struct ShotWardrobePromptTests {
         }
         var (project, scene, plan) = try wardrobe(in: root)
         scene.shots[0].resize(frames: ShotPlan.frameCount(seconds: 36))
+        scene.shots[0].canvas = ShotCanvas(width: 1024, height: 576)
+        plan.controls[ShotPlan.megapixels.fieldID] = .double(0.6)
+        plan.namedAspect = .landscape
         if inherit {
             let text = try #require(plan.writtenShot)
             scene.shots[0].prompt = ShotPrompt(text: text, sceneRevision: scene.revision, writtenBy: "model")
@@ -118,14 +121,18 @@ struct ShotWardrobePromptTests {
         if !inherit { _ = try store.copyShot(original.id) }
         let before = try #require(store.currentScene?.shots)
         if inherit {
+            session.advancedUser = smaller
             let controls = ShotControls(content: ShotSetupStep(
                 session: session, project: project, store: store, scene: scene, shot: original, takes: [],
                 plan: .constant(plan), requirements: ShotRequirements(), changeFrame: { _, _ in }
             ))
             defer { controls.close() }
-            try await controls.press("Make a 5s screen test draft")
+            let small = "Make a 5s test at 512 × 288"
+            try await controls.press(smaller ? small : "Make a 5s screen test draft")
+            if !smaller { #expect(!controls.containsText(small)) }
         } else {
-            session.makeScreenTest(for: original.id, plan: plan)
+            let option = ShotFrame(shot: original, plan: plan).smallerScreenTest
+            session.makeScreenTest(for: original.id, plan: plan, frame: smaller ? option?.choice : nil)
         }
         #expect(session.errorMessage == nil)
         try #require(session.flushShots())
@@ -145,6 +152,9 @@ struct ShotWardrobePromptTests {
         let take = try await saved.freezeTake(scene: current, shot: draft, plan: test, catalog: .bundled()) { _ in
             throw CancellationError()
         }
+        let size = smaller ? ShotCanvas(width: 512, height: 288) : original.canvas
+        #expect(draft.canvas == size)
+        #expect(ShotFrame.resolution(for: take.request) == size)
         #expect(take.request.expectedFrameCount == ShotPlan.frameCount(seconds: 5))
         #expect(take.inputs.map(\.role) == ["refpack"])
         #expect(take.request.routes == plan.routes)

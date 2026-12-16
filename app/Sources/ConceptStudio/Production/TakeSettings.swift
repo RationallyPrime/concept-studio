@@ -188,7 +188,7 @@ extension StudioSession {
     }
 
     /// Append the test so a later shot's "previous shot" still points at the original.
-    func makeScreenTest(for shotID: ShotID, plan: ShotPlan) {
+    func makeScreenTest(for shotID: ShotID, plan: ShotPlan, frame: ShotFrameChoice? = nil) {
         guard let production, let store = sceneShots, let scene = store.currentScene,
               let shot = scene.shots.first(where: { $0.id == shotID }),
               let last = scene.shots.last?.id, plan.recipe(for: shot) == .longTake else { return }
@@ -199,6 +199,10 @@ extension StudioSession {
             }
             var draft = TakeDraft(shot: shot, blocking: blocking, plan: plan)
             draft.rename(id: UUID().uuidString, name: "\(shot.name) · Screen test")
+            if let frame {
+                draft.shot.canvas = frame.canvas
+                draft.plan.applyFrame(frame)
+            }
             draft.shot.resize(frames: ShotPlan.frameCount(seconds: TakeDraft.testSeconds))
             // A Blockout prompt belongs to the old scene revision. Keep its words editable on the copy.
             draft.plan.writtenShot = plan.shotText(for: shot)
