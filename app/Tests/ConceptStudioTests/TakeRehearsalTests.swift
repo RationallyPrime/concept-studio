@@ -146,6 +146,50 @@ struct TakeRehearsalTests {
         #expect(scene.shots[0].cues(in: scene).map(\.label) == ["Ada · leaves mark 1"])
     }
 
+    /// A line counts only when all its words stand together in one beat.
+    @Test(arguments: [
+        ("No", ["Nobody moves."], false), ("No", ["Ada says: “No.” She sits."], true),
+        ("No.", ["Ada says: “No.”"], true), ("Come in", ["She says: “Come", "in from the rain.”"], false),
+        ("Come in", ["She waits.", "She says: “Come\n  in!”"], true), ("it's", ["it's's", "split's"], false),
+        ("Já", ["Hann segir: “Jájá.”"], false), ("Já", ["Hann segir: „Já“"], true),
+        ("No", ["Ada says: 'No'"], true),
+    ])
+    func aShortLineIsNotFoundInsideOtherWordsOrAcrossBeats(line: String, beats: [String], sent: Bool) throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        var take = f.take(inputs: [])
+        take.request.beats = beats.map { .init(text: $0, frameCount: 22) }
+        take.execution.submittedAt = .now
+        let cue = TakeCue(frame: 3, label: "Ada", source: .line, line: line)
+        let expected = sent ? "the whole line is in the prompt sent." : "this exact line is not in the prompt sent."
+        #expect(take.reach(of: cue) == expected)
+    }
+
+    /// Take A's guide drew Ben at this mark and B's did not. A cue picked on A must not speak for B.
+    @Test func switchingTakesReadsTheOtherTakesOwnMark() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let seen = TakeCue(frame: 12, label: "Ben · sit", source: .arrival, drawn: true)
+        var unseen = seen
+        unseen.drawn = false
+        let input = TakeInput(role: "controlVideo", slot: "controlVideo", digest: "", retainedPath: "pose.mp4")
+        let take = f.take(inputs: [input])
+        let clock = TakeReviewClock()
+        try await clock.configure([reel(flash: 12, frames: 22, in: f.root, "take.mp4")], plannedFrames: 22)
+        defer { clock.pause() }
+        clock.check(seen)
+        func shown(_ cues: [TakeCue]) -> ShotControls {
+            ShotControls(content: TakeReviewTransport(
+                clock: clock, cues: cues, title: { _ in "Take" }, comparesRehearsal: false, sent: take
+            ))
+        }
+        let other = shown([unseen]), without = shown([])
+        defer { other.close(); without.close() }
+        try await other.requireText("Ben · sit: " + #require(take.reach(of: unseen)))
+        try await without.requireText("0:00.12")
+        #expect(!without.containsText("pose guide sent"))
+    }
+
     /// Ada sits in view. Ben sits at the same moment, far behind the camera.
     @Test(arguments: [BlockingGuide.pose, .layout])
     func aMarkSaysWhetherTheGuideSentDrewThatPerson(guide: BlockingGuide) async throws {

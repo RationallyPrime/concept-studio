@@ -31,13 +31,44 @@ extension TakeRecord {
         }
     }
 
+    /// Each text that was encoded on its own. A line is spoken inside one of them.
+    private var submittedTexts: [String] {
+        let resolved = execution.submittedBeatPrompts
+        if !resolved.isEmpty { return resolved }
+        if let prompt = execution.submittedPrompt { return [prompt] }
+        return execution.submittedAt == nil ? [] : request.beats.map(\.text)
+    }
+
     private func reach(ofLine line: String) -> String? {
-        func words(_ text: String) -> String {
+        let texts = submittedTexts
+        guard !texts.isEmpty else { return "this take has no saved record of the prompt sent." }
+        return texts.contains { Self.holds(line, in: $0) }
+            ? "the whole line is in the prompt sent." : "this exact line is not in the prompt sent."
+    }
+
+    /// Whole words in order, whatever the line breaks. “No” is not in “Nobody”.
+    private static func holds(_ line: String, in text: String) -> Bool {
+        func spaced(_ text: String) -> String {
             text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
-        guard let submittedPrompt else { return "this take has no saved record of the prompt sent." }
-        return words(submittedPrompt).contains(words(line))
-            ? "the whole line is in the prompt sent." : "this exact line is not in the prompt sent."
+        func isWord(_ character: Character?) -> Bool {
+            character.map { $0.isLetter || $0.isNumber } ?? false
+        }
+        // An apostrophe continues a word only with a letter beyond it. Otherwise it is a closing quote.
+        func continues(_ next: some Collection<Character>) -> Bool {
+            let apostrophe = next.first.map { "'’".contains($0) } ?? false
+            return isWord(apostrophe ? next.dropFirst().first : next.first)
+        }
+        let line = spaced(line), text = spaced(text)
+        guard !line.isEmpty else { return false }
+        var rest = text.startIndex ..< text.endIndex
+        while let found = text.range(of: line, range: rest) {
+            let startsInside = isWord(line.first) && continues(text[..<found.lowerBound].reversed())
+            let endsInside = isWord(line.last) && continues(text[found.upperBound...])
+            if !startsInside, !endsInside { return true }
+            rest = text.index(after: found.lowerBound) ..< text.endIndex
+        }
+        return false
     }
 
     private func reach(ofMovement cue: TakeCue) -> String {
