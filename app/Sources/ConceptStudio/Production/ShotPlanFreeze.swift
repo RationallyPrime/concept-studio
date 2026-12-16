@@ -159,6 +159,10 @@ extension ProductionProject {
                 branch: .controlVideo, socket: .init(node: "100", input: "video")
             )
         }
+        if shot.model == .h3, let guide = plan.timedGuide {
+            try guide.verify(in: self, shot: shot, plan: plan)
+            inputs += guide.inputs
+        }
         return inputs
     }
 
