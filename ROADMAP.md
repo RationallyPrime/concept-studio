@@ -119,6 +119,8 @@ The [20-second comparison](app/docs/SERVERLESS-RENDER.md#twenty-seconds-on-the-q
 
 **Screening test** · Separate queue delay, worker startup, model loading, reference transfer, generation and download where measurable. Record the billed amount beside the estimate. Test one change at a time. Pick the fastest reliable configuration that preserves the result. A warm worker's best time makes a terrible promise to a first-time customer.
 
+**F47 · What did the chosen take cost?** In Compute, open Production costs for the current project. It groups estimates by shot, including failed attempts, repairs and finishing, and counts a recovered job once. A fixture follows five attempts through selection and reopening. Missing costs stay unknown. The average appears only for complete estimates with a chosen take. X08 still needs a provider statement to reconcile actual charges, including startup, idle and storage.
+
 ### 08 · The Director Has Entered the Chat
 *Four rehearsals · [Reveal timing on main](https://github.com/RationallyPrime/concept-studio/pull/231) · Broader direction proposed*
 
