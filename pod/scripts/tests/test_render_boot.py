@@ -223,6 +223,55 @@ def test_int8_trial_ingredients_boot_adds_only_adapter_and_ic_pack(tmp_path):
     assert (comfy / "models/loras/ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors").is_file()
 
 
+def test_pixel_upscale_boots_stage_requested_backbone_adapter_and_ic_pack_without_h3(tmp_path):
+    int8_proc, int8_urls, int8_comfy, int8_root = _run_boot(
+        tmp_path, "f26-int8-pixel-2x", groups="ltx,ltx-pixel-upscale"
+    )
+    assert int8_proc.returncode == 0, int8_proc.stderr
+    assert int8_comfy is not None
+    int8_weights = [u for u in int8_urls if "huggingface.co" in u]
+    int8_packs = [u for u in int8_urls if "codeload.github.com" in u]
+    assert len(int8_weights) == 6
+    assert any(
+        "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors" in u for u in int8_weights
+    )
+    assert not any("ltx-2.5-22b-ic-lora-ingredients" in u for u in int8_weights)
+    assert not any("ltx-2.5-22b-distilled-transformer-bf16.safetensors" in u for u in int8_weights)
+    assert int8_packs == [
+        "https://codeload.github.com/Lightricks/ComfyUI-LTXVideo/tar.gz/ced6bad92b82f90028e1e1fd5a37527302550fc5"
+    ]
+    assert not any("xmarre/Comfyui_Minimax_h3" in u for u in int8_urls)
+    assert (
+        int8_root / "models/loras/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
+    ).is_file()
+
+    bf16_proc, bf16_urls, bf16_comfy, bf16_root = _run_boot(
+        tmp_path, "f26-bf16-pixel-2x", groups="ltx-bf16,ltx-pixel-upscale"
+    )
+    assert bf16_proc.returncode == 0, bf16_proc.stderr
+    assert bf16_comfy is not None
+    bf16_weights = [u for u in bf16_urls if "huggingface.co" in u]
+    bf16_packs = [u for u in bf16_urls if "codeload.github.com" in u]
+    assert len(bf16_weights) == 5
+    assert any("ltx-2.5-22b-distilled-transformer-bf16.safetensors" in u for u in bf16_weights)
+    assert any(
+        "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors" in u for u in bf16_weights
+    )
+    assert not any("int8-convrot" in u for u in bf16_weights)
+    assert bf16_packs == int8_packs
+    assert not any("xmarre/Comfyui_Minimax_h3" in u for u in bf16_urls)
+    assert sorted(
+        str(p.relative_to(bf16_root / "models"))
+        for p in (bf16_root / "models").rglob("*.safetensors")
+    ) == [
+        "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+        "loras/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors",
+        "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
+        "vae/ltx-2.5-audio-vae-bf16.safetensors",
+        "vae/ltx-2.5-video-vae-bf16.safetensors",
+    ]
+
+
 def test_combined_ltx_and_ingredients_deduplicates_shared_vaes_without_h3_packs(tmp_path):
     proc, urls, comfy_args, comfy = _run_boot(
         tmp_path, "f08-combined", groups="ltx,ltx-bf16,ltx-ingredients"
