@@ -394,12 +394,9 @@ struct TakeReview: View {
             else { return nil }
             return .init(id: Self.rehearsalID, url: rehearsal.url, timing: timing)
         }
-        guard let id, let take = playable.first(where: { $0.takeID == id }),
-              let output = take.playableOutput, let media = output.media,
-              let timing = TakeReviewTiming(media: media) else { return nil }
+        guard let id, let take = playable.first(where: { $0.takeID == id }) else { return nil }
         do {
-            let url = try project.reviewMovieURL(output, sceneID: scene.id, shotID: shot.id, takeID: id)
-            return .init(id: id, url: url, timing: timing, audioTracks: media.audioTracks)
+            return try project.reviewReel(for: take, sceneID: scene.id)
         } catch { session.errorMessage = StudioSession.describe(error); return nil }
     }
 
@@ -434,5 +431,15 @@ struct TakeReview: View {
                 bID = playable.first { $0.id != aID }?.id
             }
         }
+    }
+}
+
+private extension ProductionProject {
+    /// A take's delivered movie with its measured timing, ready to play. Nil when it was never measured.
+    func reviewReel(for take: TakeRecord, sceneID: SceneID) throws -> TakeReviewClock.Reel? {
+        guard let output = take.playableOutput, let media = output.media,
+              let timing = TakeReviewTiming(media: media) else { return nil }
+        let url = try reviewMovieURL(output, sceneID: sceneID, shotID: take.shotID, takeID: take.takeID)
+        return .init(id: take.takeID, url: url, timing: timing, audioTracks: media.audioTracks)
     }
 }
