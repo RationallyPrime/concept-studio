@@ -71,8 +71,8 @@ struct ComputeJob: Identifiable, Codable, Equatable {
 
     var title: String {
         if case .stills = request { return "H3 Image · " + id.uuidString.prefix(8) }
-        if case let .fittingExamPair(_, pair, _) = request {
-            return "Fitting exam pair \(pair) · " + id.uuidString.prefix(8)
+        if case let .fittingExamPair(approval) = request {
+            return "Fitting exam pair \(approval.pair) · " + id.uuidString.prefix(8)
         }
         if request?.productionScene != nil { return (operationTitle ?? kind.title) + " · " + id.uuidString.prefix(8) }
         return kind.title

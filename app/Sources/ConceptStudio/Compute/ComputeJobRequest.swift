@@ -6,7 +6,7 @@ enum ComputeJobRequest: Codable, Equatable {
     case upscale(inputs: [UpscaleInput], model: UpscaleModel, target: UpscaleTarget, output: URL)
     case training(dataset: String, output: HubDestination, settings: Data, inputDigest: String?, budget: Double)
     case stills
-    case fittingExamPair(examID: UUID, pair: Int, quote: ProductionOperationQuote)
+    case fittingExamPair(FittingExam.ApprovedPairRender)
     case productionTake(sceneID: String, shotID: String)
     case productionFinish(sceneID: String, shotID: String)
     case render(graph: Data, stage: H3CockpitGraph.Stage, external: URL?, profileGPU: String? = nil)

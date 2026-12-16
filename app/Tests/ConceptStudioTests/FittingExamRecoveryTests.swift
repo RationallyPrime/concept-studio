@@ -50,10 +50,9 @@ import Testing
         )
         let urlSession = mock.makeSession()
         defer { urlSession.invalidateAndCancel() }
-        let quote = try #require(env.session.fittingExamQuote())
+        let review = try env.session.fittingExamPairReview(exam, pair: pair.pair, in: fixture.project)
         let job = try await env.session.queueFittingExamPair(
-            examID: exam.id, pair: pair.pair, in: fixture.project, quote: quote,
-            session: urlSession, pollInterval: .milliseconds(1)
+            review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
         )
         let graphs = mock.state.withLock { $0.submittedGraphs }
         #expect(graphs.count == 2)
@@ -84,12 +83,11 @@ import Testing
         )
         let urlSession = mock.makeSession()
         defer { urlSession.invalidateAndCancel() }
-        let quote = try #require(env.session.fittingExamQuote())
+        let review = try env.session.fittingExamPairReview(exam, pair: pair.pair, in: fixture.project)
 
         await #expect(throws: Error.self) {
             _ = try await env.session.queueFittingExamPair(
-                examID: exam.id, pair: pair.pair, in: fixture.project, quote: quote,
-                session: urlSession, pollInterval: .milliseconds(1)
+                review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
             )
         }
         // State stays .unknown (never .failed) with persisted clientID + submittedAt on disk.
@@ -105,8 +103,7 @@ import Testing
         // Retrying queueFittingExamPair must refuse and NEVER send a second POST for take 1.
         await #expect(throws: Error.self) {
             _ = try await env.session.queueFittingExamPair(
-                examID: exam.id, pair: pair.pair, in: fixture.project, quote: quote,
-                session: urlSession, pollInterval: .milliseconds(1)
+                review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
             )
         }
         #expect(mock.state.withLock { $0.submittedGraphs.count } == 1)
@@ -143,12 +140,11 @@ import Testing
         )
         let urlSession = mock.makeSession()
         defer { urlSession.invalidateAndCancel() }
-        let quote = try #require(env.session.fittingExamQuote())
+        let review = try env.session.fittingExamPairReview(exam, pair: pair.pair, in: fixture.project)
 
         await #expect(throws: Error.self) {
             _ = try await env.session.queueFittingExamPair(
-                examID: exam.id, pair: pair.pair, in: fixture.project, quote: quote,
-                session: urlSession, pollInterval: .milliseconds(1)
+                review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
             )
         }
         let jobAfterInterrupt = try #require(env.session.compute.jobs.records.last)
@@ -162,8 +158,7 @@ import Testing
         // Cannot double-queue while take 1 has a persisted promptID.
         await #expect(throws: Error.self) {
             _ = try await env.session.queueFittingExamPair(
-                examID: exam.id, pair: pair.pair, in: fixture.project, quote: quote,
-                session: urlSession, pollInterval: .milliseconds(1)
+                review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
             )
         }
         #expect(mock.state.withLock { $0.submittedGraphs.count } == 1)
@@ -195,11 +190,10 @@ import Testing
         )
         let session1 = mock1.makeSession()
         defer { session1.invalidateAndCancel() }
-        let quote = try #require(env.session.fittingExamQuote())
+        let review = try env.session.fittingExamPairReview(saved.exam, pair: saved.pair.pair, in: fixture.project)
         await #expect(throws: Error.self) {
             _ = try await env.session.queueFittingExamPair(
-                examID: saved.exam.id, pair: saved.pair.pair, in: fixture.project, quote: quote,
-                session: session1, pollInterval: .milliseconds(1)
+                review: review, in: fixture.project, session: session1, pollInterval: .milliseconds(1)
             )
         }
         // Explicit 4xx rejection clears take 2 pending metadata and marks job .failed (distinguished from .unknown).
@@ -234,6 +228,181 @@ import Testing
         let finalExam = try FittingExam.load(from: stateFile)
         #expect(finalExam.pairHasVerifiedOutputs(saved.pair, in: fixture.project))
         #expect(finalExam.assessments.first { $0.code == saved.pair.left }?.rejectedReason == "slight cuff blur")
+    }
+
+    @Test func savedMovieVanishingBetweenReviewAndEnqueueRefusesBeforeStagingWithZeroPosts() async throws {
+        let fixture = try FittingExamTests.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let env = try await FittingExamTests.makeSessionWithRenderPod(project: fixture.project)
+        defer { env.cleanup() }
+
+        let saved = try makeSavedPairExam(fixture: fixture, name: "vanish-after-review")
+        let mock1 = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: saved.out1)],
+            failOnSubmitIndex: 1
+        )
+        let session1 = mock1.makeSession()
+        defer { session1.invalidateAndCancel() }
+        let initialReview = try env.session.fittingExamPairReview(
+            saved.exam, pair: saved.pair.pair, in: fixture.project
+        )
+        await #expect(throws: Error.self) {
+            _ = try await env.session.queueFittingExamPair(
+                review: initialReview, in: fixture.project, session: session1, pollInterval: .milliseconds(1)
+            )
+        }
+        #expect(mock1.state.withLock { $0.submittedGraphs.count } == 1)
+
+        // Review sees take 1 verified and approves ONLY the remaining take (1 take).
+        let model = FittingExamModel(
+            session: env.session, run: fixture.run,
+            checkpointPath: fixture.checkpoint, projectFolder: fixture.project
+        )
+        model.load()
+        model.openPairReview(pair: saved.pair.pair)
+        let oneTakeReview = try #require(model.activeReview)
+        #expect(oneTakeReview.pendingTakeCount == 1)
+        #expect(oneTakeReview.approvedTakeCodes == [saved.pair.right])
+
+        // Delete take 1's saved movie AFTER review and BEFORE queueing!
+        let stateFile = try FittingExam.stateFileURL(examID: saved.exam.id, in: fixture.project)
+        let midExam = try FittingExam.load(from: stateFile)
+        let savedPath = try #require(midExam.take(forCode: saved.pair.left)?.recordedOutput?.relativePath)
+        let savedURL = try #require(
+            ReferenceAssetPaths.confinedURL(relativePath: savedPath, in: fixture.project, requireExisting: true)
+        )
+        try FileManager.default.removeItem(at: savedURL)
+
+        let mock2 = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: saved.out2)]
+        )
+        let session2 = mock2.makeSession()
+        defer { session2.invalidateAndCancel() }
+        await model.queueReviewedPair(oneTakeReview, urlSession: session2, pollInterval: .milliseconds(1))
+        #expect(model.errorMessage?.contains("missing or changed") == true)
+        #expect(mock2.state.withLock { $0.submittedGraphs.isEmpty })
+        #expect(mock2.state.withLock { $0.uploadedImages.isEmpty })
+        // Opening a fresh review also refuses while the collected movie is missing on disk.
+        #expect(throws: Error.self) {
+            _ = try env.session.fittingExamPairReview(midExam, pair: saved.pair.pair, in: fixture.project)
+        }
+    }
+
+    @Test func savedMovieVanishingBeforeRecoveryNeverRepostsCollectedTakeAndRescuesPendingHalf() async throws {
+        let fixture = try FittingExamTests.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let env = try await FittingExamTests.makeSessionWithRenderPod(project: fixture.project)
+        defer { env.cleanup() }
+
+        let saved = try makeSavedPairExam(fixture: fixture, name: "vanish-during-recovery")
+        // Take 1 finishes and saves; take 2 submits ("prompt-2") and download is interrupted.
+        let mock = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: saved.out1), Data(contentsOf: saved.out2)],
+            failDownloadOnPromptID: "prompt-2"
+        )
+        let urlSession = mock.makeSession()
+        defer { urlSession.invalidateAndCancel() }
+        let review = try env.session.fittingExamPairReview(saved.exam, pair: saved.pair.pair, in: fixture.project)
+        await #expect(throws: Error.self) {
+            _ = try await env.session.queueFittingExamPair(
+                review: review, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
+            )
+        }
+        let collectingJob = try #require(env.session.compute.jobs.records.last)
+        #expect(collectingJob.state == .collecting)
+        #expect(mock.state.withLock { $0.submittedGraphs.count } == 2)
+
+        // Delete take 1's saved movie BEFORE recovery runs.
+        let stateFile = try FittingExam.stateFileURL(examID: saved.exam.id, in: fixture.project)
+        let midExam = try FittingExam.load(from: stateFile)
+        let savedPath = try #require(midExam.take(forCode: saved.pair.left)?.recordedOutput?.relativePath)
+        let savedURL = try #require(
+            ReferenceAssetPaths.confinedURL(relativePath: savedPath, in: fixture.project, requireExisting: true)
+        )
+        try FileManager.default.removeItem(at: savedURL)
+
+        mock.state.withLock { $0.failDownloadOnPromptID = nil }
+        await #expect(throws: Error.self) {
+            try await env.session.recoverFittingExamPair(
+                collectingJob, in: fixture.project, session: urlSession, pollInterval: .milliseconds(1)
+            )
+        }
+        // ZERO repeat POST for vanished take 1, ZERO extra POST for take 2, and paid take 2 is rescued!
+        #expect(mock.state.withLock { $0.submittedGraphs.count } == 2)
+        let afterRecovery = try FittingExam.load(from: stateFile)
+        #expect(afterRecovery.isOutputVerified(forCode: saved.pair.right, in: fixture.project))
+        #expect(!afterRecovery.isOutputVerified(forCode: saved.pair.left, in: fixture.project))
+        let finalJob = try #require(env.session.compute.jobs.records.first { $0.id == collectingJob.id })
+        #expect(finalJob.state == .failed)
+    }
+
+    @Test func savedMovieVanishingBeforeUnsubmittedRecoveryOrWaitingDispatchRefusesBeforeStaging() async throws {
+        let fixture = try FittingExamTests.makeFixture(role: .outfit)
+        defer { try? FileManager.default.removeItem(at: fixture.project) }
+        let env = try await FittingExamTests.makeSessionWithRenderPod(project: fixture.project)
+        defer { env.cleanup() }
+
+        let saved = try makeSavedPairExam(fixture: fixture, name: "vanish-unsubmitted-recovery")
+        let mock1 = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: saved.out1)],
+            failOnSubmitIndex: 1
+        )
+        let session1 = mock1.makeSession()
+        defer { session1.invalidateAndCancel() }
+        let initialReview = try env.session.fittingExamPairReview(
+            saved.exam, pair: saved.pair.pair, in: fixture.project
+        )
+        await #expect(throws: Error.self) {
+            _ = try await env.session.queueFittingExamPair(
+                review: initialReview, in: fixture.project, session: session1, pollInterval: .milliseconds(1)
+            )
+        }
+        let interruptedJob = try #require(env.session.compute.jobs.records.last)
+
+        // Prepare a waiting 1-take job bound to the intact state, then delete take 1's saved movie.
+        let stateFile = try FittingExam.stateFileURL(examID: saved.exam.id, in: fixture.project)
+        let intactExam = try FittingExam.load(from: stateFile)
+        let oneTakeApproval = try env.session.fittingExamPairReview(
+            intactExam, pair: saved.pair.pair, in: fixture.project
+        ).requireApprovedRender()
+        var waitingJob = ComputeJob(kind: .render, origin: fixture.project)
+        waitingJob.request = .fittingExamPair(oneTakeApproval)
+        waitingJob.budget = oneTakeApproval.quote.budget
+        let queuedWaiting = try env.session.compute.jobs.enqueue(waitingJob, in: fixture.project)
+
+        let savedPath = try #require(intactExam.take(forCode: saved.pair.left)?.recordedOutput?.relativePath)
+        let savedURL = try #require(
+            ReferenceAssetPaths.confinedURL(relativePath: savedPath, in: fixture.project, requireExisting: true)
+        )
+        try FileManager.default.removeItem(at: savedURL)
+
+        let mock2 = try FittingExamMockComfy(
+            expectedLoRA: "conceptstudio/\(fixture.checkpointDigest).safetensors",
+            outputFiles: [Data(contentsOf: saved.out2)]
+        )
+        let session2 = mock2.makeSession()
+        defer { session2.invalidateAndCancel() }
+
+        // Recovery of the interrupted 2-take job must refuse before staging with zero repeat POST.
+        await #expect(throws: Error.self) {
+            try await env.session.recoverFittingExamPair(
+                interruptedJob, in: fixture.project, session: session2, pollInterval: .milliseconds(1)
+            )
+        }
+        // Dispatch of the pre-enqueued waiting 1-take job must also refuse before staging with zero POST.
+        await #expect(throws: Error.self) {
+            try await env.session.runFittingExamPair(
+                queuedWaiting, in: fixture.project, session: session2, pollInterval: .milliseconds(1)
+            )
+        }
+        #expect(mock2.state.withLock { $0.submittedGraphs.isEmpty })
+        #expect(mock2.state.withLock { $0.uploadedImages.isEmpty })
+        let failedWaiting = try #require(env.session.compute.jobs.records.first { $0.id == queuedWaiting.id })
+        #expect(failedWaiting.state == .failed)
     }
 
     private struct SavedPairFixture {

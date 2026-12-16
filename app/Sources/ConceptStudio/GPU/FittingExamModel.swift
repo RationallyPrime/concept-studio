@@ -218,7 +218,7 @@ final class FittingExamModel {
         pollInterval: Duration = .seconds(2)
     ) async {
         guard !mutating else { return }
-        guard let quote = review.quote else {
+        guard review.quote != nil else {
             errorMessage = "Approve an H3 render pod in Compute before queueing matched Ref2VA takes."
             return
         }
@@ -228,10 +228,8 @@ final class FittingExamModel {
         defer { mutating = false }
         do {
             _ = try await session.queueFittingExamPair(
-                examID: review.examID,
-                pair: review.pair,
+                review: review,
                 in: projectFolder,
-                quote: quote,
                 session: urlSession,
                 pollInterval: pollInterval
             )
