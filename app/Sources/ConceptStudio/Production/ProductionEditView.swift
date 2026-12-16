@@ -65,6 +65,9 @@ private struct SceneEditView: View {
                         if let change = history.undone.last {
                             Button("Redo \(change.name)") { history.redo() }.disabled(edit == nil)
                         }
+                        SceneSplitButton(cut: cut, time: time, playing: playing) { item, frame in
+                            save("split") { selection = try $0.split(item, at: frame) }
+                        }
                         Button("Open shot") {
                             if let item = cut?.placements.first(where: { $0.id == selection }) {
                                 player.pause()
@@ -299,6 +302,11 @@ private struct SceneEditView: View {
                         updated.placements[index].finishOverride = settings
                     }
                 }
+            }
+            if let edit, let first = cut.joined(before: item.id, in: edit) {
+                SceneJoinControl(first: first, second: item) { frame in
+                    save("cut") { try $0.moveCut(between: first, and: item, to: frame) }
+                }.id(item.id)
             }
             if item.url != nil {
                 SceneTrimControls(placement: item) { first, last in
