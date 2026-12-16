@@ -87,9 +87,10 @@ struct CockpitPodRentalSheet: View {
                         (rental.rentalProfile == .ltxOnly
                             ? "Downloads LTX-2.5 weights only (39.71 GB · no H3 downloads). "
                             : "Adds LTX-2.5 Clip weights (39.71 GB) alongside H3. ")
-                            + "The RunPod template’s \(CockpitPodProtection.hubTokenFallback) read secret needs "
-                            + "access to these weights. Signing in to ConceptStudio alone does not grant it. "
-                            + "GPU billing starts during setup, including downloads."
+                            + "Before booting, ConceptStudio checks that the RunPod template declares "
+                            + "\(CockpitPodProtection.hubTokenFallback); it cannot verify remote LTX-2.5 access on "
+                            + "Hugging Face until the pod downloads the weights. Signing in to ConceptStudio alone "
+                            + "does not grant it. GPU billing starts during setup, including downloads."
                     )
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }

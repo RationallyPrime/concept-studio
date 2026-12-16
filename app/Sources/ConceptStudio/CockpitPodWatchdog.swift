@@ -66,7 +66,11 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         Int64((startsAt.timeIntervalSince1970 * 1000).rounded(.down))
     }
 
-    func bootArguments(for template: CockpitPodInventory.Template, accountKey: String) throws -> JSONObject {
+    func bootArguments(
+        for template: CockpitPodInventory.Template,
+        accountKey: String,
+        expectedImage: String? = nil
+    ) throws -> JSONObject {
         guard spendingLimitUSD.isFinite, spendingLimitUSD > 0,
               hourlyRateUSD.isFinite, hourlyRateUSD > 0,
               minimumSpentUSD.isFinite, minimumSpentUSD >= 0,
@@ -89,7 +93,7 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         case .h3AndLTX:
             boot = try Self.ltxBoot(template: template)
         case .ltxOnly:
-            boot = try Self.ltxOnlyBoot(template: template)
+            boot = try Self.ltxOnlyBoot(template: template, expectedImage: expectedImage)
         }
         let source = try Data(contentsOf: resource).base64EncodedString()
         let evaluatorSource = try Data(contentsOf: evaluator).base64EncodedString()
@@ -150,6 +154,8 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         return (rows, files, script)
     }
 
+    /// Checks only that the RunPod template declares `CONCEPTSTUDIO_HF_TOKEN`; remote Hugging Face
+    /// gate approval for `Lightricks/LTX-2.5` is not verified until the pod downloads the weights.
     private static func requireLTXHubSecret(on template: CockpitPodInventory.Template) throws {
         guard template.env?[hubTokenFallback]?.isEmpty == false else {
             throw StudioError.message("Set the Hugging Face read secret \(hubTokenFallback) "
@@ -158,13 +164,17 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
     }
 
     /// Run *inside* the protected workload for an isolated LTX-2.5-only rental on the guarded
-    /// `concept-studio-render` image. Fetches only the 5 verified `ltx` rows and starts ComfyUI
-    /// directly without H3 weights, H3 runtime packs, or the private `boot-v2.sh` kit.
-    static func ltxOnlyBoot(template: CockpitPodInventory.Template) throws -> String {
-        guard template.isGuardedRenderTemplate else {
+    /// `concept-studio-render` image. Unpacks the verified 5-row `ltx` inventory and launches ComfyUI
+    /// through `/opt/render/start-comfy.sh` with `RENDER_WEIGHT_GROUPS=ltx` so there is one launch path
+    /// and H3 weights and runtime packs are skipped.
+    static func ltxOnlyBoot(
+        template: CockpitPodInventory.Template,
+        expectedImage: String?
+    ) throws -> String {
+        guard let expectedImage, template.isGuardedRenderTemplate(expectedImage: expectedImage) else {
             throw StudioError.message(
-                "LTX-2.5-only rentals require a guarded concept-studio-render template. "
-                    + "The H3 Lab boot-v2 template cannot isolate LTX-2.5 without H3 downloads."
+                "LTX-2.5-only rentals require the approved concept-studio-render template pinned by immutable "
+                    + "image digest. The H3 Lab boot-v2 template cannot isolate LTX-2.5 without H3 downloads."
             )
         }
         try requireLTXHubSecret(on: template)
@@ -172,23 +182,15 @@ struct CockpitPodProtection: Codable, Equatable, Sendable {
         return """
         set -eo pipefail
         test -n "$HF_TOKEN" || exit 1
-        export PATH="/opt/render-venv/bin:$PATH"
-        export RENDER_WEIGHT_GROUPS=ltx
-        export RENDER_OUTPUT_DIRECTORY=/outputs/output
-        mkdir -p /opt/ComfyUI/models /workspace/runpod-slim /outputs/output
-        ln -sTfn /opt/ComfyUI /workspace/runpod-slim/ComfyUI
         ltx_dir=$(mktemp -d) || exit 1
-        trap 'rm -rf "$ltx_dir"' EXIT
         printf %s \(inventory.filesBase64) | base64 -d > "$ltx_dir/weights.txt"
         printf %s \(inventory.scriptBase64) | base64 -d > "$ltx_dir/fetch.sh"
-        RENDER_WEIGHT_GROUPS=ltx /bin/bash "$ltx_dir/fetch.sh" /opt/ComfyUI/models "$ltx_dir/weights.txt"
-        rm -rf "$ltx_dir"
-        trap - EXIT
-        cd /opt/ComfyUI
-        args=(--listen 0.0.0.0 --port 8188 --output-directory /outputs/output)
-        gpu_count=$(nvidia-smi -L | grep -c '^GPU ' || true)
-        if (( gpu_count >= 2 )) && [[ -z ${CUDA_VISIBLE_DEVICES:-} ]]; then args+=(--cuda-device 0); fi
-        exec /opt/render-venv/bin/python main.py "${args[@]}"
+        chmod +x "$ltx_dir/fetch.sh"
+        export RENDER_WEIGHT_GROUPS=ltx
+        export RENDER_OUTPUT_DIRECTORY="${RENDER_OUTPUT_DIRECTORY:-/outputs/output}"
+        export RENDER_WEIGHTS_MANIFEST="$ltx_dir/weights.txt"
+        export RENDER_FETCH_WEIGHTS="$ltx_dir/fetch.sh"
+        exec "${RENDER_START_COMFY:-/opt/render/start-comfy.sh}"
         """
     }
 

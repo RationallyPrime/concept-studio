@@ -68,6 +68,7 @@ extension CockpitPodRental {
         var lastProviderAt: Date?
         var lastAgentAt: Date?
         var templateID: String?
+        var expectedImage: String?
 
         var resolvedProfile: CockpitRentalProfile {
             protection?.resolvedProfile ?? .h3Only

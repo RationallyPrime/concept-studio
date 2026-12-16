@@ -2,26 +2,47 @@ import ConceptCore
 import Foundation
 
 struct CockpitPodInventory {
+    struct ApprovedLTXTemplate: Equatable, Sendable {
+        let templateID: String
+        let image: String
+
+        var trimmedTemplateID: String {
+            templateID.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var trimmedImage: String {
+            image.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        var isValid: Bool {
+            !trimmedTemplateID.isEmpty && CockpitPodInventory.isVettedRenderImage(trimmedImage)
+        }
+    }
+
     static let templateID = "9c1fsdxfq5"
     /// Populate only after the standalone `concept-studio-render` image is published by digest and its
     /// RunPod template passes a cold-boot LTX-only trace showing zero H3 downloads.
-    static let acceptedLTXTemplateID: String? = nil
+    static let acceptedLTXTemplate: ApprovedLTXTemplate? = nil
     static let minimumCUDA = "13.0"
     static let port = 8188
     static let compactGPU = "NVIDIA GeForce RTX 5090"
 
-    static func templateID(for profile: CockpitRentalProfile, ltxTemplateID: String?) throws -> String {
+    static func targetTemplate(
+        for profile: CockpitRentalProfile,
+        ltxTemplate: ApprovedLTXTemplate?
+    ) throws -> (templateID: String, expectedImage: String?) {
         switch profile {
         case .h3Only, .h3AndLTX:
-            return templateID
+            return (templateID, nil)
         case .ltxOnly:
-            guard let id = ltxTemplateID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+            guard let approved = ltxTemplate, approved.isValid else {
                 throw StudioError.message(
-                    "LTX-2.5-only managed rentals require an approved guarded concept-studio-render template on "
-                        + "RunPod. The H3 Lab boot-v2 template cannot isolate LTX-2.5 without H3 downloads."
+                    "LTX-2.5-only managed rentals require an approved concept-studio-render template pinned by "
+                        + "immutable image digest on RunPod. The H3 Lab boot-v2 template cannot isolate LTX-2.5 "
+                        + "without H3 downloads."
                 )
             }
-            return id
+            return (approved.trimmedTemplateID, approved.trimmedImage)
         }
     }
 
@@ -78,19 +99,23 @@ struct CockpitPodInventory {
             return cmd[0]
         }
 
-        /// True only for a guarded standalone `concept-studio-render` template (never the private H3 `boot-v2.sh` kit).
-        var isGuardedRenderTemplate: Bool {
+        /// True only when this template matches the exact approved immutable `concept-studio-render` image
+        /// digest and carries guarded render configuration (never the private H3 `boot-v2.sh` kit).
+        func isGuardedRenderTemplate(expectedImage: String) -> Bool {
+            let pinned = expectedImage.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard CockpitPodInventory.isVettedRenderImage(pinned),
+                  let actualImage = image?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  actualImage == pinned else {
+                return false
+            }
             let commandText = ((entrypoint ?? []) + (cmd ?? [])).joined(separator: " ")
             guard !commandText.contains("h3-pod-kit"), !commandText.contains("boot-v2.sh"),
                   env?["RUNPOD_API_KEY"] == nil,
                   (env?["RENDER_OUTPUT_DIRECTORY"] ?? "/outputs/output") == "/outputs/output" else {
                 return false
             }
-            if entrypoint == ["/opt/render/start-render.sh"], cmd?.isEmpty != false {
-                return true
-            }
-            return entrypoint?.isEmpty != false && cmd?.isEmpty != false
-                && CockpitPodInventory.isVettedRenderImage(image)
+            return (entrypoint == ["/opt/render/start-render.sh"] && cmd?.isEmpty != false)
+                || (entrypoint?.isEmpty != false && cmd?.isEmpty != false)
         }
     }
 
@@ -104,17 +129,20 @@ struct CockpitPodInventory {
     }
 
     let templateID: String
+    let expectedImage: String?
     let profile: CockpitRentalProfile
     let template: Template
     let offers: [GPUOffer]
 
     init(
         templateID: String = CockpitPodInventory.templateID,
+        expectedImage: String? = nil,
         profile: CockpitRentalProfile = .h3Only,
         template: Template,
         offers: [GPUOffer]
     ) {
         self.templateID = templateID
+        self.expectedImage = expectedImage
         self.profile = profile
         self.template = template
         self.offers = offers
@@ -182,7 +210,8 @@ extension RunPodProvider {
 
     func cockpitInventory(
         for profile: CockpitRentalProfile = .h3Only,
-        templateID: String = CockpitPodInventory.templateID
+        templateID: String = CockpitPodInventory.templateID,
+        expectedImage: String? = nil
     ) async throws -> CockpitPodInventory {
         async let templateResult = response(
             "templates/\(templateID)",
@@ -206,9 +235,10 @@ extension RunPodProvider {
             )
         }
         if profile == .ltxOnly {
-            guard template.isGuardedRenderTemplate else {
+            guard let expectedImage, template.isGuardedRenderTemplate(expectedImage: expectedImage) else {
                 throw StudioError.message(
-                    "The LTX-2.5 render template cannot isolate LTX-2.5 with spending and idle protection."
+                    "The LTX-2.5 render template does not match the approved concept-studio-render image digest "
+                        + "and cannot isolate LTX-2.5 with spending and idle protection."
                 )
             }
         } else {
@@ -221,7 +251,13 @@ extension RunPodProvider {
                 GPUStock($0.availability) != .none
             } == true
         }.sorted { ($0.price, $0.name) < ($1.price, $1.name) }
-        return CockpitPodInventory(templateID: templateID, profile: profile, template: template, offers: offers)
+        return CockpitPodInventory(
+            templateID: templateID,
+            expectedImage: expectedImage,
+            profile: profile,
+            template: template,
+            offers: offers
+        )
     }
 
     func createCockpitPod(
@@ -229,7 +265,8 @@ extension RunPodProvider {
         gpuID: String,
         protection: CockpitPodProtection,
         template: CockpitPodInventory.Template,
-        templateID: String = CockpitPodInventory.templateID
+        templateID: String = CockpitPodInventory.templateID,
+        expectedImage: String? = nil
     ) async throws -> RentedPod {
         let profile = protection.resolvedProfile
         guard CockpitPodInventory.profile(for: gpuID) != nil else {
@@ -243,7 +280,10 @@ extension RunPodProvider {
                 "minCudaVersion": .string(CockpitPodInventory.minimumCUDA),
             ]),
         ]
-        for (key, value) in try protection.bootArguments(for: template, accountKey: key).pairs {
+        let bootArgs = try protection.bootArguments(
+            for: template, accountKey: key, expectedImage: expectedImage
+        )
+        for (key, value) in bootArgs.pairs {
             payload[key] = value
         }
         let rejected: Set = [400, 401, 402, 403, 404, 409, 422, 429]
@@ -253,12 +293,15 @@ extension RunPodProvider {
     }
 
     func prepareCockpitPodResume(
-        id: String, protection: CockpitPodProtection, template: CockpitPodInventory.Template
+        id: String,
+        protection: CockpitPodProtection,
+        template: CockpitPodInventory.Template,
+        expectedImage: String? = nil
     ) async throws {
         guard id.range(of: #"^[a-zA-Z0-9]+$"#, options: .regularExpression) != nil else {
             throw StudioError.message("Check the H3 Lab pod ID before resuming.")
         }
-        let boot = try protection.bootArguments(for: template, accountKey: key)
+        let boot = try protection.bootArguments(for: template, accountKey: key, expectedImage: expectedImage)
         let result = try await response("pods/\(id)", method: "PATCH", body: boot)
         let updated = try JSONValue(parsing: result.body).objectValue
         let stopped = ["EXITED", "ERROR"]

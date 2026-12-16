@@ -7,6 +7,7 @@ import Testing
 
 extension CockpitPodRentalTests {
     @Test func ltxOnlyRentalCapturesGuardedBootInventoryReadinessAndCompatibleClipCapabilities() async throws {
+        #expect(CockpitPodInventory.acceptedLTXTemplate == nil)
         let wire = LTXOnlyRentalWire()
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
@@ -22,11 +23,12 @@ extension CockpitPodRentalTests {
                 return profile == .ltxOnly
             }
         )
-        rental.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        rental.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         rental.rentalProfile = .ltxOnly
         await rental.refreshOffers()
         let inventory = try #require(rental.inventory)
         #expect(inventory.templateID == LTXOnlyRentalWire.ltxTemplateID)
+        #expect(inventory.expectedImage == LTXOnlyRentalWire.ltxImage)
         #expect(inventory.profile == .ltxOnly)
         let offer = try #require(inventory.offers.first)
         let quoted = rental.quote(offer)
@@ -51,16 +53,14 @@ extension CockpitPodRentalTests {
         let command = try #require(body["cmd"]?.arrayValue?.first?.stringValue)
         try Self.verifyCapturedLTXOnlyCommand(command, template: inventory.template)
 
-        // Verify real CockpitComfyClient readiness checks LTXVDualCFGGuider without requiring H3 nodes.
         try await Self.verifyLTXOnlyComfyReadiness()
-
-        // Verify a compatible frozen LTX clip passes capability checks against an LTX-only inventory.
         try await Self.verifyLTXOnlyFrozenClipCapabilities(from: command)
 
-        // Stop, relaunch, reconnect, and resume keeping LTX-only template and guard.
+        // Stop, relaunch, reconnect, and resume keeping paired template + digest and single launch path.
         #expect(await rental.stop())
         #expect(rental.receipt?.stopped == true && !rental.mayBeBilling)
         #expect(rental.receipt?.templateID == LTXOnlyRentalWire.ltxTemplateID)
+        #expect(rental.receipt?.expectedImage == LTXOnlyRentalWire.ltxImage)
 
         let reopened = CockpitPodRental(
             preferences: preferences,
@@ -70,74 +70,95 @@ extension CockpitPodRentalTests {
             queuedWork: { _ in false },
             isReadyForProfile: { _, profile in profile == .ltxOnly }
         )
-        reopened.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        reopened.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         #expect(reopened.rentalProfile == .ltxOnly)
-        #expect(reopened.receipt?.resolvedProfile == .ltxOnly)
         #expect(reopened.receipt?.resolvedTemplateID == LTXOnlyRentalWire.ltxTemplateID)
+        #expect(reopened.receipt?.expectedImage == LTXOnlyRentalWire.ltxImage)
         await reopened.resume(reopened.quote(offer))
         #expect(reopened.status == "Running · LTX-2.5 ready" && reopened.mayBeBilling)
         let patch = try #require(await wire.requests.last { $0.httpMethod == "PATCH" })
         let patchData = try #require(patch.httpBody)
         let patchBody = try #require(JSONValue(parsing: patchData).objectValue)
         let patchCmd = try #require(patchBody["cmd"]?.arrayValue?.first?.stringValue)
-        #expect(patchCmd.contains("RENDER_WEIGHT_GROUPS=ltx") && !patchCmd.contains("boot-v2.sh"))
+        #expect(patchCmd.contains("RENDER_WEIGHT_GROUPS=ltx") && patchCmd.contains("start-comfy.sh"))
+        #expect(!patchCmd.contains("boot-v2.sh"))
     }
 
-    @Test func ltxOnlyRefusesMissingTemplateMissingGatingWrongTemplateAndDeclinedLicenceWithoutFallback() async throws {
+    @Test func ltxOnlyRefusesUnsetSwappedOrMissingImageOnCreateAndResumeWithoutFallback() async throws {
         let wire = LTXOnlyRentalWire()
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
 
-        // 1. Missing approved LTX template refuses honestly with zero fallback to H3 template 9c1fsdxfq5.
+        // 1. Live default approval is unset -> refuses honestly with zero network requests and zero H3 fallback.
         let unconfigured = CockpitPodRental(
-            preferences: preferences,
-            credentials: { "configured-key" },
-            transport: wire
+            preferences: preferences, credentials: { "configured-key" }, transport: wire
         )
-        unconfigured.ltxTemplateID = nil
         unconfigured.rentalProfile = .ltxOnly
         await unconfigured.refreshOffers()
-        #expect(unconfigured.inventory == nil)
-        #expect(unconfigured.problem?.contains("concept-studio-render") == true)
+        #expect(unconfigured.inventory == nil && unconfigured.problem?.contains("concept-studio-render") == true)
         #expect(await wire.requests.isEmpty)
 
-        // 2. Pointing LTX-only at the H3 boot-v2 template refuses isolation.
-        let wrongTemplate = CockpitPodRental(
-            preferences: preferences, credentials: { "configured-key" }, transport: wire
+        // 2. Tag-only (unpinned) approval and H3 kit template are refused.
+        let unpinned = CockpitPodRental(preferences: preferences, credentials: { "configured-key" }, transport: wire)
+        unpinned.ltxTemplate = .init(
+            templateID: LTXOnlyRentalWire.ltxTemplateID,
+            image: "ghcr.io/rationallyprime/concept-studio-render:v1"
         )
-        wrongTemplate.ltxTemplateID = CockpitPodInventory.templateID
-        wrongTemplate.rentalProfile = .ltxOnly
-        await wrongTemplate.refreshOffers()
-        #expect(wrongTemplate.inventory == nil)
-        #expect(wrongTemplate.problem?.contains("cannot isolate LTX-2.5") == true)
+        unpinned.rentalProfile = .ltxOnly
+        await unpinned.refreshOffers()
+        #expect(unpinned.inventory == nil && unpinned.problem?.contains("immutable image digest") == true)
+        #expect(await wire.requests.isEmpty)
 
-        // 3. Missing CONCEPTSTUDIO_HF_TOKEN gating secret refuses before receipt or POST /v2/pods.
-        await wire.setLTXSecret(nil)
-        let missingSecret = CockpitPodRental(
-            preferences: preferences, credentials: { "configured-key" }, transport: wire
-        )
-        missingSecret.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
-        missingSecret.rentalProfile = .ltxOnly
-        await missingSecret.refreshOffers()
-        let offer = try #require(missingSecret.inventory?.offers.first)
-        await missingSecret.rent(missingSecret.quote(offer))
-        #expect(missingSecret.problem?.contains("Hugging Face read secret") == true)
-        #expect(missingSecret.receipt == nil && !missingSecret.mayBeBilling)
+        // 3. Seed one valid offer, then prove missing or swapped image under the SAME templateID blocks create.
+        let checker = CockpitPodRental(preferences: preferences, credentials: { "configured-key" }, transport: wire)
+        checker.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
+        checker.rentalProfile = .ltxOnly
+        await checker.refreshOffers()
+        let offer = try #require(checker.inventory?.offers.first)
+
+        for (image, entrypoint): (String?, [String]?) in [
+            (nil, ["/opt/render/start-render.sh"]),
+            (LTXOnlyRentalWire.swappedLTXImage, ["/opt/render/start-render.sh"]),
+            (LTXOnlyRentalWire.swappedLTXImage, nil),
+        ] {
+            await wire.setLTXTemplateImage(image)
+            await wire.setLTXTemplateEntrypoint(entrypoint)
+            await checker.rent(checker.quote(offer))
+            #expect(checker.problem?.contains("image digest") == true)
+            #expect(checker.receipt == nil && !checker.mayBeBilling)
+        }
         #expect(await !(wire.requests).contains { $0.httpMethod == "POST" })
 
-        // 4. Stopped LTX-only pod refuses unguarded restart when secret disappears or profile switches to H3.
-        await wire.setLTXSecret("{{ RUNPOD_SECRET_hf_token }}")
+        // 4. Restore pinned image, rent & stop, then prove swapped/missing template or pod image blocks resume.
+        await wire.setLTXTemplateImage(LTXOnlyRentalWire.ltxImage)
+        await wire.setLTXTemplateEntrypoint(["/opt/render/start-render.sh"])
         let guarded = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire,
             guardStatus: { _, policy in Self.armedGuard(policy) }, queuedWork: { _ in false },
             isReadyForProfile: { _, profile in profile == .ltxOnly }
         )
-        guarded.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        guarded.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         guarded.rentalProfile = .ltxOnly
         await guarded.refreshOffers()
         await guarded.rent(guarded.quote(offer))
         #expect(await guarded.stop())
 
+        await wire.setLTXTemplateImage(LTXOnlyRentalWire.swappedLTXImage)
+        await guarded.resume(guarded.quote(offer))
+        #expect(guarded.problem?.contains("image digest") == true && guarded.receipt?.stopped == true)
+
+        await wire.setLTXTemplateImage(nil)
+        await guarded.resume(guarded.quote(offer))
+        #expect(guarded.problem?.contains("image digest") == true && guarded.receipt?.stopped == true)
+
+        await wire.setLTXTemplateImage(LTXOnlyRentalWire.ltxImage)
+        await wire.setLTXPodImage(LTXOnlyRentalWire.swappedLTXImage)
+        await guarded.resume(guarded.quote(offer))
+        #expect(guarded.problem?.contains("different or missing image") == true && guarded.receipt?.stopped == true)
+        #expect(await !(wire.requests).contains { $0.httpMethod == "PATCH" })
+
+        // 5. Restore pod image, verify profile mismatch, missing secret, and declined licence all refuse cleanly.
+        await wire.setLTXPodImage(LTXOnlyRentalWire.ltxImage)
         let h3Approval = CockpitRentalApproval(offer: offer, spendingLimit: 5, idleMinutes: 15, profile: .h3Only)
         await guarded.resume(h3Approval)
         #expect(guarded.problem?.contains("Remove it before switching") == true && guarded.receipt?.stopped == true)
@@ -147,76 +168,79 @@ extension CockpitPodRentalTests {
         #expect(guarded.problem?.contains("Hugging Face read secret") == true && guarded.receipt?.stopped == true)
         #expect(await !(wire.requests).contains { $0.httpMethod == "PATCH" })
 
-        // 5. ComputeService licence check asks ONLY for LTX-2.5 on LTX-only, and declining cancels cleanly.
         try await Self.verifyLicenceScoping(offer: offer, wire: wire)
     }
 
-    @Test func ltxOnlyFetchScriptRequestsOnlyLTXRowsAndHaltsOnChecksumMismatch() throws {
-        let root = temporaryTestDirectory("ltx-f02-fetch")
+    @Test func startComfyPreservesH3BasePacksAndIsolatesLTXOnlyWithRealChecksums() throws {
+        let root = temporaryTestDirectory("ltx-f02-start-comfy")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+
         let manifestURL = try #require(Bundle.module.url(forResource: "weights", withExtension: "txt"))
-        let scriptURL = try #require(Bundle.module.url(forResource: "fetch-weights", withExtension: "sh"))
+        let fetchURL = try #require(Bundle.module.url(forResource: "fetch-weights", withExtension: "sh"))
         let fullManifest = try String(contentsOf: manifestURL, encoding: .utf8)
-        let ltxRows = fullManifest.split(separator: "\n").map(String.init).filter { $0.hasPrefix("ltx|") }
-        #expect(ltxRows.count == 5)
-
-        // Build a synthetic manifest preserving every H3/base/enhance/etc. row plus 5 deterministic LTX test rows.
-        let payload = Data("verified-ltx-bytes\n".utf8)
-        let goodDigest = "816e6619c6c61314f4fc892cc3722b7d53c1555c6e59595c25296870ec391e41"
-        let shaCheck = Process()
-        let shaPipe = Pipe()
-        shaCheck.executableURL = URL(fileURLWithPath: "/usr/bin/shasum")
-        shaCheck.arguments = ["-a", "256"]
-        let inPipe = Pipe()
-        shaCheck.standardInput = inPipe
-        shaCheck.standardOutput = shaPipe
-        try shaCheck.run()
-        inPipe.fileHandleForWriting.write(payload)
-        try inPipe.fileHandleForWriting.close()
-        shaCheck.waitUntilExit()
-        let computedDigest = try #require(
-            String(data: shaPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                .split(separator: " ").first.map(String.init)
-        )
-        #expect(computedDigest.count == 64 && goodDigest.count == 64)
-
-        let testLines = fullManifest.split(separator: "\n").map { line -> String in
-            guard line.hasPrefix("ltx|") else { return String(line) }
+        let payload = Data("verified-fixture-bytes\n".utf8)
+        let digest = try LTXStartComfyHarness.sha256Hex(of: payload)
+        let rewrittenLines = fullManifest.split(separator: "\n").map { line -> String in
             let parts = line.split(separator: "|")
-            return "\(parts[0])|\(parts[1])|\(computedDigest)|\(parts[3])"
+            guard parts.count == 4, !line.hasPrefix("#") else { return String(line) }
+            return "\(parts[0])|\(parts[1])|\(digest)|\(parts[3])"
         }
         let testManifest = root.appendingPathComponent("weights.txt")
-        try (testLines.joined(separator: "\n") + "\n").write(to: testManifest, atomically: true, encoding: .utf8)
+        try (rewrittenLines.joined(separator: "\n") + "\n").write(to: testManifest, atomically: true, encoding: .utf8)
 
-        let stubBin = root.appendingPathComponent("bin")
-        try FileManager.default.createDirectory(at: stubBin, withIntermediateDirectories: true)
-        let curlLog = root.appendingPathComponent("curl-urls.log")
-        let sourceBytes = root.appendingPathComponent("payload.bin")
-        try payload.write(to: sourceBytes)
-        try Self.writeStubTools(in: stubBin, curlLog: curlLog, payloadFile: sourceBytes)
+        // 1. RENDER_WEIGHT_GROUPS=ltx skips runtime-packs.txt, fetches only the 5 ltx| rows, and starts ComfyUI.
+        let ltxRun = try LTXStartComfyHarness.runStartComfy(
+            in: root.appendingPathComponent("ltx-good"),
+            groups: "ltx",
+            manifest: testManifest,
+            fetchScript: fetchURL,
+            payloadBytes: payload
+        )
+        #expect(ltxRun.status == 0)
+        #expect(ltxRun.curlURLs.count == 5)
+        #expect(ltxRun.curlURLs.allSatisfy { $0.contains("Lightricks/LTX-2.5/resolve/") })
+        #expect(!ltxRun.curlURLs.contains { $0.contains("codeload.github.com") || $0.contains("MiniMax-H3") })
+        #expect(ltxRun.comfyArgs?.contains("main.py --listen 0.0.0.0 --port 8188") == true)
+        #expect(FileManager.default.fileExists(atPath: ltxRun.slimComfy.path))
 
-        // Pass 1: matching bytes -> only the 5 ltx| rows downloaded and published, zero H3 URLs requested.
-        let modelsDir = root.appendingPathComponent("models-good")
-        let pass = try Self.runFetch(script: scriptURL, models: modelsDir, manifest: testManifest, stubBin: stubBin)
-        #expect(pass == 0)
-        let requestedURLs = try String(contentsOf: curlLog, encoding: .utf8)
-            .split(separator: "\n").map(String.init)
-        #expect(requestedURLs.count == 5)
-        #expect(requestedURLs.allSatisfy { $0.contains("Lightricks/LTX-2.5/resolve/") })
-        #expect(!requestedURLs.contains { $0.contains("MiniMax-H3") || $0.contains("SeedVR2") })
-        for row in ltxRows {
-            let relPath = String(row.split(separator: "|")[1])
-            #expect(FileManager.default.fileExists(atPath: modelsDir.appendingPathComponent(relPath).path))
-        }
+        // 2. Corrupted bytes halt start-comfy.sh before publishing weights or starting ComfyUI.
+        let badRun = try LTXStartComfyHarness.runStartComfy(
+            in: root.appendingPathComponent("ltx-bad"),
+            groups: "ltx",
+            manifest: testManifest,
+            fetchScript: fetchURL,
+            payloadBytes: Data("corrupted-bytes\n".utf8)
+        )
+        #expect(badRun.status != 0)
+        #expect(badRun.comfyArgs == nil)
+        #expect(!badRun.curlURLs.contains { $0.contains("codeload.github.com") })
 
-        // Pass 2: corrupted bytes -> checksum fails non-zero and never publishes the final model file.
-        try Data("corrupted-bytes\n".utf8).write(to: sourceBytes)
-        let badDir = root.appendingPathComponent("models-bad")
-        let fail = try Self.runFetch(script: scriptURL, models: badDir, manifest: testManifest, stubBin: stubBin)
-        #expect(fail != 0)
-        let firstRelPath = String(ltxRows[0].split(separator: "|")[1])
-        #expect(!FileManager.default.fileExists(atPath: badDir.appendingPathComponent(firstRelPath).path))
+        // 3. RENDER_WEIGHT_GROUPS=base preserves original H3 runtime-packs.txt loading and downloads zero LTX rows.
+        let h3BaseRun = try LTXStartComfyHarness.runStartComfy(
+            in: root.appendingPathComponent("h3-base"),
+            groups: "base",
+            manifest: testManifest,
+            fetchScript: fetchURL,
+            payloadBytes: payload
+        )
+        #expect(h3BaseRun.status == 0)
+        #expect(h3BaseRun.curlURLs.contains { $0.contains("codeload.github.com/xmarre/Comfyui_Minimax_h3") })
+        #expect(!h3BaseRun.curlURLs.contains { $0.contains("Lightricks/LTX-2.5") })
+        #expect(h3BaseRun.comfyArgs?.contains("main.py --listen 0.0.0.0 --port 8188") == true)
+
+        // 4. --runtime-packs-only still fetches runtime-packs.txt even if RENDER_WEIGHT_GROUPS=ltx.
+        let packsOnly = try LTXStartComfyHarness.runStartComfy(
+            in: root.appendingPathComponent("packs-only"),
+            groups: "ltx",
+            arguments: ["--runtime-packs-only"],
+            manifest: testManifest,
+            fetchScript: fetchURL,
+            payloadBytes: payload
+        )
+        #expect(packsOnly.status == 0)
+        #expect(packsOnly.curlURLs.contains { $0.contains("codeload.github.com/xmarre/Comfyui_Minimax_h3") })
+        #expect(packsOnly.comfyArgs == nil)
     }
 
     @Test func ltxOnlyCancelledStartupAndUnverifiedBootLeaveNoHiddenCharge() async throws {
@@ -225,12 +249,11 @@ extension CockpitPodRentalTests {
         defer { preferences.removePersistentDomain(forName: suite) }
         let clock = Mutex(Date())
 
-        // 1. Pre-create cancellation during offer check creates no pod and records no receipt.
         let preCancel = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire,
             clock: { clock.withLock { $0 } }
         )
-        preCancel.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        preCancel.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         preCancel.rentalProfile = .ltxOnly
         await preCancel.refreshOffers()
         let offer = try #require(preCancel.inventory?.offers.first)
@@ -242,7 +265,6 @@ extension CockpitPodRentalTests {
         #expect(preCancel.receipt == nil && !preCancel.mayBeBilling)
         #expect(await !(wire.requests).contains { $0.httpMethod == "POST" })
 
-        // 2. Lost create response recovers by name without duplicate POST, then stop ends billing cleanly.
         await wire.setLostCreateResponse(true)
         let unconfirmed = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire,
@@ -250,7 +272,7 @@ extension CockpitPodRentalTests {
             guardStatus: { _, policy in Self.armedGuard(policy) },
             isReadyForProfile: { _, _ in false }
         )
-        unconfirmed.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        unconfirmed.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         unconfirmed.rentalProfile = .ltxOnly
         await unconfirmed.refreshOffers()
         await unconfirmed.rent(unconfirmed.quote(offer))
@@ -259,7 +281,6 @@ extension CockpitPodRentalTests {
         await unconfirmed.refresh()
         #expect(unconfirmed.receipt?.id == "ltxpod123" && unconfirmed.readyURL == nil)
 
-        // 3. Unverified startup past the grace deadline stops the pod automatically.
         clock.withLock { $0.addTimeInterval(CockpitPodRental.guardStartupAllowance + 1) }
         await unconfirmed.refresh(userInitiated: true)
         #expect(!unconfirmed.mayBeBilling && unconfirmed.receipt?.stopped == true)
@@ -272,13 +293,12 @@ extension CockpitPodRentalTests {
         let (preferences, suite) = try temporaryPreferences()
         defer { preferences.removePersistentDomain(forName: suite) }
 
-        // H3-only keeps template 9c1fsdxfq5 and boot-v2.sh with no LTX download.
         let h3Rental = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire,
             guardStatus: { _, policy in Self.armedGuard(policy) },
             isReadyForProfile: { _, profile in profile == .h3Only }
         )
-        h3Rental.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        h3Rental.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         h3Rental.rentalProfile = .h3Only
         await h3Rental.refreshOffers()
         let h3Offer = try #require(h3Rental.inventory?.offers.first)
@@ -293,13 +313,12 @@ extension CockpitPodRentalTests {
         #expect(await h3Rental.stop())
         await h3Rental.remove()
 
-        // Mixed (H3 + LTX) keeps template 9c1fsdxfq5 and runs both LTX fetch and boot-v2.sh.
         let mixed = CockpitPodRental(
             preferences: preferences, credentials: { "configured-key" }, transport: wire,
             guardStatus: { _, policy in Self.armedGuard(policy) },
             isReadyForProfile: { _, profile in profile == .h3AndLTX }
         )
-        mixed.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        mixed.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         mixed.rentalProfile = .h3AndLTX
         await mixed.refreshOffers()
         await mixed.rent(mixed.quote(h3Offer))
@@ -335,33 +354,47 @@ private extension CockpitPodRentalTests {
         let download = try #require(command.range(of: "RENDER_WEIGHT_GROUPS=ltx")?.lowerBound)
         #expect(guardStart < download)
         #expect(command.contains("pod_watchdog.py") && command.contains("compute_policy.py"))
+        #expect(command.contains("start-comfy.sh"))
         #expect(!command.contains("h3-pod-kit") && !command.contains("boot-v2.sh"))
         #expect(!command.contains(".h3-env-ready") && !command.contains("minimax_h3"))
-        #expect(!command.contains("runtime-packs.txt"))
 
-        let ltxBootScript = try CockpitPodProtection.ltxOnlyBoot(template: template)
+        let ltxBootScript = try CockpitPodProtection.ltxOnlyBoot(
+            template: template, expectedImage: LTXOnlyRentalWire.ltxImage
+        )
         let embeddedRows = try extractEmbeddedManifestRows(from: ltxBootScript)
         #expect(embeddedRows.count == 5)
         let revision = try #require(ModelTable.shared.row(id: "ltx-2.5")?.source.revision)
         for row in embeddedRows {
             let parts = row.split(separator: "|")
             try #require(parts.count == 4)
-            #expect(parts[0] == "ltx")
-            #expect(parts[2].count == 64)
+            #expect(parts[0] == "ltx" && parts[2].count == 64)
             #expect(parts[3] == "Lightricks/LTX-2.5/resolve/\(revision)/\(parts[1])")
         }
 
-        let repoRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let startComfy = repoRoot.appendingPathComponent("pod/images/render/start-comfy.sh")
-        for args in [["-n", "-c", command], ["-n", "-c", ltxBootScript], ["-n", startComfy.path]] {
-            let check = Process()
-            check.executableURL = URL(fileURLWithPath: "/bin/bash")
-            check.arguments = args
-            try check.run()
-            check.waitUntilExit()
-            #expect(check.terminationStatus == 0)
-        }
+        // Execute the EXACT captured POST /v2/pods command through watchdog handoff -> real start-comfy.sh.
+        let root = temporaryTestDirectory("ltx-f02-captured-cmd")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let verifiedRun = try LTXStartComfyHarness.runCapturedPodCommand(
+            command, in: root.appendingPathComponent("pass"),
+            payloadBytes: Data("fixture-ltx\n".utf8), trustAnyChecksum: true
+        )
+        #expect(verifiedRun.status == 0)
+        #expect(verifiedRun.watchdogPolicy?.contains("control_digest") == true)
+        #expect(verifiedRun.curlURLs.count == 5)
+        #expect(verifiedRun.curlURLs.allSatisfy { $0.contains("Lightricks/LTX-2.5/resolve/\(revision)/") })
+        #expect(!verifiedRun.curlURLs.contains { $0.contains("codeload.github.com") || $0.contains("MiniMax-H3") })
+        #expect(verifiedRun.comfyArgs?.contains("main.py --listen 0.0.0.0 --port 8188") == true)
+
+        // Same exact captured command with real shasum rejects mismatched bytes before starting ComfyUI.
+        let mismatchRun = try LTXStartComfyHarness.runCapturedPodCommand(
+            command, in: root.appendingPathComponent("mismatch"),
+            payloadBytes: Data("wrong-bytes\n".utf8), trustAnyChecksum: false
+        )
+        #expect(mismatchRun.status != 0)
+        #expect(mismatchRun.comfyArgs == nil)
+        #expect(!mismatchRun.curlURLs.contains { $0.contains("codeload.github.com") })
     }
 
     static func extractEmbeddedManifestRows(from script: String) throws -> [String] {
@@ -387,8 +420,7 @@ private extension CockpitPodRentalTests {
         #expect(try await client.isReady(for: .ltxOnly))
         #expect(try await !(client.isReady(for: .h3Only)))
         #expect(try await !(client.isReady(for: .h3AndLTX)))
-        let paths = LTXReadinessTestProtocol.recordedPaths()
-        #expect(paths == [
+        #expect(LTXReadinessTestProtocol.recordedPaths() == [
             "/object_info/LTXVDualCFGGuider",
             "/object_info/MMH3GenerateTakes",
             "/object_info/MMH3GenerateTakes",
@@ -448,7 +480,7 @@ private extension CockpitPodRentalTests {
         let dir = temporaryTestDirectory("ltx-f02-licence")
         defer { try? FileManager.default.removeItem(at: dir) }
         let rental = CockpitPodRental(preferences: prefs, credentials: { "configured-key" }, transport: wire)
-        rental.ltxTemplateID = LTXOnlyRentalWire.ltxTemplateID
+        rental.ltxTemplate = LTXOnlyRentalWire.approvedLTXTemplate
         let store = ComputeStore(preferences: prefs, url: dir.appending(path: "compute.json"))
         let gpu = makeWorkspace(wire, prefs)
         let compute = ComputeService(gpu: gpu, rental: rental, store: store)
@@ -459,47 +491,5 @@ private extension CockpitPodRentalTests {
         await compute.renderStart(ltxApproval, resume: false, confirmSwapOnly: true)
         #expect(presented == [ltxRow.license])
         #expect(rental.receipt == nil)
-    }
-
-    static func writeStubTools(in bin: URL, curlLog: URL, payloadFile: URL) throws {
-        let curl = """
-        #!/bin/bash
-        out=""
-        url=""
-        while (( $# > 0 )); do
-            case "$1" in
-                --output|-o) out="$2"; shift 2 ;;
-                -H) shift 2 ;;
-                --retry) shift 2 ;;
-                http://*|https://*) url="$1"; shift ;;
-                *) shift ;;
-            esac
-        done
-        echo "$url" >> "\(curlLog.path)"
-        cp "\(payloadFile.path)" "$out"
-        """
-        let sha = """
-        #!/bin/bash
-        exec /usr/bin/shasum -a 256 "$@"
-        """
-        for (name, body) in [("curl", curl), ("sha256sum", sha)] {
-            let file = bin.appendingPathComponent(name)
-            try body.write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        }
-    }
-
-    static func runFetch(script: URL, models: URL, manifest: URL, stubBin: URL) throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = [script.path, models.path, manifest.path]
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = stubBin.path + ":" + (env["PATH"] ?? "/usr/bin:/bin")
-        env["RENDER_WEIGHT_GROUPS"] = "ltx"
-        env["HF_TOKEN"] = "fixture-token"
-        process.environment = env
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
     }
 }

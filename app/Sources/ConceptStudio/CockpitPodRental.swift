@@ -15,7 +15,7 @@ final class CockpitPodRental {
     var spendingLimit = GPUWorkspace.defaultRentalBudget
     var idleMinutes = GPUWorkspace.defaultIdleMinutes
     var rentalProfile: CockpitRentalProfile = .h3Only
-    var ltxTemplateID: String? = CockpitPodInventory.acceptedLTXTemplateID
+    var ltxTemplate: CockpitPodInventory.ApprovedLTXTemplate? = CockpitPodInventory.acceptedLTXTemplate
     var includeLTX: Bool {
         get { rentalProfile.includesLTX }
         set {
@@ -107,8 +107,10 @@ final class CockpitPodRental {
     func refreshOffers() async {
         await perform("Checking Secure Cloud GPUs…") { provider in
             inventory = nil
-            let (profile, templateID) = try targetTemplateForOffers()
-            inventory = try await provider.cockpitInventory(for: profile, templateID: templateID)
+            let target = try targetTemplateForOffers()
+            inventory = try await provider.cockpitInventory(
+                for: target.profile, templateID: target.templateID, expectedImage: target.expectedImage
+            )
         }
     }
 
@@ -129,12 +131,14 @@ final class CockpitPodRental {
             try save(Receipt(
                 name: name, account: SavedPod.fingerprint(provider.key), gpuID: verified.gpuID,
                 approvedRate: quoted.price, protection: policy, guardInstalled: true,
-                outputDiskGB: available.template.mounts?.persistent?.size, templateID: available.templateID
+                outputDiskGB: available.template.mounts?.persistent?.size, templateID: available.templateID,
+                expectedImage: available.expectedImage
             ))
             do {
                 let rented = try await provider.createCockpitPod(
                     name: name, gpuID: verified.gpuID, protection: policy,
-                    template: available.template, templateID: available.templateID
+                    template: available.template, templateID: available.templateID,
+                    expectedImage: available.expectedImage
                 )
                 try await confirm(rented, provider: provider)
             } catch let rejection as CockpitPodRejection {
@@ -172,11 +176,15 @@ final class CockpitPodRental {
             guard let stopped = try await provider.cockpitPod(id: id) else { try save(nil); return }
             _ = try match(stopped)
             guard Self.retainsStoppedDisk(stopped) else { try await confirm(stopped, provider: provider); return }
-            _ = try await verifiedOffer(approval, provider: provider)
+            _ = try await verifiedOffer(approval, provider: provider, stoppedPod: stopped)
             try Task.checkCancellation()
             let policy = try approvedProtection(approval)
-            guard let template = inventory?.template else { throw StudioError.message("Refresh the GPU offers.") }
-            try await provider.prepareCockpitPodResume(id: id, protection: policy, template: template)
+            guard let available = inventory, available.profile == approval.profile else {
+                throw StudioError.message("Refresh the GPU offers.")
+            }
+            try await provider.prepareCockpitPodResume(
+                id: id, protection: policy, template: available.template, expectedImage: available.expectedImage
+            )
             var starting = receipt
             starting.protection = policy
             starting.guardInstalled = true

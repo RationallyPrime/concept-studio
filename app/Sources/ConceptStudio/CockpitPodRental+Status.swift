@@ -60,22 +60,60 @@ extension CockpitPodRental {
         ))
     }
 
-    func verifiedOffer(_ approval: CockpitRentalApproval, provider: RunPodProvider) async throws -> GPUOffer {
-        try await verifiedOfferForProfile(approval, provider: provider)
+    func verifiedOffer(
+        _ approval: CockpitRentalApproval,
+        provider: RunPodProvider,
+        stoppedPod: RentedPod? = nil
+    ) async throws -> GPUOffer {
+        try await verifiedOfferForProfile(approval, provider: provider, stoppedPod: stoppedPod)
     }
 
-    func targetTemplateForOffers() throws -> (profile: CockpitRentalProfile, templateID: String) {
+    func targetTemplateForOffers() throws -> (
+        profile: CockpitRentalProfile, templateID: String, expectedImage: String?
+    ) {
         if let stopped = receipt, stopped.stopped {
             let profile = stopped.resolvedProfile
-            return (profile, stopped.resolvedTemplateID)
+            if profile == .ltxOnly {
+                let approved = try verifiedApprovedLTXTemplate(for: stopped, stoppedPod: nil)
+                return (profile, approved.templateID, approved.expectedImage)
+            }
+            return (profile, stopped.resolvedTemplateID, nil)
         }
-        let templateID = try CockpitPodInventory.templateID(for: rentalProfile, ltxTemplateID: ltxTemplateID)
-        return (rentalProfile, templateID)
+        let target = try CockpitPodInventory.targetTemplate(for: rentalProfile, ltxTemplate: ltxTemplate)
+        return (rentalProfile, target.templateID, target.expectedImage)
     }
 
-    func verifiedOfferForProfile(_ approval: CockpitRentalApproval, provider: RunPodProvider) async throws -> GPUOffer {
+    private func verifiedApprovedLTXTemplate(
+        for stopped: Receipt,
+        stoppedPod: RentedPod?
+    ) throws -> (templateID: String, expectedImage: String) {
+        let target = try CockpitPodInventory.targetTemplate(for: .ltxOnly, ltxTemplate: ltxTemplate)
+        guard let expectedImage = target.expectedImage else {
+            throw StudioError.message("LTX-2.5-only managed rentals require an approved immutable image digest.")
+        }
+        guard stopped.templateID == target.templateID, stopped.expectedImage == expectedImage else {
+            throw StudioError.message(
+                "This stopped pod does not match the approved concept-studio-render template and image digest. "
+                    + "Remove it before renting a new LTX-2.5 pod."
+            )
+        }
+        if let stoppedPod, stoppedPod.image?.trimmingCharacters(in: .whitespacesAndNewlines) != expectedImage {
+            throw StudioError.message(
+                "RunPod reports a different or missing image on this stopped pod than the approved "
+                    + "concept-studio-render digest. Remove it before renting a new LTX-2.5 pod."
+            )
+        }
+        return (target.templateID, expectedImage)
+    }
+
+    func verifiedOfferForProfile(
+        _ approval: CockpitRentalApproval,
+        provider: RunPodProvider,
+        stoppedPod: RentedPod? = nil
+    ) async throws -> GPUOffer {
         let quoted = approval.offer
         let templateID: String
+        let expectedImage: String?
         if let stopped = receipt, stopped.stopped {
             guard approval.profile.usesGuardedRenderImage == stopped.resolvedProfile.usesGuardedRenderImage else {
                 throw StudioError.message(
@@ -83,11 +121,22 @@ extension CockpitPodRental {
                         + "Remove it before switching to \(approval.profile.title)."
                 )
             }
-            templateID = stopped.resolvedTemplateID
+            if approval.profile == .ltxOnly {
+                let approved = try verifiedApprovedLTXTemplate(for: stopped, stoppedPod: stoppedPod)
+                templateID = approved.templateID
+                expectedImage = approved.expectedImage
+            } else {
+                templateID = stopped.resolvedTemplateID
+                expectedImage = nil
+            }
         } else {
-            templateID = try CockpitPodInventory.templateID(for: approval.profile, ltxTemplateID: ltxTemplateID)
+            let target = try CockpitPodInventory.targetTemplate(for: approval.profile, ltxTemplate: ltxTemplate)
+            templateID = target.templateID
+            expectedImage = target.expectedImage
         }
-        let available = try await provider.cockpitInventory(for: approval.profile, templateID: templateID)
+        let available = try await provider.cockpitInventory(
+            for: approval.profile, templateID: templateID, expectedImage: expectedImage
+        )
         replaceInventory(available)
         guard let current = available.offers.first(where: { $0.id == quoted.id }) else {
             throw StudioError.message("The selected GPU is no longer in stock. Choose another offer.")
@@ -101,7 +150,7 @@ extension CockpitPodRental {
         case .h3AndLTX:
             _ = try CockpitPodProtection.ltxBoot(template: available.template)
         case .ltxOnly:
-            _ = try CockpitPodProtection.ltxOnlyBoot(template: available.template)
+            _ = try CockpitPodProtection.ltxOnlyBoot(template: available.template, expectedImage: expectedImage)
         }
         return current
     }
